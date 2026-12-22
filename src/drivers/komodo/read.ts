@@ -66,6 +66,7 @@ export function createReader(
       containers,
       { alerts },
       fullStacks,
+      gitRepos,
     ] = await Promise.all([
       client.read("ListServers", all),
       client.read("ListStacks", all),
@@ -74,6 +75,7 @@ export function createReader(
       client.read("ListAllContainers", all),
       client.read("ListAlerts", { query: { resolved: false } }),
       repo ? client.read("ListFullStacks", all) : [],
+      repo ? client.read("ListFullRepos", all) : [],
     ]);
     servers = serverList;
     const usesSwarm = [...stacks, ...deployments].some(
@@ -142,7 +144,10 @@ export function createReader(
         appFiles: stacks.flatMap((stack) => {
           const app = appsByKomodoId.get(stack.id);
           const config = fullStacks.find(({ name }) => name === stack.name);
-          const files = composeFiles(repo, stack.info, config?.config);
+          const linked = gitRepos.find(
+            ({ _id }) => _id?.$oid === stack.info.linked_repo,
+          );
+          const files = composeFiles(repo, stack.info, config?.config, linked);
           return app && files.length > 0 ? [{ appId: app.id, files }] : [];
         }),
       }),

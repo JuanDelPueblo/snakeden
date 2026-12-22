@@ -160,6 +160,7 @@ test("nothing gets into Git while Komodo couldn't do the rest", async () => {
   const { server, client } = fakeKomodo({
     ListStacks: () => [stack],
     GetStack: () => ({ name: "jellyfin", config }),
+    GetRepo: () => ({ name: "apps", config: { commit: "abc" } }),
   });
   const install = (more: Partial<KnownApp> = {}) =>
     installVersion(
@@ -183,6 +184,10 @@ test("nothing gets into Git while Komodo couldn't do the rest", async () => {
     () => {
       Object.assign(config, { file_paths: [] });
       Object.assign(stack.info, { branch: "test" });
+    },
+    () => {
+      Object.assign(config, { linked_repo: "r1" });
+      Object.assign(stack.info, { branch: "main" });
     },
   ]) {
     change();

@@ -51,15 +51,19 @@ export async function installVersion(
     throw new Problem(`${app.name} can't be updated right now.`, 409);
   }
   const stack = app.komodoName;
-  const [item, { config }] = await Promise.all([
-    client
-      .read("ListStacks", { limit: 0 })
-      .then((stacks) => stacks.find(({ name }) => name === stack)),
-    client.read("GetStack", { stack }),
-  ]).catch((error: unknown) => {
+  const readFiles = async () => {
+    const stacks = await client.read("ListStacks", { limit: 0 });
+    const item = stacks.find(({ name }) => name === stack);
+    if (!item) return [];
+    const { config } = await client.read("GetStack", { stack });
+    const linked = config?.linked_repo
+      ? await client.read("GetRepo", { repo: config.linked_repo })
+      : undefined;
+    return composeFiles(repo, item.info, config, linked);
+  };
+  const own = await readFiles().catch((error: unknown) => {
     throw requestProblem(error);
   });
-  const own = item ? composeFiles(repo, item.info, config) : [];
   if (!version.files.every((file) => own.includes(file))) {
     throw new Problem(
       `${app.name} isn't made from this file in Git anymore, so this version isn't for it.`,

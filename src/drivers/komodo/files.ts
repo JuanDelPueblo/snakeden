@@ -18,6 +18,8 @@ export function composeFiles(
     "repo" | "git_provider" | "branch" | "files_on_host" | "file_contents"
   >,
   config: Partial<Types.StackConfig> | undefined,
+  /** Komodo's own entry for the repository, if the stack is linked to one. It has the commit then. */
+  linked: Types.Repo | undefined,
 ): string[] {
   const { name, provider = "github.com" } = repo;
   if (
@@ -27,7 +29,8 @@ export function composeFiles(
     info.git_provider !== provider ||
     info.repo.toLowerCase() !== name.toLowerCase() ||
     // It stays at this commit, whatever comes after it.
-    config.commit
+    config.commit ||
+    linked?.config?.commit
   ) {
     return [];
   }
