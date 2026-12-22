@@ -1,6 +1,6 @@
 import type { Types } from "komodo_client";
 import type { ConfigChange, ConfigSource } from "../../core/types.ts";
-import { plainText } from "./api.ts";
+import { usefulPart } from "./changes.ts";
 import { unifiedDiff } from "./diff.ts";
 import { readableName } from "./labels.ts";
 
@@ -16,7 +16,11 @@ export function translateSync(
   names: ConfigNames,
 ): ConfigSource {
   const commit = info?.pending_hash || info?.last_sync_hash;
-  const error = info?.pending_error || info?.pending_deploy_error;
+  // The error itself only says that there are other errors when Git or a file can't be read.
+  const error =
+    info?.remote_errors?.[0]?.contents ||
+    info?.pending_error ||
+    info?.pending_deploy_error;
   return {
     id: name,
     name: readableName(name),
@@ -31,7 +35,7 @@ export function translateSync(
       : undefined,
     changes: info ? changes(info, names) : [],
     problem: error
-      ? `The config couldn't be read. ${firstLines(plainText(error))}`
+      ? `The config couldn't be read. ${usefulPart(error)}`
       : undefined,
   };
 }
@@ -123,9 +127,4 @@ function parseEntry(toml: string): Entry {
   } catch {
     return {};
   }
-}
-
-function firstLines(text: string): string {
-  const short = text.trim().split("\n").slice(0, 3).join(" ");
-  return short.length > 300 ? `${short.slice(0, 300)}…` : short;
 }

@@ -61,7 +61,8 @@ function describe(
     case "ServerDisk":
       return {
         title: `Space is running out on ${machine}`,
-        text: used(alert.data),
+        // Komodo counts in steps of 1024, and disks are sold in steps of 1000.
+        text: used(alert.data, 1024 ** 3 / 1000 ** 3),
       };
     case "ServerVersionMismatch":
       return {
@@ -96,6 +97,14 @@ function describe(
   }
 }
 
-function used({ used_gb, total_gb }: { used_gb: number; total_gb: number }) {
-  return `${Math.round((used_gb / total_gb) * 100)}% of ${Math.round(total_gb)} GB is used.`;
+function used(
+  { used_gb, total_gb }: { used_gb: number; total_gb: number },
+  scale = 1,
+) {
+  const total = total_gb * scale;
+  const size =
+    total < 1000
+      ? `${Math.round(total)} GB`
+      : `${Number((total / 1000).toFixed(1))} TB`;
+  return `${Math.round((used_gb / total_gb) * 100)}% of ${size} is used.`;
 }
