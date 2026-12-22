@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,6 +59,7 @@ async function until(check: () => unknown) {
   }
 }
 
+type Job = { attempts: number };
 const waiting = () => database.query("SELECT * FROM push_queue").all();
 const titles = () => service.deliveries.map(({ message }) => message.title);
 
@@ -117,9 +118,7 @@ test("a message survives a failure and a restart, and then tells the newest", as
   den.inbox.save(entry(), "loud");
   den.inbox.save(entry({ key: "read-elsewhere", title: "Seen" }), "loud");
   await until(() => calls === 2);
-  await until(() =>
-    waiting().every((job) => (job as { attempts: number }).attempts === 1),
-  );
+  await until(() => waiting().every((job) => (job as Job).attempts === 1));
   stopping.abort();
 
   service.answers.clear();
@@ -131,6 +130,28 @@ test("a message survives a failure and a restart, and then tells the newest", as
   expect(titles()).toEqual(["The pool has failed"]);
   // The first message never made a sound, so this one does.
   expect(service.deliveries[0]!.message.quiet).toBe(false);
+});
+
+test("a clock that was wrong for a while doesn't keep the den busy", async () => {
+  await den.push.register(service.subscribe("phone"), "Phone");
+  service.answers.set("phone", () => new Response(null, { status: 503 }));
+  den.inbox.save(entry(), "loud");
+  await until(() => waiting().some((job) => (job as Job).attempts === 1));
+  stopping.abort();
+
+  // The clock was two months ahead until the restart.
+  const ahead = 60 * 24 * 60 * 60 * 1000;
+  database.query("UPDATE push_queue SET due_at = due_at + ?").run(ahead);
+  service.answers.clear();
+  const timers = spyOn(globalThis, "setTimeout");
+  startDen();
+  await Bun.sleep(50);
+  const count = timers.mock.calls.length;
+  timers.mockRestore();
+  expect(count).toBeLessThan(5);
+
+  await until(() => waiting().length === 0);
+  expect(titles()).toEqual(["A pool needs you"]);
 });
 
 test("an expired device disappears, and the others still get their message", async () => {

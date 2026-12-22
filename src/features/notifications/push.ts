@@ -242,6 +242,10 @@ export class Push {
   private wake(): void {
     if (this.sending || this.stopped) return;
     clearTimeout(this.timer);
+    // No wait is longer than an hour, so a later time comes from a clock that was wrong.
+    this.database
+      .query("UPDATE push_queue SET due_at = $now WHERE due_at > $now + $hour")
+      .run({ now: Date.now(), hour });
     const next = this.database
       .query<{ due_at: number | null }, []>(
         "SELECT min(due_at) AS due_at FROM push_queue",
@@ -427,7 +431,7 @@ function topicOf(tag: string): string {
 function retryAfter(response: Response): number {
   const seconds = Number(response.headers.get("retry-after"));
   // Longer than this is a mistake or a date, which none of the services send.
-  return seconds > 0 && seconds <= 3600 ? seconds * second : 0;
+  return seconds > 0 && seconds * second <= hour ? seconds * second : 0;
 }
 
 function toDevice(row: DeviceRow): PushDevice {
