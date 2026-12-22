@@ -208,6 +208,18 @@ export function githubDriver(
     }
   }
 
+  /** A version that never ran can't come anymore when another one has taken its place in Git. */
+  function forgetOlder(id: string) {
+    const newest = accepted.get(id)?.update;
+    if (!newest) return;
+    for (const { update } of accepted.all()) {
+      const isReplaced =
+        update.files.some((file) => newest.files.includes(file)) &&
+        Object.keys(update.images).some((service) => service in newest.images);
+      if (update.id !== id && isReplaced) accepted.remove(update.id);
+    }
+  }
+
   async function isInGit({ files, images }: Proposal["update"]) {
     const found: Record<string, string> = {};
     for (const file of files) {
@@ -365,6 +377,7 @@ export function githubDriver(
       if (before?.mergedAt && before.update.commit === commit) return;
       try {
         await merge(update, progress);
+        forgetOlder(id);
         done.add(id);
         proposals.delete(id);
       } catch (error) {

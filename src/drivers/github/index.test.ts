@@ -372,6 +372,29 @@ test("a den that ended during the merge finds out how it went", async () => {
   expect(now.find((one) => one.id !== id)?.accepted).toBeUndefined();
 });
 
+test("a version that never ran stops waiting once a newer one is accepted", async () => {
+  const first = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  await den.accept(id, first);
+  // Its image doesn't exist, for example, and the next one comes soon.
+  const second = await github.propose(13, {
+    files: { [films]: compose("jellyfin/jellyfin:10.11.6") },
+  });
+  const third = await github.propose(14, {
+    files: { [photos]: compose("example/photos:v2.4.2") },
+  });
+  const next = startDriver();
+  await next.until((all) => all.length === 3);
+  await next.accept(`${repo}#14`, third);
+  expect(next.state.updates).toHaveLength(3);
+  await next.accept(`${repo}#13`, second);
+  expect(next.state.updates?.map((one) => one.id).toSorted()).toEqual([
+    `${repo}#13`,
+    `${repo}#14`,
+  ]);
+});
+
 test("a version that Git doesn't have anymore stops waiting", async () => {
   const commit = await proposeFilms();
   const den = startDriver();
