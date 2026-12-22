@@ -182,8 +182,9 @@ test("a machine that is down speaks for everything on it", () => {
   pass(minutes(20));
   expect(heard.slice(2)).toEqual([
     "Home server is offline",
-    "over: Home server is back online",
     "A pool needs you",
+    // It was offline twice in a short time, so this waits until it stays online.
+    "over: Home server is back online",
   ]);
 });
 
@@ -516,9 +517,41 @@ test("a machine that never stays online long enough is news, but not each time",
 
   pass(minutes(20));
   expect(heard.slice(3)).toEqual([
-    "over: Home server is back online",
     "A pool needs you",
+    "over: Home server is back online",
   ]);
+});
+
+test("trouble on a machine that came back again isn't kept until the machine is steady", () => {
+  for (let turn = 0; turn < 2; turn++) {
+    setOnline(false);
+    pass(minutes(5));
+    setOnline(true);
+    pass(minutes(1));
+  }
+  heard = [];
+  state.alerts = [alert({ level: "critical", title: "A pool has failed" })];
+  pass(minutes(4));
+  expect(heard).toEqual(["A pool has failed"]);
+});
+
+test("a machine that is gone for a moment again and again doesn't hide what is wrong on it", () => {
+  const blip = () => {
+    setOnline(false);
+    pass(60);
+    setOnline(true);
+    pass(minutes(8));
+  };
+  setOnline(false);
+  pass(minutes(5));
+  setOnline(true);
+  pass(minutes(5));
+  setOnline(false);
+  pass(minutes(5));
+  heard = [];
+  state.alerts = [alert({ level: "critical", title: "A pool has failed" })];
+  for (let turn = 0; turn < 20; turn++) blip();
+  expect(heard).toEqual(["A pool has failed"]);
 });
 
 test("a machine that restarts twice in a row is nobody's business", () => {
