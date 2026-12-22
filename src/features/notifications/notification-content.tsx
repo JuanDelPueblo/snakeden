@@ -61,7 +61,8 @@ export function NotificationContent({
                 href={piece.url}
                 target="_blank"
                 rel="noreferrer"
-                className="text-primary underline underline-offset-3"
+                // Text before it may be turned around, which must not change how the address looks.
+                className="text-primary underline underline-offset-3 [unicode-bidi:isolate]"
               >
                 {piece.text}
               </a>

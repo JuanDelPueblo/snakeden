@@ -25,6 +25,12 @@ test("only web addresses become links", () => {
   ]);
 });
 
+test("an address ends before a character that turns text around", () => {
+  expect(urls("https://example.com/\u202egnp.exe")).toEqual([
+    "https://example.com/",
+  ]);
+});
+
 test("nothing of the text gets lost", () => {
   const text = "a https://example.com.\nb\n\nhttps://example.com/c";
   expect(

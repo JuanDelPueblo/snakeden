@@ -73,3 +73,12 @@ test("only a really long diff is folded", () => {
   const [line] = fold(parseDiff(`@@ -0,0 +1 @@\n+${"x".repeat(9000)}`))!.lines;
   expect(line!.text.length).toBeLessThan(500);
 });
+
+test("a character that turns text around or can't be seen is spelled out", () => {
+  expect(
+    show("@@ -1 +1 @@\n-user: 1000\n+user: 0 # \u202e0001 :resu\u2066\u200b"),
+  ).toEqual([
+    "remove user: 1000",
+    "add user: 0 # ⟨U+202E⟩0001 :resu⟨U+2066⟩⟨U+200B⟩",
+  ]);
+});

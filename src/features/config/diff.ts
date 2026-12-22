@@ -7,7 +7,17 @@ export type DiffLine = {
   differs?: [start: number, end: number];
 };
 
+/** With these, a line can look like something else than what gets applied. */
+const deceptive =
+  /[\u061c\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
+
+function spellOut(character: string): string {
+  const code = character.charCodeAt(0).toString(16).toUpperCase();
+  return `⟨U+${code.padStart(4, "0")}⟩`;
+}
+
 export function parseDiff(diff: string): DiffLine[] {
+  const readable = diff.replace(/\n$/, "").replace(deceptive, spellOut);
   const lines: DiffLine[] = [];
   let oldName = "";
   // How many lines of the current hunk are still to come. A removed line can start with "--", so
@@ -15,7 +25,7 @@ export function parseDiff(diff: string): DiffLine[] {
   let [oldLeft, newLeft] = [0, 0];
   let sawHunk = false;
 
-  for (const line of diff.replace(/\n$/, "").split("\n")) {
+  for (const line of readable.split("\n")) {
     const hunk = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
     if (hunk) {
       const [, oldStart, oldCount = "1", newStart, newCount = "1"] = hunk;

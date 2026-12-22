@@ -1,6 +1,10 @@
 /** A piece of a message: plain text, or a web address in it. */
 export type Piece = { text: string; url?: string };
 
+/** Characters that turn text around end an address too, or it could look like another one. */
+const pattern =
+  /\bhttps?:\/\/[^\s<>"\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gi;
+
 /**
  * Finds the web addresses in a text that someone else wrote. The pieces together are exactly the
  * text, so nothing a sender writes can hide or change what the person reads.
@@ -8,7 +12,7 @@ export type Piece = { text: string; url?: string };
 export function findLinks(text: string): Piece[] {
   const pieces: Piece[] = [];
   let end = 0;
-  for (const { 0: found, index } of text.matchAll(/\bhttps?:\/\/[^\s<>"]+/gi)) {
+  for (const { 0: found, index } of text.matchAll(pattern)) {
     const address = withoutEnding(found);
     if (!URL.canParse(address)) continue;
     if (index > end) pieces.push({ text: text.slice(end, index) });
