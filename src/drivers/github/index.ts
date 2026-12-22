@@ -474,7 +474,11 @@ export function githubDriver(
   };
 }
 
+/** For the regular look at GitHub, which nobody has to repeat by hand. */
 function readProblem(error: unknown, repo: string): string {
+  if (error instanceof RequestError && error.isRateLimit) {
+    return "GitHub wants fewer requests. SnakeDen asks again in a few minutes.";
+  }
   try {
     return requestProblem(error, repo).message;
   } catch {

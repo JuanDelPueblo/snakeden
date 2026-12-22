@@ -13,6 +13,9 @@ test.each([
   ["0 15 6,18 * * ?", "Every day at 06:15 and 18:15"],
   ["0 */5 * * * ?", "Every 5 minutes"],
   ["0 0 */6 * * *", "Every 6 hours"],
+  ["0 */1 * * * *", "Every minute"],
+  ["0 1 */1 * * *", "Every hour, 1 minute past"],
+  ["0 5 * * * *", "Every hour, 5 minutes past"],
   ["0 0 0 1,15 * ?", "Every month on day 1 and 15 at 00:00"],
   ["*/10 * * * * *", "On its own schedule (*/10 * * * * *)"],
   ["0 0 4 * 1 *", "On its own schedule (0 0 4 * 1 *)"],
@@ -108,6 +111,23 @@ test("an app that changes and starts again is one config change, under its own n
     "Paperless",
     "Films starts again with its newest config",
   ]);
+});
+
+test("a variable keeps the name that it has in Git", () => {
+  const toml = (value: string) =>
+    `[[variable]]\nname = "APP_VERSION"\nvalue = "${value}"\n`;
+  const { changes } = translateSync(
+    {
+      name: "home",
+      info: {
+        variable_updates: [
+          { type: "Update", data: { current: toml("1"), proposed: toml("2") } },
+        ],
+      },
+    } as never,
+    { machines: new Map(), apps: new Map() },
+  );
+  expect(changes.map(({ title }) => title)).toEqual(["Variable APP_VERSION"]);
 });
 
 test("a secret never gets into a config change", () => {

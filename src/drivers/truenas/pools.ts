@@ -260,7 +260,10 @@ function judge(
         suspects.length === 1
           ? `Disk ${suspects[0]!.name} in pool ${name} had read or write errors`
           : `${suspects.length} disks in pool ${name} had read or write errors`,
-      advice: `Check the cable of ${joinNames(suspects)}. Replace the disk if the errors come back.`,
+      advice:
+        suspects.length === 1
+          ? `Check the cable of ${joinNames(suspects)}. Replace the disk if the errors come back.`
+          : `Check the cables of ${joinNames(suspects)}. Replace a disk if its errors come back.`,
     };
   }
   return {

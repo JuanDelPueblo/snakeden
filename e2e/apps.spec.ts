@@ -416,10 +416,19 @@ test("the last known state of apps isn't passed off as new", async ({
   await logIn(page, "/apps");
   await expect(page.getByRole("link", { name: "Grafana" })).toBeVisible();
   await say("/api/events", "state", { connections: [down] });
-  await expect(page.getByText(/^Komodo doesn't answer.+This is/)).toBeVisible();
+  await expect(
+    page.getByText(/^Komodo doesn't answer.+Last seen/),
+  ).toBeVisible();
+  const row = page.getByRole("listitem").filter({ hasText: "Grafana" });
+  await expect(
+    row.getByText("Was running").filter({ visible: true }),
+  ).toBeVisible();
+  await expect(row.getByRole("img", { name: "Running" })).toHaveCount(0);
   await page.getByRole("link", { name: "Grafana" }).click();
   await expect(page.getByText("Was running").first()).toBeVisible();
-  await expect(page.getByText(/^Komodo doesn't answer.+This is/)).toBeVisible();
+  await expect(
+    page.getByText(/^Komodo doesn't answer.+Last seen/),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Restart app" }),
   ).toBeDisabled();
@@ -437,6 +446,99 @@ test("the last known state of apps isn't passed off as new", async ({
     await page.evaluate((to) => history.pushState(null, "", to), path);
     await expect(page.getByRole("button", { name: action })).toBeDisabled();
   }
+  // Home and the search say it in the same way.
+  await page.evaluate(() => history.pushState(null, "", "/"));
+  const main = page.getByRole("main");
+  await expect(main.getByText("Was unhealthy").first()).toBeAttached();
+  await expect(main.getByText("Unhealthy", { exact: true })).toHaveCount(0);
+  await page
+    .getByRole("button", { name: /^Search/ })
+    .first()
+    .click();
+  await page.getByPlaceholder("Search apps").fill("paperless");
+  await expect(
+    page.getByRole("option", { name: /Paperless-ngx.*Was unhealthy/ }).first(),
+  ).toBeVisible();
+});
+
+test("an app whose state can't be read isn't called unchangeable", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/apps/home-server/jellyfin");
+  const app: App = {
+    id: "home-server/jellyfin",
+    machineId: "home-server",
+    name: "Jellyfin",
+    state: "unknown",
+    services: [],
+    links: [],
+    updateAvailable: false,
+    actions: [],
+  };
+  // Another test may be changing the real one right now.
+  await say("/api/events", "state", { apps: [app], operations: [] });
+  await expect(
+    page.getByText("The state of Jellyfin couldn't be loaded"),
+  ).toBeVisible();
+  const permanent = page.getByText("This app can't be changed from here.");
+  await expect(permanent).toHaveCount(0);
+  await say("/api/events", "state", { apps: [{ ...app, state: "running" }] });
+  await expect(permanent).toBeVisible();
+});
+
+test("a button for new settings says so, and there is only one", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/apps/home-server/jellyfin");
+  const app: App = {
+    id: "home-server/jellyfin",
+    machineId: "home-server",
+    name: "Jellyfin",
+    state: "running",
+    services: [],
+    links: [],
+    updateAvailable: true,
+    updates: [
+      {
+        id: "settings",
+        commit: "a",
+        url: "https://example.com",
+        changes: [],
+        major: false,
+        hasNotes: false,
+        accepted: true,
+        settings: true,
+      },
+    ],
+    actions: ["restart", "update"],
+  };
+  // Another test may be changing the real one right now.
+  await say("/api/events", "state", { apps: [app], operations: [] });
+  await expect(
+    page.getByRole("button", { name: "Use new settings" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restart app" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Update app" })).toHaveCount(0);
+
+  await page.evaluate(() => history.pushState(null, "", "/apps"));
+  await page.getByRole("button", { name: "More for Jellyfin" }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Use new settings" }),
+  ).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Update app" })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Escape");
+  await page
+    .getByRole("button", { name: "Use the new settings of Jellyfin" })
+    .click();
+  await expect(
+    page.getByRole("alertdialog", {
+      name: "Restart Jellyfin with its new settings?",
+    }),
+  ).toBeVisible();
 });
 
 test("pictures come back with the connection", async ({ page, context }) => {

@@ -3,6 +3,7 @@ import {
   type LucideIcon,
   PlayIcon,
   RotateCwIcon,
+  SlidersHorizontalIcon,
   SquareIcon,
 } from "lucide-react";
 import { alsoInstalled } from "@/core/drivers.ts";
@@ -28,6 +29,17 @@ export const actionWords: Record<
   restart: { verb: "Restart", icon: RotateCwIcon },
   stop: { verb: "Stop", icon: SquareIcon },
   update: { verb: "Update", icon: CircleArrowUpIcon },
+};
+
+/** Whether "update" would only start the app again with settings that Git has already. */
+export const usesSettings = (app: App): boolean =>
+  nextUpdate(app)?.settings === true;
+
+/** The words for "update" then. */
+export const settingsWords = {
+  verb: "Use",
+  label: "Use new settings",
+  icon: SlidersHorizontalIcon,
 };
 
 /** The actions that an app offers now, always in the same order. */

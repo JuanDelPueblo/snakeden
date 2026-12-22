@@ -99,7 +99,9 @@ function change(
   const entry = parseEntry(proposed || current);
   const name = entry.name ?? ("name" in data ? data.name : undefined) ?? "";
 
-  let title = `${kinds[type] ?? type} ${readableName(name)}`;
+  // Apps find a variable by its exact name, so it stays as Git has it.
+  const shown = type === "Variable" ? name : readableName(name);
+  let title = `${kinds[type] ?? type} ${shown}`;
   if (type === "Stack" || type === "Deployment") {
     title = names.apps.get(targetId)?.name ?? readableName(name);
     const server = entry.config?.server ?? entry.config?.server_id;

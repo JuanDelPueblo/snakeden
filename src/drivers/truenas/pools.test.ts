@@ -156,6 +156,19 @@ test("a disk with errors is named although the pool still works", () => {
   const result = translate(reply);
   expect(result.condition).toBe("degraded");
   expect(result.problem).toContain("Disk sda in pool fast had read");
+  expect(result.advice).toBe(
+    "Check the cable of sda. Replace the disk if the errors come back.",
+  );
+
+  const other = leaf("sdb");
+  other.stats = { size: 1e12, read_errors: 3 };
+  const both = pool("fast", [group("MIRROR", [suspect, other])], {
+    healthy: false,
+    status_code: "FAILING_DEV",
+  });
+  expect(translate(both).advice).toBe(
+    "Check the cables of sda and sdb. Replace a disk if its errors come back.",
+  );
 });
 
 test("a pool that isn't there has failed", () => {
