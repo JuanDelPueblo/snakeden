@@ -62,6 +62,8 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 | Something wrong, next to what it is about    | `ProblemNote`                                    |
 | Everything that is wrong now                 | `ProblemList` with `useProblems()`               |
 | Values that nothing reads anymore            | `OutdatedNote` with `useOutdated(machineId)`     |
+| The same for apps, automations and config    | `AppsOutdatedNote`                               |
+| An `EmptyState` for one of those             | `NoneLoaded` around it, which knows if it's true |
 | The result of something the person did       | `toast.add`                                      |
 | An address whose app or machine is gone      | `NotFoundScreen`                                 |
 | Sizes, dates and durations in a sentence     | The functions in `src/web/format.ts`             |

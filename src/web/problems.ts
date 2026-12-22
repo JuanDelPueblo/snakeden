@@ -246,6 +246,25 @@ export function findOutdated(
   );
 }
 
+/** The apps, the automations and the config all come from one of these. */
+const appsSystems = ["komodo", "sample-apps"];
+
+/** Set when the apps, the automations and the config are shown as they were, for the same reason. */
+export function findAppsOutdated(
+  connections: Connection[] = [],
+): Outdated | undefined {
+  const failed = connections.find(
+    ({ id, state }) => appsSystems.includes(id) && state === "failed",
+  );
+  return (
+    failed && {
+      reason: "unreachable",
+      seenAt: failed.answeredAt,
+      problem: failed.problem,
+    }
+  );
+}
+
 /** Storage drivers have ids such as "truenas:home-server". */
 function machineOf({ id }: Connection): string | undefined {
   return id.split(":")[1];
@@ -297,6 +316,10 @@ export function useProblems(): FoundProblem[] {
       pools,
     ],
   );
+}
+
+export function useAppsOutdated(): Outdated | undefined {
+  return findAppsOutdated(useDen("connections"));
 }
 
 export function useOutdated(machineId: string): Outdated | undefined {

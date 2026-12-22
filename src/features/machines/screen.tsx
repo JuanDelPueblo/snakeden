@@ -6,6 +6,7 @@ import { describeApp } from "@/web/apps.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState, LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
+import { NoneLoaded } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { ProblemList } from "@/web/components/problem-list.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
@@ -21,6 +22,7 @@ import { appPath, machinePath, poolPath, vmPath } from "@/web/paths.ts";
 import {
   type Outdated,
   poolLevel,
+  useAppsOutdated,
   useOutdated,
   useProblems,
 } from "@/web/problems.ts";
@@ -43,12 +45,7 @@ export default function MachineScreen() {
   const news = alerts?.filter((one) => one.level === "info" && isHere(one));
   const isOffline = machine?.online === false;
   // Storage and VMs come from a system of their own, which can fail while the machine runs.
-  const seen = outdated && (
-    <>
-      Last seen{" "}
-      {outdated.seenAt ? <RelativeTime at={outdated.seenAt} /> : "a while ago"}
-    </>
-  );
+  const seen = outdated && lastSeen(outdated);
 
   return (
     <>
@@ -94,6 +91,10 @@ export default function MachineScreen() {
     </>
   );
 }
+
+const lastSeen = ({ seenAt }: Outdated) => (
+  <>Last seen {seenAt ? <RelativeTime at={seenAt} /> : "a while ago"}</>
+);
 
 function Summary({
   machine: { online, startedAt },
@@ -227,12 +228,21 @@ function Apps({
   apps: App[] | undefined;
   isOffline: boolean;
 }) {
+  const outdated = useAppsOutdated();
   if (!apps) return <CardSkeleton cards={1} />;
   const sorted = apps.toSorted((a, b) => a.name.localeCompare(b.name));
   return (
-    <SectionCard title="Apps" padded={false}>
+    <SectionCard
+      title="Apps"
+      description={apps.length > 0 && outdated && lastSeen(outdated)}
+      padded={false}
+    >
       {apps.length === 0 && (
-        <EmptyState icon={<BoxesIcon />} title="No apps on this machine" />
+        <div className="px-4 pb-4">
+          <NoneLoaded what="apps">
+            <EmptyState icon={<BoxesIcon />} title="No apps on this machine" />
+          </NoneLoaded>
+        </div>
       )}
       <ShowMore items={sorted} limit={10} what="apps">
         {(shown) => (
@@ -245,7 +255,11 @@ function Apps({
                 title={app.name}
                 detail={describeApp(app)}
                 trailing={
-                  <StateBadge state={app.state} isOffline={isOffline} />
+                  <StateBadge
+                    state={app.state}
+                    isOffline={isOffline}
+                    isOld={outdated !== undefined}
+                  />
                 }
               />
             ))}
