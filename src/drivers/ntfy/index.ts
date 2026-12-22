@@ -23,6 +23,9 @@ export type NtfyOptions = {
 const silenceMs = 150_000;
 const longestWaitMs = 60_000;
 
+const unreachable =
+  "Couldn't reach ntfy. Check that it runs and that NTFY_URL is right.";
+
 /** Follows all topics through one connection and catches up after every interruption. */
 export function ntfyDriver(options: NtfyOptions): Driver {
   const received = new Received(options.database);
@@ -42,9 +45,7 @@ export function ntfyDriver(options: NtfyOptions): Driver {
             logError("The connection to ntfy failed", error);
           }
           const problem =
-            error instanceof Problem
-              ? error.message
-              : "Couldn't reach ntfy. Check that it runs and that NTFY_URL is right.";
+            error instanceof Problem ? error.message : unreachable;
           report({ connection: { state: "failed", problem } });
         }
         if (Date.now() - startedAt > longestWaitMs) failures = 0;
@@ -133,6 +134,10 @@ function refusal(status: number): Problem {
     return new Problem(
       "ntfy refused the token. Check that NTFY_TOKEN is right and can read every topic in NTFY_TOPICS.",
     );
+  }
+  if (status >= 502 && status <= 504) {
+    // That is what a reverse proxy says when nothing answers behind it.
+    return new Problem(unreachable);
   }
   if (status === 429) {
     return new Problem(
