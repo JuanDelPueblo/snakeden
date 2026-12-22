@@ -98,7 +98,7 @@ install_docker() {
   if command -v dockerd >/dev/null; then
     # Debian has the command in a package of its own.
     packages update
-    packages install docker-cli
+    apt install docker-cli || without_docker "Its package docker-cli couldn't be installed, see above."
     return
   fi
 
@@ -114,7 +114,37 @@ install_docker() {
   fi
   echo "Installing Docker"
   packages update
-  packages install ca-certificates
+  # Someone may have added Docker's source before. Two with different keys would break every use of apt.
+  added=''
+  if ! grep -rqs --include='*.list' --include='*.sources' '^[^#]*download\.docker\.com' \
+    /etc/apt/sources.list /etc/apt/sources.list.d; then
+    packages install ca-certificates
+    added=1
+    # In brackets, a failed download ends only this part.
+    if ! (add_docker_source) || ! apt update; then
+      remove_docker_source
+      without_docker "Docker's packages can't be loaded, see above."
+      return
+    fi
+  fi
+  set -- docker-ce docker-ce-cli containerd.io docker-compose-plugin
+  # Other programs may use containerd from Debian, which Docker's packages would replace.
+  if ! plan=$(apt-get -s --no-install-recommends install "$@" 2>&1 </dev/null); then
+    echo "$plan" >&2
+    remove_docker_source
+    without_docker "Docker's packages can't be installed, see above."
+    return
+  fi
+  in_the_way=$(echo "$plan" | sed -n 's/^Remv \([^ ]*\).*/\1/p' | tr '\n' ' ')
+  if [ "$in_the_way" ]; then
+    remove_docker_source
+    without_docker "Docker can't be installed next to these packages: $in_the_way"
+    return
+  fi
+  apt install "$@" || without_docker "Docker couldn't be installed, see above."
+}
+
+add_docker_source() {
   install -d -m 0755 /etc/apt/keyrings
   download https://download.docker.com/linux/debian/gpg >/etc/apt/keyrings/docker.asc
   chmod 0644 /etc/apt/keyrings/docker.asc
@@ -126,8 +156,18 @@ Components: stable
 Architectures: $(dpkg --print-architecture)
 Signed-By: /etc/apt/keyrings/docker.asc
 END
-  packages update
-  packages install docker-ce docker-ce-cli containerd.io docker-compose-plugin
+}
+
+# Only what this run has added.
+remove_docker_source() {
+  [ -z "$added" ] || rm -f /etc/apt/sources.list.d/docker.sources /etc/apt/keyrings/docker.asc
+}
+
+without_docker() {
+  echo "$1" >&2
+  agree "This machine can still join, but then apps can't run here. Go on without Docker?" ||
+    fail "This machine hasn't joined."
+  echo "Going on without Docker."
 }
 
 docker_works() { docker info >/dev/null 2>&1 </dev/null; }
@@ -163,10 +203,14 @@ download() {
   fail "Couldn't download $1."
 }
 
-# Another program, such as the automatic updates, may use apt at the same time.
 packages() {
+  apt "$@" || fail "apt-get $1 failed, see above."
+}
+
+# It never removes a package. Another program, such as the automatic updates, may use apt at the same time.
+apt() {
   DEBIAN_FRONTEND=noninteractive apt-get -qq -o DPkg::Lock::Timeout=600 -o Dpkg::Use-Pty=0 \
-    --no-install-recommends -y "$@" </dev/null || fail "apt-get $1 failed, see above."
+    --no-install-recommends --no-remove -y "$@" </dev/null
 }
 
 # The standard input is this script when it comes through a pipe, so answers come from the terminal.
