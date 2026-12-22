@@ -153,6 +153,23 @@ test("a full disk doesn't send a message again and again", async () => {
   expect(titles()).toEqual(["A pool needs you", "The pool has failed"]);
 });
 
+test("news that couldn't be queued for the devices is still news later", async () => {
+  await den.push.register(service.subscribe("phone"), "Phone");
+  const fill = `CREATE TEMP TRIGGER full BEFORE INSERT ON push_queue
+    BEGIN SELECT RAISE(ABORT, 'full'); END`;
+  database.run(fill);
+  expect(() => den.inbox.save(entry(), "loud")).toThrow("full");
+  // The watcher tells about every problem that isn't in the inbox.
+  expect(den.inbox.openProblems()).toEqual([]);
+
+  database.run("DROP TRIGGER full");
+  den.inbox.save(entry(), "loud");
+  await until(() => waiting().length === 0);
+  database.run(fill);
+  expect(() => den.inbox.resolve(entry().key, 1, "loud")).toThrow("full");
+  expect(den.inbox.openProblems()).toHaveLength(1);
+});
+
 test("a clock that was wrong for a while doesn't keep the den busy", async () => {
   await den.push.register(service.subscribe("phone"), "Phone");
   service.answers.set("phone", () => new Response(null, { status: 503 }));
