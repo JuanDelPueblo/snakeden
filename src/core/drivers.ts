@@ -11,6 +11,7 @@ import type {
   Link,
   LogLine,
   Machine,
+  OtherChanges,
   Pool,
   Vm,
   VmAction,
@@ -33,9 +34,18 @@ export type DriverUpdate = {
   automations?: Automation[];
   configSources?: ConfigSource[];
   /** The files in Git that each app is made from, as `gitFile` writes them. Only for apps that have some. */
-  appFiles?: { appId: string; files: string[] }[];
+  appFiles?: { appId: string; files: string[]; undeployed?: Undeployed }[];
   /** Versions that wait in Git. The den finds the app of each one through the files that it changes. */
   updates?: ProposedUpdate[];
+};
+
+/**
+ * How the files of an app in Git differ from those that it was last started from. Only set when the
+ * system knows both.
+ */
+export type Undeployed = OtherChanges & {
+  /** When only versions differ: the image that each of these services gets. */
+  images?: Record<string, string>;
 };
 
 /** What a driver knows about a new version. The last two entries stay in the den. */
@@ -79,6 +89,8 @@ export interface AppsDriver extends Driver {
     progress: Progress,
     version?: NewVersion,
   ): Promise<void>;
+  /** Asks Git for news about the files of an app. The result arrives through `Report`. It never fails. */
+  checkFiles(appId: string): Promise<void>;
   /** The last `lines` lines, then new ones until `signal` aborts. */
   appLogs(
     appId: string,
@@ -106,6 +118,8 @@ export type NewVersion = Pick<ProposedUpdate, "files" | "images"> & {
    * side stands in the way anymore, because it can't be called back.
    */
   accept: () => Promise<void>;
+  /** The id of the `Undeployed` that the person knew of. The driver refuses when there is more by now. */
+  undeployed?: string;
   /** Called when the app runs it. */
   arrived: () => void;
 };
@@ -128,6 +142,14 @@ export interface UpdatesDriver extends Driver {
 
 export interface VmsDriver extends Driver {
   changeVm(vmId: string, action: VmAction, progress: Progress): Promise<void>;
+}
+
+/** What an update answers when Git has more for an app than the person saw. */
+export function moreChanges(name: string): Problem {
+  return new Problem(
+    `Git has other changes for ${name} by now. Look at them and update again.`,
+    409,
+  );
 }
 
 /** What `applyConfig` answers when Git has moved on since the person looked. */

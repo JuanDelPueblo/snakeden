@@ -58,6 +58,11 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
   const reportApps = () =>
     report({
       apps: homelab.apps.map((app) => withActions(app, homelab.proposals)),
+      appFiles: homelab.apps.map(({ id }) => ({
+        appId: id,
+        files: [fileOf(id)],
+        undeployed: homelab.undeployed.get(id),
+      })),
     });
   const reportAutomations = () =>
     report({ automations: homelab.automations.map((one) => ({ ...one })) });
@@ -86,10 +91,6 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
         })),
         alerts: homelab.alerts,
         bookmarks: homelab.bookmarks,
-        appFiles: homelab.apps.map(({ id }) => ({
-          appId: id,
-          files: [fileOf(id)],
-        })),
       });
       reportApps();
       reportAutomations();
@@ -108,6 +109,8 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
         });
       }
     },
+
+    async checkFiles() {},
 
     async changeApp(appId, action, progress, version) {
       const app = findApp(appId);
@@ -156,6 +159,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
           progress.step("Downloading the new version");
           await wait(3000);
           app.updateAvailable = false;
+          homelab.undeployed.delete(app.id);
           for (const service of app.services) {
             service.image = version?.images[service.name] ?? service.image;
           }

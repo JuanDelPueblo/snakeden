@@ -23,6 +23,7 @@ export type PullDetails = Pull & {
 
 export type Comparison = {
   merge_base_commit: { sha: string };
+  commits: { sha: string; commit: { committer: { date?: string } | null } }[];
   files?: { filename: string; status: string }[];
 };
 

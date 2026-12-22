@@ -72,11 +72,18 @@ test("a new version shows its number, its notes and what keeps it out", async ({
   await expect(row).toContainText("One of its checks failed.");
   await expect(row).toContainText("Update on hold");
   await row.getByRole("link", { name: "Miniflux" }).click();
-  await expect(page.getByRole("button", { name: "Update app" })) //
-    .toBeDisabled();
+  await expect(page.getByText("One of its checks failed.")).toBeVisible();
   await expect(
     page.getByRole("link", { name: /^Open on github.com/ }),
   ).toHaveAttribute("href", /\/pull\/43$/);
+
+  // The app's own update still works, and says that it's the other one.
+  await page.getByRole("button", { name: "Update app" }).click();
+  const question = page.getByRole("alertdialog", { name: "Update Miniflux?" });
+  await expect(question).toContainText(
+    "This installs the version that Git has now. 2.2.16 stays on hold.",
+  );
+  await question.getByRole("button", { name: "Cancel" }).click();
 });
 
 test("release notes are text, and a try that got stuck says where it stands", async ({
@@ -150,6 +157,67 @@ test("release notes are text, and a try that got stuck says where it stands", as
     page.getByText("Git has this version, but Wiki doesn't run it yet."),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Update app" })).toBeEnabled();
+});
+
+test("other changes in Git show before an update that installs them", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  const bodies: unknown[] = [];
+  await page.route("**/api/apps/action", (route) => {
+    bodies.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, json: { problem: "Not now." } });
+  });
+  const address = "https://github.com/example/homelab/blob/main/wiki";
+  const app: App = {
+    id: "home-server/wiki",
+    machineId: "home-server",
+    name: "Wiki",
+    state: "running",
+    services: [{ name: "app", image: "wiki:1.9", state: "running" }],
+    links: [],
+    updateAvailable: true,
+    updates: [
+      {
+        id: "example/homelab#7",
+        commit: "abc",
+        url: "https://github.com/example/homelab/pull/7",
+        changes: [{ service: "app", from: "1.9", to: "1.10" }],
+        major: false,
+        hasNotes: false,
+      },
+    ],
+    otherChanges: {
+      id: "memory",
+      files: [
+        {
+          path: "wiki/compose.yaml",
+          url: `${address}/compose.yaml`,
+          diff: "@@ -7,1 +7,1 @@\n-      MEMORY: 512M\n+      MEMORY: 1024M",
+        },
+        // Too long to read here, so it has only its address.
+        { path: "wiki/words.txt", url: `${address}/words.txt` },
+      ],
+    },
+    actions: ["restart", "update"],
+  };
+  await logIn(page, "/apps/home-server/wiki");
+  await say("/api/events", "state", { apps: [app] });
+  const sentence =
+    "Git also has other changes for this app. They'll be installed too.";
+  await expect(page.getByText(sentence)).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /^Open words.txt on github.com/ }),
+  ).toHaveAttribute("href", `${address}/words.txt`);
+  await page.getByRole("button", { name: "Show other changes" }).click();
+  await expect(page.getByText("MEMORY: 1024M")).toBeVisible();
+
+  await page.getByRole("button", { name: "Update app" }).click();
+  const question = page.getByRole("alertdialog", { name: "Update Wiki?" });
+  await expect(question).toContainText(sentence);
+  await question.getByRole("button", { name: "Update app" }).click();
+  await expect(question.getByRole("alert")).toContainText("Not now.");
+  expect(bodies).toMatchObject([{ otherChanges: "memory" }]);
 });
 
 test("the question before stopping names the parts, and a refusal is explained there", async ({

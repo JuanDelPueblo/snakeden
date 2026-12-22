@@ -13,7 +13,7 @@ import {
 import { translateAutomations } from "./automations.ts";
 import { lastFailure } from "./changes.ts";
 import { type ConfigNames, translateSync } from "./config.ts";
-import { composeFiles, type ConfigRepo } from "./files.ts";
+import { composeFiles, type ConfigRepo, findUndeployed } from "./files.ts";
 import type { Labels } from "./labels.ts";
 
 export type MachineEntry = { id: string; name: string; komodoServer: string };
@@ -143,14 +143,16 @@ export function createReader(
       ...(repo && {
         appFiles: stacks.flatMap((stack) => {
           const app = appsByKomodoId.get(stack.id);
-          const config = fullStacks.find(({ name }) => name === stack.name);
+          const { config = {}, info } =
+            fullStacks.find(({ name }) => name === stack.name) ?? {};
           const linked = gitRepos.find(
             ({ _id }) => _id?.$oid === stack.info.linked_repo,
           );
-          const files = composeFiles(repo, stack.info, config?.config, linked);
+          const files = composeFiles(repo, stack.info, config, linked);
           if (files.length === 0 || stack.template) return [];
           // An app that the den doesn't show still uses its files.
-          return [{ appId: app?.id ?? stack.id, files }];
+          const undeployed = findUndeployed(repo, stack.info, config, info);
+          return [{ appId: app?.id ?? stack.id, files, undeployed }];
         }),
       }),
     };
