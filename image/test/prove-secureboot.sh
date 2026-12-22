@@ -13,7 +13,7 @@ sudo apt-get install -q -y --no-install-recommends sbsigntool socat > /dev/null
 openssl req -new -x509 -newkey rsa:3072 -noenc -days 30 -subj '/CN=SnakeDen test key/' \
   -addext basicConstraints=critical,CA:FALSE -addext keyUsage=digitalSignature \
   -addext extendedKeyUsage=codeSigning,1.3.6.1.4.1.2312.16.1.2 \
-  -keyout "$WORK/module.key" -out "$WORK/module.pem" 2> /dev/null
+  -keyout "$WORK/module.key" -outform DER -out "$WORK/module.der" 2> /dev/null
 signed_like_a_release() {
   local folder="$WORK/signed-$1" from="$REGISTRY/$NAME:$1" container kernel
   mkdir -p "$folder"
@@ -25,10 +25,10 @@ signed_like_a_release() {
   sudo chown -R "$(id -u):$(id -g)" "$folder"
   xz --decompress "$folder"/extra/*.xz
   for module in "$folder"/extra/*.ko; do
-    kmodsign sha512 "$WORK/module.key" "$WORK/module.pem" "$module"
+    kmodsign sha512 "$WORK/module.key" "$WORK/module.der" "$module"
     xz --check=crc32 "$module"
   done
-  openssl x509 -in "$WORK/module.pem" -outform DER -out "$folder/module-signing.der"
+  cp "$WORK/module.der" "$folder/module-signing.der"
   printf 'FROM %s\nCOPY --chown=0:0 extra/ /usr/lib/modules/%s/extra/\nCOPY --chown=0:0 module-signing.der /usr/share/snakeden/\nRUN depmod %s\n' \
     "$from" "$kernel" "$kernel" > "$folder/Containerfile"
   sudo podman build --quiet --tag "$REGISTRY/$NAME:signed-$1" "$folder"
