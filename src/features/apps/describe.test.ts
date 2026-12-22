@@ -80,4 +80,12 @@ test("the question before an update says which version it installs", () => {
     "This installs the version that Git has now. 1.1 and 2.0 stay on hold.",
   );
   expect(aboutUpdate(media, undefined)).toBeUndefined();
+  const more = {
+    ...media,
+    updates: [update("1.1")],
+    otherChanges: { id: "a", files: [] },
+  };
+  expect(aboutUpdate(more, nextUpdate(more))).toBe(
+    "From 1.0 to 1.1. Git also has other changes for this app. They'll be installed too.",
+  );
 });

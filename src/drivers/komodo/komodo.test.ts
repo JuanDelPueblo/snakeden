@@ -372,14 +372,20 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
         await $`docker inspect dentest-shelf-shelf-1 --format ${"{{.Config.Image}}"}`.text()
       ).trim();
     /** Proposes a version and returns what installs it, as the den does. */
-    const propose = async (number: number, version: string) => {
-      await github.propose(number, { files: { [path]: shelfFile(version) } });
+    const propose = async (number: number, version: string, more = "") => {
+      await github.propose(number, {
+        files: { [path]: shelfFile(version) + more },
+      });
       const id = `${repo.name}#${number}`;
-      const install = async (progress: ReturnType<typeof steps>) => {
+      const install = async (
+        progress: ReturnType<typeof steps>,
+        undeployed?: string,
+      ) => {
         const update = proposed.find((one) => one.id === id)!;
         const next: NewVersion = {
           files: update.files,
           images: update.images,
+          undeployed,
           accept: () => updates.acceptUpdate(update, progress),
           arrived: () => updates.updateArrived(id),
         };
@@ -433,16 +439,37 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       expect(await image()).toEndWith("dentest-shelf:2.0");
       expect(proposed).toEqual([]);
 
+      // Somebody changes a setting in Git, and nobody installs it.
+      const label = "    labels: { note: new }\n";
+      await github.push("main", { [path]: shelfFile("2.0") + label });
+      const undeployed = () =>
+        own.state.appFiles?.find(({ appId }) => appId === "home-server/shelf")
+          ?.undeployed;
+      await until("the driver to find the setting", async () => {
+        await own.driver.checkFiles("home-server/shelf");
+        return undeployed() !== undefined;
+      });
+      expect(undeployed()?.files).toMatchObject([
+        { path, diff: expect.stringContaining("+    labels: { note: new }") },
+      ]);
       await pushShelfImage("2.1", "RUN touch /broken");
-      const broken = await propose(2, "2.1");
+      const broken = await propose(2, "2.1", label);
       await isKnown(broken.id);
-      expect(await problemOf(broken.install(steps()))).toStartWith(
-        "Shelf runs the new version, but isn't healthy.",
+      expect(await problemOf(broken.install(steps()))).toBe(
+        "Git has other changes for Shelf by now. Look at them and update again.",
+      );
+      expect(github.mergeBodies).toHaveLength(1);
+      expect(
+        await problemOf(broken.install(steps(), undeployed()?.id)),
+      ).toStartWith("Shelf runs the new version, but isn't healthy.");
+      await until(
+        "the setting to be installed",
+        async () => undeployed() === undefined,
       );
       expect(proposed).toEqual([]);
 
       // The app gets its files from somewhere else by now, so nothing may be merged.
-      const moved = await propose(3, "2.2");
+      const moved = await propose(3, "2.2", label);
       await isKnown(moved.id);
       await komodo.client.write("UpdateStack", {
         id: "shelf",

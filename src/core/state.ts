@@ -4,6 +4,7 @@ import {
   type DriverUpdate,
   Problem,
   type ProposedUpdate,
+  type Undeployed,
   type UpdatesDriver,
   type VmsDriver,
 } from "./drivers.ts";
@@ -14,6 +15,7 @@ import type {
   Machine,
   NotificationCount,
   Operation,
+  OtherChanges,
   Pool,
 } from "./types.ts";
 
@@ -176,11 +178,19 @@ export class LiveState {
   findUpdate(
     app: App,
     id: string,
-  ): { update: ProposedUpdate; driver: UpdatesDriver } | undefined {
+  ):
+    | { update: ProposedUpdate; driver: UpdatesDriver; undeployed?: string }
+    | undefined {
     for (const { driver, known, connection } of this.sources.values()) {
       const update = this.updatesFor(app, known).find((one) => one.id === id);
       // Only a driver of this kind reports updates.
-      if (update) return { update, driver: driver as UpdatesDriver };
+      if (update) {
+        return {
+          update,
+          driver: driver as UpdatesDriver,
+          undeployed: this.undeployedFor(app)?.id,
+        };
+      }
       if ("acceptUpdate" in driver && !connection.answeredAt) {
         throw new Problem(connection.problem ?? stillConnecting, 503);
       }
@@ -309,7 +319,32 @@ export class LiveState {
       ...app,
       updateAvailable: app.updateAvailable || isReady,
       updates,
+      otherChanges: this.otherChangesFor(app),
     };
+  }
+
+  private undeployedFor(app: App): Undeployed | undefined {
+    return [...this.sources.values()]
+      .flatMap(({ known }) => known.appFiles ?? [])
+      .find(({ appId }) => appId === app.id)?.undeployed;
+  }
+
+  /** Leaves out the versions that were accepted here, because the page shows those as unfinished. */
+  private otherChangesFor(app: App): OtherChanges | undefined {
+    const undeployed = this.undeployedFor(app);
+    if (!undeployed) return undefined;
+    const { images, ...changes } = undeployed;
+    const accepted = [...this.sources.values()]
+      .flatMap(({ known }) => this.updatesFor(app, known))
+      .filter((update) => update.accepted);
+    const isKnown =
+      images &&
+      Object.entries(images).every(
+        ([service, image]) =>
+          runs(app, { images: { [service]: image } }) ||
+          accepted.some((update) => update.images[service] === image),
+      );
+    return isKnown ? undefined : changes;
   }
 
   /**
@@ -352,7 +387,7 @@ export class LiveState {
   }
 }
 
-function runs(app: App, { images }: ProposedUpdate): boolean {
+function runs(app: App, { images }: Pick<ProposedUpdate, "images">): boolean {
   return Object.entries(images).every(([service, image]) =>
     app.services.some((one) => one.name === service && one.image === image),
   );

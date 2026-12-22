@@ -1,4 +1,8 @@
-import { gitFile, type ProposedUpdate } from "../../core/drivers.ts";
+import {
+  gitFile,
+  type ProposedUpdate,
+  type Undeployed,
+} from "../../core/drivers.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type {
   Alert,
@@ -27,6 +31,8 @@ export type Homelab = {
   configSources: ConfigSource[];
   /** Versions that were proposed in Git, with their release notes. */
   proposals: Proposal[];
+  /** What Git has for an app and nobody has installed yet, by the id of the app. */
+  undeployed: Map<string, Undeployed>;
 };
 export type Proposal = { update: ProposedUpdate; notes?: string };
 
@@ -59,6 +65,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
       automations: [],
       configSources: [],
       proposals: [],
+      undeployed: new Map(),
     };
   }
   const homelab: Homelab = {
@@ -85,6 +92,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
     automations: automations(),
     configSources: configSources(),
     proposals: proposals(),
+    undeployed: new Map([[`${home}/nextcloud`, memoryChange]]),
   };
   return kind === "calm" ? calm(homelab) : homelab;
 }
@@ -112,6 +120,7 @@ function calm(homelab: Homelab): Homelab {
   }
   for (const source of homelab.configSources) source.changes = [];
   homelab.proposals = [];
+  homelab.undeployed.clear();
   homelab.alerts = [];
   homelab.storageAlerts = [];
   return homelab;
@@ -340,6 +349,23 @@ function apps(): App[] {
     ),
   ];
 }
+
+const memoryChange: Undeployed = {
+  id: "memory",
+  files: [
+    {
+      path: `${home}/nextcloud/compose.yaml`,
+      url: `https://github.com/example/homelab/blob/main/${home}/nextcloud/compose.yaml`,
+      diff: `@@ -5,5 +5,5 @@
+     image: nextcloud:32-apache
+     restart: unless-stopped
+     environment:
+-      PHP_MEMORY_LIMIT: 512M
++      PHP_MEMORY_LIMIT: 1024M
+       TRUSTED_PROXIES: 192.0.2.0/24`,
+    },
+  ],
+};
 
 function proposals(): Proposal[] {
   const propose = (

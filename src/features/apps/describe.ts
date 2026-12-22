@@ -39,7 +39,15 @@ export function aboutUpdate(
   app: App,
   update: AppUpdate | undefined,
 ): string | undefined {
-  if (update) return describeUpdate(update);
+  const about = update ? describeUpdate(update) : describeHeld(app);
+  const others = app.otherChanges && otherChangesText;
+  return [about, others].filter(Boolean).join(" ") || undefined;
+}
+
+export const otherChangesText =
+  "Git also has other changes for this app. They'll be installed too.";
+
+function describeHeld(app: App): string | undefined {
   const held = app.updates?.flatMap(({ changes }) =>
     changes.map(({ to }) => to),
   );

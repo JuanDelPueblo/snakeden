@@ -1,5 +1,10 @@
 import type { Den } from "../../core/den.ts";
-import { type NewVersion, Problem, type Progress } from "../../core/drivers.ts";
+import {
+  moreChanges,
+  type NewVersion,
+  Problem,
+  type Progress,
+} from "../../core/drivers.ts";
 import { type Api, eventStream, readBody, textField } from "../../core/http.ts";
 import { logError } from "../../core/log.ts";
 import type { App, AppAction } from "../../core/types.ts";
@@ -60,6 +65,14 @@ export function appsApi({ state, operations }: Den): Api {
         }
         const version =
           action === "update" ? findVersion(app, body.update) : undefined;
+        const { otherChanges } = app;
+        if (
+          action === "update" &&
+          otherChanges &&
+          otherChanges.id !== body.otherChanges
+        ) {
+          throw moreChanges(app.name);
+        }
         const { verb, timeoutMs } = actions[action];
         const operation = operations.start(
           {
@@ -144,8 +157,12 @@ function newVersionOf({ changes }: Found["update"]): string | undefined {
   return change && others.length === 0 ? `to ${change.to}` : undefined;
 }
 
-function toInstall({ update, driver }: Found, progress: Progress): NewVersion {
+function toInstall(
+  { update, driver, undeployed }: Found,
+  progress: Progress,
+): NewVersion {
   return {
+    undeployed,
     files: update.files,
     images: update.images,
     accept: () => driver.acceptUpdate(update, progress),

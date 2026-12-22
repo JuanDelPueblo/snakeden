@@ -40,22 +40,22 @@ Features may import from `src/core` and `src/web`, never from each other or from
 
 Every path except the login and the app shell needs a session. A failed request answers with `{ "problem": "..." }`, a sentence written for people.
 
-| Request                                            | What it does                                                                                                                                                                                                                                    |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/health`                                  | Answers `{ "ok": true }` without a login                                                                                                                                                                                                        |
-| `GET /api/session`                                 | Answers `{ "loggedIn": true }` or `false`, without a login                                                                                                                                                                                      |
-| `POST /api/login`                                  | `{ password }`, starts a session                                                                                                                                                                                                                |
-| `POST /api/logout`                                 | Ends the session                                                                                                                                                                                                                                |
-| `GET /api/events`                                  | Streams `state` events with a `Partial<DenState>`                                                                                                                                                                                               |
-| `POST /api/apps/action`                            | `{ id, action, update? }`, answers with the `Operation`. `update` is `{ id, commit }` of the new version that the person saw. The den refuses if it is another one by now.                                                                      |
-| `GET /api/apps/notes?id=&update=`                  | The release notes of a new version, as `{ notes }` in plain text                                                                                                                                                                                |
-| `GET /api/apps/logs?id=&lines=`                    | Streams `lines` events with `LogLine[]`                                                                                                                                                                                                         |
-| `POST /api/vms/action`                             | `{ id, action }`, answers with the `Operation`                                                                                                                                                                                                  |
-| `POST /api/automations/run`                        | `{ id }`, answers with the `Operation`                                                                                                                                                                                                          |
-| `POST /api/config/check`                           | `{ id }` of a config source, answers 204 when the check is done                                                                                                                                                                                 |
-| `POST /api/config/apply`                           | `{ id, commit, seen }`, answers with the `Operation`. `commit` is the id of the commit that the person saw. `seen` is the list of changes that the person agreed to, as `{ id, kind }`. The den refuses if the source holds another one by now. |
-| `GET /api/operations?before=&target=&kind=&failed` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have.                                                                                                                                         |
-| `/api/notifications` and below                     | See [Notifications](#notifications)                                                                                                                                                                                                             |
+| Request                                            | What it does                                                                                                                                                                                                                                              |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`                                  | Answers `{ "ok": true }` without a login                                                                                                                                                                                                                  |
+| `GET /api/session`                                 | Answers `{ "loggedIn": true }` or `false`, without a login                                                                                                                                                                                                |
+| `POST /api/login`                                  | `{ password }`, starts a session                                                                                                                                                                                                                          |
+| `POST /api/logout`                                 | Ends the session                                                                                                                                                                                                                                          |
+| `GET /api/events`                                  | Streams `state` events with a `Partial<DenState>`                                                                                                                                                                                                         |
+| `POST /api/apps/action`                            | `{ id, action, update?, otherChanges? }`, answers with the `Operation`. `update` is `{ id, commit }` of the new version that the person saw, and `otherChanges` the id of what else Git has for the app. The den refuses if either is another one by now. |
+| `GET /api/apps/notes?id=&update=`                  | The release notes of a new version, as `{ notes }` in plain text                                                                                                                                                                                          |
+| `GET /api/apps/logs?id=&lines=`                    | Streams `lines` events with `LogLine[]`                                                                                                                                                                                                                   |
+| `POST /api/vms/action`                             | `{ id, action }`, answers with the `Operation`                                                                                                                                                                                                            |
+| `POST /api/automations/run`                        | `{ id }`, answers with the `Operation`                                                                                                                                                                                                                    |
+| `POST /api/config/check`                           | `{ id }` of a config source, answers 204 when the check is done                                                                                                                                                                                           |
+| `POST /api/config/apply`                           | `{ id, commit, seen }`, answers with the `Operation`. `commit` is the id of the commit that the person saw. `seen` is the list of changes that the person agreed to, as `{ id, kind }`. The den refuses if the source holds another one by now.           |
+| `GET /api/operations?before=&target=&kind=&failed` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have.                                                                                                                                                   |
+| `/api/notifications` and below                     | See [Notifications](#notifications)                                                                                                                                                                                                                       |
 
 Both streams send a `heartbeat` event every 20 seconds. A browser that hears nothing for longer has lost the connection and should open a new one. The log stream finishes with an `end` event, or with a `problem` event that holds `{ problem }`. The browser must close it then, because it reconnects otherwise.
 
@@ -175,10 +175,16 @@ A version counts as major when the first number in its tag changes.
 ### What an update does
 
 1. The browser sends the id and the head commit of the version that the person saw.
-2. The Komodo driver makes sure that Komodo answers and that the app may be updated and still uses these files. Nothing has been changed until here. An app that offers no update, such as Komodo itself, stops here.
+2. The Komodo driver makes sure that Komodo answers and that the app may be updated and still uses these files. It also refuses if Git has other changes for the app that the person didn't see. Nothing has been changed until here. An app that offers no update, such as Komodo itself, stops here.
 3. The GitHub driver reads the pull request again, checks everything above, and merges it. It passes the head commit to GitHub, which refuses if the branch has moved.
-4. The Komodo driver asks Komodo to look at Git until it sees the new images. It compares images and not the id of the commit, because another commit can follow at once.
+4. The Komodo driver asks Komodo to look at Git until it sees the new images. It compares images and not the id of the commit, because another commit can follow at once. If Git got anything besides the new version since step 2, the update stops here.
 5. Komodo downloads and starts the new version. The driver then compares the image of the containers, and waits until every health check passes.
+
+### Other changes in Git
+
+Komodo always deploys the newest commit, so an update also installs whatever else has changed in the files of the app since its last deploy. The page of the app and the question before the update say so. The Komodo driver finds these changes by comparing the files that Komodo noted at the last deploy with those that it found in Git. The den makes it look at Git after each look at the proposed versions, for the apps that have one. When Komodo doesn't know both sides, the den says nothing.
+
+A version that the den accepted itself isn't another change. The page shows it as unfinished.
 
 ### When it stops in the middle
 
@@ -192,7 +198,9 @@ An update of SnakeDen itself ends the den in step 5. The next den sees its own i
 
 - The den looks at GitHub every five minutes, and every two minutes while a check is running.
 - A pull request that someone merges on GitHub disappears from the den. "Update app" then fetches the new version as before, but nothing says that it is waiting.
-- Komodo always deploys the newest commit. If the file of the app has other changes in Git that nobody has deployed yet, an update brings them too.
+- What someone pushes while Komodo already downloads the new version is deployed without being shown. The den compares only the Compose files of an app and the additional files that Komodo knows of, and only for an app with a proposed version.
+- The den doesn't follow `extends` and `include`. A proposal that changes only an included file is ignored, and one for a file that other apps include doesn't name them.
+- "Major" looks only at the first number of a tag, so `pg16-v1.0` after `pg16-v0.3` doesn't count as major.
 
 ### Rejected alternatives
 

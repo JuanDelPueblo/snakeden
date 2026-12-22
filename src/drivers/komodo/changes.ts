@@ -1,6 +1,13 @@
 import type { Types } from "komodo_client";
-import { type NewVersion, Problem, type Progress } from "../../core/drivers.ts";
+import {
+  moreChanges,
+  type NewVersion,
+  Problem,
+  type Progress,
+  type Undeployed,
+} from "../../core/drivers.ts";
 import type { AppAction } from "../../core/types.ts";
+import { imageChanges } from "../github/versions.ts";
 import {
   type Client,
   isLost,
@@ -10,7 +17,12 @@ import {
   statusOf,
 } from "./api.ts";
 import type { KnownApp } from "./apps.ts";
-import { composeFiles, type ConfigRepo } from "./files.ts";
+import {
+  changedFiles,
+  composeFiles,
+  type ConfigRepo,
+  findUndeployed,
+} from "./files.ts";
 
 /** Core needs a few seconds to restart, and longer after an update of its own. */
 const longestSilence = 3 * 60_000;
@@ -54,27 +66,51 @@ export async function installVersion(
   const readFiles = async () => {
     const stacks = await client.read("ListStacks", { limit: 0 });
     const item = stacks.find(({ name }) => name === stack);
-    if (!item) return [];
-    const { config } = await client.read("GetStack", { stack });
+    if (!item) return undefined;
+    await client.write("RefreshStackCache", { stack });
+    const { config, info } = await client.read("GetStack", { stack });
     const linked = config?.linked_repo
       ? await client.read("GetRepo", { repo: config.linked_repo })
       : undefined;
-    return composeFiles(repo, item.info, config, linked);
+    return {
+      files: composeFiles(repo, item.info, config, linked),
+      undeployed: config && findUndeployed(repo, item.info, config, info),
+      contents: info?.remote_contents,
+    };
   };
   const own = await readFiles().catch((error: unknown) => {
     throw requestProblem(error);
   });
-  if (!version.files.every((file) => own.includes(file))) {
+  if (!version.files.every((file) => own?.files.includes(file))) {
     throw new Problem(
       `${app.name} isn't made from this file in Git anymore, so this version isn't for it.`,
       409,
     );
   }
 
+  const undeployed = own?.undeployed;
+  if (
+    undeployed &&
+    undeployed.id !== version.undeployed &&
+    !isOnly(version, undeployed.images)
+  ) {
+    throw moreChanges(app.name);
+  }
+
   await version.accept();
   try {
     progress.step("Waiting until the new version arrives");
-    await waitForVersion(client, stack, version);
+    const contents = await waitForVersion(client, stack, version);
+    // Komodo's look before the merge can be a few seconds old, and the merge takes some too.
+    const isMore = changedFiles(own?.contents, contents).some(
+      ({ before, after }) => {
+        const changes = imageChanges(before, after);
+        return !changes?.every(
+          ({ service, image }) => version.images[service] === image,
+        );
+      },
+    );
+    if (isMore) throw moreChanges(app.name);
     await runAction(client, app, "update", progress);
     await checkRunsVersion(client, app, version);
   } catch (error) {
@@ -92,7 +128,12 @@ export async function installVersion(
   await waitUntilHealthy(client, app);
 }
 
-/** Komodo looks at Git only now and then, unless it is asked to. */
+/** Whether these versions are nothing but the one that is being installed. */
+const isOnly = ({ images }: NewVersion, found: Undeployed["images"]) =>
+  found !== undefined &&
+  Object.entries(found).every(([service, image]) => images[service] === image);
+
+/** Komodo looks at Git only now and then, unless it is asked to. Resolves to the files that it found. */
 async function waitForVersion(
   client: Client,
   stack: string,
@@ -111,7 +152,7 @@ async function waitForVersion(
           (one) => one.service_name === service && one.image === image,
         ),
       );
-      if (has) return;
+      if (has) return info?.remote_contents;
       problem = usefulPart(info?.remote_errors?.[0]?.contents ?? "");
     } catch (error) {
       if (!isPassing(error)) throw requestProblem(error);

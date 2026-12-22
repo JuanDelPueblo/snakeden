@@ -343,6 +343,26 @@ test("a version on hold leaves an app its own update", async () => {
   });
 });
 
+test("nobody installs other changes in Git without having seen them", async () => {
+  const id = "home-server/nextcloud";
+  const find = ({ apps = [] }: Partial<DenState>) =>
+    apps.find((app) => app.id === id);
+  const app = find(await until((state) => Boolean(find(state)?.otherChanges)))!;
+  const { id: update, commit } = app.updates![0]!;
+  const action = { id, action: "update", update: { id: update, commit } };
+  for (const body of [action, { ...action, otherChanges: "older" }]) {
+    const response = await post("/api/apps/action", body);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      problem:
+        "Git has other changes for Nextcloud by now. Look at them and update again.",
+    });
+  }
+  const seen = { ...action, otherChanges: app.otherChanges!.id };
+  expect((await post("/api/apps/action", seen)).status).toBe(200);
+  await until((state) => find(state)?.updates === undefined);
+});
+
 test("config changes from another commit than the person saw aren't applied", async () => {
   const response = await post("/api/config/apply", {
     id: "homelab-config",

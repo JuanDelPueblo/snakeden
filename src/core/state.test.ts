@@ -288,3 +288,62 @@ test("a new version belongs to the app whose files it changes, and to no other",
   });
   expect(updatesOf("films")).toBeUndefined();
 });
+
+test("other changes in Git are shown next to a version, but not the version itself", () => {
+  const { state } = setUp();
+  const films = (version: string) =>
+    app("films", {
+      services: [
+        { name: "films", image: `films:${version}`, state: "running" as const },
+      ],
+    });
+  const files = [{ path: "films", url: "https://example.com" }];
+  const report = (
+    id: string,
+    images?: Record<string, string>,
+    version = "1.0",
+  ) =>
+    state.report("one", {
+      connection: connected,
+      apps: [films(version)],
+      appFiles: [
+        {
+          appId: "home-server/films",
+          files: ["films"],
+          undeployed: { id, files, images },
+        },
+      ],
+    });
+  const update: ProposedUpdate = {
+    id: "u",
+    commit: "c",
+    url: "https://example.com",
+    changes: [{ service: "films", from: "1.0", to: "1.1" }],
+    major: false,
+    hasNotes: false,
+    files: ["films"],
+    images: { films: "films:1.1" },
+  };
+  const other = { ...update, id: "other", images: { films: "films:2.0" } };
+  const shown = () => state.read().apps[0]?.otherChanges;
+
+  report("a");
+  // Without a proposed version, nothing changes.
+  expect(shown()).toBeUndefined();
+  state.report("two", { connection: connected, updates: [update] });
+  expect(shown()).toEqual({ id: "a", files });
+  expect(state.findUpdate(films("1.0"), "u")?.undeployed).toBe("a");
+
+  // Someone merged another version by hand, which nobody has seen here.
+  report("b", { films: "films:1.5" });
+  expect(shown()).toEqual({ id: "b", files });
+  // The den accepted this one itself, and the page says that it's unfinished.
+  report("c", { films: "films:1.1" });
+  state.report("two", { updates: [{ ...update, accepted: true }, other] });
+  expect(shown()).toBeUndefined();
+  expect(state.findUpdate(films("1.0"), "other")?.undeployed).toBe("c");
+  // It runs, although Komodo didn't note the start.
+  report("c", { films: "films:1.1" }, "1.1");
+  expect(state.read().apps[0]?.updates).toHaveLength(1);
+  expect(shown()).toBeUndefined();
+});
