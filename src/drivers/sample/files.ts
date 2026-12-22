@@ -1,8 +1,15 @@
 import { gitFile } from "../../core/drivers.ts";
 import type { App } from "../../core/types.ts";
+import { dataFolderOf } from "./data.ts";
 
 /** The first file of an app in Git. */
 export const fileOf = (appId: string) => fileNamed(appId, "compose.yaml");
+
+/** What makes an app from its Compose file. */
+export const declarationOf = (appId: string) => fileNamed(appId, "app.toml");
+
+/** What all files of an app begin with. */
+export const folderOf = (appId: string) => fileNamed(appId, "");
 
 const fileNamed = (appId: string, name: string) =>
   gitFile("example/homelab", "main", `${appId}/${name}`);
@@ -22,7 +29,7 @@ export function composeFilesOf(app: App): [file: string, text: string][] {
 }
 
 function compose(app: App, services: App["services"]): string {
-  const folder = `/mnt/tank/apps/${app.id.split("/")[1]}`;
+  const folder = `${dataFolderOf(app.machineId)}/${app.id.split("/")[1]}`;
   const parts = services.map(({ name, image }, index) => {
     const lines = [`  ${name}:`, `    image: ${image}`];
     lines.push("    restart: unless-stopped", "    environment:");
@@ -35,6 +42,9 @@ function compose(app: App, services: App["services"]): string {
       );
     } else {
       lines.push("    volumes:", `      - ${folder}/${name}:/data`);
+      if (image.includes("immich-server")) {
+        lines.push("      - /mnt/tank/photos:/photos");
+      }
       if (services[0] === app.services[0] && index === 0) {
         lines.push("    ports:", '      - "8080:80"');
       }

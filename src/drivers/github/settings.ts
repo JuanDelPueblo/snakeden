@@ -9,52 +9,30 @@ import {
 } from "../../core/drivers.ts";
 import type { Accepted, Proposal } from "./accepted.ts";
 import { type Client, RequestError, requestProblem } from "./api.ts";
+import { isRefusal, placeOf, readText, ruleProblem } from "./git.ts";
 
-/** Longer files aren't written by people. */
-const mostBytes = 200_000;
 /** After this long, a request that never got an answer won't be carried out anymore. */
 const longestDelay = 10 * 60_000;
-/** GitHub looks for passwords in what it gets, and calls that a rule too. */
-const secretFound = /secret detected|push protection/i;
-const rules =
-  /protected branch|rule violation|pull request|approving review|status check|signed commit|not permitted to push|not authorized to push/i;
 
 /** Changes files in one repository, and remembers what an app may not run with yet. */
 export function settingsFiles(
   client: Client,
   repo: string,
   accepted: Accepted,
+  hasCommit: (own: string, commit: string) => Promise<boolean>,
   pause: number,
 ) {
   /** Those that are being saved now. */
   const busy = new Set<string>();
-  /** Which commits have which settings, because the same question comes every few seconds. */
-  const known = new Set<string>();
 
   async function read(file: string): Promise<FileInGit> {
+    const found = await readText(client, file);
+    if (found) return found;
     const { path, branch } = placeOf(file);
-    const answer = await client.content(path, branch).catch((error) => {
-      if (error instanceof RequestError && error.status === 404) {
-        throw new Problem(
-          `Git has no file ${path} on the branch ${branch}, or the GitHub token can't see it.`,
-          404,
-        );
-      }
-      throw error;
-    });
-    const bytes = Buffer.from(answer.content ?? "", "base64");
-    if (answer.encoding !== "base64" || bytes.length > mostBytes) {
-      throw new Problem(`${path} is too large to change here.`, 409);
-    }
-    let text: string;
-    try {
-      // What isn't text would come back damaged, and so would a mark at the start of the file.
-      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }) //
-        .decode(bytes);
-    } catch {
-      throw new Problem(`${path} isn't a text file.`, 409);
-    }
-    return { file, version: answer.sha, text };
+    throw new Problem(
+      `Git has no file ${path} on the branch ${branch}, or the GitHub token can't see it.`,
+      404,
+    );
   }
 
   /** Which of these files Git has with these contents, and the commit that brought the last one. */
@@ -95,23 +73,9 @@ export function settingsFiles(
             { cause: error },
           );
         }
-        if (error.isRateLimit || ![403, 409, 422].includes(error.status!)) {
-          throw error;
-        }
-        if (secretFound.test(error.message)) {
-          throw new Problem(
-            "GitHub found a password or key in the new settings and refused them. Keep it in Komodo and write only its name here, such as ${NAME}.",
-            409,
-            { cause: error },
-          );
-        }
-        if (rules.test(error.message)) {
-          throw new Problem(
-            `The rules of the repository don't let SnakeDen change the branch ${branch}. Allow it on GitHub for the owner of the token, or change the file there.`,
-            409,
-            { cause: error },
-          );
-        }
+        const problem = ruleProblem(error, branch, "the new settings");
+        if (problem) throw problem;
+        if (!isRefusal(error)) throw error;
         const now = await client.content(path, branch);
         if (now.sha !== seen) throw changedInGit();
         // Somebody else pushed to the same branch at the same moment.
@@ -227,18 +191,11 @@ export function settingsFiles(
       const own = accepted.get(id)?.update.commit;
       if (!own || !/^[0-9a-f]{7,}$/.test(commit)) return undefined;
       if (own.startsWith(commit)) return "exact";
-      const key = `${own} ${commit}`;
-      if (known.has(key)) return "older";
-      // Another commit may have followed at once. GitHub knows whether it builds on this one.
-      const { status } = await client
-        .get<{ status?: string }>(`/compare/${own}...${commit}`)
-        .catch((error: unknown) => {
-          if (error instanceof RequestError) return { status: undefined };
-          throw error;
-        });
-      if (status !== "ahead" && status !== "identical") return undefined;
-      known.add(key);
-      return "older";
+      const isIn = await hasCommit(own, commit).catch((error: unknown) => {
+        if (error instanceof RequestError) return false;
+        throw error;
+      });
+      return isIn ? "older" : undefined;
     },
 
     /** Whether a commit is from before these settings. Throws when GitHub doesn't tell. */
@@ -257,10 +214,4 @@ export function settingsFiles(
       return status === "behind";
     },
   };
-}
-
-function placeOf(file: string): { branch: string; path: string } {
-  // A branch can't have a colon in its name.
-  const [, branch = "", path = ""] = /@([^:]*):(.*)$/s.exec(file) ?? [];
-  return { branch, path };
 }

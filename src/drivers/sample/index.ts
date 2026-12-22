@@ -1,5 +1,6 @@
 import {
   type AppsDriver,
+  type DataDriver,
   type Driver,
   moreChanges,
   newerChanges,
@@ -10,16 +11,19 @@ import {
 } from "../../core/drivers.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type { AppAction, Machine } from "../../core/types.ts";
+import { dataMethods, poolsWithData, writeData } from "./data.ts";
 import {
   buildHomelab,
   cleanUpProblem,
   home,
   type Homelab,
   setAppState,
+  startsBadly,
   stubbornVm,
   withActions,
   withVmActions,
 } from "./homelab.ts";
+import { appInstalls, imagesInGit, writableBy } from "./installs.ts";
 import { logLine, newestLine, untilLine } from "./logs.ts";
 import { messagesDriver, sampleTopics } from "./messages.ts";
 import { updatesDriver } from "./updates.ts";
@@ -44,7 +48,7 @@ export function sampleHomelab(
     drivers: [
       appsDriver(homelab, wait),
       storageDriver(homelab, wait),
-      ...(kind === "empty" ? [] : [updatesDriver(homelab, wait)]),
+      updatesDriver(homelab, wait),
       ...(kind === "empty" ? [] : [messagesDriver(kind, receive, wait)]),
     ],
     topics: kind === "empty" ? [] : sampleTopics,
@@ -60,12 +64,11 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
       apps: homelab.apps.map((app) => withActions(app, homelab.proposals)),
       appFiles: homelab.apps.map(({ id }) => ({
         appId: id,
-        files: [...homelab.files.get(id)!.keys()],
+        files: homelab.files.get(id)!,
         undeployed: homelab.undeployed.get(id),
-        runs: runsOf(id),
+        runs: homelab.runs.get(id),
       })),
     });
-  const runsOf = (id: string) => `start-${homelab.starts.get(id) ?? 0}`;
   /** The apps whose next start with new settings works, because the last one didn't. */
   const willWork = new Set<string>();
   const reportAutomations = () =>
@@ -82,6 +85,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
   return {
     id: "sample-apps",
     name: "Apps",
+    installs: appInstalls(homelab, wait, reportApps),
 
     async run(send, signal) {
       report = send;
@@ -89,10 +93,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
       report({
         connection: { state: "connected" },
         // The other driver knows what the storage and the virtual machines add.
-        machines: homelab.machines.map((machine) => ({
-          ...machine,
-          capabilities: ["apps"],
-        })),
+        machines: homelab.machines,
         alerts: homelab.alerts,
         bookmarks: homelab.bookmarks,
       });
@@ -104,12 +105,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
         await wait(2000);
         for (const machine of homelab.machines) drift(machine);
         report({
-          machines: homelab.machines
-            .filter((machine) => machine.online !== null)
-            .map(({ capabilities: _, ...machine }) => ({
-              ...machine,
-              capabilities: ["apps"],
-            })),
+          machines: homelab.machines.map((machine) => ({ ...machine })),
         });
       }
     },
@@ -119,6 +115,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
     async changeApp(appId, action, progress, version) {
       const app = findApp(appId);
       const stop = async () => {
+        if (homelab.down.has(app.id)) return;
         progress.step("Stopping");
         await wait(1500);
         setAppState(app, "stopped");
@@ -126,16 +123,20 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
       };
       const start = async () => {
         progress.step("Starting");
+        homelab.down.delete(app.id);
         setAppState(app, "starting");
         reportApps();
         await wait(1500);
         progress.step("Waiting until it's healthy");
         await wait(1500);
-        if (app.name === "Paperless-ngx" && action !== "start") {
+        writeData(homelab, app.machineId, writableBy(homelab, app.id).folders);
+        if (startsBadly(app, action)) {
           setAppState(app, "unhealthy");
           reportApps();
           throw new Problem(
-            "Paperless-ngx started, but it can't reach its database. Look at its logs, then stop it and start it again.",
+            app.name === "Paperless-ngx"
+              ? "Paperless-ngx started, but it can't reach its database. Look at its logs, then stop it and start it again."
+              : `${app.name} started, but isn't healthy. Look at its logs.`,
           );
         }
         setAppState(app, "running");
@@ -154,7 +155,6 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
           await start();
         },
         update: async () => {
-          const wasStopped = app.state === "stopped";
           if (version?.settings && app.state === "unknown") {
             throw new Problem(`${app.name} can't be updated right now.`, 409);
           }
@@ -163,7 +163,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
             throw moreChanges(app.name);
           }
           if (version) {
-            await version.accept(runsOf(app.id));
+            await version.accept(homelab.runs.get(app.id));
             progress.step(
               version.settings
                 ? "Waiting until the new settings arrive"
@@ -185,17 +185,15 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
           }
           app.updateAvailable = false;
           homelab.undeployed.delete(app.id);
-          homelab.starts.set(app.id, (homelab.starts.get(app.id) ?? 0) + 1);
+          if (app.state !== "stopped") await stop();
+          const images = imagesInGit(homelab, app.id);
           for (const service of app.services) {
-            service.image = version?.images[service.name] ?? service.image;
+            service.image = images[service.name] ?? service.image;
           }
-          if (wasStopped && !version?.settings) reportApps();
-          else {
-            await stop();
-            await start();
-          }
-          version?.arrived();
+          homelab.runs.set(app.id, homelab.commits.at(-1)!);
           reportApps();
+          version?.arrived();
+          await start();
         },
       };
       await run[action]();
@@ -271,7 +269,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
   };
 }
 
-function storageDriver(homelab: Homelab, wait: Wait): VmsDriver {
+function storageDriver(homelab: Homelab, wait: Wait): VmsDriver & DataDriver {
   let report: Report = () => {};
   const reportVms = () => report({ vms: homelab.vms.map(withVmActions) });
 
@@ -287,6 +285,7 @@ function storageDriver(homelab: Homelab, wait: Wait): VmsDriver {
         machines: [{ id: home, capabilities: ["storage", "vms"] }],
         alerts: homelab.storageAlerts,
       });
+      homelab.dataChanged = () => report({ pools: poolsWithData(homelab) });
       reportVms();
       while (!signal.aborted) {
         for (const disk of homelab.pools.flatMap((pool) => pool.disks)) {
@@ -294,10 +293,12 @@ function storageDriver(homelab: Homelab, wait: Wait): VmsDriver {
           const change = Math.round(Math.random() * 2 - 1);
           disk.temperatureC = clamp(disk.temperatureC + change, 33, 46);
         }
-        report({ pools: homelab.pools });
+        homelab.dataChanged();
         await wait(15_000);
       }
     },
+
+    ...dataMethods(homelab, wait),
 
     async changeVm(vmId, action, progress) {
       const vm = homelab.vms.find((one) => one.id === vmId);

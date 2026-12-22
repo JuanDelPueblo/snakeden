@@ -4,7 +4,12 @@
  */
 
 /** What a machine can do. Screens check for these, never for a vendor or operating system. */
-export type Capability = "apps" | "storage" | "vms";
+export type Capability =
+  | "apps"
+  | "storage"
+  | "vms"
+  /** New apps can be installed there. */
+  | "installs";
 
 export type Machine = {
   /** Made from the name in the machine list, for example "home-server". */
@@ -67,6 +72,48 @@ export type App = {
   actions: AppAction[];
   /** How much space the app's data takes, where the machine can tell. */
   dataBytes?: number;
+  /** The last update that can be taken back. */
+  undo?: AppUndo;
+  /** It is made from files in Git that belong to nothing else, so it can be removed here. */
+  removable?: true;
+};
+
+export type AppUndo = {
+  id: string;
+  /** The version that comes back, for example "10.11.4". With several parts, each has its name before it. */
+  version: string;
+  /** The version that it replaces and that nothing installs again. */
+  from: string;
+  /** When the update began, as an ISO date. */
+  at: string;
+  /** The app's data becomes what it was then. Otherwise it stays as it is. */
+  restoresData: boolean;
+  /** Folders that the app can write to and that stay as they are, such as its photos. */
+  leaves?: string[];
+  /** It was tried and stopped in the middle, so the app may be stopped. */
+  unfinished?: true;
+};
+
+/** What the den made for an app that isn't there, or isn't ready. */
+export type Install = {
+  /** The id that the app has or will have. */
+  id: string;
+  machineId: string;
+  name: string;
+  /** A full address of an image. */
+  icon?: string;
+  /**
+   * "installing" while an operation works on it, "unfinished" when that stopped in the middle, "removing"
+   * when a removal did, and "kept" when the app was removed and its data wasn't.
+   */
+  state: "installing" | "unfinished" | "removing" | "kept";
+  /** Passwords that someone chose and that have to be typed again before the install can go on. */
+  needs?: { id: string; label: string }[];
+  /** What exists by now and would stay without the app. */
+  has: ("data" | "secrets" | "files" | "app")[];
+  dataBytes?: number;
+  /** ISO date */
+  since: string;
 };
 
 export type AppService = {
@@ -117,6 +164,8 @@ export type AppUpdate = {
   problem?: string;
   /** Set when the problem is only that something hasn't finished. */
   waiting?: true;
+  /** Someone went back from this version, which is its problem. */
+  blocked?: true;
 };
 
 /** Changes in the files of an app that Git has and the app doesn't run. */
@@ -269,6 +318,8 @@ export type DenState = {
   connections: Connection[];
   machines: Machine[];
   apps: App[];
+  /** What isn't an app yet, or not anymore. */
+  installs: Install[];
   bookmarks: Bookmark[];
   vms: Vm[];
   pools: Pool[];

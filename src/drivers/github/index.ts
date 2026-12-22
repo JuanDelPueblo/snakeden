@@ -19,6 +19,8 @@ import {
   requestProblem,
 } from "./api.ts";
 import { findObjection } from "./checks.ts";
+import { gitCommits } from "./commit.ts";
+import { commitOrder } from "./git.ts";
 import { releaseNotes } from "./notes.ts";
 import { settingsFiles } from "./settings.ts";
 import {
@@ -76,7 +78,9 @@ export function githubDriver(
   const { repo, bot, api = "https://api.github.com" } = options;
   const client = connect(api, repo, options.token);
   const accepted = new Accepted(options.database);
-  const settings = settingsFiles(client, repo, accepted, pause);
+  const hasCommit = commitOrder(client);
+  const settings = settingsFiles(client, repo, accepted, hasCommit, pause);
+  const commits = gitCommits(client, repo, hasCommit, pause);
   /** By id. */
   let proposals = new Map<string, Proposal>();
   /** By commit and target branch. Good enough to show, but a merge reads them again. */
@@ -209,23 +213,74 @@ export function githubDriver(
   async function checkAccepted() {
     for (const proposal of accepted.all()) {
       const { update, mergedAt } = proposal;
-      const { id, commit } = update;
-      if (!id.startsWith(`${repo}#`)) continue;
-      if (update.settings) {
-        if (mergedAt === null) await settings.check(proposal);
-        continue;
-      }
+      if (!update.id.startsWith(`${repo}#`)) continue;
       if (mergedAt === null) {
-        const { head, merged, state } = await readPull(numberOf(id));
-        // While it's open, a merge whose answer got lost can still come.
-        if (head.sha !== commit) accepted.remove(id);
-        else if (merged) accepted.merged(id);
-        else if (state === "closed") accepted.remove(id);
-      } else if (Date.now() - mergedAt > settlingTime) {
+        await settle(proposal);
+      } else if (!update.settings && Date.now() - mergedAt > settlingTime) {
         // Someone may have put another version into Git since then.
-        if (!(await isInGit(update))) accepted.remove(id);
+        if (!(await isInGit(update))) accepted.remove(update.id);
       }
     }
+  }
+
+  /** Finds out how it went when the answer got lost. The entry stays as it is if nobody can tell yet. */
+  async function settle(proposal: Proposal) {
+    const { id, commit, settings: isSettings } = proposal.update;
+    if (isSettings) return settings.check(proposal);
+    const { head, merged, state } = await readPull(numberOf(id));
+    // While it's open, a merge whose answer got lost can still come.
+    if (head.sha !== commit) accepted.remove(id);
+    else if (merged) accepted.merged(id);
+    else if (state === "closed") accepted.remove(id);
+  }
+
+  async function withdraw(files: string[], images: Record<string, string>) {
+    const names = ({ images: own }: ProposedUpdate) =>
+      Object.entries(images).some(([service, image]) => own[service] === image);
+    const ofFiles = () =>
+      accepted
+        .all()
+        .filter(
+          ({ update }) =>
+            update.id.startsWith(`${repo}#`) &&
+            update.files.some((file) => files.includes(file)),
+        );
+    for (const proposal of ofFiles()) {
+      if (proposal.mergedAt !== null) continue;
+      const { id } = proposal.update;
+      await settle(proposal);
+      const now = ofFiles().find(({ update }) => update.id === id);
+      if (!now) continue;
+      if (now.mergedAt === null) {
+        throw new Problem(
+          "GitHub hasn't said yet if it has the last change of this app. Try again in a few minutes, or look at the repository.",
+          409,
+        );
+      }
+      // The merge may have come after the old images, and then it has replaced them.
+      if (names(now.update) && (await staysInGit(now.update))) {
+        throw new Problem(
+          "The version that you're taking back got into Git only now. Try again to take it out.",
+          409,
+        );
+      }
+    }
+    for (const { update } of ofFiles()) {
+      if (!names(update)) continue;
+      accepted.remove(update.id);
+      proposals.delete(update.id);
+      // Settings have no pull request that a look at GitHub could bring back.
+      if (!update.settings) done.add(update.id);
+    }
+  }
+
+  /** GitHub can show the file from before the last commit for a moment. */
+  async function staysInGit(update: ProposedUpdate): Promise<boolean> {
+    for (let tries = 1; await isInGit(update); tries++) {
+      if (tries === 3) return true;
+      await sleep(pause);
+    }
+    return false;
   }
 
   /** A version that never ran can't come anymore when another one has taken its place in Git. */
@@ -314,7 +369,7 @@ export function githubDriver(
       if (tries === 1) progress.step("Accepting the new version");
       accepted.begin(proposal);
       try {
-        await client.put(`/pulls/${number}/merge`, {
+        await client.send("PUT", `/pulls/${number}/merge`, {
           // GitHub refuses when the branch has moved on since the check above.
           sha: commit,
           merge_method:
@@ -448,6 +503,38 @@ export function githubDriver(
       accepted.merged(id);
       reportUpdates();
     },
+
+    readFile: (file) => commits.readFile(file),
+
+    async commit(changes, message) {
+      const commit = await commits.commit(changes, message);
+      // Proposed versions may conflict now.
+      readSoon();
+      return commit;
+    },
+
+    async withdraw(files, images) {
+      try {
+        await withdraw(files, images);
+      } catch (error) {
+        throw requestProblem(error, repo);
+      } finally {
+        reportUpdates();
+        readSoon();
+      }
+    },
+
+    hasCommit: (own, commit) =>
+      hasCommit(own, commit).catch((error: unknown) => {
+        // GitHub doesn't know the commit, or finds several that begin like this.
+        if (
+          error instanceof RequestError &&
+          [404, 422].includes(error.status!)
+        ) {
+          return false;
+        }
+        throw requestProblem(error, repo);
+      }),
   };
 }
 

@@ -40,6 +40,7 @@ beforeEach(() => {
       { id: "cloud", name: "Cloud server", online: true, capabilities: [] },
     ],
     apps: [],
+    installs: [],
     bookmarks: [],
     vms: [],
     pools: [],

@@ -141,11 +141,13 @@ export function connect(api: string, repo: string, token: string) {
       };
       return commit.sha;
     },
-    put: async <T>(path: string, body: unknown) =>
+    send: async <T>(
+      method: "PUT" | "POST" | "PATCH",
+      path: string,
+      body: unknown,
+    ) =>
       (await whole(
-        (
-          await request(path, { method: "PUT", body: JSON.stringify(body) })
-        ).json(),
+        (await request(path, { method, body: JSON.stringify(body) })).json(),
       )) as T,
   };
 }

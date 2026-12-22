@@ -67,6 +67,7 @@ export async function fakeGithub(
   const mergeBodies: unknown[] = [];
   /** What GitHub says to whoever pushes to the main branch, when a rule protects it. */
   let rule: string | undefined;
+  let isEmpty = false;
   /** Answers in place of the fake while it returns something. */
   let intercept: (
     request: string,
@@ -219,6 +220,7 @@ export async function fakeGithub(
   }
 
   async function readContent(path: string, ref: string, accept: string) {
+    if (isEmpty) return refuse(404, "This repository is empty.");
     const name = `${ref}:${path}`;
     const found = await $`git show ${name}`.cwd(folder).quiet().nothrow();
     if (found.exitCode !== 0) return refuse(404, "Not Found");
@@ -271,6 +273,187 @@ export async function fakeGithub(
     );
   }
 
+  const isAncestor = (older: string, newer: string) =>
+    git("merge-base", "--is-ancestor", older, newer).then(
+      () => true,
+      () => false,
+    );
+  const typeOf = (id: string) =>
+    git("cat-file", "-t", id).then(
+      (type) => type.trim(),
+      () => undefined,
+    );
+
+  /** Stores a text as Git does, without a file for it. */
+  async function store(text: string) {
+    const blob = join(folder, ".git", "new-blob");
+    await Bun.write(blob, text);
+    return (await git("hash-object", "-w", "--no-filters", blob)).trim();
+  }
+
+  /** "Get a tree", without its folders' own content. */
+  async function readTree(sha: string) {
+    const type = await typeOf(sha);
+    if (type !== "tree" && type !== "commit") return refuse(404, "Not Found");
+    const lines = (await git("ls-tree", "-z", sha)).split("\0").filter(Boolean);
+    return {
+      sha,
+      truncated: false,
+      tree: lines.map((line) => {
+        const [facts = "", path] = line.split("\t");
+        const [mode, kind, id] = facts.split(" ");
+        return { path, mode, type: kind, sha: id };
+      }),
+    };
+  }
+
+  /** "Create a tree". It works in an index of its own, so nothing else changes. */
+  async function createTree(body: Record<string, unknown>) {
+    const { base_tree, tree } = body as {
+      base_tree?: string;
+      tree?: {
+        path: string;
+        mode: string;
+        type: string;
+        sha?: string | null;
+        content?: string;
+      }[];
+    };
+    if (!Array.isArray(tree)) {
+      return refuse(422, `Invalid request.\n\n"tree" wasn't supplied.`);
+    }
+    if (base_tree && (await typeOf(base_tree)) !== "tree") {
+      return refuse(404, "Not Found");
+    }
+    const index = join(folder, ".git", "new-index");
+    const inIndex = async (...args: string[]) =>
+      (
+        await $`git ${args}`
+          .cwd(folder)
+          .env({ ...process.env, GIT_INDEX_FILE: index })
+          .quiet()
+      ).text();
+    await inIndex("read-tree", base_tree ?? "--empty");
+    for (const { path, mode, sha, content } of tree) {
+      if (sha === null) {
+        if (!(await inIndex("ls-files", "--", `:(literal)${path}`))) {
+          return refuse(422, "GitRPC::BadObjectState");
+        }
+        await inIndex("update-index", "--force-remove", "--", path);
+        continue;
+      }
+      if ((sha === undefined) === (content === undefined)) {
+        return refuse(422, "Must supply either tree.sha or tree.content");
+      }
+      const id = sha ?? (await store(content!));
+      await inIndex(
+        "update-index",
+        "--add",
+        "--replace",
+        "--cacheinfo",
+        `${mode},${id},${path}`,
+      );
+    }
+    const made = (await inIndex("write-tree")).trim();
+    const answer = await readTree(made);
+    return answer instanceof Response
+      ? answer
+      : Response.json(answer, { status: 201 });
+  }
+
+  /** "Create a commit" */
+  async function createCommit(body: Record<string, unknown>) {
+    const {
+      message,
+      tree,
+      parents = [],
+    } = body as {
+      message?: string;
+      tree?: string;
+      parents?: string[];
+    };
+    for (const [key, value] of Object.entries({ message, tree })) {
+      if (typeof value !== "string") {
+        return refuse(422, `Invalid request.\n\n"${key}" wasn't supplied.`);
+      }
+    }
+    if ((await typeOf(tree!)) !== "tree") {
+      return refuse(422, "Tree SHA does not exist");
+    }
+    const sha = await git(
+      "commit-tree",
+      tree!,
+      ...parents.flatMap((parent) => ["-p", parent]),
+      "-m",
+      message!,
+    );
+    return Response.json(await readCommit(sha.trim()), { status: 201 });
+  }
+
+  const readCommit = async (sha: string) => ({
+    sha,
+    message: (await git("log", "-1", "--format=%B", sha)).trim(),
+    tree: { sha: await commitOf(`${sha}^{tree}`) },
+    parents: (await git("log", "-1", "--format=%P", sha))
+      .trim()
+      .split(" ")
+      .filter(Boolean)
+      .map((parent) => ({ sha: parent })),
+  });
+
+  const readRef = async (ref: string) => ({
+    ref: `refs/${ref}`,
+    object: { type: "commit", sha: await commitOf(`refs/${ref}`) },
+  });
+
+  /** "Update a reference" */
+  async function updateRef(ref: string, body: Record<string, unknown>) {
+    const { sha, force } = body as { sha?: string; force?: boolean };
+    const before = await commitOf(`refs/${ref}`).catch(() => undefined);
+    if (!before) return refuse(422, "Reference does not exist");
+    if (!sha || (await typeOf(sha)) !== "commit") {
+      return refuse(422, "Object does not exist");
+    }
+    if (rule) return refuse(422, rule);
+    if (!force && !(await isAncestor(before, sha))) {
+      return refuse(422, "Update is not a fast forward");
+    }
+    await git("update-ref", `refs/${ref}`, sha);
+    // The main branch is checked out here.
+    await git("reset", "--hard");
+    await onPush(folder);
+    return Response.json(await readRef(ref));
+  }
+
+  /** "Git database". GitHub's documentation has the status codes, but not every text. */
+  async function answerGit(method: string, path: string, request: Request) {
+    const body = async () => (await request.json()) as Record<string, unknown>;
+    if (isEmpty) return refuse(409, "Git Repository is empty.");
+    if (method === "POST" && path === "trees") return createTree(await body());
+    if (method === "POST" && path === "commits") {
+      return createCommit(await body());
+    }
+    const [, kind, name = ""] = /^(\w+)\/(.+)$/.exec(path) ?? [];
+    if (method === "PATCH" && kind === "refs") {
+      return updateRef(name, await body());
+    }
+    if (method !== "GET") return refuse(404, "Not Found");
+    if (kind === "ref") {
+      return readRef(name).then(
+        (ref) => Response.json(ref),
+        () => refuse(404, "Not Found"),
+      );
+    }
+    if (kind === "commits" && (await typeOf(name)) === "commit") {
+      return Response.json(await readCommit(name));
+    }
+    if (kind === "trees") {
+      const tree = await readTree(name);
+      return tree instanceof Response ? tree : Response.json(tree);
+    }
+    return refuse(404, "Not Found");
+  }
+
   async function answer(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.headers.get("authorization") !== `Bearer ${token}`) {
@@ -305,6 +488,9 @@ export async function fakeGithub(
         merged: pull.merged,
         ...(await mergeState(pull, plain.head.sha)),
       });
+    }
+    if (path.startsWith("/git/")) {
+      return answerGit(request.method, path.slice(5), request);
     }
     if (path.startsWith("/compare/")) return compare(path.slice(9));
     if (path.startsWith("/contents/")) {
@@ -407,6 +593,26 @@ export async function fakeGithub(
       if (branch === "main") await onPush(folder);
       return commitOf(name);
     },
+    /** Adds something that isn't a plain file to the main branch, by the mode that Git has for it. */
+    async pushEntry(path: string, mode: string, text: string) {
+      const id = mode === "160000" ? await commitOf("main") : await store(text);
+      await git(
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        `${mode},${id},${path}`,
+      );
+      await git("commit", "-m", "Another change");
+      await git("reset", "--hard");
+      return id;
+    },
+    /** The mode of a file on the main branch. */
+    mode: async (path: string) =>
+      (await git("ls-tree", "main", "--", path)).split(" ")[0],
+    /** Answers as a repository without any commit. */
+    empty: () => {
+      isEmpty = true;
+    },
     /** The time that the next commits get. */
     setTime: (time: number) => {
       committedAt = new Date(time).toISOString();
@@ -416,6 +622,8 @@ export async function fakeGithub(
     },
     /** Takes the newest commit of the main branch back, as a forced push does. */
     dropCommit: () => git("reset", "--hard", "main~1"),
+    /** Carries out a merge whose request came long ago. */
+    mergeLate: (number: number) => merge(pulls.get(number)!, {}),
     close: (number: number) => {
       pulls.get(number)!.state = "closed";
     },

@@ -144,7 +144,117 @@ export interface AppsDriver extends Driver {
     commit: string | undefined,
     progress: Progress,
   ): Promise<void>;
+  /** Missing when apps don't come from files in Git, so that nothing can be installed. */
+  installs?: AppInstalls;
 }
+
+/** Makes apps from files in Git and takes them away again. Every method may be called again after a failure. */
+export interface AppInstalls {
+  /** What a new app on this machine can build on. */
+  site(machineId: string): Promise<InstallSite>;
+  /** The files in Git that make this app, next to its Compose file. `read` gives the ones that exist. */
+  plan(app: NewApp, read: ReadGit): Promise<{ file: string; text: string }[]>;
+  /** Which of these names have a value already, and whether each was stored with this mark. */
+  findSecrets(names: string[], mark: string): Promise<Map<string, boolean>>;
+  /** Refuses a name that has a value already. */
+  addSecrets(values: Record<string, string>, mark: string): Promise<void>;
+  /** Those that don't exist are fine, and those without the mark stay. */
+  removeSecrets(names: string[], mark: string): Promise<void>;
+  /**
+   * Makes the app from its files and starts it. `has` tells whether a commit has them. It ends when every
+   * part is healthy.
+   */
+  add(
+    app: Pick<NewApp, "machineId" | "name">,
+    has: (commit: string) => Promise<boolean>,
+    progress: Progress,
+  ): Promise<void>;
+  /** What stands in Git for an app and for no other one, and what the files are without it. */
+  planRemoval(appId: string, read: ReadGit): Promise<GitChange[]>;
+  /** Stops the app and removes everything but its files. It is fine if that has happened already. */
+  takeDown(appId: string): Promise<void>;
+  /** Makes Komodo and the like forget an app that isn't in Git anymore. */
+  forget(appId: string): Promise<void>;
+  /**
+   * What the parts of an app can write to: folders of the machine, and the names of places that Docker
+   * manages, which nobody can copy or delete here.
+   */
+  foldersOf(appId: string): Promise<{ folders: string[]; managed: string[] }>;
+  /** The names of everything on the machine that has this folder or one below it open, also if it's stopped. */
+  usersOf(machineId: string, path: string): Promise<string[]>;
+  /** Downloads images that the machine doesn't have, so that a later start can't fail because of them. */
+  fetchImages(machineId: string, images: string[]): Promise<void>;
+  /**
+   * Does one piece of work with the files of an app. The list is closed on purpose: no job is a command.
+   * There is one job at a time for each folder. Asked again with the same `id`, it waits for the job that
+   * runs or gives the result of the one that ended. Another `id` is refused while one runs. "copy-back"
+   * and "delete" are refused while anything uses the folder.
+   */
+  runFolderJob(
+    machineId: string,
+    id: string,
+    job: FolderJob,
+  ): Promise<FolderFacts>;
+}
+
+export type NewApp = {
+  machineId: string;
+  /** Lower case with dashes. It names the folder in Git too. */
+  name: string;
+  compose: string;
+  /** The names of the stored secrets, by the names that the Compose file uses for them. */
+  secrets: Record<string, string>;
+};
+
+export type InstallSite = {
+  /** Why nothing can be installed there now, in words for people. */
+  problem?: string;
+  /** Names that a new app can't have. */
+  takenNames: string[];
+  /** The Compose file of a new app, as `gitFile` writes it. */
+  composeFile: (name: string) => string;
+  /** How apps on this machine get an address of their own. Missing when none of them has one. */
+  address?: {
+    /** What the addresses of the others end with, such as "example.com". */
+    domain?: string;
+    networks: string[];
+    labels: (
+      name: string,
+      host: string,
+      port: number,
+    ) => Record<string, string>;
+  };
+  /** The folder in which most other apps have theirs. */
+  dataFolder?: string;
+};
+
+/** Resolves to undefined for a file that Git doesn't have. */
+export type ReadGit = (file: string) => Promise<FileInGit | undefined>;
+
+/** One file in a commit. `seen` is the version that it replaces, and a missing `text` deletes it. */
+export type GitChange = { file: string; seen?: string; text?: string };
+
+/** The folder of one app, as the den made it. Nothing without this mark in it is ever deleted. */
+export type MarkedFolder = { path: string; mark: string };
+
+export type FolderJob =
+  /** Makes the folder with its mark, or continues with one that has it or is empty. */
+  | ({
+      kind: "make";
+      folders: string[];
+      /** Numbers of the user and the group. */
+      owner?: string;
+    } & MarkedFolder)
+  | { kind: "measure"; path: string }
+  /**
+   * Makes `path` hold exactly what `from` holds. It changes nothing before it has a whole copy, and goes
+   * on from there when it was cut off. Once it's done, the same `id` never copies again.
+   */
+  | { kind: "copy-back"; path: string; from: string }
+  | ({ kind: "delete" } & MarkedFolder);
+
+/** What a job found at the end. */
+export type FolderFacts = { usedBytes: number; freeBytes: number };
 
 /** What an update needs to know about a version that waits in Git. */
 export type NewVersion = Pick<ProposedUpdate, "files" | "images"> & {
@@ -199,7 +309,48 @@ export interface UpdatesDriver extends Driver {
    * begun before, and they wait on then. Rejects when nobody can tell now.
    */
   checkSettings(id: string, runs: string): Promise<void>;
+  /** Undefined when Git doesn't have the file. */
+  readFile(file: string): Promise<FileInGit | undefined>;
+  /**
+   * Makes all changes in one commit, or none. It refuses when a file isn't the one that was seen, and does
+   * nothing when Git has all of them already. Resolves to a commit that has them.
+   */
+  commit(changes: GitChange[], message: string): Promise<string>;
+  /** Whether `commit` is this one or builds on it. The start of its id is enough. */
+  hasCommit(own: string, commit: string): Promise<boolean>;
+  /** Forgets accepted versions that name one of these images. Refuses while a merge has no known end. */
+  withdraw(files: string[], images: Record<string, string>): Promise<void>;
 }
+
+/** A storage system that keeps the files of each app apart, so that they can be copied and put back. */
+export interface DataDriver extends Driver {
+  /** The machine whose apps it can keep data for. */
+  readonly dataOf: string;
+  /** Where the data of new apps can go, the best place first. */
+  dataPlaces(): Promise<DataPlace[]>;
+  /** Makes the data of an app, or continues with what has its mark. Resolves to its folder. */
+  makeData(place: string, name: string, mark: string): Promise<AppData>;
+  /** The data of an app with this name that uses these folders, if it is kept apart from everything else. */
+  findData(name: string, folders: string[]): Promise<AppData | undefined>;
+  /** How much it takes and how much is free. Undefined when it's gone. */
+  measureData(data: AppData): Promise<FolderFacts | undefined>;
+  /** Refuses when it doesn't have the mark. It is fine if it's gone already. */
+  deleteData(data: AppData, mark: string): Promise<void>;
+  /** A name that exists already is fine. */
+  takeSnapshot(data: AppData, name: string): Promise<void>;
+  hasSnapshot(data: AppData, name: string): Promise<boolean>;
+  /** Shows the files of a snapshot in a folder of their own until it is closed. */
+  openSnapshot(data: AppData, name: string): Promise<string>;
+  closeSnapshot(data: AppData, name: string): Promise<void>;
+  deleteSnapshot(data: AppData, name: string): Promise<void>;
+}
+
+/**
+ * `id` is the storage system's own name for it. `stamp` never changes and belongs to nothing else, so data
+ * that was made anew under the same name has another one. Every method refuses the wrong stamp.
+ */
+export type AppData = { id: string; path: string; stamp: string };
+export type DataPlace = { id: string; path: string; freeBytes: number };
 
 export interface VmsDriver extends Driver {
   changeVm(vmId: string, action: VmAction, progress: Progress): Promise<void>;

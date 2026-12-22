@@ -71,6 +71,24 @@ const migrations = [
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   ) STRICT;`,
+
+  `-- What the den made for an app. It outlives the app while something of it is left.
+  CREATE TABLE app_records (
+    app_id TEXT PRIMARY KEY,
+    content TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE app_undo (
+    id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    content TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX app_undo_by_app ON app_undo (app_id, id);
+  CREATE TABLE blocked_versions (
+    app_id TEXT NOT NULL,
+    service TEXT NOT NULL,
+    image TEXT NOT NULL,
+    PRIMARY KEY (app_id, service, image)
+  ) STRICT;`,
 ];
 
 /** An older version of the den can start from this one. The next change of the tables replaces it. */
@@ -82,7 +100,8 @@ export function openDatabase(folder: string): Database {
     strict: true,
   });
   database.run("PRAGMA journal_mode = WAL");
-  database.run("PRAGMA synchronous = NORMAL");
+  // With NORMAL, a power cut can take the last entries, and one of them may say what was just made.
+  database.run("PRAGMA synchronous = FULL");
   const version = versionOf(database);
   if (version > 0 && version < migrations.length) {
     backUp(database, folder, beforeUpdate);

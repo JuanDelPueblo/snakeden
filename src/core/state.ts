@@ -11,7 +11,9 @@ import {
 import type {
   App,
   Connection,
+  AppUndo,
   DenState,
+  Install,
   Machine,
   NotificationCount,
   Profile,
@@ -51,6 +53,19 @@ type Source = {
   known: Omit<DriverUpdate, "connection">;
 };
 
+/** What the den itself knows about its apps, next to what the drivers say. */
+export type AppRecords = {
+  installs: Install[];
+  /** By the id of the app. */
+  undo: Map<string, AppUndo>;
+  /** The images that nothing may install again, by the id of the app and then by service. */
+  blocked: Map<string, { service: string; image: string }[]>;
+  /** How much the data of an app took when it was last measured. A storage system knows it better. */
+  dataBytes: Map<string, number>;
+  /** Why an app must not start or change now, by its id, because its files are being put back or removed. */
+  held: Map<string, string>;
+};
+
 /** Receives a `Partial<DenState>` as JSON. */
 export type Listener = (json: string) => void;
 
@@ -67,6 +82,13 @@ export class LiveState {
   private readonly sent = new Map<keyof DenState, string>();
   private readonly touched = new Set<keyof DenState>();
   private timer: Timer | undefined;
+  private records: AppRecords = {
+    installs: [],
+    undo: new Map(),
+    blocked: new Map(),
+    dataBytes: new Map(),
+    held: new Map(),
+  };
 
   constructor(
     private readonly machines: Pick<Machine, "id" | "name">[],
@@ -86,6 +108,7 @@ export class LiveState {
       connections: this.joinConnections(),
       machines: this.joinMachines(),
       apps: [],
+      installs: [],
       bookmarks: [],
       vms: [],
       pools: [],
@@ -146,6 +169,12 @@ export class LiveState {
 
   setNotifications(notifications: NotificationCount): void {
     this.set("notifications", notifications);
+  }
+
+  setRecords(records: AppRecords): void {
+    this.records = records;
+    this.set("installs", records.installs);
+    this.set("apps", this.joinEntries("apps"));
   }
 
   setProfile(profile: Profile): void {
@@ -347,7 +376,7 @@ export class LiveState {
           seen.add(entry.id);
         }
         if (key === "apps") {
-          const app = this.withDataSize(entry as App);
+          const app = this.withRecords(this.withDataSize(entry as App));
           joined.push(this.withSettings(this.withUpdates(app)));
         } else if ("contents" in entry)
           joined.push(withRealApps(entry, appIds));
@@ -355,6 +384,34 @@ export class LiveState {
       }
     }
     return joined as DenState[K];
+  }
+
+  private withRecords(app: App): App {
+    const undo = this.records.undo.get(app.id);
+    const dataBytes = app.dataBytes ?? this.records.dataBytes.get(app.id);
+    return {
+      ...app,
+      ...(undo && { undo }),
+      ...(dataBytes !== undefined && { dataBytes }),
+    };
+  }
+
+  /** Throws while the files of this app, or of any app, are being put back or removed. */
+  refuseHeld(appId?: string): void {
+    const { held } = this.records;
+    const reason =
+      appId === undefined ? [...held.values()][0] : held.get(appId);
+    if (reason) throw new Problem(reason, 409);
+  }
+
+  /** The services that would get a version again from which somebody went back. */
+  blockedIn(appId: string, images: Record<string, string>): string[] {
+    // The same version can be written with and without the id of its content.
+    const nameOf = (image = "") => image.split("@")[0];
+    return (this.records.blocked.get(appId) ?? []).flatMap(
+      ({ service, image }) =>
+        nameOf(images[service]) === nameOf(image) ? [service] : [],
+    );
   }
 
   private filesOf(appId: string): AppFiles | undefined {
@@ -451,6 +508,16 @@ export class LiveState {
           ? commit !== undefined && commit !== update.replaces
           : runs(app, update);
         return isDone ? [] : [update];
+      }
+      if (this.blockedIn(app.id, update.images).length > 0) {
+        return [
+          {
+            ...update,
+            problem: "You went back from this version.",
+            blocked: true,
+            waiting: undefined,
+          },
+        ];
       }
       const problem = owned.some((apps) => apps.size > 1 || !apps.has(app.id))
         ? "It changes more than this app, so it can't be accepted here."

@@ -4,6 +4,7 @@ import type { SampleKind } from "../../core/settings.ts";
 import type {
   Alert,
   App,
+  AppAction,
   AppLink,
   AppService,
   Automation,
@@ -14,7 +15,8 @@ import type {
   RunState,
   Vm,
 } from "../../core/types.ts";
-import { composeFilesOf, fileOf } from "./files.ts";
+import { type Folder, makeFolder } from "./data.ts";
+import { composeFilesOf, declarationOf, fileOf } from "./files.ts";
 
 /** Everything that the pretend homelab holds. The drivers change it in place. */
 export type Homelab = {
@@ -31,10 +33,24 @@ export type Homelab = {
   proposals: Proposal[];
   /** What Git has for an app and nobody has installed yet, by the id of the app. */
   undeployed: Map<string, Undeployed>;
-  /** What Git has, by the id of the app and then by the name of the file. */
-  files: Map<string, Map<string, string>>;
-  /** How often each app was started from its files. That stands for the commit that it runs. */
-  starts: Map<string, number>;
+  /** Every file in Git, with its text. */
+  git: Map<string, string>;
+  /** The ids of all commits, the newest last. */
+  commits: string[];
+  /** The Compose files of each app. */
+  files: Map<string, string[]>;
+  /** The commit that each app was last started from. */
+  runs: Map<string, string>;
+  /** The apps whose containers were removed. */
+  down: Set<string>;
+  /** Accepted versions that an app runs. Git can go back from them. */
+  arrived: Proposal[];
+  /** The stored passwords. Nothing here needs their values. */
+  secrets: Map<string, { mark: string }>;
+  /** The folders with the data of apps. */
+  folders: Folder[];
+  /** Tells the storage system of the home server to look at its pools again. */
+  dataChanged: () => void;
 };
 export type Proposal = { update: ProposedUpdate; notes?: string };
 
@@ -52,11 +68,56 @@ const workshop = "workshop-server";
 /** This one ignores every request to shut down. */
 export const stubbornVm = "Old accounting";
 
+const paperless = "ghcr.io/paperless-ngx/paperless-ngx:2.20.3";
+
+/** What the folders of the apps hold, in GB. Films, photos and the like are somewhere else. */
+const dataSizes: Record<string, number> = {
+  [`${home}/jellyfin`]: 4.1,
+  [`${home}/immich`]: 190,
+  [`${home}/nextcloud`]: 640,
+  [`${home}/syncthing`]: 170,
+  [`${home}/paperless-ngx`]: 62,
+  [`${home}/grafana`]: 31,
+  [`${home}/media`]: 3.1,
+  [`${home}/mealie`]: 2.4,
+  [`${cloud}/forgejo`]: 6.3,
+};
+
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
+const firstCommit = contentId("The first commit");
+
 export function buildHomelab(kind: SampleKind): Homelab {
+  const allApps = kind === "empty" ? [] : apps();
+  const composeFiles = allApps.map(
+    (app) => [app.id, composeFilesOf(app)] as const,
+  );
+  const git = new Map(
+    composeFiles.flatMap(([id, files]) => [
+      ...files,
+      [declarationOf(id), `[[stack]]\nname = "${id.split("/")[1]}"\n`],
+    ]),
+  );
+  const install = {
+    git,
+    commits: [firstCommit],
+    files: new Map(
+      composeFiles.map(([id, files]) => [id, files.map(([file]) => file)]),
+    ),
+    runs: new Map(allApps.map(({ id }) => [id, firstCommit])),
+    down: new Set<string>(),
+    arrived: [],
+    secrets: new Map(),
+    folders: allApps
+      .filter(({ machineId }) => machineId !== workshop)
+      .map(({ id, machineId }) =>
+        makeFolder(machineId, id.split("/")[1]!, (dataSizes[id] ?? 0.2) * GB),
+      ),
+    dataChanged: () => {},
+  } satisfies Partial<Homelab>;
   if (kind === "empty") {
     return {
+      ...install,
       machines: machines().filter(({ id }) => id === home),
       apps: [],
       bookmarks: [],
@@ -68,15 +129,10 @@ export function buildHomelab(kind: SampleKind): Homelab {
       configSources: [],
       proposals: [],
       undeployed: new Map(),
-      files: new Map(),
-      starts: new Map(),
     };
   }
-  const allApps = apps();
-  const files = new Map(
-    allApps.map((app) => [app.id, new Map(composeFilesOf(app))]),
-  );
   const homelab: Homelab = {
+    ...install,
     machines: machines(),
     apps: allApps,
     bookmarks: [
@@ -100,9 +156,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
     automations: automations(),
     configSources: configSources(),
     proposals: proposals(),
-    undeployed: new Map([[nextcloud, memoryChange(files)]]),
-    files,
-    starts: new Map(),
+    undeployed: new Map([[nextcloud, memoryChange(git)]]),
   };
   return kind === "calm" ? calm(homelab) : homelab;
 }
@@ -145,6 +199,17 @@ export function setAppState(app: App, state: RunState): void {
   for (const service of app.services.slice(1)) service.state = "running";
 }
 
+/** This version never gets healthy, so that someone can go back from it. */
+const brokenImage = "ghcr.io/immich-app/immich-server:v2.5.0";
+
+/** Paperless-ngx only works again after a stop, or with the version before. */
+export const startsBadly = (app: App, action: AppAction): boolean =>
+  app.services.some(
+    ({ image }) =>
+      image === brokenImage ||
+      (image === paperless && action !== "start" && action !== "stop"),
+  );
+
 /** What an app offers depends on its state, and on whether SnakeDen itself needs it. */
 export function withActions(app: App, proposals: Proposal[]): App {
   const isNeeded = app.name === "Caddy";
@@ -165,6 +230,8 @@ export function withActions(app: App, proposals: Proposal[]): App {
     actions: actions[app.state].filter(
       (action) => !isNeeded || action !== "stop",
     ),
+    // Nothing can be removed from a machine that is off.
+    ...(!isNeeded && app.machineId !== workshop && { removable: true }),
   };
 }
 
@@ -178,7 +245,7 @@ function machines(): Machine[] {
       id: home,
       name: "Home server",
       online: true,
-      capabilities: ["apps", "storage", "vms"],
+      capabilities: ["apps", "installs"],
       cpuUse: 0.18,
       memory: { usedBytes: 21 * GiB, totalBytes: 32 * GiB },
       disks: [
@@ -190,7 +257,7 @@ function machines(): Machine[] {
       id: cloud,
       name: "Cloud server",
       online: true,
-      capabilities: ["apps"],
+      capabilities: ["apps", "installs"],
       cpuUse: 0.07,
       memory: { usedBytes: 2.3 * GiB, totalBytes: 4 * GiB },
       disks: [
@@ -292,7 +359,7 @@ function apps(): App[] {
       "Files",
       "Scanned letters and invoices",
       {
-        web: "ghcr.io/paperless-ngx/paperless-ngx:2.20.3",
+        web: paperless,
         database: "postgres:18-alpine",
         cache: "redis:8-alpine",
       },
@@ -365,7 +432,7 @@ function apps(): App[] {
 
 const nextcloud = `${home}/nextcloud`;
 
-const memoryChange = (files: Homelab["files"]): Undeployed => ({
+const memoryChange = (git: Homelab["git"]): Undeployed => ({
   id: "memory",
   files: [
     {
@@ -381,9 +448,7 @@ const memoryChange = (files: Homelab["files"]): Undeployed => ({
     },
   ],
   contents: {
-    [fileOf(nextcloud)]: contentId(
-      files.get(nextcloud)!.get(fileOf(nextcloud))!,
-    ),
+    [fileOf(nextcloud)]: contentId(git.get(fileOf(nextcloud))!),
   },
 });
 
@@ -449,6 +514,21 @@ Turn off apps that don't support version 33 yet. The first start converts the da
       { miniflux: "miniflux/miniflux:2.2.16" },
       ["2.2.15", "2.2.16"],
       { problem: "One of its checks failed. Look at it before you go on." },
+    ),
+    propose(
+      44,
+      `${home}/immich`,
+      {
+        server: brokenImage,
+        "machine-learning": "ghcr.io/immich-app/immich-machine-learning:v2.5.0",
+      },
+      ["v2.4.1", "v2.5.0"],
+      {
+        notes: `v2.5.0
+
+- Albums can be sorted by hand
+- The map loads faster with many photos`,
+      },
     ),
   ];
 }

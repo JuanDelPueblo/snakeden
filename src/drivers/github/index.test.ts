@@ -388,6 +388,77 @@ test("a merge whose answer got lost counts, and a new den knows of it", async ()
   expect(github.mergeBodies).toHaveLength(1);
 });
 
+const newImage = { app: "jellyfin/jellyfin:10.11.5" };
+const losePut = (name: string) =>
+  name.startsWith("PUT")
+    ? Promise.resolve(new Response("", { status: 502 }))
+    : undefined;
+const filmsInGit = `example/homelab@main:${films}`;
+
+test("a version that was taken back is forgotten, and others stay", async () => {
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  await den.accept(id, commit);
+  await github.push("main", { [films]: compose("jellyfin/jellyfin:10.11.4") });
+
+  await den.driver.withdraw([filmsInGit], { app: "jellyfin/jellyfin:9" });
+  await den.driver.withdraw([`example/homelab@main:${photos}`], newImage);
+  expect(den.state.updates).toMatchObject([{ id, accepted: true }]);
+  await den.driver.withdraw([filmsInGit], newImage);
+  expect(den.state.updates).toEqual([]);
+  await den.end();
+  expect(await startDriver().until(() => true)).toEqual([]);
+});
+
+test("a merge without a known end can't be taken back until GitHub tells", async () => {
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  // GitHub gets the request, but carries it out only much later.
+  github.intercept(losePut);
+  await expect(den.accept(id, commit)).rejects.toThrow("stopped answering");
+  const withdraw = () => den.driver.withdraw([filmsInGit], newImage);
+  await expect(withdraw()).rejects.toThrow("GitHub hasn't said yet");
+
+  // GitHub itself can't be asked.
+  github.intercept(() => Promise.resolve(new Response("", { status: 503 })));
+  await expect(withdraw()).rejects.toThrow("problem of its own");
+  github.intercept(() => undefined);
+
+  // The late merge has brought the version back, so forgetting it would be wrong.
+  expect((await github.mergeLate(12)).status).toBe(200);
+  await expect(withdraw()).rejects.toThrow("got into Git only now");
+  expect(den.state.updates).toMatchObject([{ id, accepted: true }]);
+  await github.push("main", { [films]: compose("jellyfin/jellyfin:10.11.4") });
+  await withdraw();
+  expect(den.state.updates).toEqual([]);
+});
+
+test("a late merge that was overwritten already, or never came, is settled", async () => {
+  for (const isMerged of [true, false]) {
+    const number = isMerged ? 7 : 8;
+    const commit = await github.propose(number, {
+      files: { [films]: compose(newImage.app) },
+    });
+    const den = startDriver();
+    const own = `${repo}#${number}`;
+    await den.until((all) => all.some((one) => one.id === own));
+    github.intercept(losePut);
+    await expect(den.accept(own, commit)).rejects.toThrow("stopped answering");
+    // Only `withdraw` looks at GitHub now.
+    await den.end();
+    if (isMerged) await github.mergeLate(number);
+    else github.close(number);
+    await github.push("main", {
+      [films]: compose("jellyfin/jellyfin:10.11.4"),
+    });
+    await den.driver.withdraw([filmsInGit], newImage);
+    expect(database.query("SELECT * FROM accepted_updates").all()).toEqual([]);
+    expect(await startDriver().until(() => true)).toEqual([]);
+  }
+});
+
 test("an answer that breaks off in the middle is no answer", async () => {
   const half = () => new Response('{"merged": tr');
   const commit = await proposeFilms();
