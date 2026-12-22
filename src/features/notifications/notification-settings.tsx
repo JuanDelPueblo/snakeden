@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import {
   BellIcon,
   EllipsisVerticalIcon,
@@ -11,8 +12,8 @@ import { type SubmitEvent, useEffect, useState } from "react";
 import { Problem } from "@/core/drivers.ts";
 import { load, send } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
-import { List } from "@/web/components/list.tsx";
-import { ProblemNote } from "@/web/components/notes.tsx";
+import { List, ListRow } from "@/web/components/list.tsx";
+import { LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
@@ -20,6 +21,7 @@ import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogFooter,
   DialogHeader,
@@ -75,47 +77,53 @@ export function NotificationSettings() {
     if (connected) void reload();
   }, [connected]);
 
+  // The one in the person's hand comes first.
+  const sorted = devices?.toSorted(
+    (a, b) => Number(b === own) - Number(a === own),
+  );
   return (
     <>
-      <SectionCard title="Notifications on this device">
-        {problem ? (
-          <ProblemNote
-            action={
-              <Button variant="outline" size="sm" onClick={reload}>
-                Try again
-              </Button>
-            }
-          >
-            {problem}
-          </ProblemNote>
-        ) : (
-          <ThisDevice
-            isKnown={devices !== undefined}
-            own={own}
-            onChange={reload}
-          />
+      <SectionCard title="Notifications" padded={false}>
+        {problem && (
+          <div className="px-4 pb-4">
+            <ProblemNote
+              action={
+                <Button variant="outline" size="sm" onClick={reload}>
+                  Try again
+                </Button>
+              }
+            >
+              {problem}
+            </ProblemNote>
+          </div>
+        )}
+        {!sorted && !problem && <ListSkeleton rows={1} />}
+        {sorted && !own && (
+          <div className="px-4 pb-4">
+            <TurnOn onChange={reload} />
+          </div>
+        )}
+        {sorted && sorted.length > 0 && (
+          <div className={cn(!own && "border-t border-border/70")}>
+            <List label="Devices with notifications">
+              {sorted.map((device) => (
+                <DeviceRow
+                  key={device.id}
+                  device={device}
+                  isOwn={device === own}
+                  onChange={reload}
+                />
+              ))}
+            </List>
+          </div>
         )}
       </SectionCard>
-      {devices && devices.length > 0 && (
-        <SectionCard title="Devices with notifications" padded={false}>
-          <List>
-            {devices.map((device) => (
-              <DeviceRow
-                key={device.id}
-                device={device}
-                isOwn={device === own}
-                onChange={reload}
-              />
-            ))}
-          </List>
-        </SectionCard>
-      )}
       <SectionCard
         title="What to notify about"
         description="The rest only shows up in Activity."
         padded={false}
       >
-        {!sources && <ListSkeleton rows={3} />}
+        {!sources && <ListSkeleton rows={4} />}
         <List>
           {sources?.map((source) => (
             <SourceRow key={source.id} source={source} onChange={setSources} />
@@ -126,15 +134,8 @@ export function NotificationSettings() {
   );
 }
 
-function ThisDevice({
-  isKnown,
-  own,
-  onChange,
-}: {
-  isKnown: boolean;
-  own?: PushDevice;
-  onChange: () => Promise<void>;
-}) {
+/** For a browser that isn't in the list. The switch in the list does the rest. */
+function TurnOn({ onChange }: { onChange: () => Promise<void> }) {
   const ability = useAbility();
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -153,20 +154,6 @@ function ThisDevice({
       } else if (Notification.permission !== "denied") {
         setProblem("The browser didn't get an answer. Try again.");
       }
-      await onChange();
-    } catch (error) {
-      setProblem(messageOf(error));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  async function stop() {
-    if (!own) return;
-    setPending(true);
-    setProblem(undefined);
-    try {
-      await removeDevice(own, true);
       await onChange();
     } catch (error) {
       setProblem(messageOf(error));
@@ -201,23 +188,12 @@ function ThisDevice({
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <p className="min-w-0 grow basis-60 text-muted-foreground">
-          {own
-            ? own.push
-              ? "On, also when SnakeDen is closed."
-              : "Paused. Turn them back on in the list below."
-            : "Get alerts and messages here, also when SnakeDen is closed."}
+          Get alerts and messages on this device, also when SnakeDen is closed.
         </p>
-        {own ? (
-          <Button variant="outline" disabled={pending} onClick={stop}>
-            {pending && <Spinner />}
-            Turn off notifications
-          </Button>
-        ) : (
-          <Button disabled={pending || !isKnown} onClick={start}>
-            {pending ? <Spinner /> : <BellIcon />}
-            Turn on notifications
-          </Button>
-        )}
+        <Button disabled={pending} onClick={start}>
+          {pending ? <Spinner /> : <BellIcon />}
+          Turn on notifications
+        </Button>
       </div>
       {problem && (
         <div role="alert">
@@ -262,90 +238,98 @@ function DeviceRow({
   }
 
   return (
-    <li className="flex min-h-14 items-center gap-3 px-4 py-2.5">
-      <Icon
-        aria-hidden
-        className="mt-0.5 size-4 shrink-0 self-start text-muted-foreground"
-      />
-      <div className="min-w-0 grow">
-        <h3 className="font-medium [overflow-wrap:anywhere]">{name}</h3>
-        <p className="text-muted-foreground">
-          {isOwn && "This device. "}
-          {!push && "Paused. "}
-          Added <RelativeTime at={addedAt} />
-        </p>
-        {problem && (
-          <p className="mt-1 border-l-2 border-warning pl-3">{problem}</p>
-        )}
-      </div>
-      <Switch
-        aria-label={`Notifications on ${name}`}
-        checked={push}
-        disabled={pending}
-        onCheckedChange={(push) =>
-          change(() => send(`${devicesPath}/change`, { id, push }))
+    <>
+      <ListRow
+        icon={
+          <Icon aria-hidden className="size-5 shrink-0 text-muted-foreground" />
+        }
+        title={name}
+        detail={
+          <>
+            {isOwn ? "This device, added " : "Added "}
+            <RelativeTime at={addedAt} />
+            {problem && (
+              <span className="mt-0.5 flex items-start gap-1.5 text-foreground">
+                <LevelIcon level="warning" className="mt-0.5" />
+                {problem}
+              </span>
+            )}
+          </>
+        }
+        actions={
+          <>
+            <Switch
+              aria-label={`Notifications on ${name}`}
+              checked={push}
+              disabled={pending}
+              onCheckedChange={(push) =>
+                change(() => send(`${devicesPath}/change`, { id, push }))
+              }
+              className="mr-2"
+            />
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    disabled={pending}
+                    aria-label={`More for ${name}`}
+                    className="-mr-2 text-muted-foreground"
+                  />
+                }
+              >
+                {pending ? <Spinner /> : <EllipsisVerticalIcon />}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-auto min-w-44">
+                <DropdownMenuItem
+                  onClick={() =>
+                    change(async () => {
+                      await send(`${devicesPath}/test`, { id });
+                      toast.add({
+                        type: "success",
+                        title: `Test sent to ${name}`,
+                        description: "It can take up to 30 seconds to show up.",
+                      });
+                    })
+                  }
+                >
+                  <SendIcon />
+                  Send test
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setRenaming(true)}>
+                  <PencilIcon />
+                  Rename device
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() =>
+                    confirm({
+                      title: `Remove ${name}?`,
+                      action: "Remove device",
+                      destructive: true,
+                      async run() {
+                        await removeDevice(device, isOwn);
+                        await onChange();
+                      },
+                    })
+                  }
+                >
+                  <Trash2Icon />
+                  Remove device
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
         }
       />
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon"
-              disabled={pending}
-              aria-label={`Actions for ${name}`}
-              className="-mr-2"
-            />
-          }
-        >
-          {pending ? <Spinner /> : <EllipsisVerticalIcon />}
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem
-            onClick={() =>
-              change(async () => {
-                await send(`${devicesPath}/test`, { id });
-                toast.add({
-                  type: "success",
-                  title: `Test sent to ${name}`,
-                  description: "It can take up to 30 seconds to show up.",
-                });
-              })
-            }
-          >
-            <SendIcon />
-            Send test
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => setRenaming(true)}>
-            <PencilIcon />
-            Rename
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            variant="destructive"
-            onClick={() =>
-              confirm({
-                title: `Remove ${name}?`,
-                action: "Remove device",
-                destructive: true,
-                async run() {
-                  await removeDevice(device, isOwn);
-                  await onChange();
-                },
-              })
-            }
-          >
-            <Trash2Icon />
-            Remove
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
       <RenameDialog
         device={device}
         open={renaming}
         onOpenChange={setRenaming}
         onChange={onChange}
       />
-    </li>
+    </>
   );
 }
 
@@ -381,7 +365,7 @@ function RenameDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent showCloseButton={false}>
         <form onSubmit={save} className="grid gap-4">
           <DialogHeader>
             <DialogTitle>Rename device</DialogTitle>
@@ -393,7 +377,6 @@ function RenameDialog({
             defaultValue={name}
             maxLength={60}
             required
-            className="pointer-coarse:h-10"
           />
           {problem && (
             <p role="alert" className="text-destructive">
@@ -401,6 +384,9 @@ function RenameDialog({
             </p>
           )}
           <DialogFooter>
+            <DialogClose render={<Button variant="outline" />}>
+              Cancel
+            </DialogClose>
             <Button type="submit" disabled={pending}>
               {pending && <Spinner />}
               Save name
@@ -436,7 +422,7 @@ function SourceRow({
 
   return (
     <li>
-      <label className="flex min-h-12 cursor-pointer items-center gap-4 px-4 py-2 transition-colors hover:bg-muted/60">
+      <label className="flex min-h-14 cursor-pointer items-center gap-4 px-4 py-2.5 transition-colors hover:bg-muted/60">
         <span className="min-w-0 grow [overflow-wrap:anywhere]">
           <span className="block font-medium">{name}</span>
           {id.startsWith("topic:") && (

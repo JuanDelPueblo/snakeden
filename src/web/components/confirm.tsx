@@ -103,7 +103,7 @@ export function ConfirmDialog() {
         )}
         {problem && (
           <div role="alert">
-            <ProblemNote level="critical">{problem}</ProblemNote>
+            <ProblemNote>{problem}</ProblemNote>
           </div>
         )}
         <AlertDialogFooter>

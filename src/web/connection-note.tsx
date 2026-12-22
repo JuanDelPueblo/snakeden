@@ -38,7 +38,7 @@ export function ConnectionNote() {
           <button
             type="button"
             onClick={connect}
-            className="min-h-7 rounded-md px-1.5 font-medium whitespace-nowrap underline underline-offset-3"
+            className="relative min-h-7 rounded-md px-1.5 font-medium pointer-coarse:after:absolute pointer-coarse:after:-inset-2 whitespace-nowrap underline underline-offset-3"
           >
             Try again
           </button>

@@ -1,13 +1,24 @@
 import { cn } from "cn";
-import { useState } from "react";
+import { useReducer, useState } from "react";
 
 const sizes = {
   sm: "size-6 rounded-md text-xs",
   md: "size-9 rounded-lg text-sm",
   lg: "size-12 rounded-xl text-lg",
 };
+const plates = {
+  sm: "dark:bg-foreground/85 dark:p-0.5",
+  md: "dark:bg-foreground/85 dark:p-1",
+  lg: "dark:bg-foreground/85 dark:p-1.5",
+};
 
-/** The picture of an app or bookmark. Without one, or when it doesn't load, its first letter. */
+/** What is known about each picture, by its address. "closed" is one whose site lets nobody look. */
+const looks = new Map<string, "dark" | "fine" | "closed">();
+
+/**
+ * The picture of an app or bookmark. Without one, or when it doesn't load, its first letter. Many
+ * pictures are black, so in the dark theme those get a light plate.
+ */
 export function AppIcon({
   name,
   src,
@@ -20,20 +31,37 @@ export function AppIcon({
   className?: string;
 }) {
   const [broken, setBroken] = useState<string>();
+  const [, draw] = useReducer((count: number) => count + 1, 0);
   const box = cn("shrink-0", sizes[size], className);
   if (src && src !== broken) {
+    const look = looks.get(src);
+    const isClosed = look === "closed";
     return (
       <img
+        key={isClosed ? "closed" : "open"}
         src={src}
         alt=""
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
-        onError={() => setBroken(src)}
+        // Without this, the browser shows the picture but keeps its colours to itself.
+        crossOrigin={isClosed ? undefined : "anonymous"}
+        onLoad={(event) => {
+          if (looks.has(src)) return;
+          looks.set(src, isDark(event.currentTarget) ? "dark" : "fine");
+          draw();
+        }}
+        onError={() => {
+          if (isClosed) return setBroken(src);
+          looks.set(src, "closed");
+          draw();
+        }}
         className={cn(
+          "object-contain",
+          look === "dark" && plates[size],
+          // A thin light edge has to do where nobody can tell.
+          isClosed && "dark:[filter:drop-shadow(0_0_1px_rgb(255_255_255/0.7))]",
           box,
-          // Many pictures are black. This thin light edge keeps them visible in the dark.
-          "object-contain dark:[filter:drop-shadow(0_0_1px_rgb(255_255_255/0.7))]",
         )}
       />
     );
@@ -49,4 +77,29 @@ export function AppIcon({
       {[...name.trim()][0]?.toUpperCase() ?? "?"}
     </span>
   );
+}
+
+/** Whether most of a picture has too little contrast to be seen on a dark card. */
+function isDark(image: HTMLImageElement): boolean {
+  const side = 24;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = side;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) return false;
+  context.drawImage(image, 0, 0, side, side);
+  const { data } = context.getImageData(0, 0, side, side);
+  const light = (value = 0) => (value / 255) ** 2.2;
+  let visible = 0;
+  let dark = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const alpha = data[i + 3]!;
+    visible += alpha;
+    const luminance =
+      0.2126 * light(data[i]) +
+      0.7152 * light(data[i + 1]) +
+      0.0722 * light(data[i + 2]);
+    // Three to one, the least contrast for a picture, against the colour of a card.
+    if (luminance < 0.13) dark += alpha;
+  }
+  return dark > visible * 0.6;
 }

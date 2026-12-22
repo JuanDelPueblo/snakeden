@@ -15,7 +15,7 @@ export function OutdatedNote({
       title={
         reason === "offline"
           ? `${machine} is offline`
-          : `Couldn't read the newest values from ${machine}`
+          : `Couldn't load what is new on ${machine}`
       }
     >
       {problem}{" "}

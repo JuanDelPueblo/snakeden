@@ -18,6 +18,26 @@ export function List({
   );
 }
 
+/** When something in a row happened. */
+export function RowTime({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      className={cn(
+        "shrink-0 text-[0.8125rem] leading-5 text-muted-foreground",
+        className,
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
 /**
  * One thing in a `List`. With `href` the whole row is a link, and buttons in `actions` still work on
  * their own. An address outside the app opens in a new tab.
@@ -47,7 +67,7 @@ export function ListRow({
     <li
       className={cn(
         "relative flex min-h-14 items-center gap-3 px-4 py-2.5",
-        href && "transition-colors hover:bg-muted/60",
+        href && "transition-colors hover:bg-muted/60 active:bg-muted",
       )}
     >
       {icon}

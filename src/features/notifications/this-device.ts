@@ -81,7 +81,7 @@ async function subscribe(key: string): Promise<PushSubscription> {
     return await pushManager.subscribe(options);
   } catch {
     throw new Problem(
-      "This browser couldn't turn on notifications. Check your connection and that its settings allow push messages, then try again.",
+      "This browser couldn't turn on notifications. Check your connection and try again.",
       0,
     );
   }
@@ -117,7 +117,7 @@ export async function leaveDevices(): Promise<string | undefined> {
     await send("/api/notifications/devices/remove", { id });
     return undefined;
   } catch {
-    return "This device may still be in the list of devices. Remove it in Settings on another one.";
+    return "This device may still get notifications. Remove it in Settings on another device.";
   }
 }
 

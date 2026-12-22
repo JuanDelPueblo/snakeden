@@ -40,7 +40,7 @@ export function PageHeader({
       {back && (
         <Link
           href={back.href}
-          className="-ml-1 inline-flex min-h-8 items-center gap-1 self-start rounded-md px-1 text-muted-foreground hover:text-foreground"
+          className="-ml-1 inline-flex min-h-8 pointer-coarse:min-h-11 items-center gap-1 self-start rounded-md px-1 text-muted-foreground hover:text-foreground"
         >
           <ArrowLeftIcon className="size-4" aria-hidden />
           {back.label}

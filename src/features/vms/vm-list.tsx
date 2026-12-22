@@ -1,19 +1,20 @@
 import { MonitorIcon, PlayIcon } from "lucide-react";
+import { doing } from "@/core/change-words.ts";
 import type { Vm } from "@/core/types.ts";
 import { useAction } from "@/web/api.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
 import { OutdatedNote } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { SectionCard } from "@/web/components/section-card.tsx";
+import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
-import { formatMemory } from "@/web/format.ts";
+import { formatVmSize } from "@/web/format.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { vmPath } from "@/web/paths.ts";
-import { useOutdated } from "@/web/problems.ts";
+import { type Outdated, useOutdated } from "@/web/problems.ts";
 
 export function VmList() {
   const vms = useDen("vms");
@@ -30,14 +31,14 @@ export function VmList() {
       <PageHeader title="VMs" />
       <div className="flex flex-col gap-4">
         {!vms && (
-          <SectionCard title="All VMs" padded={false}>
+          <Card>
             <ListSkeleton />
-          </SectionCard>
+          </Card>
         )}
         {vms?.length === 0 && (
-          <div className="rounded-2xl border border-dashed">
+          <Card>
             <EmptyState icon={<MonitorIcon />} title="No VMs" />
-          </div>
+          </Card>
         )}
         {groups.map(({ id, name, members }) => (
           <MachineVms key={id} id={id} name={name} vms={members} />
@@ -66,15 +67,15 @@ function MachineVms({
       )}
       <List>
         {vms.map((vm) => (
-          <VmRow key={vm.id} vm={vm} isOld={outdated !== undefined} />
+          <VmRow key={vm.id} vm={vm} outdated={outdated} />
         ))}
       </List>
     </SectionCard>
   );
 }
 
-function VmRow({ vm, isOld }: { vm: Vm; isOld: boolean }) {
-  const { id, name, cpus, memoryBytes, state, actions } = vm;
+function VmRow({ vm, outdated }: { vm: Vm; outdated?: Outdated }) {
+  const { id, name, state, actions } = vm;
   const operation = useRunningOperation(id);
   const change = useAction("/api/vms/action");
   return (
@@ -87,20 +88,23 @@ function VmRow({ vm, isOld }: { vm: Vm; isOld: boolean }) {
         />
       }
       title={name}
-      detail={describeSize({ cpus, memoryBytes })}
+      detail={formatVmSize(vm)}
       trailing={
         operation ? (
           <span className="inline-flex items-center gap-1.5 text-muted-foreground">
             <Spinner className="text-primary" />
-            {operation.steps.findLast(({ status }) => status === "running")
-              ?.title ?? operation.title}
+            {doing(operation)}
           </span>
         ) : (
-          <StateBadge state={state} isOld={isOld} />
+          <StateBadge
+            state={state}
+            isOffline={outdated?.reason === "offline"}
+            isOld={outdated !== undefined}
+          />
         )
       }
       actions={
-        !isOld &&
+        !outdated &&
         !operation &&
         actions.includes("start") && (
           <Button
@@ -117,11 +121,4 @@ function VmRow({ vm, isOld }: { vm: Vm; isOld: boolean }) {
       }
     />
   );
-}
-
-export function describeSize({
-  cpus,
-  memoryBytes,
-}: Pick<Vm, "cpus" | "memoryBytes">): string {
-  return `${cpus} ${cpus === 1 ? "processor" : "processors"}, ${formatMemory(memoryBytes)} of memory`;
 }

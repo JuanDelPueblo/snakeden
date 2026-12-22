@@ -1,11 +1,9 @@
-import { cn } from "cn";
 import {
   CircleCheckIcon,
   LogOutIcon,
   MonitorSmartphoneIcon,
   MoonIcon,
   SunIcon,
-  TriangleAlertIcon,
   UnplugIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -13,8 +11,8 @@ import type { Connection } from "@/core/types.ts";
 import { NotificationSettings } from "@/features/notifications/notification-settings.tsx";
 import { leaveDevices } from "@/features/notifications/this-device.ts";
 import { useAction } from "@/web/api.ts";
-import { List } from "@/web/components/list.tsx";
-import { EmptyState } from "@/web/components/notes.tsx";
+import { List, ListRow } from "@/web/components/list.tsx";
+import { EmptyState, LevelIcon } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
@@ -32,15 +30,11 @@ export default function SettingsScreen() {
     <>
       <PageHeader title="Settings" />
       <div className="flex max-w-2xl flex-col gap-4">
-        <SectionCard title="Theme">
-          <ThemePicker />
-        </SectionCard>
-        <NotificationSettings />
-        <SectionCard title="Connections" padded={false}>
-          <Connections />
-        </SectionCard>
         <SectionCard title="This device">
           <div className="divide-y">
+            <Setting title="Theme">
+              <ThemePicker />
+            </Setting>
             <InstallSetting />
             <Setting
               title="Log out"
@@ -62,6 +56,11 @@ export default function SettingsScreen() {
             </Setting>
           </div>
         </SectionCard>
+        <SectionCard title="Connections" padded={false}>
+          <Connections />
+        </SectionCard>
+        {/* These ask the den first and grow when it answers, so nothing comes below them. */}
+        <NotificationSettings />
       </div>
     </>
   );
@@ -80,7 +79,7 @@ const themes: { value: Theme; label: string; icon: ReactNode }[] = [
 function ThemePicker() {
   const theme = useTheme();
   return (
-    <fieldset className="grid gap-2 sm:grid-cols-3">
+    <fieldset className="grid basis-full gap-2 sm:grid-cols-3">
       <legend className="sr-only">Theme</legend>
       {themes.map(({ value, label, icon }) => (
         <label
@@ -105,19 +104,17 @@ function ThemePicker() {
 
 function InstallSetting() {
   const install = useInstall();
-  const installed = isInstalled();
+  if (isInstalled()) return null;
   return (
     <Setting
       title="Install app"
       description={
-        installed
-          ? "Installed on this device."
-          : install
-            ? "Opens in its own window, with an icon among your other apps."
-            : "Open your browser's menu and choose to install this page or add it to the home screen."
+        install
+          ? "Opens in its own window, with an icon among your other apps."
+          : "Open your browser's menu and choose to install this page or add it to the home screen."
       }
     >
-      {!installed && install && (
+      {install && (
         <Button variant="outline" onClick={install}>
           Install app
         </Button>
@@ -132,14 +129,14 @@ function Setting({
   children,
 }: {
   title: string;
-  description: string;
+  description?: string;
   children?: ReactNode;
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-3 first:pt-0 last:pb-0">
       <div className="min-w-0 grow basis-60">
         <h3 className="font-medium">{title}</h3>
-        <p className="text-muted-foreground">{description}</p>
+        {description && <p className="text-muted-foreground">{description}</p>}
       </div>
       {children}
     </div>
@@ -165,41 +162,43 @@ function ConnectionRow({ connection }: { connection: Connection }) {
   const { name, state, problem, answeredAt } = connection;
   const failed = state === "failed";
   return (
-    <li className="flex items-start gap-3 px-4 py-3">
-      {state === "connecting" ? (
-        <Spinner className="mt-0.5 text-muted-foreground" />
-      ) : failed ? (
-        <TriangleAlertIcon
-          aria-hidden
-          className="mt-0.5 size-4 shrink-0 text-warning"
-        />
-      ) : (
-        <CircleCheckIcon
-          aria-hidden
-          className="mt-0.5 size-4 shrink-0 text-primary"
-        />
-      )}
-      <div className="min-w-0 grow">
-        <div className="flex flex-wrap justify-between gap-x-4">
-          <h3 className="font-medium">{name}</h3>
-          <span
-            className={cn(
-              "text-muted-foreground",
-              failed && "font-medium text-warning",
+    <ListRow
+      icon={
+        state === "connecting" ? (
+          <Spinner className="text-muted-foreground" />
+        ) : failed ? (
+          <LevelIcon level="warning" className="mt-0.5 self-start" />
+        ) : (
+          <CircleCheckIcon
+            aria-hidden
+            className="size-4 shrink-0 text-primary"
+          />
+        )
+      }
+      title={name}
+      detail={
+        failed && (
+          <>
+            {problem}
+            {answeredAt && (
+              <span className="block">
+                Last answered <RelativeTime at={answeredAt} />
+              </span>
             )}
-          >
-            {state === "connecting" && "Connecting"}
-            {state === "connected" && "Connected"}
-            {failed && "Not connected"}
-          </span>
-        </div>
-        {problem && <p>{problem}</p>}
-        {failed && answeredAt && (
-          <p className="text-muted-foreground">
-            Last answered <RelativeTime at={answeredAt} />
-          </p>
-        )}
-      </div>
-    </li>
+          </>
+        )
+      }
+      trailing={
+        <span
+          className={
+            failed ? "font-medium text-warning" : "text-muted-foreground"
+          }
+        >
+          {state === "connecting" && "Connecting"}
+          {state === "connected" && "Connected"}
+          {failed && "Not connected"}
+        </span>
+      }
+    />
   );
 }

@@ -112,7 +112,7 @@ function DockedPanel({
         </h2>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           aria-label={wide ? "Make logs narrower" : "Make logs wider"}
           onClick={() => setWide(!wide)}
         >
@@ -120,7 +120,7 @@ function DockedPanel({
         </Button>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           aria-label="Close logs"
           onClick={onClose}
         >

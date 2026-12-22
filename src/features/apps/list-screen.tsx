@@ -1,35 +1,21 @@
-import {
-  BoxesIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  SearchIcon,
-  XIcon,
-} from "lucide-react";
-import { type ReactNode, useDeferredValue, useState } from "react";
+import { BoxesIcon } from "lucide-react";
+import { useDeferredValue, useState } from "react";
 import { useSearchParams } from "wouter";
 import type { App } from "@/core/types.ts";
+import { partsOf } from "@/web/apps.ts";
+import { Choice } from "@/web/components/choice.tsx";
+import { FilterButton } from "@/web/components/filter-button.tsx";
 import { List } from "@/web/components/list.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
+import { SearchField } from "@/web/components/search-field.tsx";
+import { Card } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/web/components/ui/dropdown-menu.tsx";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@/web/components/ui/input-group.tsx";
 import { useDen } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
 import { AppRow } from "./app-row.tsx";
-import { needsAttention, partsOf } from "./describe.ts";
+import { needsAttention } from "./describe.ts";
 import { searchPattern } from "./log-text.ts";
 
 const views = {
@@ -65,14 +51,6 @@ export default function AppsScreen() {
         </>
       )}
     </>
-  );
-}
-
-function Card({ children }: { children: ReactNode }) {
-  return (
-    <div className="overflow-clip rounded-2xl border bg-card text-card-foreground">
-      {children}
-    </div>
   );
 }
 
@@ -120,7 +98,7 @@ function AppList({ apps }: { apps: App[] }) {
         app.description ?? "",
         machineName(app.machineId),
       ];
-      return wanted === "" || match("", wanted, words) > 0;
+      return wanted === "" || match(wanted, words) > 0;
     })
     .sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
 
@@ -142,76 +120,20 @@ function AppList({ apps }: { apps: App[] }) {
       />
       {(apps.length > 1 || isFiltered) && (
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <InputGroup className="h-9 w-auto min-w-0 grow basis-36 bg-card sm:max-w-72 pointer-coarse:h-10">
-            <InputGroupInput
-              aria-label="Filter apps"
-              placeholder="Filter apps"
-              enterKeyHint="done"
-              autoComplete="off"
-              spellCheck={false}
-              value={search}
-              onChange={(event) => setFilter("q", event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") setFilter("q", "");
-                if (event.key === "Enter") event.currentTarget.blur();
-              }}
-            />
-            <InputGroupAddon>
-              <SearchIcon aria-hidden />
-            </InputGroupAddon>
-            {search && (
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton
-                  size="icon-xs"
-                  aria-label="Clear the filter"
-                  onClick={() => setFilter("q", "")}
-                >
-                  <XIcon />
-                </InputGroupButton>
-              </InputGroupAddon>
-            )}
-          </InputGroup>
+          <SearchField
+            label="Filter apps"
+            value={search}
+            onChange={(value) => setFilter("q", value)}
+            className="sm:max-w-72"
+          />
           {(hosts.length > 1 || machineId) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    variant="outline"
-                    className="h-9 min-w-0 bg-card pointer-coarse:h-10"
-                    aria-label={`Machine: ${machineId ? machineName(machineId) : "all"}`}
-                  />
-                }
-              >
-                <span className="max-w-28 truncate sm:max-w-56">
-                  {machineId ? machineName(machineId) : "All machines"}
-                </span>
-                <ChevronDownIcon className="text-muted-foreground" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-auto max-w-72 min-w-44">
-                <DropdownMenuRadioGroup
-                  value={machineId}
-                  onValueChange={(id: string) => setFilter("machine", id)}
-                >
-                  <DropdownMenuRadioItem
-                    closeOnClick
-                    value=""
-                    className="pointer-coarse:min-h-10"
-                  >
-                    All machines
-                  </DropdownMenuRadioItem>
-                  {hosts.map(({ id, name }) => (
-                    <DropdownMenuRadioItem
-                      closeOnClick
-                      key={id}
-                      value={id}
-                      className="pointer-coarse:min-h-10"
-                    >
-                      {name}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <Choice
+              label="Machine"
+              all="All machines"
+              options={hosts}
+              value={machineId}
+              onChange={(id) => setFilter("machine", id)}
+            />
           )}
           {/* On a phone, these go below. */}
           <div className="flex basis-full gap-2 empty:hidden sm:basis-auto">
@@ -221,19 +143,14 @@ function AppList({ apps }: { apps: App[] }) {
               const pressed = show === key;
               if (count === 0 && !pressed) return null;
               return (
-                <Button
+                <FilterButton
                   key={key}
-                  variant="outline"
-                  aria-pressed={pressed}
-                  onClick={() => setFilter("show", pressed ? "" : key)}
-                  className="h-9 bg-card aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground pointer-coarse:h-10"
+                  pressed={pressed}
+                  onChange={(next) => setFilter("show", next ? key : "")}
+                  count={count}
                 >
-                  {pressed && <CheckIcon />}
                   {label}
-                  <span className="text-muted-foreground in-aria-pressed:text-inherit">
-                    {count}
-                  </span>
-                </Button>
+                </FilterButton>
               );
             })}
           </div>
@@ -246,7 +163,7 @@ function AppList({ apps }: { apps: App[] }) {
               <AppRow
                 key={app.id}
                 app={app}
-                machine={machineName(app.machineId)}
+                machine={machines.find(({ id }) => id === app.machineId)}
                 pattern={searchPattern(wanted)}
               />
             ))}

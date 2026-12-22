@@ -3,7 +3,6 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
   PlayIcon,
-  SearchIcon,
   TriangleAlertIcon,
   WorkflowIcon,
 } from "lucide-react";
@@ -16,15 +15,12 @@ import { EmptyState, ProblemNote } from "@/web/components/notes.tsx";
 import { OperationSteps } from "@/web/components/operation-progress.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { RelativeTime, useNow } from "@/web/components/relative-time.tsx";
+import { SearchField } from "@/web/components/search-field.tsx";
+import { Card } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/web/components/ui/input-group.tsx";
-import { formatDate, formatUpcoming } from "@/web/format.ts";
+import { formatDate, formatSchedule, formatUpcoming } from "@/web/format.ts";
 import { lastResult } from "@/web/last-result.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
@@ -44,43 +40,38 @@ export default function AutomationsScreen() {
     ?.filter(
       ({ name, description = "", schedule = "" }) =>
         search.trim() === "" ||
-        match("", search, [name, description, schedule]) > 0,
+        match(search, [name, description, schedule]) > 0,
     )
     // Those that need a look come first.
     .toSorted((a, b) => Number(failed(b)) - Number(failed(a)));
 
   return (
     <>
-      <PageHeader
-        title="Automations"
-        actions={
-          automations &&
-          automations.length >= many && (
-            <InputGroup className="w-[calc(100vw-2rem)] bg-card sm:w-64 pointer-coarse:h-10">
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="search"
-                aria-label="Search automations"
-                placeholder="Search automations"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                className="[&::-webkit-search-cancel-button]:opacity-60 [&::-webkit-search-cancel-button]:grayscale"
-              />
-            </InputGroup>
-          )
-        }
-      />
-      <div className="rounded-2xl border bg-card">
+      <PageHeader title="Automations" />
+      {automations && automations.length >= many && (
+        <div className="mb-3 flex">
+          <SearchField
+            label="Filter automations"
+            value={search}
+            onChange={setSearch}
+            className="sm:max-w-72"
+          />
+        </div>
+      )}
+      <Card>
         {!found && <ListSkeleton />}
         {automations?.length === 0 && (
           <EmptyState icon={<WorkflowIcon />} title="No automations" />
         )}
         {automations && automations.length > 0 && found?.length === 0 && (
           <EmptyState
-            icon={<SearchIcon />}
-            title={`No automation matches "${search.trim()}"`}
+            icon={<WorkflowIcon />}
+            title="No automations match"
+            action={
+              <Button variant="outline" onClick={() => setSearch("")}>
+                Show all automations
+              </Button>
+            }
           />
         )}
         {found && found.length > 0 && (
@@ -94,7 +85,7 @@ export default function AutomationsScreen() {
             ))}
           </List>
         )}
-      </div>
+      </Card>
     </>
   );
 }
@@ -116,7 +107,7 @@ function AutomationRow({
   function run() {
     if (!disruptive) return void start.run({ id });
     confirm({
-      title: `Run "${name}" now?`,
+      title: `Run ${name}?`,
       description,
       action: "Run automation",
       run: () => send(path, { id }),
@@ -131,7 +122,10 @@ function AutomationRow({
         ) : failed ? (
           <TriangleAlertIcon aria-hidden className="size-4 text-warning" />
         ) : last ? (
-          <CircleCheckIcon aria-hidden className="size-4 text-primary" />
+          <CircleCheckIcon
+            aria-hidden
+            className="size-4 text-muted-foreground"
+          />
         ) : (
           <CircleDashedIcon
             aria-hidden
@@ -140,7 +134,7 @@ function AutomationRow({
         )}
       </span>
       <div className="min-w-0 grow">
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 md:grid-cols-[minmax(0,1fr)_13rem_9rem_auto] md:gap-x-6">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 @3xl:grid-cols-[minmax(0,1fr)_13rem_9rem_auto] @3xl:gap-x-6">
           <div className="min-w-0">
             <h2 className="font-medium [overflow-wrap:anywhere]">{name}</h2>
             {description && (
@@ -149,18 +143,20 @@ function AutomationRow({
               </p>
             )}
           </div>
-          {/* On a phone the button is next to the name, and the times are below both. */}
+          {/* In a narrow row the button is next to the name, and the times are below both. */}
           <Button
+            size="sm"
             variant="outline"
+            focusableWhenDisabled
             disabled={running || start.pending}
             aria-label={`Run ${name}`}
             onClick={run}
-            className="md:order-last"
+            className="@3xl:order-last"
           >
             {start.pending ? <Spinner /> : <PlayIcon />}
             Run
           </Button>
-          <div className="col-span-2 flex flex-wrap gap-x-4 md:contents">
+          <div className="col-span-2 flex flex-wrap gap-x-4 @3xl:contents">
             <Next automation={automation} />
             <p
               className={cn(
@@ -174,7 +170,7 @@ function AutomationRow({
                     Started <RelativeTime at={operation.startedAt} />
                   </>
                 ) : (
-                  "Running now"
+                  "Running"
                 )
               ) : last ? (
                 <>
@@ -195,9 +191,9 @@ function AutomationRow({
           <ProblemNote className="mt-2.5">{operation.problem}</ProblemNote>
         )}
         {failed && last?.problem && (
-          <p className="mt-2 max-w-prose border-l-2 border-warning pl-3 whitespace-pre-line [overflow-wrap:anywhere]">
-            {last.problem}
-          </p>
+          <ProblemNote className="mt-2.5">
+            <span className="whitespace-pre-line">{last.problem}</span>
+          </ProblemNote>
         )}
       </div>
     </li>
@@ -224,11 +220,11 @@ function Next({
         <p
           className={cn(
             "text-muted-foreground [overflow-wrap:anywhere]",
-            // A phone has no room for both, and the next time says more.
-            nextRunAt && "max-md:hidden",
+            // A narrow row has no room for both, and the next time says more.
+            nextRunAt && "hidden @3xl:block",
           )}
         >
-          {schedule ?? "No schedule"}
+          {schedule ? formatSchedule(schedule) : "No schedule"}
         </p>
       )}
     </div>

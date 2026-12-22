@@ -1,10 +1,5 @@
 import { cn } from "cn";
-import {
-  CheckCheckIcon,
-  ChevronDownIcon,
-  CloudOffIcon,
-  InboxIcon,
-} from "lucide-react";
+import { CheckCheckIcon, CloudOffIcon, InboxIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   NotificationContent,
@@ -16,13 +11,14 @@ import type {
   NotificationSource,
 } from "@/features/notifications/shared.ts";
 import { load, send, useAction } from "@/web/api.ts";
+import { Choice } from "@/web/components/choice.tsx";
 import { ExpandableRow } from "@/web/components/expandable-row.tsx";
+import { RowTime } from "@/web/components/list.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
-import { formatDate, formatTime } from "@/web/format.ts";
 import { useDen, useLive } from "@/web/live.ts";
-import { Days, LoadMore } from "./days.tsx";
+import { ClockTime, Days, LoadMore } from "./days.tsx";
 import { usePages } from "./pages.ts";
 
 /** Messages from ntfy, alerts and other news in one timeline. */
@@ -55,7 +51,6 @@ export function Inbox() {
         <SourceFilter source={source} onChange={setSource} />
         <Button
           variant="ghost"
-          size="sm"
           disabled={!hasUnread || readAll.pending}
           onClick={() => readAll.run(source ? { source } : {})}
           className="-mr-2"
@@ -74,7 +69,9 @@ export function Inbox() {
       {entries?.length === 0 && (
         <EmptyState
           icon={<InboxIcon />}
-          title={source ? "Nothing from this source yet" : "No messages yet"}
+          title={
+            source ? "No messages from this source yet" : "No messages yet"
+          }
         />
       )}
       <Days
@@ -94,11 +91,6 @@ function NotificationRow({ notification }: { notification: Notification }) {
   const topic = source.match(/^topic:(.*)/s)?.[1];
   // A message without a title already has the topic there.
   const origin = resolvedAt ? "Resolved" : topic === title ? undefined : topic;
-  const time = (
-    <time dateTime={at} title={formatDate(at)}>
-      {formatTime(at)}
-    </time>
-  );
   return (
     <ExpandableRow
       icon={<NotificationIcon notification={notification} />}
@@ -118,16 +110,17 @@ function NotificationRow({ notification }: { notification: Notification }) {
       }
       preview={text}
       detail={
-        <span className="md:hidden">
+        // A narrow row needs its whole width for the title.
+        <RowTime className="@2xl:hidden">
           {origin && `${origin}, `}
-          {time}
-        </span>
+          <ClockTime at={at} />
+        </RowTime>
       }
       trailing={
-        <span className="flex max-w-60 shrink-0 gap-3 text-muted-foreground max-md:hidden">
-          <span className="truncate">{origin}</span>
-          {time}
-        </span>
+        <RowTime className="hidden max-w-60 gap-3 @2xl:flex">
+          {origin && <span className="truncate">{origin}</span>}
+          <ClockTime at={at} />
+        </RowTime>
       }
       onOpen={() => {
         // It stays unread when the den can't be reached, which is no reason to disturb anyone.
@@ -160,24 +153,12 @@ function SourceFilter({
       .catch(() => {});
   }, [connected]);
   return (
-    <div className="relative">
-      <select
-        aria-label="Show messages from"
-        value={source}
-        onChange={(event) => onChange(event.target.value)}
-        className="h-7 max-w-56 cursor-pointer appearance-none truncate rounded-lg border bg-background pr-8 pl-2.5 text-[0.8rem] font-medium outline-none hover:bg-muted focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-popover pointer-coarse:h-9"
-      >
-        <option value="">All sources</option>
-        {sources.map(({ id, name }) => (
-          <option key={id} value={id}>
-            {name}
-          </option>
-        ))}
-      </select>
-      <ChevronDownIcon
-        aria-hidden
-        className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-      />
-    </div>
+    <Choice
+      label="Source"
+      all="All sources"
+      options={sources}
+      value={source}
+      onChange={onChange}
+    />
   );
 }

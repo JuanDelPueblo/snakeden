@@ -1,26 +1,26 @@
 import { cn } from "cn";
 import {
   CircleCheckIcon,
-  CircleHelpIcon,
   type LucideIcon,
-  OctagonAlertIcon,
   ScanSearchIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
-  TriangleAlertIcon,
 } from "lucide-react";
-import { type ReactNode, useId } from "react";
+import type { ReactNode } from "react";
 import { Link } from "wouter";
 import { completeContents, type Content, describeSafety } from "./words.ts";
 import type { Disk, Machine, Pool } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
-import { ProblemNote } from "@/web/components/notes.tsx";
+import { LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
+import { SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
+import { TextLink } from "@/web/components/text-link.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { formatBytes } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { appPath, machinePath } from "@/web/paths.ts";
+import { poolLevel } from "@/web/problems.ts";
 
 export function PoolCard({
   pool,
@@ -29,100 +29,77 @@ export function PoolCard({
   pool: Pool;
   machine: Machine | undefined;
 }) {
-  const { id, name, condition, problem, usage, checkedAt } = pool;
-  const title = useId();
+  const { id, name, problem, usage, checkedAt } = pool;
   const safety = describeSafety(pool);
   const isSafe = pool.toleratesFailures > 0;
   return (
-    <section
+    <SectionCard
       id={id}
-      aria-labelledby={title}
-      className="@container scroll-mt-20 rounded-2xl border bg-card p-4 md:p-5"
+      title={name}
+      description={
+        machine && (
+          <TextLink href={machinePath(machine.id)}>{machine.name}</TextLink>
+        )
+      }
+      action={<Condition pool={pool} />}
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <div className="min-w-0">
-          <h2
-            id={title}
-            className="text-lg font-semibold [overflow-wrap:anywhere]"
-          >
-            {name}
-          </h2>
-          {machine && (
-            <Link
-              href={machinePath(machine.id)}
-              className="text-muted-foreground underline-offset-3 hover:text-foreground hover:underline"
-            >
-              {machine.name}
-            </Link>
-          )}
-        </div>
-        <Condition condition={condition} />
-      </div>
-      {problem && (
-        <ProblemNote
-          className="mt-3"
-          level={
-            condition === "failed" || (condition === "degraded" && !isSafe)
-              ? "critical"
-              : "warning"
-          }
-        >
-          {problem}
-        </ProblemNote>
-      )}
-      <UsageBar className="mt-4" label="Space in use" usage={usage} />
-      <ul className="mt-4 flex flex-wrap gap-x-6 gap-y-2">
-        {safety && (
-          <Fact
-            icon={isSafe ? ShieldCheckIcon : ShieldAlertIcon}
-            tone={isSafe ? undefined : "text-warning"}
-          >
-            {safety}
-          </Fact>
+      <div className="flex flex-col gap-4">
+        {problem && (
+          <ProblemNote level={poolLevel(pool)}>{problem}</ProblemNote>
         )}
-        <Fact icon={ScanSearchIcon}>
-          {checkedAt ? (
-            <>
-              Checked for damage <RelativeTime at={checkedAt} />
-            </>
-          ) : (
-            "No check for damage on record"
+        <UsageBar label="Space in use" usage={usage} />
+        <ul className="flex flex-wrap gap-x-6 gap-y-2">
+          {safety && (
+            <Remark
+              icon={isSafe ? ShieldCheckIcon : ShieldAlertIcon}
+              tone={isSafe ? undefined : "text-warning"}
+            >
+              {safety}
+            </Remark>
           )}
-        </Fact>
-      </ul>
-      <div className="mt-5 grid gap-x-10 gap-y-6 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <Contents pool={pool} />
-        <Disks disks={pool.disks} />
+          <Remark icon={ScanSearchIcon}>
+            {checkedAt ? (
+              <>
+                Checked for damage <RelativeTime at={checkedAt} />
+              </>
+            ) : (
+              "Not checked for damage yet"
+            )}
+          </Remark>
+        </ul>
+        <div className="mt-1 grid gap-x-10 gap-y-6 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          <Contents pool={pool} />
+          <Disks disks={pool.disks} />
+        </div>
       </div>
-    </section>
+    </SectionCard>
   );
 }
 
-const conditions: Record<
-  Pool["condition"],
-  { label: string; icon: LucideIcon; tone: string }
-> = {
-  healthy: { label: "Healthy", icon: CircleCheckIcon, tone: "text-primary" },
-  degraded: {
-    label: "Needs attention",
-    icon: TriangleAlertIcon,
-    tone: "text-warning",
-  },
-  failed: { label: "Failed", icon: OctagonAlertIcon, tone: "text-destructive" },
-  unknown: { label: "Unknown", icon: CircleHelpIcon, tone: "" },
-};
-
-function Condition({ condition }: { condition: Pool["condition"] }) {
-  const { label, icon: Icon, tone } = conditions[condition];
+function Condition({ pool }: { pool: Pool }) {
+  const level = poolLevel(pool);
   return (
-    <span className="inline-flex items-center gap-1.5 font-medium">
-      <Icon aria-hidden className={cn("size-4", tone)} />
-      {label}
+    <span className="inline-flex shrink-0 items-center gap-1.5">
+      {level ? (
+        <LevelIcon level={level} />
+      ) : (
+        <CircleCheckIcon aria-hidden className="size-4 text-primary" />
+      )}
+      <span className={level ? "font-medium" : "text-muted-foreground"}>
+        {conditions[pool.condition]}
+      </span>
     </span>
   );
 }
 
-function Fact({
+const conditions: Record<Pool["condition"], string> = {
+  healthy: "Healthy",
+  degraded: "Needs attention",
+  failed: "Failed",
+  unknown: "Unknown",
+};
+
+function Remark({
   icon: Icon,
   tone = "text-muted-foreground",
   children,
@@ -273,11 +250,7 @@ function DiskRow({ disk }: { disk: Disk }) {
             condition === "failed" ? "text-destructive" : "text-warning",
           )}
         >
-          {condition === "failed" ? (
-            <OctagonAlertIcon aria-hidden className="size-4" />
-          ) : (
-            <TriangleAlertIcon aria-hidden className="size-4" />
-          )}
+          <LevelIcon level={condition === "failed" ? "critical" : "warning"} />
           {condition === "failed" ? "Failed" : "Unknown"}
         </span>
       )}

@@ -39,10 +39,10 @@ export function ExpandableRow({
           if (!open) onOpen?.();
           setOpen(!open);
         }}
-        className="flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left transition-colors outline-none hover:bg-foreground/[0.03] focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left transition-colors outline-none hover:bg-muted/60 active:bg-muted focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         {/* Next to the title, where a preview follows below it. */}
-        <span className={cn(!open && preview && "mt-0.5 self-start")}>
+        <span className={cn((preview || detail) && "mt-0.5 self-start")}>
           {icon}
         </span>
         <span className="flex min-w-0 grow flex-wrap items-center gap-x-4 gap-y-0.5">

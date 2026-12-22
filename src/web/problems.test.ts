@@ -63,7 +63,7 @@ test("an offline machine is one problem, whatever follows from it", () => {
   };
   expect(titles(state)).toEqual([
     "home doesn't answer",
-    "three runs only partly",
+    "three is only partly running",
   ]);
   expect(titles({ ...state, alerts: [] })[0]).toBe("home is offline");
 });
@@ -119,7 +119,11 @@ test("what nobody sent an alert for is still a problem", () => {
         },
       ],
     }),
-  ).toEqual(["tank has a problem", "Couldn't load apps", "Back up failed"]);
+  ).toEqual([
+    "Pool tank has a problem",
+    "Couldn't load apps",
+    "Back up failed",
+  ]);
 });
 
 test("storage is outdated when nothing reads it, and only then", () => {

@@ -20,7 +20,7 @@ test("config changes are looked at, agreed to and applied", async ({
   await expect(question.getByRole("list", { name: "Adds" })).toHaveText(
     "Memos on Cloud server",
   );
-  await question.getByRole("button", { name: "Apply and remove 1" }).click();
+  await question.getByRole("button", { name: "Apply changes" }).click();
   await expect(question).toBeHidden();
 
   await expect(page.getByText("Removing Old wiki")).toBeVisible({

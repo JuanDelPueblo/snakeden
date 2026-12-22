@@ -59,7 +59,7 @@ export function TileGroups({
               <li key={app.id} className="max-w-full">
                 <Link
                   href={appPath(app.id)}
-                  className="flex min-h-8 items-center gap-2 rounded-lg border px-2 py-1 text-muted-foreground transition-colors hover:border-input hover:text-foreground pointer-coarse:min-h-10"
+                  className="flex min-h-8 items-center gap-2 rounded-lg border px-2 py-1 text-muted-foreground transition-colors hover:border-input hover:text-foreground pointer-coarse:min-h-11"
                 >
                   <AppIcon
                     name={app.name}
@@ -171,7 +171,7 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
         <Link
           href={appPath(app.id)}
           aria-label={`Details of ${name}`}
-          className="absolute top-0 right-0 z-10 grid size-10 place-items-center rounded-xl text-muted-foreground/80 transition-colors hover:text-foreground @2xl:top-1/2 @2xl:-translate-y-1/2"
+          className="absolute top-0 right-0 z-10 grid size-11 place-items-center rounded-xl text-muted-foreground/80 transition-colors hover:text-foreground @2xl:top-1/2 @2xl:-translate-y-1/2"
         >
           <InfoIcon aria-hidden className="size-4" />
         </Link>
@@ -195,8 +195,8 @@ function TileState({
   if (state === "running" && !isOffline) return null;
   return (
     <StateBadge
-      state={isOffline ? "unknown" : state}
-      label={isOffline ? "Offline" : undefined}
+      state={state}
+      isOffline={isOffline}
       iconOnly={iconOnly}
       className={cn("rounded-none bg-transparent p-0", className)}
     />
@@ -205,7 +205,10 @@ function TileState({
 
 export function TileSkeleton() {
   return (
-    <div role="status" className={gridLook}>
+    <div
+      role="status"
+      className={cn(gridLook, "animate-in fill-mode-both delay-300 fade-in-0")}
+    >
       <span className="sr-only">Loading</span>
       {Array.from({ length: 12 }, (_, index) => (
         <Skeleton key={index} className="h-[4.25rem] rounded-xl" />

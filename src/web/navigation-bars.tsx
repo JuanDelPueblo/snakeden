@@ -47,7 +47,7 @@ export function Sidebar() {
       <Link
         href="/"
         aria-label="SnakeDen, go to Home"
-        className="mb-3 flex h-9 items-center gap-2.5 rounded-lg px-1.5 text-base font-semibold tracking-tight"
+        className="mb-3 flex h-9 pointer-coarse:h-11 items-center gap-2.5 rounded-lg px-1.5 text-base font-semibold tracking-tight"
       >
         <Mark className="size-6 shrink-0 text-primary" />
         {!narrow && "SnakeDen"}
@@ -63,7 +63,7 @@ export function Sidebar() {
         type="button"
         onClick={toggle}
         aria-expanded={!narrow}
-        className="group relative flex h-9 items-center gap-3 rounded-lg px-2.5 text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+        className="group relative flex h-9 items-center gap-3 rounded-lg px-2.5 text-muted-foreground transition-colors pointer-coarse:h-11 hover:bg-foreground/5 hover:text-foreground"
       >
         <ToggleIcon aria-hidden className="size-4 shrink-0" />
         <Label narrow={narrow}>{narrow ? "Show menu" : "Hide menu"}</Label>
@@ -87,7 +87,7 @@ function SidebarLink({
       href={href}
       aria-current={current ? "page" : undefined}
       className={cn(
-        "group relative flex h-9 items-center gap-3 rounded-lg px-2.5 font-medium transition-colors",
+        "group relative flex h-9 items-center gap-3 rounded-lg px-2.5 font-medium transition-colors pointer-coarse:h-11",
         current
           ? "bg-accent text-accent-foreground"
           : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",

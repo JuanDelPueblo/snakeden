@@ -5,6 +5,8 @@ import {
   formatDuration,
   formatMemory,
   formatRelative,
+  formatSchedule,
+  formatTime,
   formatUpcoming,
 } from "@/web/format.ts";
 
@@ -52,5 +54,14 @@ test("days are told by the calendar", () => {
   expect(formatDay(now - 2 * 3_600_000, now)).toBe("Yesterday");
   expect(formatDay(new Date(2025, 11, 20).getTime(), now)).toBe(
     "Saturday, December 20, 2025",
+  );
+});
+
+test("a schedule shows its time like the rest of the page", () => {
+  expect(formatSchedule("Every day at 03:00 and 18:30")).toBe(
+    `Every day at ${formatTime("2000-01-01T03:00")} and ${formatTime("2000-01-01T18:30")}`,
+  );
+  expect(formatSchedule("On its own schedule (0 3 * * 1)")).toBe(
+    "On its own schedule (0 3 * * 1)",
   );
 });

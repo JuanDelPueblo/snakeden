@@ -2,33 +2,33 @@ import { cn } from "cn";
 import {
   ArrowUpRightIcon,
   CircleArrowUpIcon,
-  CircleCheckIcon,
-  CircleXIcon,
   ScrollTextIcon,
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
-import { Link, useLocation, useParams, useSearchParams } from "wouter";
-import type { App, AppAction, Machine, Operation } from "@/core/types.ts";
+import { useLocation, useParams, useSearchParams } from "wouter";
+import type { App, Machine } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
+import { Fact } from "@/web/components/facts.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
-import { OperationProgress } from "@/web/components/operation-progress.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { RelativeTime } from "@/web/components/relative-time.tsx";
+import { RecentChanges, useResult } from "@/web/components/recent-changes.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
+import { StateCard, useSteadyActions } from "@/web/components/state-card.tsx";
+import { TextLink } from "@/web/components/text-link.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
-import { Skeleton } from "@/web/components/ui/skeleton.tsx";
 import { formatBytes } from "@/web/format.ts";
-import { useDen, useRunningOperation } from "@/web/live.ts";
+import { useDen } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
-import { took } from "@/web/operations.ts";
 import { appPath, machinePath } from "@/web/paths.ts";
-import { actionWords, useAppChange, wordsFor } from "./actions.ts";
+import { describeTrouble } from "@/web/problems.ts";
+import { actionsOf, actionWords, useAppChange } from "./actions.ts";
 import { readImage, serviceRows } from "./describe.ts";
 import { LogPanel } from "./log-panel.tsx";
-import { useRecentOperations } from "./recent-operations.ts";
+
+const back = { href: "/apps", label: "Apps" };
 
 export default function AppScreen() {
   const { machine, name } = useParams<{ machine: string; name: string }>();
@@ -44,10 +44,7 @@ export default function AppScreen() {
   if (!known) {
     return (
       <>
-        <div className="mt-9 mb-5 flex items-center gap-3" aria-hidden>
-          <Skeleton className="size-12 rounded-xl" />
-          <Skeleton className="h-6 w-40" />
-        </div>
+        <PageHeader title="App" back={back} />
         <CardSkeleton />
       </>
     );
@@ -66,75 +63,74 @@ export default function AppScreen() {
 
 function AppPage({ app }: { app: App }) {
   const machine = useDen("machines")?.find(({ id }) => id === app.machineId);
-  const operations = useRecentOperations(app.id);
-  const result = useResult(app.id);
   const logs = useLogsInAddress(app.id);
   const logsButton = useRef<HTMLButtonElement>(null);
   const [main, ...others] = app.links.filter(({ tile }) => !tile);
   const rows = serviceRows(app);
+  const isOffline = machine?.online === false;
   // A single service has nothing to add to what the first card says.
   const showsServices =
     rows.length > 1 ||
     rows.some(
       ({ part, service }) => part || (service && service.state !== app.state),
     );
-  const services = showsServices && <ServicesCard rows={rows} />;
-  const recent = operations.length > 0 && (
-    <RecentCard operations={operations} shownAbove={result?.id} />
-  );
-  const aside = recent || services;
 
   return (
-    <div className="@container">
-      <PageHeader
-        title={app.name}
-        icon={<AppIcon name={app.name} src={app.icon} size="lg" />}
-        description={app.description}
-        back={{ href: "/apps", label: "Apps" }}
-        actions={
-          <>
-            {main && (
-              <OutsideLink href={main.url} look="default">
-                Open app
-              </OutsideLink>
+    <>
+      <div className="@container">
+        <PageHeader
+          title={app.name}
+          icon={<AppIcon name={app.name} src={app.icon} size="lg" />}
+          description={app.description}
+          back={back}
+          actions={
+            <>
+              {main && (
+                <OutsideLink
+                  href={main.url}
+                  // Nobody can open it then, so it isn't what to do next.
+                  look={
+                    isOffline || app.state === "stopped" ? "outline" : "default"
+                  }
+                >
+                  Open app
+                </OutsideLink>
+              )}
+              {others.map(({ url, label }) => (
+                <OutsideLink key={url} href={url} look="outline">
+                  {label}
+                </OutsideLink>
+              ))}
+              <Button
+                ref={logsButton}
+                variant="outline"
+                aria-expanded={logs.open}
+                onClick={logs.toggle}
+              >
+                <ScrollTextIcon />
+                {logs.open ? "Hide logs" : "Show logs"}
+              </Button>
+            </>
+          }
+        />
+        <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
+          <div className="grid min-w-0 gap-4">
+            <AppState
+              app={app}
+              machine={machine}
+              isOffline={isOffline}
+              version={
+                showsServices
+                  ? undefined
+                  : readImage(app.services[0]?.image ?? "").version
+              }
+            />
+            {showsServices && (
+              <ServicesCard rows={rows} isOffline={isOffline} />
             )}
-            {others.map(({ url, label }) => (
-              <OutsideLink key={url} href={url} look="outline">
-                {label}
-              </OutsideLink>
-            ))}
-            <Button
-              ref={logsButton}
-              variant="outline"
-              aria-expanded={logs.open}
-              onClick={logs.toggle}
-            >
-              <ScrollTextIcon />
-              {logs.open ? "Hide logs" : "Show logs"}
-            </Button>
-          </>
-        }
-      />
-      <div
-        className={cn(
-          "grid items-start gap-4",
-          aside && "@4xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]",
-        )}
-      >
-        <div className="grid min-w-0 gap-4">
-          <StateCard
-            app={app}
-            machine={machine}
-            result={result}
-            version={
-              showsServices
-                ? undefined
-                : readImage(app.services[0]?.image ?? "").version
-            }
-          />
-          {recent && services}
+          </div>
+          <RecentChanges kind="app" id={app.id} />
         </div>
-        {aside}
       </div>
       <LogPanel
         app={app}
@@ -144,7 +140,7 @@ function AppPage({ app }: { app: App }) {
           logsButton.current?.focus();
         }}
       />
-    </div>
+    </>
   );
 }
 
@@ -188,62 +184,64 @@ function OutsideLink({
   );
 }
 
-function StateCard({
+function AppState({
   app,
   machine,
+  isOffline,
   version,
-  result,
 }: {
   app: App;
   machine?: Machine;
+  isOffline: boolean;
   version?: string;
-  /** How a change ended that this page saw running. */
-  result?: Operation;
 }) {
   const { change, operation, busy } = useAppChange(app);
-  const actions = useSteadyActions(app, busy);
-  const offline = machine?.online === false;
+  const actions = useSteadyActions(
+    actionsOf(app),
+    busy || app.state === "starting",
+  );
+  const result = useResult(app.id);
+  const trouble = !operation && !result?.problem && describeTrouble(app);
 
   return (
-    <SectionCard title="State">
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <StateBadge state={app.state} />
-            {app.updateAvailable && (
-              <span className="inline-flex items-center gap-1.5">
-                <CircleArrowUpIcon
-                  aria-hidden
-                  className="size-4 text-primary"
-                />
-                Update ready
-              </span>
-            )}
-          </div>
-          {actions.length > 0 && (
-            <div className="flex flex-wrap gap-2 *:grow *:basis-32 @lg:*:grow-0 @lg:*:basis-auto">
-              {actions.map((action) => {
-                const { verb, icon: Icon } = actionWords[action];
-                return (
-                  <Button
-                    key={action}
-                    variant="outline"
-                    disabled={busy}
-                    focusableWhenDisabled
-                    onClick={() => change(action)}
-                  >
-                    <Icon />
-                    {verb} app
-                  </Button>
-                );
-              })}
-            </div>
+    <StateCard
+      state={
+        <>
+          <StateBadge state={app.state} isOffline={isOffline} />
+          {app.updateAvailable && (
+            <span className="inline-flex items-center gap-1.5">
+              <CircleArrowUpIcon aria-hidden className="size-4 text-primary" />
+              Update ready
+            </span>
           )}
-        </div>
-        {offline ? (
+        </>
+      }
+      actions={
+        actions.length > 0 &&
+        actions.map((action) => {
+          const { verb, icon: Icon } = actionWords[action];
+          const isNext = action === "start" && app.state === "stopped";
+          return (
+            <Button
+              key={action}
+              variant={isNext ? "default" : "outline"}
+              disabled={busy}
+              focusableWhenDisabled
+              onClick={() => change(action)}
+            >
+              <Icon />
+              {verb} app
+            </Button>
+          );
+        })
+      }
+      note={
+        isOffline ? (
           <ProblemNote>
-            {machine.name} is offline, so nothing can be done here.
+            {machine?.name} is offline, so nothing can be done here.
           </ProblemNote>
+        ) : trouble ? (
+          <ProblemNote>{trouble}</ProblemNote>
         ) : (
           actions.length === 0 &&
           !busy &&
@@ -252,73 +250,35 @@ function StateCard({
               This app can't be changed from here.
             </p>
           )
-        )}
-        {app.state === "unhealthy" && !operation && !result?.problem && (
-          <ProblemNote>
-            It runs, but its own health check fails. The logs may say why.
-          </ProblemNote>
-        )}
-        {(operation ?? result) && (
-          <div className="border-t pt-4">
-            <OperationProgress operation={(operation ?? result)!} />
-          </div>
-        )}
-        <dl className="flex flex-wrap gap-x-10 gap-y-3 border-t pt-3">
+        )
+      }
+      operation={operation ?? result}
+      facts={
+        <>
           <Fact name="Machine">
             {machine ? (
-              <Link
-                href={machinePath(machine.id)}
-                className="underline-offset-4 hover:underline"
-              >
-                {machine.name}
-              </Link>
+              <TextLink href={machinePath(machine.id)}>{machine.name}</TextLink>
             ) : (
               app.machineId
             )}
           </Fact>
           {version && <Fact name="Version">{version}</Fact>}
           {app.dataBytes !== undefined && (
-            <Fact name="Space used">{formatBytes(app.dataBytes)}</Fact>
+            <Fact name="Space in use">{formatBytes(app.dataBytes)}</Fact>
           )}
-        </dl>
-      </div>
-    </SectionCard>
+        </>
+      }
+    />
   );
 }
 
-function Fact({ name, children }: { name: string; children: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-muted-foreground">{name}</dt>
-      <dd className="font-medium [overflow-wrap:anywhere]">{children}</dd>
-    </div>
-  );
-}
-
-/**
- * The buttons stay where they are while an app changes, although it offers nothing in the middle of
- * that. Otherwise the page would jump and the keyboard would lose its place.
- */
-function useSteadyActions(app: App, busy: boolean): AppAction[] {
-  const [last, setLast] = useState(app.actions);
-  const isBetween =
-    busy || (app.state === "starting" && app.actions.length === 0);
-  if (!isBetween && app.actions !== last) setLast(app.actions);
-  return isBetween ? last : app.actions;
-}
-
-/** How a change ended that this page saw running. */
-function useResult(appId: string): Operation | undefined {
-  const running = useRunningOperation(appId);
-  const [watched, setWatched] = useState<string>();
-  if (running && running.id !== watched) setWatched(running.id);
-  return useDen("operations")?.find(
-    ({ id, target, status }) =>
-      id === watched && target.id === appId && status !== "running",
-  );
-}
-
-function ServicesCard({ rows }: { rows: ReturnType<typeof serviceRows> }) {
+function ServicesCard({
+  rows,
+  isOffline,
+}: {
+  rows: ReturnType<typeof serviceRows>;
+  isOffline: boolean;
+}) {
   return (
     <SectionCard title="Services" padded={false}>
       <List>
@@ -343,65 +303,15 @@ function ServicesCard({ rows }: { rows: ReturnType<typeof serviceRows> }) {
                   {image && <span>{image}</span>}
                 </span>
               }
-              trailing={service && <StateBadge state={service.state} />}
+              trailing={
+                service && (
+                  <StateBadge state={service.state} isOffline={isOffline} />
+                )
+              }
             />
           );
         })}
       </List>
-    </SectionCard>
-  );
-}
-
-function RecentCard({
-  operations,
-  shownAbove,
-}: {
-  operations: Operation[];
-  /** The change whose problem is on the page already. */
-  shownAbove?: string;
-}) {
-  return (
-    <SectionCard title="Recent changes" padded={false}>
-      <ul className="divide-y divide-border/70">
-        {operations.map((operation) => {
-          const { id, status, startedAt, problem } = operation;
-          const { done, verb, doing } = wordsFor(operation);
-          const succeeded = status === "succeeded";
-          const Icon = succeeded ? CircleCheckIcon : CircleXIcon;
-          return (
-            <li key={id} className="flex gap-2.5 px-4 py-2.5">
-              <Icon
-                aria-hidden
-                className={
-                  succeeded
-                    ? "mt-0.5 size-4 shrink-0 text-muted-foreground"
-                    : "mt-0.5 size-4 shrink-0 text-destructive"
-                }
-              />
-              <div className="min-w-0 grow">
-                <div className="flex flex-wrap justify-between gap-x-3">
-                  <span className="font-medium">
-                    {succeeded
-                      ? done
-                      : status === "failed"
-                        ? `Couldn't ${verb.toLowerCase()}`
-                        : `${doing} didn't finish`}
-                  </span>
-                  <span className="text-muted-foreground">
-                    <RelativeTime at={startedAt} />
-                    {succeeded && `, took ${took(operation)}`}
-                  </span>
-                </div>
-                {problem && id !== shownAbove && (
-                  <p className="text-muted-foreground [overflow-wrap:anywhere]">
-                    {problem}
-                  </p>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
     </SectionCard>
   );
 }

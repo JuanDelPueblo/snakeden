@@ -20,7 +20,7 @@ test("a VM starts from the list and restarts after a question", async ({
 
   await expect(page.getByText("Shutting down")).toBeVisible();
   await expect(page.getByRole("button", { name: "Stop VM" })).toBeDisabled();
-  await expect(page.getByText(`${name} restarted`)).toBeVisible({
+  await expect(page.getByText(`${name} restarted in`)).toBeVisible({
     timeout: 10_000,
   });
   await expect(page.getByRole("button", { name: "Stop VM" })).toBeEnabled();

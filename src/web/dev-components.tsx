@@ -206,10 +206,10 @@ export default function DevComponentsScreen() {
                 </Button>
               }
             >
-              It runs, but its own health check fails.
+              It runs, but not as it should. Its logs may say why.
             </ProblemNote>
             <ProblemNote level="critical" title="A disk in fast has failed">
-              Replace nvme1n1. One more failed disk would lose data.
+              Replace nvme1n1. One more failed disk could lose data.
             </ProblemNote>
           </div>
         </SectionCard>

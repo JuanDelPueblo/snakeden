@@ -60,14 +60,25 @@ test("notifications are asked for after a tap, and a device can be renamed and t
   await expect(page.getByText("Notifications are on")).toBeVisible();
 
   const own = page.getByRole("listitem").filter({ hasText: "This device" });
-  await own.getByRole("button", { name: /^Actions for/ }).click();
-  await page.getByRole("menuitem", { name: "Rename" }).click();
+  await own.getByRole("button", { name: /^More for/ }).click();
+  await page.getByRole("menuitem", { name: "Rename device" }).click();
   const name = isMobile ? "Test phone" : "Test laptop";
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByRole("button", { name: "Save name" }).click();
   await expect(own).toContainText(name);
 
-  await page.getByRole("button", { name: "Turn off notifications" }).click();
+  // Its row says all there is to say, so the question whether to turn them on is gone.
+  await expect(start).toBeHidden();
+  const isOn = own.getByRole("switch", { name: `Notifications on ${name}` });
+  await isOn.click();
+  await expect(isOn).not.toBeChecked();
+
+  await own.getByRole("button", { name: `More for ${name}` }).click();
+  await page.getByRole("menuitem", { name: "Remove device" }).click();
+  await page
+    .getByRole("alertdialog", { name: `Remove ${name}?` })
+    .getByRole("button", { name: "Remove device" })
+    .click();
   await expect(own).toBeHidden();
   await expect(start).toBeVisible();
 });
@@ -76,7 +87,7 @@ test("logging out turns notifications off on this device", async ({ page }) => {
   await pretendPush(page);
   await logIn(page, "/settings");
   await page.getByRole("button", { name: "Turn on notifications" }).click();
-  await expect(page.getByText("This device.")).toBeVisible();
+  await expect(page.getByText("This device, added just now")).toBeVisible();
   const removed = page.waitForResponse("/api/notifications/devices/remove");
   await page.getByRole("button", { name: "Log out" }).click();
   expect((await removed).status()).toBe(204);
@@ -113,7 +124,8 @@ test("a new message arrives by itself and can be marked as read", async ({
   // The pretend homelab sends it 20 seconds after its start.
   test.setTimeout(60_000);
   await logIn(page, "/activity");
-  await page.getByLabel("Show messages from").selectOption("doorbell");
+  await page.getByRole("button", { name: "Source: all" }).click();
+  await page.getByRole("menuitemradio", { name: "doorbell" }).click();
   const message = page.getByRole("button", {
     name: "Unread: Someone is at the front door",
   });
@@ -129,7 +141,8 @@ test("a message shows its whole text with links, also on its own page", async ({
   page,
 }) => {
   await logIn(page, "/activity");
-  await page.getByLabel("Show messages from").selectOption("backups");
+  await page.getByRole("button", { name: "Source: all" }).click();
+  await page.getByRole("menuitemradio", { name: "backups" }).click();
   await page.getByRole("button", { name: /laptop hasn't been/ }).click();
   const link = page.getByRole("link", { name: /wiki/ });
   await expect(link).toHaveAttribute(

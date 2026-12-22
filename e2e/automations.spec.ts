@@ -12,7 +12,7 @@ test("an automation that can do harm asks first, and says why it failed", async 
   });
   await row.getByRole("button").click();
   const question = page.getByRole("alertdialog", {
-    name: 'Run "Clean up old images" now?',
+    name: "Run Clean up old images?",
   });
   await question.getByRole("button", { name: "Cancel" }).click();
   await expect(question).toBeHidden();
