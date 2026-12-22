@@ -11,7 +11,7 @@ import { openSocket, socketUrl } from "./socket.ts";
 const authority = makeCertificate({ authority: true });
 const certificates = {
   "a self-signed certificate": makeCertificate(),
-  "an expired certificate": makeCertificate({ days: -1 }),
+  "an expired certificate": makeCertificate({ days: 0 }),
   "a certificate from a private authority": makeCertificate({
     signedBy: authority,
   }),

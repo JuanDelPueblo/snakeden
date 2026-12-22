@@ -40,6 +40,9 @@ export function makeCertificate({
       ...["x509", "-req", "-in", "own.csr", "-out", "own.crt", ...signer],
       ...["-days", `${days}`, "-copy_extensions", "copy"],
     );
+    // Newer versions of openssl refuse a certificate that ended before it began. With 0 days it ends
+    // when it begins, so it has expired a second later.
+    if (days === 0) Bun.sleepSync(1100);
     const print = openssl(
       ...["x509", "-in", "own.crt", "-noout", "-fingerprint", "-sha256"],
     );
