@@ -1,7 +1,7 @@
 import { cn } from "cn";
 import { HardDriveIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import type { Machine, SystemDisk } from "@/core/types.ts";
+import type { Alert, Machine, SystemDisk } from "@/core/types.ts";
 import { useAction } from "@/web/api.ts";
 import { ExpandableRow } from "@/web/components/expandable-row.tsx";
 import { Fact, Facts } from "@/web/components/facts.tsx";
@@ -13,6 +13,7 @@ import { ShowMore } from "@/web/components/show-more.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { formatBytes } from "@/web/format.ts";
+import { useDen } from "@/web/live.ts";
 import { useMachineChange } from "./changes.ts";
 import { describeTest, formatHoursOn, testNames } from "./words.ts";
 
@@ -37,11 +38,17 @@ export function DisksCard({
   disks: SystemDisk[];
   seen: ReactNode;
 }) {
-  // The one that needs a hand must not hide behind "Show all".
-  const sorted = disks.toSorted(
-    (a, b) =>
-      Number(b.condition === "failing") - Number(a.condition === "failing"),
-  );
+  const alerts = useDen("alerts") ?? [];
+  const { outdated } = useMachineChange(machine);
+  /** It says that a disk is too hot. Nobody knows how hot one is in a machine that is silent. */
+  const heatOf = ({ id, condition }: SystemDisk) =>
+    condition === "failing" || outdated
+      ? undefined
+      : alerts.find((one) => one.machineId === machine.id && one.diskId === id);
+  const urgency = (disk: SystemDisk) =>
+    disk.condition === "failing" ? 2 : heatOf(disk) ? 1 : 0;
+  // The ones that need a hand must not hide behind "Show all".
+  const sorted = disks.toSorted((a, b) => urgency(b) - urgency(a));
   return (
     <SectionCard title="Disks" description={seen} padded={false}>
       {disks.length === 0 && (
@@ -51,7 +58,12 @@ export function DisksCard({
         {(shown) => (
           <List>
             {shown.map((disk) => (
-              <DiskRow key={disk.id} machine={machine} disk={disk} />
+              <DiskRow
+                key={disk.id}
+                machine={machine}
+                disk={disk}
+                heat={heatOf(disk)}
+              />
             ))}
           </List>
         )}
@@ -60,17 +72,28 @@ export function DisksCard({
   );
 }
 
-function DiskRow({ machine, disk }: { machine: Machine; disk: SystemDisk }) {
+function DiskRow({
+  machine,
+  disk,
+  heat,
+}: {
+  machine: Machine;
+  disk: SystemDisk;
+  heat?: Alert;
+}) {
   const { name, model, sizeBytes, kind, condition, problem } = disk;
   const { temperatureC, hoursOn, serial, selfTest } = disk;
   const isFailing = condition === "failing";
   const progress = selfTest?.progress;
-  const facts = [model, kinds[kind], sizeBytes > 0 && formatBytes(sizeBytes)];
+  const level = isFailing ? "critical" : heat?.level;
+  // The number stays with its unit.
+  const size = sizeBytes > 0 && formatBytes(sizeBytes).replace(" ", "\u00a0");
+  const facts = [model, kinds[kind], size];
   return (
     <ExpandableRow
       icon={
-        isFailing ? (
-          <LevelIcon level="critical" className="size-5" />
+        level ? (
+          <LevelIcon level={level} className="size-5" />
         ) : (
           <HardDriveIcon
             aria-hidden
@@ -83,8 +106,15 @@ function DiskRow({ machine, disk }: { machine: Machine; disk: SystemDisk }) {
       trailing={
         <span className="flex shrink-0 items-center gap-3 text-muted-foreground">
           {progress !== undefined && <span>Testing</span>}
-          {isFailing && (
-            <span className="font-medium text-destructive">Failing</span>
+          {level && (
+            <span
+              className={cn(
+                "font-medium",
+                level === "critical" ? "text-destructive" : "text-warning",
+              )}
+            >
+              {isFailing ? "Failing" : "Too hot"}
+            </span>
           )}
           {temperatureC !== undefined && <span>{temperatureC} °C</span>}
         </span>
@@ -92,12 +122,10 @@ function DiskRow({ machine, disk }: { machine: Machine; disk: SystemDisk }) {
     >
       <div className="flex flex-col gap-4 pt-1 pr-4 pb-4 pl-12">
         {problem && <ProblemNote level="critical">{problem}</ProblemNote>}
+        {heat && <ProblemNote level={heat.level}>{heat.text}</ProblemNote>}
         <Facts>
-          <Fact name="Condition">
-            <span className={cn(isFailing && "text-destructive")}>
-              {conditions[condition]}
-            </span>
-          </Fact>
+          {/* The row says that already. */}
+          {!isFailing && <Fact name="Condition">{conditions[condition]}</Fact>}
           {hoursOn !== undefined && (
             <Fact name="Running time">{formatHoursOn(hoursOn)}</Fact>
           )}

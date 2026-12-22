@@ -1,5 +1,5 @@
 import type { Alert, Level } from "../../core/types.ts";
-import type { DateReply } from "./pools.ts";
+import type { DateReply } from "./rpc.ts";
 import type { Call } from "./rpc.ts";
 import { cleanReason, duration } from "./words.ts";
 

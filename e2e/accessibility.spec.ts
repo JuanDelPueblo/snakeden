@@ -131,7 +131,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.keyboard.press("Escape");
       await page.goto("/machines/add");
       await page.getByLabel("Name").fill("Garage server");
-      await page.getByRole("button", { name: "Make command" }).click();
+      await page.getByRole("button", { name: "Get command" }).click();
       await expect(page.getByRole("alert")).toBeVisible();
       await check(page, "a name that is taken");
 

@@ -240,7 +240,7 @@ export class Link {
                 `${this.name} can't say how this ended. Check it before you try again.`,
               )
             : new Problem(
-                `The request didn't arrive at ${this.name}. Try again.`,
+                `${this.name} didn't get the request. Try again.`,
                 503,
               ),
         );

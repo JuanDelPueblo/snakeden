@@ -41,8 +41,11 @@ export function alertsOf(
           key: `failing/${disk.id}`,
           level: "critical",
           isAboutStorage: true,
+          diskId: disk.id,
           title: `Disk ${disk.name} in ${name} is failing`,
-          text: disk.problem ?? "Copy its data and replace it.",
+          text: [disk.problem, "Copy its data and replace it."]
+            .filter(Boolean)
+            .join(" "),
         });
       }
       const key = `hot/${disk.id}`;
@@ -51,8 +54,9 @@ export function alertsOf(
         found.push({
           key,
           level,
+          diskId: disk.id,
           title: `Disk ${disk.name} in ${name} is too hot`,
-          text: "Check its fan and the air around it.",
+          text: "Make sure that the fans run and air gets to it.",
         });
       }
     }
@@ -77,7 +81,7 @@ export function alertsOf(
         key: "restart",
         level: "warning",
         title: `${name} needs a restart`,
-        text: "Some updates only work after that.",
+        text: "Some updates only take effect after that.",
         since,
       });
     }
@@ -118,8 +122,7 @@ export function alertsOf(
 
 export const copiedTitle = (name: string) =>
   `Two copies of ${name} are running`;
-export const copiedAdvice =
-  "On the copy, run the command from “Add machine” with a new name.";
+export const copiedAdvice = "Add the copy as a new machine, with another name.";
 
 function heatLevel(
   { temperatureC, hottestC, kind }: DiskReport,

@@ -4,15 +4,17 @@ import { join } from "node:path";
 
 export type Certificate = { cert: string; key: string; sha256: string };
 
-/** Makes a certificate for "localhost" with openssl, which every CI machine has. */
+/** Makes a certificate for this computer with openssl, which every CI machine has. */
 export function makeCertificate({
   signedBy,
   days = 2,
   authority = false,
+  names = "DNS:localhost,IP:127.0.0.1",
 }: {
   signedBy?: Certificate;
   days?: number;
   authority?: boolean;
+  names?: string;
 } = {}): Certificate {
   const folder = mkdtempSync(join(tmpdir(), "snakeden-certificate-"));
   function openssl(...args: string[]): string {
@@ -23,11 +25,12 @@ export function makeCertificate({
 
   try {
     const curve = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1"];
-    const names = ["-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"];
-    if (authority) names.push("-addext", "basicConstraints=critical,CA:TRUE");
+    const extensions = ["-addext", `subjectAltName=${names}`];
+    if (authority)
+      extensions.push("-addext", "basicConstraints=critical,CA:TRUE");
     const subject = `/CN=${crypto.randomUUID()}`;
     openssl(
-      ...["req", ...curve, "-nodes", "-subj", subject, ...names],
+      ...["req", ...curve, "-nodes", "-subj", subject, ...extensions],
       ...["-keyout", "own.key", "-out", "own.csr"],
     );
     let signer = ["-signkey", "own.key"];

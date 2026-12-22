@@ -94,7 +94,7 @@ export function SystemCard({
         )
       }
       operation={changeOf("restart", "update-helper")}
-      facts={<Fact name="Runs">{system.name}</Fact>}
+      facts={<Fact name="Operating system">{system.name}</Fact>}
     />
   );
 }
@@ -108,7 +108,7 @@ function useRestart({ id, name }: Machine, { bootId }: MachineSystem) {
   return () =>
     confirm({
       title: `Restart ${name}?`,
-      description: stops ? "Until it's back, these don't run:" : undefined,
+      description: stops ? "These stop until it's back:" : undefined,
       details: stops && (
         <ul className="flex flex-col gap-2">
           {[...apps, ...vms]

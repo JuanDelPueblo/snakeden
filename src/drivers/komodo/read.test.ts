@@ -275,6 +275,7 @@ test("a machine comes and goes with its apps and alerts", async () => {
   type State = { id: string; name: string; info: { state: string } };
   const home = { id: "s1", name: "home", info: { state: "Ok" } };
   let servers: State[] = [home];
+  let hasAlert = true;
   const stack = (name: string, server_id: string) => ({
     id: name,
     name,
@@ -284,7 +285,7 @@ test("a machine comes and goes with its apps and alerts", async () => {
     ListServers: () => servers,
     ListStacks: () => [stack("films", "s1"), stack("backup", s2)],
     ListAlerts: () => ({
-      alerts: servers.some(({ info }) => info.state !== "Ok")
+      alerts: hasAlert
         ? [
             {
               _id: { $oid: "a1" },
@@ -321,7 +322,11 @@ test("a machine comes and goes with its apps and alerts", async () => {
     expect(await look()).toEqual({ ...onlyHome, apps: ["attic/backup"] });
     expect(reader.awaitsMachine()).toBe(true);
     server.info = { state: "Ok" };
-    expect((await look()).machines).toContain("attic true");
+    // Komodo opened its alert meanwhile and closes it a little later.
+    expect(await look()).toMatchObject({
+      machines: ["home-server true", "attic true"],
+      alerts: [],
+    });
     expect(reader.awaitsMachine()).toBe(false);
     server.info = { state: "NotOk" };
     expect(await look()).toMatchObject({
@@ -329,6 +334,7 @@ test("a machine comes and goes with its apps and alerts", async () => {
       alerts: ["Attic is offline"],
     });
     servers = [home];
+    hasAlert = false;
     expect((await look()).alerts).toEqual(["Komodo doesn't know Attic"]);
     servers = [home, server];
     machines.pop();

@@ -24,15 +24,17 @@ If the den restarts during an operation, it marks the operation as interrupted a
 
 ## Folders
 
-| Folder                 | What it holds                                                                 |
-| ---------------------- | ----------------------------------------------------------------------------- |
-| `src/main.ts`          | Reads the settings and starts the den                                         |
-| `src/start.ts`         | Puts the parts of the den together                                            |
-| `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.           |
-| `src/drivers/<system>` | Everything that knows a vendor. `sample` is a pretend system for development. |
-| `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                    |
-| `src/web`              | The app shell, the shared components, the live state and the service worker   |
-| `e2e`                  | Tests in a real browser, run against the sample system                        |
+| Folder                 | What it holds                                                                                        |
+| ---------------------- | ---------------------------------------------------------------------------------------------------- |
+| `src/main.ts`          | Reads the settings and starts the den                                                                |
+| `src/start.ts`         | Puts the parts of the den together                                                                   |
+| `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.                                  |
+| `src/drivers/<system>` | Everything that knows a vendor. `sample` is a pretend system for development.                        |
+| `src/zfs`              | How a ZFS pool becomes a `Pool`. TrueNAS and the helper share it.                                    |
+| `src/helper`           | The program that runs on a machine that joined. See [Machines that join by themselves](machines.md). |
+| `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                           |
+| `src/web`              | The app shell, the shared components, the live state and the service worker                          |
+| `e2e`                  | Tests in a real browser, run against the sample system                                               |
 
 Features may import from `src/core` and `src/web`, never from each other or from a driver. The one exception is the activity page, which shows the inbox of the notifications. The shell imports from the notifications too, for the settings page and the service worker. Code moves to a shared folder when a second feature needs it.
 
@@ -96,7 +98,7 @@ The den reads its settings from environment variables. The machine list is a TOM
 You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that belongs to SnakeDen alone.
 
 1. In Komodo, open Settings, then Users, and create a service user named `snakeden`. It does not need to be an admin.
-2. On the page of that user, set "Base Permissions on Resource Types" to Execute for Server, Stack, Deployment, Swarm, Procedure, Action, Repo and ResourceSync. Also give it the specific permissions Inspect and Logs for Server, Stack and Deployment, and Processes for Server. Without Inspect, apps have only their names from Komodo, no icons or links, and SnakeDen does not offer to stop them.
+2. On the page of that user, set "Base Permissions on Resource Types" to Execute for Server, Stack, Deployment, Swarm, Procedure, Action, Repo and ResourceSync. Also give it the specific permissions Inspect and Logs for Server, Stack and Deployment, and Processes for Server. Without Inspect, apps have only their names from Komodo, no icons or links, and SnakeDen does not offer to stop them. To [add machines in SnakeDen](machines.md#what-komodo-needs-for-this), also turn on "Create Server Permission".
 3. Create an API key on the same page. Komodo shows the secret once. These are `KOMODO_KEY` and `KOMODO_SECRET`.
 4. For each TrueNAS machine, create a user named `snakeden` in TrueNAS and an API key for it. The roles Readonly Admin and VM Write are enough. This is `TRUENAS_KEY`.
 5. If TrueNAS uses its own certificate, read the fingerprint for `certificate_sha256` on a computer in the same network:

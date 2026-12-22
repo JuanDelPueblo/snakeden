@@ -99,7 +99,7 @@ test("a name that is taken is explained at the field", async ({ page }) => {
   await logIn(page, "/machines/add");
   const field = page.getByLabel("Name");
   await field.fill("garage server");
-  await page.getByRole("button", { name: "Make command" }).click();
+  await page.getByRole("button", { name: "Get command" }).click();
   await expect(page.getByRole("alert")).toContainText("already called");
   await expect(field).toBeFocused();
   await expect(field).toHaveAccessibleDescription(/already called/);
@@ -124,11 +124,11 @@ test("a command can be renewed, and a reload keeps the name", async ({
   );
   await logIn(page, "/machines/add");
   await page.getByLabel("Name").fill("Attic");
-  await page.getByRole("button", { name: "Make command" }).click();
+  await page.getByRole("button", { name: "Get command" }).click();
   await expect(page.getByText("doesn't work anymore")).toBeVisible();
   await expect(page.getByText("example.com/old")).toHaveCount(0);
   isOld = false;
-  await page.getByRole("button", { name: "Make new command" }).click();
+  await page.getByRole("button", { name: "Get new command" }).click();
   await expect(page.getByText("example.com/new")).toBeVisible();
   await expect(page.getByText("Attic won't be able to run apps")).toBeVisible();
 
@@ -136,7 +136,7 @@ test("a command can be renewed, and a reload keeps the name", async ({
   await expect(page.getByLabel("Name")).toBeFocused();
   await page.reload();
   await expect(page.getByLabel("Name")).toHaveValue("Attic");
-  await page.getByRole("button", { name: "Make command" }).click();
+  await page.getByRole("button", { name: "Get command" }).click();
   await expect(page.getByText("Waiting for Attic")).toBeVisible();
   await page.getByRole("main").getByRole("link", { name: "Machines" }).click();
   await expect(title(page, "Machines")).toBeVisible();
@@ -152,7 +152,7 @@ test("a machine from the list learns to show more", async ({
     .getByRole("link", { name: "Show disks and system updates" })
     .click();
   await expect(title(page, "Set up Backup server")).toBeFocused();
-  await page.getByRole("button", { name: "Make command" }).click();
+  await page.getByRole("button", { name: "Get command" }).click();
   await expect(page.getByText("Waiting for Backup server")).toBeVisible();
   await page
     .getByRole("link", { name: "Open Backup server" })
@@ -174,7 +174,7 @@ test("going back and a restart after which an app stays away", async ({
   test.setTimeout(60_000);
   await logIn(page, "/machines/garage-server");
   await expect(
-    page.getByText("Stop Frigate and Duplicati first."),
+    page.getByText("Stop Duplicati and Frigate first."),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Remove machine" }),
@@ -323,7 +323,7 @@ test("the page that sets up a machine notices when it's done", async ({
   await page
     .getByRole("link", { name: "Show disks and system updates" })
     .click();
-  await page.getByRole("button", { name: "Make command" }).click();
+  await page.getByRole("button", { name: "Get command" }).click();
   await expect(page.getByText("Waiting for Shed")).toBeVisible();
   await show({ machines: [{ ...listed, system }] });
   await page.getByRole("link", { name: "Open Shed" }).click();
@@ -407,8 +407,42 @@ test("while a machine is offline, its values stay and only removing works", asyn
   );
 });
 
+test("a disk that is too hot is marked, and comes before healthy ones", async ({
+  page,
+}) => {
+  const disk = (id: string) => ({
+    id,
+    name: `disk-${id}`,
+    sizeBytes: 4e12,
+    kind: "hdd" as const,
+    condition: "healthy" as const,
+    temperatureC: 61,
+  });
+  const disks = [disk("cool"), disk("hot")];
+  const alert = {
+    id: "hot",
+    machineId: "shed",
+    diskId: "hot",
+    source: "helper:shed",
+    level: "warning" as const,
+    title: "Disk disk-hot in Shed is too hot",
+    text: "Make sure that the fans run.",
+    since: ago(1),
+  };
+  const machine = { ...shed, system: { ...system, disks } };
+  const show = await openShed(page, { machines: [machine], alerts: [alert] });
+  const rows = card(page, "Disks").getByRole("button");
+  await expect(rows).toHaveText([/disk-hot.*Too hot/, /disk-cool/]);
+  await expect(rows.last()).not.toContainText("Too hot");
+  // Nobody knows how hot it is in a machine that is off.
+  await show({ machines: [{ ...machine, online: false }], alerts: [alert] });
+  await expect(rows.first()).toContainText("disk-cool");
+  await expect(card(page, "Disks")).not.toContainText("Too hot");
+});
+
 test("a machine that must not be changed says why", async ({ page }) => {
-  const problem = "Two copies of Shed are running, so nothing can be changed.";
+  const problem =
+    "Nothing can be changed while two copies of Shed are running.";
   await openShed(page, {
     machines: [{ ...shed, system: { ...system, problem } }],
   });
@@ -445,7 +479,7 @@ test("a machine that restarts isn't reported as offline", async ({ page }) => {
     title: "Restart Shed",
     target: { kind: "machine", id: "shed", name: "Shed" },
     status: "running",
-    steps: [{ title: "Restarting Shed", status: "running" }],
+    steps: [{ title: "Waiting until it's back", status: "running" }],
     startedAt: ago(0),
   };
   const show = await openShed(page, { machines: [shed] });
@@ -456,6 +490,7 @@ test("a machine that restarts isn't reported as offline", async ({ page }) => {
   await expect(card(page, "System").first()).toContainText("Restarting Shed");
   await expect(page.getByText("Offline since")).toHaveCount(0);
   await expect(page.getByText("Shed is offline")).toHaveCount(0);
+  await expect(page.getByText(/^Last seen/)).toHaveCount(0);
   await expect(card(page, "1 problem needs attention")).toHaveCount(0);
 });
 
@@ -484,7 +519,7 @@ test("the pages of machines fit a small phone, with long names", async ({
   );
   await page.goto("/machines/add");
   await page.getByLabel("Name").fill(long);
-  await page.getByRole("button", { name: "Make command" }).click();
+  await page.getByRole("button", { name: "Get command" }).click();
   await expect(page.getByText(`Waiting for ${long}`)).toBeVisible();
   expect(await extra()).toBeLessThanOrEqual(0);
 });

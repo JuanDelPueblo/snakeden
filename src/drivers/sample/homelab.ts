@@ -308,7 +308,7 @@ function cloudSystem(): SampleSystem {
         source: `sample-system:${cloud}`,
         level: "warning",
         title: "Cloud server needs a restart",
-        text: "Some updates only work after that.",
+        text: "Some updates only take effect after that.",
         since: ago(8 * day),
       },
     ],
@@ -326,10 +326,6 @@ function cloudSystem(): SampleSystem {
       ],
       fileSystems: [
         { path: "/", usage: { usedBytes: 31 * GB, totalBytes: 80 * GB } },
-        {
-          path: "/boot/efi",
-          usage: { usedBytes: 9 * 1e6, totalBytes: 124 * 1e6 },
-        },
       ],
       updates: {
         id: "cloud-14",
@@ -353,11 +349,13 @@ function garageSystem(): SampleSystem {
     title: string,
     text: string,
     since: number,
+    diskId?: string,
   ): Alert => ({
     id: `${source}/${id}`,
     machineId: garage,
     source,
     isAboutStorage: true,
+    diskId,
     level,
     title,
     text,
@@ -371,15 +369,17 @@ function garageSystem(): SampleSystem {
         "failing/garage-1",
         "critical",
         "Disk sda in Garage server is failing",
-        "It has 12 damaged sectors.",
+        "It has 12 damaged sectors. Copy its data and replace it.",
         2 * day,
+        "garage-1",
       ),
       alert(
         "hot/garage-2",
         "warning",
         "Disk sdb in Garage server is too hot",
-        "Check its fan and the air around it.",
+        "Make sure that the fans run and air gets to it.",
         3 * day,
+        "garage-2",
       ),
       alert(
         "full//srv/backups",

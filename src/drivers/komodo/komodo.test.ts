@@ -5,9 +5,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
-import { KomodoClient, Types } from "komodo_client";
+import { KomodoClient } from "komodo_client";
 import {
   komodoNetwork,
+  limitedKey,
   publicUrl,
   pushConfig,
   pushShelfImage,
@@ -94,45 +95,6 @@ async function problemOf(change: Promise<void>): Promise<string> {
     return (error as Error).message;
   }
   throw new Error("The change should have failed.");
-}
-
-/** A key with the rights that docs/architecture.md asks for, and no more. */
-async function limitedKey({ client }: TestKomodo, username = "snakeden") {
-  const user = await client.write("CreateServiceUser", {
-    username,
-    description: "",
-  });
-  const user_id = user._id!.$oid;
-  const { Inspect, Logs, Processes } = Types.SpecificPermission;
-  const specific: Record<string, Types.SpecificPermission[]> = {
-    Server: [Inspect, Logs, Processes],
-    Stack: [Inspect, Logs],
-    Deployment: [Inspect, Logs],
-  };
-  for (const resource_type of [
-    "Server",
-    "Stack",
-    "Deployment",
-    "Swarm",
-    "Procedure",
-    "Action",
-    "Repo",
-    "ResourceSync",
-  ] as const) {
-    await client.write("UpdatePermissionOnResourceType", {
-      user_target: { type: "User", id: user_id },
-      resource_type,
-      permission: {
-        level: Types.PermissionLevel.Execute,
-        specific: specific[resource_type] ?? [],
-      },
-    });
-  }
-  const { key, secret } = await client.write("CreateApiKeyForServiceUser", {
-    user_id,
-    name: "den",
-  });
-  return { key, secret, user_id };
 }
 
 describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
@@ -572,7 +534,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     });
     await komodo.client.execute_and_poll("DeployStack", { stack: "desk" });
     // SnakeDen's own user can't write, and Komodo hides secrets from such a user.
-    const key = await limitedKey(komodo);
+    const key = await limitedKey(komodo.client);
     await komodo.client.write("CreateVariable", {
       name: "DESK_PIN",
       value: "pin-4711",
@@ -814,7 +776,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
   }, 90_000);
 
   test("a machine joins with the limited key, runs an app and leaves", async () => {
-    const { user_id, ...key } = await limitedKey(komodo, "joiner");
+    const { user_id, ...key } = await limitedKey(komodo.client, "joiner");
     const access = { url: komodo.url, ...key };
     const host = komodoServers(access);
     expect(await host.problem()).toBe(

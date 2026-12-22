@@ -34,7 +34,7 @@ test("a failing disk is critical, and stays the same alert", () => {
     level: "critical",
     isAboutStorage: true,
     title: "Disk sda in Home server is failing",
-    text: "It has 12 bad sectors.",
+    text: "It has 12 bad sectors. Copy its data and replace it.",
   });
   expect(find(report)).toEqual([first!]);
   expect(find({ disks: [disk()] })).toEqual([]);

@@ -13,6 +13,7 @@ import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { sleep } from "./connection.ts";
 import type { Architecture, SignedRelease } from "./protocol.ts";
+import { run } from "./run.ts";
 import { releaseText, verifyText } from "./seal.ts";
 import { syncFolder } from "./store.ts";
 import { HelperProblem, type Step } from "./system.ts";
@@ -35,6 +36,9 @@ export type UpdateOptions = {
   trial: Trial;
   largest?: { packed: number; unpacked: number };
 };
+
+export const wentBack =
+  "The new version couldn't connect, so the old one is back.";
 
 /**
  * Brings the old program back when the new one doesn't connect. It's a process of its own that runs the old
@@ -106,9 +110,7 @@ export async function updateProgram(
     console.error("Couldn't restart the service:", error);
   }
   if (!(await trial.end())) {
-    throw new HelperProblem(
-      "The new version couldn't connect, so the old one is back.",
-    );
+    throw new HelperProblem(wentBack);
   }
 }
 
@@ -118,13 +120,10 @@ export const versionLine = (version: number, architecture: string) =>
 
 async function versionOf(program: string): Promise<string | undefined> {
   try {
-    const child = Bun.spawn([program, "version"], {
-      stdin: "ignore",
-      stderr: "ignore",
-      timeout: 20_000,
+    const { code, out } = await run([program, "version"], {
+      timeoutMs: 20_000,
     });
-    const said = await new Response(child.stdout).text();
-    return (await child.exited) === 0 ? said.trim() : undefined;
+    return code === 0 ? out.trim() : undefined;
   } catch {
     return undefined;
   }
@@ -201,6 +200,8 @@ function keepBefore(path: string): void {
   rmSync(draft, { force: true });
   linkSync(path, draft);
   renameSync(draft, before);
+  // A rename does nothing when both are the same file already, as after an update that went back.
+  rmSync(draft, { force: true });
   syncFolder(dirname(path));
 }
 
@@ -232,6 +233,7 @@ export async function watchTrial(options: {
     // The one before stays as well, because the trial itself runs from it.
     linkSync(before, draft);
     replace(draft, path);
+    rmSync(draft, { force: true });
   }
   await options.restartService();
   return false;

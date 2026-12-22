@@ -59,7 +59,7 @@ export function sampleCare(
     };
     const driver: Driver = {
       id: `sample-system:${id}`,
-      name: `System on ${name}`,
+      name: `Disks and updates of ${name}`,
       async run(answer, signal) {
         await wait(600);
         send = answer;
@@ -151,7 +151,7 @@ export function sampleCare(
 
     async installUpdates(id, seen, progress) {
       const { system, name } = find(id);
-      progress.step("Looking for newer updates");
+      progress.step("Looking for updates");
       await wait(1000);
       const { updates } = system;
       if (updates?.id !== seen) {
@@ -197,7 +197,7 @@ export function sampleCare(
           409,
         );
       }
-      progress.step(`Restarting ${name}`);
+      progress.step("Waiting until it's back");
       await wait(1500);
       machine.online = false;
       for (const app of up) setAppState(app, "unknown");
@@ -272,6 +272,7 @@ export function sampleCare(
       const { name } = list.find(id)!;
       progress.step(`Asking ${name} to remove SnakeDen's program`);
       await wait(1500);
+      progress.step("Taking it off the list");
       homelab.machines = homelab.machines.filter((one) => one.id !== id);
       homelab.apps = homelab.apps.filter(({ machineId }) => machineId !== id);
       homelab.systems.delete(id);
@@ -283,9 +284,9 @@ export function sampleCare(
   };
 
   async function download(progress: Progress) {
-    progress.step("Downloading");
+    progress.step("Downloading the new version");
     await wait(2000);
-    progress.step("Waiting until it answers again");
+    progress.step("Waiting for the new version to connect");
     await wait(1500);
   }
 }

@@ -5,7 +5,6 @@ import {
   lstatSync,
   mkdirSync,
   renameSync,
-  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -20,14 +19,21 @@ import {
   watchTrial,
 } from "./release.ts";
 import type { JobRunner } from "./requests.ts";
+import { run } from "./run.ts";
 import { flag, object, optional, text, whole } from "./shape.ts";
 import { readJson, type Store, writeSafely } from "./store.ts";
 import { HelperProblem } from "./system.ts";
 
 const unitFolder = "/etc/systemd/system";
 const service = "snakeden-helper.service";
+/** An image of a whole system can bring the unit itself. That one stays, and does nothing without the program. */
+const isInSystem = () =>
+  ["/usr/lib/systemd/system", "/lib/systemd/system"].some((folder) =>
+    existsSync(join(folder, service)),
+  );
 const trialService = "snakeden-helper-trial.service";
 const link = "/usr/local/bin/snakeden-helper";
+const statusPath = "/run/snakeden/status.json";
 /** The service ends with it when starting it again can't help. */
 export const cannotRun = 78;
 
@@ -76,23 +82,15 @@ RestartSec=5
 WantedBy=multi-user.target
 `;
 
-async function run(...command: string[]): Promise<string> {
-  const child = Bun.spawn(command, {
-    stdin: "ignore",
-    stderr: "pipe",
-    env: { ...process.env, LC_ALL: "C" },
-  });
-  const [out, problem, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
+async function call(...command: string[]): Promise<string> {
+  // systemd gives a unit a minute and a half to stop.
+  const { code, out, error } = await run(command, { timeoutMs: 3 * 60_000 });
   if (code !== 0) {
-    throw new Error(`"${command.join(" ")}" failed: ${problem.trim()}`);
+    throw new Error(`"${command.join(" ")}" failed: ${error.trim()}`);
   }
   return out.trim();
 }
-const systemctl = (...options: string[]) => run("systemctl", ...options);
+const systemctl = (...options: string[]) => call("systemctl", ...options);
 
 async function isRunning(unit: string): Promise<boolean> {
   const state = await systemctl(
@@ -106,8 +104,11 @@ async function isRunning(unit: string): Promise<boolean> {
 
 export const hasSystemd = () => existsSync("/run/systemd/system");
 export const restartMachine = async () => void (await systemctl("reboot"));
-export const restartService = async () =>
-  void (await systemctl("restart", service));
+export async function restartService(): Promise<void> {
+  // What it says is about the process before.
+  rmSync(statusPath, { force: true });
+  await systemctl("restart", service);
+}
 export const stopService = async () =>
   void (await systemctl("stop", service).catch(() => {}));
 export const serviceIsRunning = () => isRunning(service);
@@ -115,7 +116,7 @@ export const serviceIsRunning = () => isRunning(service);
 const jobUnit = (id: string) => `snakeden-job-${id}.service`;
 export const jobRunner: JobRunner = {
   async start(id) {
-    await run(
+    await call(
       "systemd-run",
       `--unit=${jobUnit(id)}`,
       "--description=SnakeDen changes this machine",
@@ -153,19 +154,26 @@ export function placeProgram(): boolean {
   }
 }
 
+/** Someone puts another program here by hand, so the one before must not come back. */
+async function endTrial(): Promise<void> {
+  if (!existsSync(join(unitFolder, trialService))) return;
+  await systemctl("disable", "--now", "--quiet", trialService);
+  rmSync(join(unitFolder, trialService), { force: true });
+}
+
 /** Starts the service, now and after every start of the machine. */
 export async function installService(): Promise<void> {
-  writeSafely(join(unitFolder, service), serviceUnit, 0o644);
-  await systemctl("daemon-reload");
-  await systemctl("enable", "--quiet", service);
+  await endTrial();
+  if (!isInSystem()) {
+    writeSafely(join(unitFolder, service), serviceUnit, 0o644);
+    await systemctl("daemon-reload");
+    await systemctl("enable", "--quiet", service);
+  }
   await restartService();
 }
 
-/** Takes everything away that joining has brought. Goes on when a part fails, and says whether all went well. */
-export async function leave(
-  store: Store,
-  removePeriphery: () => Promise<void>,
-): Promise<boolean> {
+/** Removes the service, the program and the keys. Goes on when a part fails, and says whether all went well. */
+export async function leave(store: Store): Promise<boolean> {
   let complete = true;
   const attempt = async (what: string, action: () => unknown) => {
     try {
@@ -176,12 +184,15 @@ export async function leave(
     }
   };
   for (const unit of [service, trialService]) {
-    if (!existsSync(join(unitFolder, unit))) continue;
-    await attempt(`stop ${unit}`, () =>
-      systemctl("disable", "--now", "--quiet", unit),
-    );
+    if (existsSync(join(unitFolder, unit))) {
+      await attempt(`stop ${unit}`, () =>
+        systemctl("disable", "--now", "--quiet", unit),
+      );
+    }
   }
-  await attempt("remove Periphery", removePeriphery);
+  if (isInSystem()) {
+    await attempt(`stop ${service}`, () => systemctl("stop", service));
+  }
   for (const unit of [service, trialService]) {
     await attempt(`delete ${unit}`, () =>
       rmSync(join(unitFolder, unit), { force: true }),
@@ -192,10 +203,7 @@ export async function leave(
     if (lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) {
       rmSync(link);
     }
-    for (const path of [programPath, programBefore(programPath)]) {
-      rmSync(path, { force: true });
-    }
-    if (existsSync(dirname(programPath))) rmdirSync(dirname(programPath));
+    rmSync(dirname(programPath), { recursive: true, force: true });
   });
   await attempt("delete the keys", () => store.forget());
   return complete;
@@ -203,7 +211,6 @@ export async function leave(
 
 // Another process, also of another version, reads from this file how the service is doing.
 
-const statusPath = "/run/snakeden/status.json";
 const parseStatus = object({
   version: whole(1),
   connected: flag,
@@ -252,7 +259,7 @@ export const trial: Trial = {
 };
 
 /** Runs as the trial service, from the old program. */
-export async function runTrial(version: number): Promise<void> {
+export async function runTrial(version: number): Promise<boolean> {
   const connected = await watchTrial({
     path: programPath,
     hasConnected: async () => {
@@ -269,4 +276,5 @@ export async function runTrial(version: number): Promise<void> {
   await systemctl("disable", "--quiet", trialService);
   rmSync(join(unitFolder, trialService), { force: true });
   await systemctl("daemon-reload");
+  return connected;
 }

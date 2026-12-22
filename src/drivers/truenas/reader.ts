@@ -1,23 +1,24 @@
 import type { DriverUpdate } from "../../core/drivers.ts";
 import { logError } from "../../core/log.ts";
 import type { Machine, Pool } from "../../core/types.ts";
-import { type AlertCategories, type AlertReply, joinAlerts } from "./alerts.ts";
 import {
   type Dataset,
   datasetProperties,
   poolContents,
   poolUsage,
-} from "./contents.ts";
+} from "../../zfs/contents.ts";
 import {
-  type DateReply,
   type DiskReply,
+  type PoolAdvice,
   type PoolReply,
   type Temperatures,
   translatePool,
-} from "./pools.ts";
+} from "../../zfs/pools.ts";
+import { type AlertCategories, type AlertReply, joinAlerts } from "./alerts.ts";
 import {
   type Call,
   ConnectionLost,
+  type DateReply,
   LoginRefused,
   RpcError,
   sessionEnded,
@@ -51,6 +52,12 @@ const parts = {
   alerts: "alerts",
 };
 type Part = keyof typeof parts;
+
+export const poolAdvice: PoolAdvice = {
+  look: "Look at it in TrueNAS.",
+  damagedFiles: "Find them in TrueNAS and restore them from a backup.",
+  turnedOff: "Turn it on again in TrueNAS, or replace it.",
+};
 
 /**
  * Reads TrueNAS and reports what it understood. It only calls methods that read. One part that fails
@@ -140,7 +147,7 @@ export function createReader(
         return {
           id: `${machine.id}/${reply.name}`,
           machineId: machine.id,
-          ...translatePool(reply, known, temperatures),
+          ...translatePool(reply, known, temperatures, poolAdvice),
           usage: root ? poolUsage(root) : { usedBytes: 0, totalBytes: 0 },
           contents: root
             ? poolContents(root, machine.id, { vmDisks: devices, copies })

@@ -96,6 +96,11 @@ export class Store {
     }
   }
 
+  /** Whether this one-time key was used here before, so that everything made for it is used again. */
+  isKnown(oneTimeKey: string): boolean {
+    return this.pending()?.keyHash === hashOf(oneTimeKey);
+  }
+
   /**
    * The keys to join with. They are on the disk before the one-time key is used, so the same command works
    * again when the den's answer got lost.
@@ -105,14 +110,18 @@ export class Store {
     mkdirSync(this.folder, { recursive: true });
     chmodSync(this.folder, 0o700);
     const keyHash = hashOf(oneTimeKey);
-    const pending = readJson(
-      this.pendingPath,
-      object({ keyHash: text(64), keys: keyPair }),
-    );
+    const pending = this.pending();
     if (pending?.keyHash === keyHash) return pending.keys;
     const keys = newKeyPair();
     writeSafely(this.pendingPath, JSON.stringify({ keyHash, keys }));
     return keys;
+  }
+
+  private pending() {
+    return readJson(
+      this.pendingPath,
+      object({ keyHash: text(64), keys: keyPair }),
+    );
   }
 
   /** Deletes the keys and the jobs, and the folder when nobody else has something in it. */

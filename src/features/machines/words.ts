@@ -5,6 +5,13 @@ const together = new Intl.ListFormat("en-GB", { type: "conjunction" });
 /** "Frigate and Duplicati" */
 export const joinNames = (names: string[]) => together.format(names);
 
+/** What to stop before a machine can go. Many names would only be a wall of text. */
+export function whatToStop(apps: { name: string }[]): string {
+  if (apps.length > 3) return `${apps.length} apps run on it. Stop them first.`;
+  const names = apps.map(({ name }) => name);
+  return `Stop ${joinNames(names.toSorted((a, b) => a.localeCompare(b)))} first.`;
+}
+
 /** "14 updates, 3 for security" */
 export function countUpdates({
   count,

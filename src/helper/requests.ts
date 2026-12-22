@@ -13,7 +13,8 @@ export type Machine = {
   testDisk(disk: string, length: "short" | "long"): Promise<void>;
   restart(): Promise<void>;
   replaceProgram(program: SignedRelease, step: Step): Promise<void>;
-  /** Removes everything that `join` has set up. */
+  removePeriphery(): Promise<void>;
+  /** Removes the rest of what `join` has set up: the service, the program and the keys. */
   leave(): Promise<void>;
 };
 
@@ -80,7 +81,12 @@ const handlers: { [K in RequestKind]: Handler<K> } = {
   },
   leave: {
     how: "job",
-    run: async (_, machine) => () => machine.leave(),
+    async run(_, machine, step) {
+      // This can fail, so the den has to hear about it.
+      step("Stopping what runs the apps");
+      await machine.removePeriphery();
+      return () => machine.leave();
+    },
   },
   // The request that updates Traefik and Komodo gets its function here, as a "job". Its versions must come
   // from a signed or fixed list and not from the den, or the den could run any image.

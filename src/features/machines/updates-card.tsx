@@ -47,7 +47,7 @@ export function UpdatesCard({
     if (isImage) return void install.run(body);
     confirm({
       title: `Install ${count === 1 ? "1 update" : `${count} updates`} on ${name}?`,
-      description: "Apps can stop for a moment meanwhile.",
+      description: "Apps can stop for a moment.",
       action: count === 1 ? "Install update" : "Install updates",
       run: () => send("/api/machines/updates/install", body),
     });
@@ -87,7 +87,8 @@ export function UpdatesCard({
             )}
           </div>
         </div>
-        {updates?.problem && (
+        {/* What went wrong before it went silent helps nobody now. */}
+        {updates?.problem && !outdated && (
           <ProblemNote title="Couldn't check for updates">
             {updates.problem}
           </ProblemNote>
@@ -128,12 +129,13 @@ export function UpdatesCard({
                   <Button
                     size="sm"
                     variant="outline"
+                    aria-label={`Go back to ${previous.name}`}
                     disabled={isClosed || isWaiting}
                     focusableWhenDisabled
                     onClick={() =>
                       confirm({
                         title: `Go back to ${previous.name} on ${name}?`,
-                        description: "It starts with the next restart.",
+                        description: "This takes effect with the next restart.",
                         action: "Go back",
                         run: () =>
                           send("/api/machines/go-back", {

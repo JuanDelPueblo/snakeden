@@ -23,7 +23,7 @@ import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { formatVmSize } from "@/web/format.ts";
-import { useDen } from "@/web/live.ts";
+import { useDen, useRunningOperation } from "@/web/live.ts";
 import { leaveTo } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import {
@@ -55,6 +55,7 @@ export default function MachineScreen() {
   const alerts = useDen("alerts");
   const allProblems = useProblems();
   const outdated = useOutdated(id);
+  const running = useRunningOperation(id);
 
   const removal = useDen("operations")?.find(
     ({ target, action }) =>
@@ -86,7 +87,9 @@ export default function MachineScreen() {
   const isOffline = machine?.online === false;
   const system = machine?.system;
   // Storage and VMs come from a system of their own, which can fail while the machine runs.
-  const seen = outdated && lastSeen(outdated);
+  // Whoever restarts it knows that it's away for a moment.
+  const isRestarting = running?.action === "restart";
+  const seen = outdated && !isRestarting && lastSeen(outdated);
 
   const inUse = machine && (
     <InUse machine={machine} hasPools={ownPools.length > 0} />

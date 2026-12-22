@@ -264,6 +264,8 @@ export type Alert = {
   appId?: string;
   /** The pool that it is about. */
   poolId?: string;
+  /** The disk that it is about, one of `MachineSystem.disks`. */
+  diskId?: string;
   /** Set when it says that the whole machine doesn't answer. */
   offline?: true;
   /** Set when it is about pools, disks or backups. */

@@ -110,7 +110,9 @@ test("a machine joins, connects and shows its state", async () => {
     joined: true,
     system: { name: "Debian GNU/Linux 13 (trixie)" },
   });
-  expect(den.connection("cloud-server")?.name).toBe("System on Cloud server");
+  expect(den.connection("cloud-server")?.name).toBe(
+    "Disks and updates of Cloud server",
+  );
 });
 
 test("a machine still joins when nothing can run its apps", async () => {
@@ -426,7 +428,7 @@ test("a line that says nothing sealed is closed, and one with signs of life isn'
       "failed",
   );
   expect(den.connection("cloud-server")?.problem).toBe(
-    "Cloud server doesn't answer. Make sure that it's on.",
+    "SnakeDen's program on Cloud server doesn't answer. If it stays that way, restart the machine by hand.",
   );
   // What it said stays on screen.
   expect(den.machine("cloud-server")?.system).toBeDefined();

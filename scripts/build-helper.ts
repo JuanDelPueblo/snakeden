@@ -103,12 +103,9 @@ async function build(only: string | undefined): Promise<void> {
 }
 
 async function compile(architecture: Architecture): Promise<Uint8Array> {
-  // The baseline also runs on older and simpler processors. Without "glibc", Bun takes the C library of
-  // the system that builds, and that of the Alpine image doesn't exist on Debian.
+  // The baseline also runs on older and simpler processors. ARM has only one kind.
   const target =
-    architecture === "x64"
-      ? "bun-linux-x64-baseline-glibc"
-      : "bun-linux-arm64-glibc";
+    architecture === "x64" ? "bun-linux-x64-baseline" : "bun-linux-arm64";
   const outfile = join(output, `snakeden-helper-${architecture}`);
   await Bun.build({
     entrypoints: [join(root, "src/helper/main.ts")],
@@ -124,6 +121,12 @@ async function compile(architecture: Architecture): Promise<Uint8Array> {
   });
   const program = await Bun.file(outfile).bytes();
   await rm(outfile);
+  // Bun takes the C library of the system that builds, and offers no other one for Linux.
+  if (Buffer.from(program.subarray(0, 4096)).includes("ld-musl")) {
+    fail(
+      "This program would only run on Alpine. Build it on a system with glibc, such as the Debian image of Bun.",
+    );
+  }
   return program;
 }
 

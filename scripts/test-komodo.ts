@@ -283,7 +283,7 @@ async function dockerCompose(file: string, ...args: string[]) {
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());
 }
 
-async function createKey(url: string) {
+export async function createKey(url: string) {
   const guest = KomodoClient(url, { type: "jwt", params: { jwt: "" } });
   const login = await guest.auth.login("LoginLocalUser", {
     username: "admin",
@@ -295,6 +295,48 @@ async function createKey(url: string) {
     params: { jwt: login.data.jwt },
   });
   return admin.auth.manage("CreateApiKey", { name: "den" });
+}
+
+/** A key with the rights that docs/architecture.md asks for, and no more. */
+export async function limitedKey(
+  client: TestKomodo["client"],
+  username = "snakeden",
+) {
+  const user = await client.write("CreateServiceUser", {
+    username,
+    description: "",
+  });
+  const user_id = user._id!.$oid;
+  const { Inspect, Logs, Processes } = Types.SpecificPermission;
+  const specific: Record<string, Types.SpecificPermission[]> = {
+    Server: [Inspect, Logs, Processes],
+    Stack: [Inspect, Logs],
+    Deployment: [Inspect, Logs],
+  };
+  for (const resource_type of [
+    "Server",
+    "Stack",
+    "Deployment",
+    "Swarm",
+    "Procedure",
+    "Action",
+    "Repo",
+    "ResourceSync",
+  ] as const) {
+    await client.write("UpdatePermissionOnResourceType", {
+      user_target: { type: "User", id: user_id },
+      resource_type,
+      permission: {
+        level: Types.PermissionLevel.Execute,
+        specific: specific[resource_type] ?? [],
+      },
+    });
+  }
+  const { key, secret } = await client.write("CreateApiKeyForServiceUser", {
+    user_id,
+    name: "den",
+  });
+  return { key, secret, user_id };
 }
 
 /**

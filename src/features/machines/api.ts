@@ -247,8 +247,12 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
                   machineId === id && state !== "stopped",
               );
             if (apps.length > 0) {
+              const names =
+                apps.length > 3
+                  ? `${apps.length} apps`
+                  : joinNames(apps.map((app) => app.name));
               throw new Problem(
-                `${joinNames(apps.map((app) => app.name))} still ${apps.length === 1 ? "runs" : "run"} on ${name}. Stop ${apps.length === 1 ? "it" : "them"} and try again.`,
+                `${names} still ${apps.length === 1 ? "runs" : "run"} on ${name}. Stop ${apps.length === 1 ? "it" : "them"} and try again.`,
                 409,
               );
             }

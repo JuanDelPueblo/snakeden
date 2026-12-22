@@ -124,7 +124,7 @@ function AddMachine() {
               focusableWhenDisabled
             >
               {pending && <Spinner />}
-              Make command
+              Get command
             </Button>
           </form>
         </Card>
@@ -148,7 +148,7 @@ function SetUpMachine({ id }: { id: string }) {
   return (
     <Page
       title={machine ? `Set up ${machine.name}` : "Set up machine"}
-      description="Its page then also has its disks and system updates."
+      description="You can then see its disks, install updates and restart it."
       back={{ href: machinePath(id), label: machine?.name ?? "Machine" }}
     >
       {!machine ? (
@@ -173,7 +173,7 @@ function SetUpMachine({ id }: { id: string }) {
                 onClick={() => invite({ id })}
               >
                 {pending && <Spinner />}
-                Make command
+                Get command
               </Button>
             </>
           ) : (
@@ -275,7 +275,7 @@ function Command({
           <p role="status">The command doesn't work anymore.</p>
           <Button disabled={pending} focusableWhenDisabled onClick={renew}>
             {pending && <Spinner />}
-            Make new command
+            Get new command
           </Button>
           {problem && (
             <div role="alert">

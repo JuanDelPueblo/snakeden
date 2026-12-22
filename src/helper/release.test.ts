@@ -145,6 +145,20 @@ test("brings the old program back when the new one doesn't connect", async () =>
   expect(events).toEqual(["begin", "restart", "restart"]);
 }, 30_000);
 
+test("leaves nothing behind when it goes back twice", async () => {
+  connects = false;
+  for (let i = 0; i < 2; i++) {
+    await expect(
+      updateProgram(sign(good()), options, () => {}),
+    ).rejects.toThrow("the old one is back");
+    expect(readdirSync(join(folder, "bin")).sort()).toEqual([
+      "snakeden-helper",
+      "snakeden-helper.before",
+    ]);
+  }
+  expect(isOld()).toBe(true);
+}, 30_000);
+
 describe("refuses before it downloads", () => {
   const cases: Record<string, () => [SignedRelease, Partial<UpdateOptions>?]> =
     {

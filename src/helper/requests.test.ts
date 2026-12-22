@@ -44,6 +44,7 @@ beforeEach(() => {
     testDisk: async (disk, length) => void done.push(`test ${disk} ${length}`),
     restart: async () => void done.push("restart"),
     replaceProgram: async () => void done.push("replace"),
+    removePeriphery: async () => void done.push("remove Periphery"),
     leave: async () => void done.push("leave"),
   };
 });
@@ -166,14 +167,26 @@ test("tells the den before it restarts, and only restarts the start that was see
   expect(done).toEqual(["restart"]);
 });
 
-test("confirms that it leaves before it removes anything", async () => {
+test("confirms that it leaves when Periphery is gone, and before the rest", async () => {
   const { requests, last } = service();
   await requests.receive("bye", { kind: "leave" }, fresh);
   const running = runJob("bye", { jobs, machine, farewellMs: 50 });
   await until(() => last("bye")?.status === "succeeded");
-  expect(done).toEqual([]);
+  expect(done).toEqual(["remove Periphery"]);
   await running;
-  expect(done).toEqual(["leave"]);
+  expect(done).toEqual(["remove Periphery", "leave"]);
+});
+
+test("stays when Periphery can't be removed, and says why", async () => {
+  machine.removePeriphery = async () => {
+    throw new HelperProblem("Couldn't stop Periphery.");
+  };
+  const { requests, last } = service();
+  await requests.receive("bye", { kind: "leave" }, fresh);
+  expect(await runJob("bye", { jobs, machine, farewellMs: 1 })).toBe(false);
+  await until(() => last("bye")?.status === "failed");
+  expect(last("bye")!.problem).toBe("Couldn't stop Periphery.");
+  expect(done).toEqual([]);
 });
 
 test("a job whose process is gone has failed", async () => {

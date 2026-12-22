@@ -23,6 +23,7 @@ import {
 } from "../../helper/protocol.ts";
 import { hashOf, type KeyPair } from "../../helper/seal.ts";
 import type { Doorman } from "./door.ts";
+import { copiedAdvice } from "./alerts.ts";
 import { copiedProblem, helperDriver } from "./driver.ts";
 import { type Followed, type Line, Link } from "./link.ts";
 import type { Pace } from "./pace.ts";
@@ -32,6 +33,7 @@ import type { MachineStore, Refusal, Restarting } from "./store.ts";
 const minute = 60_000;
 const invitationMs = 30 * minute;
 const longestName = 60;
+const noAppsHost = "SnakeDen isn't connected to Komodo. Set that up first.";
 
 export type CareOptions = {
   store: MachineStore;
@@ -176,7 +178,9 @@ export function helperCare(options: CareOptions): {
   /** The same for what changes the machine. */
   function open(id: string): { link: Link; report: Report } {
     const { link, report } = reach(id);
-    if (link.isCopied) throw new Problem(copiedProblem(link.name), 409);
+    if (link.isCopied) {
+      throw new Problem(`${copiedProblem(link.name)} ${copiedAdvice}`, 409);
+    }
     const isBusy = report.jobs.some(
       ({ status, kind }) =>
         status === "running" && kind !== "report" && kind !== "test-disk",
@@ -239,7 +243,7 @@ export function helperCare(options: CareOptions): {
     // One from the machine list runs its apps already.
     if (joined) {
       try {
-        if (!appsHost) throw new Problem("SnakeDen has no place for its apps.");
+        if (!appsHost) throw new Problem(noAppsHost);
         message.access = parseKomodoAccess(
           await appsHost.prepare(id, peripheryKey),
         );
@@ -372,7 +376,7 @@ export function helperCare(options: CareOptions): {
     const names = missing().map((app) => app.name);
     if (names.length === 0) return;
     throw new Problem(
-      `${new Intl.ListFormat("en").format(names)} didn't start again on ${name}. Open ${names.length === 1 ? "it" : "them"} to see why.`,
+      `${new Intl.ListFormat("en-GB").format(names)} didn't start again on ${name}. Open ${names.length === 1 ? "it" : "them"} to see why.`,
       504,
     );
   }
@@ -475,7 +479,7 @@ export function helperCare(options: CareOptions): {
           409,
         );
       }
-      await change(link, progress, "Installing the updates", {
+      await change(link, progress, "Looking for updates", {
         kind: "install-updates",
         seen,
       });
@@ -513,7 +517,7 @@ export function helperCare(options: CareOptions): {
         );
       }
 
-      progress.step(`Restarting ${name}`, {
+      progress.step("Waiting until it's back", {
         restartsDen: options.ownBootId === seen,
       });
       const note = {
@@ -570,7 +574,7 @@ export function helperCare(options: CareOptions): {
           409,
         );
       }
-      await change(link, progress, "Going back to the previous system", {
+      await change(link, progress, "Getting the previous system ready", {
         kind: "go-back",
         seen,
       });
@@ -585,7 +589,7 @@ export function helperCare(options: CareOptions): {
           409,
         );
       }
-      await change(link, progress, "Updating the program", {
+      await change(link, progress, "Downloading the new version", {
         kind: "update-helper",
         program,
       });
@@ -607,8 +611,8 @@ export function helperCare(options: CareOptions): {
       const hasLeft = link ? await leave(link, progress) : false;
       progress.step(
         hasLeft
-          ? `Removing ${name}`
-          : `Removing ${name} only here. SnakeDen's program stays on it`,
+          ? "Taking it off the list"
+          : "Taking it off the list. SnakeDen's program stays on it",
       );
       try {
         await appsHost?.remove(machine.komodoServer);
@@ -703,7 +707,7 @@ export function helperCare(options: CareOptions): {
   }
 
   async function findAppsProblem(): Promise<string | undefined> {
-    if (!appsHost) return "SnakeDen has no place for its apps.";
+    if (!appsHost) return noAppsHost;
     try {
       return await appsHost.problem();
     } catch (error) {

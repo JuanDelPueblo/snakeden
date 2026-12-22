@@ -1,12 +1,12 @@
 import type { Driver, Report as Tell } from "../../core/drivers.ts";
-import { alertsOf, copiedAdvice, copiedTitle } from "./alerts.ts";
+import { alertsOf } from "./alerts.ts";
 import type { Link } from "./link.ts";
 import type { Pace } from "./pace.ts";
 import type { FindRelease } from "./releases.ts";
 import { poolsOf, systemOf } from "./report.ts";
 
 export const copiedProblem = (name: string) =>
-  `${copiedTitle(name)}, so nothing can be changed here. ${copiedAdvice}`;
+  `Nothing can be changed while two copies of ${name} are running.`;
 
 /** Tells the den what the helper of one machine reports. */
 export function helperDriver(
@@ -43,7 +43,7 @@ export function helperDriver(
 
   return {
     id,
-    name: `System on ${name}`,
+    name: `Disks and updates of ${name}`,
     run(tell, signal) {
       const { promise, resolve } = Promise.withResolvers<void>();
       const failLater = (ms: number) =>
@@ -52,7 +52,7 @@ export function helperDriver(
             tell({
               connection: {
                 state: "failed",
-                problem: `${name} doesn't answer. Make sure that it's on.`,
+                problem: `SnakeDen's program on ${name} doesn't answer. If it stays that way, restart the machine by hand.`,
               },
             }),
           ms,

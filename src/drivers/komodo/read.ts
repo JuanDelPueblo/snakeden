@@ -159,7 +159,12 @@ export function createReader(
         ...translateAlerts(alerts, {
           machines: machinesById(),
           apps: appsByKomodoId,
-          arriving,
+          notOffline: new Set([
+            ...arriving,
+            ...servers
+              .filter(({ info }) => info.state === "Ok")
+              .map(({ id }) => id),
+          ]),
           watchesDisks,
         }),
       ],

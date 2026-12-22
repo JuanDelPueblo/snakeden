@@ -110,7 +110,7 @@ test("a change shows each step once and goes on over a broken line", async () =>
   const end = await operation.end();
   expect(end.status).toBe("succeeded");
   expect(titles(end)).toEqual([
-    "Installing the updates",
+    "Looking for updates",
     "Downloading",
     "Installing 2 updates",
   ]);
@@ -129,9 +129,7 @@ test("a change fails when its request got lost, failed, or the machine stays awa
   await line.request();
   await line.leave();
   line = await helperOf(den, identity, { updates: waiting });
-  expect(await ended).toBe(
-    "The request didn't arrive at Cloud server. Try again.",
-  );
+  expect(await ended).toBe("Cloud server didn't get the request. Try again.");
 
   ended = install();
   line.job(await line.request(), { status: "failed", problem: "No space." });
@@ -333,7 +331,7 @@ test("a den on the machine that restarts goes on with the apps afterwards", asyn
   const den = testDen({ ownBootId: bootA });
   const { identity, operation } = await restarting(den, appOn(id, "Wiki"));
   expect(operation.current().steps).toEqual([
-    { title: "Restarting Cloud server", status: "running", restartsDen: true },
+    { title: "Waiting until it's back", status: "running", restartsDen: true },
   ]);
   await den.stop({ keepFolder: true });
 
@@ -405,8 +403,8 @@ test("a copied machine is found by its processes, and nothing changes meanwhile"
   expect(den.machine(id)?.system?.problem).toBeUndefined();
 
   const line = await helperOf(den, original, { updates: waiting });
-  expect(den.machine(id)?.system?.problem).toStartWith(
-    "Two copies of Cloud server are running",
+  expect(den.machine(id)?.system?.problem).toBe(
+    "Nothing can be changed while two copies of Cloud server are running.",
   );
   expect(den.den.state.read().alerts).toMatchObject([
     {
@@ -415,9 +413,9 @@ test("a copied machine is found by its processes, and nothing changes meanwhile"
       machineId: id,
     },
   ]);
-  expect(
-    await problemOf(den.care.installUpdates(id, "list-1", nobody)),
-  ).toStartWith("Two copies of Cloud server are running");
+  expect(await problemOf(den.care.installUpdates(id, "list-1", nobody))).toBe(
+    "Nothing can be changed while two copies of Cloud server are running. Add the copy as a new machine, with another name.",
+  );
   expect(line.requests).toEqual([]);
 
   await Bun.sleep(320);
@@ -551,7 +549,7 @@ test("a machine that confirms is removed as a whole", async () => {
   expect(end.status).toBe("succeeded");
   expect(titles(end)).toEqual([
     "Asking Cloud server to remove SnakeDen's program",
-    "Removing Cloud server",
+    "Taking it off the list",
   ]);
   expect(removed).toEqual(["apps"]);
   expect(den.machine(id)).toBeUndefined();
@@ -561,7 +559,7 @@ test("a machine that confirms is removed as a whole", async () => {
   await joinDen(den);
 });
 
-const stays = "Removing Cloud server only here. SnakeDen's program stays on it";
+const stays = "Taking it off the list. SnakeDen's program stays on it";
 
 test("a machine that is off or doesn't confirm is removed, and the change says what stays", async () => {
   for (const answer of ["off", "silent", "refuses", "hangs up"]) {
@@ -621,7 +619,7 @@ test("a machine stays when its apps can't be taken out, and trying again goes on
   const second = await change(den, "remove", (progress) =>
     den.care.remove(id, progress),
   ).end();
-  expect(titles(second)).toEqual(["Removing Cloud server"]);
+  expect(titles(second)).toEqual(["Taking it off the list"]);
   expect(den.machine(id)).toBeUndefined();
 });
 

@@ -8,8 +8,8 @@ type Names = {
   machines: Map<string, { id: string; name: string }>;
   /** By the id of a Komodo stack or deployment. */
   apps: Map<string, Pick<App, "id" | "name" | "services" | "links">>;
-  /** The ids of servers whose program is only just being installed. */
-  arriving?: Set<string>;
+  /** The ids of servers that aren't offline, whatever an alert from a moment ago says. */
+  notOffline?: Set<string>;
   watchesDisks?: (machineId: string) => boolean;
 };
 
@@ -24,7 +24,7 @@ export function translateAlerts(alerts: Types.Alert[], names: Names): Alert[] {
     const machine = serverId ? names.machines.get(serverId) : undefined;
     if (serverId && !machine) return [];
     const { type } = alert.data;
-    if (type === "ServerUnreachable" && names.arriving?.has(serverId!)) {
+    if (type === "ServerUnreachable" && names.notOffline?.has(serverId!)) {
       return [];
     }
     if (type === "ServerDisk" && names.watchesDisks?.(machine!.id)) return [];

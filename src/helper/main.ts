@@ -1,23 +1,26 @@
 import { readFileSync } from "node:fs";
+import { Connection, denAddress } from "./connection.ts";
+import { join, Usage } from "./join.ts";
 import {
-  Connection,
-  denAddress,
-  type Line,
-  LineProblem,
-  openLine,
-} from "./connection.ts";
-import { peripheryKey, removePeriphery, startPeriphery } from "./periphery.ts";
+  offeredPeripheryKey,
+  removePeriphery,
+  startPeriphery,
+  usePeripheryKey,
+} from "./periphery.ts";
 import {
   type Architecture,
   architectures,
-  type DenMessage,
   type DiskReport,
   helperVersion,
-  parseDenMessage,
   parseReport,
 } from "./protocol.ts";
 import { releaseKey } from "./release-key.ts";
-import { programPath, updateProgram, versionLine } from "./release.ts";
+import {
+  programPath,
+  updateProgram,
+  versionLine,
+  wentBack,
+} from "./release.ts";
 import { createReporter } from "./report.ts";
 import { type Machine, Requests, runJob } from "./requests.ts";
 import {
@@ -41,6 +44,8 @@ import { addressesOf, JobStore, Store } from "./store.ts";
 import { HelperProblem, type SystemUpdater } from "./system.ts";
 import { chooseUpdater } from "./updater.ts";
 
+// Without a command and a terminal, it runs as the service. The unit in an image of a system starts it so.
+// Exit codes: 1 when it failed, 2 for a wrong command, 3 when it joined but something is missing.
 const usage = `Usage: snakeden-helper <command>
 
   join <address> <key>  Join a den, with the key from "Add machine"
@@ -48,9 +53,6 @@ const usage = `Usage: snakeden-helper <command>
   address <address>     Use another address of the same den
   leave                 Leave the den and remove this program
   version               Show the version of this program`;
-
-/** Exit codes: 1 when it failed, 2 for a wrong command, 3 when it joined but something is missing. */
-class Usage extends Error {}
 
 const store = new Store();
 const jobs = new JobStore();
@@ -89,8 +91,9 @@ const machine: Machine = {
     };
     await updateProgram(program, options, step);
   },
+  removePeriphery: () => removePeriphery(),
   async leave() {
-    if (!(await leave(store, removePeriphery))) process.exitCode = 1;
+    if (!(await leave(store))) throw new Error("Something is still here.");
   },
 };
 
@@ -106,7 +109,9 @@ async function runService(): Promise<number> {
 
   /** What the den may name. Only the ids that come from here go on to the disks. */
   let disks = new Map<string, DiskReport>();
-  const reporter = async () => createReporter(await updater());
+  let made: ReturnType<typeof createReporter> | undefined;
+  /** One for all reports, because it remembers what the disks said. */
+  const reporter = async () => (made ??= createReporter(await updater()));
   const connection = new Connection({
     store,
     async readReport(findUpdates) {
@@ -163,106 +168,48 @@ async function runService(): Promise<number> {
   }
 }
 
-async function join(address: string, secret: string): Promise<number> {
-  const given = denAddress(address);
-  if (!given) {
-    throw new Usage(
-      "The address must start with https:// and have nothing after the name, for example https://den.example.com.",
+async function finishUpdate(version: number): Promise<number> {
+  const connected = await runTrial(version);
+  // The process of the job says the same, but a restart of the machine ends it.
+  const job = jobs.list().findLast(({ kind }) => kind === "update-helper");
+  if (job) {
+    jobs.change(
+      job.id,
+      connected
+        ? { status: "succeeded", step: undefined, problem: undefined }
+        : { status: "failed", problem: wentBack },
     );
   }
-  const [, key, denKey] =
-    /^([\w-]{43})\.([\w-]{43})$/.exec(secret) ?? ([] as undefined[]);
-  if (!key || !denKey) {
-    throw new Usage(
-      'The key isn\'t complete. Copy the whole command from "Add machine" again.',
-    );
-  }
+  return 0;
+}
+
+async function joinHere(address: string, secret: string): Promise<number> {
   if (!hasSystemd()) {
     throw new HelperProblem("This machine doesn't run systemd.");
   }
   // It says so when it doesn't know the system, before the key is used.
   await updater();
-
-  const keys = store.keysFor(key);
-  type Joined = Extract<DenMessage, { type: "joined" }>;
-  const joined = Promise.withResolvers<Joined>();
-  console.log(`Connecting to ${given}`);
-  let line: Line;
-  try {
-    line = await openLine({
-      address: given,
-      greeting: {
-        kind: "join",
-        key,
-        keys,
-        denKey,
-        peripheryKey: await peripheryKey(),
+  let linked = true;
+  const code = await join(address, secret, {
+    store,
+    service: {
+      stop: stopService,
+      restart: restartService,
+      install() {
+        linked = placeProgram();
+        return installService();
       },
-      receive(value) {
-        const message = parseDenMessage(value);
-        if (message.type === "joined") joined.resolve(message);
-      },
-    });
-  } catch (error) {
-    if (error instanceof LineProblem && error.refused) {
-      throw new HelperProblem(`The den refused this machine: ${error.message}`);
-    }
-    throw error;
-  }
-  const told = denAddress(line.url);
-  // One from an earlier time would otherwise go on with its old keys.
-  await stopService();
-  store.save({
-    addresses: [...new Set([told ?? given, given])],
-    given,
-    machineId: line.machineId,
-    denKey,
-    keys,
+      isConnected: async () => (await waitForConnection(30_000)) !== undefined,
+    },
+    periphery: {
+      offerKey: offeredPeripheryKey,
+      useKey: usePeripheryKey,
+      start: startPeriphery,
+      remove: removePeriphery,
+    },
   });
-  console.log("Joined. Waiting for the den to prepare this machine.");
-  const answer = await Promise.race([
-    joined.promise,
-    line.closed.then((reason) => new HelperProblem(reason)),
-    Bun.sleep(5 * 60_000).then(
-      () => new HelperProblem("The den took too long."),
-    ),
-  ]);
-  // The service may only connect afterwards, because the den accepts one line for each machine.
-  line.close("Joined.");
-
-  let complete = true;
-  const failed = (problem: string) => {
-    complete = false;
-    console.error(problem);
-  };
-  if (answer instanceof HelperProblem) {
-    failed(
-      `${answer.message} Apps can't run here yet. Run the same command again within 30 minutes.`,
-    );
-  } else if (answer.access) {
-    console.log("Starting Periphery");
-    try {
-      await startPeriphery(answer.access);
-    } catch (error) {
-      failed(
-        `Couldn't start Periphery, so apps can't run here yet: ${error instanceof HelperProblem ? error.message : String(error)}\nRun the same command again within 30 minutes.`,
-      );
-    }
-  } else {
-    console.log(`Apps can't run here. ${answer.problem ?? ""}`.trim());
-  }
-
-  const linked = placeProgram();
-  await installService();
-  if (await waitForConnection(30_000)) {
-    console.log("This machine is connected.");
-  } else {
-    failed(
-      'The service hasn\'t connected yet. See "journalctl -u snakeden-helper".',
-    );
-  }
   if (!linked) console.log(`The program is at ${programPath}`);
-  return complete ? 0 : 3;
+  return code;
 }
 
 async function changeAddress(address: string): Promise<number> {
@@ -315,7 +262,10 @@ async function showStatus(): Promise<number> {
   return status?.connected ? 0 : 1;
 }
 
-async function main([command, ...values]: string[]): Promise<number> {
+async function main([
+  command = process.stdin.isTTY ? "" : "run",
+  ...values
+]: string[]): Promise<number> {
   const [first = "", second = ""] = values;
   const expected: Record<string, number> = {
     run: 0,
@@ -328,7 +278,6 @@ async function main([command, ...values]: string[]): Promise<number> {
     version: 0,
   };
   if (
-    command === undefined ||
     !Object.hasOwn(expected, command) ||
     values.length !== expected[command]
   ) {
@@ -350,18 +299,24 @@ async function main([command, ...values]: string[]): Promise<number> {
     case "run":
       return await runService();
     case "join":
-      return await join(first, second);
+      return await joinHere(first, second);
     case "job":
       return (await runJob(first, { jobs, machine })) ? 0 : 1;
     case "trial":
-      await runTrial(Number(first));
-      return 0;
+      return await finishUpdate(Number(first));
     case "address":
       return await changeAddress(first);
     case "status":
       return await showStatus();
     default: {
-      const complete = await leave(store, removePeriphery);
+      let complete = true;
+      try {
+        await removePeriphery();
+      } catch (error) {
+        complete = false;
+        console.error("Couldn't remove Periphery:", error);
+      }
+      complete = (await leave(store)) && complete;
       console.log(
         complete
           ? "This machine has left the den. If it's still in SnakeDen, remove it there as well."

@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmdirSync,
   rmSync,
 } from "node:fs";
@@ -49,6 +50,7 @@ const filesIn = ({ root }: Place) => {
   return {
     folder,
     key: join(folder, "periphery.key"),
+    next: join(folder, "periphery.next.key"),
     core: join(folder, "core.pub"),
   };
 };
@@ -59,11 +61,32 @@ const filesIn = ({ root }: Place) => {
  */
 export async function peripheryKey(place = machine): Promise<string> {
   const { key } = filesIn(place);
-  const known = readPublicKey(key);
-  if (known) return known;
+  return readPublicKey(key) ?? makeKey(key);
+}
+
+/**
+ * The public half of the key to join with. With `renew` it's a new one, because this machine can be a copy
+ * of another one. The old key stays in use until `usePeripheryKey`, in case joining fails.
+ */
+export async function offeredPeripheryKey(
+  { renew }: { renew: boolean },
+  place = machine,
+): Promise<string> {
+  const { key, next } = filesIn(place);
+  const known = renew ? undefined : (readPublicKey(next) ?? readPublicKey(key));
+  return known ?? makeKey(next);
+}
+
+/** The den knows the offered key now. `startPeriphery` has to follow. */
+export function usePeripheryKey(place = machine): void {
+  const { key, next } = filesIn(place);
+  if (existsSync(next)) renameSync(next, key);
+}
+
+function makeKey(path: string): string {
   const { publicKey, privateKey } = generateKeyPairSync("x25519");
   writeSafely(
-    key,
+    path,
     privateKey.export({ format: "pem", type: "pkcs8" }) as string,
   );
   return inBase64(publicKey);
