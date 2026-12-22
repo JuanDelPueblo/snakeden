@@ -6,7 +6,7 @@ import {
   RotateCwIcon,
   SquareIcon,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import { Problem } from "@/core/drivers.ts";
 import type { Operation, RunState } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
@@ -17,7 +17,6 @@ import { OperationProgress } from "@/web/components/operation-progress.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
-import { SidePanel } from "@/web/components/side-panel.tsx";
 import { CardSkeleton, ListSkeleton } from "@/web/components/skeletons.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
@@ -29,11 +28,6 @@ import {
   DropdownMenuTrigger,
 } from "@/web/components/ui/dropdown-menu.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/web/components/ui/tooltip.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 
 const states: RunState[] = [
@@ -65,7 +59,6 @@ const operation: Operation = {
 };
 
 export default function DevComponentsScreen() {
-  const [panelOpen, setPanelOpen] = useState(false);
   return (
     <>
       <PageHeader
@@ -241,7 +234,7 @@ export default function DevComponentsScreen() {
           </div>
         </SectionCard>
 
-        <SectionCard title="confirm, toast and SidePanel">
+        <SectionCard title="confirm and toast">
           <Row>
             <Button
               variant="outline"
@@ -300,13 +293,10 @@ export default function DevComponentsScreen() {
             >
               Error toast
             </Button>
-            <Button variant="outline" onClick={() => setPanelOpen(true)}>
-              Open panel
-            </Button>
           </Row>
         </SectionCard>
 
-        <SectionCard title="DropdownMenu and Tooltip">
+        <SectionCard title="DropdownMenu">
           <Row>
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -332,16 +322,6 @@ export default function DevComponentsScreen() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button variant="outline" size="icon" aria-label="Restart" />
-                }
-              >
-                <RotateCwIcon />
-              </TooltipTrigger>
-              <TooltipContent>Restart</TooltipContent>
-            </Tooltip>
           </Row>
         </SectionCard>
 
@@ -352,17 +332,6 @@ export default function DevComponentsScreen() {
           <CardSkeleton />
         </SectionCard>
       </div>
-      <SidePanel
-        open={panelOpen}
-        onOpenChange={setPanelOpen}
-        title="Jellyfin"
-        description="Films, series and music"
-        footer={
-          <Button onClick={() => setPanelOpen(false)}>Save changes</Button>
-        }
-      >
-        <OperationProgress operation={operation} />
-      </SidePanel>
     </>
   );
 }

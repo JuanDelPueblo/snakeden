@@ -24,11 +24,9 @@ Use `useParams` from wouter for the parts of an address. Use `appPath`, `vmPath`
 | `[]`        | There is nothing                | An `EmptyState` |
 | Entries     | The last known values           | The entries     |
 
-`useProblems()` lists everything that is wrong now, with the page where it can be looked into. It has more than the alerts, for example failed automations. The badge in the navigation counts the same list. Unread messages alone only give it a dot.
-
 A screen does not deal with lost connections. The shell says that the connection is lost and how old the values are.
 
-`useProblems()` lists what is wrong now, most serious first. One cause gives one entry: an offline machine takes the place of everything that follows from it, and an alert takes the place of the state it is about. Use it wherever problems are shown or counted, so that all pages agree.
+`useProblems()` lists what is wrong now, most serious first, with the page where each problem can be looked into. It has more than the alerts, for example failed automations. One cause gives one entry: an offline machine takes the place of everything that follows from it, and an alert takes the place of the state it is about. Use it wherever problems are shown or counted, so that all pages agree. The badge in the navigation counts the same list. Unread messages alone only give it a dot.
 
 ## Change something
 
@@ -56,7 +54,6 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 | The result of something the person did    | `toast.add`                                                     |
 | A list with nothing in it                 | `EmptyState`                                                    |
 | A row that opens to show more below it    | `ExpandableRow`                                                 |
-| Details without leaving the page          | `SidePanel`, which comes up from the bottom on a phone          |
 | An address whose app or machine is gone   | `NotFoundScreen`                                                |
 | Sizes, dates and durations in a sentence  | The functions in `src/web/format.ts`                            |
 
@@ -90,7 +87,7 @@ The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `s
 
 The service worker keeps the app's files on the device, one cache per version. A page always gets its files from the version it came from, so an update never mixes two versions. The new version waits until the person chooses "Reload" or closes every window of the app.
 
-The service worker never touches `/api`. The last known state is in the browser's local storage. Logging out and an ended session both remove it.
+The service worker never touches `/api`. The last known state is in the browser's local storage. Logging out and an ended session both remove it, in every tab. Logging out also closes the notifications that are still on screen.
 
 While developing, the service worker runs but keeps nothing. Use `bun run build` and `bun start` to try the app offline.
 

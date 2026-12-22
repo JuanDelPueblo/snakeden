@@ -9,7 +9,7 @@ const hasFailed = ({ status }: Operation) =>
   status === "failed" || status === "interrupted";
 
 /** Newest first. Of two versions of the same operation, the live one is right. */
-export function joinHistory(
+function joinHistory(
   live: Operation[],
   loaded: Operation[],
   failedOnly: boolean,

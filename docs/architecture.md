@@ -34,7 +34,7 @@ If the den restarts during an operation, it marks the operation as interrupted a
 | `src/web`              | The app shell, the shared components, the live state and the service worker   |
 | `e2e`                  | Tests in a real browser, run against the sample system                        |
 
-Features may import from `src/core` and `src/web`, never from each other or from a driver. The one exception is the activity page, which shows the inbox of the notifications. Code moves to a shared folder when a second feature needs it.
+Features may import from `src/core` and `src/web`, never from each other or from a driver. The one exception is the activity page, which shows the inbox of the notifications. The shell imports from the notifications too, for the settings page and the service worker. Code moves to a shared folder when a second feature needs it.
 
 ## HTTP API
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Operation } from "@/core/types.ts";
+import { load } from "@/web/api.ts";
 import { useDen } from "@/web/live.ts";
 
 const shownCount = 5;
@@ -14,16 +15,11 @@ export function useRecentOperations(appId: string): Operation[] {
 
   useEffect(() => {
     const leaving = new AbortController();
-    fetch(`/api/operations?kind=app&target=${encodeURIComponent(appId)}`, {
-      signal: leaving.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) return;
-        const { operations } = (await response.json()) as {
-          operations: Operation[];
-        };
-        setOlder(operations.slice(0, shownCount));
-      })
+    load<{ operations: Operation[] }>(
+      `/api/operations?kind=app&target=${encodeURIComponent(appId)}`,
+      leaving.signal,
+    )
+      .then(({ operations }) => setOlder(operations.slice(0, shownCount)))
       // Without a connection, the live state has to do.
       .catch(() => {});
     return () => leaving.abort();

@@ -119,7 +119,7 @@ function VmRow({ vm, isOld }: { vm: Vm; isOld: boolean }) {
   );
 }
 
-export function describeSize({
+function describeSize({
   cpus,
   memoryBytes,
 }: Pick<Vm, "cpus" | "memoryBytes">): string {
