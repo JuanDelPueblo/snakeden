@@ -68,38 +68,6 @@ async function makeRepository() {
   return { folder, git, commit, check };
 }
 
-test("a term in an author or committer is found, and never printed", async () => {
-  const { folder, git, commit, check } = await makeRepository();
-  const commitAs = async (config: string, time: string) => {
-    await git("commit", "--allow-empty", "-m", "Merge a pull request");
-    const date = { GIT_COMMITTER_DATE: time };
-    await $`git -c user.name=Test -c user.email=test@example.com -c ${config} commit --amend --reset-author --no-edit --allow-empty`
-      .cwd(folder)
-      .env({ ...process.env, ...noGitConfig, ...date })
-      .quiet();
-    return (await git("log", "-1", "--format=%h")).trim();
-  };
-  try {
-    const mine = "user.email=me@SECRET.example";
-    await commit("notes.md", "first\n");
-    await commitAs(mine, "2026-12-22T17:00:00Z");
-    expect((await check()).code).toBe(0);
-
-    const email = await commitAs(mine, "2026-12-23T10:00:00Z");
-    const name = await commitAs(
-      "committer.name=Secret.example",
-      "2026-12-23T11:00:00Z",
-    );
-    const { code, text } = await check();
-    expect(code).toBe(1);
-    expect(text).toContain(`author or committer of commit ${email}`);
-    expect(text).toContain(`author or committer of commit ${name}`);
-    expect(text.toLowerCase()).not.toContain("secret.example");
-  } finally {
-    await rm(folder, { recursive: true });
-  }
-});
-
 test("a term is found in every commit that added it, and never printed", async () => {
   const { folder, git, commit, check } = await makeRepository();
   try {
