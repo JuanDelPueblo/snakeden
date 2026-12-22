@@ -271,7 +271,9 @@ function operation(
     finishedAt: ["running", "interrupted"].includes(status)
       ? undefined
       : new Date(now).toISOString(),
-    problem: status === "succeeded" ? undefined : "Look at the log.",
+    problem: ["running", "succeeded"].includes(status)
+      ? undefined
+      : "Look at the log.",
   };
 }
 
@@ -296,6 +298,34 @@ test("only changes that took long or failed unseen are news, and only once", () 
     "long updated",
   ]);
   expect(page()).toHaveLength(4);
+});
+
+test("a change that is stuck is news once, and so is its end", () => {
+  const app = "home-server/wiki";
+  const seconds = 30 * 60 * 60;
+  const running = operation(app, "running", seconds);
+  state.operations = [running];
+  pass(minutes(5));
+  expect(heard).toEqual([]);
+  running.problem = "This is taking longer than usual. Check Wiki.";
+  pass(minutes(30));
+  watcher = newWatcher();
+  pass(minutes(30));
+  expect(heard).toEqual([
+    "Updating home-server/wiki is taking longer than usual",
+  ]);
+  expect(page()).toMatchObject([
+    { appId: app, text: "Check home-server/wiki.", read: false },
+  ]);
+  expect(page()[0]).not.toHaveProperty("isOngoing");
+
+  // Its end takes the place of that, however old the change is.
+  state.operations = [operation(app, "interrupted", seconds)];
+  pass(minutes(5));
+  watcher = newWatcher();
+  pass(minutes(5));
+  expect(heard.slice(1)).toEqual(["Updating home-server/wiki didn't finish"]);
+  expect(page()).toHaveLength(1);
 });
 
 test("a change that took longer than a day is still news when it ends", () => {

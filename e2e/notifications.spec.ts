@@ -214,7 +214,7 @@ test("the switch of a source stays where it was put", async ({
   isMobile,
 }) => {
   await logIn(page, "/settings");
-  const name = isMobile ? "Finished changes" : "Other alerts";
+  const name = isMobile ? "Changes" : "Other alerts";
   const source = page.getByRole("switch", { name });
   await expect(source).toBeChecked();
   await source.click();

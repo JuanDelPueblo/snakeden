@@ -9,6 +9,8 @@ export type Content = Omit<
 > & {
   /** Its sender doesn't want a sound. */
   silent?: boolean;
+  /** It is about a change that still runs, whose end is news of its own. */
+  isOngoing?: boolean;
 };
 
 export type NewEntry = Content & {
@@ -19,7 +21,8 @@ export type NewEntry = Content & {
   at: number;
 };
 
-export type Entry = Notification & Pick<NewEntry, "key" | "silent">;
+export type Entry = Notification &
+  Pick<NewEntry, "key" | "silent" | "isOngoing">;
 
 /** Whether the devices hear about a change, and with a sound or without one. */
 export type Push = "loud" | "quiet" | "none";
@@ -257,7 +260,8 @@ function toEntry(row: Row): Entry {
   };
 }
 
-function toNotification({ key: _, silent: __, ...rest }: Entry): Notification {
+function toNotification(entry: Entry): Notification {
+  const { key: _, silent: __, isOngoing: ___, ...rest } = entry;
   return rest;
 }
 

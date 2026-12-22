@@ -5,7 +5,7 @@ const own = {
   critical: "Critical alerts",
   alerts: "Other alerts",
   machines: "Machines and connections",
-  operations: "Finished changes",
+  operations: "Changes",
   automations: "Failed automations",
 };
 
