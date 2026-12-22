@@ -35,7 +35,7 @@ afterEach(async () => {
 });
 
 /** Starts a den's driver. A second one with the same database is the den after a restart. */
-function startDriver(options: { token?: string } = {}) {
+function startDriver(options: { token?: string; bot?: string } = {}) {
   const driver = githubDriver(
     {
       repo,
@@ -231,6 +231,14 @@ test("a new version with another change in the same file is shown, but not accep
   ]);
   await expect(den.accept(id, commit)).rejects.toThrow(problem);
   expect(github.mergeBodies).toEqual([]);
+});
+
+test("a text names Renovate only where Renovate is the bot", async () => {
+  await proposeFilms("10.11.5", { author: "my-bot" });
+  await github.push("main", { [films]: compose("jellyfin/jellyfin:10.12.0") });
+  const den = startDriver({ bot: "my-bot" });
+  const [update] = await den.until((all) => all.length > 0);
+  expect(update?.problem).toEndWith("Wait until the bot has renewed it.");
 });
 
 test("a check that no list shows still keeps a version out", async () => {

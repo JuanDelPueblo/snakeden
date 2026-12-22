@@ -88,6 +88,8 @@ export function githubDriver(
     pausing.abort();
   }
 
+  const botName =
+    bot.toLowerCase() === "renovate[bot]" ? "Renovate" : "the bot";
   const idOf = (number: number) => `${repo}#${number}`;
   const numberOf = (id: string) => Number(id.slice(repo.length + 1));
 
@@ -140,7 +142,7 @@ export function githubDriver(
     const { files, changes, isPure } = await content;
     if (changes.length === 0) return undefined;
     const objection = isPure
-      ? await findObjection(client, pull)
+      ? await findObjection(client, pull, botName)
       : { problem: "It changes more than versions, so look at it first." };
     const notes = releaseNotes(pull.body);
     return {

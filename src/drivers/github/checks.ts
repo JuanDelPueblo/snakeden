@@ -18,12 +18,13 @@ type Run = {
 export async function findObjection(
   client: Client,
   pull: PullDetails,
+  /** What people call the bot. */
+  botName: string,
 ): Promise<Objection | undefined> {
   if (pull.draft) return { problem: "It's still a draft." };
   if (pull.mergeable === false || pull.mergeable_state === "dirty") {
     return {
-      problem:
-        "It conflicts with a newer change in Git. Wait until Renovate has renewed it.",
+      problem: `It conflicts with a newer change in Git. Wait until ${botName} has renewed it.`,
     };
   }
   const checks = await readChecks(client, pull.head.sha);
@@ -41,8 +42,7 @@ export async function findObjection(
       return undefined;
     case "behind":
       return {
-        problem:
-          "It's older than the newest change in Git. Wait until Renovate has renewed it.",
+        problem: `It's older than the newest change in Git. Wait until ${botName} has renewed it.`,
       };
     case "unknown":
       return {
