@@ -212,7 +212,7 @@ test("the den learns the new address of a device that the browser moved", async 
   // A browser that says nothing about the old one, and has never said who it is.
   await send("pushsubscriptionchange", {});
   await send("pushsubscriptionchange", {
-    oldSubscription: subscription("old"),
+    oldSubscription: subscription("new-key"),
     newSubscription: null,
   });
   // Now the worker knows what the old one was.
@@ -226,7 +226,7 @@ test("the den learns the new address of a device that the browser moved", async 
     },
     {
       subscription: { endpoint: "https://push.example.com/new-old-key" },
-      replaces: await deviceId("https://push.example.com/old"),
+      replaces: await deviceId("https://push.example.com/new-key"),
       isRenewal,
     },
     {
@@ -235,4 +235,22 @@ test("the den learns the new address of a device that the browser moved", async 
       isRenewal,
     },
   ]);
+});
+
+test("a device that moves while the den doesn't answer can still be found later", async () => {
+  const move = (from: string, to: string) =>
+    send("pushsubscriptionchange", {
+      oldSubscription: subscription(from),
+      newSubscription: subscription(to),
+    });
+  await move("first", "second");
+  denAnswers = false;
+  await move("second", "third").catch(() => {});
+  denAnswers = true;
+  await move("third", "fourth");
+  const known = await Promise.all(
+    ["first", "second"].map((name) => deviceId(subscription(name).endpoint)),
+  );
+  const replaced = done.map((entry) => JSON.parse(entry.split(" ")[2]!));
+  expect(replaced.map(({ replaces }) => replaces)).toEqual(known);
 });

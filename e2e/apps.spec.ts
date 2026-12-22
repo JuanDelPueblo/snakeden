@@ -522,6 +522,18 @@ test("a button for new settings says so, and there is only one", async ({
   await expect(page.getByRole("button", { name: "Restart app" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Update app" })).toHaveCount(0);
 
+  // An app in a swarm offers nothing else, and still can be changed.
+  await say("/api/events", "state", {
+    apps: [{ ...app, actions: ["update"] }],
+  });
+  await expect(page.getByRole("button", { name: "Restart app" })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByText("This app can't be changed from here."),
+  ).toHaveCount(0);
+  await say("/api/events", "state", { apps: [app] });
+
   await page.evaluate(() => history.pushState(null, "", "/apps"));
   await page.getByRole("button", { name: "More for Jellyfin" }).click();
   await expect(

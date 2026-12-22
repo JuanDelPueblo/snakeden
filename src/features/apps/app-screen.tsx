@@ -229,9 +229,10 @@ function AppState({
   version?: string;
 }) {
   const { change, operation, busy, disabled } = useAppChange(app);
+  const offered = actionsOf(app);
   const actions = useSteadyActions(
     // The note below this card has a button for new settings, which would do the same.
-    actionsOf(app).filter((one) => one !== "update" || !usesSettings(app)),
+    offered.filter((one) => one !== "update" || !usesSettings(app)),
     busy || app.state === "starting",
   );
   const result = useResult(app.id);
@@ -283,7 +284,7 @@ function AppState({
             {machine?.name} is offline, so nothing can be done here.
           </ProblemNote>
         ) : (
-          actions.length === 0 &&
+          offered.length === 0 &&
           !busy &&
           app.state !== "starting" &&
           (app.state === "unknown" ? (

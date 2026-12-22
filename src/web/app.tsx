@@ -35,9 +35,11 @@ function isTyping(target: EventTarget | null): boolean {
   );
 }
 
-/** Another dialog keeps the keyboard to itself. */
+/** Another dialog keeps the keyboard to itself. A toast has the same role, but covers nothing. */
 const isCovered = () =>
-  document.querySelector("[role=dialog], [role=alertdialog]") !== null;
+  document.querySelector(
+    ":is([role=dialog], [role=alertdialog]):not([data-slot=toast])",
+  ) !== null;
 
 function Shell() {
   const [searching, setSearching] = useState(false);

@@ -151,9 +151,10 @@ async function renew(
     }));
   const device: NewDevice = {
     subscription: subscription.toJSON(),
-    replaces: before
-      ? await deviceId(before.endpoint)
-      : await readKeptId().catch(() => undefined),
+    // The den may never have heard of the one before, if it couldn't be reached at that time.
+    replaces:
+      (await readKeptId().catch(() => undefined)) ??
+      (before && (await deviceId(before.endpoint))),
     isRenewal: true,
   };
   await post("/api/notifications/devices", device);
