@@ -1,0 +1,14 @@
+# Answers of bootc
+
+These are real answers of bootc 1.17.1 from the machine in `image/test/prove-life.sh`, for tests of the helper. The JSON files come from `bootc status --json`. Only their formatting was changed. The registry `10.0.2.2:5000` belongs to the test.
+
+| File                    | When                                                                     |
+| ----------------------- | ------------------------------------------------------------------------ |
+| `installed.json`        | Right after the installation. There is no version to go back to.         |
+| `check-nothing.txt`     | What `bootc upgrade --check` says when there is no update                |
+| `check-available.txt`   | What `bootc upgrade --check` says when there is one                      |
+| `update-available.json` | After that check. `booted.cachedUpdate` describes the update.            |
+| `update-staged.json`    | After `bootc upgrade`. `staged` runs after the next restart.             |
+| `updated.json`          | After the restart. `rollback` is the version before.                     |
+| `rollback-queued.json`  | After `bootc rollback`. `rollbackQueued` is true until the next restart. |
+| `rolled-back.json`      | After that restart. The two versions have changed places.                |
