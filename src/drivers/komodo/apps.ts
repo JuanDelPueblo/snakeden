@@ -416,10 +416,16 @@ function combine(parts: { state: RunState }[]): RunState {
 
 /** A stack, a deployment and a project outside Komodo can share a name on one machine. */
 function withUniqueIds(apps: KnownApp[]): KnownApp[] {
-  const count = new Map<string, number>();
+  const ids = new Set(apps.map(({ id }) => id));
+  const taken = new Set<string>();
   return apps.map((app) => {
-    const uses = (count.get(app.id) ?? 0) + 1;
-    count.set(app.id, uses);
-    return uses === 1 ? app : { ...app, id: `${app.id}-${uses}` };
+    let { id } = app;
+    // Another app can really be called "media-2".
+    for (let i = 2; taken.has(id); i++) {
+      const next = `${app.id}-${i}`;
+      if (!ids.has(next)) id = next;
+    }
+    taken.add(id);
+    return { ...app, id };
   });
 }
