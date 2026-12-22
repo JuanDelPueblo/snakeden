@@ -49,8 +49,6 @@ export function printable(text: string): string {
   );
 }
 
-if (import.meta.main) process.exit(await main(Bun.argv.slice(2)));
-
 async function main(words: string[]): Promise<number> {
   try {
     const command = readCommand(words);
@@ -242,3 +240,6 @@ function findingsText(findings: Finding[]): string {
 
 const addressText = ({ domain }: Answers) =>
   `SnakeDen is ready: https://den.${domain}`;
+
+// Last, so that everything above is there.
+if (import.meta.main) process.exit(await main(Bun.argv.slice(2)));
