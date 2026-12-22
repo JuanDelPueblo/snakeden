@@ -5,8 +5,9 @@ cd "$(dirname "$0")"; . ./lib.sh
 answers="$WORK/answers"; mkdir -p "$answers"
 sudo apt-get install -q -y --no-install-recommends mtools dosfstools zfsutils-linux
 
-# The ISO is a USB stick here, as on a real machine.
-stick="-device qemu-xhci -drive if=none,id=iso,format=raw,readonly=on,file=$WORK/iso/snakeden-os.iso -device usb-storage,drive=iso,removable=on"
+# The ISO is a USB stick here, as on a real machine. It comes first in the order of
+# starting, as a person would choose in the menu of the machine.
+stick="-device qemu-xhci -drive if=none,id=iso,format=raw,readonly=on,file=$WORK/iso/snakeden-os.iso -device usb-storage,drive=iso,removable=on,bootindex=0"
 system="$(disk "$WORK/system.raw" system)"
 data="$(disk "$WORK/data.raw" data)"
 sums() { sudo sha256sum "$WORK/system.raw" "$WORK/data.raw"; }
