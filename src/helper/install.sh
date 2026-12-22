@@ -35,6 +35,7 @@ main() {
     copy=$(download "$address/helper/install.sh")
     exec sudo sh -c "$copy" install.sh "$@"
   fi
+  check_owner
 
   if [ "$update" ]; then
     [ -e /var/lib/snakeden/state.json ] || fail "This machine isn't in SnakeDen yet."
@@ -179,13 +180,23 @@ install_program() {
   # The old program stays in place until the new one is complete and has shown that it runs.
   new=$(mktemp "$folder/new.XXXXXX")
   trap 'rm -f "$new" "$new.gz"' EXIT
+  # Without this, a shell that is interrupted leaves them there.
+  trap 'exit 1' HUP INT TERM
   download "$address/helper/program/$processor.gz" >"$new.gz"
   gzip -dc "$new.gz" >"$new" || fail "The download is damaged. Try again."
   chmod 0700 "$new"
   "$new" version </dev/null || fail "SnakeDen's program doesn't run on this system."
   mv -f "$new" "$program"
   rm -f "$new.gz"
-  trap - EXIT
+  trap - EXIT HUP INT TERM
+}
+
+# Whoever owns one of these folders could put another program there, which then runs as root.
+check_owner() {
+  for one in /var/lib/snakeden "$folder"; do
+    [ ! -e "$one" ] || [ "$(stat -Lc %u "$one")" = 0 ] ||
+      fail "$one belongs to another user, for example because something else keeps its data there. Move that to another folder first."
+  done
 }
 
 download() {
