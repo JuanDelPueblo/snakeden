@@ -431,3 +431,26 @@ test("the last known state of apps isn't passed off as new", async ({
     await expect(page.getByRole("button", { name: action })).toBeDisabled();
   }
 });
+
+test("pictures come back with the connection", async ({ page, context }) => {
+  let isUp = false;
+  await page.route(
+    ({ hostname }) => hostname !== "localhost",
+    (route) =>
+      isUp
+        ? route.fulfill({
+            contentType: "image/svg+xml",
+            headers: { "Access-Control-Allow-Origin": "*" },
+            body: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>',
+          })
+        : route.abort(),
+  );
+  await logIn(page, "/apps");
+  const row = page.getByRole("listitem").filter({ hasText: "Grafana" });
+  await expect(row.getByText("G", { exact: true })).toBeVisible();
+  isUp = true;
+  await context.setOffline(true);
+  await expect(page.getByText("Not connected.")).toBeVisible();
+  await context.setOffline(false);
+  await expect(row.locator("img")).toBeVisible();
+});

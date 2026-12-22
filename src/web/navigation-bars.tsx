@@ -12,6 +12,7 @@ import {
 import { useDen } from "@/web/live.ts";
 import { useCloseOnBack } from "@/web/navigation.ts";
 import { useProblems } from "@/web/problems.ts";
+import { recall, remember } from "@/web/storage.ts";
 import {
   isCurrent,
   phoneSections,
@@ -24,12 +25,10 @@ const storageKey = "sidebar";
 
 export function Sidebar() {
   const sections = visibleSections(useDen("machines"));
-  const [narrow, setNarrow] = useState(
-    () => localStorage.getItem(storageKey) === "narrow",
-  );
+  const [narrow, setNarrow] = useState(() => recall(storageKey) === "narrow");
 
   function toggle() {
-    localStorage.setItem(storageKey, narrow ? "wide" : "narrow");
+    remember(storageKey, narrow ? "wide" : "narrow");
     setNarrow(!narrow);
   }
 

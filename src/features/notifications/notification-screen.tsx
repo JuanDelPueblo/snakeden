@@ -6,8 +6,9 @@ import { ProblemNote } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { Card } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
+import { useIsLost } from "@/web/connection-note.tsx";
 import { formatDate } from "@/web/format.ts";
-import { useDen, useLive } from "@/web/live.ts";
+import { useConnected, useDen } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import {
   NotificationContent,
@@ -40,7 +41,8 @@ function isVisible(): Promise<void> {
 
 function NotificationPage({ id }: { id: string }) {
   const revision = useDen("notifications")?.revision;
-  const { connected } = useLive();
+  const connected = useConnected();
+  const isLost = useIsLost();
   const [notification, setNotification] = useState<Notification>();
   const [problem, setProblem] = useState<Problem>();
 
@@ -82,7 +84,7 @@ function NotificationPage({ id }: { id: string }) {
     return (
       <>
         <PageHeader title="Notification" back={back} />
-        {problem || !connected ? (
+        {problem || isLost ? (
           <ProblemNote>
             {problem?.message ??
               "Couldn't load this notification without a connection."}

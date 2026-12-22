@@ -1,5 +1,6 @@
 import { cn } from "cn";
-import { useReducer, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
+import { useConnected } from "@/web/live.ts";
 
 const sizes = {
   sm: "size-6 rounded-md text-xs",
@@ -31,6 +32,11 @@ export function AppIcon({
   className?: string;
 }) {
   const [broken, setBroken] = useState<string>();
+  const connected = useConnected();
+  // Without a network, every picture fails. It is worth another try once there is one.
+  useEffect(() => {
+    if (connected) setBroken(undefined);
+  }, [connected]);
   const [, draw] = useReducer((count: number) => count + 1, 0);
   const box = cn("shrink-0", sizes[size], className);
   if (src && src !== broken) {
@@ -52,9 +58,13 @@ export function AppIcon({
           draw();
         }}
         onError={() => {
-          if (isClosed) return setBroken(src);
-          looks.set(src, "closed");
-          draw();
+          if (isClosed) {
+            looks.delete(src);
+            setBroken(src);
+          } else {
+            looks.set(src, "closed");
+            draw();
+          }
         }}
         className={cn(
           "object-contain",
