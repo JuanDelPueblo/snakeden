@@ -472,9 +472,17 @@ test("a line that says nothing sealed is closed, and one with signs of life isn'
 test("a machine that says too much is cut off", async () => {
   const log = spyOn(console, "error").mockImplementation(() => {});
   const den = start();
-  const line = await helperOf(den, await joinDen(den));
+  const identity = await joinDen(den);
+  const line = await greet(den.url, { kind: "connect", ...identity });
   for (let i = 0; i < 110; i++) line.send({ type: "alive" });
   await line.socket.closed;
+
+  // Connecting again doesn't give it another hundred.
+  const next = await greet(den.url, { kind: "connect", ...identity });
+  next.send({ type: "alive" });
+  // A line that only stays silent ends much later.
+  await Promise.race([next.socket.closed, Bun.sleep(1000)]);
+  expect(next.socket.isClosed()).toBe(true);
   log.mockRestore();
 });
 

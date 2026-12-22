@@ -66,9 +66,6 @@ type Visitor = {
   timer?: Timer;
   /** Set when the greeting is over. */
   open?: { seal: Seal; machineId: string; guest: Guest };
-  /** How many messages came in the current ten seconds. */
-  count: number;
-  countedAt: number;
 };
 type Socket = ServerWebSocket<Visitor>;
 
@@ -100,12 +97,7 @@ export function machineDoor(
     // Whoever opens many only drives out their own, and a real machine is done in a moment.
     if (ofClient.length >= mostWaitingOfOne) giveUp(ofClient[0]!);
     if (waiting.size >= mostWaiting) giveUp(waiting.values().next().value!);
-    const visitor: Visitor = {
-      client,
-      nonce: newNonce(),
-      count: 0,
-      countedAt: 0,
-    };
+    const visitor: Visitor = { client, nonce: newNonce() };
     waiting.add(visitor);
     // The server of the den knows nothing about what a socket carries.
     const upgraded = (server as unknown as Server<Visitor>).upgrade(request, {
@@ -217,16 +209,21 @@ export function machineDoor(
     socket.data.timer = setTimeout(() => socket.terminate(), pace.silentMs);
   }
 
-  function hear(socket: Socket, text: string): void {
-    const { data } = socket;
-    const { seal, guest, machineId } = data.open!;
+  /** How many messages a machine sent since `from`. A new connection doesn't start from zero. */
+  const counts = new Map<string, { count: number; from: number }>();
+  function saysTooMuch(machineId: string): boolean {
     const now = performance.now();
-    if (now - data.countedAt > countMs) {
-      data.countedAt = now;
-      data.count = 0;
-    }
+    const last = counts.get(machineId);
+    const isCurrent = last !== undefined && now - last.from <= countMs;
+    const { count, from } = isCurrent ? last : { count: 0, from: now };
+    counts.set(machineId, { count: count + 1, from });
+    return count >= mostMessages;
+  }
+
+  function hear(socket: Socket, text: string): void {
+    const { seal, guest, machineId } = socket.data.open!;
     try {
-      if (++data.count > mostMessages) throw new Error("It says too much.");
+      if (saysTooMuch(machineId)) throw new Error("It says too much.");
       const message = parseHelperMessage(seal.open(text));
       listenFor(socket);
       guest.hear(message);
