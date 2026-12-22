@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { Problem } from "../core/drivers.ts";
 import { hideInLog } from "../core/log.ts";
+import { nameIn } from "../core/values.ts";
 import { secretFiles } from "./layout.ts";
 import { parseValues, readSecrets, writeSecrets } from "./secrets.ts";
 import type { Ask } from "./terminal.ts";
@@ -204,12 +205,19 @@ export async function readAnswers({
 }: Sources): Promise<Values> {
   const given = parseValues(file ?? "");
   const known: string[] = [...names, ...forStartScript];
-  const mistakes = Object.keys(given)
-    .filter((name) => !known.includes(name))
-    .map(
-      (name) =>
-        `${name} in the answers file isn't an answer that setup knows. Correct or remove it.`,
-    );
+  const mistakes = [
+    // Never shows the line, because it can hold a secret.
+    ...unreadLines(file ?? "").map(
+      (number) =>
+        `Line ${number} of the answers file can't be read. Write it like NAME=value, with nothing before the name and no space before the "=".`,
+    ),
+    ...Object.keys(given)
+      .filter((name) => !known.includes(name))
+      .map(
+        (name) =>
+          `${name} in the answers file isn't an answer that setup knows. Correct or remove it.`,
+      ),
+  ];
   const sources = [environment, given, await readSaved(folder)];
 
   const values: Values = {};
@@ -266,6 +274,15 @@ export async function readAnswers({
     values[name] = await askFor(name, ask!, defaults[name]);
   }
   return values;
+}
+
+/** The numbers of the lines that are neither an answer nor empty nor a comment. */
+function unreadLines(text: string): number[] {
+  return text
+    .split(/\r?\n/)
+    .flatMap((line, index) =>
+      /^\s*(#|$)/.test(line) || nameIn(line) ? [] : [index + 1],
+    );
 }
 
 /** Only when something is there that setup didn't install, and nobody has decided yet. */
@@ -377,7 +394,8 @@ export function saveAnswers(folder: string, values: Values): Step {
 
 export async function readAnswersFile(path: string): Promise<string> {
   try {
-    return await readFile(path, "utf8");
+    // Some editors put an invisible mark at the start.
+    return (await readFile(path, "utf8")).replace(/^\uFEFF/, "");
   } catch {
     throw new Problem(
       `The answers file ${path} can't be read. Check the path after --answers.`,
@@ -427,8 +445,9 @@ async function askFor(
     const answer = await ask(`${problem}${question}${hint}:`, {
       secret: secret !== undefined,
     });
-    if (secret) hideInLog([answer]);
     const value = readValue(name, answer.trim() ? answer : (fallback ?? ""));
+    // Not a wrong one. Hiding "a" would garble every text after it.
+    if (secret && value) hideInLog([value]);
     if (value !== undefined && (value || !ruleOf(name).optional)) return value;
     problem = answer.trim() ? `That ${mistake}\n` : "An answer is needed.\n";
   }

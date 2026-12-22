@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Problem } from "../core/drivers.ts";
+import { hideSecrets } from "../core/log.ts";
 import {
   askTakeOver,
   readAnswers,
+  readAnswersFile,
   saveAnswers,
   type Sources,
   toAnswers,
@@ -103,6 +105,37 @@ test("without a terminal, everything that is wrong or missing is told at once", 
   expect(text).not.toContain("SNAKEDEN_PASSWORD");
   expect(text).not.toContain("SNAKEDEN_ACME_SERVER");
   expect(text).not.toContain("SNAKEDEN_ONBOARDING_KEY");
+});
+
+test.each([
+  "SNAKEDEN_LISTEN = tailscale",
+  " SNAKEDEN_LISTEN=tailscale",
+  "export SNAKEDEN_LISTEN=tailscale",
+  "SNAKEDEN_LISTEN: tailscale",
+])(
+  "a line that can't be read is a mistake and not a default: %j",
+  async (line) => {
+    const file = `# Mine\n\n${line}\n`;
+    const text = await read({ environment: complete, file }).catch(
+      (error: Error) => error.message,
+    );
+    expect(text).toContain("- Line 3 of the answers file");
+    expect(text).not.toContain("tailscale");
+  },
+);
+
+test("an invisible mark at the start of the file changes nothing", async () => {
+  const path = join(folder, "answers");
+  await Bun.write(path, "\uFEFFSNAKEDEN_MODE=join\n");
+  expect(await readAnswersFile(path)).toBe("SNAKEDEN_MODE=join\n");
+});
+
+test("a password that is too short doesn't garble what comes after it", async () => {
+  const { SNAKEDEN_PASSWORD: _, ...environment } = complete;
+  const { ask } = person("", "", "Traefik", "a much longer password");
+  await read({ environment, ask });
+  expect(hideSecrets("Start Traefik")).toBe("Start Traefik");
+  expect(hideSecrets("It is a much longer password")).toBe("It is [hidden]");
 });
 
 test("a person is asked for the rest, and again after a mistake", async () => {

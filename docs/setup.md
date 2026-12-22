@@ -101,7 +101,7 @@ sudo install -m 600 /dev/null answers
 sudo nano answers
 ```
 
-Fill it in:
+Fill it in, one answer on each line. Write every value as it is, without quotes around it:
 
 ```text
 SNAKEDEN_MODE=new
