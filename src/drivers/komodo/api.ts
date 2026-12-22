@@ -52,6 +52,8 @@ export function isPassing(error: unknown): boolean {
     status === 1 ||
     // Traefik says this for a Komodo that restarts.
     (status === 404 && !server) ||
+    // Komodo 2.4 says this while it can't reach the machine.
+    status === 409 ||
     status === 408 ||
     status === 429 ||
     (status !== undefined && status >= 500)

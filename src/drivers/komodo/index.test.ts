@@ -172,6 +172,32 @@ test("a change that worked stays one when Komodo has a problem right after it", 
   await restarting.server.stop(true);
 });
 
+test("an app that cuts off its own machine for a moment has still restarted", async () => {
+  let looks = 0;
+  const server = Bun.serve({
+    port: 0,
+    routes: {
+      "/execute/RestartStack": () => Response.json(done),
+      "/read/ListStackServices": () =>
+        Response.json([{ container: { name: "vpn" } }]),
+      // Komodo 2.4. Before that, the status was 500.
+      "/read/InspectContainer": () => {
+        looks++;
+        const error =
+          "Cannot inspect container: Server 'home' is not reachable";
+        return Response.json({ error, trace: [] }, { status: 409 });
+      },
+    },
+  });
+  const client = connect(server.url.href, "K_1", "S_1");
+  const realSleep = Bun.sleep;
+  const sleep = spyOn(Bun, "sleep").mockImplementation(() => realSleep(1));
+  await changeApp(client, app(), "restart", progress);
+  sleep.mockRestore();
+  expect(looks).toBe(3);
+  await server.stop(true);
+});
+
 test("Komodo can restart behind a proxy that says 404 in the meantime", async () => {
   const asked: Record<string, number> = {};
   const replies: Record<string, unknown> = {
