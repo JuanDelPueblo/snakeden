@@ -30,6 +30,13 @@ test("the backup is one complete file, replaced after a day", () => {
   utimesSync(backup, yesterday, yesterday);
   backUpDaily(database, folder);
   expect(countIn(backup)).toEqual({ n: 2 });
+
+  // The clock was a year ahead when this one was written.
+  add("3");
+  const nextYear = Date.now() / 1000 + 365 * 24 * 60 * 60;
+  utimesSync(backup, nextYear, nextYear);
+  backUpDaily(database, folder);
+  expect(countIn(backup)).toEqual({ n: 3 });
   expect(readdirSync(join(folder, "backup"))).toEqual(["snakeden.sqlite"]);
 
   database.close();

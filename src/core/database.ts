@@ -109,7 +109,8 @@ export function backUpDaily(database: Database, folder: string): void {
   const age =
     Date.now() -
     (statSync(backup, { throwIfNoEntry: false })?.mtimeMs ?? -Infinity);
-  if (age < day) return;
+  // One from the future was written by a clock that was wrong.
+  if (age >= 0 && age < day) return;
 
   mkdirSync(join(folder, "backup"), { recursive: true });
   const unfinished = `${backup}.unfinished`;
