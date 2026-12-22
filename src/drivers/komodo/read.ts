@@ -94,12 +94,19 @@ export function createReader(
 
     apps = buildApps(world);
     appsByKomodoId.clear();
-    for (const { id, name } of [...stacks, ...deployments]) {
-      const app = apps.find(
-        ({ komodoName, source }) => komodoName === name && source !== "outside",
-      );
-      if (app) appsByKomodoId.set(id, app);
-    }
+    const linkApps = (
+      source: KnownApp["source"],
+      items: { id: string; name: string }[],
+    ) => {
+      for (const { id, name } of items) {
+        const app = apps.find(
+          (one) => one.komodoName === name && one.source === source,
+        );
+        if (app) appsByKomodoId.set(id, app);
+      }
+    };
+    linkApps("stack", stacks);
+    linkApps("deployment", deployments);
     return {
       machines: describeMachines(),
       apps: apps.map(

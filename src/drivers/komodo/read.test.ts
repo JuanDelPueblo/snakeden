@@ -8,7 +8,10 @@ const machines = [
 const patienceMs = 20;
 
 /** A Komodo with one app per container. `inspect` answers for a container's own details. */
-function setUp(inspect: (name: string) => Promise<Record<string, string>>) {
+function setUp(
+  inspect: (name: string) => Promise<Record<string, string>>,
+  more: Record<string, () => unknown> = {},
+) {
   const ids: Record<string, string> = { films: "1", music: "2" };
   const containers = () =>
     Object.entries(ids).map(([name, id]) => ({
@@ -37,6 +40,7 @@ function setUp(inspect: (name: string) => Promise<Record<string, string>>) {
     ListAllContainers: containers,
     ListAlerts: () => ({ alerts: [] }),
     GetSystemStats: () => ({ disks: [] }),
+    ...more,
   };
   const asked: string[] = [];
   const client = {
@@ -52,7 +56,7 @@ function setUp(inspect: (name: string) => Promise<Record<string, string>>) {
   const reader = createReader(client, machines, () => news++, patienceMs);
   const app = async (id: string) =>
     (await reader.apps()).apps?.find((one) => one.id === `home-server/${id}`);
-  return { ids, asked, app, news: () => news };
+  return { ids, asked, app, reader, news: () => news };
 }
 
 test("a container that hangs delays nothing but its own name", async () => {
@@ -116,4 +120,35 @@ test("an app can't be stopped while the key may not see its labels", async () =>
     name: "Film night",
     actions: ["stop", "restart", "update"],
   });
+});
+
+test("an alert names its own app, not another one of the same name", async () => {
+  const { reader } = setUp(async () => ({}), {
+    ListDeployments: () => [
+      {
+        id: "d1",
+        name: "films",
+        info: {
+          server_id: "s1",
+          swarm_id: "",
+          state: "not_deployed",
+          image: "",
+        },
+      },
+    ],
+    ListAlerts: () => ({
+      alerts: [
+        {
+          _id: { $oid: "a1" },
+          ts: 0,
+          level: "WARNING",
+          target: { type: "Deployment", id: "d1" },
+          data: { type: "ContainerUnhealthy", data: { name: "films" } },
+        },
+      ],
+    }),
+  });
+  const { apps, alerts } = await reader.apps();
+  expect(alerts?.[0]?.appId).toBe("home-server/films-2");
+  expect(apps?.map(({ id }) => id)).toContain("home-server/films-2");
 });
