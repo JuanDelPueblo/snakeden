@@ -246,7 +246,9 @@ start() {
     set -- -e "$name" "$@"
   done
   if [ "$answers" ]; then
-    set -- --mount "type=bind,source=$answers,target=/answers.env,readonly" "$@"
+    # In quotes, because Docker reads this as a list with commas.
+    source=$(say "$answers" | sed 's/"/""/g')
+    set -- --mount "type=bind,\"source=$source\",target=/answers.env,readonly" "$@"
   fi
   # --init, so that Ctrl+C ends it.
   set -- run --rm --init --network host \

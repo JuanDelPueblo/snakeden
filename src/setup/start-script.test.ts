@@ -66,8 +66,8 @@ const argumentsOfDocker = async () =>
   (await Bun.file(join(place, "arguments")).text()).trim().split("\n");
 
 test("a secret never appears among the arguments, which every user can read", async () => {
-  await Bun.write(join(place, "my answers"), "SNAKEDEN_MODE=new\n");
-  const { code } = await start(["--yes", "--answers", "my answers"], {
+  await Bun.write(join(place, "my, answers"), "SNAKEDEN_MODE=new\n");
+  const { code } = await start(["--yes", "--answers", "my, answers"], {
     SNAKEDEN_REPO_TOKEN: "very secret",
     SNAKEDEN_MACHINE: "Cloud server",
   });
@@ -77,7 +77,7 @@ test("a secret never appears among the arguments, which every user can read", as
   expect(words).toContain("SNAKEDEN_REPO_TOKEN");
   expect(words).toContain(`${folder}:${folder}`);
   expect(words).toContain(
-    `type=bind,source=${place}/my answers,target=/answers.env,readonly`,
+    `type=bind,"source=${place}/my, answers",target=/answers.env,readonly`,
   );
   expect(words).not.toContain("-it");
   expect(words.slice(words.indexOf("--yes") - 1)).toEqual([
