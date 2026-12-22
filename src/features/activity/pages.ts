@@ -28,7 +28,10 @@ export function usePages<T, Cursor>({
     pages: Page<T, Cursor>[];
   }>();
   const [loading, setLoading] = useState(false);
-  const [problem, setProblem] = useState<string>();
+  const [problem, setProblem] = useState<{
+    message: string;
+    retry: () => void;
+  }>();
   /** Counts the requests, because an answer that another request has overtaken is too late. */
   const newest = useRef(0);
   const pages = shown?.version === version ? shown.pages : [];
@@ -48,7 +51,10 @@ export function usePages<T, Cursor>({
     } catch (error) {
       if (newest.current !== asked) return;
       if (!(error instanceof Problem)) throw error;
-      setProblem(error.message);
+      setProblem({
+        message: error.message,
+        retry: () => void read(known, count),
+      });
     }
     setLoading(false);
   }
@@ -65,9 +71,10 @@ export function usePages<T, Cursor>({
         ? pages.flatMap(({ entries }) => entries)
         : undefined,
     loading,
-    problem,
+    problem: problem?.message,
     /** Loads the next page, if there is one. */
     loadMore: next === undefined ? undefined : () => void read(pages, 1),
-    retry: () => void read(next === undefined ? [] : pages, 1),
+    /** Loads again what couldn't be loaded. */
+    retry: () => problem?.retry(),
   };
 }

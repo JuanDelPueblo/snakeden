@@ -73,3 +73,42 @@ test("the history has no gaps when it stays open for long", async ({
   }
   await expect(rows).toHaveCount(30);
 });
+
+test("trying again after a failed reload brings the new messages", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  const message = (id: number, title: string) => ({
+    id,
+    title,
+    source: "topic:backups",
+    level: "info",
+    at: new Date(Date.UTC(2026, 0, 1, 0, id)).toISOString(),
+    read: true,
+  });
+  let answer: object | undefined = {
+    notifications: [message(2, "Second message")],
+    next: "2-2",
+  };
+  await page.route(/\/api\/notifications\?/, (route) => {
+    if (new URL(route.request().url()).searchParams.has("before")) {
+      const notifications = [message(1, "First message")];
+      return route.fulfill({ json: { notifications } });
+    }
+    return answer
+      ? route.fulfill({ json: answer })
+      : route.fulfill({ status: 500, json: { problem: "The disk is full." } });
+  });
+  await logIn(page, "/activity");
+  const inbox = page.getByRole("main");
+  await expect(inbox.getByText("Second message")).toBeVisible();
+
+  answer = undefined;
+  await say("/api/events", "state", {
+    notifications: { unread: 0, revision: 9e15 },
+  });
+  await expect(inbox.getByText("The disk is full.")).toBeVisible();
+  answer = { notifications: [message(3, "Third message")], next: "3-3" };
+  await inbox.getByRole("button", { name: "Try again" }).click();
+  await expect(inbox.getByText("Third message")).toBeVisible();
+});
