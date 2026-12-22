@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { type ComponentType, lazy } from "react";
 import type { Capability, Machine } from "@/core/types.ts";
+import { loadPart } from "@/web/pwa.ts";
 
 type Screen = () => Promise<{ default: ComponentType }>;
 
@@ -39,7 +40,7 @@ if (process.env.NODE_ENV !== "production") {
 
 export const routes = Object.entries(screens).map(([path, load]) => ({
   path,
-  Screen: lazy(load),
+  Screen: lazy(() => loadPart(load)),
 }));
 
 export type Section = {

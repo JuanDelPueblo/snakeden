@@ -110,6 +110,24 @@ test("logs follow the end, hold still for a reader and jump back", async ({
   await expect(page.getByText("This is line 9500.")).toBeInViewport();
 });
 
+test("a small scroll up is enough to hold the logs while lines stream in", async ({
+  page,
+}) => {
+  const say = await openLogs(page, lines(0, 1000));
+  await expect(page.getByText("This is line 999.")).toBeInViewport();
+  await box(page).hover();
+  let next = 1000;
+  for (let step = 0; step < 8; step += 1) {
+    await page.mouse.wheel(0, -2);
+    await say(logs, "lines", lines(next, next + 10));
+    next += 10;
+    // New lines are drawn five times per second.
+    await page.waitForTimeout(50);
+  }
+  await expect(page.getByRole("button", { name: /new lines$/ })).toBeVisible();
+  await expect(page.getByText(`This is line ${next - 1}.`)).toHaveCount(0);
+});
+
 test("a new connection repeats no line", async ({ page }) => {
   const say = await openLogs(page, lines(0, 30));
   await say(logs, "error");

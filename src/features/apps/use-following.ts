@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { LogStream } from "./log-stream.ts";
 
-/** A person this close to the end wants to be there. */
+/** A person who scrolls down to this close to the end wants to be there. */
 const nearEndPx = 24;
+/** Browsers round positions, so the end can be a little off. */
+const roundingPx = 2;
 
 /**
  * Keeps the end of a log in view until the person scrolls up. Then the log holds still, and it goes on
@@ -14,12 +16,28 @@ export function useFollowing(stream: LogStream) {
   /** Where the last scrolling ended, whoever did it. */
   const lastTop = useRef(0);
 
+  /** Finds out whether a person has scrolled, and holds or releases the log. */
+  const notice = useCallback(() => {
+    const box = scroller.current!;
+    const moved = box.scrollTop - lastTop.current;
+    lastTop.current = box.scrollTop;
+    const toEnd = box.scrollHeight - box.scrollTop - box.clientHeight;
+    const { held } = stream.read();
+    if (held && moved > 0 && toEnd < nearEndPx) stream.release();
+    // When lines go away, the browser moves up too, but never past the end.
+    else if (!held && moved < 0 && toEnd > roundingPx) stream.hold();
+  }, [stream]);
+
   const follow = useCallback(() => {
     const box = scroller.current;
     if (!box || stream.read().held) return;
+    // The browser reports scrolling only with the next frame. New lines can be drawn before that, and
+    // would take the person back to the end.
+    notice();
+    if (stream.read().held) return;
     box.scrollTop = box.scrollHeight;
     lastTop.current = box.scrollTop;
-  }, [stream]);
+  }, [stream, notice]);
 
   useLayoutEffect(follow);
   // Lines get their real height only when they come into view, and the panel can change its size.
@@ -29,16 +47,6 @@ export function useFollowing(stream: LogStream) {
     observer.observe(scroller.current!);
     return () => observer.disconnect();
   }, [follow]);
-
-  function onScroll() {
-    const box = scroller.current!;
-    const moved = box.scrollTop - lastTop.current;
-    lastTop.current = box.scrollTop;
-    const toEnd = box.scrollHeight - box.scrollTop - box.clientHeight;
-    const { held } = stream.read();
-    if (held && moved > 0 && toEnd < nearEndPx) stream.release();
-    else if (!held && moved < 0 && toEnd >= nearEndPx) stream.hold();
-  }
 
   /** Brings a line to the middle. The log has to be held, or it runs away at once. */
   const reveal = useCallback((key: number) => {
@@ -53,5 +61,5 @@ export function useFollowing(stream: LogStream) {
     requestAnimationFrame(show);
   }, []);
 
-  return { scroller, content, onScroll, reveal };
+  return { scroller, content, onScroll: notice, reveal };
 }

@@ -36,6 +36,23 @@ test("details open from a list and lead back to it", async ({ page }) => {
   await expect(page.getByText("1 of 16 apps")).toBeVisible();
 });
 
+test("a page opens although the network changed while it loaded", async ({
+  page,
+}) => {
+  await logIn(page);
+  await page.route(/\/assets\/.*\.js$/, (route) =>
+    route.abort("connectionaborted"),
+  );
+  const failed = page.waitForEvent("requestfailed");
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Storage" })
+    .click();
+  await failed;
+  await page.unrouteAll();
+  await expect(title(page, "Storage")).toBeVisible();
+});
+
 test("an address that leads nowhere says so", async ({ page }) => {
   await logIn(page, "/no/such/page");
   await expect(title(page, "Page not found")).toBeVisible();
@@ -87,7 +104,6 @@ test("no page scrolls sideways, even at 200% zoom", async ({
     "/config",
     "/activity",
     "/settings",
-    "/dev/components",
   ]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();

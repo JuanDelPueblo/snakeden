@@ -103,13 +103,25 @@ The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `s
 
 The service worker keeps the app's files on the device, one cache per version. A page always gets its files from the version it came from, so an update never mixes two versions. The new version waits until the person chooses "Reload" or closes every window of the app.
 
+"Reload" moves every open window, in this order:
+
+1. The new service worker puts its page into a cache that the old one looks at first, and asks all windows to reload. They get the new page from the old service worker.
+2. Five seconds after a page of the new version has started, the new service worker takes over.
+3. The files of the old version are deleted.
+
+The windows don't wait for step 2, because Chromium can leave the new service worker waiting for half a minute or longer while the old one is busy. It must not come before step 1 either: Chromium can then end the old service worker while a file is still on its way, and the page stays blank.
+
+If a window misses all that and later needs a file that is gone, `loadPart` in `src/web/pwa.ts` reloads it. The same function tries again when a file didn't arrive, for example because a phone changed networks.
+
+The den answers 404 for a missing file in `/assets`. With the page as the answer, a service worker could keep it in place of a script, and the app would stay broken until the next version.
+
 The service worker never touches `/api`. The last known state is in the browser's local storage. Logging out and an ended session both remove it, in every tab. Logging out also closes the notifications that are still on screen.
 
 While developing, the service worker runs but keeps nothing. Use `bun run build` and `bun start` to try the app offline.
 
 ## Tests in a browser
 
-`bun run test:e2e` starts its own servers with the sample system and runs `e2e` on a desktop and a phone size. The tests for offline use and updates run against the built app. `accessibility.spec.ts` checks every page in both themes with [axe](https://github.com/dequelabs/axe-core) and measures what a finger can hit. Add the address of a new screen to its list. Install the browser once with `bunx playwright install chromium`.
+`bun run test:e2e` builds the app, starts it with the sample system and runs `e2e` on a desktop and a phone size. Only `development.spec.ts` uses the development server. All tests share one den, so a test must not depend on what another one changes. `speakForDen` lets a test decide what the den says. `accessibility.spec.ts` checks every page in both themes with [axe](https://github.com/dequelabs/axe-core) and measures what a finger can hit. Add the address of a new screen to its list. Install the browser once with `bunx playwright install chromium`.
 
 ## The logs of an app
 

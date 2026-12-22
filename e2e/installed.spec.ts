@@ -1,5 +1,14 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import {
+  cp,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -24,14 +33,9 @@ test("the app opens offline with the last known state", async ({
   await logIn(page, "/apps");
   await expect(page.getByText("Jellyfin")).toBeVisible();
   await waitUntilKept(page);
-  // Pages keep the state when they go to the background or close.
-  await expect
-    .poll(() => page.evaluate(() => localStorage.getItem("den") !== null), {
-      timeout: 10_000,
-    })
-    .toBe(true);
 
   await context.setOffline(true);
+  // Pages keep the state when they go to the background or close.
   await page.reload();
   await expect(page.getByText("Jellyfin")).toBeVisible();
   await expect(page.getByText("Not connected.")).toBeVisible();
@@ -82,75 +86,261 @@ test("nothing from the den ends up in the browser's cache", async ({
   expect(kept.filter((path) => path.startsWith("/api"))).toEqual([]);
 });
 
-test("a new version waits for the person and then replaces everything", async ({
-  page,
-  baseURL,
-}) => {
-  const port = Number(new URL(baseURL!).port) + 1;
-  const folder = await mkdtemp(join(tmpdir(), "snakeden-"));
-  const start = async (): Promise<ChildProcess> => {
-    const server = spawn("bun", [join(folder, "main.js")], {
-      env: {
-        ...process.env,
-        NODE_ENV: "production",
-        SAMPLE: "homelab",
-        PORT: String(port),
-        DEN_URL: `http://localhost:${port}`,
-        DEN_PASSWORD: "snakeden-sample",
-        DEN_SESSION_KEY: "only for tests, never for a real homelab",
-        DEN_DATA: join(folder, "data"),
-      },
-    });
-    await expect
-      .poll(() =>
-        fetch(`http://localhost:${port}/api/health`)
-          .then(({ ok }) => ok)
-          .catch(() => false),
-      )
-      .toBe(true);
-    return server;
+/** The built app on a port of its own, where a test can put a new version. */
+const updating = test.extend<{
+  den: {
+    url: string;
+    /** Replaces the app, as a deployment does. Every file gets a new name, so the old ones are gone. */
+    release: (version: string) => Promise<void>;
   };
-  const stop = async (server: ChildProcess) => {
-    const stopped = new Promise((resolve) => server.once("exit", resolve));
-    server.kill();
-    await stopped;
-  };
-  const change = async (name: string, from: RegExp, to: string) => {
-    const path = join(folder, "web", name);
-    const before = await readFile(path, "utf8");
-    const after = before.replaceAll(from, to);
-    expect(after).not.toBe(before);
-    await writeFile(path, after);
-  };
+}>({
+  den: async ({ browserName: _ }, use, { parallelIndex, project }) => {
+    const { port: builtPort } = new URL(project.use.baseURL!);
+    const url = `http://localhost:${Number(builtPort) + 2 + parallelIndex}`;
+    const folder = await mkdtemp(join(tmpdir(), "snakeden-"));
+    const web = join(folder, "web");
+    let server: ChildProcess | undefined;
 
-  await cp("dist", folder, { recursive: true });
-  let server = await start();
-  try {
-    await logIn(page, `http://localhost:${port}/`);
-    // This is the first visit, so no older version was here when the page opened.
-    await waitUntilKept(page);
-    await stop(server);
+    const start = async () => {
+      const started = spawn("bun", [join(folder, "main.js")], {
+        env: {
+          ...process.env,
+          NODE_ENV: "production",
+          SAMPLE: "homelab",
+          PORT: new URL(url).port,
+          DEN_URL: url,
+          DEN_PASSWORD: "snakeden-sample",
+          DEN_SESSION_KEY: "only for tests, never for a real homelab",
+          DEN_DATA: join(folder, "data"),
+          HTTPS_PROXY: "http://127.0.0.1:9",
+          https_proxy: "http://127.0.0.1:9",
+        },
+      });
+      server = started;
+      await expect
+        .poll(() => {
+          // Another server at this address would answer in its place.
+          if (started.exitCode !== null) throw new Error("The den stopped.");
+          return fetch(`${url}/api/health`)
+            .then(({ ok }) => ok)
+            .catch(() => false);
+        })
+        .toBe(true);
+    };
+    const stop = async () => {
+      if (!server || server.exitCode !== null) return;
+      const stopped = once(server, "exit");
+      server.kill();
+      await stopped;
+    };
+    const release = async (version: string) => {
+      await stop();
+      const assets = join(web, "assets");
+      const names = (await readdir(assets)).map((name) => {
+        const [, start, end] = /^(.+?)(?:_\w+)?(\.\w+)$/.exec(name)!;
+        return [name, `${start}_${version}${end}`] as const;
+      });
+      for (const [from, to] of names) {
+        await rename(join(assets, from), join(assets, to));
+      }
+      for (const name of await readdir(web, { recursive: true })) {
+        if (!/\.(html|js|css)$/.test(name)) continue;
+        let text = await readFile(join(web, name), "utf8");
+        for (const [from, to] of names) text = text.replaceAll(from, to);
+        text = text
+          .replace(/data-version="\w+"/, `data-version="${version}"`)
+          .replace(/version:"\w+"/g, `version:"${version}"`);
+        await writeFile(join(web, name), text);
+      }
+      await start();
+    };
 
-    await change(
-      "index.html",
-      /<html lang="en">/g,
-      '<html lang="en" id="new">',
-    );
-    await change("service-worker.js", /version:"\w+"/g, 'version:"new"');
-    server = await start();
-    // What the browser does by itself when someone comes back to the app.
-    await page.evaluate(async () => {
-      await (await navigator.serviceWorker.ready).update();
-    });
-    await expect(page.getByText("A new version is ready")).toBeVisible();
-    await expect(page.locator("html")).not.toHaveAttribute("id", "new");
-
-    await page.getByRole("button", { name: "Reload" }).click();
-    await expect(page.locator("html")).toHaveAttribute("id", "new");
-    await expect(title(page, "Home")).toBeVisible();
-    expect(await page.evaluate(() => caches.keys())).toEqual(["app-new"]);
-  } finally {
-    await stop(server);
-    await rm(folder, { recursive: true, force: true });
-  }
+    try {
+      await cp("dist", folder, { recursive: true });
+      await start();
+      await use({ url, release });
+    } finally {
+      await stop();
+      await rm(folder, { recursive: true, force: true });
+    }
+  },
 });
+
+/** What the browser does by itself when someone comes back to the app. */
+const lookForUpdate = (page: Page) =>
+  page.evaluate(async () => {
+    await (await navigator.serviceWorker.ready).update();
+  });
+
+const offer = (page: Page) => page.getByText("A new version is ready");
+const reload = (page: Page) =>
+  page.getByRole("button", { name: "Reload", exact: true }).click();
+
+async function expectVersion(page: Page, version: string) {
+  await expect(page.locator("html")).toHaveAttribute("data-version", version);
+}
+
+/** Browsers do this by themselves when a service worker has had nothing to do for half a minute. */
+async function stopWorkers(page: Page) {
+  const browser = await page.context().newCDPSession(page);
+  await browser.send("ServiceWorker.enable");
+  await browser.send("ServiceWorker.stopAllWorkers");
+  await browser.detach();
+}
+
+/** A page of the new version first has to load, and then the browser decides when the old one goes. */
+async function expectOnlyFilesOf(page: Page, version: string) {
+  const kept = () => page.evaluate(() => caches.keys());
+  await expect(async () => {
+    try {
+      await expect.poll(kept, { timeout: 8000 }).toEqual([`app-${version}`]);
+    } catch (error) {
+      // It can take Chromium half a minute to find out that the old one has nothing to do.
+      await stopWorkers(page);
+      await page.reload();
+      throw error;
+    }
+  }).toPass();
+}
+
+async function open(page: Page, section: string) {
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: section })
+    .click();
+}
+
+updating(
+  "a new version waits for the person and then replaces everything",
+  async ({ page, context, den }) => {
+    // The first page starts without a service worker, the second one with it.
+    await logIn(page, den.url);
+    await waitUntilKept(page);
+    const other = await context.newPage();
+    await other.goto(den.url);
+    await expect(title(other, "Home")).toBeVisible();
+
+    await den.release("second");
+    await lookForUpdate(page);
+    await expect(offer(page)).toBeVisible();
+    await expect(offer(other)).toBeVisible();
+    await page.reload();
+    await expect(offer(page)).toBeVisible();
+    await expect(page.locator("html")).not.toHaveAttribute(
+      "data-version",
+      "second",
+    );
+    // The old version still has everything it needs.
+    await open(page, "Storage");
+    await expect(title(page, "Storage")).toBeVisible();
+
+    await stopWorkers(page);
+    await reload(other);
+    for (const one of [page, other]) {
+      await expectVersion(one, "second");
+      await expect(offer(one)).toBeHidden();
+    }
+    await expect(title(page, "Storage")).toBeVisible();
+    await expectOnlyFilesOf(page, "second");
+  },
+);
+
+updating(
+  "a third version can arrive while the second one takes over",
+  async ({ page, context, den }) => {
+    await logIn(page, den.url);
+    await waitUntilKept(page);
+    await den.release("second");
+    await lookForUpdate(page);
+    await expect(offer(page)).toBeVisible();
+
+    await den.release("third");
+    await lookForUpdate(page);
+    await reload(page);
+    // Whichever of the two it got, nothing is missing, and the way to the third one is open.
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-version",
+      /second|third/,
+    );
+    await expect(title(page, "Home")).toBeVisible();
+    await expect(async () => {
+      if (
+        (await page.locator("html").getAttribute("data-version")) !== "third"
+      ) {
+        await reload(page);
+      }
+      await expectVersion(page, "third");
+    }).toPass();
+    await context.setOffline(true);
+    await page.reload();
+    await expectVersion(page, "third");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  },
+);
+
+updating(
+  "a page that missed the update goes on working",
+  async ({ page, context, den }) => {
+    await page.addInitScript(() => {
+      navigator.serviceWorker.addEventListener("message", (event) =>
+        event.stopImmediatePropagation(),
+      );
+    });
+    await logIn(page, den.url);
+    await waitUntilKept(page);
+    const other = await context.newPage();
+    await other.goto(den.url);
+    await den.release("second");
+    await lookForUpdate(other);
+    await reload(other);
+    await expectVersion(other, "second");
+    await expectOnlyFilesOf(other, "second");
+    await expect(page.locator("html")).not.toHaveAttribute(
+      "data-version",
+      "second",
+    );
+    await open(page, "Storage");
+    await expect(title(page, "Storage")).toBeVisible();
+  },
+);
+
+updating.describe("in a browser that keeps nothing", () => {
+  updating.use({ serviceWorkers: "block" });
+
+  updating(
+    "an old page moves on when a part of it is gone",
+    async ({ page, den }) => {
+      await logIn(page, den.url);
+      await den.release("second");
+      await open(page, "Storage");
+      await expect(title(page, "Storage")).toBeVisible();
+      await expectVersion(page, "second");
+    },
+  );
+});
+
+updating(
+  "a page that was loaded past the service worker can move on too",
+  async ({ page, context, den }) => {
+    await logIn(page, den.url);
+    await waitUntilKept(page);
+    const other = await context.newPage();
+    await other.goto(den.url);
+    // What Shift and the reload button do.
+    const browser = await context.newCDPSession(page);
+    await Promise.all([
+      page.waitForEvent("load"),
+      browser.send("Page.reload", { ignoreCache: true }),
+    ]);
+    await expect(title(page, "Home")).toBeVisible();
+    expect(
+      await page.evaluate(() => navigator.serviceWorker.controller),
+    ).toBeNull();
+
+    await den.release("second");
+    await lookForUpdate(page);
+    await reload(page);
+    await expectVersion(page, "second");
+    await expectVersion(other, "second");
+  },
+);

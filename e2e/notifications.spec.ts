@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
 import { expect, logIn, test, title } from "./app.ts";
 
+// They need the service worker.
+test.use({ serviceWorkers: "allow" });
+
 /** Browsers for tests can't reach a push service, so these parts of the browser are made up. */
 async function pretendPush(page: Page) {
   await page.addInitScript(() => {
@@ -88,6 +91,9 @@ test("logging out turns notifications off on this device", async ({ page }) => {
   await logIn(page, "/settings");
   await page.getByRole("button", { name: "Turn on notifications" }).click();
   await expect(page.getByText("This device, added just now")).toBeVisible();
+  // On a phone it covers the button below, and it stays for as long as the mouse is on it.
+  await page.getByLabel("Close message").click();
+  await expect(page.getByText("Notifications are on")).toBeHidden();
   const removed = page.waitForResponse("/api/notifications/devices/remove");
   await page.getByRole("button", { name: "Log out" }).click();
   expect((await removed).status()).toBe(204);
