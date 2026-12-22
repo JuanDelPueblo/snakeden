@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from "react";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { readDen, subscribe } from "@/web/live.ts";
+import { reloadOnce } from "@/web/reload.ts";
 
 /** Chromium's event for its install prompt. TypeScript doesn't know it. */
 type InstallEvent = Event & { prompt: () => Promise<{ outcome: string }> };
@@ -134,8 +135,6 @@ function offer(registration: ServiceWorkerRegistration) {
   });
 }
 
-const reloadedKey = "reloaded-for-part";
-
 /**
  * Loads a part of the app that wasn't needed at first. It can fail because an update has removed the
  * file, or because a phone changed networks. Chromium can remember a failed file for as long as the page
@@ -145,24 +144,7 @@ export async function loadPart<T>(load: () => Promise<T>): Promise<T> {
   try {
     return await load();
   } catch (error) {
-    if (!(await isReachable())) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      // A reload would replace the page by the browser's own error.
-      if (!(await isReachable())) throw error;
-    }
-    // If the last reload didn't help, another one won't either.
-    const last = Number(sessionStorage.getItem(reloadedKey));
-    if (Math.abs(Date.now() - last) < 10_000) throw error;
-    sessionStorage.setItem(reloadedKey, String(Date.now()));
-    location.reload();
+    if (!(await reloadOnce())) throw error;
     return new Promise(() => {});
-  }
-}
-
-async function isReachable(): Promise<boolean> {
-  try {
-    return (await fetch("/", { cache: "no-store" })).ok;
-  } catch {
-    return false;
   }
 }
