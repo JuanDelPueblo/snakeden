@@ -167,6 +167,34 @@ test("a change that worked stays one when Komodo has a problem right after it", 
   await restarting.server.stop(true);
 });
 
+test("Komodo can restart behind a proxy that says 404 in the meantime", async () => {
+  const asked: Record<string, number> = {};
+  const replies: Record<string, unknown> = {
+    RestartStack: { ...done, status: "InProgress" },
+    GetUpdate: {
+      ...done,
+      success: false,
+      logs: [{ stage: "Komodo shutdown", success: false }],
+    },
+    GetServerState: { status: "Ok" },
+  };
+  const server = Bun.serve({
+    port: 0,
+    fetch(request) {
+      const name = new URL(request.url).pathname.split("/").at(-1)!;
+      asked[name] = (asked[name] ?? 0) + 1;
+      // Traefik has no route to a container that is gone.
+      return name !== "RestartStack" && asked[name] === 1
+        ? new Response("404 page not found\n", { status: 404 })
+        : Response.json(replies[name]);
+    },
+  });
+  const client = connect(server.url.href, "K_1", "S_1");
+  await changeApp(client, app({ runsKomodo: true }), "restart", progress);
+  expect(asked).toEqual({ RestartStack: 1, GetUpdate: 2, GetServerState: 2 });
+  await server.stop(true);
+});
+
 test("a paused app starts again, although Docker refuses to start it", async () => {
   const asked: string[] = [];
   const answer = (name: string) => () => {
