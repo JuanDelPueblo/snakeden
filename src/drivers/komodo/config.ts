@@ -106,14 +106,46 @@ function change(
     kind:
       action === "Create" ? "add" : action === "Delete" ? "remove" : "change",
     title,
-    // Someone with write access gets the value of a secret in plain text here.
-    diff: entry.is_secret ? undefined : unifiedDiff(current, proposed),
+    // Komodo 2.3 gives the value of a secret in plain text here.
+    diff: [current, proposed].some((side) => /^is_secret = true/m.test(side))
+      ? undefined
+      : unifiedDiff(hideValues(current, proposed), proposed),
   };
+}
+
+/** Each line in these can hold a secret, such as `DB_PASSWORD=...`. */
+const secretFields = /^(environment|build_args|secret_args|arguments) = """$/;
+const secretNames =
+  /(password|passwd|passkey|passphrase|secret|token|key|url)(_\w+)?["']?\s*[:=]\s*\S/i;
+
+/**
+ * Passwords and keys are typed into Komodo to keep them out of Git. So a line that can hold one
+ * loses its value here, unless Git has the same line.
+ */
+function hideValues(current: string, proposed: string): string {
+  const inGit = new Set(proposed.split("\n"));
+  let inSecretField = false;
+  const lines = current.split("\n").map((line) => {
+    // Komodo doesn't escape quotes, but always puts the last ones on a line of their own.
+    if (line === '"""') {
+      inSecretField = false;
+    } else if (!inSecretField && secretFields.test(line)) {
+      inSecretField = true;
+    } else if (
+      (inSecretField ? line !== "" : secretNames.test(line)) &&
+      !inGit.has(line)
+    ) {
+      // Base64 can end in "=", so a name counts only with something else behind it.
+      const name = line.match(/^\s*(- )?[\w.-]+\s*[:=]\s*(?=[^\s=])/)?.[0];
+      return `${name ?? ""}[hidden]`;
+    }
+    return line;
+  });
+  return lines.join("\n");
 }
 
 type Entry = {
   name?: string;
-  is_secret?: boolean;
   config?: { server?: string; server_id?: string };
 };
 
