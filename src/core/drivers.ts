@@ -47,7 +47,10 @@ export interface Driver {
   run(report: Report, signal: AbortSignal): Promise<void>;
 }
 
-/** Each method resolves when the change is really done, and throws a `Problem` when it isn't. */
+/**
+ * Each method resolves when the change is really done, and throws a `Problem` when it isn't. It must
+ * end some day, because nobody can change the same thing again before that.
+ */
 export interface AppsDriver extends Driver {
   changeApp(
     appId: string,

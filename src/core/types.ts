@@ -223,7 +223,10 @@ export type Operation = {
   steps: OperationStep[];
   startedAt: string;
   finishedAt?: string;
-  /** What failed and what to do about it, in words for people. */
+  /**
+   * What failed and what to do about it, in words for people. While the operation runs, it says that
+   * this takes too long.
+   */
   problem?: string;
 };
 

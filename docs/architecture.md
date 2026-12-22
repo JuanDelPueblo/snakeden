@@ -18,6 +18,8 @@ When a system stops answering, its driver reports the failed connection and noth
 3. The operation calls a method on a driver. The method resolves when the change is really done.
 4. The operation is part of `DenState`, so every open browser follows it live. Finished operations stay in SQLite as history.
 
+An operation that takes too long stays open and says so. It ends when the driver knows the result, because a change that was sent can't be called back, and a second one on top of it could do harm.
+
 If the den restarts during an operation, it marks the operation as interrupted and does not resume it. It shows the real state again before anyone can retry.
 
 ## Folders
