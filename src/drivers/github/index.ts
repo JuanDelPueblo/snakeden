@@ -20,7 +20,12 @@ import {
 } from "./api.ts";
 import { findObjection } from "./checks.ts";
 import { releaseNotes } from "./notes.ts";
-import { type ImageChange, imageChanges, imagesIn } from "./versions.ts";
+import {
+  type ImageChange,
+  imageChanges,
+  imagesIn,
+  otherChanges,
+} from "./versions.ts";
 
 export type GithubOptions = {
   /** "owner/name" */
@@ -171,15 +176,18 @@ export function githubDriver(
     const changes: ImageChange[] = [];
     let isPure = changed.length <= mostFiles;
     for (const { filename, status } of changed.slice(0, mostFiles)) {
-      const found =
-        status === "modified" && /\.ya?ml$/.test(filename)
-          ? imageChanges(
-              await client.file(filename, comparison.merge_base_commit.sha),
-              await client.file(filename, head.sha),
-            )
-          : undefined;
-      if (found) changes.push(...found);
-      else isPure = false;
+      if (status !== "modified" || !/\.ya?ml$/.test(filename)) {
+        isPure = false;
+        continue;
+      }
+      const before = await client.file(
+        filename,
+        comparison.merge_base_commit.sha,
+      );
+      const after = await client.file(filename, head.sha);
+      const found = imageChanges(before, after);
+      if (!found) isPure = false;
+      changes.push(...(found ?? otherChanges(before, after)));
     }
     const content = {
       files: changed.map(({ filename }) => gitFile(repo, base.ref, filename)),

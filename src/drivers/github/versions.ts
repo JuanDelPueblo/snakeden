@@ -70,6 +70,17 @@ export function imageChanges(
   }
 }
 
+/** The images that differ in a file that also changes in other ways, to show and not to accept. */
+export function otherChanges(before: string, after: string): ImageChange[] {
+  const old = imagesIn(before);
+  return Object.entries(imagesIn(after)).flatMap(([service, image]) => {
+    const from = old[service];
+    if (from === undefined || from === image) return [];
+    const step = compareImages(from, image);
+    return { service, image, ...(step ?? { from, to: image, major: false }) };
+  });
+}
+
 /** The image of each service in a Compose file. */
 export function imagesIn(file: string): Record<string, string> {
   try {

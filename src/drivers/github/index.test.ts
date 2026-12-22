@@ -199,6 +199,31 @@ test("what speaks against a proposal is said before anyone tries, and refused ag
   }
 }, 20_000);
 
+test("a new version with another change in the same file is shown, but not accepted", async () => {
+  const commit = await proposeFilms("10.11.5", {
+    files: {
+      [films]: `${compose("jellyfin/jellyfin:10.11.5")}    privileged: true\n`,
+    },
+  });
+  await github.propose(13, {
+    files: { [photos]: compose("elsewhere/photos:v2.4.1") },
+  });
+  const den = startDriver();
+  const updates = await den.until((all) => all.length === 2);
+  const problem = "It changes more than versions, so look at it first.";
+  expect(updates).toMatchObject([
+    { problem, changes: [{ service: "app", from: "10.11.4", to: "10.11.5" }] },
+    {
+      problem,
+      changes: [
+        { from: "example/photos:v2.4.1", to: "elsewhere/photos:v2.4.1" },
+      ],
+    },
+  ]);
+  await expect(den.accept(id, commit)).rejects.toThrow(problem);
+  expect(github.mergeBodies).toEqual([]);
+});
+
 test("a check that no list shows still keeps a version out", async () => {
   const commit = await proposeFilms();
   const den = startDriver();
