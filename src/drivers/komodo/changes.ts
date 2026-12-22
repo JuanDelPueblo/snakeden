@@ -255,13 +255,13 @@ async function checkRunsVersion(
     }
   }
   if (app.swarm) return;
-  const services = await client
-    .read("ListStackServices", { stack: app.komodoName })
-    .catch(unknown);
+  const services = await insist(() =>
+    client.read("ListStackServices", { stack: app.komodoName }),
+  );
   for (const { service, container } of services ?? []) {
     const image = images[service];
     if (!image || !container) continue;
-    const now = await inspect(client, app.server, container.name);
+    const now = await insist(() => inspect(client, app.server, container.name));
     if (now?.Config?.Image && now.Config.Image !== image) {
       throw new StartedOlder(`${service} still runs ${now.Config.Image}.`);
     }
@@ -270,11 +270,17 @@ async function checkRunsVersion(
 
 /** Only parts with a health check of their own can say whether they are healthy. */
 async function waitUntilHealthy(client: Client, app: KnownApp, news: string) {
-  const names = await containerNames(client, app).catch(unknown);
+  const names = await insist(() => containerNames(client, app));
   const end = Date.now() + longestRecovery;
   for (const name of names ?? []) {
+    let patience: number | undefined;
     for (;;) {
-      const container = await inspect(client, app.server, name);
+      const container = await insist(
+        () => inspect(client, app.server, name),
+        patience,
+      );
+      // It has answered before, so the key may look and the silence will end.
+      patience = longestSilence;
       const { Status, Log = [] } = container?.State?.Health ?? {};
       if (Status === "unhealthy") {
         const said = usefulPart(Log.at(-1)?.Output ?? "");
@@ -553,13 +559,13 @@ export function usefulPart(log: string): string {
  * to 15 seconds old.
  */
 async function checkKeepsRunning(client: Client, app: KnownApp) {
-  const names = await containerNames(client, app).catch(unknown);
+  const names = await insist(() => containerNames(client, app));
   if (!names) return;
   const restarts = new Map<string, number>();
   for (const wait of [1000, 3000, 4000]) {
     await Bun.sleep(wait);
     const containers = await Promise.all(
-      names.map((name) => inspect(client, app.server, name)),
+      names.map((name) => inspect(client, app.server, name).catch(unknown)),
     );
     for (const [i, container] of containers.entries()) {
       const state = container?.State;
@@ -597,7 +603,26 @@ async function containerNames(
 }
 
 async function inspect(client: Client, server: string, container: string) {
-  return client.read("InspectContainer", { server, container }).catch(unknown);
+  return client.read("InspectContainer", { server, container });
+}
+
+/**
+ * Asks again for a while, because a single lost answer says nothing about the app. Not for long at
+ * first: without the right to look, Komodo 2.3 gives the same status as for a problem of its own.
+ */
+async function insist<T>(
+  ask: () => Promise<T>,
+  patience = 3000,
+): Promise<T | undefined> {
+  const end = Date.now() + patience;
+  for (;;) {
+    try {
+      return await ask();
+    } catch (error) {
+      if (!isPassing(error) || Date.now() > end) return unknown(error);
+    }
+    await Bun.sleep(1000);
+  }
 }
 
 /**

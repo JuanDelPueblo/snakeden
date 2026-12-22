@@ -63,6 +63,8 @@ export type App = {
    * Git has for the app.
    */
   settingsInGit?: { otherChanges?: OtherChanges };
+  /** Nothing is left of it on its machine, so "start" makes it from what Git has now. */
+  startInstalls?: true;
   /** The actions that make sense for this app. SnakeDen never offers to stop what it depends on. */
   actions: AppAction[];
   /** How much space the app's data takes, where the machine can tell. */
@@ -229,6 +231,7 @@ export type Automation = {
 
 /** One difference between Git and what the servers run. */
 export type ConfigChange = {
+  /** Names exactly this change, so that nobody agrees to another. */
   id: string;
   kind: "add" | "change" | "remove";
   /** What changes, for example "Jellyfin on Home server". */

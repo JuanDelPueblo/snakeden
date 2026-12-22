@@ -58,7 +58,11 @@ export type AppsWorld = {
   crashing: Set<string>;
 };
 
-export function buildApps(world: AppsWorld): KnownApp[] {
+/** `before` are the apps of the last look, which keep their ids. */
+export function buildApps(
+  world: AppsWorld,
+  before: KnownApp[] = [],
+): KnownApp[] {
   const machineOf = new Map<string, string>();
   for (const server of world.servers) {
     const machine = world.machines.find(
@@ -202,7 +206,7 @@ export function buildApps(world: AppsWorld): KnownApp[] {
     );
   }
 
-  return withUniqueIds(apps);
+  return withUniqueIds(apps, before);
 }
 
 type Service = AppService & { labels: Labels };
@@ -261,6 +265,9 @@ function describe(found: {
 
   return {
     id: `${found.machineId}/${found.komodoName}`,
+    ...(source === "stack" &&
+      state === "stopped" &&
+      containers.length === 0 && { startInstalls: true }),
     machineId: found.machineId,
     ...present(found.komodoName, services),
     state,
@@ -427,12 +434,26 @@ function combine(parts: { state: RunState }[]): RunState {
   return "running";
 }
 
-/** A stack, a deployment and a project outside Komodo can share a name on one machine. */
-function withUniqueIds(apps: KnownApp[]): KnownApp[] {
+/**
+ * A stack, a deployment and a project outside Komodo can share a name on one machine. When one of them
+ * goes away, the others keep their ids: a browser may still ask whether to stop the one that is gone.
+ */
+function withUniqueIds(apps: KnownApp[], before: KnownApp[]): KnownApp[] {
   const ids = new Set(apps.map(({ id }) => id));
-  const taken = new Set<string>();
-  return apps.map((app) => {
-    let { id } = app;
+  const last = apps.map(
+    (app) =>
+      before.find(
+        ({ source, komodoName, machineId }) =>
+          source === app.source &&
+          komodoName === app.komodoName &&
+          machineId === app.machineId,
+      )?.id,
+  );
+  const taken = new Set(last);
+  return apps.map((app, index) => {
+    let id = last[index];
+    if (id) return { ...app, id };
+    id = app.id;
     // Another app can really be called "media-2".
     for (let i = 2; taken.has(id); i++) {
       const next = `${app.id}-${i}`;
