@@ -146,6 +146,33 @@ test("logging out turns notifications off on this device", async ({ page }) => {
   await expect(title(page, "Log in to SnakeDen")).toBeVisible();
 });
 
+test("logging out clears the screen although the browser can't turn notifications off", async ({
+  page,
+}) => {
+  await pretendPush(page);
+  await page.addInitScript(() => {
+    ServiceWorkerRegistration.prototype.getNotifications = async () =>
+      [
+        { close: () => sessionStorage.setItem("closed", "yes") },
+      ] as unknown as Notification[];
+  });
+  await logIn(page, "/settings");
+  await page.getByRole("button", { name: "Turn on notifications" }).click();
+  await expect(page.getByText("This device, added just now")).toBeVisible();
+  await page.getByLabel("Close message").click();
+  await page.evaluate(async () => {
+    const { pushManager } = await navigator.serviceWorker.ready;
+    Object.assign((await pushManager.getSubscription())!, {
+      unsubscribe: () => Promise.reject(new DOMException("No", "AbortError")),
+    });
+  });
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("closed"))).toBe(
+    "yes",
+  );
+});
+
 test("a browser that blocks notifications is explained until it is allowed", async ({
   page,
 }) => {

@@ -149,8 +149,8 @@ export async function clearNotifications(
   hasLeft: boolean,
 ): Promise<string | undefined> {
   try {
-    await forgetSubscription();
-    await closeNotifications();
+    // What is on screen has to go in any case.
+    await forgetSubscription().finally(closeNotifications);
     return undefined;
   } catch {
     return hasLeft
