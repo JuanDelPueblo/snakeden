@@ -364,6 +364,39 @@ test("settings with an image stop waiting when Git has another version by now", 
   await startDriver().until((all) => all.length === 0);
 });
 
+test("settings wait on when their image is named in a file that wasn't changed", async () => {
+  // Without the image in the second file, the one in the first counts.
+  const { driver, save, until } = startDriver();
+  await github.push("main", {
+    [films]: `services:\n  app: { image: "x:1" }`,
+    [more]: `services:\n  app: { image: "x:2" }`,
+  });
+  const id = await save(
+    { [more]: `services:\n  app: { restart: always }` },
+    { app: "x:1" },
+  );
+  const [update] = await until((all) => all.length === 1);
+  await driver.acceptUpdate(update!, { step: () => {} });
+  expect(await driver.findSettings(id, update!.commit)).toBe("exact");
+});
+
+test("settings on a branch that is gone don't keep new versions away", async () => {
+  const first = startDriver();
+  await first.save({ [films]: after });
+  await first.until((all) => all.length === 1);
+  await first.end();
+  github.intercept((name) =>
+    name === "GET /commits"
+      ? Promise.resolve(
+          Response.json({ message: "Not Found" }, { status: 404 }),
+        )
+      : undefined,
+  );
+  const second = startDriver();
+  await second.connected();
+  expect(await second.until(() => true)).toHaveLength(1);
+});
+
 test("a question that GitHub refuses isn't taken for a missing commit", async () => {
   const { driver, save, until } = startDriver();
   const id = await save({ [films]: after });

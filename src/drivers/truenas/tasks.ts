@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { logError } from "../../core/log.ts";
 import type { Alert, Level } from "../../core/types.ts";
+import { createMemory } from "./memory.ts";
 import type { DateReply } from "./pools.ts";
 import type { Call } from "./rpc.ts";
 import { cleanReason, duration } from "./words.ts";
@@ -174,36 +174,19 @@ type Seen = { looks: string; since: number };
  * waits behind another one, or never starts, stays silent there for as long as it lasts.
  */
 export function createTaskWatch(database: Database, source: string) {
-  const row = `tasks ${source}`;
-  const saved = database
-    .query<{ value: string }, [string]>(
-      "SELECT value FROM preferences WHERE key = ?",
-    )
-    .get(row)?.value;
+  const memory = createMemory<Seen>(
+    database,
+    `tasks ${source}`,
+    "since when backups are stuck",
+  );
   /**
    * TrueNAS doesn't keep when the progress of a task last moved. The database does, or every restart
    * of the den would make a stuck task look like one that has just started.
    */
-  const seen = new Map<string, Seen>(saved ? JSON.parse(saved) : []);
-  let before = saved;
+  const seen = new Map(memory.entries);
   /** The schedule of each task, and since when it applies if the den saw it begin. */
   const plans = new Map<string, { schedule: string; since?: number }>();
   let isFirst = true;
-
-  function save() {
-    const value = JSON.stringify([...seen]);
-    if (value === before) return;
-    try {
-      database
-        .query(
-          "INSERT INTO preferences VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value",
-        )
-        .run(row, value);
-      before = value;
-    } catch (error) {
-      logError("Couldn't save since when backups are stuck", error);
-    }
-  }
 
   return function check(
     replies: TaskReplies,
@@ -232,7 +215,7 @@ export function createTaskWatch(database: Database, source: string) {
       return judge(task, unchanged.since, plan.since, timeZone, now) ?? [];
     });
     isFirst = false;
-    save();
+    memory.save(seen);
     return alerts;
   };
 }

@@ -70,7 +70,10 @@ export class Watcher {
       this.inbox.openProblems().map((entry) => [entry.key, entry]),
     );
     for (const { id, online } of state.machines) {
-      if (online === false || (online && open.has(machineKey(id)))) {
+      const key = machineKey(id);
+      // Only from its return on. Its entry can stay open much longer, until the machine is steady.
+      const isBack = online && open.has(key) && !this.since.has(key);
+      if (online === false || isBack) {
         this.settling.set(id, now + settleMs);
       }
     }
