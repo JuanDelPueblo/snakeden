@@ -28,7 +28,7 @@ export function releaseNotes(body: string | null): string | undefined {
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/?[a-z][^>]*>/gi, "")
     .replace(/^#{1,6} +/gm, "")
-    .replace(/^(\s*)\* /gm, "$1- ")
+    .replace(/^([ \t]*)\* /gm, "$1- ")
     .replace(/\*\*|__|`/g, "")
     .replace(/&(#?\w+);/g, (whole, name) => entities[name] ?? whole)
     .replace(/[ \t]+$/gm, "")

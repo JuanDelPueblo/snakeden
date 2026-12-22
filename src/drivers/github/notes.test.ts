@@ -64,3 +64,9 @@ test("a pull request without release notes has none", () => {
     undefined,
   );
 });
+
+test("a description full of empty lines doesn't hold up the den", () => {
+  const start = performance.now();
+  releaseNotes(`### Release Notes\n${"\n".repeat(65_000)}Text`);
+  expect(performance.now() - start).toBeLessThan(1000);
+});
