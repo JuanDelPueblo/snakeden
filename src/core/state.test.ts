@@ -77,6 +77,21 @@ test("a system that stopped answering can't keep a machine online", () => {
   expect(state.read().machines[0]?.online).toBe(true);
 });
 
+test("a system that stopped answering can't overwrite what another one says", () => {
+  const { state } = setUp();
+  const use = (cpuUse: number) => [{ id: machine.id, cpuUse }];
+  const failed = { state: "failed", problem: "Gone." } as const;
+  state.report("two", { connection: connected, machines: use(0.9) });
+  state.report("one", { connection: connected, machines: use(0.1) });
+  // While both answer, the later driver wins.
+  expect(state.read().machines[0]?.cpuUse).toBe(0.9);
+
+  state.report("two", { connection: failed });
+  expect(state.read().machines[0]?.cpuUse).toBe(0.1);
+  state.report("one", { connection: failed });
+  expect(state.read().machines[0]?.cpuUse).toBe(0.9);
+});
+
 test("a driver replaces only its own entries, and owns them", () => {
   const { state } = setUp();
   state.report("one", { apps: [app("a"), app("shared", { name: "first" })] });
@@ -125,6 +140,21 @@ test("an app gets its size from the pools of another driver", () => {
     ] as Pool[],
   });
   expect(state.read().apps.map(({ dataBytes }) => dataBytes)).toEqual([10, 1]);
+
+  // Only "a" and "b" exist, so a guess about any other app is dropped.
+  const guessed = (id: string) => ({ label: id, bytes: 1, appId: id });
+  state.report("two", {
+    pools: [
+      {
+        id: "p",
+        contents: [guessed("home-server/b"), guessed("home-server/gone")],
+      },
+    ] as Pool[],
+  });
+  expect(state.read().pools[0]?.contents).toEqual([
+    guessed("home-server/b"),
+    { label: "home-server/gone", bytes: 1 },
+  ]);
 });
 
 test("browsers get whole keys, once per burst and only when they changed", async () => {
@@ -145,4 +175,20 @@ test("browsers get whole keys, once per burst and only when they changed", async
   state.report("one", { apps: [] });
   await afterBurst();
   expect(messages).toHaveLength(2);
+});
+
+test("a machine that goes offline keeps the values it had", () => {
+  const { state } = setUp();
+  const disk = { usedBytes: 1, totalBytes: 2 };
+  const report = (online: boolean, more: object) =>
+    state.report("one", {
+      connection: connected,
+      machines: [{ id: machine.id, online, ...more }],
+    });
+  report(true, { disk, startedAt: "2026-01-01T00:00:00.000Z" });
+  report(false, { disk: undefined });
+  expect(state.read().machines[0]).toMatchObject({ online: false, disk });
+
+  report(true, {});
+  expect(state.read().machines[0]).not.toHaveProperty("disk");
 });

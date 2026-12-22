@@ -1,0 +1,138 @@
+import type { Locator } from "@playwright/test";
+import { expect, logIn, test, title } from "./app.ts";
+
+test("a tile opens its app in a new tab, and its details have their own control", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  await logIn(page);
+  const tile = page.getByRole("link", {
+    name: "Jellyfin (opens in a new tab)",
+  });
+  const details = page.getByRole("link", { name: "Details of Jellyfin" });
+
+  const opened = context.waitForEvent("page");
+  if (isMobile) await tile.tap();
+  else await tile.click();
+  await opened;
+  await expect(page).toHaveURL("/");
+
+  if (isMobile) {
+    const box = await details.boundingBox();
+    expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(40);
+    await details.tap();
+  } else {
+    await tile.focus();
+    await page.keyboard.press("Tab");
+    await expect(details).toBeFocused();
+    await page.keyboard.press("Enter");
+  }
+  await expect(title(page, "Jellyfin")).toBeVisible();
+});
+
+test("a part of an app with its own name has a tile and leads to the app", async ({
+  page,
+}) => {
+  await logIn(page);
+  await expect(page.getByRole("link", { name: /^Sonarr/ })).toHaveAttribute(
+    "href",
+    "https://sonarr.example.com",
+  );
+  await page.getByRole("link", { name: "Details of Sonarr" }).click();
+  await expect(title(page, "Downloads")).toBeVisible();
+});
+
+test("one key opens the search, and it finds parts of apps", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile);
+  await logIn(page);
+  await expect(title(page, "Home")).toBeVisible();
+  await page.keyboard.press("/");
+  const search = page.getByPlaceholder("Search apps");
+  await expect(search).toBeFocused();
+  await page.keyboard.type("sonarr/");
+  await expect(search).toHaveValue("sonarr/");
+  await page.keyboard.press("Backspace");
+  await expect(page.getByRole("option", { name: "Sonarr" })).toBeVisible();
+});
+
+test("an offline machine is one problem and says since when", async ({
+  page,
+}) => {
+  await logIn(page);
+  await expect(page.getByText(/^\d problems need attention$/)).toBeVisible();
+  const problems = page.getByRole("region", { name: "Problems" });
+  await expect(problems.getByRole("link").first()).toHaveText(
+    "A disk in fast has failed",
+  );
+  await expect(problems.getByText("OctoPrint")).toHaveCount(0);
+
+  await problems.getByRole("link", { name: "Workshop server" }).click();
+  await expect(title(page, "Workshop server")).toBeVisible();
+  await expect(page.getByText(/^Offline since .+\(yesterday\)$/)).toBeVisible();
+  await expect(page.getByText("Before the machine went offline")).toBeVisible();
+});
+
+test("a failed disk leads to its place in storage, with what it means", async ({
+  page,
+}) => {
+  await logIn(page);
+  await page.getByRole("link", { name: "A disk in fast has failed" }).click();
+  await expect(title(page, "Storage")).toBeVisible();
+  const pool = page.getByRole("region", { name: "fast" });
+  await expect(pool.getByRole("heading", { name: "fast" })).toBeInViewport();
+  await expect(
+    pool.getByText("Loses data if another disk fails"),
+  ).toBeVisible();
+  await pool.getByRole("link", { name: "Immich" }).click();
+  await expect(title(page, "Immich")).toBeVisible();
+});
+
+test("nothing moves while values change", async ({ page }) => {
+  await logIn(page);
+  const machine = page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("link", { name: "Home server" }) })
+    .filter({ hasText: "Processor" });
+  await expect(machine).toBeVisible();
+  // Text is measured with its real font only.
+  await page.evaluate(() => document.fonts.ready.then(() => {}));
+  const places = (rows: Locator) =>
+    rows.evaluateAll((all) =>
+      all.map((one) => {
+        const { x, y, width, height } = one.getBoundingClientRect();
+        return [x, y, width, height].map(Math.round);
+      }),
+    );
+  // Other tests may change the state of an app meanwhile, which must not move anything either.
+  const everything = page.getByRole("main").getByRole("link");
+  const before = await places(everything);
+  const values = await machine.innerText();
+  await expect
+    .poll(() => machine.innerText(), { timeout: 15_000 })
+    .not.toBe(values);
+  expect(await places(everything)).toEqual(before);
+});
+
+test("old values aren't passed off as new ones", async ({ page }) => {
+  await logIn(page);
+  await expect(page.getByText(/problems need attention$/)).toBeVisible();
+  // Leaving the page stores what it knows.
+  await page.goto("/settings");
+  await page.evaluate(() => {
+    const kept = JSON.parse(localStorage.getItem("den")!);
+    kept.at -= 3 * 60 * 60_000;
+    sessionStorage.setItem("old", JSON.stringify(kept));
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem("den", sessionStorage.getItem("old")!);
+  });
+  await page.route("**/api/{events,session}", (route) => route.abort());
+  await page.goto("/");
+  await expect(
+    page.getByText(/^\d problems needed attention 3 hr ago$/),
+  ).toBeVisible();
+});

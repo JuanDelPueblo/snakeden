@@ -2,7 +2,9 @@ import type { Database } from "bun:sqlite";
 import type { Driver } from "../core/drivers.ts";
 import type { Settings } from "../core/settings.ts";
 import type { Machine } from "../core/types.ts";
+import { komodoDriver } from "./komodo/index.ts";
 import { sampleHomelab } from "./sample/index.ts";
+import { trueNasDriver } from "./truenas/index.ts";
 
 export type Systems = {
   machines: Pick<Machine, "id" | "name">[];
@@ -16,23 +18,22 @@ export function connectSystems(
 ): Systems {
   if (settings.sample) return sampleHomelab(settings.sample);
 
-  // MERGE: import the drivers, remove the error and return this.
-  //
-  // const { machines, komodo, trueNasKeys } = settings;
-  // return {
-  //   machines: machines.map(({ id, name }) => ({ id, name })),
-  //   drivers: [
-  //     komodoDriver({ ...komodo!, machines }),
-  //     ...machines.flatMap(({ id, name, truenas }) =>
-  //       truenas
-  //         ? trueNasDriver({
-  //             ...truenas,
-  //             machine: { id, name },
-  //             key: trueNasKeys.get(id)!,
-  //           })
-  //         : [],
-  //     ),
-  //   ],
-  // };
-  throw new Error("The drivers for real machines aren't part of this build.");
+  const { machines, komodo, trueNasKeys } = settings;
+  return {
+    machines: machines.map(({ id, name }) => ({ id, name })),
+    // When two drivers know the same thing about a machine, the later one wins. TrueNAS leaves the
+    // file cache out of the memory in use and Komodo doesn't, so TrueNAS comes last.
+    drivers: [
+      komodoDriver({ ...komodo!, machines }),
+      ...machines.flatMap(({ id, name, truenas }) =>
+        truenas
+          ? trueNasDriver({
+              ...truenas,
+              machine: { id, name },
+              key: trueNasKeys.get(id)!,
+            })
+          : [],
+      ),
+    ],
+  };
 }

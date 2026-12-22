@@ -1,0 +1,212 @@
+import { expect, spyOn, test } from "bun:test";
+import { connect } from "./api.ts";
+import type { KnownApp } from "./apps.ts";
+import { changeApp } from "./changes.ts";
+import { komodoDriver } from "./index.ts";
+
+/** What the driver reports first when the server at KOMODO_URL answers everything like this. */
+async function firstReport(answer: () => Response) {
+  using server = Bun.serve({ port: 0, fetch: answer });
+  const stop = new AbortController();
+  const { promise, resolve } = Promise.withResolvers<unknown>();
+  const run = komodoDriver({
+    url: server.url.href,
+    key: "K_1",
+    secret: "S_1",
+    machines: [],
+  }).run(resolve, stop.signal);
+  const update = await promise;
+  stop.abort();
+  await run;
+  return update;
+}
+
+const failed = (problem: string) => ({
+  connection: { state: "failed", problem: expect.stringContaining(problem) },
+});
+
+test("an old Komodo is named as the problem", async () => {
+  expect(await firstReport(() => Response.json({ version: "2.0.0" }))) //
+    .toEqual(failed("Komodo 2.0.0 is too old"));
+  // Komodo 1 has other addresses for its requests.
+  expect(await firstReport(() => new Response("", { status: 404 }))) //
+    .toEqual(failed("There is no Komodo 2.3 or later at this address."));
+});
+
+test("a login page in front of Komodo isn't taken for a wrong key", async () => {
+  expect(
+    await firstReport(() => new Response("Log in", { status: 403 })),
+  ).toEqual(failed("Something in front of Komodo asks for a login."));
+  expect(
+    await firstReport(() =>
+      Response.json({ error: "Invalid", trace: [] }, { status: 401 }),
+    ),
+  ).toEqual(failed("Komodo doesn't accept the key."));
+});
+
+/** A Komodo that answers with what `replies` says about a request, and with "no such thing" otherwise. */
+function fakeKomodo(replies: Record<string, () => unknown>) {
+  const server = Bun.serve({
+    port: 0,
+    fetch(request) {
+      const name = new URL(request.url).pathname.split("/").at(-1)!;
+      const reply = replies[name];
+      return reply
+        ? Promise.try(reply).then(
+            Response.json,
+            () => new Response("Busy", { status: 503 }),
+          )
+        : Response.json({ error: "No such thing", trace: [] }, { status: 404 });
+    },
+  });
+  return { server, client: connect(server.url.href, "K_1", "S_1") };
+}
+
+const app = (more: Partial<KnownApp> = {}) =>
+  ({
+    name: "Jellyfin",
+    komodoName: "jellyfin",
+    source: "stack",
+    actions: ["restart"],
+    containers: [{ name: "jellyfin", service: "jellyfin" }],
+    services: [],
+    ...more,
+  }) as unknown as KnownApp;
+const progress = { step: () => {} };
+const done = {
+  _id: { $oid: "1" },
+  status: "Complete",
+  success: true,
+  logs: [],
+};
+
+test("an answer that can't be understood isn't called silence, and is logged", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  expect(await firstReport(() => Response.json({ surprise: true }))).toEqual(
+    failed("Komodo gave an answer that SnakeDen doesn't understand."),
+  );
+  expect(log).toHaveBeenCalled();
+  log.mockRestore();
+});
+
+test("a change whose answer got lost isn't called failed", async () => {
+  const { server, client } = fakeKomodo({
+    RestartStack: () => server.stop(true),
+  });
+  const change = () => changeApp(client, app(), "restart", progress);
+  await expect(change()).rejects.toThrow("Check the result");
+  // Now nobody even takes the request, so it is certain that nothing happens.
+  await expect(change()).rejects.toThrow("Couldn't restart Jellyfin.");
+});
+
+test("a change that worked stays one when Komodo has a problem right after it", async () => {
+  const problem = () => {
+    throw new Error("Busy");
+  };
+  const { server, client } = fakeKomodo({
+    RestartStack: () => done,
+    ListStackServices: problem,
+  });
+  await changeApp(client, app(), "restart", progress);
+  await server.stop(true);
+
+  // The first answers after Komodo's own restart can be errors.
+  let asked = 0;
+  const restarting = fakeKomodo({
+    RestartStack: () => done,
+    GetServerState: () => (asked++ === 0 ? problem() : { status: "Ok" }),
+  });
+  const komodo = app({ runsKomodo: true });
+  const realSleep = Bun.sleep;
+  // Shortens the second between two looks, but not the time that Komodo has for an answer.
+  const sleep = spyOn(Bun, "sleep").mockImplementation((ms) =>
+    realSleep(ms === 1000 ? 1 : ms),
+  );
+  await changeApp(restarting.client, komodo, "restart", progress);
+  sleep.mockRestore();
+  expect(asked).toBe(2);
+  await restarting.server.stop(true);
+});
+
+test("config is applied only as the person saw it", async () => {
+  let newest: string | undefined;
+  let applied = 0;
+  const { server } = fakeKomodo({
+    RefreshResourceSyncPending: () => ({ info: { pending_hash: newest } }),
+    RunSync: () => {
+      applied++;
+      return done;
+    },
+  });
+  const driver = komodoDriver({
+    url: server.url.href,
+    key: "K_1",
+    secret: "S_1",
+    machines: [],
+  });
+  const apply = (commit?: string) =>
+    driver.applyConfig("home-config", commit, progress);
+
+  newest = "bbbbbbb";
+  for (const seen of ["aaaaaaa", undefined]) {
+    await expect(apply(seen)).rejects.toThrow("Git has newer changes.");
+  }
+  expect(applied).toBe(0);
+  await apply("bbbbbbb");
+  expect(applied).toBe(1);
+  // A config that isn't in Git has no commit.
+  newest = undefined;
+  await apply();
+  expect(applied).toBe(2);
+  await server.stop(true);
+});
+
+test("a clock that is set back doesn't stop the reading", async () => {
+  let reads = 0;
+  const { server } = fakeKomodo({
+    GetVersion: () => ({ version: "2.4.0" }),
+    // While a machine is away, the next look comes after the short interval.
+    ListServers: () => {
+      reads++;
+      return [{ id: "1", name: "home", info: { state: "NotOk" } }];
+    },
+    ListAlerts: () => ({ alerts: [] }),
+    ...Object.fromEntries(
+      [
+        "ListStacks",
+        "ListAllStackServices",
+        "ListDeployments",
+        "ListAllContainers",
+        "ListProcedures",
+        "ListActions",
+        "ListFullProcedures",
+        "ListFullActions",
+        "ListFullResourceSyncs",
+      ].map((name) => [name, () => []]),
+    ),
+  });
+  const stop = new AbortController();
+  const first = Promise.withResolvers<unknown>();
+  const machines = [{ id: "home", name: "Home", komodoServer: "home" }];
+  const run = komodoDriver(
+    { url: server.url.href, key: "K_1", secret: "S_1", machines },
+    50,
+  ).run(first.resolve, stop.signal);
+  expect(await first.promise).toMatchObject({
+    connection: { state: "connected" },
+  });
+  // The closed websocket asks for one more read right away.
+  await Bun.sleep(400);
+  const before = reads;
+  const realNow = Date.now;
+  const clock = spyOn(Date, "now").mockImplementation(
+    () => realNow() - 3_600_000,
+  );
+  await Bun.sleep(150);
+  clock.mockRestore();
+  // One look was planned before the clock changed.
+  expect(reads).toBeGreaterThan(before + 1);
+  stop.abort();
+  await run;
+  await server.stop(true);
+});

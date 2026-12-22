@@ -9,12 +9,15 @@ import { takeNavigation } from "@/web/navigation.ts";
  */
 export function PageHeader({
   title,
+  headline,
   icon,
   description,
   actions,
   back,
 }: {
   title: string;
+  /** Shown in place of the title, which only screen readers get then. */
+  headline?: ReactNode;
   icon?: ReactNode;
   description?: ReactNode;
   /** Buttons for the whole page. */
@@ -50,10 +53,15 @@ export function PageHeader({
             <h1
               ref={heading}
               tabIndex={-1}
-              className="text-2xl font-semibold tracking-tight text-balance outline-none"
+              className={
+                headline
+                  ? "sr-only"
+                  : "text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] text-balance outline-none"
+              }
             >
               {title}
             </h1>
+            {headline}
             {description && (
               <div className="text-muted-foreground">{description}</div>
             )}

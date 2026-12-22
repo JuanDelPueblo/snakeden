@@ -5,9 +5,8 @@ import { type Api, readBody, textField } from "../../core/http.ts";
 const timeoutMs = 60 * 60_000;
 
 export function configApi({ state, operations }: Den): Api {
-  async function findSource(request: Request) {
-    const id = textField(await readBody(request), "id");
-    const found = state.find("configSources", id);
+  function findSource(body: Record<string, unknown>) {
+    const found = state.find("configSources", textField(body, "id"));
     if (!found) {
       throw new Problem(
         "This config doesn't exist anymore. Go back to config changes.",
@@ -20,7 +19,7 @@ export function configApi({ state, operations }: Den): Api {
   return {
     "/api/config/check": {
       async POST(request) {
-        const { entry: source, driver } = await findSource(request);
+        const { entry: source, driver } = findSource(await readBody(request));
         await driver.checkConfig(source.id);
         return new Response(null, { status: 204 });
       },
@@ -28,7 +27,9 @@ export function configApi({ state, operations }: Den): Api {
 
     "/api/config/apply": {
       async POST(request) {
-        const { entry: source, driver } = await findSource(request);
+        const body = await readBody(request);
+        const { entry: source, driver } = findSource(body);
+        const commit = "commit" in body ? textField(body, "commit") : undefined;
         if (source.changes.length === 0) {
           throw new Problem(
             `${source.name} has no changes to apply. Check for new ones first.`,
@@ -42,7 +43,7 @@ export function configApi({ state, operations }: Den): Api {
             target: { kind: "config", id: source.id, name: source.name },
             timeoutMs,
           },
-          (progress) => driver.applyConfig(source.id, progress),
+          (progress) => driver.applyConfig(source.id, commit, progress),
         );
         return Response.json(operation);
       },

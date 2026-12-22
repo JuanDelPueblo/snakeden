@@ -26,6 +26,13 @@ export function App() {
   );
 }
 
+function isTyping(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.matches("input, textarea, select"))
+  );
+}
+
 function Shell() {
   const [searching, setSearching] = useState(false);
   const [paletteWanted, setPaletteWanted] = useState(false);
@@ -39,6 +46,13 @@ function Shell() {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "/" && !isTyping(event.target)) {
+        // Another dialog keeps the keyboard to itself.
+        if (document.querySelector("[role=dialog], [role=alertdialog]")) return;
+        event.preventDefault();
+        setSearching(true);
+        return;
+      }
       if (event.key.toLowerCase() !== "k" || event.altKey || event.shiftKey) {
         return;
       }

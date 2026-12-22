@@ -5,6 +5,7 @@ import type { LiveState } from "./state.ts";
 import type { Operation, TargetKind } from "./types.ts";
 
 export type NewOperation = Pick<Operation, "title" | "action" | "target"> & {
+  /** After this long, the operation tells people that something may be wrong. It still goes on. */
   timeoutMs: number;
 };
 
@@ -58,7 +59,6 @@ export class Operations {
 
     const progress: Progress = {
       step: (stepTitle) => {
-        // A run that timed out may still be going.
         if (operation.status !== "running") return;
         finishStep(operation, "succeeded");
         operation.steps.push({ title: stepTitle, status: "running" });
@@ -109,18 +109,16 @@ export class Operations {
     run: () => Promise<void>,
     timeoutMs: number,
   ): Promise<void> {
-    const { promise: timeout, reject } = Promise.withResolvers<never>();
-    const timer = setTimeout(
-      () =>
-        reject(
-          new Problem(
-            `"${operation.title}" is taking too long. Check ${operation.target.name} before you try again.`,
-          ),
-        ),
-      timeoutMs,
-    );
+    // Nothing can call a change back once it was sent. So the operation stays open until its driver
+    // knows the result, and nobody can start a second change on top of it.
+    const timer = setTimeout(() => {
+      operation.problem = `"${operation.title}" is taking longer than usual. Check ${operation.target.name}.`;
+      this.save(operation);
+      this.publish();
+    }, timeoutMs);
     try {
-      await Promise.race([Promise.try(run), timeout]);
+      await run();
+      delete operation.problem;
       finishStep(operation, "succeeded");
       operation.status = "succeeded";
     } catch (error) {

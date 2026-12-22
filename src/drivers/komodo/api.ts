@@ -1,0 +1,105 @@
+import { KomodoClient, type RequestError } from "komodo_client";
+import { Problem } from "../../core/drivers.ts";
+
+export type Client = ReturnType<typeof KomodoClient>;
+
+/** Reads and writes answer from memory or after one question to a machine. */
+const requestTimeout = 30_000;
+
+export function connect(url: string, key: string, secret: string): Client {
+  const client = KomodoClient(url, {
+    type: "api-key",
+    params: { key, secret },
+  });
+  // The client waits forever for an answer to anything but its own polling.
+  const limited =
+    <Args extends unknown[], Result>(call: (...args: Args) => Result) =>
+    (...args: Args) =>
+      Promise.race([
+        call(...args),
+        Bun.sleep(requestTimeout).then(() => {
+          throw { status: 408, result: { error: "Timed out", trace: [] } };
+        }),
+      ]) as Result;
+  return {
+    ...client,
+    read: limited(client.read) as Client["read"],
+    write: limited(client.write) as Client["write"],
+    execute: limited(client.execute) as Client["execute"],
+  };
+}
+
+/** Komodo's client rejects with an object that isn't an `Error`. */
+function requestError(error: unknown): Partial<RequestError> {
+  return typeof error === "object" && error !== null ? error : {};
+}
+
+export function statusOf(error: unknown): number | undefined {
+  return requestError(error).status;
+}
+
+/** Whether Komodo may answer the same request a little later. The client uses 1 for "no answer". */
+export function isPassing(error: unknown): boolean {
+  const status = statusOf(error);
+  return (
+    status === 1 ||
+    status === 408 ||
+    status === 429 ||
+    (status !== undefined && status >= 500)
+  );
+}
+
+/** Whether no answer came although the request may have arrived, so nobody knows what it did. */
+export function isLost(error: unknown): boolean {
+  const { server, error: cause } = requestError(error);
+  const { code = "" } = (cause ?? {}) as { code?: string };
+  return isPassing(error) && !server && !/refused/i.test(code);
+}
+
+/** Komodo blocks an address for a while after a few wrong keys, so these need a long pause. */
+export function isRefusal(error: unknown): boolean {
+  return [401, 403, 429].includes(statusOf(error) ?? 0);
+}
+
+/** Says why the den can't read from Komodo at all. */
+export function connectionProblem(error: unknown): string {
+  if (error instanceof Problem) return error.message;
+  const { status, server, result } = requestError(error);
+  switch (status) {
+    case undefined:
+      return "Komodo gave an answer that SnakeDen doesn't understand. Check for an update of SnakeDen.";
+    case 401:
+    case 403:
+      // Only Komodo's own answer says something about the key.
+      if (!server) {
+        return "Something in front of Komodo asks for a login. Set KOMODO_URL to an address that leads straight to Komodo.";
+      }
+      return "Komodo doesn't accept the key. Create a new API key in Komodo and put it in KOMODO_KEY and KOMODO_SECRET.";
+    case 404:
+      return "There is no Komodo 2.3 or later at this address. Check KOMODO_URL.";
+    case 429:
+      return "Komodo blocks logins for a moment after too many wrong keys. Check KOMODO_KEY and KOMODO_SECRET.";
+    default:
+      if (server) {
+        return `Komodo has a problem of its own. It says: ${plainText(result?.error ?? "")}`;
+      }
+      return "Komodo doesn't answer. Check that it's running and that KOMODO_URL is right.";
+  }
+}
+
+/** Says why Komodo refused one request, after a sentence about what was tried. */
+export function requestProblem(error: unknown, failure: string): Problem {
+  if (error instanceof Problem) return error;
+  const { status, result, server } = requestError(error);
+  const reason = !server
+    ? "Komodo doesn't answer."
+    : status === 401 || status === 403
+      ? "The API key isn't allowed to do this. Give its user more rights in Komodo."
+      : plainText(result?.error ?? "");
+  return new Problem(`${failure} ${reason}`.trim(), 502, { cause: error });
+}
+
+/** Komodo writes its own messages as HTML, and programs colour theirs for a terminal. */
+export function plainText(text: string): string {
+  return Bun.stripANSI(text).replace(/<\/?span[^>]*>/g, "");
+}

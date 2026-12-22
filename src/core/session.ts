@@ -4,6 +4,8 @@ import type { Settings } from "./settings.ts";
 const cookieName = "snakeden_session";
 const day = 24 * 60 * 60 * 1000;
 const lifetime = 30 * day;
+/** Counted from the login. Without it, a stolen cookie would work for ever. */
+const longestLifetime = 180 * day;
 
 export type Session = {
   expiresAt: number;
@@ -15,7 +17,6 @@ export type Session = {
 export class Sessions {
   private readonly key: Buffer;
   private readonly password: Buffer;
-  private readonly host: string;
   private readonly attributes: string;
 
   constructor({
@@ -24,9 +25,9 @@ export class Sessions {
     sessionKey,
   }: Pick<Settings, "url" | "password" | "sessionKey">) {
     // With the password in the key, a new password ends every session.
-    this.key = hmac(sessionKey, `session v1\0${password}`);
+    this.key = hmac(sessionKey, `session v2\0${password}`);
     this.password = hmac(this.key, password);
-    this.host = url.hostname;
+    // Without a Domain, the browser sends the cookie to this one host and not to the names below it.
     this.attributes = `Path=/; HttpOnly; SameSite=Lax${url.protocol === "https:" ? "; Secure" : ""}`;
   }
 
@@ -36,60 +37,51 @@ export class Sessions {
 
   /** The `Set-Cookie` value for a browser that just gave the right password. */
   create(now = Date.now()): string {
-    const token = this.sign(now + lifetime);
-    return `${cookieName}=${token}; Max-Age=${lifetime / 1000}${domain(this.host)}; ${this.attributes}`;
+    return this.cookie(endOf(now, now), now, now);
   }
 
   read(request: Request, now = Date.now()): Session | undefined {
-    // A second den and other apps on the domain can add cookies with the same name.
-    const expiresAt = Math.max(
-      ...cookies(request, cookieName).map((token) => this.expiry(token)),
-      0,
-    );
-    if (expiresAt <= now) return undefined;
-    const isFresh = expiresAt - now > lifetime - day;
-    return isFresh ? { expiresAt } : { expiresAt, renewal: this.create(now) };
+    // Other apps on the domain can add cookies with the same name.
+    const [newest] = cookies(request, cookieName)
+      .flatMap((token) => this.open(token) ?? [])
+      .sort((a, b) => b.expiresAt - a.expiresAt);
+    if (!newest || newest.expiresAt <= now) return undefined;
+    const { expiresAt, loggedInAt } = newest;
+    const renewed = endOf(loggedInAt, now);
+    return renewed - expiresAt < day
+      ? { expiresAt }
+      : { expiresAt, renewal: this.cookie(renewed, loggedInAt, now) };
   }
 
-  /**
-   * The `Set-Cookie` values that end a session. The cookie may come from a den one name up, so this
-   * clears it there too.
-   */
-  clear(): string[] {
-    const expired = `${cookieName}=; Max-Age=0`;
-    const domains = [""];
-    for (
-      let name = this.host;
-      domain(name) !== "";
-      name = name.slice(name.indexOf(".") + 1)
-    ) {
-      domains.push(domain(name));
-    }
-    return domains.map((part) => `${expired}${part}; ${this.attributes}`);
+  /** The `Set-Cookie` value that ends a session in one browser. */
+  clear(): string {
+    return `${cookieName}=; Max-Age=0; ${this.attributes}`;
   }
 
-  private sign(expiresAt: number): string {
-    const signature = hmac(this.key, String(expiresAt)).toString("base64url");
-    return `${expiresAt}.${signature}`;
+  private cookie(expiresAt: number, loggedInAt: number, now: number): string {
+    const maxAge = Math.floor((expiresAt - now) / 1000);
+    return `${cookieName}=${this.sign(expiresAt, loggedInAt)}; Max-Age=${maxAge}; ${this.attributes}`;
   }
 
-  /** When the token ends, or 0 if this den or its twin didn't sign it. */
-  private expiry(token: string): number {
-    const expiresAt = Number(token.split(".")[0]);
-    if (!Number.isSafeInteger(expiresAt)) return 0;
-    const expected = Buffer.from(this.sign(expiresAt));
+  private sign(expiresAt: number, loggedInAt: number): string {
+    const times = `${expiresAt}.${loggedInAt}`;
+    return `${times}.${hmac(this.key, times).toString("base64url")}`;
+  }
+
+  /** What a token says, unless this den or its twin didn't sign it. */
+  private open(token: string) {
+    const [expiresAt = 0, loggedInAt = 0] = token.split(".").map(Number);
+    const expected = Buffer.from(this.sign(expiresAt, loggedInAt));
     const actual = Buffer.from(token);
     return expected.length === actual.length &&
       timingSafeEqual(expected, actual)
-      ? expiresAt
-      : 0;
+      ? { expiresAt, loggedInAt }
+      : undefined;
   }
 }
 
-/** Browsers refuse a Domain that is an IP address or a single name such as localhost. */
-function domain(host: string): string {
-  const isAddress = /^[\d.]+$/.test(host) || host.startsWith("[");
-  return isAddress || !host.includes(".") ? "" : `; Domain=${host}`;
+function endOf(loggedInAt: number, now: number): number {
+  return Math.min(now + lifetime, loggedInAt + longestLifetime);
 }
 
 function cookies(request: Request, name: string): string[] {

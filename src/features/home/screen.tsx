@@ -1,33 +1,56 @@
-import { useDen } from "@/web/live.ts";
-import { List, ListRow } from "@/web/components/list.tsx";
+import { cn } from "cn";
+import { BoxesIcon } from "lucide-react";
+import { useMemo } from "react";
+import { MachineList } from "./machine-list.tsx";
+import { StatusLine } from "./status-line.tsx";
+import { TileGroups, TileSkeleton } from "./tile-groups.tsx";
+import { EmptyState } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { SectionCard } from "@/web/components/section-card.tsx";
-import { ListSkeleton } from "@/web/components/skeletons.tsx";
-import { machinePath } from "@/web/paths.ts";
+import { ProblemList } from "@/web/components/problem-list.tsx";
+import { useDen } from "@/web/live.ts";
+import { useProblems } from "@/web/problems.ts";
+import { groupTiles, tilesOf } from "@/web/tiles.ts";
 
 export default function HomeScreen() {
-  const machines = useDen("machines");
+  const apps = useDen("apps");
+  const bookmarks = useDen("bookmarks");
+  const problems = useProblems();
+  const groups = useMemo(
+    () => apps && groupTiles(apps, bookmarks ?? []),
+    [apps, bookmarks],
+  );
+  const hidden = apps?.filter((app) => tilesOf(app).length === 0) ?? [];
+  const hasProblems = problems.length > 0;
+
   return (
-    <>
-      <PageHeader title="Home" />
-      <SectionCard title="Machines" padded={false}>
-        {machines ? (
-          <List>
-            {machines.map(({ id, name, online }) => (
-              <ListRow
-                key={id}
-                href={machinePath(id)}
-                title={name}
-                detail={
-                  online === null ? "Unknown" : online ? "Online" : "Offline"
-                }
-              />
-            ))}
-          </List>
-        ) : (
-          <ListSkeleton rows={2} />
+    <div className="@container">
+      <PageHeader title="Home" headline={<StatusLine problems={problems} />} />
+      {/* On a wide screen, problems come and go beside the tiles, so that no tile ever moves. */}
+      <div className="grid gap-6 @4xl:grid-cols-[minmax(0,1fr)_22.5rem] @4xl:grid-rows-[auto_1fr]">
+        {hasProblems && (
+          <div className="min-w-0 @4xl:col-start-2">
+            <ProblemList problems={problems} brief />
+          </div>
         )}
-      </SectionCard>
-    </>
+        <div className="@container min-w-0 @4xl:col-start-1 @4xl:row-span-2 @4xl:row-start-1">
+          {!groups && <TileSkeleton />}
+          {groups && groups.length === 0 && hidden.length === 0 ? (
+            <div className="rounded-2xl border border-dashed">
+              <EmptyState icon={<BoxesIcon />} title="No apps yet" />
+            </div>
+          ) : (
+            groups && <TileGroups groups={groups} hidden={hidden} />
+          )}
+        </div>
+        <div
+          className={cn(
+            "min-w-0 @4xl:col-start-2",
+            !hasProblems && "@4xl:row-span-2 @4xl:row-start-1",
+          )}
+        >
+          <MachineList />
+        </div>
+      </div>
+    </div>
   );
 }

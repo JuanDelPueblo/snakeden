@@ -1,5 +1,11 @@
 import type { AppsDriver, Driver, DriverUpdate, VmsDriver } from "./drivers.ts";
-import type { Connection, DenState, Machine, Operation } from "./types.ts";
+import type {
+  Connection,
+  DenState,
+  Machine,
+  Operation,
+  Pool,
+} from "./types.ts";
 
 const ownedKeys = [
   "apps",
@@ -100,8 +106,12 @@ export class LiveState {
     for (const key of ownedKeys) {
       if (entries[key]) this.set(key, this.joinEntries(key));
     }
+    // Pools fill in how much space an app uses, and apps decide which of those links are real.
     if (entries.pools && !entries.apps) {
       this.set("apps", this.joinEntries("apps"));
+    }
+    if (entries.apps && !entries.pools) {
+      this.set("pools", this.joinEntries("pools"));
     }
   }
 
@@ -167,13 +177,19 @@ export class LiveState {
   }
 
   private joinMachines(): Machine[] {
+    // The last value wins. What a system said before it went silent must not hide a fresh one.
+    const answers = ({ connection }: Source) =>
+      Number(connection.state === "connected");
+    const sources = [...this.sources.values()].sort(
+      (a, b) => answers(a) - answers(b),
+    );
     return this.machines.map(({ id, name }) => {
       const machine: Machine = { id, name, online: null, capabilities: [] };
       const capabilities = new Set<Machine["capabilities"][number]>();
       const online: boolean[] = [];
       const onlineBefore: boolean[] = [];
 
-      for (const { connection, known } of this.sources.values()) {
+      for (const { connection, known } of sources) {
         const part = known.machines?.find((entry) => entry.id === id);
         if (!part) continue;
         for (const [key, value] of Object.entries(part)) {
@@ -188,10 +204,16 @@ export class LiveState {
 
       // A system that no longer answers can't outvote one that does.
       const votes = online.length > 0 ? online : onlineBefore;
+      const isOnline = votes.length > 0 ? votes.includes(true) : null;
+      // Drivers stop measuring a machine that is off, but how full it was is still worth knowing.
+      const before = isOnline
+        ? undefined
+        : this.current?.machines.find((entry) => entry.id === id);
       return {
+        ...before,
         ...machine,
         name,
-        online: votes.length > 0 ? votes.includes(true) : null,
+        online: isOnline,
         capabilities: [...capabilities],
       };
     });
@@ -200,6 +222,11 @@ export class LiveState {
   private joinEntries<K extends (typeof ownedKeys)[number]>(
     key: K,
   ): DenState[K] {
+    const appIds = new Set(
+      [...this.sources.values()].flatMap(({ known }) =>
+        (known.apps ?? []).map((app) => app.id),
+      ),
+    );
     const seen = new Set<string>();
     const joined: unknown[] = [];
     for (const { known } of this.sources.values()) {
@@ -209,7 +236,9 @@ export class LiveState {
           if (seen.has(entry.id)) continue;
           seen.add(entry.id);
         }
-        joined.push(key === "apps" ? this.withDataSize(entry) : entry);
+        if (key === "apps") joined.push(this.withDataSize(entry));
+        else if ("contents" in entry) joined.push(withRealApps(entry, appIds));
+        else joined.push(entry);
       }
     }
     return joined as DenState[K];
@@ -228,4 +257,14 @@ export class LiveState {
     }
     return dataBytes === undefined ? app : { ...app, dataBytes };
   }
+}
+
+/** A storage driver guesses the app from a folder's name, and only the den knows whether it exists. */
+function withRealApps(pool: Pool, appIds: Set<string>): Pool {
+  return {
+    ...pool,
+    contents: pool.contents.map(({ appId, ...rest }) =>
+      appId && appIds.has(appId) ? { ...rest, appId } : rest,
+    ),
+  };
 }

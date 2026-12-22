@@ -13,6 +13,7 @@ export type Machine = {
   /** Null until the first answer arrives. */
   online: boolean | null;
   capabilities: Capability[];
+  // What follows stays as it was when a machine goes offline.
   /** From 0 to 1. */
   cpuUse?: number;
   memory?: Usage;
@@ -61,7 +62,24 @@ export type AppService = {
   state: RunState;
 };
 
-export type AppLink = { label: string; url: string };
+export type AppLink = {
+  label: string;
+  url: string;
+  /**
+   * Set when the link opens a part of the app that people know by its own name, such as Sonarr in an
+   * app called Media. `label` is then that name, and the link gets a tile of its own in place of a
+   * tile for the app. Actions still change the whole app.
+   */
+  tile?: AppTile;
+};
+export type AppTile = {
+  /** The name of the `AppService` behind the link, which has its own state. */
+  service: string;
+  description?: string;
+  /** A full address of an image. */
+  icon?: string;
+  group?: string;
+};
 export type AppAction = "start" | "stop" | "restart" | "update";
 
 /** A link to something that is not an app, such as a router's own web page. */
@@ -94,12 +112,16 @@ export type Pool = {
   /** A sentence for people, set when the condition isn't healthy. */
   problem?: string;
   usage: Usage;
-  /** How many disks can fail without losing data. */
+  /** How many more disks can fail from now on without losing data. */
   toleratesFailures: number;
   disks: Disk[];
   /** The last full check for damaged data, as an ISO date. */
   checkedAt?: string;
-  /** What takes the space, largest first. */
+  /**
+   * What takes the space, largest first. Nothing counts twice. A storage driver doesn't know which apps
+   * exist, so it makes `appId` from the machine and the folder name. The den removes an `appId` that no
+   * app has, and uses the others for the app's `dataBytes`.
+   */
   contents: { label: string; bytes: number; appId?: string }[];
 };
 
@@ -119,6 +141,12 @@ export type Alert = {
   /** Stays the same while the same problem lasts. */
   id: string;
   machineId?: string;
+  /** The app that it is about. */
+  appId?: string;
+  /** The pool that it is about. */
+  poolId?: string;
+  /** Set when it says that the whole machine doesn't answer. */
+  offline?: true;
   source: ConnectionId;
   level: Level;
   title: string;
@@ -202,7 +230,10 @@ export type Operation = {
   steps: OperationStep[];
   startedAt: string;
   finishedAt?: string;
-  /** What failed and what to do about it, in words for people. */
+  /**
+   * What failed and what to do about it, in words for people. While the operation runs, it says that
+   * this takes too long.
+   */
   problem?: string;
 };
 
