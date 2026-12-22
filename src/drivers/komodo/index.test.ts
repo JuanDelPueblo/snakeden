@@ -373,6 +373,7 @@ test("a change that works brings a lost connection back at once", async () => {
 });
 
 test("a name that arrives late also reaches the config changes", async () => {
+  const late = Promise.withResolvers<void>();
   const container = {
     id: "c1",
     name: "paperless",
@@ -394,9 +395,8 @@ test("a name that arrives late also reaches the config changes", async () => {
     ListAllStackServices: () => [
       { stack_id: "s1", service: "paperless", image: "paperless", container },
     ],
-    // Longer than the den waits before it shows the apps without their details.
     InspectContainer: () =>
-      Bun.sleep(3300).then(() => ({
+      late.promise.then(() => ({
         Id: "c1",
         Config: { Labels: { "homepage.name": "Paperless-ngx" } },
       })),
@@ -411,20 +411,28 @@ test("a name that arrives late also reaches the config changes", async () => {
   });
   const stop = new AbortController();
   const titles: (string | undefined)[] = [];
+  // Shortens the time that the den waits before it shows the apps without their details.
+  const realSleep = Bun.sleep;
+  const sleep = spyOn(Bun, "sleep").mockImplementation((ms) =>
+    realSleep(ms === 9000 ? 50 : ms),
+  );
   const run = komodoDriver({
     url: server.url.href,
     key: "K_1",
     secret: "S_1",
     machines: [{ id: "home", name: "Home", komodoServer: "home" }],
   }).run(({ configSources }) => {
-    if (configSources) titles.push(configSources[0]?.changes[0]?.title);
+    if (!configSources) return;
+    titles.push(configSources[0]?.changes[0]?.title);
+    late.resolve();
   }, stop.signal);
   while (!titles.at(-1)?.startsWith("Paperless-ngx")) await Bun.sleep(20);
   expect(titles[0]).toStartWith("Paperless starts");
+  sleep.mockRestore();
   stop.abort();
   await run;
   await server.stop(true);
-}, 10_000);
+});
 
 test("a clock that is set back doesn't stop the reading", async () => {
   let reads = 0;

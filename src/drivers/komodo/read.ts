@@ -160,6 +160,8 @@ export function createReader(
   async function askInTime(ask: () => Promise<unknown>) {
     if (asking) return;
     let late = false;
+    // The first look asks about every container. Browsers still show what they had until it's done.
+    const patience = apps.length === 0 ? 3 * patienceMs : patienceMs;
     asking = ask()
       .catch((error: unknown) => {
         if (!late) throw error;
@@ -169,10 +171,7 @@ export function createReader(
         asking = undefined;
         if (late) onNews();
       });
-    await Promise.race([
-      asking,
-      Bun.sleep(patienceMs).then(() => (late = true)),
-    ]);
+    await Promise.race([asking, Bun.sleep(patience).then(() => (late = true))]);
   }
 
   /** Forgets containers that are gone. A new one looks like the one that it replaced at first. */
