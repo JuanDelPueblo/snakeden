@@ -126,7 +126,7 @@ test("an alert says which app it is about and whether its machine is off", () =>
     ] as never,
     {
       machines: new Map([["s1", { id: "home", name: "Home server" }]]),
-      apps: new Map([["a1", { id: "home/jellyfin", name: "Jellyfin" }]]),
+      apps: new Map([["a1", appWith("Jellyfin", ["server"])]]),
     },
   );
   expect(found.map(({ offline, appId }) => [offline, appId])).toEqual([
@@ -135,6 +135,50 @@ test("an alert says which app it is about and whether its machine is off", () =>
     [undefined, "home/jellyfin"],
   ]);
 });
+
+test("an alert names the part that isn't healthy, if the app has others", () => {
+  const titleOf = (app: string, parts: string[], unhealthy: string[]) =>
+    translateAlerts(
+      [
+        {
+          ts: 0,
+          level: "WARNING",
+          target: { type: "Stack", id: "a1" },
+          data: {
+            type: "StackUnhealthy",
+            data: { name: "x", services: unhealthy },
+          },
+        },
+      ] as never,
+      {
+        machines: new Map(),
+        apps: new Map([["a1", appWith(app, parts)]]),
+      },
+    )[0]?.title;
+  expect(titleOf("Photos", ["web"], ["web"])).toBe("Photos isn't healthy");
+  expect(titleOf("Photos", ["photos", "db"], ["photos"])).toBe(
+    "Photos isn't healthy",
+  );
+  expect(titleOf("Photos", ["web", "db"], ["db"])).toBe(
+    "Db in Photos isn't healthy",
+  );
+  expect(titleOf("Photos", ["web", "db"], ["web", "db"])).toBe(
+    "Photos isn't healthy",
+  );
+});
+
+function appWith(name: string, parts: string[]) {
+  return {
+    id: `home/${name.toLowerCase()}`,
+    name,
+    links: [],
+    services: parts.map((part) => ({
+      name: part,
+      image: "example",
+      state: "running" as const,
+    })),
+  };
+}
 
 test("an alert about a machine says in its title how full or busy it is", () => {
   const alert = (type: string, data: object) => ({
