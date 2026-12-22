@@ -101,10 +101,12 @@ on 'docker ps -a; ls -la /mnt/tank; lsattr -d /mnt/tank; systemctl is-active doc
 [ -z "$(on ls -A /mnt/tank)" ] || fail "An app has written into the folder of a pool that is not there"
 vm_stop
 # shellcheck disable=SC2086
-vm_start den $system $data
+vm_start den $system $data -cpu Westmere
 vm_wait
+if on grep -qw avx /proc/cpuinfo; then fail "This processor is not an old one"; fi
 on 'docker start notes-db-1' || true
 healthy 3
 result "An app does not begin anew when its pool is missing" yes
+result "The image, ZFS, Docker and an app run on a processor without AVX" "yes, $(on grep -m1 'model.name' /proc/cpuinfo | cut -d: -f2)"
 on 'zpool status tank; zpool get compatibility tank; bootc status'
 vm_stop

@@ -3,7 +3,7 @@
 # its check has failed once. A version that cannot even start never gets there,
 # and the machine would try it forever. So the counter is set before the first
 # start. A start with a good result removes it. The bootloader tries the update
-# four times and then starts the version before, which greenboot makes permanent.
+# three times and then starts the version before, which greenboot makes permanent.
 set -eu
 if grub2-editenv - list | grep -q '^greenboot_next_deployment_id='; then
   mount -o remount,rw /boot || true
