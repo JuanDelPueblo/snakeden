@@ -50,6 +50,10 @@ for (const theme of ["light", "dark"] as const) {
         // The page of all components has some that load for ever.
         if (!path.startsWith("/dev")) {
           await expect(page.getByText("Loading")).toHaveCount(0);
+          // A button that becomes free while the check runs has half of its colour.
+          await expect(
+            page.getByRole("button", { name: "Show older", disabled: true }),
+          ).toHaveCount(0);
         }
         await check(page, path);
       }
