@@ -94,7 +94,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     // Komodo waits a few seconds before it sends an alert.
     for (const title of [
       "Komodo doesn't know Attic",
-      "Cloud server doesn't answer",
+      "Cloud server is offline",
       "Photos isn't healthy",
     ]) {
       await until(`the alert "${title}"`, async () =>
@@ -152,7 +152,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     const start = steps();
     await den.driver.changeApp("home-server/paperless", "start", start);
     expect(start.titles).toEqual([
-      "Starting the app",
+      "Starting",
       "Checking that it keeps running",
     ]);
     await den.appIs("paperless", "running", 3);
