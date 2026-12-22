@@ -254,6 +254,21 @@ test("a command ends after 30 minutes or with the next one", async () => {
   expect(den.machines.entries).toHaveLength(1);
 });
 
+test("a command doesn't live longer when the clock of the den is set back", async () => {
+  const real = Date.now();
+  let now = real;
+  const den = start({ now: () => now });
+  const { key, denKey } = await invited(den);
+  const use = () =>
+    refusal(greet(den.url, { kind: "join", key, keys: newKeyPair(), denKey }));
+
+  now = real - 365 * 24 * 60 * 60_000;
+  expect(await use()).toStartWith("This command is too old.");
+  // A small correction does no harm.
+  now = real - 60_000;
+  expect(await use()).toBe("accepted");
+});
+
 test("only an invitation for the same machine replaces its key", async () => {
   const den = start();
   const before = await joinDen(den);
@@ -472,9 +487,17 @@ test("a line that says nothing sealed is closed, and one with signs of life isn'
 test("a machine that says too much is cut off", async () => {
   const log = spyOn(console, "error").mockImplementation(() => {});
   const den = start();
-  const line = await helperOf(den, await joinDen(den));
+  const identity = await joinDen(den);
+  const line = await greet(den.url, { kind: "connect", ...identity });
   for (let i = 0; i < 110; i++) line.send({ type: "alive" });
   await line.socket.closed;
+
+  // Connecting again doesn't give it another hundred.
+  const next = await greet(den.url, { kind: "connect", ...identity });
+  next.send({ type: "alive" });
+  // A line that only stays silent ends much later.
+  await Promise.race([next.socket.closed, Bun.sleep(1000)]);
+  expect(next.socket.isClosed()).toBe(true);
   log.mockRestore();
 });
 
