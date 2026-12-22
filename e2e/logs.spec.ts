@@ -241,3 +241,14 @@ test.describe("in another time zone", () => {
     await expect(rows.locator("img, script")).toHaveCount(0);
   });
 });
+
+test("a message shows up over the logs", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openLogs(page, lines(0, 4));
+  await page.getByRole("button", { name: "More for the logs" }).click();
+  await page.getByRole("menuitem", { name: "Copy all lines" }).click();
+  // Playwright refuses to click what is covered.
+  await page.getByLabel("Close message").click({ timeout: 3000 });
+  await expect(page.getByText("4 lines copied")).toBeHidden();
+  await expect(box(page)).toBeVisible();
+});
