@@ -265,6 +265,21 @@ test("only the push services of browsers are accepted", async () => {
   expect(den.push.devices()).toEqual([]);
 });
 
+test("a push service can't send the den to another address", async () => {
+  let visits = 0;
+  using elsewhere = Bun.serve({
+    port: 0,
+    fetch() {
+      visits += 1;
+      return new Response();
+    },
+  });
+  const { id } = await den.push.register(service.subscribe("phone"), "Phone");
+  service.answers.set("phone", () => Response.redirect(elsewhere.url.href));
+  await expect(den.push.test(id)).rejects.toThrow("refused");
+  expect(visits).toBe(0);
+});
+
 test("the key pair stays the same, is private, and is never replaced silently", async () => {
   const path = join(folder, "vapid.json");
   expect(statSync(path).mode & 0o777).toBe(0o600);
