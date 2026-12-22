@@ -165,7 +165,7 @@ A pull request can be accepted when all of this is true. Otherwise the den says 
 - The configured bot opened it, from a branch in the repository itself.
 - Every file that it changes belongs to one app, and to no other.
 - It changes only the versions of images in them. The den compares the lines and also the parsed YAML, because each can be fooled alone.
-- No commit status and no workflow run has failed or is still running, and GitHub calls its `mergeable_state` clean. A fine-grained token can't read check runs, so `mergeable_state` stands in for the checks of GitHub Apps.
+- No commit status and no workflow run has failed or is still running, and GitHub calls its `mergeable_state` clean. A fine-grained token can't read check runs, so `mergeable_state` stands in for the checks of GitHub Apps. A commit without any checks has passed once it is two minutes old, because its checks may not have begun before that.
 - It has no conflict and is not a draft.
 
 A version counts as major when the first number in its tag changes.

@@ -14,12 +14,17 @@ type Run = {
   conclusion: string | null;
 };
 
+/** GitHub calls a new commit clean until its first check is there. */
+const timeToBegin = 2 * 60_000;
+
 /** What speaks against merging a pull request now, apart from what it changes. */
 export async function findObjection(
   client: Client,
   pull: PullDetails,
   /** What people call the bot. */
   botName: string,
+  /** When its newest commit was made, as far as that is known. */
+  committedAt: string | undefined,
 ): Promise<Objection | undefined> {
   if (pull.draft) return { problem: "It's still a draft." };
   if (pull.mergeable === false || pull.mergeable_state === "dirty") {
@@ -27,7 +32,13 @@ export async function findObjection(
       problem: `It conflicts with a newer change in Git. Wait until ${botName} has renewed it.`,
     };
   }
-  const checks = await readChecks(client, pull.head.sha);
+  const age = committedAt ? Date.now() - Date.parse(committedAt) : Infinity;
+  const checks = await readChecks(
+    client,
+    pull.head.sha,
+    // The clock of whoever made the commit can be wrong in both directions.
+    Math.abs(age) < timeToBegin,
+  );
   if (checks === "failed") {
     return {
       problem: "One of its checks failed. Look at it before you go on.",
@@ -60,6 +71,7 @@ export async function findObjection(
 async function readChecks(
   client: Client,
   commit: string,
+  isNew: boolean,
 ): Promise<"passed" | "running" | "failed"> {
   const [{ statuses }, { workflow_runs }] = await Promise.all([
     client.get<{ statuses: { state: string }[] }>(
@@ -89,6 +101,7 @@ async function readChecks(
           : "failed",
     );
   }
+  if (states.length === 0 && isNew) return "running";
   return (
     (["failed", "running"] as const).find((state) => states.includes(state)) ??
     "passed"

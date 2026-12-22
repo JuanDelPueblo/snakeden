@@ -53,6 +53,7 @@ type Content = {
   changes: ImageChange[];
   /** It changes versions of images and nothing else. */
   isPure: boolean;
+  committedAt?: string;
 };
 
 /** The version that a person agreed to. */
@@ -139,10 +140,10 @@ export function githubDriver(
     pull: PullDetails,
     content = readContent(pull),
   ): Promise<Proposal | undefined> {
-    const { files, changes, isPure } = await content;
+    const { files, changes, isPure, committedAt } = await content;
     if (changes.length === 0) return undefined;
     const objection = isPure
-      ? await findObjection(client, pull, botName)
+      ? await findObjection(client, pull, botName, committedAt)
       : { problem: "It changes more than versions, so look at it first." };
     const notes = releaseNotes(pull.body);
     return {
@@ -195,6 +196,8 @@ export function githubDriver(
       files: changed.map(({ filename }) => gitFile(repo, base.ref, filename)),
       changes,
       isPure,
+      committedAt: comparison.commits.find(({ sha }) => sha === head.sha)
+        ?.commit.committer?.date,
     };
     contents.set(contentKey(pull), content);
     return content;

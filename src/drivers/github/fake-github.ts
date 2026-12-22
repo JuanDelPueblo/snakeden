@@ -45,10 +45,13 @@ export async function fakeGithub(
   onPush: (folder: string) => Promise<void> = async () => {},
 ) {
   const folder = mkdtempSync(join(tmpdir(), "fake-github-"));
+  /** Long ago, so that nobody waits for checks that a new commit could still get. */
+  let committedAt = "2026-01-01T00:00:00Z";
   const git = async (...args: string[]) =>
     (
       await $`git -c user.name=Test -c user.email=test@example.com -c init.defaultBranch=main ${args}`
         .cwd(folder)
+        .env({ ...process.env, GIT_COMMITTER_DATE: committedAt })
         .quiet()
     ).text();
   const commitOf = async (name: string) =>
@@ -166,8 +169,22 @@ export async function fakeGithub(
       ancestor,
       head,
     );
+    const commits = await git(
+      "log",
+      "--reverse",
+      "--format=%H %cI",
+      `${ancestor}..${head}`,
+    );
     return Response.json({
       merge_base_commit: { sha: ancestor },
+      commits: commits
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          const [sha, date] = line.split(" ");
+          return { sha, commit: { committer: { date } } };
+        }),
       files: lines
         .trim()
         .split("\n")
@@ -300,6 +317,10 @@ export async function fakeGithub(
       await git("checkout", "main");
       if (branch === "main") await onPush(folder);
       return commitOf(name);
+    },
+    /** The time that the next commits get. */
+    setTime: (time: number) => {
+      committedAt = new Date(time).toISOString();
     },
     rename: (next: string) => {
       fullName = next;

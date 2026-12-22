@@ -241,6 +241,26 @@ test("a text names Renovate only where Renovate is the bot", async () => {
   expect(update?.problem).toEndWith("Wait until the bot has renewed it.");
 });
 
+test("a new commit without checks waits, because its checks may not have begun", async () => {
+  const problem = "Its checks are still running.";
+  github.setTime(Date.now() - 60_000);
+  const young = await proposeFilms();
+  github.setTime(Date.now() - 180_000);
+  await github.propose(13, {
+    files: { [photos]: compose("example/photos:v2.4.2") },
+  });
+  const den = startDriver();
+  const updates = await den.until((all) => all.length === 2);
+  const find = (number: number) =>
+    updates.find((one) => one.id === `${repo}#${number}`);
+  expect(find(12)).toMatchObject({ problem, waiting: true });
+  expect(find(13)?.problem).toBeUndefined();
+  await expect(den.accept(id, young)).rejects.toThrow(problem);
+
+  github.setStatuses(young, [{ context: "ci", state: "success" }]);
+  await den.accept(id, young);
+});
+
 test("a check that no list shows still keeps a version out", async () => {
   const commit = await proposeFilms();
   const den = startDriver();
