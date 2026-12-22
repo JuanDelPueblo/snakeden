@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { Client } from "./api.ts";
 import { createReader } from "./read.ts";
 
@@ -151,4 +151,23 @@ test("an alert names its own app, not another one of the same name", async () =>
   const { apps, alerts } = await reader.apps();
   expect(alerts?.[0]?.appId).toBe("home-server/films-2");
   expect(apps?.map(({ id }) => id)).toContain("home-server/films-2");
+});
+
+test("a restart of a machine shows even when nobody saw it offline", async () => {
+  let start_time = Date.parse("2026-05-01T06:00:00Z");
+  const { reader } = setUp(async () => ({}), {
+    ListSystemProcesses: () => [
+      { pid: 1, name: "systemd", start_time },
+      { pid: 2, name: "kthreadd", start_time },
+    ],
+  });
+  const startedAt = async () => (await reader.apps()).machines?.[0]?.startedAt;
+  expect(await startedAt()).toBe("2026-05-01T06:00:00.000Z");
+
+  // A small server is back before anybody looks.
+  start_time = Date.parse("2026-05-20T03:00:00Z");
+  const later = Date.now() + 6 * 60_000;
+  const clock = spyOn(Date, "now").mockImplementation(() => later);
+  expect(await startedAt()).toBe("2026-05-20T03:00:00.000Z");
+  clock.mockRestore();
 });

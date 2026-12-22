@@ -276,16 +276,14 @@ export function createReader(
       const known = stats.get(id);
       const [system, processes] = await Promise.all([
         client.read("GetSystemStats", { server: id }).catch(() => undefined),
-        known
-          ? undefined
-          : client
-              .read("ListSystemProcesses", { server: id })
-              .catch(() => undefined),
+        client
+          .read("ListSystemProcesses", { server: id })
+          .catch(() => undefined),
       ]);
       stats.set(id, {
         readAt: Date.now(),
         disk: system && appsDisk(system.disks),
-        startedAt: known?.startedAt ?? (processes && startTime(processes)),
+        startedAt: (processes && startTime(processes)) ?? known?.startedAt,
       });
     });
   }
