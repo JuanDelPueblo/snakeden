@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { parse } from "yaml";
 import { type Kind, readForm, type Row, type Rows } from "./compose-form.ts";
 
 /** Reads a file, lets `change` edit the rows, and writes it back. */
@@ -174,6 +175,13 @@ test("a section appears with its first entry and disappears with its last", () =
       - /data:/var/lib/db
 `.trimEnd(),
   );
+  const swapped = edit(
+    before.replace("    image: b", "    volumes:\n      - /a:/b"),
+    ({ db }) => {
+      db!.folders = [added("/c", "/d")];
+    },
+  );
+  expect(swapped).toEndWith("\n    volumes:\n      - /c:/d");
 });
 
 test("a file from Windows keeps its line breaks", () => {
@@ -328,5 +336,180 @@ test("a value stays exactly what was typed, whatever YAML makes of it", () => {
         expect(rows.at(-1)!.right).toBe(value);
       }
     }
+  }
+});
+
+test("a folder and an address keep every part that the form doesn't show", () => {
+  const before = `services:
+  app:
+    volumes:
+      - /a:/b:ro
+      - "/mnt/\${DISK:-one}/x:/x"
+      - /mnt/$USER:/home
+    ports:
+      - "127.0.0.1::80"
+      - "::1:81:81"
+      - "\${PORT:-82}:82"
+      - "[::1]:83:83"
+`;
+  const result = edit(before, ({ app }) => {
+    // A space comes from the keyboard of a phone, and a dollar sign is only that.
+    app!.folders[0]!.left = "/mnt/ca$h ";
+    app!.folders[0]!.right = "/c ";
+    app!.folders[1]!.right = "/y";
+    app!.addresses[0]!.right = "90";
+    app!.addresses[1]!.right = "91";
+    app!.addresses[2]!.right = "92";
+    app!.addresses[3]!.left = "[::1]:93";
+  });
+  expect(result).toBe(
+    before
+      .replace("/a:/b:ro", () => "/mnt/ca$$h:/c:ro")
+      .replace(":/x", ":/y")
+      .replace("::80", "::90")
+      .replace(":81:81", ":81:91")
+      .replace("}:82", "}:92")
+      .replace("83:83", "93:83"),
+  );
+  expect(rowsOf(before, "app", "folders").rows[2]).toMatchObject({
+    left: "/mnt/$USER",
+    isFixed: true,
+  });
+});
+
+test("a value that stands in for a missing one is in the file, so it can be seen and changed", () => {
+  const before = "services:\n  app:\n    environment:\n      A: ${A:-1}\n";
+  const [row] = rowsOf(before, "app", "settings").rows;
+  expect(row).toEqual({ id: "settings-0", left: "A", right: "${A:-1}" });
+  const result = edit(before, ({ app }) => {
+    app!.settings[0]!.right = "${A:-2}";
+  });
+  expect(result).toBe(before.replace("1", "2"));
+});
+
+/** The same numbers in the same order every time, so that a failure can be repeated. */
+function dice(seed: number) {
+  const next = () => {
+    seed = (seed * 1_664_525 + 1_013_904_223) >>> 0;
+    return Math.floor(seed / 2 ** 16);
+  };
+  const pick = <T>(list: readonly T[]): T => list[next() % list.length]!;
+  return { pick, isLucky: (oneIn: number) => next() % oneIn === 0 };
+}
+
+test("in any file, only the intended value changes", () => {
+  const { pick, isLucky } = dice(1);
+  const pieces = [
+    ..."ab1 .$:#'\"\\,[]{}-?!&*%@|>=~\t",
+    "$$",
+    "${X}",
+    "${Y:-z}",
+  ];
+  pieces.push("\u{1f600}", "true", "null", "<<", "1e3");
+  const word = () => Array.from("12345", () => pick(["", ...pieces])).join("");
+  const quoted = (text: string) =>
+    isLucky(2) && !text.includes("\t")
+      ? `'${text.replaceAll("'", "''")}'`
+      : JSON.stringify(text);
+  const note = () => pick(["", "", "  # note", "\t# a: b"]);
+  const names = {
+    settings: "environment",
+    folders: "volumes",
+    addresses: "ports",
+  };
+
+  function section(kind: Kind): string {
+    const entries = ["1", "2", "3"].map((n) => {
+      if (kind === "addresses") {
+        return quoted(
+          pick([`808${n}:80`, `127.0.0.1::8${n}`, `[::1]:8${n}:80/udp`]),
+        );
+      }
+      if (kind === "folders") {
+        return quoted(
+          pick([`/a${n}:/b${n}:ro`, `./a b:/b${n}`, `c:/b${n}`, `/b${n}`]),
+        );
+      }
+      return word();
+    });
+    const isMap = kind === "settings" && isLucky(2);
+    const lines = entries.map((entry, n) => {
+      if (kind !== "settings") return entry;
+      return isMap ? `N${n}: ${quoted(entry)}` : quoted(`N${n}=${entry}`);
+    });
+    const [open, close] = isMap ? ["{", "}"] : ["[", "]"];
+    if (isLucky(3))
+      return `${names[kind]}: ${open} ${lines.join(", ")} ${close}${note()}`;
+    const block = lines.map((line) => {
+      const above = pick(["", "", "\n", "      # above\n"]);
+      return `${above}      ${isMap ? "" : "- "}${line}${note()}`;
+    });
+    return `${names[kind]}:${note()}\n${block.join("\n")}`;
+  }
+
+  for (let round = 0; round < 400; round++) {
+    const parts = ["one", "two"].map((name) => {
+      const sections = [
+        section("settings"),
+        section("folders"),
+        section("addresses"),
+      ];
+      const image = `image: a${note()}`;
+      const all = isLucky(2) ? [image, ...sections] : [...sections, image];
+      return `  ${name}:\n${all.map((one) => `    ${one}\n`).join(pick(["", "\n"]))}`;
+    });
+    let text = `# top\nservices:\n${parts.join("")}`;
+    if (isLucky(3)) text = text.trimEnd();
+    if (isLucky(3)) text = text.replaceAll("\n", "\r\n");
+    const wanted = parse(text) as {
+      services: Record<string, Record<string, unknown>>;
+    };
+
+    const value = word();
+    const escaped = value.replace(/\$\{[A-Z][^{}]*\}|\$/g, (one) =>
+      one === "$" ? "$$" : one,
+    );
+    const action = pick(["set", "add", "remove"] as const);
+    const result = edit(text, ({ two }) => {
+      const { settings } = two!;
+      const open = settings.filter((one) => !one.isFixed && !one.keptAs);
+      if (action !== "add" && open.length === 0) return;
+      const target = action === "add" ? added("NEW", value) : pick(open);
+      if (action === "set") target.right = value;
+      if (action === "add") settings.push(target);
+      if (action === "remove") remove(settings, target.left);
+
+      const { environment } = wanted.services.two!;
+      const isTarget = (one: string) => one.startsWith(`${target.left}=`);
+      if (Array.isArray(environment)) {
+        const list = environment as string[];
+        const at = action === "add" ? list.length : list.findIndex(isTarget);
+        const next = action === "remove" ? [] : [`${target.left}=${escaped}`];
+        list.splice(at, 1, ...next);
+      } else {
+        const map = environment as Record<string, string>;
+        if (action === "remove") delete map[target.left];
+        else map[target.left] = escaped;
+      }
+    });
+    const about = `${action} ${JSON.stringify(value)} in\n${text}\n\n${result}`;
+    expect(result, about).toBeDefined();
+    expect(parse(result!), about).toEqual(wanted);
+    // Everything around it is as it was, down to the comments and line breaks.
+    const [before, after] = [text, result!].map((one) => one.split("\n"));
+    const shorter = Math.min(before!.length, after!.length);
+    let same = 0;
+    while (same < shorter && before![same] === after![same]) same++;
+    let end = 0;
+    while (end < shorter - same && before!.at(-1 - end) === after!.at(-1 - end))
+      end++;
+    const isLastLine = !text.endsWith("\n") && action !== "set";
+    expect(before!.length - same - end, about).toBeLessThanOrEqual(
+      isLastLine ? 2 : 1,
+    );
+    expect(after!.length - same - end, about).toBeLessThanOrEqual(
+      isLastLine ? 2 : 1,
+    );
+    expect(/[^\r]\n/.test(result!), about).toBe(/[^\r]\n/.test(text));
   }
 });

@@ -34,21 +34,23 @@ secrets: [key, { source: key, target: other }]`,
 
 /** What Compose refuses, with the line that it is about. */
 const bad: [string, number | undefined, RegExp][] = [
-  [app("environment:\n  A: 1\n   B: 2"), 5, /spaces/],
+  [app("environment:\n  A: 1\n   B: 2"), 5, /indented/],
   [app("environment:\n  A: 1\n  A: 2"), 6, /twice/],
   [app("environment:\n\tA: 1"), 5, /tab/],
   [app('environment:\n  A: "1'), 6, /missing/],
-  [app("enviroment:\n  A: 1"), 4, /know "enviroment"/],
-  [app("environment:\n  A: x${"), 5, /kept elsewhere/],
-  [app("environment:\n  A: ${1}"), 5, /kept elsewhere/],
+  [app("enviroment:\n  A: 1"), 4, /"enviroment" isn't allowed/],
+  [app("environment:\n  A: x${"), 5, /needs a name/],
+  [app("environment:\n  A: ${1}"), 5, /needs a name/],
+  [app("environment:\n  A: b: c"), 5, /needs quotes/],
   [app("environment:"), 4, /empty/],
   [app("volumes:"), 4, /empty/],
-  [app("environment:\n  A: [1]"), 5, /single text/],
+  [app("environment:\n  A: [1]"), 5, /text or a number/],
   [app("environment: text"), 4, /list of settings/],
   [app("environment:\n  - A: 1"), 5, /NAME=value/],
   [app("ports:\n  - 80\n  - 80000:80"), 6, /65535/],
   [app("ports:\n  - web"), 5, /8080:80/],
   [app("ports: 80"), 4, /list/],
+  [app('ports:\n  - target: "53/udp"'), 5, /number/],
   [app("volumes:\n  - other:/b"), 5, /neither/],
   [app("volumes:\n  - /a:/b:ro:x"), 5, /look like/],
   [app("depends_on: [db]"), 4, /no service "db"/],
@@ -56,7 +58,7 @@ const bad: [string, number | undefined, RegExp][] = [
   ["services:\n  app:\n    restart: always", 2, /needs an image/],
   ["services:\n  app:", 2, /needs an image/],
   ["services: [a]", 1, /list of services/],
-  ["service:\n  app:\n    image: a", 1, /know "service"/],
+  ["service:\n  app:\n    image: a", 1, /"service" isn't allowed/],
   ["- a", undefined, /list of services/],
   ["", undefined, /list of services/],
 ];
@@ -64,7 +66,7 @@ const bad: [string, number | undefined, RegExp][] = [
 /** These get past Compose, and then Docker refuses to start the app. */
 const badForDocker: typeof bad = [
   [app("volumes:\n  - /a:b"), 5, /slash/],
-  [app("volumes:\n  - /a:/b\n  - /c:/b"), 6, /Two entries/],
+  [app("volumes:\n  - /a:/b\n  - /c:/b"), 6, /Two folders/],
 ];
 
 test("nothing is said about a file that Compose accepts", () => {
@@ -146,6 +148,22 @@ test("only a secret that wasn't readable before is pointed out", () => {
   TOKEN:
   URL: https://\${U}:\${P}@db/x`),
   ).toEqual([]);
+  // What stands in for a missing value is in the file.
+  expect(exposed("  DB_PASSWORD: ${DB_PASSWORD:-abc}")).toEqual([
+    "DB_PASSWORD",
+  ]);
+  expect(exposed("  DB_PASSWORD: ${A:-${B:?is missing}}")).toEqual([]);
+  expect(exposed("  VAPID_PUBLIC_KEY: abc\n  LLM_MAX_TOKENS: 4096")).toEqual(
+    [],
+  );
   expect(exposed("  PASSWORD: a\n  X: 2", "  PASSWORD: a\n  X: 1")).toEqual([]);
   expect(exposed("  PASSWORD: a", "  PASSWORD: ${P}")).toEqual(["PASSWORD"]);
+});
+
+test("a password that Git has already isn't exposed by a new name of its service", () => {
+  const before = app("environment:\n  PASSWORD: a");
+  const after = before.replace("app:", "web:");
+  expect(
+    findExposed([{ file: "f", text: after }], [{ file: "f", text: before }]),
+  ).toEqual([]);
 });

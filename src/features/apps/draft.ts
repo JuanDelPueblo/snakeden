@@ -1,5 +1,6 @@
 import {
   type ComposeForm,
+  isFolder,
   type Kind,
   kinds,
   readForm,
@@ -58,8 +59,15 @@ export function textOf({ edit }: Draft): string | undefined {
   return edit.form.write(rows);
 }
 
+/** A line break at the end that comes or goes is no change that anyone could see. */
+function isSameText(one: string | undefined, other: string): boolean {
+  const lines = (text?: string) => text?.replace(/\r?\n$/, "");
+  return lines(one) === lines(other);
+}
+
 /** Whether anything would be lost by leaving. */
-export const isChanged = (draft: Draft) => textOf(draft) !== draft.git.text;
+export const isChanged = (draft: Draft) =>
+  !isSameText(textOf(draft), draft.git.text);
 
 /** Undefined while a row is wrong in a way that the text can't show. */
 export function toText(draft: Draft): Draft | undefined {
@@ -76,11 +84,25 @@ export function toForm(draft: Draft): Draft | undefined {
   return edit && { ...draft, edit };
 }
 
-/** A textarea gives every line break back as a single character, whatever the file had. */
+/**
+ * A textarea gives every line break back as a single character. A line that wasn't touched gets back the
+ * one that it had, because a file can have both kinds.
+ */
 export function withText(draft: Draft, typed: string): Draft {
-  const text = draft.git.text.includes("\r\n")
-    ? typed.replace(/\r?\n/g, "\r\n")
-    : typed;
+  const before = draft.edit.by === "text" ? draft.edit.text : draft.git.text;
+  const breaks = before.match(/\r?\n/g) ?? ["\n"];
+  const old = before.split(/\r?\n/);
+  const lines = typed.split(/\r?\n/);
+  let same = 0;
+  while (same < lines.length && lines[same] === old[same]) same++;
+  const more = lines.length - old.length;
+  const text = lines
+    .map((line, i) => {
+      if (i === lines.length - 1) return line;
+      const place = i < same ? i : Math.max(i - more, 0);
+      return line + (breaks[place] ?? breaks.at(-1)!);
+    })
+    .join("");
   return { ...draft, edit: { by: "text", text } };
 }
 
@@ -109,6 +131,9 @@ export function rowProblems({ edit }: Draft): Map<string, string> {
       for (const row of rows) {
         // The app runs with the others, however strange they look.
         if (sections[kind].rows.includes(row) || isBlank(row)) continue;
+        // Nobody can change the name of a setting that the file has.
+        const isKnown = sections[kind].rows.some(({ id }) => id === row.id);
+        if (kind === "settings" && isKnown) continue;
         const problem = rowProblem(kind, row, rows);
         if (problem) problems.set(rowKey(name, kind, row), problem);
       }
@@ -138,24 +163,24 @@ function rowProblem(kind: Kind, row: Row, all: Row[]): string | undefined {
   );
   switch (kind) {
     case "settings":
-      if (left === "") return "This setting needs a name.";
-      if (/[\s=:]/.test(left)) return "A name has no spaces, = or colons.";
-      return isTwice ? `${left} is there twice.` : undefined;
+      if (left === "") return "Enter a name.";
+      if (/[\s=:]/.test(left)) return "Names can't have spaces, = or colons.";
+      return isTwice ? `${left} is already in the list.` : undefined;
     case "folders":
-      if (left === "" || right === "") return "This folder needs both sides.";
-      if (!/^(\/|\.\.?\/|~|\$\{)/.test(left)) {
+      if (left === "" || right === "") return "Fill in both folders.";
+      if (!isFolder(left)) {
         return "The folder on the machine has to start with a slash.";
       }
       if (!/^(\/|\$\{)/.test(right)) {
         return "The folder in the app has to start with a slash.";
       }
       if (/:/.test(`${left}${right}`.replace(/\$\{[^}]*\}/g, ""))) {
-        return "A folder can't have a colon in its name.";
+        return "Folder names can't have colons.";
       }
-      return isTwice ? `Two entries lead to ${right} in the app.` : undefined;
+      return isTwice ? `${right} is already in the list.` : undefined;
     case "addresses":
-      if (right === "") return "This address needs the number in the app.";
-      return isTwice ? `${left} is there twice.` : undefined;
+      if (right === "") return "The number in the app is missing.";
+      return isTwice ? `${left} is already in the list.` : undefined;
   }
 }
 
@@ -165,11 +190,13 @@ function rowProblem(kind: Kind, row: Row, all: Row[]): string | undefined {
  */
 export function leftFolders(before: string, after: string): string[] {
   const now = readForm(after)?.parts ?? [];
+  const isSame = (one: string, other: string) =>
+    one.replace(/\/$/, "") === other.replace(/\/$/, "");
   return (readForm(before)?.parts ?? []).flatMap(({ name, sections }) => {
     const rows = now.find((part) => part.name === name)?.sections.folders.rows;
     return sections.folders.rows.flatMap((old) => {
-      const same = rows?.find(({ right }) => right === old.right);
-      return same && old.left !== "" && same.left !== old.left
+      const same = rows?.find(({ right }) => isSame(right, old.right));
+      return same && old.left !== "" && !isSame(same.left, old.left)
         ? [old.left]
         : [];
     });
@@ -222,15 +249,39 @@ function rebaseRows(old: Row[], mine: Row[], theirs: Row[], kind: Kind): Row[] {
       ({ id, left, right }) =>
         id === row.id && left === row.left && right === row.right,
     );
+  // Several addresses can lead to the same number in the app, so the exact ones find each other first.
+  const pairs = new Map<Row, Row>();
+  const paired = new Set<Row>();
+  const isSame = (a: Row, b: Row) => a.left === b.left && a.right === b.right;
+  for (const fits of [isSame, (a: Row, b: Row) => about(a) === about(b)]) {
+    for (const row of theirs) {
+      if (pairs.has(row)) continue;
+      const before = old.find((one) => !paired.has(one) && fits(one, row));
+      if (!before) continue;
+      pairs.set(row, before);
+      paired.add(before);
+    }
+  }
+  /** Two new rows that can't both be there. */
+  const clash = (a: Row, b: Row) =>
+    kind === "addresses" ? a.left === b.left : about(a) === about(b);
   const used = new Set<Row>();
   const kept = theirs.flatMap((row) => {
-    const before = old.find((one) => about(one) === about(row));
+    const before = pairs.get(row);
     const now = before
       ? mine.find(({ id }) => id === before.id)
-      : mine.find((one) => isMine(one) && about(one) === about(row));
+      : mine.find((one) => isMine(one) && !used.has(one) && clash(one, row));
     if (!now) return before ? [] : [row];
     used.add(now);
-    return [isMine(now) ? { ...row, left: now.left, right: now.right } : row];
+    if (!isMine(now)) return [row];
+    // The value is one's own now, even if theirs is stored outside of Git.
+    const next: Row = {
+      id: row.id,
+      left: now.left === before?.left ? row.left : now.left,
+      right: now.right === before?.right ? row.right : now.right,
+    };
+    if (row.isReadOnly) next.isReadOnly = true;
+    return [next];
   });
   const added = mine
     .filter((row) => isMine(row) && !used.has(row))

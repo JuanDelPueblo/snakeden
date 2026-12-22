@@ -117,8 +117,11 @@ function compare(before: DiffLine, after: DiffLine) {
   const shorter = Math.min(a.length, b.length);
   let start = 0;
   while (start < shorter && a[start] === b[start]) start++;
+  // An emoji is two characters, and half of one can't be shown.
+  if (isSecondHalf(a[start]) || isSecondHalf(b[start])) start--;
   let end = 0;
   while (end < shorter - start && a.at(-1 - end) === b.at(-1 - end)) end++;
+  if (end > 0 && isSecondHalf(a.at(-end))) end--;
 
   // Lines that share only their indentation and a letter or two are different lines.
   const indent = a.length - a.trimStart().length;
@@ -127,6 +130,8 @@ function compare(before: DiffLine, after: DiffLine) {
   before.differs = [start, a.length - end];
   after.differs = [start, b.length - end];
 }
+
+const isSecondHalf = (character = "") => /[\udc00-\udfff]/.test(character);
 
 /** Shortens a diff to its first lines, and very long lines to their start. */
 export function fold(

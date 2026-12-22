@@ -100,10 +100,12 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Add setting" }).click();
       await page.getByRole("textbox", { name: "Name" }).fill("TZ");
       await page.getByRole("textbox", { name: "Value" }).fill("Etc/UTC");
-      await expect(page.getByRole("alert")).toContainText("there twice");
+      await expect(page.getByRole("alert")).toContainText(
+        "already in the list",
+      );
       await check(page, "a wrong setting");
       await page.getByRole("textbox", { name: "Name" }).fill("API_KEY");
-      await expect(page.getByText("would be readable in Git")).toBeVisible();
+      await expect(page.getByText("could read API_KEY")).toBeVisible();
       await check(page, "changed settings");
       await page.getByRole("button", { name: "Show whole file" }).click();
       await check(page, "the whole file");
