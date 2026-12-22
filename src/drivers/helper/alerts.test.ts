@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { DiskReport } from "../../helper/protocol.ts";
-import { alertsOf } from "./alerts.ts";
+import { alertsOf, withLevels } from "./alerts.ts";
 import { reportOf } from "./fake-helper.ts";
 import { poolsOf } from "./report.ts";
 
@@ -96,19 +96,25 @@ test("space runs out by share and by size, and doesn't flap", () => {
 
 test("folders on the same disk count once, and one that can't be written never", () => {
   const usage = { totalBytes: 100e9, usedBytes: 99e9 };
-  const alerts = finder()({
-    fileSystems: [
-      { path: "/home", usage },
-      { path: "/", usage },
-      {
-        path: "/mnt/image",
-        usage: { totalBytes: 5, usedBytes: 5 },
-        readOnly: true,
-      },
-    ],
-  });
+  const fileSystems = [
+    { path: "/home", usage },
+    { path: "/", usage },
+    {
+      path: "/mnt/image",
+      usage: { totalBytes: 5, usedBytes: 5 },
+      readOnly: true,
+    },
+  ];
+  const alerts = finder()({ fileSystems });
   expect(alerts.map(({ title }) => title)).toEqual([
     "Home server is almost out of space",
+  ]);
+  // Each bar has the colour of the alert about its space, also where that names another folder.
+  const levels = withLevels({ ...reportOf(), fileSystems }, alerts);
+  expect(levels.map(({ level }) => level)).toEqual([
+    "critical",
+    "critical",
+    undefined,
   ]);
 });
 

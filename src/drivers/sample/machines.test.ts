@@ -38,7 +38,7 @@ test("the pretend machines refuse what a person hasn't seen", async () => {
   // One of its apps needs a hand, but the machine is back with its previous system.
   await expect(
     care.restart("garage-server", bootId, apps, progress),
-  ).rejects.toThrow("Frigate didn't start again");
+  ).rejects.toThrow("Open the app to see why.");
   await Bun.sleep(150);
   expect(garage()).toMatchObject({
     online: true,

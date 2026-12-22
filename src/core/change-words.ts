@@ -63,7 +63,8 @@ export const doing = ({ action }: Pick<Operation, "action">) =>
  * the history, in toasts and in notifications.
  */
 export function describeChange(operation: Operation): string {
-  const { action, status, target, title } = operation;
+  const { action, status, target, title, outcome } = operation;
+  if (outcome) return outcome;
   const isRun = action === "run";
   const part = parts[action];
   if (part) return ofPart(status, part, ` ${part.at} ${target.name}`);
@@ -84,6 +85,7 @@ export function describeChange(operation: Operation): string {
 
 /** The same where the page already names what was changed, for example "Couldn't restart". */
 export function describeChangeHere(operation: Operation): string {
+  if (operation.outcome) return operation.outcome;
   const part = parts[operation.action];
   if (part) return ofPart(operation.status, part);
   switch (operation.status) {
@@ -116,5 +118,14 @@ const doneWord = ({ action }: Operation) => (words[action] ?? other).done;
 /** A name keeps its spelling, so this is only for sentences that start with a plain word. */
 export const lowerFirst = (text: string) =>
   text.charAt(0).toLowerCase() + text.slice(1);
+/** For example "Home server restarted, but Photos didn't start". */
+export function restartedWithout(machine: string, apps: string[]): string {
+  const what =
+    apps.length > 3
+      ? `${apps.length} apps`
+      : new Intl.ListFormat("en-GB").format(apps);
+  return `${machine} restarted, but ${what} didn't start`;
+}
+
 export const upperFirst = (text: string) =>
   text.charAt(0).toUpperCase() + text.slice(1);

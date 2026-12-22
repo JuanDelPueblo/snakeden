@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { describeChange, describeChangeHere } from "./change-words.ts";
+import {
+  describeChange,
+  describeChangeHere,
+  restartedWithout,
+} from "./change-words.ts";
 import type { Operation } from "./types.ts";
 
 const operation = (
@@ -105,4 +109,23 @@ test("a change to a machine reads naturally however it ends", () => {
     "Couldn't install updates",
     "Installing updates didn't finish",
   ]);
+});
+
+test("a restart that some apps didn't survive says so", () => {
+  const outcome = restartedWithout("Home server", ["Photos"]);
+  const restart = {
+    ...operation("Restart Home server", "Home server", "failed"),
+    action: "restart",
+    outcome,
+  };
+  expect(describeChange(restart)).toBe(
+    "Home server restarted, but Photos didn't start",
+  );
+  expect(describeChangeHere(restart)).toBe(describeChange(restart));
+  expect(restartedWithout("Home server", ["Photos", "Films"])).toBe(
+    "Home server restarted, but Photos and Films didn't start",
+  );
+  expect(restartedWithout("Home server", ["A", "B", "C", "D"])).toBe(
+    "Home server restarted, but 4 apps didn't start",
+  );
 });

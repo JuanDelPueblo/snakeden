@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { AppsHost } from "../../core/apps-host.ts";
+import { restartedWithout } from "../../core/change-words.ts";
 import type { Den } from "../../core/den.ts";
-import { Problem, type Progress } from "../../core/drivers.ts";
+import { PartlyDone, Problem, type Progress } from "../../core/drivers.ts";
 import { hideInLog, logError } from "../../core/log.ts";
 import {
   type Invitation,
@@ -455,9 +456,11 @@ export function helperCare(options: CareOptions): {
       return;
     const names = missing().map((app) => app.name);
     if (names.length === 0) return;
-    throw new Problem(
-      `${new Intl.ListFormat("en-GB").format(names)} didn't start again on ${name}. Open ${names.length === 1 ? "it" : "them"} to see why.`,
-      504,
+    throw new PartlyDone(
+      restartedWithout(name, names),
+      names.length === 1
+        ? "Open the app to see why."
+        : "Open the apps to see why.",
     );
   }
 

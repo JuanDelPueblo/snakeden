@@ -1,6 +1,8 @@
 import type { Den } from "../../core/den.ts";
+import { restartedWithout } from "../../core/change-words.ts";
 import {
   type Driver,
+  PartlyDone,
   Problem,
   type Progress,
   type Report,
@@ -244,8 +246,9 @@ export function sampleCare(
       }
       publish();
       if (isMissing) {
-        throw new Problem(
-          `${missing.name} didn't start again on ${name}. Open it to see why.`,
+        throw new PartlyDone(
+          restartedWithout(name, [missing.name]),
+          "Open the app to see why.",
         );
       }
     },
