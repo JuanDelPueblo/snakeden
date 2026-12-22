@@ -58,10 +58,14 @@ export class Operations {
     this.publish();
 
     const progress: Progress = {
-      step: (stepTitle) => {
+      step: (stepTitle, { restartsDen } = {}) => {
         if (operation.status !== "running") return;
         finishStep(operation, "succeeded");
-        operation.steps.push({ title: stepTitle, status: "running" });
+        operation.steps.push({
+          title: stepTitle,
+          status: "running",
+          ...(restartsDen && { restartsDen }),
+        });
         this.save(operation);
         this.publish();
       },
@@ -148,6 +152,13 @@ export class Operations {
       )
       .all();
     for (const operation of rows.map(parse)) {
+      if (operation.steps.at(-1)?.restartsDen) {
+        finishStep(operation, "succeeded");
+        operation.status = "succeeded";
+        operation.finishedAt = new Date().toISOString();
+        this.save(operation);
+        continue;
+      }
       finishStep(operation, "failed");
       operation.status = "interrupted";
       operation.problem = `SnakeDen restarted in the middle of this. Check ${operation.target.name} before you try again.`;

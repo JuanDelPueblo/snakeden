@@ -110,6 +110,7 @@ export function createReader(
           swarm: _swarm,
           containers: _containers,
           runsKomodo: _runsKomodo,
+          runsDen: _runsDen,
           ...app
         }) => app,
       ),

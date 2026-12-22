@@ -347,7 +347,7 @@ test("a changed certificate stops the driver before it sends the key", async () 
   });
   await failed();
   expect(seen.connection?.problem).toContain(
-    `has changed. If you renewed it, set certificate_sha256 in the machine list to ${certificate.sha256}.`,
+    `has changed. If you renewed it, set certificate_sha256 in the machine list to ${certificate.sha256} and restart SnakeDen.`,
   );
   expect(server.calls).toEqual([]);
 });

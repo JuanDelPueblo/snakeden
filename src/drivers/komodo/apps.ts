@@ -33,6 +33,8 @@ export type KnownApp = App & {
   containers: { name: string; service: string; paused: boolean }[];
   /** This app contains the Komodo that the den talks to. */
   runsKomodo: boolean;
+  /** This app is SnakeDen itself, so some changes to it end the den. */
+  runsDen: boolean;
 };
 
 export type AppsWorld = {
@@ -281,6 +283,7 @@ function describe(found: {
       service: source === "deployment" ? found.komodoName : service,
     })),
     runsKomodo,
+    runsDen: images.some((image) => isImage(image, "snakeden")),
   };
 }
 

@@ -67,7 +67,7 @@ export async function changeApp(
     }
 
     case "restart":
-      progress.step("Restarting the app");
+      progress.step("Restarting the app", { restartsDen: app.runsDen });
       if (app.runsKomodo) return restartKomodo(client, app, failure);
       await run(() =>
         isStack
@@ -87,7 +87,7 @@ export async function changeApp(
             : client.execute("PullDeployment", { deployment }),
         );
       }
-      progress.step("Starting the new version");
+      progress.step("Starting the new version", { restartsDen: app.runsDen });
       await run(() =>
         isStack
           ? // Komodo 2.3 doesn't know `auto_pull` here and looks for a download once more.

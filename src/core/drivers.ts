@@ -38,7 +38,7 @@ export type Report = (update: DriverUpdate) => void;
 /** Tells a person what a running change is doing. */
 export type Progress = {
   /** Finishes the current step and starts the next one. */
-  step: (title: string) => void;
+  step: (title: string, options?: { restartsDen?: boolean }) => void;
 };
 
 export interface Driver {
