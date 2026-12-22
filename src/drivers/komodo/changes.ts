@@ -41,6 +41,8 @@ const copyReuse = 6000;
 
 /** The app was started, but from a commit without what is being installed. */
 class StartedOlder extends Problem {}
+/** The app was started, and nobody can tell whether it has what is being installed. */
+class StartedUnknown extends Problem {}
 
 export async function changeApp(
   client: Client,
@@ -191,7 +193,9 @@ export async function installVersion(
       await startNews();
     });
   } catch (error) {
-    if (!(error instanceof Problem)) throw error;
+    if (!(error instanceof Problem) || error instanceof StartedUnknown) {
+      throw error;
+    }
     throw new Problem(
       `Git has ${news}, but ${app.name} ${settings ? "isn't using them" : "doesn't run it"} yet. ${error.message}`,
       error.status,
@@ -230,7 +234,8 @@ async function waitForVersion(
       }
       problem = usefulPart(info?.remote_errors?.[0]?.contents ?? "");
     } catch (error) {
-      if (!isPassing(error)) throw requestProblem(error);
+      if (error instanceof Problem || !isPassing(error))
+        throw requestProblem(error);
     }
     await Bun.sleep(3000);
   }
@@ -250,7 +255,17 @@ async function checkRunsVersion(
       .read("GetStack", { stack: app.komodoName })
       .then(({ info }) => info?.deployed_hash)
       .catch(unknown);
-    if (deployed && !(await settings.findIn(deployed))) {
+    const found =
+      deployed &&
+      (await settings.findIn(deployed).catch((error: unknown) => {
+        if (!(error instanceof Problem)) throw error;
+        throw new StartedUnknown(
+          `${app.name} has started, but nobody can tell yet if it uses the new settings. ${error.message}`,
+          error.status,
+          { cause: error },
+        );
+      }));
+    if (deployed && !found) {
       throw new StartedOlder("Komodo started it with older ones. Try again.");
     }
   }
@@ -325,10 +340,14 @@ async function runAction(
             : client.execute("UnpauseDeployment", { deployment }),
         );
       }
+      // "Start" only works on containers that exist. Deploying makes them. One that has never run can be
+      // left from a deploy that failed, with settings that Git doesn't have anymore.
+      const mustDeploy =
+        app.containers.length === 0 ||
+        (isStack && app.containers.some(({ isNew }) => isNew));
       // This finds nothing to do when every part was only paused.
       await run(() => {
-        // "Start" only works on containers that exist. Deploying makes them.
-        if (app.containers.length === 0) {
+        if (mustDeploy) {
           return isStack
             ? client.execute("DeployStack", { stack })
             : client.execute("Deploy", { deployment });
@@ -341,7 +360,7 @@ async function runAction(
       const missing = app.services
         .map(({ name }) => name)
         .filter((name) => !app.containers.some((own) => own.service === name));
-      if (app.containers.length > 0 && missing.length > 0) {
+      if (!mustDeploy && missing.length > 0) {
         throw new Problem(
           `A part of ${app.name} is missing: ${missing.join(", ")}. Update the app to bring it back.`,
         );

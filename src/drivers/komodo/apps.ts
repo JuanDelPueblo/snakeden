@@ -16,6 +16,8 @@ export type ContainerView = {
   state: RunState;
   /** Somebody paused it with Docker or Komodo. It counts as stopped, but "start" alone fails. */
   paused: boolean;
+  /** It has never run, for example because Docker couldn't start it. */
+  isNew: boolean;
   /** The container did its job and isn't meant to run on, such as a database migration. */
   finished: boolean;
   /** Komodo has told the labels. */
@@ -35,7 +37,12 @@ export type KnownApp = App & {
    * may be just what brings back an app that is down.
    */
   canDeploy: boolean;
-  containers: { name: string; service: string; paused: boolean }[];
+  containers: {
+    name: string;
+    service: string;
+    paused: boolean;
+    isNew: boolean;
+  }[];
   /** This app contains the Komodo that the den talks to. */
   runsKomodo: boolean;
   /** This app is SnakeDen itself, so some changes to it end the den. */
@@ -290,9 +297,10 @@ function describe(found: {
       state !== "unknown" &&
       !runsKomodo &&
       !runsPeriphery,
-    containers: containers.map(({ name, service, paused }) => ({
+    containers: containers.map(({ name, service, paused, isNew }) => ({
       name,
       paused,
+      isNew,
       service: source === "deployment" ? found.komodoName : service,
     })),
     runsKomodo,
@@ -349,6 +357,7 @@ function viewContainer(
     image: imageOf(item),
     state: containerState(item.state, status, crashing.has(id)),
     paused: item.state === "paused",
+    isNew: item.state === "created",
     finished:
       status.startsWith("Exited (0)") &&
       !["always", "unless-stopped"].includes(restartPolicy),

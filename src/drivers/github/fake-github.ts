@@ -318,9 +318,11 @@ export async function fakeGithub(
           );
     }
     if (path === "/commits") {
-      const [ref, file] = [query.get("sha") ?? "main", query.get("path") ?? ""];
+      const ref = query.get("sha") ?? "main";
+      const file = query.get("path");
       const count = query.get("per_page") ?? "30";
-      const ids = await git("log", "-n", count, "--format=%H", ref, "--", file);
+      const paths = file ? ["--", file] : [];
+      const ids = await git("log", "-n", count, "--format=%H", ref, ...paths);
       return Response.json(
         ids
           .split("\n")
