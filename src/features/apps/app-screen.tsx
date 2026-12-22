@@ -19,6 +19,7 @@ import { SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
+import { Skeleton } from "@/web/components/ui/skeleton.tsx";
 import { formatBytes } from "@/web/format.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
@@ -40,7 +41,17 @@ export default function AppScreen() {
   }
 
   if (app) return <AppPage key={id} app={app} />;
-  if (!known) return <CardSkeleton />;
+  if (!known) {
+    return (
+      <>
+        <div className="mt-9 mb-5 flex items-center gap-3" aria-hidden>
+          <Skeleton className="size-12 rounded-xl" />
+          <Skeleton className="h-6 w-40" />
+        </div>
+        <CardSkeleton />
+      </>
+    );
+  }
   return (
     <NotFoundScreen
       title={
@@ -168,10 +179,7 @@ function OutsideLink({
       href={href}
       target="_blank"
       rel="noreferrer"
-      className={buttonVariants({
-        variant: look,
-        className: "max-w-56 min-w-0",
-      })}
+      className={cn(buttonVariants({ variant: look }), "max-w-56 min-w-0")}
     >
       <span className="truncate">{children}</span>
       <ArrowUpRightIcon aria-hidden />

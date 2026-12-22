@@ -11,7 +11,7 @@ const looks = {
   error: {
     name: "Error",
     icon: OctagonXIcon,
-    row: "border-destructive bg-destructive-surface",
+    row: "border-destructive bg-destructive-surface/80",
     tone: "text-destructive",
   },
   warning: {

@@ -52,6 +52,7 @@ export class LogStream {
     // Phones close connections in the background without telling the page.
     document.addEventListener("visibilitychange", this.wake);
     addEventListener("online", this.wake);
+    addEventListener("offline", this.lose);
     return () => {
       this.disconnect();
       clearTimeout(this.drawing);
@@ -59,6 +60,7 @@ export class LogStream {
       clearInterval(this.watch);
       document.removeEventListener("visibilitychange", this.wake);
       removeEventListener("online", this.wake);
+      removeEventListener("offline", this.lose);
     };
   }
 
@@ -100,13 +102,16 @@ export class LogStream {
       this.show("failed", problem);
     });
     // The browser's own retry has no backoff and gives up on some errors.
-    source.addEventListener("error", () => {
-      this.disconnect();
-      this.show("reconnecting");
-      const wait = Math.min(1000 * 2 ** this.failures, longestWaitMs);
-      this.failures += 1;
-      this.retry = setTimeout(this.connect, wait * (0.75 + Math.random() / 2));
-    });
+    source.addEventListener("error", this.lose);
+  };
+
+  private lose = () => {
+    if (!this.source) return;
+    this.disconnect();
+    this.show("reconnecting");
+    const wait = Math.min(1000 * 2 ** this.failures, longestWaitMs);
+    this.failures += 1;
+    this.retry = setTimeout(this.connect, wait * (0.75 + Math.random() / 2));
   };
 
   /** Keeps what is on screen as it is. New lines wait. */

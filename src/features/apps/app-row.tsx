@@ -1,6 +1,7 @@
 import { cn } from "cn";
 import {
   ArrowUpRightIcon,
+  CircleArrowUpIcon,
   CircleCheckIcon,
   EllipsisVerticalIcon,
   ScrollTextIcon,
@@ -88,7 +89,9 @@ export function AppRow({
       }
       trailing={
         <div className="hidden shrink-0 grid-cols-[9rem_9rem] items-center gap-4 md:grid">
-          <span className="truncate text-muted-foreground">{machine}</span>
+          <span title={machine} className="truncate text-muted-foreground">
+            {machine}
+          </span>
           <span>{state}</span>
         </div>
       }
@@ -99,12 +102,14 @@ export function AppRow({
               <Button
                 variant="outline"
                 size="sm"
+                className="max-[25rem]:px-2"
                 disabled={busy}
                 focusableWhenDisabled
                 aria-label={`Update ${app.name}`}
                 onClick={() => change("update")}
               >
-                Update
+                <span className="max-[25rem]:hidden">Update</span>
+                <CircleArrowUpIcon className="hidden max-[25rem]:block" />
               </Button>
             ) : (
               <span className="text-muted-foreground">Update ready</span>
