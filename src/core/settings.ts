@@ -245,9 +245,11 @@ export function checkFolders({
       `DEN_DATA points to ${dataFolder}, where user ${process.getuid?.()} can't write. Put a volume there that belongs to this user.`,
     );
   } else {
-    // Someone who restores a backup often does it as root.
+    // Someone who restores a backup often does it as root. Copies that they keep next to it don't matter.
+    const own =
+      /^(snakeden\.sqlite(-wal|-shm|-journal|\.unfinished)?|vapid\.json|backup)$/;
     const locked = readdirSync(dataFolder)
-      .filter((name) => /^(snakeden\.sqlite.*|vapid\.json|backup)$/.test(name))
+      .filter((name) => own.test(name))
       .map((name) => join(dataFolder, name))
       .filter((path) => !isWritable(path));
     if (locked.length > 0) {

@@ -181,6 +181,7 @@ test.skipIf(process.getuid?.() === 0)(
     };
     const check = () => checkFolders({ dataFolder: folder, machines: [] });
     file("snakeden.sqlite", 0o600);
+    file("snakeden.sqlite.old", 0o400);
     file("notes.txt", 0o400);
     expect(check).not.toThrow();
     file("vapid.json", 0o400);

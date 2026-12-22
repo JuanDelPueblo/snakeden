@@ -47,7 +47,7 @@ function startServer(): FakeTrueNas {
 
 function startDriver(
   server: FakeTrueNas,
-  changes: { key?: string; username?: string; certificateSha256?: string } = {},
+  changes: Partial<Parameters<typeof trueNasDriver>[0]> = {},
 ) {
   const driver = trueNasDriver(
     {
@@ -307,6 +307,43 @@ test("a backup that fails again after its alert was dismissed is reported again"
     () => seen.alerts?.[0]?.title !== 'Cloud backup "Backup 1" failed',
   );
   expect(seen.alerts).toMatchObject([{ id, title: "Failed" }]);
+});
+
+test("a failure that someone dismissed stays away after a restart of the den", async () => {
+  const hour = 3_600_000;
+  const server = startServer();
+  server.state.cloudBackups = [
+    {
+      id: 3,
+      description: "Photos",
+      enabled: true,
+      locked: false,
+      schedule: { minute: "0", hour: "3", dom: "*", month: "*", dow: "*" },
+      job: {
+        state: "FAILED",
+        time_finished: { $date: Date.now() - hour },
+        error: "No space",
+      },
+    },
+  ];
+  // It has failed every night since then.
+  const own = {
+    ...alert("CloudBackupTaskFailed", "ERROR", "Failed.", { id: 3 }),
+    datetime: { $date: Date.now() - 72 * hour },
+  };
+  server.state.alerts = [own];
+  const database = openTestDatabase();
+  const first = startDriver(server, { database });
+  await first.connected();
+  expect(first.seen.alerts).toHaveLength(1);
+  own.dismissed = true;
+  server.emit("alert.list", {});
+  await until(() => first.seen.alerts?.length === 0);
+  await first.stop();
+
+  const second = startDriver(server, { database });
+  await second.connected();
+  expect(second.seen.alerts).toEqual([]);
 });
 
 test("a backup of a locked folder shows up once", async () => {
