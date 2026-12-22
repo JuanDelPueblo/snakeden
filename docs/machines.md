@@ -85,7 +85,7 @@ A request that takes longer is a job. The helper writes each job to the disk bef
 | Take over the den                                      | The attacker can send every request from the list, on every machine, and can offer another address. The program of the helper needs a signature that the den can't make. With the den's key for Komodo, the attacker can do whatever that key allows, on every machine with Periphery.                                                                |
 | Take over one machine                                  | Its helper can only speak for itself: the den takes the id of the machine from its key and never from a report. The den checks the size and shape of every report, removes characters that steer a terminal, and limits how many reports and alerts one machine can cause.                                                                            |
 | Copy a machine with its disk                           | See below.                                                                                                                                                                                                                                                                                                                                            |
-| Open many connections                                  | An unknown connection has ten seconds for its first message. One address can have four waiting at the same time, and all together 256.                                                                                                                                                                                                                |
+| Open many connections                                  | An unknown connection has ten seconds for its first message. One address can have four waiting at the same time, and all together 256. A new one takes the place of the oldest.                                                                                                                                                                       |
 | Restore an old backup of the den                       | Machines that were removed after the backup are back in the list, and their keys work again. Remove them once more.                                                                                                                                                                                                                                   |
 
 ### A machine that was copied
@@ -106,7 +106,17 @@ The helper trusts the den's key and not its address. While the old address still
 sudo snakeden-helper address https://new.example.com
 ```
 
-If `helper-key.json` is lost, every machine has to join again. Include it in the backups.
+### A lost key of the den
+
+Include `helper-key.json` in the backups. If it's missing or damaged while machines need it, the den still starts, but no machine can connect or join. Copy the file back from a backup, and they connect again without a restart of the den.
+
+If there is no backup, write the word `new` into the file and restart the den:
+
+```bash
+echo new > /data/helper-key.json
+```
+
+The den then makes a new pair and forgets the keys of all machines. They stay in the list, and each has to be set up again on its page. The den never does this by itself, because a file that is only missing for a moment, for example because a folder isn't mounted, would otherwise cost every machine.
 
 ## Updating the helper
 
@@ -147,7 +157,11 @@ The helper chooses by asking the machine and not by a setting.
 
 ## Removing a machine
 
-The den refuses to remove a machine while apps run on it. Otherwise it asks the helper to leave and waits until it has confirmed that, takes the server out of Komodo, and forgets the key. Docker and the data of apps stay on the machine. An offline machine can be removed too. Its helper is refused from then on, and `sudo snakeden-helper leave` cleans it up.
+The den refuses to remove a machine while apps run on it. Otherwise it asks the helper to leave and waits until it has confirmed that, takes the server out of Komodo, and forgets the key. Docker and the data of apps stay on the machine. An offline machine can be removed too. Its helper is refused from then on, and `sudo snakeden-helper leave` cleans it up. A server in Komodo that the den didn't make stays there, and the den says so.
+
+A machine in wrong hands could keep an app running or make up a change that never ends, so that it can't be removed this way. `POST /api/machines/expel` therefore checks nothing and waits for nothing: it first forgets the key and closes the connection, ends every change on the machine, and only then takes it out of Komodo and the list. If Komodo fails, the machine stays in the list without a key, and it can be tried again.
+
+A machine whose helper hasn't answered for a while can be set up again. Its old key works until the new command has been used.
 
 ## Rejected alternatives
 

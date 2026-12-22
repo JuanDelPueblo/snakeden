@@ -85,7 +85,7 @@ test("a machine joins, connects and shows its state", async () => {
           corePublicKey: "Y29yZQ==",
         };
       },
-      remove: async () => {},
+      remove: async () => "gone",
     },
   });
   const identity = await joinDen(den);
@@ -111,7 +111,7 @@ test("a machine joins, connects and shows its state", async () => {
     system: { name: "Debian GNU/Linux 13 (trixie)" },
   });
   expect(den.connection("cloud-server")?.name).toBe(
-    "Disks and updates of Cloud server",
+    "Disks and updates on Cloud server",
   );
 });
 
@@ -122,7 +122,7 @@ test("a machine still joins when nothing can run its apps", async () => {
       prepare: async () => {
         throw new Error("secret details");
       },
-      remove: async () => {},
+      remove: async () => "gone",
     },
   });
   const log = spyOn(console, "error").mockImplementation(() => {});
@@ -140,9 +140,11 @@ test("a machine still joins when nothing can run its apps", async () => {
 test("a machine from the list gets a helper and nothing for apps", async () => {
   const den = start({ listed: [listedMachine("Home server", "home-server")] });
   expect(den.machine("home-server")?.canGetHelper).toBe(true);
-  const { joined, machineId } = await joinDen(den, { id: "home-server" });
+  const identity = await joinDen(den, { id: "home-server" });
+  const { joined, machineId } = identity;
   expect(joined).toEqual({ type: "joined", name: "Home server" });
   expect(machineId).toBe("home-server");
+  await helperOf(den, identity);
   expect(den.machine("home-server")?.canGetHelper).toBeUndefined();
   expect(den.machine("home-server")?.joined).toBeUndefined();
 });
@@ -373,7 +375,7 @@ test("what the den says doesn't count when it comes back to the den", async () =
   log.mockRestore();
 });
 
-test("strangers get little time, little room and few connections", async () => {
+test("a stranger has four places, and a new connection takes the oldest one", async () => {
   const den = start({ pace: { greetingMs: 400 } });
   await invited(den);
   const large = await dial(den.url, "192.0.2.1");
@@ -381,33 +383,34 @@ test("strangers get little time, little room and few connections", async () => {
   large.send(JSON.stringify({ type: "join", junk: "x".repeat(5000) }));
   await large.closed;
 
-  const silent = await Promise.all(
-    [1, 2, 3, 4].map(() => dial(den.url, "192.0.2.1")),
-  );
-  await Promise.all(silent.map((one) => one.next()));
-  const fifth = await dial(den.url, "192.0.2.1");
-  await expect(fifth.next()).rejects.toThrow();
-  // Someone else still gets in.
   const other = await dial(den.url, "192.0.2.2");
-  expect((await other.json()).type).toBe("hello");
-
-  await Promise.all(silent.map((one) => one.closed));
-  const later = await dial(den.url, "192.0.2.1");
-  expect((await later.json()).type).toBe("hello");
+  await other.next();
+  const some = [];
+  for (let i = 0; i < 6; i++) {
+    const one = await dial(den.url, "192.0.2.1");
+    expect((await one.json()).type).toBe("hello");
+    some.push(one);
+  }
+  await Promise.all(some.slice(0, 2).map((one) => one.closed));
+  expect([...some.slice(2), other].map((one) => one.isClosed())).toEqual(
+    Array(5).fill(false),
+  );
+  await Promise.all([...some, other].map((one) => one.closed));
 });
 
-test("all strangers together have a limit too", async () => {
-  const den = start({ pace: { greetingMs: 1000 } });
-  await invited(den);
-  const all = await Promise.all(
-    Array.from({ length: 270 }, (_, index) =>
-      dial(den.url, `198.51.${index % 250}.${Math.floor(index / 250) + 1}`),
-    ),
-  );
-  const answers = await Promise.allSettled(all.map((one) => one.next()));
-  expect(answers.filter(({ status }) => status === "fulfilled")).toHaveLength(
-    256,
-  );
+test("when all places are full, a machine still gets in", async () => {
+  const den = start({ pace: { greetingMs: 2000 } });
+  const identity = await joinDen(den);
+  const all = [];
+  for (let i = 0; i < 256; i++) {
+    const one = await dial(den.url, `198.51.${i}.1`);
+    await one.next();
+    all.push(one);
+  }
+  await helperOf(den, identity);
+  await all[0]!.closed;
+  await Bun.sleep(20);
+  expect(all.filter((one) => one.isClosed())).toHaveLength(1);
   for (const one of all) one.close();
 });
 

@@ -8,8 +8,8 @@ export interface MachineCare {
   start(den: Den, signal: AbortSignal): void;
 
   /**
-   * Prepares for a machine to join. `name` is that of a new one, or `id` that of a machine without a
-   * helper. Throws a `Problem` when the name is taken. A new invitation ends the one before for the same
+   * Prepares for a machine to join. `name` is that of a new one, or `id` that of a machine whose
+   * helper is missing or doesn't answer. Throws a `Problem` when the name is taken. A new invitation ends the one before for the same
    * machine.
    */
   invite(machine: { name: string } | { id: string }): Promise<Invitation>;
@@ -37,6 +37,12 @@ export interface MachineCare {
   updateHelper(id: string, progress: Progress): Promise<void>;
   /** Only for a machine that was added here. Whoever calls it has made sure that no app runs there. */
   remove(id: string, progress: Progress): Promise<void>;
+  /**
+   * For a machine that can't be trusted anymore, whatever runs there. It is locked out at once, and every
+   * change on it ends. Only then is it taken out everywhere. When that fails, this throws a `Problem` and
+   * can be called again. The answer is a sentence about what is left to do.
+   */
+  expel(id: string): Promise<string | undefined>;
 }
 
 /** Whether a restart of its machine stops this app. The question before it and the den count the same. */

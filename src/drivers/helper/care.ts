@@ -81,6 +81,12 @@ export function helperCare(options: CareOptions): {
   const { store, machines, appsHost, findRelease, pace, now } = options;
   type Kept = { link: Link; takeOut: () => void };
   const kept = new Map<string, Kept>();
+  /** The machines that are being taken out. One that is there twice is taken out in two ways. */
+  const leaving: string[] = [];
+  /** What prepares a place for the apps of a machine now. It never rejects. */
+  const preparing = new Map<string, Promise<void>>();
+  /** Ends the changes on a machine when it's expelled. */
+  const endings = new Map<string, PromiseWithResolvers<never>>();
   let started: { den: Den; signal: AbortSignal } | undefined;
 
   const running = () => {
@@ -99,7 +105,18 @@ export function helperCare(options: CareOptions): {
     if (known) return known.link;
     const { den, signal } = running();
     const link = new Link(id, name, pace, signal);
-    const takeOut = den.addDriver(helperDriver(link, findRelease, pace));
+    const onAnswer = (answers: boolean) => {
+      const machine = machines.find(id);
+      // Telling everybody about a change makes the drivers read again, so only real ones count.
+      if (!machine || !!machine.canGetHelper !== answers) return;
+      machines.update(id, {
+        name,
+        canGetHelper: answers ? undefined : true,
+      });
+    };
+    const takeOut = den.addDriver(
+      helperDriver(link, findRelease, pace, onAnswer),
+    );
     kept.set(id, { link, takeOut });
     // Only a den that has just started can meet a job that it doesn't know.
     const stop = link.listen((event) => {
@@ -108,10 +125,34 @@ export function helperCare(options: CareOptions): {
       const job = link.report!.jobs.findLast(
         ({ status, kind }) => status === "running" && jobs[kind],
       );
-      if (job) takeOver(link, job);
+      if (job && isInterrupted(id, job)) takeOver(link, job);
     });
     return link;
   }
+
+  /** Whether a den before this one began it. A machine could make up any other. */
+  function isInterrupted(id: string, { kind }: Job): boolean {
+    const [last] = running().den.operations.page({
+      targetKind: "machine",
+      targetId: id,
+    }).operations;
+    return last?.status === "interrupted" && last.action === kind;
+  }
+
+  /** Ends with a `Problem` when the machine is expelled meanwhile, whatever `work` still waits for. */
+  function unlessExpelled<T>(id: string, work: Promise<T>): Promise<T> {
+    let ending = endings.get(id);
+    if (!ending) {
+      ending = Promise.withResolvers<never>();
+      ending.promise.catch(() => {});
+      endings.set(id, ending);
+    }
+    return Promise.race([work, ending.promise]);
+  }
+  const change =
+    <A extends unknown[]>(run: (id: string, ...rest: A) => Promise<void>) =>
+    (id: string, ...rest: A) =>
+      unlessExpelled(id, run(id, ...rest));
 
   /** Shows a job that began under another den as a change. */
   function takeOver(link: Link, { id, kind }: Job): void {
@@ -135,7 +176,7 @@ export function helperCare(options: CareOptions): {
     try {
       running().den.operations.start(
         { title, action, target: { kind: "machine", id, name }, timeoutMs },
-        run,
+        (progress) => unlessExpelled(id, run(progress)),
       );
     } catch (error) {
       // Another change on this machine is already shown.
@@ -209,6 +250,9 @@ export function helperCare(options: CareOptions): {
     if (invited) {
       const { machineId, name } = invited;
       const listed = machines.find(machineId);
+      if (leaving.includes(machineId)) {
+        return { problem: beingRemoved(listed?.name ?? machineId).message };
+      }
       if (listed ? !eligible(machineId) : name === null) {
         return { problem: refusals.unknown };
       }
@@ -217,16 +261,21 @@ export function helperCare(options: CareOptions): {
     if ("refusal" in result) return { problem: refusals[result.refusal] };
     const { machineId } = result;
     const machine = machines.find(machineId);
-    if (machine) {
-      machines.update(machineId, {
-        name: machine.name,
-        canGetHelper: undefined,
-      });
-    } else {
-      machines.add(joinedMachine(machineId, invited!.name!));
-    }
+    if (!machine) machines.add(joinedMachine(machineId, invited!.name!));
     keep(machines.find(machineId)!).renew();
     return { machineId };
+  }
+
+  /** One after the other, so that whoever takes the machine out can wait for the last. */
+  function welcomeNext(...args: Parameters<typeof welcome>): void {
+    const [{ id, name }] = args;
+    const work = (preparing.get(id) ?? Promise.resolve())
+      .then(() => welcome(...args))
+      .catch((error) => logError(`Couldn't welcome ${name}`, error))
+      .then(() => {
+        if (preparing.get(id) === work) preparing.delete(id);
+      });
+    preparing.set(id, work);
   }
 
   /** Tells a machine that has just joined what it needs for apps. */
@@ -240,6 +289,8 @@ export function helperCare(options: CareOptions): {
       type: "joined",
       name,
     };
+    // It may have been taken out while it waited.
+    if (machines.find(id) !== machine) return;
     // One from the machine list runs its apps already.
     if (joined) {
       try {
@@ -248,7 +299,10 @@ export function helperCare(options: CareOptions): {
           await appsHost.prepare(id, peripheryKey),
         );
         // The drivers can find its apps from now on.
-        if (machines.find(id)) machines.update(id, { name });
+        if (machines.find(id) === machine) {
+          const { canGetHelper } = machine;
+          machines.update(id, { name, canGetHelper });
+        }
       } catch (error) {
         if (!(error instanceof Problem)) {
           logError(`Couldn't prepare ${name} for apps`, error);
@@ -273,7 +327,7 @@ export function helperCare(options: CareOptions): {
       const machine = machines.find(id)!;
       const link = keep(machine);
       link.attach(line, "run" in how ? how.run : undefined);
-      if ("peripheryKey" in how) void welcome(machine, line, how.peripheryKey);
+      if ("peripheryKey" in how) welcomeNext(machine, line, how.peripheryKey);
       return {
         hear: (message) => link.hear(line, message),
         left: () => link.detach(line),
@@ -306,12 +360,12 @@ export function helperCare(options: CareOptions): {
   async function waitUntil(
     isDone: () => boolean,
     ms: number,
-    stop?: AbortSignal,
+    stop: AbortSignal,
   ): Promise<boolean> {
     const { signal } = running();
     const end = performance.now() + ms;
     while (!isDone()) {
-      if (stop?.aborted || performance.now() >= end) return false;
+      if (stop.aborted || performance.now() >= end) return false;
       await Bun.sleep(pace.lookMs);
       // The next den goes on from here, so this one leaves everything as it is.
       if (signal.aborted) await new Promise(() => {});
@@ -345,7 +399,11 @@ export function helperCare(options: CareOptions): {
 
     const stop = new AbortController();
     try {
-      const back = waitUntil(isBack, pace.backMs, stop.signal);
+      const back = waitUntil(
+        isBack,
+        pace.backMs,
+        AbortSignal.any([stop.signal, link.gone]),
+      );
       // The end of the request says little. Only its failure counts.
       const failed = done.then(() => new Promise<never>(() => {}));
       if (!(await Promise.race([back, failed]))) {
@@ -372,7 +430,8 @@ export function helperCare(options: CareOptions): {
         return !down.has(id) && seen.at < backAt + pace.staleMs;
       });
     };
-    if (await waitUntil(() => missing().length === 0, pace.appsMs)) return;
+    if (await waitUntil(() => missing().length === 0, pace.appsMs, link.gone))
+      return;
     const names = missing().map((app) => app.name);
     if (names.length === 0) return;
     throw new Problem(
@@ -411,9 +470,18 @@ export function helperCare(options: CareOptions): {
   const care: MachineCare = {
     start(den, signal) {
       started = { den, signal };
+      let isLost = false;
+      if (store.machines().length > 0) {
+        try {
+          // This can also find that every machine starts over.
+          options.keys();
+        } catch (error) {
+          isLost = true;
+          // Everything else still works, and whoever adds a machine reads the same.
+          logError("No machine can connect", error);
+        }
+      }
       const rows = store.machines();
-      // A broken key has to show at once and not when the first machine connects.
-      if (rows.length > 0) options.keys();
       for (const { id, name } of rows) {
         // A name in the file wins, and a machine that was taken out of the file stays out.
         if (!machines.find(id) && name !== null) {
@@ -421,16 +489,16 @@ export function helperCare(options: CareOptions): {
         }
       }
       const withHelper = new Set(
-        rows.map(({ id }) => id).filter((id) => eligible(id)),
+        rows.filter(({ helperKey }) => helperKey).map(({ id }) => id),
       );
-      for (const { id, name, system, joined } of [...machines.entries]) {
-        if (system === "debian" && !joined && !withHelper.has(id)) {
+      for (const { id, name, system } of [...machines.entries]) {
+        if (system === "debian" && (isLost || !withHelper.has(id))) {
           machines.update(id, { name, canGetHelper: true });
         }
       }
       for (const { id, restarting } of rows) {
         const machine = eligible(id);
-        if (!machine) continue;
+        if (!machine || !withHelper.has(id)) continue;
         const link = keep(machine);
         if (restarting) resumeRestart(link, restarting);
       }
@@ -440,6 +508,7 @@ export function helperCare(options: CareOptions): {
       running();
       const { machineId, name, isNew } =
         "id" in wanted ? listed(wanted.id) : checkName(wanted.name);
+      if (leaving.includes(machineId)) throw beingRemoved(name);
       const { publicKey } = options.keys();
       const key = oneTimeKey();
       hideInLog([key]);
@@ -471,7 +540,7 @@ export function helperCare(options: CareOptions): {
       ).done;
     },
 
-    async installUpdates(id, seen, progress) {
+    installUpdates: change(async (id, seen: string, progress: Progress) => {
       const { link, report } = open(id);
       if (report.updates?.id !== seen) {
         throw new Problem(
@@ -479,69 +548,74 @@ export function helperCare(options: CareOptions): {
           409,
         );
       }
-      await change(link, progress, "Looking for updates", {
+      await send(link, progress, "Looking for updates", {
         kind: "install-updates",
         seen,
       });
-    },
+    }),
 
-    async restart(id, seen, wanted, progress) {
-      const { link, report } = open(id);
-      const { name } = link;
-      if (report.bootId !== seen) {
-        throw new Problem(
-          `${name} has restarted since you looked. Look at it and try again.`,
-          409,
+    restart: change(
+      async (id, seen: string, wanted: string[], progress: Progress) => {
+        const { link, report } = open(id);
+        const { name } = link;
+        if (report.bootId !== seen) {
+          throw new Problem(
+            `${name} has restarted since you looked. Look at it and try again.`,
+            409,
+          );
+        }
+        const { apps, operations } = running().den.state.read();
+        const up = apps.filter((app) => app.machineId === id && isUp(app));
+        const agreed = new Set(wanted);
+        if (
+          up.length !== agreed.size ||
+          !up.every((app) => agreed.has(app.id))
+        ) {
+          throw new Problem(
+            `Other apps run on ${name} by now. Look at them and try again.`,
+            409,
+          );
+        }
+        // Two changes of the machine itself can't run at once, because they have the same target.
+        const other = operations.find(
+          ({ status, target }) =>
+            status === "running" &&
+            target.kind !== "machine" &&
+            target.id.startsWith(`${id}/`),
         );
-      }
-      const { apps, operations } = running().den.state.read();
-      const up = apps.filter((app) => app.machineId === id && isUp(app));
-      const agreed = new Set(wanted);
-      if (up.length !== agreed.size || !up.every((app) => agreed.has(app.id))) {
-        throw new Problem(
-          `Other apps run on ${name} by now. Look at them and try again.`,
-          409,
-        );
-      }
-      // Two changes of the machine itself can't run at once, because they have the same target.
-      const other = operations.find(
-        ({ status, target }) =>
-          status === "running" &&
-          target.kind !== "machine" &&
-          target.id.startsWith(`${id}/`),
-      );
-      if (other) {
-        throw new Problem(
-          `"${other.title}" is still running. Try again when it's done.`,
-          409,
-        );
-      }
+        if (other) {
+          throw new Problem(
+            `"${other.title}" is still running. Try again when it's done.`,
+            409,
+          );
+        }
 
-      progress.step("Waiting until it's back", {
-        restartsDen: options.ownBootId === seen,
-      });
-      const note = {
-        bootId: seen,
-        job: randomUUID(),
-        apps: up.map(({ id, name }) => ({ id, name })),
-      };
-      // The restart can end this den, so the next one has to know before.
-      store.setRestarting(id, note);
-      try {
-        const followed = link.request(
-          { kind: "restart", bootId: seen },
-          {
-            limitMs: pace.changeMs,
-            late: `${name} still hasn't restarted. Check the machine.`,
-            awayMs: pace.awayMs,
-          },
-          note.job,
-        );
-        await finishRestart(link, note, followed, progress);
-      } finally {
-        store.setRestarting(id, null);
-      }
-    },
+        progress.step("Waiting until it's back", {
+          restartsDen: options.ownBootId === seen,
+        });
+        const note = {
+          bootId: seen,
+          job: randomUUID(),
+          apps: up.map(({ id, name }) => ({ id, name })),
+        };
+        // The restart can end this den, so the next one has to know before.
+        store.setRestarting(id, note);
+        try {
+          const followed = link.request(
+            { kind: "restart", bootId: seen },
+            {
+              limitMs: pace.changeMs,
+              late: `${name} still hasn't restarted. Check the machine.`,
+              awayMs: pace.awayMs,
+            },
+            note.job,
+          );
+          await finishRestart(link, note, followed, progress);
+        } finally {
+          store.setRestarting(id, null);
+        }
+      },
+    ),
 
     async testDisk(id, disk, length) {
       const { link, report } = open(id);
@@ -566,7 +640,7 @@ export function helperCare(options: CareOptions): {
       ).done;
     },
 
-    async goBack(id, seen, progress) {
+    goBack: change(async (id, seen: string, progress: Progress) => {
       const { link, report } = open(id);
       if (report.previous?.id !== seen) {
         throw new Problem(
@@ -574,13 +648,13 @@ export function helperCare(options: CareOptions): {
           409,
         );
       }
-      await change(link, progress, "Getting the previous system ready", {
+      await send(link, progress, "Getting the previous system ready", {
         kind: "go-back",
         seen,
       });
-    },
+    }),
 
-    async updateHelper(id, progress) {
+    updateHelper: change(async (id, progress: Progress) => {
       const { link, report } = open(id);
       const program = findRelease(report);
       if (!program) {
@@ -589,51 +663,111 @@ export function helperCare(options: CareOptions): {
           409,
         );
       }
-      await change(link, progress, "Downloading the new version", {
+      await send(link, progress, "Downloading the new version", {
         kind: "update-helper",
         program,
       });
-    },
+    }),
 
-    async remove(id, progress) {
-      const machine = machines.find(id);
-      if (!machine) {
-        throw new Problem("This machine doesn't exist anymore.", 404);
-      }
+    remove: change(async (id, progress: Progress) => {
+      const machine = joinedOne(id);
       const { name } = machine;
-      if (!machine.joined) {
-        throw new Problem(
-          `${name} is in the machine list file. Take it out there and restart SnakeDen.`,
-          409,
-        );
-      }
-      const link = kept.get(id)?.link;
-      const hasLeft = link ? await leave(link, progress) : false;
-      progress.step(
-        hasLeft
-          ? "Taking it off the list"
-          : "Taking it off the list. SnakeDen's program stays on it",
-      );
+      leaving.push(id);
       try {
-        await appsHost?.remove(machine.komodoServer);
-      } catch (error) {
-        if (!(error instanceof Problem)) {
-          logError(`Couldn't take out ${name}`, error);
-        }
-        const reason =
-          error instanceof Problem
-            ? error.message
-            : "The server log has the details.";
-        throw new Problem(`${name} is still in the list. ${reason}`);
+        const link = kept.get(id)?.link;
+        // One without a link was locked out, and nobody knows what is left on it.
+        const hasLeft = link ? await leave(link, progress) : false;
+        progress.step(
+          hasLeft
+            ? "Taking it off the list"
+            : "Taking it off the list. SnakeDen's program stays on it",
+        );
+        const left = await takeOut(machine).catch((error: Problem) => {
+          throw new Problem(`${name} is still in the list. ${error.message}`);
+        });
+        if (left) progress.step(left);
+        forget(machine);
+      } finally {
+        leaving.splice(leaving.indexOf(id), 1);
       }
-      store.remove(id);
-      const last = kept.get(id);
-      kept.delete(id);
-      last?.takeOut();
-      last?.link.end();
-      machines.remove(id);
+    }),
+
+    async expel(id) {
+      const machine = joinedOne(id);
+      const { name } = machine;
+      // Nothing that can fail or take long may come before this.
+      store.revoke(id);
+      cutOff(id);
+      endings.get(id)?.reject(new Problem(`${name} was removed.`, 409));
+      endings.delete(id);
+      leaving.push(id);
+      try {
+        const left = await takeOut(machine);
+        forget(machine);
+        return left;
+      } catch (error) {
+        if (!(error instanceof Problem)) throw error;
+        if (machines.find(id) === machine) {
+          machines.update(id, { name, canGetHelper: true });
+        }
+        throw new Problem(
+          `${name} is locked out, but still in the list. ${error.message} Remove it again afterwards.`,
+        );
+      } finally {
+        leaving.splice(leaving.indexOf(id), 1);
+      }
     },
   };
+
+  function joinedOne(id: string): MachineConfig {
+    const machine = machines.find(id);
+    if (!machine) {
+      throw new Problem("This machine doesn't exist anymore.", 404);
+    }
+    if (!machine.joined) {
+      throw new Problem(
+        `${machine.name} is in the machine list file. Take it out there and restart SnakeDen.`,
+        409,
+      );
+    }
+    return machine;
+  }
+
+  /** Takes the machine out of the system that runs the apps. The answer says what stays there. */
+  async function takeOut({
+    id,
+    name,
+    komodoServer,
+  }: MachineConfig): Promise<string | undefined> {
+    // Otherwise a machine that has just joined would get its place after this.
+    await preparing.get(id);
+    try {
+      const left = await appsHost?.remove(komodoServer);
+      return left === "stays"
+        ? `${name} stays in Komodo, because SnakeDen didn't add it there. Remove it there too.`
+        : undefined;
+    } catch (error) {
+      if (error instanceof Problem) throw error;
+      logError(`Couldn't take out ${name}`, error);
+      throw new Problem("Look at the server log.");
+    }
+  }
+
+  function cutOff(id: string): void {
+    const last = kept.get(id);
+    kept.delete(id);
+    last?.takeOut();
+    last?.link.end();
+  }
+
+  function forget(machine: MachineConfig): void {
+    const { id } = machine;
+    // Someone else was faster, and another machine may have the name by now.
+    if (machines.find(id) !== machine) return;
+    store.remove(id);
+    cutOff(id);
+    machines.remove(id);
+  }
 
   /** Whether the machine has confirmed that it's clean. Nothing that it answers can keep it in the list. */
   async function leave(link: Link, progress: Progress): Promise<boolean> {
@@ -654,7 +788,7 @@ export function helperCare(options: CareOptions): {
     }
   }
 
-  const change = (
+  const send = (
     link: Link,
     progress: Progress,
     step: string,
@@ -719,6 +853,9 @@ export function helperCare(options: CareOptions): {
 
   return { care, doorman };
 }
+
+const beingRemoved = (name: string) =>
+  new Problem(`${name} is being removed. Try again when that's done.`, 409);
 
 const joinedMachine = (id: string, name: string): MachineConfig => ({
   id,

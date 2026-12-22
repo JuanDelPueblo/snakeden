@@ -45,6 +45,8 @@ type Waiting = {
 
 /** A helper that fails over and over makes a new number each time. */
 const mostRuns = 100;
+/** As many as a report can have. */
+const mostJobs = 20;
 
 /**
  * What the den has with the helper of one machine. It stays while connections come and go, so that a
@@ -57,6 +59,9 @@ export class Link {
   isReady = false;
   /** The machine has confirmed that nothing of SnakeDen is left on it. */
   hasLeft = false;
+  /** Aborted when the machine was removed. */
+  readonly gone: AbortSignal;
+  private readonly ending = new AbortController();
   private line: Line | undefined;
   private boot: string | undefined;
   private clockMs = 0;
@@ -75,6 +80,7 @@ export class Link {
     private readonly pace: Pace,
     signal: AbortSignal,
   ) {
+    this.gone = this.ending.signal;
     signal.addEventListener("abort", () => this.stop(), { once: true });
   }
 
@@ -191,6 +197,7 @@ export class Link {
   /** The machine was removed. */
   end(): void {
     const { line } = this;
+    this.ending.abort();
     this.stop();
     line?.close();
     const gone = new Problem(`${this.name} was removed.`, 404);
@@ -286,6 +293,8 @@ export class Link {
 
 function noteJob(report: Report, job: Job): void {
   const place = report.jobs.findIndex(({ id }) => id === job.id);
-  if (place < 0) report.jobs.push(job);
-  else report.jobs[place] = job;
+  if (place < 0) {
+    report.jobs.push(job);
+    if (report.jobs.length > mostJobs) report.jobs.shift();
+  } else report.jobs[place] = job;
 }

@@ -153,7 +153,7 @@ function SetUpMachine({ id }: { id: string }) {
     >
       {!machine ? (
         <CardSkeleton cards={1} />
-      ) : machine.system ? (
+      ) : machine.system && !machine.canGetHelper ? (
         <Done machine={machine} title={`${machine.name} is set up`} />
       ) : invitation ? (
         <Command

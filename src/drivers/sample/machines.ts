@@ -59,7 +59,7 @@ export function sampleCare(
     };
     const driver: Driver = {
       id: `sample-system:${id}`,
-      name: `Disks and updates of ${name}`,
+      name: `Disks and updates on ${name}`,
       async run(answer, signal) {
         await wait(600);
         send = answer;
@@ -101,6 +101,16 @@ export function sampleCare(
     homelab.systems.set(id, newSystem());
     publish();
     follow(id, name);
+  }
+
+  function takeOut(id: string) {
+    homelab.machines = homelab.machines.filter((one) => one.id !== id);
+    homelab.apps = homelab.apps.filter(({ machineId }) => machineId !== id);
+    homelab.systems.delete(id);
+    running.get(id)?.stop();
+    running.delete(id);
+    list.remove(id);
+    publish();
   }
 
   return {
@@ -273,13 +283,13 @@ export function sampleCare(
       progress.step(`Asking ${name} to remove SnakeDen's program`);
       await wait(1500);
       progress.step("Taking it off the list");
-      homelab.machines = homelab.machines.filter((one) => one.id !== id);
-      homelab.apps = homelab.apps.filter(({ machineId }) => machineId !== id);
-      homelab.systems.delete(id);
-      running.get(id)?.stop();
-      running.delete(id);
-      list.remove(id);
-      publish();
+      takeOut(id);
+    },
+
+    async expel(id) {
+      await wait(300);
+      takeOut(id);
+      return undefined;
     },
   };
 

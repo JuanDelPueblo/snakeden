@@ -4,7 +4,8 @@ import type { Database } from "bun:sqlite";
 export type MachineRow = {
   id: string;
   name: string | null;
-  helperKey: string;
+  /** Null when it was locked out, or the den has a new key. */
+  helperKey: string | null;
   restarting: Restarting | null;
 };
 
@@ -36,6 +37,9 @@ export type Refusal = "unknown" | "expired" | "used" | "key-taken";
 const invitationColumns =
   "machine_id AS machineId, name, expires_at AS expiresAt, used_by AS usedBy";
 
+/** Stands in the place of a key that doesn't count anymore. No key can look like this. */
+const noKey = "'none ' || id";
+
 /** The keys of helpers and the invitations. It has only public keys and hashes. */
 export class MachineStore {
   constructor(private readonly database: Database) {}
@@ -48,16 +52,46 @@ export class MachineStore {
       .all()
       .map((row) => ({
         ...row,
+        helperKey: row.helperKey && isKey(row.helperKey) ? row.helperKey : null,
         restarting: row.restarting && JSON.parse(row.restarting),
       }));
   }
 
+  hasKeys(): boolean {
+    return this.machines().some(({ helperKey }) => helperKey !== null);
+  }
+
+  /** No machine can connect anymore, and each has to be set up again. */
+  dropKeys(): void {
+    this.database.transaction(() => {
+      this.database.run(
+        `UPDATE machines SET helper_key = ${noKey}, restarting = NULL`,
+      );
+      this.database.run("DELETE FROM invitations");
+    })();
+  }
+
+  /** Neither the key of the machine nor a command for it works anymore, but it stays in the list. */
+  revoke(id: string): void {
+    this.database.transaction(() => {
+      this.database
+        .query(
+          `UPDATE machines SET helper_key = ${noKey}, restarting = NULL WHERE id = ?`,
+        )
+        .run(id);
+      this.database
+        .query("DELETE FROM invitations WHERE machine_id = ?")
+        .run(id);
+    })();
+  }
+
   keyOf(id: string): string | undefined {
-    return this.database
+    const key = this.database
       .query<{ helperKey: string }, [string]>(
         "SELECT helper_key AS helperKey FROM machines WHERE id = ?",
       )
       .get(id)?.helperKey;
+    return key && isKey(key) ? key : undefined;
   }
 
   /** Whether anybody has ever begun to use helpers here. */
@@ -153,3 +187,5 @@ export class MachineStore {
     })();
   }
 }
+
+const isKey = (value: string) => !value.includes(" ");

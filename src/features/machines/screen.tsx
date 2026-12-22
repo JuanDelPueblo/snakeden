@@ -40,6 +40,7 @@ import {
   useOutdated,
   useProblems,
 } from "@/web/problems.ts";
+import { thrownOut } from "./changes.ts";
 import { DisksCard } from "./disks-card.tsx";
 import { RemoveCard } from "./remove-card.tsx";
 import { MachineSummary, offlineProblem } from "./summary.tsx";
@@ -64,10 +65,13 @@ export default function MachineScreen() {
 
   const machine = machines?.find((one) => one.id === id);
   const isGone = machines !== undefined && !machine;
-  const wasRemoved = isGone && removal?.status === "succeeded";
+  const wasRemoved =
+    isGone && (removal?.status === "succeeded" || thrownOut.has(id));
   useEffect(() => {
-    if (wasRemoved) leaveTo("/machines");
-  }, [wasRemoved]);
+    if (!wasRemoved) return;
+    thrownOut.delete(id);
+    leaveTo("/machines");
+  }, [wasRemoved, id]);
   if (isGone && !wasRemoved && removal?.status !== "running") {
     return (
       <NotFoundScreen
@@ -92,7 +96,11 @@ export default function MachineScreen() {
   const seen = outdated && !isRestarting && lastSeen(outdated);
 
   const inUse = machine && (
-    <InUse machine={machine} hasPools={ownPools.length > 0} />
+    <InUse
+      machine={machine}
+      hasPools={ownPools.length > 0}
+      isRestarting={isRestarting}
+    />
   );
 
   return (
@@ -115,6 +123,13 @@ export default function MachineScreen() {
               {one.text}
             </ProblemNote>
           ))}
+          {system && machine.canGetHelper && (
+            <SetUpRow
+              id={id}
+              title="Set up again"
+              detail="If SnakeDen's program on this machine is gone or broken"
+            />
+          )}
           <div className="grid items-start gap-4 lg:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-4">
               {system && (
@@ -143,22 +158,12 @@ export default function MachineScreen() {
             </div>
           </div>
           {/* Nobody can type a command on a machine that is off. */}
-          {machine.canGetHelper && !isOffline && (
-            <Card>
-              <List>
-                <ListRow
-                  href={machineSetupPath(id)}
-                  icon={
-                    <ServerCogIcon
-                      aria-hidden
-                      className="size-5 shrink-0 text-muted-foreground"
-                    />
-                  }
-                  title="Show disks and system updates"
-                  detail="Takes one command on the machine"
-                />
-              </List>
-            </Card>
+          {!system && machine.canGetHelper && !isOffline && (
+            <SetUpRow
+              id={id}
+              title="Show disks and system updates"
+              detail="Takes one command on the machine"
+            />
           )}
           {machine.joined && <RemoveCard machine={machine} />}
         </div>
@@ -167,11 +172,47 @@ export default function MachineScreen() {
   );
 }
 
+function SetUpRow({
+  id,
+  title,
+  detail,
+}: {
+  id: string;
+  title: string;
+  detail: string;
+}) {
+  return (
+    <Card>
+      <List>
+        <ListRow
+          href={machineSetupPath(id)}
+          icon={
+            <ServerCogIcon
+              aria-hidden
+              className="size-5 shrink-0 text-muted-foreground"
+            />
+          }
+          title={title}
+          detail={detail}
+        />
+      </List>
+    </Card>
+  );
+}
+
 const lastSeen = ({ seenAt }: Outdated) => (
   <>Last seen {seenAt ? <RelativeTime at={seenAt} /> : "a while ago"}</>
 );
 
-function InUse({ machine, hasPools }: { machine: Machine; hasPools: boolean }) {
+function InUse({
+  machine,
+  hasPools,
+  isRestarting,
+}: {
+  machine: Machine;
+  hasPools: boolean;
+  isRestarting: boolean;
+}) {
   const { online, cpuUse, memory, disks = [], system } = machine;
   const hasStorage = system
     ? system.fileSystems.length > 0
@@ -182,7 +223,7 @@ function InUse({ machine, hasPools }: { machine: Machine; hasPools: boolean }) {
   return (
     <SectionCard
       title="In use"
-      description={isOld && "Before the machine went offline"}
+      description={isOld && !isRestarting && "Before the machine went offline"}
     >
       <MachineUsage machine={machine} withPools={false} />
     </SectionCard>

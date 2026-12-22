@@ -37,9 +37,10 @@ export function machineCare(
 ): { care: MachineCare; door: MachineDoor } {
   const pace = { ...realPace, ...forTests.pace };
   let keys: KeyPair | undefined;
+  const store = new MachineStore(database);
   const { care, doorman } = helperCare({
-    store: new MachineStore(database),
-    keys: () => (keys ??= denKeys(dataFolder)),
+    store,
+    keys: () => (keys ??= denKeys(dataFolder, store)),
     origin: url.origin,
     machines,
     appsHost,

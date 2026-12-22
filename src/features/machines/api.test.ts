@@ -141,6 +141,29 @@ test("every request reaches the machine with what the person saw", async () => {
   }
 });
 
+test("a machine can be expelled while its apps and a change on it run", async () => {
+  const { post, refused, asked, operations } = setUp(
+    { joined: true },
+    { apps: [app("Evil", "running")] },
+  );
+  operations.start(
+    {
+      title: "Install updates on Garage",
+      action: "install-updates",
+      target: { kind: "machine", id: "garage", name: "Garage" },
+      timeoutMs: 60_000,
+    },
+    () => new Promise(() => {}),
+  );
+  expect(await refused("remove", {})).toStartWith("409 Evil still runs");
+  await post("expel", { id: "garage" });
+  expect(asked).toEqual([["expel", "garage"]]);
+  const refusal = new Problem("Garage is locked out.", 502);
+  expect(await setUp({ joined: true }, { refusal }).refused("expel", {})).toBe(
+    "502 Garage is locked out.",
+  );
+});
+
 test("a change says in its title what it does", async () => {
   const titles: string[] = [];
   for (const [path, body] of [

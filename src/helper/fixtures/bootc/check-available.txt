@@ -1,0 +1,6 @@
+Update available for: docker://10.0.2.2:5000/snakeden-os:stable
+  Version: 10.3.20261222.0
+  Digest: sha256:def4491028c5c9651c57deed43e40626160977a7602624c5a00ae9eb8bb0cf5f
+Total new layers: 70    Size: 1.1 GB
+Removed layers:   31    Size: 622.1 MB
+Added layers:     31    Size: 622.7 MB

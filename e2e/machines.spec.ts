@@ -407,6 +407,39 @@ test("while a machine is offline, its values stay and only removing works", asyn
   );
 });
 
+test("a machine whose program has been silent for long can be set up again", async ({
+  page,
+}) => {
+  await openShed(page, { machines: [{ ...shed, canGetHelper: true }] });
+  await page.getByRole("link", { name: "Set up again" }).click();
+  await expect(title(page, "Set up Shed")).toBeFocused();
+  await expect(page.getByText("Shed is set up")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Get command" })).toBeEnabled();
+});
+
+test("a machine can be thrown out while its apps run", async ({ page }) => {
+  let isRefused = true;
+  await page.route("**/api/machines/expel", (route) =>
+    isRefused
+      ? route.fulfill({ status: 502, json: { problem: "Try again." } })
+      : route.fulfill({ json: { note: "Change the password of Komodo." } }),
+  );
+  const show = await openShed(page, { machines: [shed] });
+  await expect(page.getByText("Stop Sensors first.")).toBeVisible();
+  await page.getByRole("button", { name: "Remove it anyway" }).click();
+  const dialog = question(page, "Remove Shed anyway?");
+  await expect(dialog).toContainText("Its apps keep running");
+  const remove = dialog.getByRole("button", { name: "Remove machine" });
+  await remove.click();
+  await expect(dialog.getByRole("alert")).toContainText("Try again.");
+  isRefused = false;
+  await remove.click();
+  await expect(page.getByText("Shed removed")).toBeVisible();
+  await expect(page.getByText("Change the password of Komodo.")).toBeVisible();
+  await show({ machines: [], apps: [] });
+  await expect(title(page, "Machines")).toBeVisible();
+});
+
 test("a disk that is too hot is marked, and comes before healthy ones", async ({
   page,
 }) => {
@@ -489,6 +522,7 @@ test("a machine that restarts isn't reported as offline", async ({ page }) => {
   });
   await expect(card(page, "System").first()).toContainText("Restarting Shed");
   await expect(page.getByText("Offline since")).toHaveCount(0);
+  await expect(page.getByText("went offline")).toHaveCount(0);
   await expect(page.getByText("Shed is offline")).toHaveCount(0);
   await expect(page.getByText(/^Last seen/)).toHaveCount(0);
   await expect(card(page, "1 problem needs attention")).toHaveCount(0);

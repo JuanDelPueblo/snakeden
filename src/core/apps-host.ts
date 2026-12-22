@@ -8,8 +8,8 @@ export interface AppsHost {
    * `Problem` when that isn't possible.
    */
   prepare(server: string, publicKey: string): Promise<AppsAccess>;
-  /** Nothing happens when it isn't there. */
-  remove(server: string): Promise<void>;
+  /** "stays" when there is one of that name that wasn't made here. */
+  remove(server: string): Promise<"gone" | "stays">;
 }
 
 /** The same as `KomodoAccess` in the protocol of the helper. */

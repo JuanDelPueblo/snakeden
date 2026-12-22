@@ -131,10 +131,12 @@ export function komodoServers(options: {
     async remove(name) {
       try {
         const server = await find(name);
-        // One that someone else made has kept this machine from getting its own.
-        if (server?.description !== madeHere) return;
+        if (!server) return "gone";
+        // Someone else made it, or changed its description since.
+        if (server.description !== madeHere) return "stays";
         // Komodo keeps the apps that were set up there, without a server, so that nobody loses their config.
         await client.write("DeleteServer", { id: server._id!.$oid });
+        return "gone";
       } catch (error) {
         throw requestProblem(error, `Couldn't take ${name} out of Komodo.`);
       }

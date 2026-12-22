@@ -1,6 +1,7 @@
 import type { Server, ServerWebSocket } from "bun";
 import { join } from "node:path";
 import { databaseProblem } from "../../core/database.ts";
+import { Problem } from "../../core/drivers.ts";
 import type { Handler } from "../../core/http.ts";
 import { logError } from "../../core/log.ts";
 import { clientOf } from "../../core/login-limit.ts";
@@ -56,6 +57,8 @@ export type Guest = {
 
 type Visitor = {
   client: string;
+  /** Ends a connection that has proved nothing, without waiting for the other side. */
+  drop?: () => void;
   nonce: string;
   timer?: Timer;
   /** Set when the greeting is over. */
@@ -91,9 +94,9 @@ export function machineDoor(
       request.headers.get("x-forwarded-for"),
     );
     const ofClient = [...waiting].filter((one) => one.client === client);
-    if (waiting.size >= mostWaiting || ofClient.length >= mostWaitingOfOne) {
-      return plain("Too many connections are waiting. Try again soon.", 503);
-    }
+    // Whoever opens many only drives out their own, and a real machine is done in a moment.
+    if (ofClient.length >= mostWaitingOfOne) giveUp(ofClient[0]!);
+    if (waiting.size >= mostWaiting) giveUp(waiting.values().next().value!);
     const visitor: Visitor = {
       client,
       nonce: newNonce(),
@@ -110,6 +113,11 @@ export function machineDoor(
     waiting.delete(visitor);
     return nothing();
   };
+
+  function giveUp(visitor: Visitor): void {
+    waiting.delete(visitor);
+    visitor.drop?.();
+  }
 
   function refuse(socket: Socket, problem: string): void {
     waiting.delete(socket.data);
@@ -202,7 +210,8 @@ export function machineDoor(
   /** A proxy can keep a connection open whose other end is gone, so only sealed messages count. */
   function listenFor(socket: Socket): void {
     clearTimeout(socket.data.timer);
-    socket.data.timer = setTimeout(() => socket.close(), pace.silentMs);
+    // The other end is likely gone, so nobody would answer a polite goodbye.
+    socket.data.timer = setTimeout(() => socket.terminate(), pace.silentMs);
   }
 
   function hear(socket: Socket, text: string): void {
@@ -250,7 +259,9 @@ export function machineDoor(
     idleTimeout: 120,
     open(socket) {
       const { data } = socket;
-      data.timer = setTimeout(() => socket.close(), pace.greetingMs);
+      if (!waiting.has(data)) return socket.terminate();
+      data.drop = () => socket.terminate();
+      data.timer = setTimeout(() => giveUp(data), pace.greetingMs);
       socket.send(
         JSON.stringify({
           type: "hello",
@@ -267,6 +278,7 @@ export function machineDoor(
       try {
         greet(socket, message);
       } catch (error) {
+        if (error instanceof Problem) return refuse(socket, error.message);
         logError("A machine couldn't connect", error);
         refuse(
           socket,

@@ -14,9 +14,9 @@ test("the pretend machines refuse what a person hasn't seen", async () => {
   care.start(den, stopping.signal);
   await Bun.sleep(50);
   const garage = () =>
-    den.state.read().machines.find(({ id }) => id === "garage-server")!;
+    den.state.read().machines.find(({ id }) => id === "garage-server");
   const progress: Progress = { step() {} };
-  const { bootId, previous } = garage().system!;
+  const { bootId, previous } = garage()!.system!;
   const apps = ["garage-server/frigate", "garage-server/duplicati"];
   const refusals = await Promise.all(
     [
@@ -44,5 +44,13 @@ test("the pretend machines refuse what a person hasn't seen", async () => {
     online: true,
     system: { previous: { name: "2026-12-04" } },
   });
+
+  // Its apps still run.
+  await care.expel("garage-server");
+  expect(garage()).toBeUndefined();
+  const { apps: left } = den.state.read();
+  expect(left.some(({ machineId }) => machineId === "garage-server")).toBe(
+    false,
+  );
   stopping.abort();
 });

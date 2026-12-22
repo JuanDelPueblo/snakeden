@@ -227,6 +227,14 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
         },
       },
 
+      // Not a change like the others, because one that never ends could stand in its way.
+      "/api/machines/expel": {
+        async POST(request) {
+          const { id } = findMachine(await readBody(request));
+          return Response.json({ note: await care.expel(id) });
+        },
+      },
+
       "/api/machines/remove": {
         async POST(request) {
           const machine = findMachine(await readBody(request));
