@@ -29,8 +29,8 @@ apt() {
   before="$(received)"; code=0
   on "DEBIAN_FRONTEND=noninteractive apt-get -y $*" > "$file" 2>&1 || code=$?
   took=$((SECONDS - start)); megabytes=$((($(received) - before) / 1000000))
-  echo "apt-get $* ended with $code after $took seconds and $megabytes MB" | tee -a "$file"
   grep -iE 'dkms|zfs|headers|error|warning|fail' "$file" | tail -40 || true
+  echo "apt-get $* ended with $code after $took seconds and $megabytes MB" | tee -a "$file"
 }
 build_time() { on "grep -h 'elapsed time' /var/lib/dkms/zfs/*/$1/x86_64/log/make.log" | sed 's/.*: //' | xargs; }
 used() { on 'df --output=used -BM / | tail -1' | xargs; }
@@ -46,7 +46,7 @@ pool_and_app_work() {
 }
 # without_pool FILE: what the machine and the app do when ZFS is not there.
 without_pool() {
-  sleep 45
+  sleep 30
   on 'uname -r; systemctl is-system-running; systemctl --failed --no-pager; dkms status; modprobe zfs; zpool status; docker ps -a
     ls -laR /mnt/tank | head -20; docker exec notes-db-1 psql -U postgres -c "\dt"; docker logs --tail 15 notes-db-1' > "$answers/debian-$1.txt" 2>&1 || true
   cat "$answers/debian-$1.txt"
@@ -108,13 +108,18 @@ write_note; back="$(vm_reboot)"; pool_and_app_work 2
 [ "$(kernel)" = "$second" ] && [ "$second" != "$first" ] || fail "The kernel is still $(kernel)"
 result "Debian, kernel update from $first to $second" "$megabytes MB, $took seconds with apt, of which ZFS $(build_time "$second"), SSH $back, pool and app are back"
 
+say "The key for Secure Boot"
+on 'ls -l /var/lib/dkms/mok.*; openssl x509 -inform der -in /var/lib/dkms/mok.pub -noout -subject -enddate; modinfo -F signer zfs; mokutil --sb-state; mokutil --test-key /var/lib/dkms/mok.pub' 2>&1 |
+  tee "$answers/debian-secureboot.txt" || true
+result "Debian, the key that signs ZFS" "$(on 'test -s /var/lib/dkms/mok.pub && modinfo -F signer zfs' || echo missing)"
+
 say "4a. Update the kernel without its headers"
 on 'DEBIAN_FRONTEND=noninteractive apt-get remove -y linux-headers-amd64' > /dev/null
 sources security
 apt no-headers upgrade --with-new-pkgs
 third="$(newest_kernel)"
 [ "$third" != "$second" ] || fail "There is no newer kernel"
-result "Debian, apt while the headers are missing" "ends with $code, and says: $(grep -iE 'headers.*(missing|cannot be found)' "$answers/debian-no-headers.txt" | head -1)"
+result "Debian, apt while the headers are missing" "ends with $code, and says: $(grep -iE 'skipped since' "$answers/debian-no-headers.txt" | head -1)"
 vm_reboot
 without_pool no-headers-state
 result "Debian, $(kernel) without ZFS" "the pool is missing, and the app: $app"
@@ -129,10 +134,12 @@ result "Debian, repaired by installing the headers" "yes, $took seconds, kernel 
 say "4b. A kernel that this version of ZFS does not know"
 sources security backports
 new="$(on apt-cache show linux-headers-amd64/trixie-backports | sed -n 's/.*linux-headers-\([0-9][^ ]*-amd64\).*/\1/p' | head -1)"
-apt failing-build install "linux-image-$new" "linux-headers-$new"
-on 'dkms status; dpkg --audit; tail -20 /var/lib/dkms/zfs/*/build/make.log' > "$answers/debian-failing-build-log.txt" 2>&1 || true
+# This also needs newer versions of a few other packages, which "-t" allows.
+apt failing-build install -t trixie-backports "linux-image-$new" "linux-headers-$new"
+on 'dkms status; dpkg --audit; tail -n 25 /var/lib/dkms/zfs/*/build/make.log; ls /boot' > "$answers/debian-failing-build-log.txt" 2>&1 || true
 cat "$answers/debian-failing-build-log.txt"
 result "Debian, apt while ZFS does not build for $new" "ends with $code"
+[ "$(newest_kernel)" = "$new" ] || fail "$new is not installed"
 vm_reboot
 without_pool failing-build-state
 result "Debian, $(kernel) after the failed build, with the empty folder locked" "the app: $app"
@@ -141,14 +148,16 @@ apt purge purge "linux-image-$new" "linux-headers-$new"
 [ "$(newest_kernel)" = "$third" ] || fail "$new is still there"
 
 say "4c. A kernel that cannot start"
+# This image for clouds hides the menu of GRUB. Debian's installer shows it for 5 seconds.
+on 'echo GRUB_TIMEOUT=10 > /etc/default/grub.d/98-menu.cfg; update-grub' 2>&1 | tail -3
 # The place of the good kernel in the submenu of GRUB, counted before anything is broken.
 place="$(on cat /boot/grub/grub.cfg | grep -oE "gnulinux-[0-9][^']*-(advanced|recovery)-" | grep -n "^gnulinux-$second-advanced" | cut -d: -f1)"
 on "cp /boot/initrd.img-$third /root/initrd; truncate -s 1M /boot/initrd.img-$third; sync"
 on systemctl reboot || true
-sleep 120
+sleep 90
 sudo grep -a 'Kernel panic' "$WORK/debian.log" | tee "$answers/debian-panic.txt" || true
 if on true 2> /dev/null; then fail "The broken kernel starts"; fi
-result "Debian, a kernel that cannot start" "after 120 seconds nothing has gone back: $(tail -1 "$answers/debian-panic.txt" | tr -d '\r')"
+result "Debian, a kernel that cannot start" "after 90 seconds nothing has gone back: $(tail -1 "$answers/debian-panic.txt" | tr -d '\r')"
 monitor() { echo "$1" | sudo socat - "unix-connect:$WORK/monitor" > /dev/null; sleep 0.5; }
 menus() { sudo grep -ac 'GNU GRUB' "$WORK/debian.log" || true; }
 menu="$(menus)"; start=$SECONDS
@@ -156,6 +165,7 @@ monitor system_reset
 until [ "$(menus)" -gt "$menu" ] || [ $((SECONDS - start)) -gt 60 ]; do sleep 0.5; done
 monitor 'sendkey down'; monitor 'sendkey ret'; sleep 2
 for _ in $(seq 2 "$place"); do monitor 'sendkey down'; done
+monitor "screendump $answers/debian-menu.png -f png"
 monitor 'sendkey ret'
 vm_wait
 [ "$(kernel)" = "$second" ] || fail "The menu of GRUB started $(kernel)"
@@ -175,8 +185,4 @@ pool_and_app_work 2
 result "Debian, going back by itself with these settings" "yes, $back, pool and app are there"
 on "mv /root/initrd /boot/initrd.img-$third"
 
-say "5. Secure Boot"
-on 'ls -l /var/lib/dkms/mok.*; openssl x509 -inform der -in /var/lib/dkms/mok.pub -noout -subject -enddate; modinfo -F signer zfs; mokutil --sb-state; mokutil --test-key /var/lib/dkms/mok.pub' 2>&1 |
-  tee "$answers/debian-secureboot.txt" || true
-result "Debian, the key that signs ZFS" "$(on 'test -s /var/lib/dkms/mok.pub && modinfo -F signer zfs' || echo missing)"
 vm_stop
