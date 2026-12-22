@@ -42,6 +42,20 @@ test("the best match comes first and is what Enter opens", async ({
   await expect(title(page, "Home server")).toBeFocused();
 });
 
+test("letters typed right after the shortcut arrive", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile);
+  await logIn(page);
+  await expect(title(page, "Home")).toBeVisible();
+  // The search gets ready a second after the page.
+  await page.waitForTimeout(2000);
+  await page.keyboard.press("/");
+  await page.keyboard.type("grafana");
+  await expect(page.getByPlaceholder("Search apps")).toHaveValue("grafana");
+});
+
 test("a phone finds machines and app details by touch", async ({
   page,
   isMobile,
