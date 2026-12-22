@@ -123,8 +123,8 @@ result "Debian, apt while the headers are missing" "ends with $code, and says: $
 vm_reboot
 without_pool no-headers-state
 result "Debian, $(kernel) without ZFS" "the pool is missing, and the app: $app"
-# The usual guard: nobody can write into the folder while the pool is not mounted on it.
-on 'docker stop notes-db-1; rm -rf /mnt/tank/*; chattr +i /mnt/tank' || true
+# What the app wrote there would lie under the pool and hide.
+on 'docker stop notes-db-1; rm -rf /mnt/tank/*' || true
 back_to "$second"; on docker start notes-db-1; pool_and_app_work 2
 result "Debian, back with grub-reboot and a restart" "yes, by hand, with $second"
 apt repair install linux-headers-amd64
@@ -141,9 +141,9 @@ cat "$answers/debian-failing-build-log.txt"
 result "Debian, apt while ZFS does not build for $new" "ends with $code"
 [ "$(newest_kernel)" = "$new" ] || fail "$new is not installed"
 vm_reboot
-without_pool failing-build-state
-result "Debian, $(kernel) after the failed build, with the empty folder locked" "the app: $app"
-back_to "$third"; on docker start notes-db-1; pool_and_app_work 2
+pool_and_app_work 2
+[ "$(kernel)" = "$third" ] || fail "It runs $(kernel) and not $third"
+result "Debian, a restart after the failed build" "still $third, pool and app are there"
 apt purge purge "linux-image-$new" "linux-headers-$new"
 [ "$(newest_kernel)" = "$third" ] || fail "$new is still there"
 

@@ -1,0 +1,11 @@
+#!/bin/bash
+# Runs at each shutdown. The list of ZFS is in /etc, which goes back together
+# with the system. A pool that was added after an update would be forgotten then.
+set -eu
+# A version that doesn't work may have failed to open the pools.
+/usr/libexec/snakeden/version worked || exit 0
+zpool list -H -o name > /var/lib/snakeden/pools.new
+mv /var/lib/snakeden/pools.new /var/lib/snakeden/pools
+if [ -s /etc/zfs/zpool.cache ]; then
+  cp --preserve=timestamps /etc/zfs/zpool.cache /var/lib/snakeden/zpool.cache
+fi

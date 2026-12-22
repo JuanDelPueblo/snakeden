@@ -9,7 +9,9 @@ Wants=network-pre.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/nft --file /usr/lib/snakeden/firewall.nft
+ExecStart=/usr/libexec/snakeden/open-ports
 ExecReload=/usr/sbin/nft --file /usr/lib/snakeden/firewall.nft
+ExecReload=/usr/libexec/snakeden/open-ports
 
 [Install]
 WantedBy=multi-user.target

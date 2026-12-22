@@ -5,7 +5,9 @@ Before=docker.service
 
 [Service]
 Type=oneshot
+RemainAfterExit=yes
 ExecStart=/usr/libexec/snakeden/guard-pools
+ExecStop=/usr/libexec/snakeden/remember-pools
 
 [Install]
 WantedBy=multi-user.target

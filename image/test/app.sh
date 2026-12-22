@@ -23,7 +23,7 @@ healthy() {
     [ "$SECONDS" -lt "$limit" ] || { on 'journalctl -b -u greenboot-healthcheck --no-pager'; fail "greenboot is not content"; }
     sleep 1
   done
-  [ "$(on cat /var/lib/snakeden/healthy-version)" = "$(booted)" ] || fail "The machine does not remember that this version works"
+  on /usr/libexec/snakeden/version worked || fail "The machine does not remember that this version works"
 }
 kernel() { on uname -r; }
 status() { on bootc status --json > "$answers/$1.json"; }

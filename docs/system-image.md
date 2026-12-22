@@ -6,13 +6,13 @@ With bootc, a whole system is a container image. A machine downloads the next ve
 
 ## Recommendation
 
-**The image works. Don't make it the standard yet.** Keep Debian as the system for machines now, with the three checks below in the helper. Keep the image as an experiment, and offer it for new machines at home once the conditions are met.
+**The image works. Don't make it the standard yet.** Keep Debian as the system for machines now, with the protections below in the helper. Keep the image as an experiment, and offer it for new machines at home once the conditions are met.
 
 Everything that was asked of it was seen to work in virtual machines: ZFS, a pool from the real TrueNAS 25.10 and back, an update to another kernel, going back by hand and by itself, a new system disk, and Secure Boot.
 
 What the image does better than Debian:
 
-- ZFS is built once, by the project, and tested before a machine gets it. On Debian, each machine builds it during the update, which took about a minute and a half in the test.
+- ZFS is built once, by the project, and tested before a machine gets it. On Debian, each machine builds it during the update, which took about two minutes in the test.
 - A version that doesn't work goes back by itself in one to two minutes. In the same test, Debian stayed without its pool, or didn't start at all, until a person chose the older kernel.
 - All machines are the same, and a new system disk is ready in about a minute.
 
@@ -25,8 +25,9 @@ Why it isn't enough yet:
 Most of the safety can be had on Debian for little work:
 
 1. Before a restart, check that ZFS is there for the new kernel: `modinfo -k VERSION zfs`. If not, don't restart.
-2. Make the folders of missing pools immutable before Docker starts, as `image/root/usr/libexec/snakeden/guard-pools` does. In the test, an app on Debian without its pool began anew with an empty database.
+2. Make the folders of missing pools immutable before Docker starts, as `image/root/usr/libexec/snakeden/guard-pools` does. In the test, an app on Debian without its pool began anew with an empty database. This protection was tested in the image, not on Debian.
 3. Set `compatibility` on each pool that arrives from TrueNAS.
+4. Start a new kernel once with `grub-reboot` and `panic=10`, and make it the default only when the machine is healthy. In the test, Debian came back from a kernel that can't start in 47 seconds that way.
 
 The conditions for offering the image:
 
@@ -77,7 +78,7 @@ Docker replaces the port before the firewall sees it. For a container, name the 
 
 ## How ZFS and the kernel stay together
 
-ZFS is not part of Linux, so its module has to be built for each kernel. On Debian, DKMS does that on the machine itself during an update. If that fails, the machine starts without its pools.
+ZFS is not part of Linux, so its module has to be built for each kernel. On Debian, DKMS does that on the machine itself during an update. If the build fails, apt reports it and the machine stays on the kernel before. If the headers of the new kernel are missing, DKMS skips the build, apt reports success, and the machine starts without its pools.
 
 Here it happens while the image is built. The `Containerfile` reads the version of the kernel from the base, installs the headers of exactly that version, and builds ZFS. If one of these steps fails, there is no new image, and the machines stay on the version that works.
 
@@ -248,14 +249,15 @@ An update is large because every layer that was built again counts as new, even 
 
 The same test with Debian 13, on the same computers:
 
-| What                                             | Result                                                            |
-| ------------------------------------------------ | ----------------------------------------------------------------- |
-| ZFS 2.3.9 and Docker added to a new Debian       | 242 seconds, 237 MB                                               |
-| Update of the kernel                             | 221 seconds and 129 MB, of which ZFS took a minute and a half     |
-| Restart until SSH answers                        | 14 to 15 seconds                                                  |
-| Used on the system disk                          | 2.0 GB                                                            |
-| Kernel without a ZFS module, its headers missing | apt reports no error. No pool, and the app starts with empty data |
-| Kernel that can't start                          | Nothing goes back                                                 |
+| What                                             | Result                                                                                           |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| ZFS 2.3.9 and Docker added to a new Debian       | 155 to 242 seconds, 237 MB                                                                       |
+| Update of the kernel                             | 144 to 221 seconds and about 130 MB, of which ZFS took about two minutes                         |
+| Restart until SSH answers                        | 11 to 15 seconds                                                                                 |
+| Used on the system disk                          | 2.0 GB                                                                                           |
+| Kernel without a ZFS module, its headers missing | apt reports no error. No pool, and the app starts with empty data                                |
+| ZFS doesn't build for the new kernel             | apt reports an error. The machine keeps the kernel before, with pool and app                     |
+| Kernel that can't start                          | Nothing goes back. With `panic=10` and `grub-reboot` set up before, back by itself in 47 seconds |
 
 ## Why AlmaLinux 10
 

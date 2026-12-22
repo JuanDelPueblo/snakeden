@@ -33,4 +33,3 @@ table inet snakeden {
     ct status dnat drop
   }
 }
-include "/etc/snakeden/firewall.d/*.nft"

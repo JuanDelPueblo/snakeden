@@ -7,12 +7,12 @@ tag first
 start=$SECONDS
 install_disk first "$WORK/system.raw"
 result "Installed on an empty disk" "$((SECONDS - start)) seconds"
-truncate -s 4G "$WORK/one.raw" "$WORK/two.raw"
+truncate -s 4G "$WORK/one.raw" "$WORK/two.raw" "$WORK/three.raw"
 
 say "Start it"
 start=$SECONDS
 # shellcheck disable=SC2086
-vm_start den $system $data
+vm_start den $system $data $(disk "$WORK/three.raw" three)
 vm_wait
 result "First start until SSH answers" "$((SECONDS - start)) seconds"
 on 'systemctl is-system-running --wait; systemctl --failed --no-pager; uname -r; zfs version; getenforce; systemd-analyze; journalctl -b -p err --no-pager | tail -30' || true
@@ -37,7 +37,12 @@ reach() { timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/5432 && printf "\0\0\0\1
 if reach; then fail "The port of an app is open to the network"; fi
 on 'mkdir -p /etc/snakeden/firewall.d; echo "add rule inet snakeden allowed tcp dport 5432 accept" > /etc/snakeden/firewall.d/notes.nft; systemctl reload snakeden-firewall'
 reach || fail "The port of an app stays closed after opening it"
-on 'rm /etc/snakeden/firewall.d/notes.nft; systemctl reload snakeden-firewall'
+# A mistake in one file must neither open everything nor hide the other files.
+on 'echo "this is no rule" > /etc/snakeden/firewall.d/mistake.nft; systemctl reload snakeden-firewall'
+reach || fail "A mistake in one file closes what another one opens"
+on 'rm /etc/snakeden/firewall.d/notes.nft; systemctl restart snakeden-firewall'
+if reach; then fail "A mistake in one file opens everything"; fi
+on 'rm /etc/snakeden/firewall.d/mistake.nft'
 result "Firewall closes the port of an app until a file on the machine opens it" yes
 
 say "The place for the helper, and Periphery as the helper starts it"
@@ -66,13 +71,23 @@ healthy 2
 status updated
 result "Proof 4, an update with another kernel" "yes, from $old_kernel to $(kernel)"
 
-say "Go back by hand"
+say "Go back by hand, with a pool that is newer than the update"
+on zpool create -R /mnt -o cachefile=/etc/zfs/zpool.cache -O mountpoint=/late late /dev/disk/by-id/virtio-three
 on bootc rollback; status rollback-queued
 write_note; vm_reboot; healthy 3
 [ "$(booted)" = "$old_digest" ] || fail "It did not go back"
+on mountpoint /mnt/late || fail "The machine has forgotten a pool"
 status rolled-back
 result "Proof 5a, going back by hand" yes
 on bootc upgrade 2>&1 | tail -3; vm_reboot; healthy 3
+
+say "Start with one pool of two"
+vm_stop
+# shellcheck disable=SC2086
+vm_start den $system $data
+vm_wait; healthy 3
+on lsattr -d /mnt/late | grep -q -- '-i-' || fail "The folder of the missing pool is not protected"
+result "A second pool survives going back, and its folder is protected when it is missing" yes
 
 say "Throw the system disk away and install again"
 vm_stop

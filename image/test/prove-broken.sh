@@ -45,6 +45,7 @@ broken() {
   on 'journalctl --no-pager | grep -i greenboot | tail -60' > "$answers/greenboot-$1.txt" || true
 }
 broken broken-zfs 2
-broken broken-start 3
+broken broken-ssh 3
+broken broken-start 4
 vm_stop
 

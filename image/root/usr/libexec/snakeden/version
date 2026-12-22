@@ -1,3 +1,10 @@
 #!/bin/bash
-# Prints the digest of the image that runs now.
-bootc status --booted --format json | jq --raw-output .status.booted.image.imageDigest
+# Prints the digest of the image that runs now. With "worked", it only tells
+# whether this version has ever been healthy on this machine.
+set -eu
+digest="$(bootc status --booted --format json | jq --raw-output .status.booted.image.imageDigest)"
+if [ "${1:-}" = worked ]; then
+  grep --quiet --line-regexp --fixed-strings "$digest" /var/lib/snakeden/healthy-versions
+else
+  echo "$digest"
+fi

@@ -85,7 +85,7 @@ before="$(boot_id)"; sleep 90
 on 'modprobe zfs' 2>&1 | tee "$answers/secureboot-refused.txt" || true
 on 'cat /sys/kernel/security/lockdown; dmesg | grep -iE "lockdown|module|x509|integrity|zfs"' | tee -a "$answers/secureboot-refused.txt" || true
 if on zfs version 2> /dev/null | grep -q zfs-kmod; then fail "ZFS is loaded without the key"; fi
-on 'systemctl is-active sshd docker tailscaled snakeden-firewall; docker run --rm mirror.gcr.io/library/busybox:1.37 echo a container runs; systemctl --failed --no-pager' | tee "$answers/secureboot-without-zfs.txt" || true
+on 'systemctl is-active sshd docker tailscaled snakeden-firewall; docker run --rm mirror.gcr.io/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028 echo a container runs; systemctl --failed --no-pager' | tee "$answers/secureboot-without-zfs.txt" || true
 on 'journalctl --list-boots --no-pager; journalctl -b -u "greenboot*" -u "zfs*" --no-pager; journalctl -b --no-pager | grep -i "ordering cycle"' | tee "$answers/secureboot-greenboot-without-key.txt" || true
 grep -q 'a container runs' "$answers/secureboot-without-zfs.txt" || fail "Docker does not work without ZFS"
 result "Proof 7, Secure Boot refuses ZFS before the key is enrolled" "$(grep -m1 -i 'could not insert' "$answers/secureboot-refused.txt")"
@@ -103,7 +103,7 @@ on 'mokutil --sb-state; mokutil --list-enrolled | grep Subject:; cat /sys/kernel
 result "Proof 7, ZFS loads with Secure Boot after the key was enrolled" yes
 
 say "An app and its network work under lockdown"
-on docker run --detach --name web --publish 8080:8080 mirror.gcr.io/library/busybox:1.37 sh -c '"echo works > /index.html; httpd -f -p 8080 -h /"'
+on docker run --detach --name web --publish 8080:8080 mirror.gcr.io/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028 sh -c '"echo works > /index.html; httpd -f -p 8080 -h /"'
 on docker run --detach --name periphery --volume /var/run/docker.sock:/var/run/docker.sock --volume /proc:/proc \
   ghcr.io/moghtech/komodo-periphery:2.4.0@sha256:f7bc1821f469c3e689411467685d210a785e6a76cc51337113dbced26a5ddef3
 sleep 5

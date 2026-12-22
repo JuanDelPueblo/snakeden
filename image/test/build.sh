@@ -21,6 +21,9 @@ if [ "$version" = second ]; then
   # An update that does not even start.
   printf 'FROM %s\nRUN for f in /usr/lib/modules/*/initramfs.img; do echo broken > "$f"; done\n' "$name:$version" |
     podman build --tag "$name:broken-start" -
+  # An update that starts, but that nobody can log in to.
+  printf 'FROM %s\nRUN systemctl mask sshd.service\n' "$name:$version" | podman build --tag "$name:broken-ssh" -
+  podman push --quiet --tls-verify=false "$name:broken-ssh"
   podman push --quiet --tls-verify=false "$name:broken-zfs"
   podman push --quiet --tls-verify=false "$name:broken-start"
 fi
