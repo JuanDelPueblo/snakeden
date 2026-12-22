@@ -22,7 +22,7 @@ signed_like_a_release() {
   container="$(sudo podman create "$from")"
   sudo podman cp "$container:/usr/lib/modules/$kernel/extra" "$folder/extra"
   sudo podman rm "$container" > /dev/null
-  sudo chown -R "$USER" "$folder"
+  sudo chown -R "$(id -u):$(id -g)" "$folder"
   xz --decompress "$folder"/extra/*.xz
   for module in "$folder"/extra/*.ko; do
     kmodsign sha512 "$WORK/module.key" "$WORK/module.pem" "$module"
