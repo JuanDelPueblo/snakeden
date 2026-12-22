@@ -1,0 +1,13 @@
+import { Database } from "bun:sqlite"; import { mkdtempSync } from "node:fs"; import { createECDH, randomBytes } from "node:crypto";
+import { openDatabase } from "../src/core/database.ts"; import { Notifications } from "../src/features/notifications/notifications.ts";
+const f=mkdtempSync(process.argv[2]+"/p-"); const db=openDatabase(f); let up=false, got=0; const errs:string[]=[]; console.error=(x:any)=>errs.push(String(x).split("\n")[0]!);
+process.on("unhandledRejection",e=>errs.push("UNHANDLED "+e));
+const srv=Bun.serve({port:5102,fetch(){if(!up)return new Response("",{status:503});got++;return new Response(null,{status:201})}});
+const n=new Notifications({database:db,folder:f,url:new URL("https://den.example.com"),isPushService:()=>true});
+const ec=createECDH("prime256v1");ec.generateKeys(); await n.push.register({endpoint:"http://localhost:5102/x",keys:{p256dh:ec.getPublicKey("base64url"),auth:randomBytes(16).toString("base64url")}} as any,"Phone");
+n.push.start(new AbortController().signal);
+n.inbox.save({key:"alert:a",source:"critical",level:"critical",title:"Pool degraded",at:Date.now()} as any,"loud");
+const other=new Database(f+"/snakeden.sqlite"); other.run("BEGIN IMMEDIATE");
+await Bun.sleep(12000); other.run("ROLLBACK"); up=true; console.log("lock gone, internet back", errs);
+await Bun.sleep(60000); console.log("a minute later, delivered:",got,"queue:",db.query("SELECT key, attempts, due_at < unixepoch()*1000 AS overdue FROM push_queue").all());
+process.exit(0);
