@@ -368,6 +368,64 @@ test("config isn't applied while nobody can tell what is new in Git", async () =
   await server.stop(true);
 });
 
+test("a removal that nobody has seen isn't applied, even without a new commit", async () => {
+  const update = (type: string, name: string, data: object) => ({
+    target: { type: "Stack", id: name },
+    data: { type, data },
+  });
+  const seen = update("Create", "jellyfin", {
+    name: "jellyfin",
+    proposed: `[[stack]]\nname = "jellyfin"`,
+  });
+  // Someone made this app in Komodo after its last look, and Git doesn't have it.
+  const unseen = update("Delete", "paperless", {
+    current: `[[stack]]\nname = "paperless"`,
+  });
+  let updates = [seen];
+  const source = () => ({
+    name: "home",
+    info: { pending_hash: "aaaaaaa", resource_updates: updates },
+  });
+  let applied = 0;
+  const { server } = fakeKomodo({
+    ...emptyKomodo,
+    ListFullResourceSyncs: () => [source()],
+    RefreshResourceSyncPending: () => {
+      updates = [seen, unseen];
+      return source();
+    },
+    RunSync: () => {
+      applied++;
+      return done;
+    },
+  });
+  const stop = new AbortController();
+  let shown = 0;
+  const driver = komodoDriver({
+    url: server.url.href,
+    key: "K_1",
+    secret: "S_1",
+    machines: [],
+  });
+  const run = driver.run(({ configSources }) => {
+    if (configSources) shown = configSources[0]!.changes.length;
+  }, stop.signal);
+  const until = async (count: number) => {
+    while (shown !== count) await Bun.sleep(5);
+  };
+  const apply = () => driver.applyConfig("home", "aaaaaaa", progress);
+
+  await until(1);
+  await expect(apply()).rejects.toThrow("There are other changes by now.");
+  expect(applied).toBe(0);
+  await until(2);
+  await apply();
+  expect(applied).toBe(1);
+  stop.abort();
+  await run;
+  await server.stop(true);
+});
+
 test("a change that works brings a lost connection back at once", async () => {
   let isDown = true;
   const { server } = fakeKomodo({
