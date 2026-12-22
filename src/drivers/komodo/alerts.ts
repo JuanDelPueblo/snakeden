@@ -1,12 +1,12 @@
 import type { Types } from "komodo_client";
-import type { Alert } from "../../core/types.ts";
+import type { Alert, App } from "../../core/types.ts";
 import { readableName } from "./labels.ts";
 
 type Names = {
   /** By Komodo's server id. Servers that aren't in the machine list are missing. */
   machines: Map<string, { id: string; name: string }>;
   /** By the id of a Komodo stack or deployment. */
-  apps: Map<string, { id: string; name: string }>;
+  apps: Map<string, Pick<App, "id" | "name" | "services" | "links">>;
 };
 
 /** Translates Komodo's open alerts. Those about servers outside the machine list are left out. */
@@ -66,10 +66,22 @@ function describe(
       };
     case "StackUnhealthy":
     case "ContainerUnhealthy": {
-      const name =
-        names.apps.get(target.id)?.name ?? readableName(alert.data.name);
-      const services = "services" in alert.data ? alert.data.services : [];
-      return { title: `${unhealthy(name, services)} healthy` };
+      const app = names.apps.get(target.id);
+      const name = app?.name ?? readableName(alert.data.name);
+      const [part, ...others] =
+        "services" in alert.data ? alert.data.services : [];
+      // The same words as `titleOfTrouble` in the browser, so that the title stays when the alert comes.
+      if (!app || app.services.length < 2 || !part || others.length > 0) {
+        return { title: `${name} isn't healthy` };
+      }
+      const label =
+        app.links.find(({ tile }) => tile?.service === part)?.label ?? part;
+      return {
+        title:
+          label.toLowerCase() === name.toLowerCase()
+            ? `${name} isn't healthy`
+            : `${label} in ${name} isn't healthy`,
+      };
     }
     case "SwarmUnhealthy":
       return {
@@ -84,16 +96,6 @@ function describe(
       };
     }
   }
-}
-
-/** The same words as `titleOfTrouble` in the browser, so that a title stays the same when the alert comes. */
-function unhealthy(app: string, services: string[]): string {
-  const [first] = services;
-  if (services.length !== 1 || !first) return `${app} isn't`;
-  const part = readableName(first);
-  return part.toLowerCase() === app.toLowerCase()
-    ? `${app} isn't`
-    : `${part} in ${app} isn't`;
 }
 
 function used({ used_gb, total_gb }: { used_gb: number; total_gb: number }) {
