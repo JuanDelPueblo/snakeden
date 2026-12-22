@@ -357,7 +357,7 @@ To change the tables, add an entry to the end of `migrations` in `src/core/datab
 
 ## The image
 
-`bun run build` writes the server and the app to `dist`, and `bun start` runs them with the settings above. The `Dockerfile` puts the same files into an image. Every commit on `main` gets one at `ghcr.io/juandelpueblo/snakeden`, tagged with the full commit id. There is no `latest` tag, so a server always runs a version that someone chose. [`compose.example.yaml`](../compose.example.yaml) shows how to run it. The file system can be read-only. Only the pinned connection to TrueNAS needs `/tmp`, for a private socket that exists for a moment.
+`bun run build` writes the server and the app to `dist`, and `bun start` runs them with the settings above. The `Dockerfile` puts the same files into an image. The build also collects the licences of the packages that it used in `dist/licenses.txt`, because most of them must be in every copy. If you copy code or data from elsewhere into the sources, add its licence in `scripts/licenses.ts`. Every commit on `main` gets one at `ghcr.io/juandelpueblo/snakeden`, tagged with the full commit id. There is no `latest` tag, so a server always runs a version that someone chose. [`compose.example.yaml`](../compose.example.yaml) shows how to run it. The file system can be read-only. Only the pinned connection to TrueNAS needs `/tmp`, for a private socket that exists for a moment.
 
 ## Fewer concepts than the tools underneath
 
