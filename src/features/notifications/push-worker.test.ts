@@ -5,7 +5,12 @@ import type { PushMessage } from "./shared.ts";
 const origin = "https://den.example.com";
 
 type Listener = (event: object) => void;
-type Window = { url: string; focused: boolean };
+type Window = {
+  url: string;
+  focused: boolean;
+  /** Set for a page that loaded before the worker was there. */
+  uncontrolled?: boolean;
+};
 
 const listeners = new Map<string, Listener>();
 let windows: Window[];
@@ -13,6 +18,7 @@ let shown: { title: string; options: Record<string, unknown> }[];
 /** What the worker did, in order. */
 let done: string[];
 let denAnswers: boolean;
+let tapUsed: boolean;
 
 /** Only what the worker touches, with the browser's rules that matter here. */
 const browser: Record<string, unknown> = {
@@ -32,13 +38,24 @@ const browser: Record<string, unknown> = {
     },
   },
   clients: {
-    matchAll: async () =>
-      windows.map((window) => ({
-        ...window,
-        focus: async () => done.push(`focus ${window.url}`),
-        navigate: async (url: string) => done.push(`go to ${url}`),
-      })),
-    openWindow: async (url: string) => done.push(`open ${url}`),
+    matchAll: async ({ includeUncontrolled = false }) =>
+      windows
+        .filter(({ uncontrolled }) => !uncontrolled || includeUncontrolled)
+        .map((window) => ({
+          ...window,
+          async focus() {
+            spendTap();
+            done.push(`focus ${window.url}`);
+          },
+          async navigate(url: string) {
+            if (window.uncontrolled) throw new TypeError("Not controlled.");
+            done.push(`go to ${url}`);
+          },
+        })),
+    async openWindow(url: string) {
+      spendTap();
+      done.push(`open ${url}`);
+    },
   },
   fetch: async (path: string, init?: RequestInit) => {
     if (!denAnswers) throw new TypeError("Failed to fetch");
@@ -92,6 +109,7 @@ beforeEach(() => {
 
 /** Runs a listener and waits for the work that it gave to the browser. */
 async function send(type: string, event: object) {
+  tapUsed = false;
   let work: Promise<unknown> | undefined;
   listeners.get(type)!({
     ...event,
@@ -100,6 +118,12 @@ async function send(type: string, event: object) {
     },
   });
   await work;
+}
+
+/** The browser allows one of these for each tap. */
+function spendTap() {
+  if (tapUsed) throw new Error("Not allowed.");
+  tapUsed = true;
 }
 
 const tap = (data: unknown, action = "") =>
@@ -156,6 +180,12 @@ test("a tap uses an open window, and opens one if there is none", async () => {
   windows.push({ url: `${origin}/notifications/7`, focused: false });
   await tap(message);
   expect(done).toEqual(["close", `focus ${origin}/notifications/7`, read]);
+});
+
+test("a page that loaded before the worker gets company", async () => {
+  windows = [{ url: `${origin}/`, focused: true, uncontrolled: true }];
+  await tap(message);
+  expect(done[1]).toBe(`open ${origin}/notifications/7`);
 });
 
 test("a button opens its address, and other sites get their own window", async () => {
