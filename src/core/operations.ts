@@ -154,6 +154,8 @@ export class Operations {
       .all();
     for (const operation of rows.map(parse)) {
       if (operation.steps.at(-1)?.restartsDen) {
+        // It may say that it takes too long.
+        delete operation.problem;
         finishStep(operation, "succeeded");
         operation.status = "succeeded";
         operation.finishedAt = new Date().toISOString();
