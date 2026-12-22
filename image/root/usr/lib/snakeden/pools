@@ -1,0 +1,4 @@
+#!/bin/bash
+# Prints the names of the pools that this machine had when it last shut down.
+[ -s /etc/zfs/zpool.cache ] || exit 0
+zdb -C -U /etc/zfs/zpool.cache | sed -n "s/^    name: '\(.*\)'$/\1/p"

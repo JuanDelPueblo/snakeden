@@ -10,7 +10,7 @@ app_rows() { on docker exec notes-db-1 psql -U postgres -tAc '"select count(*) f
 app_is_back() {
   local start=$SECONDS rows
   until rows="$(app_rows)"; [ -n "$rows" ]; do
-    [ $((SECONDS - start)) -lt 180 ] || { on 'docker ps -a; zpool status; mount | grep zfs; journalctl -b -u docker --no-pager | tail -40'; fail "The app is not back"; }
+    [ $((SECONDS - start)) -lt 180 ] || { on 'docker ps -a; zpool status; mount | grep zfs; docker logs --tail 20 notes-db-1; journalctl -b --no-pager | grep -iE "cycle|zfs|pool"'; fail "The app is not back"; }
     sleep 1
   done
   [ "$rows" = "$1" ] || fail "The app has $rows notes instead of $1"
@@ -50,6 +50,8 @@ on 'systemctl is-system-running --wait; systemctl --failed --no-pager; uname -r;
 on 'journalctl -b -u greenboot-healthcheck --no-pager; systemctl list-timers --no-pager; ss -tulpn; nft list table inet snakeden; df -h /; free -m' || true
 on zfs version | grep -q 'zfs-kmod-2' || fail "ZFS is not loaded"
 result "Proof 1, ZFS is loaded in a machine from the image" "yes, kernel $(kernel), $(on zfs version | tail -1)"
+[ -z "$(on systemctl --failed --plain --no-legend)" ] || fail "A service has failed"
+if on journalctl -b --no-pager | grep 'ordering cycle'; then fail "Services wait for each other"; fi
 allow_test_registry
 status installed
 on bootc status > "$answers/installed.txt"
@@ -160,5 +162,21 @@ on 'docker compose --progress quiet -f /mnt/tank/notes/compose.yaml up -d 2>&1 |
 app_is_back 5
 result "Proof 6, the pool and the app are back on a new system disk" "yes, $((SECONDS - start)) seconds after the start"
 vm_reboot; healthy 5
+
+say "Start without the disks of the pool"
+vm_stop
+# shellcheck disable=SC2086
+vm_start den $system
+vm_wait
+sleep 20
+on 'docker ps -a; ls -la /mnt/tank; lsattr -d /mnt/tank; systemctl is-active docker; bootc status --json' | tee "$answers/without-pool.txt"
+[ -z "$(on ls -A /mnt/tank)" ] || fail "An app has written into the folder of a pool that is not there"
+vm_stop
+# shellcheck disable=SC2086
+vm_start den $system $data
+vm_wait
+on 'docker start notes-db-1' || true
+healthy 5
+result "An app does not begin anew when its pool is missing" yes
 on 'zpool status tank; zpool get compatibility tank; bootc status'
 vm_stop

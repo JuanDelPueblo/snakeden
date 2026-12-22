@@ -84,7 +84,8 @@ RUN set -eux; \
     systemctl mask bootc-fetch-apply-updates.timer rpm-ostreed-automatic.timer; \
     systemctl disable rpm-ostree-countme.timer fwupd-refresh.timer kdump.service bluetooth.service; \
     systemctl enable docker.service containerd.service tailscaled.service smartd.service \
-      snakeden-firewall.service snakeden-hostid.service snakeden-helper.service \
+      snakeden-firewall.service snakeden-guard-pools.service \
+      snakeden-hostid.service snakeden-helper.service \
       zfs-import-cache.service zfs-import.target \
       zfs-mount.service zfs-zed.service zfs.target \
       greenboot-healthcheck.service greenboot-set-rollback-trigger.service; \

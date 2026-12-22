@@ -1,0 +1,13 @@
+#!/bin/bash
+# An app whose pool is missing would make a new, empty folder in its place and
+# begin anew. Nothing can be written into a folder that is immutable, so that app
+# doesn't start, and the others do. A pool can still be mounted over the folder.
+set -eu
+/usr/lib/snakeden/pools | while read -r pool; do
+  folder="/var/mnt/$pool"
+  if ! mountpoint --quiet "$folder"; then
+    mkdir --parents "$folder"
+    chattr +i "$folder"
+    echo "The pool $pool is not mounted. Apps cannot write into $folder."
+  fi
+done

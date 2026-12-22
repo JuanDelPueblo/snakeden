@@ -2,13 +2,13 @@
 Description=Give this machine a host ID, which ZFS writes into its pools
 ConditionPathExists=!/etc/hostid
 DefaultDependencies=no
-# Not after local-fs.target: that waits for the pools, and they wait for this.
+# Not after local-fs.target: that one waits for the pools, which wait for this.
 After=systemd-remount-fs.service ostree-remount.service
 Before=zfs-import.target zfs-import-cache.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/zgenhostid
+ExecStart=/usr/sbin/zgenhostid
 
 [Install]
 WantedBy=zfs-import.target
