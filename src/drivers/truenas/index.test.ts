@@ -180,6 +180,7 @@ test("alerts are readable, and dismissed ones and good news are left out", async
     {
       id: "truenas:home-server/uuid-ZpoolCapacityWarning",
       machineId: "home-server",
+      isAboutStorage: true,
       source: "truenas:home-server",
       level: "warning",
       title: "Pool space usage is above 90%",

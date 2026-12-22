@@ -133,14 +133,37 @@ export async function finish(
 ): Promise<void> {
   const update = await follow(client, start, failure, onNews);
   if (update.success) return;
-  // A procedure only says which other change failed. The reason is in that one.
+  throw updateProblem(await findCause(client, update), failure);
+}
+
+/** A procedure only says which other change failed. The reason is in that one. */
+async function findCause(
+  client: Client,
+  update: Types.Update,
+): Promise<Types.Update> {
   const cause = update.logs
     .map(({ stderr }) => stderr.match(/\/updates\/([0-9a-f]{24})/)?.[1])
     .find((id) => id !== undefined);
   const inner = cause
     ? await client.read("GetUpdate", { id: cause }).catch(() => undefined)
     : undefined;
-  throw updateProblem(inner ?? update, failure);
+  return inner ?? update;
+}
+
+/** Why the last run of an automation failed, whoever started it. */
+export async function lastFailure(
+  client: Client,
+  type: "Procedure" | "Action",
+  id: string,
+): Promise<string | undefined> {
+  const { updates } = await client.read("ListUpdates", {
+    query: { "target.type": type, "target.id": id, success: false },
+  });
+  const [last] = updates;
+  if (!last) return undefined;
+  const update = await client.read("GetUpdate", { id: last.id });
+  const { message } = updateProblem(await findCause(client, update), "");
+  return message.trim() || undefined;
 }
 
 /** Komodo answers at once with an "Update", its record of a change, and completes that later. */
@@ -200,8 +223,8 @@ export function usefulPart(log: string): string {
         .replace(/^(error response from daemon|error|failed):\s*/i, "")
         .trim(),
     )
-    // The rest of a stack trace, and Komodo's banner above it.
-    .filter((line) => line !== "" && !/^(at\s|🚨)/u.test(line));
+    // The rest of a stack trace, Komodo's banner above it, and what an action loads before it runs.
+    .filter((line) => line !== "" && !/^(at\s|🚨|Download http)/u.test(line));
   const telling = lines.filter((line) =>
     /error|fail|denied|not found|invalid|cannot|can't|unable|refused|no such|unhealthy|timed? ?out/i.test(
       line,

@@ -160,6 +160,7 @@ export function komodoDriver(options: Options): AppsDriver {
     async checkConfig(sync) {
       try {
         await client.write("RefreshResourceSyncPending", { sync });
+        reader.configChecked(sync);
       } catch (error) {
         throw requestProblem(
           error,
@@ -178,6 +179,7 @@ export function komodoDriver(options: Options): AppsDriver {
           () => client.execute("RunSync", { sync }),
           `Couldn't apply ${readableName(sync)}.`,
         );
+        reader.configChecked(sync);
       } finally {
         parts.forEach(readSoon);
       }

@@ -104,7 +104,9 @@ function calm(homelab: Homelab): Homelab {
     for (const disk of pool.disks) disk.condition = "healthy";
   }
   for (const automation of homelab.automations) {
-    if (automation.lastRun) automation.lastRun.succeeded = true;
+    if (automation.lastRun) {
+      automation.lastRun = { at: automation.lastRun.at, succeeded: true };
+    }
   }
   for (const source of homelab.configSources) source.changes = [];
   homelab.alerts = [];
@@ -484,6 +486,9 @@ function storageAlerts(): Alert[] {
   ];
 }
 
+export const cleanUpProblem =
+  "Workshop server is offline, so its old images are still there. Turn it on and run this again.";
+
 function automations(): Automation[] {
   const nextAt = (hours: number) => {
     const next = new Date();
@@ -491,6 +496,8 @@ function automations(): Automation[] {
     if (next.getTime() < Date.now()) next.setDate(next.getDate() + 1);
     return next.toISOString();
   };
+  const nextSunday = new Date(nextAt(5));
+  nextSunday.setDate(nextSunday.getDate() + ((7 - nextSunday.getDay()) % 7));
   return [
     {
       id: "back-up-to-cloud",
@@ -505,19 +512,21 @@ function automations(): Automation[] {
       id: "update-all-apps",
       name: "Update all apps",
       description: "Installs every update that is available.",
+      disruptive: true,
       running: false,
       schedule: "Every Sunday at 05:00",
-      nextRunAt: ago(-4 * day),
+      nextRunAt: nextSunday.toISOString(),
       lastRun: { at: ago(3 * day), succeeded: true },
     },
     {
       id: "clean-up-images",
       name: "Clean up old images",
       description: "Deletes downloads that no app uses anymore.",
+      disruptive: true,
       running: false,
       schedule: "Every day at 04:00",
       nextRunAt: nextAt(4),
-      lastRun: { at: ago(7 * hour), succeeded: false },
+      lastRun: { at: ago(7 * hour), succeeded: false, problem: cleanUpProblem },
     },
     {
       id: "test-restore",
@@ -537,6 +546,7 @@ function configSources(): ConfigSource[] {
         id: "8f3c1d27b6a94e0f5d2c7b18a3e6f9014c5d7e82",
         message: "Give Jellyfin the graphics card and add Memos",
       },
+      checkedAt: ago(4 * minute),
       changes: [
         {
           id: "jellyfin",

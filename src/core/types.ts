@@ -146,6 +146,8 @@ export type Alert = {
   poolId?: string;
   /** Set when it says that the whole machine doesn't answer. */
   offline?: true;
+  /** Set when it is about pools, disks or backups. */
+  isAboutStorage?: boolean;
   source: ConnectionId;
   level: Level;
   title: string;
@@ -163,7 +165,14 @@ export type Automation = {
   /** A schedule in words, for example "Every day at 04:00". */
   schedule?: string;
   nextRunAt?: string;
-  lastRun?: { at: string; succeeded: boolean };
+  lastRun?: {
+    at: string;
+    succeeded: boolean;
+    /** Why it failed, in words for people, where the driver can tell. */
+    problem?: string;
+  };
+  /** Set when a run can stop, restart or delete something, as far as the driver can tell. */
+  disruptive?: boolean;
 };
 
 /** One difference between Git and what the servers run. */
@@ -182,6 +191,8 @@ export type ConfigSource = {
   name: string;
   /** The newest commit that SnakeDen has seen. */
   commit?: { id: string; message: string };
+  /** When Git was last asked for news, as an ISO date, where the driver can tell. */
+  checkedAt?: string;
   changes: ConfigChange[];
   problem?: string;
 };

@@ -3,6 +3,7 @@ import type { Driver } from "../core/drivers.ts";
 import type { Settings } from "../core/settings.ts";
 import type { Machine } from "../core/types.ts";
 import { komodoDriver } from "./komodo/index.ts";
+import { writeHistory } from "./sample/history.ts";
 import { sampleHomelab } from "./sample/index.ts";
 import { trueNasDriver } from "./truenas/index.ts";
 
@@ -14,9 +15,12 @@ export type Systems = {
 /** The machines to show and the drivers that read them. This is the only place that knows them all. */
 export function connectSystems(
   settings: Settings,
-  _database: Database,
+  database: Database,
 ): Systems {
-  if (settings.sample) return sampleHomelab(settings.sample);
+  if (settings.sample) {
+    if (settings.sample !== "empty") writeHistory(database, settings.sample);
+    return sampleHomelab(settings.sample);
+  }
 
   const { machines, komodo, trueNasKeys } = settings;
   return {

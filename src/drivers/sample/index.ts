@@ -9,6 +9,7 @@ import type { SampleKind } from "../../core/settings.ts";
 import type { AppAction, LogLine, Machine } from "../../core/types.ts";
 import {
   buildHomelab,
+  cleanUpProblem,
   home,
   type Homelab,
   setAppState,
@@ -168,17 +169,18 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
       automation.lastRun = {
         at: new Date().toISOString(),
         succeeded: !fails,
+        problem: fails ? cleanUpProblem : undefined,
       };
       reportAutomations();
       if (fails) {
-        throw new Problem(
-          "Workshop server is offline, so its old images are still there. Turn it on and run this again.",
-        );
+        throw new Problem(cleanUpProblem);
       }
     },
 
-    async checkConfig() {
+    async checkConfig(sourceId) {
       await wait(1200);
+      const source = homelab.configSources.find((one) => one.id === sourceId);
+      if (source) source.checkedAt = new Date().toISOString();
       reportConfig();
     },
 
@@ -187,6 +189,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
       if (!source) throw new Problem("This config doesn't exist anymore.", 404);
       progress.step("Reading the newest config");
       await wait(1000);
+      source.checkedAt = new Date().toISOString();
       for (const change of [...source.changes]) {
         const verb = { add: "Adding", change: "Changing", remove: "Removing" };
         progress.step(`${verb[change.kind]} ${change.title}`);
