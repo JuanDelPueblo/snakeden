@@ -1,5 +1,5 @@
 import type { Locator } from "@playwright/test";
-import { expect, logIn, test, title } from "./app.ts";
+import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
 test("a tile opens its app in a new tab, and its details have their own control", async ({
   page,
@@ -89,6 +89,20 @@ test("a failed disk leads to its place in storage, with what it means", async ({
   ).toBeVisible();
   await pool.getByRole("link", { name: "Immich" }).click();
   await expect(title(page, "Immich")).toBeVisible();
+});
+
+test("a group of apps has its name also for a screen reader", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page);
+  const bookmark = { name: "Router", url: "https://router.example.com" };
+  await say("/api/events", "state", {
+    bookmarks: [{ ...bookmark, group: "At my parents" }],
+  });
+  await expect(
+    page.getByRole("region", { name: "At my parents" }),
+  ).toContainText("Router");
 });
 
 test("nothing moves while values change", async ({ page }) => {

@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { InfoIcon } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import { type CSSProperties, type ReactNode, useId } from "react";
 import { Link } from "wouter";
 import type { App, Machine, RunState } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
@@ -96,7 +96,7 @@ function Group({
   style: CSSProperties;
   children: ReactNode;
 }) {
-  const id = `group-${name}`;
+  const id = useId();
   return (
     <section
       aria-labelledby={id}
