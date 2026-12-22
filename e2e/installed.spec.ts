@@ -84,8 +84,9 @@ test("nothing from the den ends up in the browser's cache", async ({
 
 test("a new version waits for the person and then replaces everything", async ({
   page,
+  baseURL,
 }) => {
-  const port = 4502;
+  const port = Number(new URL(baseURL!).port) + 1;
   const folder = await mkdtemp(join(tmpdir(), "snakeden-"));
   const start = async (): Promise<ChildProcess> => {
     const server = spawn("bun", [join(folder, "main.js")], {

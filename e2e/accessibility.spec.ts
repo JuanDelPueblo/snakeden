@@ -1,0 +1,152 @@
+import AxeBuilder from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
+import { expect, logIn, test } from "./app.ts";
+
+const paths = [
+  "/",
+  "/apps",
+  "/apps/home-server/media",
+  "/apps/workshop-server/octoprint",
+  "/storage",
+  "/vms",
+  "/vms/home-server/home-assistant",
+  "/machines/home-server",
+  "/machines/workshop-server",
+  "/automations",
+  "/config",
+  "/activity",
+  "/activity/history",
+  "/settings",
+  "/no/such/page",
+  "/dev/components",
+];
+
+async function check(page: Page, what: string, without: string[] = []) {
+  // A colour in the middle of a transition has a contrast that nobody will ever see.
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map(({ finished }) => finished)),
+  );
+  const { violations } = await new AxeBuilder({ page })
+    .disableRules(without)
+    .analyze();
+  const found = violations.flatMap(({ id, nodes }) =>
+    nodes.map(({ target, failureSummary }) => ({ id, target, failureSummary })),
+  );
+  expect.soft(found, what).toEqual([]);
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`in the ${theme} theme`, () => {
+    test.use({ colorScheme: theme, reducedMotion: "reduce" });
+
+    test("every page can be read by everyone", async ({ page }) => {
+      test.setTimeout(90_000);
+      await page.goto("/");
+      await check(page, "login");
+      await logIn(page);
+      for (const path of paths) {
+        await page.goto(path);
+        await expect(page.getByRole("heading", { level: 1 })).toBeAttached();
+        // The page of all components has some that load for ever.
+        if (!path.startsWith("/dev")) {
+          await expect(page.getByText("Loading")).toHaveCount(0);
+        }
+        await check(page, path);
+      }
+    });
+
+    test("so can everything that opens on a page", async ({
+      page,
+      isMobile,
+    }) => {
+      test.setTimeout(60_000);
+      await logIn(page, "/apps/home-server/media");
+      await page.getByRole("button", { name: "Stop app" }).click();
+      await expect(page.getByRole("alertdialog")).toBeVisible();
+      await check(page, "question");
+      await page.keyboard.press("Escape");
+
+      await page.getByRole("button", { name: "Show logs" }).click();
+      await page.getByRole("textbox", { name: "Search the logs" }).fill("warn");
+      // A thousand lines would keep the check busy for half a minute.
+      await page.getByRole("button", { name: "Only matches" }).click();
+      await expect(
+        page.getByText(/^[\d,]+ (matches|of [\d,]+)$/),
+      ).toBeVisible();
+      await check(page, "logs");
+
+      await page.goto("/apps");
+      await page.getByRole("button", { name: "More for Jellyfin" }).click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      // An open menu stands outside the parts of the page, and takes the focus right away.
+      await check(page, "menu", ["region"]);
+      await page.keyboard.press("Escape");
+
+      await page.getByRole("button", { name: /^Search/ }).click();
+      await expect(page.getByRole("option").first()).toBeVisible();
+      await check(page, "search");
+      await page.keyboard.press("Escape");
+
+      if (isMobile) {
+        await page.getByRole("button", { name: "More", exact: true }).click();
+        await expect(page.getByRole("dialog", { name: "More" })).toBeVisible();
+        await check(page, "more pages");
+      }
+
+      await page.goto("/activity/history");
+      await page.getByRole("button", { name: "Failed only" }).click();
+      const failure = page.getByRole("button", { name: /^Couldn't/ }).first();
+      await failure.click();
+      await expect(failure).toHaveAttribute("aria-expanded", "true");
+      await check(page, "an open row");
+    });
+  });
+}
+
+test("a finger hits everything that can be tapped", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile);
+  test.setTimeout(60_000);
+  await logIn(page);
+  for (const path of paths.filter((path) => !path.startsWith("/dev"))) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeAttached();
+    await expect(page.getByText("Loading")).toHaveCount(0);
+    const small = await page.evaluate(() => {
+      const misses: string[] = [];
+      for (const one of document.querySelectorAll<HTMLElement>(
+        "a[href], button, input, [role=switch]",
+      )) {
+        const box = one.getBoundingClientRect();
+        if (one.closest("[aria-hidden=true]") || box.width < 2) continue;
+        if (one.textContent === "Skip to content") continue;
+        one.scrollIntoView({ block: "center" });
+        const { left, top, width, height } = one.getBoundingClientRect();
+        const x = left + width / 2;
+        const y = top + height / 2;
+        /** How far the element answers in one direction, which can be further than it is drawn. */
+        const reach = (dx: number, dy: number) => {
+          for (let far = 1; far < 44; far++) {
+            const hit = document.elementFromPoint(x + dx * far, y + dy * far);
+            const label = one.closest("label");
+            if (!hit || !(one.contains(hit) || label?.contains(hit))) {
+              return far - 1;
+            }
+          }
+          return 44;
+        };
+        const wide = reach(-1, 0) + reach(1, 0) + 1;
+        const high = reach(0, -1) + reach(0, 1) + 1;
+        // Places between two pixels cost up to one.
+        if (wide < 43 || high < 43) {
+          const name = one.getAttribute("aria-label") ?? one.textContent;
+          misses.push(`${name} (${wide} × ${high})`);
+        }
+      }
+      return misses;
+    });
+    expect.soft(small, path).toEqual([]);
+  }
+});
