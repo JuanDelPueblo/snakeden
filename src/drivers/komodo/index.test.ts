@@ -49,15 +49,20 @@ test("a login page in front of Komodo isn't taken for a wrong key", async () => 
 });
 
 test("a certificate that isn't trusted isn't called silence", async () => {
-  const { cert, key } = makeCertificate();
-  using server = Bun.serve({
-    port: 0,
-    tls: { cert, key },
-    fetch: () => Response.json({}),
-  });
-  expect(await firstReport(server)).toEqual(
-    failed("The certificate of Komodo isn't trusted."),
-  );
+  const authority = makeCertificate({ authority: true });
+  for (const { cert, key } of [
+    makeCertificate(),
+    makeCertificate({ signedBy: authority }),
+  ]) {
+    using server = Bun.serve({
+      port: 0,
+      tls: { cert, key },
+      fetch: () => Response.json({}),
+    });
+    expect(await firstReport(server)).toEqual(
+      failed("The certificate of Komodo isn't trusted."),
+    );
+  }
 });
 
 /** A Komodo that answers with what `replies` says about a request, and with "no such thing" otherwise. */
@@ -167,6 +172,60 @@ test("a change that worked stays one when Komodo has a problem right after it", 
   await restarting.server.stop(true);
 });
 
+test("an app that cuts off its own machine for a moment has still restarted", async () => {
+  let looks = 0;
+  const server = Bun.serve({
+    port: 0,
+    routes: {
+      "/execute/RestartStack": () => Response.json(done),
+      "/read/ListStackServices": () =>
+        Response.json([{ container: { name: "vpn" } }]),
+      // Komodo 2.4. Before that, the status was 500.
+      "/read/InspectContainer": () => {
+        looks++;
+        const error =
+          "Cannot inspect container: Server 'home' is not reachable";
+        return Response.json({ error, trace: [] }, { status: 409 });
+      },
+    },
+  });
+  const client = connect(server.url.href, "K_1", "S_1");
+  const realSleep = Bun.sleep;
+  const sleep = spyOn(Bun, "sleep").mockImplementation(() => realSleep(1));
+  await changeApp(client, app(), "restart", progress);
+  sleep.mockRestore();
+  expect(looks).toBe(3);
+  await server.stop(true);
+});
+
+test("Komodo can restart behind a proxy that says 404 in the meantime", async () => {
+  const asked: Record<string, number> = {};
+  const replies: Record<string, unknown> = {
+    RestartStack: { ...done, status: "InProgress" },
+    GetUpdate: {
+      ...done,
+      success: false,
+      logs: [{ stage: "Komodo shutdown", success: false }],
+    },
+    GetServerState: { status: "Ok" },
+  };
+  const server = Bun.serve({
+    port: 0,
+    fetch(request) {
+      const name = new URL(request.url).pathname.split("/").at(-1)!;
+      asked[name] = (asked[name] ?? 0) + 1;
+      // Traefik has no route to a container that is gone.
+      return name !== "RestartStack" && asked[name] === 1
+        ? new Response("404 page not found\n", { status: 404 })
+        : Response.json(replies[name]);
+    },
+  });
+  const client = connect(server.url.href, "K_1", "S_1");
+  await changeApp(client, app({ runsKomodo: true }), "restart", progress);
+  expect(asked).toEqual({ RestartStack: 1, GetUpdate: 2, GetServerState: 2 });
+  await server.stop(true);
+});
+
 test("a paused app starts again, although Docker refuses to start it", async () => {
   const asked: string[] = [];
   const answer = (name: string) => () => {
@@ -184,6 +243,23 @@ test("a paused app starts again, although Docker refuses to start it", async () 
   await server.stop(true);
 });
 
+test("an app isn't called started while a part of it has no container", async () => {
+  // Compose starts the containers that exist and calls that a success.
+  const { server, client } = fakeKomodo({
+    StartStack: () => done,
+    ListStackServices: () => [],
+  });
+  const services = [{ name: "jellyfin" }, { name: "database" }];
+  const partial = app({
+    actions: ["start"],
+    services: services as KnownApp["services"],
+  });
+  await expect(changeApp(client, partial, "start", progress)).rejects.toThrow(
+    "A part of Jellyfin is missing: database. Update the app to bring it back.",
+  );
+  await server.stop(true);
+});
+
 test("config that can't be applied names the reason, not the number of a record", async () => {
   const id = "6b2a0979a9e3643582f265ba";
   const failed = (stderr: string) => ({
@@ -192,7 +268,7 @@ test("config that can't be applied names the reason, not the number of a record"
     logs: [{ stage: "", success: false, stdout: "", stderr }],
   });
   const { server } = fakeKomodo({
-    RefreshResourceSyncPending: () => ({ info: {} }),
+    RefreshResourceSyncPending: () => ({ name: "home", info: {} }),
     RunSync: () =>
       failed(`ERROR: failed to deploy Stack 'a' | see update ${id}`),
     GetUpdate: () => failed("Error: port is already in use"),
@@ -213,7 +289,10 @@ test("config is applied only as the person saw it", async () => {
   let newest: string | undefined;
   let applied = 0;
   const { server } = fakeKomodo({
-    RefreshResourceSyncPending: () => ({ info: { pending_hash: newest } }),
+    RefreshResourceSyncPending: () => ({
+      name: "home-config",
+      info: { pending_hash: newest },
+    }),
     RunSync: () => {
       applied++;
       return done;
@@ -331,6 +410,93 @@ test("a machine doesn't seem offline while it connects to a Komodo that has just
   state = "Ok";
   await until(() => online.length > before);
   expect(online).not.toContain(false);
+  stop.abort();
+  await run;
+  await server.stop(true);
+});
+
+test("config isn't applied while nobody can tell what is new in Git", async () => {
+  let applied = 0;
+  const { server } = fakeKomodo({
+    // Komodo forgets the commit when it can't reach Git. Its next try may find a newer one.
+    RefreshResourceSyncPending: () => ({
+      name: "home",
+      info: {
+        remote_errors: [{ contents: "fatal: unable to access the repo" }],
+        pending_error: "Remote resources have errors. Cannot compute diffs.",
+      },
+    }),
+    RunSync: () => {
+      applied++;
+      return done;
+    },
+  });
+  const driver = komodoDriver({
+    url: server.url.href,
+    key: "K_1",
+    secret: "S_1",
+    machines: [],
+  });
+  await expect(driver.applyConfig("home", "aaaaaaa", progress)).rejects.toThrow(
+    "The config couldn't be read. fatal: unable to access the repo",
+  );
+  expect(applied).toBe(0);
+  await server.stop(true);
+});
+
+test("a removal that nobody has seen isn't applied, even without a new commit", async () => {
+  const update = (type: string, name: string, data: object) => ({
+    target: { type: "Stack", id: name },
+    data: { type, data },
+  });
+  const seen = update("Create", "jellyfin", {
+    name: "jellyfin",
+    proposed: `[[stack]]\nname = "jellyfin"`,
+  });
+  // Someone made this app in Komodo after its last look, and Git doesn't have it.
+  const unseen = update("Delete", "paperless", {
+    current: `[[stack]]\nname = "paperless"`,
+  });
+  let updates = [seen];
+  const source = () => ({
+    name: "home",
+    info: { pending_hash: "aaaaaaa", resource_updates: updates },
+  });
+  let applied = 0;
+  const { server } = fakeKomodo({
+    ...emptyKomodo,
+    ListFullResourceSyncs: () => [source()],
+    RefreshResourceSyncPending: () => {
+      updates = [seen, unseen];
+      return source();
+    },
+    RunSync: () => {
+      applied++;
+      return done;
+    },
+  });
+  const stop = new AbortController();
+  let shown = 0;
+  const driver = komodoDriver({
+    url: server.url.href,
+    key: "K_1",
+    secret: "S_1",
+    machines: [],
+  });
+  const run = driver.run(({ configSources }) => {
+    if (configSources) shown = configSources[0]!.changes.length;
+  }, stop.signal);
+  const until = async (count: number) => {
+    while (shown !== count) await Bun.sleep(5);
+  };
+  const apply = () => driver.applyConfig("home", "aaaaaaa", progress);
+
+  await until(1);
+  await expect(apply()).rejects.toThrow("There are other changes by now.");
+  expect(applied).toBe(0);
+  await until(2);
+  await apply();
+  expect(applied).toBe(1);
   stop.abort();
   await run;
   await server.stop(true);

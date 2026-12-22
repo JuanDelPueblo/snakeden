@@ -140,6 +140,26 @@ test("a second replica belongs to its app", () => {
   });
 });
 
+test("two apps never share an id, also when one is called like the other's spare name", () => {
+  const homelab = world({ web: {} });
+  const [stack] = homelab.stacks;
+  homelab.stacks.push({ ...stack!, id: "a2", name: "app-2" });
+  homelab.deployments = [
+    {
+      id: "d1",
+      name: "app",
+      info: { server_id: "s1", swarm_id: "", state: "not_deployed", image: "" },
+    } as unknown as Types.DeploymentListItem,
+  ];
+  expect(buildApps(homelab).map(({ id, source }) => `${source} ${id}`)).toEqual(
+    [
+      "stack home-server/app",
+      "stack home-server/app-2",
+      "deployment home-server/app-3",
+    ],
+  );
+});
+
 test("Komodo 2.3 doesn't tell the project of a container, its label does", () => {
   const old = world({ web: {} });
   old.stacks = [];

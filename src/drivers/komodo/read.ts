@@ -94,12 +94,19 @@ export function createReader(
 
     apps = buildApps(world);
     appsByKomodoId.clear();
-    for (const { id, name } of [...stacks, ...deployments]) {
-      const app = apps.find(
-        ({ komodoName, source }) => komodoName === name && source !== "outside",
-      );
-      if (app) appsByKomodoId.set(id, app);
-    }
+    const linkApps = (
+      source: KnownApp["source"],
+      items: { id: string; name: string }[],
+    ) => {
+      for (const { id, name } of items) {
+        const app = apps.find(
+          (one) => one.komodoName === name && one.source === source,
+        );
+        if (app) appsByKomodoId.set(id, app);
+      }
+    };
+    linkApps("stack", stacks);
+    linkApps("deployment", deployments);
     return {
       machines: describeMachines(),
       apps: apps.map(
@@ -195,7 +202,7 @@ export function createReader(
     for (const id of borrowed) if (!ids.has(id)) borrowed.delete(id);
   }
 
-  /** Komodo leaves labels out of its lists. They can't change, so each container is asked once. */
+  /** Komodo leaves labels out of its lists. They can't change, so each container is asked until it answers. */
   async function readDetails(containers: Types.ContainerListItem[]) {
     const listed = machinesById();
     const unknown = containers.filter(
@@ -208,10 +215,8 @@ export function createReader(
     const ask = async ({ id, name, server_id }: Types.ContainerListItem) => {
       const container = await client
         .read("InspectContainer", { server: server_id!, container: name })
-        // If the key may not look inside, asking again won't help. The app keeps a plain name.
-        .catch((error): Types.Container | undefined =>
-          isPassing(error) ? undefined : { Id: id },
-        );
+        // Also when the key may not look inside. The label for "never stop this" stays unknown then.
+        .catch(() => undefined);
       // Another container can have the same name by now.
       if (!container || container.Id !== id) return;
       details.set(id!, {
@@ -271,16 +276,14 @@ export function createReader(
       const known = stats.get(id);
       const [system, processes] = await Promise.all([
         client.read("GetSystemStats", { server: id }).catch(() => undefined),
-        known
-          ? undefined
-          : client
-              .read("ListSystemProcesses", { server: id })
-              .catch(() => undefined),
+        client
+          .read("ListSystemProcesses", { server: id })
+          .catch(() => undefined),
       ]);
       stats.set(id, {
         readAt: Date.now(),
         disk: system && appsDisk(system.disks),
-        startedAt: known?.startedAt ?? (processes && startTime(processes)),
+        startedAt: (processes && startTime(processes)) ?? known?.startedAt,
       });
     });
   }

@@ -7,6 +7,7 @@ import {
   type Report,
 } from "../../core/drivers.ts";
 import { logError } from "../../core/log.ts";
+import type { ConfigChange, ConfigSource } from "../../core/types.ts";
 import {
   type Client,
   connect,
@@ -16,6 +17,7 @@ import {
 } from "./api.ts";
 import type { KnownApp } from "./apps.ts";
 import { changeApp, finish, runAutomation } from "./changes.ts";
+import { translateSync } from "./config.ts";
 import { readableName } from "./labels.ts";
 import { followLogs } from "./logs.ts";
 import { createReader, type MachineEntry } from "./read.ts";
@@ -44,6 +46,7 @@ const returningTime = 20_000;
 /** One change in Komodo sends several messages within moments. */
 const settleTime = 300;
 const longestWait = 60_000;
+const noNames = { machines: new Map(), apps: new Map() };
 
 export function komodoDriver(
   options: Options,
@@ -61,6 +64,7 @@ export function komodoDriver(
   let wake = () => {};
   /** Whether the den has shown the apps at least once. */
   let hasShownApps = false;
+  let shownConfig: ConfigSource[] = [];
 
   function readSoon(part: Part) {
     due[part] = Math.min(due[part], performance.now() + settleTime);
@@ -107,6 +111,7 @@ export function komodoDriver(
           ]);
           if (signal.aborted) return;
           report(update);
+          shownConfig = update.configSources ?? shownConfig;
           if (
             apps.apps?.some(({ state }) => state === "starting") ||
             (isMissing && age < settlingTime)
@@ -214,11 +219,22 @@ export function komodoDriver(
     },
 
     async applyConfig(sync, commit, progress) {
+      const source = shownConfig.find(({ id }) => id === sync);
+      const seen = new Set(source?.changes.map(changeKey));
       try {
         progress.step("Looking for newer changes");
-        const { info } = await refreshSync(sync);
-        if (info?.pending_hash && info.pending_hash !== commit) {
-          throw newerChanges();
+        const refreshed = await refreshSync(sync);
+        const { pending_hash } = refreshed.info ?? {};
+        if (pending_hash && pending_hash !== commit) throw newerChanges();
+        // Without Git there is no commit to compare, and Komodo asks Git once more when it applies.
+        const { problem, changes } = translateSync(refreshed, noNames);
+        if (problem) throw new Problem(problem);
+        // Komodo's side can change without a commit, for example when someone makes an app there.
+        if (!changes.every((change) => seen.has(changeKey(change)))) {
+          throw new Problem(
+            "There are other changes by now. Look at them and apply again.",
+            409,
+          );
         }
         progress.step("Applying the changes");
         await finish(client, () => client.execute("RunSync", { sync }));
@@ -229,6 +245,8 @@ export function komodoDriver(
     },
   };
 }
+
+const changeKey = ({ kind, id }: ConfigChange) => `${kind} ${id}`;
 
 function checkVersion(version: string) {
   const [major = 0, minor = 0] = version.split(".").map(Number);

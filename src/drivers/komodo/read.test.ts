@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { Client } from "./api.ts";
 import { createReader } from "./read.ts";
 
@@ -8,7 +8,10 @@ const machines = [
 const patienceMs = 20;
 
 /** A Komodo with one app per container. `inspect` answers for a container's own details. */
-function setUp(inspect: (name: string) => Promise<Record<string, string>>) {
+function setUp(
+  inspect: (name: string) => Promise<Record<string, string>>,
+  more: Record<string, () => unknown> = {},
+) {
   const ids: Record<string, string> = { films: "1", music: "2" };
   const containers = () =>
     Object.entries(ids).map(([name, id]) => ({
@@ -37,6 +40,7 @@ function setUp(inspect: (name: string) => Promise<Record<string, string>>) {
     ListAllContainers: containers,
     ListAlerts: () => ({ alerts: [] }),
     GetSystemStats: () => ({ disks: [] }),
+    ...more,
   };
   const asked: string[] = [];
   const client = {
@@ -52,7 +56,7 @@ function setUp(inspect: (name: string) => Promise<Record<string, string>>) {
   const reader = createReader(client, machines, () => news++, patienceMs);
   const app = async (id: string) =>
     (await reader.apps()).apps?.find((one) => one.id === `home-server/${id}`);
-  return { ids, asked, app, news: () => news };
+  return { ids, asked, app, reader, news: () => news };
 }
 
 test("a container that hangs delays nothing but its own name", async () => {
@@ -98,4 +102,72 @@ test("an app keeps its name while its new container doesn't answer yet", async (
   next.resolve({ "homepage.name": "Cinema" });
   await Bun.sleep(5);
   expect((await app("films"))?.name).toBe("Cinema");
+});
+
+test("an app can't be stopped while the key may not see its labels", async () => {
+  let mayLook = false;
+  const { app } = setUp(async () => {
+    // Komodo 2.4. Before that, the status was 500.
+    if (!mayLook) throw { status: 403, server: true, result: { error: "" } };
+    return { "homepage.name": "Film night" };
+  });
+  for (let look = 0; look < 2; look++) {
+    expect((await app("films"))?.actions).toEqual(["restart", "update"]);
+  }
+  // Someone gives the key more rights.
+  mayLook = true;
+  expect(await app("films")).toMatchObject({
+    name: "Film night",
+    actions: ["stop", "restart", "update"],
+  });
+});
+
+test("an alert names its own app, not another one of the same name", async () => {
+  const { reader } = setUp(async () => ({}), {
+    ListDeployments: () => [
+      {
+        id: "d1",
+        name: "films",
+        info: {
+          server_id: "s1",
+          swarm_id: "",
+          state: "not_deployed",
+          image: "",
+        },
+      },
+    ],
+    ListAlerts: () => ({
+      alerts: [
+        {
+          _id: { $oid: "a1" },
+          ts: 0,
+          level: "WARNING",
+          target: { type: "Deployment", id: "d1" },
+          data: { type: "ContainerUnhealthy", data: { name: "films" } },
+        },
+      ],
+    }),
+  });
+  const { apps, alerts } = await reader.apps();
+  expect(alerts?.[0]?.appId).toBe("home-server/films-2");
+  expect(apps?.map(({ id }) => id)).toContain("home-server/films-2");
+});
+
+test("a restart of a machine shows even when nobody saw it offline", async () => {
+  let start_time = Date.parse("2026-05-01T06:00:00Z");
+  const { reader } = setUp(async () => ({}), {
+    ListSystemProcesses: () => [
+      { pid: 1, name: "systemd", start_time },
+      { pid: 2, name: "kthreadd", start_time },
+    ],
+  });
+  const startedAt = async () => (await reader.apps()).machines?.[0]?.startedAt;
+  expect(await startedAt()).toBe("2026-05-01T06:00:00.000Z");
+
+  // A small server is back before anybody looks.
+  start_time = Date.parse("2026-05-20T03:00:00Z");
+  const later = Date.now() + 6 * 60_000;
+  const clock = spyOn(Date, "now").mockImplementation(() => later);
+  expect(await startedAt()).toBe("2026-05-20T03:00:00.000Z");
+  clock.mockRestore();
 });

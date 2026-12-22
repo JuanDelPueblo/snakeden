@@ -47,9 +47,13 @@ export function statusOf(error: unknown): number | undefined {
 
 /** Whether Komodo may answer the same request a little later. The client uses 1 for "no answer". */
 export function isPassing(error: unknown): boolean {
-  const status = statusOf(error);
+  const { status, server } = requestError(error);
   return (
     status === 1 ||
+    // Traefik says this for a Komodo that restarts.
+    (status === 404 && !server) ||
+    // Komodo 2.4 says this while it can't reach the machine.
+    status === 409 ||
     status === 408 ||
     status === 429 ||
     (status !== undefined && status >= 500)
@@ -58,9 +62,10 @@ export function isPassing(error: unknown): boolean {
 
 /** Whether no answer came although the request may have arrived, so nobody knows what it did. */
 export function isLost(error: unknown): boolean {
-  const { server, error: cause } = requestError(error);
+  const { status, server, error: cause } = requestError(error);
   const { code = "" } = (cause ?? {}) as { code?: string };
-  return isPassing(error) && !server && !/refused/i.test(code);
+  const isRefused = status === 404 || /refused/i.test(code);
+  return isPassing(error) && !server && !isRefused;
 }
 
 /** Komodo blocks an address for a while after a few wrong keys, so these need a long pause. */

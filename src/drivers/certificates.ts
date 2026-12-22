@@ -4,7 +4,7 @@ export function certificateProblem(
   /** Of the error that `fetch` throws. */
   code: unknown,
 ): string | undefined {
-  if (typeof code !== "string" || !/CERT|SIGNED|ISSUER/.test(code)) {
+  if (typeof code !== "string" || !/CERT|SIGN|ISSUER/.test(code)) {
     return undefined;
   }
   if (code === "CERT_HAS_EXPIRED") {
