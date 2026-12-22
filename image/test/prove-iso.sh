@@ -93,7 +93,7 @@ for firmware in uefi bios; do
   start=$SECONDS
   vm_start "install-$firmware" $system $data $stick $second_stick
   sleep 75; screen "installing-$firmware"
-  off 1200
+  off 400
   result "Installed from the ISO without a hand ($firmware)" "$((SECONDS - start)) seconds"
   [ "$(sudo sha256sum "$WORK/data.raw")" = "$data_before" ] || fail "The other disk has changed"
   result "Disk with the pool after the installation ($firmware)" "the same, bit for bit"
