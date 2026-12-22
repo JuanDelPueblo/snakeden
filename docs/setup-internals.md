@@ -1,0 +1,97 @@
+# How setup works
+
+Setup turns a clean Debian machine into a working den. This page explains how it works and why. [Set up SnakeDen](setup.md) is the guide for people who run it.
+
+## The two halves
+
+`setup.sh` runs on the machine itself. It needs only what every Debian has. It checks the machine, offers to install Docker, and starts the second half.
+
+The second half is the library in `src/setup` with a thin command around it. It runs in a container that is removed when it ends. The container comes from the image `ghcr.io/juandelpueblo/snakeden:COMMIT_ID-setup`, which is the image of the den plus Docker's command line, Compose and Git. It uses the network of the machine, so it sees the machine's ports and addresses. It gets Docker's socket and the folder `/etc/snakeden` at the same path as on the machine, because Compose resolves paths on its own side and Docker opens them on the machine's side.
+
+## Check, plan, apply
+
+1. **Check** looks at the machine, at Docker, at Cloudflare and at the config repo. It changes nothing. Something that would make setup fail later stops it here, with every problem listed at once.
+2. **Plan** asks each step what it would change. A step answers with sentences, or with nothing when it is done. Setup shows the sentences and asks before it goes on.
+3. **Apply** goes through the steps in order. It asks each step again right before it runs, and once more after that. A step that still wants to change something then has failed.
+
+A step has no memory of its own. It looks at what is there, so a run that was interrupted continues, and a second run finds nothing to do.
+
+## What is on the machine
+
+| Place                                  | What it holds                                                                    |
+| -------------------------------------- | -------------------------------------------------------------------------------- |
+| `/etc/snakeden/answers.env`            | The answers, so that the next run doesn't ask again                              |
+| `/etc/snakeden/version`                | The version of setup, so that the next run uses the same one                     |
+| `/etc/snakeden/secrets/`               | The secrets that setup made or was given. Only root can open the folder.         |
+| `/etc/snakeden/secrets/apps/<app>.env` | Secrets of an app. Periphery sees this folder, so that Komodo can start the app. |
+| `/etc/snakeden/repo/`                  | A copy of the config repo                                                        |
+| `/etc/snakeden/backups/<part>/<time>/` | Backups from before a takeover or an update                                      |
+| `/etc/komodo/`                         | The folder in which Periphery works                                              |
+
+Secrets never go into the config repo. The Compose files name their secret files by their full path.
+
+## The config repo
+
+There is one folder per machine, and one folder per app inside it:
+
+```text
+README.md
+renovate.json
+cloud-server/traefik/compose.yaml
+cloud-server/komodo/compose.yaml
+cloud-server/snakeden/compose.yaml
+cloud-server/snakeden/machines.toml
+```
+
+Setup adds a file only when it is missing. A file that is already there wins, also when it differs from what setup would write. The versions of Traefik and Komodo are the ones in these files.
+
+Setup starts Traefik and Komodo itself, with Compose and the files in `/etc/snakeden/repo`. The den is an app in Komodo like any other, so it is updated like any other.
+
+## Komodo without a person
+
+Komodo's image contains its command line tool `km`. It writes to the database directly, so `docker exec CORE km create api-key --for admin snakeden-setup` gives an API key without a login. This works the same in Komodo 2.3.4 and 2.4.0. Whoever may use Docker on the machine is root there, so this opens nothing new.
+
+With that key, setup creates the user `snakeden` with the rights from [First start](architecture.md#first-start) and a key for it, registers the token of the config repo, and creates the repo `config` and the stack `snakeden`. The first server comes from Komodo's own setting `KOMODO_FIRST_SERVER_NAME`. Core and Periphery trust each other through the public keys in a volume that both use.
+
+## Certificates
+
+Traefik gets one certificate for the domain and every name below it, through a DNS record that it writes with the Cloudflare token. No port has to be open to the internet for that, and the public list of certificates doesn't show the names of the apps.
+
+## What exists already
+
+Setup recognises Traefik and Komodo by their images. By default it uses what it finds and leaves it alone. The den then gets the entry point, the certificate resolver and the network of the Traefik that is there.
+
+With `SNAKEDEN_TAKE_OVER=yes`, the part moves into the config repo, so that [an update](#updates-of-traefik-and-komodo) can look after it. A takeover never starts a container again:
+
+1. Setup reads the Compose files that the running containers name in their labels.
+2. It writes the same content for the config repo, with the project name in it, and with full paths instead of relative ones.
+3. It lets Compose resolve the old and the new files and compares the results. It also compares them with the running containers. Volumes, networks, images and settings must be equal.
+4. It backs up Komodo's database with `km database backup`, and the folder with the keys.
+5. It commits the file.
+
+Setup changes nothing and says what it found when a container wasn't made by Compose, when a file is missing or can't be resolved, when the results differ, or when a file has a secret written in it.
+
+## Updates of Traefik and Komodo
+
+`updatePart("traefik" | "komodo", options)` in `src/setup/update.ts` brings a part to the versions in the config repo:
+
+1. It gets the newest config repo and compares the images there with the running ones. It refuses an older Komodo and another major version of the database, because neither can read the data.
+2. It downloads the new images while the old ones still run.
+3. It stops the part and copies its volumes, its Compose file and its secrets into a backup.
+4. It starts the part with the new file and checks it. Komodo must answer with the new version, accept the key of the den and reach its server. Traefik must answer on its ports.
+5. If the check fails, it stops the part, puts the volumes back and starts the old file.
+
+Copying the volumes of a stopped database takes a moment in which Komodo is away, but the way back is exact for every database and every version. Komodo 2.4 rewrites its database and its key files at the first start, and Komodo 2.3 can read neither afterwards.
+
+## Joining
+
+A machine that joins runs only Periphery, which connects out to the Komodo that exists. It needs Komodo's address and an onboarding key from there. Setup asks that Komodo for its version and installs the same one.
+
+## Rejected alternatives
+
+- **Installing everything from the start script.** Shell can't be tested well, and TrueNAS and the helper need the same steps.
+- **Letting Komodo start itself and Traefik as stacks.** A failed update would take away the tool that could undo it.
+- **Logging in to Komodo with the first password.** It works only when setup made the password, so a takeover would need a person.
+- **Restoring Komodo with `km database restore`.** It doesn't empty the database first, and it has no answer to a changed database version.
+- **Remembering finished steps in a file.** The file would be wrong as soon as someone changes something by hand.
+- **Docker's command line in the image of the den.** It would double the size of every update, and the den has no use for it.
