@@ -33,6 +33,9 @@ for firmware in uefi bios; do
     "$image:stable" bootc install to-existing-root --acknowledge-destructive --skip-fetch-check \
     --root-ssh-authorized-keys /target/root/.ssh/authorized_keys --target-imgref "$image:stable" 2>&1 |
     tee "$answers/takeover-$firmware.txt"
+  # With BIOS, bootc leaves the EFI partition of Debian empty, and the service that
+  # updates the bootloader then fails on every start because it misses this folder.
+  on mkdir -p /boot/efi/EFI
   on 'df -h /; ls -la / /boot /boot/efi/EFI' || true
   before="$(boot_id)"
   on systemctl reboot || true
