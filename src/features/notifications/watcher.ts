@@ -64,9 +64,12 @@ export class Watcher {
         this.settling.set(id, now + settleMs);
       }
     }
-    for (const { status, target } of state.operations) {
-      if (status !== "running" || target.kind !== "app") continue;
-      this.settling.set(target.id, now + settleMs);
+    for (const { status, target, finishedAt = "" } of state.operations) {
+      if (target.kind !== "app") continue;
+      // A quick change can start and end between two looks.
+      const end = status === "running" ? now : Date.parse(finishedAt);
+      const until = Math.max(this.settling.get(target.id) ?? 0, end + settleMs);
+      if (end <= now) this.settling.set(target.id, until);
     }
 
     const problems = this.problems(state, now);

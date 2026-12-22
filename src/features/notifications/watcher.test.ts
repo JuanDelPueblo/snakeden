@@ -396,6 +396,20 @@ test("an app that is still unhealthy after a change that worked is news", () => 
   expect(heard).toEqual(["A pool needs you"]);
 });
 
+test("an app gets time to settle after a change that was over between two looks", () => {
+  const app = "home-server/wiki";
+  const older = operation(app, "succeeded", 3);
+  pass(minutes(1));
+  now += 4000;
+  state.operations = [operation(app, "succeeded", 3), older];
+  now -= 4000;
+  state.alerts = [alert({ source: "komodo", appId: app })];
+  pass(minutes(2));
+  expect(heard).toEqual([]);
+  pass(minutes(2));
+  expect(heard).toEqual(["A pool needs you"]);
+});
+
 test("a clock that gets set neither invents an outage nor hides one", () => {
   setOnline(false);
   pass(10);
