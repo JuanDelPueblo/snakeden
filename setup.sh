@@ -162,19 +162,26 @@ apt() {
   DEBIAN_FRONTEND=noninteractive apt-get -qq -o DPkg::Lock::Timeout=300 "$@" </dev/null
 }
 
+knows_docker() {
+  grep -rqs --include='*.list' --include='*.sources' --exclude=docker.sources \
+    '^[^#]*download\.docker\.com' /etc/apt/sources.list /etc/apt/sources.list.d
+}
+
 # As on https://docs.docker.com/engine/install/debian/
 install_docker() {
   say "Installing Docker"
   codename=$(system_value VERSION_CODENAME)
   source="https://download.docker.com/linux/$id"
   key=/etc/apt/keyrings/docker.asc
+  sources=/etc/apt/sources.list.d/docker.sources
   {
     apt update &&
       apt install -y ca-certificates curl >/dev/null &&
       install -m 0755 -d /etc/apt/keyrings &&
       curl -fsSL "$source/gpg" -o "$key" &&
       chmod a+r "$key" &&
-      cat >/etc/apt/sources.list.d/docker.sources <<END &&
+      # A second entry with another key would stop apt from doing anything on this machine.
+      { knows_docker || cat >"$sources"; } <<END &&
 Types: deb
 URIs: $source
 Suites: $codename

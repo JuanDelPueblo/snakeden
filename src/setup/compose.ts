@@ -1,4 +1,14 @@
-import { exists, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
+import {
+  exists,
+  mkdir,
+  open,
+  readFile,
+  rename,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { parseDocument } from "yaml";
 import { Problem } from "../core/drivers.ts";
@@ -255,7 +265,7 @@ export function bind(source: string, target: string, readOnly = false): string {
 export async function up(host: Host, path: string): Promise<void> {
   const folder = join(dirname(path), "../../..");
   const part = basename(dirname(path)) as Part;
-  const text = await withKnownImages(host, path);
+  const text = await withKnownImages(host, path, pinnedImage);
   const temporary = `${appliedFile(folder, part)}.starting`;
   if (text !== undefined) await writeWhole(temporary, text);
   try {
@@ -272,10 +282,47 @@ export async function up(host: Host, path: string): Promise<void> {
   }
 }
 
+type InspectedImage = {
+  Id: string;
+  RepoDigests?: string[] | null;
+  Descriptor?: { digest: string };
+};
+
+/**
+ * A name for exactly the image that a container has. A tag such as "mongo:8" means another image
+ * once somebody downloads the newest one, and Compose would start that.
+ */
+export async function pinnedImage(
+  host: Host,
+  container: Container,
+): Promise<string> {
+  const { Config, Image } = container;
+  const inspectImage = async (name: string) => {
+    const { code, out } = await host.run([
+      ...["docker", "image", "inspect", "--format", "{{json .}}", name],
+    ]);
+    return code === 0 ? (JSON.parse(out) as InspectedImage) : undefined;
+  };
+  if (Config.Image.includes("@")) return Config.Image;
+  if ((await inspectImage(Config.Image))?.Id === Image) return Config.Image;
+  const known = await inspectImage(Image);
+  const repository = known?.RepoDigests?.find(
+    (entry) => parseImage(entry).name === parseImage(Config.Image).name,
+  );
+  // In Docker's newer image store the ID is the digest, and an image without a tag can be missing.
+  const digest =
+    repository?.split("@")[1] ?? (known ? known.Descriptor?.digest : Image);
+  if (digest) return `${Config.Image}@${digest}`;
+  throw new Problem(
+    `${Config.Image} means another image now than the one that ${nameOf(container)} runs with. Give the old one its name back with: docker tag ${Image} ${Config.Image}`,
+  );
+}
+
 /** The file with the images that the part has now. Undefined when they are the ones in the file. */
 async function withKnownImages(
   host: Host,
   path: string,
+  imageOf: (host: Host, container: Container) => Promise<string>,
 ): Promise<string | undefined> {
   const file = await resolved(host, await placeOf(path));
   const folder = join(dirname(path), "../../..");
@@ -294,12 +341,22 @@ async function withKnownImages(
     }
   }
   for (const container of await containersOf(host, file.name)) {
-    known.set(serviceOf(container), container.Config.Image);
+    if (!(serviceOf(container) in file.services)) continue;
+    known.set(serviceOf(container), await imageOf(host, container));
   }
-  const document = parseDocument(await Bun.file(path).text());
+  return withImages(await Bun.file(path).text(), file, known);
+}
+
+/** Undefined when these are the images in the file already. */
+export function withImages(
+  text: string,
+  file: Resolved,
+  images: Map<string, string | undefined>,
+): string | undefined {
+  const document = parseDocument(text);
   let changed = false;
   for (const [service, { image }] of Object.entries(file.services)) {
-    const now = known.get(service);
+    const now = images.get(service);
     if (!now || now === image) continue;
     document.setIn(["services", service, "image"], now);
     changed = true;
@@ -399,11 +456,82 @@ export async function markRunning(
   part: Part,
   path: string,
 ): Promise<void> {
-  const text = await withKnownImages(host, path);
+  const text = await withKnownImages(
+    host,
+    path,
+    async (_, { Config }) => Config.Image,
+  );
   await writeWhole(
     appliedFile(folder, part),
     text ?? (await Bun.file(path).text()),
   );
+}
+
+/** A lock is alive as long as somebody touches it. The number of a process says nothing across containers. */
+const beat = 2000;
+const quiet = 10_000;
+const dead = 60_000;
+
+/** Takes a moment for a lock that isn't old, so that setup can go on right after it was stopped. */
+async function stateOf(lock: string): Promise<"alive" | "dead" | "gone"> {
+  const touched = () =>
+    stat(lock).then(
+      ({ mtimeMs }) => mtimeMs,
+      () => undefined,
+    );
+  const start = Date.now();
+  const first = await touched();
+  if (first === undefined) return "gone";
+  if (Math.abs(start - first) > dead) return "dead";
+  for (;;) {
+    await Bun.sleep(500);
+    const now = await touched();
+    if (now === undefined) return "gone";
+    if (now !== first) return "alive";
+    if (Date.now() - start > quiet) return "dead";
+  }
+}
+
+/** Only one at a time changes what runs. `name` is for what may happen inside of something else. */
+export async function withLock<T>(
+  folder: string,
+  work: () => Promise<T>,
+  name = "update.lock",
+): Promise<T> {
+  const path = join(folder, name);
+  const id = crypto.randomUUID();
+  await mkdir(folder, { recursive: true, mode: 0o700 });
+  const create = () =>
+    writeFile(path, id, { flag: "wx", mode: 0o600 }).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "EEXIST") return false;
+        throw error;
+      },
+    );
+
+  if (!(await create())) {
+    const state = await stateOf(path);
+    if (state === "dead") await rm(path, { force: true });
+    // Two can find the same dead lock. The last one to write its name has it.
+    const taken = state !== "alive" && (await create());
+    if (taken) await Bun.sleep(200);
+    if (!taken || (await readFile(path, "utf8").catch(() => "")) !== id) {
+      throw new Problem(
+        "Another setup or update is running. Wait until it's done.",
+      );
+    }
+  }
+  const timer = setInterval(() => {
+    const now = new Date();
+    utimes(path, now, now).catch(() => {});
+  }, beat);
+  try {
+    return await work();
+  } finally {
+    clearInterval(timer);
+    await rm(path, { force: true });
+  }
 }
 
 /** Nobody ever sees half a file, also when the power fails. */

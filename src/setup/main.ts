@@ -11,6 +11,7 @@ import {
   toAnswers,
 } from "./answers.ts";
 import { checkMachine, tailscaleAddress } from "./checks.ts";
+import { withLock } from "./compose.ts";
 import { findExisting, needsCloudflareToken } from "./existing.ts";
 import { host } from "./host.ts";
 import { newSteps } from "./install.ts";
@@ -163,7 +164,8 @@ async function install({
     }
   }
   say("");
-  await apply(steps, say);
+  // Two at once would make different passwords for the same database.
+  await withLock(folder, () => apply(steps, say), "setup.lock");
   say(`\n${addressText(answers)}`);
   say(
     `To see the password, run: sudo grep DEN_PASSWORD ${folder}/${secretFiles.den}`,

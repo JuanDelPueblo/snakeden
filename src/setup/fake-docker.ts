@@ -69,7 +69,7 @@ export function container(
   };
 }
 
-/** Answers `docker ps`, `inspect` and `cp`. `files` are the files inside every container. */
+/** Answers `docker ps`, `inspect`, `image inspect` and `cp`. `files` are the files inside every container. */
 export function fakeDocker(
   containers: Container[],
   files: Record<string, string> = {},
@@ -98,6 +98,14 @@ export function fakeDocker(
             ),
           ),
         );
+      }
+      if (command === "image") {
+        const known = containers.find(({ Config }) =>
+          args.includes(Config.Image),
+        );
+        return known
+          ? answer(JSON.stringify({ Id: known.Image }))
+          : { code: 1, out: "", error: "No such image" };
       }
       const path = args.at(-2)?.split(":")[1] ?? "";
       const content = files[path];

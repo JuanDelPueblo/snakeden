@@ -85,21 +85,21 @@ With `SNAKEDEN_TAKE_OVER=yes`, the part moves into the config repo, so that [an 
 4. It makes a backup. For Komodo, this is the database, with `km database backup`, and the folder with the keys. For Traefik, it is the certificates. The old Compose file is in it too.
 5. It commits the file.
 
-Setup changes nothing and says what it found when a container wasn't made by Compose, when there are several Compose files, when a file is missing or can't be resolved, when the results differ, or when a file has a secret written in it.
+Setup changes nothing and says what it found when a container wasn't made by Compose, when there are several Compose files, when a file is missing or can't be resolved, when the results differ, when Traefik and Komodo are in the same Compose project, or when a file has a secret written in it.
 
 ## Updates of Traefik and Komodo
 
 `updatePart("traefik" | "komodo", options)` in `src/setup/update.ts` brings a part to the versions in the config repo:
 
-1. It gets the newest config repo and compares the images there with the running ones. It refuses an older Komodo and another major version of the database, because neither can read the data.
+1. It gets the newest config repo and compares the images there with the running ones. It refuses an older Komodo and another major version of the database, because neither can read the data. It also refuses when it couldn't go back: when Komodo's database is in another Compose project, when Komodo's key is only inside its container, or when a running container of something else writes to the same data.
 2. It downloads the new images while the old ones still run.
 3. It stops the part and copies its volumes, its Compose file and its secrets into a backup.
 4. It starts the part with the new file and checks it. Komodo must answer with the new version, accept the key of the den and reach its server. Traefik must answer on its ports. Only what worked before the update has to work after it.
 5. If the check fails, it stops the part, puts the volumes back and starts the old file.
 
-Before it stops anything, setup writes down what it is doing in `applied/<part>.update.json`. After an interruption, the next `update` of this part or the next normal run reads that file. It keeps the old or the new version if one of them runs and passes the check. Otherwise it goes back to the old one.
+Before it stops anything, setup writes down what it is doing in `applied/<part>.update.json`. After an interruption, the next `update` of this part or the next normal run reads that file. It keeps the old or the new version if one of them runs and passes the check. Otherwise it goes back to the old one. The new version may have run for days by then, so setup first keeps its data in the folder `new-data` of the backup. The file also says whether the old data is back already. From then on, setup never puts it back a second time, because the old version may have written something new.
 
-A normal run of setup never changes a version. It starts a part again when other settings in its file have changed, but with the images that it has.
+A normal run of setup never changes a version. It starts a part again when other settings in its file have changed, but with the images that it has. When the tag of such an image means a newer one by now, setup names the old one by its digest.
 
 Copying the volumes of a stopped database takes a moment in which Komodo is away, but the way back is exact for every database and every version. Komodo 2.4 rewrites its database and its key files at the first start, and Komodo 2.3 can read neither afterwards.
 
@@ -114,6 +114,7 @@ Setup is only for the machine with the den. The others join with "Add machine", 
 - **Networks don't separate the den from the machine itself.** An app with `network_mode: host` and every user who can log in to the machine can reach the den without Traefik, and guess the password without waiting.
 - **The user `snakeden` in Komodo can become an administrator there.** Its right Inspect shows the environment of every container on the machine. In it are the secrets of Komodo itself, with the first password of its administrator, and the Cloudflare token of Traefik. The same goes for everyone else who has this right for the server. Mounted files would prevent that, as they do for the den. They aren't used here yet.
 - **`SNAKEDEN_LISTEN=tailscale` isn't a firewall.** Traefik listens only on the Tailscale address. A machine in the same local network segment can still send packets for that address to this machine, and Docker passes them on. Add a firewall rule if you don't trust the machines in that segment.
+- **Going back resets every folder that a part can write to.** That includes folders of the machine that other programs use. Only `/var/log` and the folders of the system are left out. Other services in the Compose project of Traefik or Komodo stop and go back with it.
 - **A list of names decides what looks like a secret.** A takeover refuses a Compose file with a value behind a name such as `PASSWORD`, `TOKEN` or `API_KEY`. It can't recognise a secret with a harmless name, so read the file before you agree.
 
 ## Rejected alternatives

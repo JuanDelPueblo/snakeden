@@ -9,6 +9,7 @@ import {
   up,
   updateMarker,
   upToDate,
+  withLock,
   type Container,
 } from "./compose.ts";
 import { komodoOf, proxyOf } from "./existing.ts";
@@ -384,8 +385,11 @@ export function startPart(
       }
       // Docker would make it for Komodo's own backups, but open to everyone.
       await mkdir(`${folder}/backups`, { recursive: true, mode: 0o700 });
-      if (!(await upToDate(host, path))) await up(host, path);
-      await markRunning(host, folder, part, path);
+      // An update must not copy the data while this starts the part.
+      await withLock(folder, async () => {
+        if (!(await upToDate(host, path))) await up(host, path);
+        await markRunning(host, folder, part, path);
+      });
     },
   };
 }

@@ -5,7 +5,10 @@ import {
   bind,
   type Container,
   environmentOf,
+  findContainers,
+  labels,
   type Mount,
+  nameOf,
   output,
   parseImage,
 } from "./compose.ts";
@@ -59,13 +62,30 @@ export function sourcesOf(containers: Container[], folder: string): Source[] {
       });
     }
   }
-  return [...found.values()].map((source, index) => ({
+  // A folder inside another one is in the copy of that one already. Putting it back a second time
+  // would fail, because the first time replaces it.
+  const all = [...found.values()];
+  const outer = all.filter(
+    ({ type, from }) =>
+      type === "volume" ||
+      !all.some(
+        (other) =>
+          other.type === "bind" &&
+          other.from !== from &&
+          isBelow(from, other.from),
+      ),
+  );
+  return outer.map((source, index) => ({
     ...source,
     file: `${index + 1}.tar`,
   }));
 }
 
-const system = ["/proc", "/sys", "/dev", "/run", "/var/run", "/etc/komodo"];
+/** Also what other programs of the machine write, and what is the same everywhere. */
+const system = [
+  ...["/proc", "/sys", "/dev", "/run", "/var/run", "/var/log"],
+  ...["/etc/localtime", "/etc/timezone"],
+];
 
 function holdsData(mount: Mount, folder: string): boolean {
   if (!mount.RW) return false;
@@ -74,17 +94,44 @@ function holdsData(mount: Mount, folder: string): boolean {
   if (mount.Type === "volume") return mount.Name !== undefined;
   return (
     mount.Type === "bind" &&
-    mount.Source !== "/" &&
+    // The apps are in there. Only the folders in it that Komodo itself uses are copied.
+    !["/", "/etc/komodo"].includes(mount.Source) &&
     !mount.Source.endsWith(".sock") &&
     ![...system, folder].some((path) => isBelow(mount.Source, path))
   );
 }
 
-const isBelow = (path: string, parent: string) =>
+export const isBelow = (path: string, parent: string) =>
   path === parent || path.startsWith(`${parent}/`);
 
+/**
+ * The name of a running container outside of the project that writes to the same data. It can't stop
+ * for the copy, and going back would take away what it wrote in the meantime.
+ */
+export async function otherWriter(
+  host: Host,
+  project: string,
+  sources: Source[],
+): Promise<string | undefined> {
+  const other = (await findContainers(host)).find(
+    ({ State, Config, Mounts }) =>
+      State.Running &&
+      Config.Labels?.[labels.project] !== project &&
+      Mounts.some(
+        ({ Type, Name, Source, RW }) =>
+          RW &&
+          sources.some(({ type, from }) =>
+            type === "volume"
+              ? Type === "volume" && Name === from
+              : Type === "bind" && isBelow(Source, from),
+          ),
+      ),
+  );
+  return other && nameOf(other);
+}
+
 /** Runs a script as root that sees the sources as /from/1.tar and so on, and the backup as /backup. */
-function withSources(
+async function withSources(
   host: Host,
   image: string,
   target: string,
@@ -98,10 +145,14 @@ function withSources(
       ? bind(from, `/from/${file}`, readOnly)
       : `type=volume,source=${from},target=/from/${file},volume-nocopy${readOnly ? ",readonly" : ""}`,
   ]);
+  // When setup is stopped, its container goes on and would write between the new files.
+  const name = `snakeden-copy-${Bun.hash(target).toString(36)}`;
+  await host.run(["docker", "rm", "--force", name]);
   return output(
     host,
     [
-      ...["docker", "run", "--rm", "--network", "none", "--user", "0"],
+      ...["docker", "run", "--rm", "--name", name],
+      ...["--network", "none", "--user", "0"],
       ...["--entrypoint", "sh", "--pull", "never", ...mounts],
       ...["--mount", bind(target, "/backup")],
       ...[image, "-euc", script, "sh", ...sources.map(({ file }) => file)],

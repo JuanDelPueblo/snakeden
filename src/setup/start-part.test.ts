@@ -3,7 +3,7 @@ import { exists, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
-import { appliedFile, updateMarker } from "./compose.ts";
+import { appliedFile, updateMarker, withLock } from "./compose.ts";
 import { container, fakeDocker } from "./fake-docker.ts";
 import { startPart } from "./install.ts";
 import { checkTakeover } from "./takeover.ts";
@@ -150,3 +150,42 @@ test("a part with an interrupted update can't be taken over", async () => {
     why: expect.stringContaining("an update of it was interrupted"),
   });
 });
+
+test("Traefik and Komodo in one Compose project can't be taken over", async () => {
+  const { host } = await stepWith([
+    container("home-traefik-1", { image: "traefik:v3.7" }),
+    container("home-core-1", { image: "ghcr.io/moghtech/komodo-core:2.3.4" }),
+  ]);
+  const existing = {
+    part: "traefik" as const,
+    project: "home",
+    ours: false,
+    files: ["/opt/home/compose.yaml"],
+    workingFolder: "/opt/home",
+    services: [],
+  };
+  const target = { host, folder, path: join(folder, "repo", file) };
+  expect(await checkTakeover(existing, target)).toEqual({
+    why: expect.stringContaining("in the same Compose project"),
+  });
+});
+
+test("doesn't start a part while an update copies its data", async () => {
+  const { step, started } = await stepWith([core(false)]);
+  await withLock(folder, async () => {
+    await expect(step.apply()).rejects.toThrow("update is running");
+  });
+  expect(started).toEqual([]);
+  await step.apply();
+  expect(started).toHaveLength(1);
+});
+
+test("goes on right after setup was stopped", async () => {
+  const { step, started } = await stepWith([core(false)]);
+  await write(
+    join(folder, "update.lock"),
+    "a run that nobody touches any more",
+  );
+  await step.apply();
+  expect(started).toHaveLength(1);
+}, 20_000);

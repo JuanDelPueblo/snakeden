@@ -3,8 +3,18 @@ import type { Resolved } from "./compose.ts";
 import { container } from "./fake-docker.ts";
 import { refuse } from "./update.ts";
 
+const keys = {
+  Type: "volume",
+  Name: "keys",
+  Source: "/var/lib",
+  Destination: "/config/keys",
+  RW: true,
+};
 const running = (mongo = "mongo:8.0.40", environment = {}) => [
-  container("komodo-core-1", { image: "ghcr.io/moghtech/komodo-core:2.4.0" }),
+  container("komodo-core-1", {
+    image: "ghcr.io/moghtech/komodo-core:2.4.0",
+    mounts: [keys],
+  }),
   container("komodo-mongo-1", { image: mongo, environment }),
 ];
 const file = (
@@ -63,6 +73,21 @@ test("knows the major version of a database whose tag doesn't say it", () => {
     running("mongo:latest", { MONGO_VERSION });
   expect(refusal(next, latest("8.0.40"))).toBeUndefined();
   expect(refusal(next, latest("7.0.1"))).toContain("Another major version");
+});
+
+test("refuses when Komodo's database is somewhere else, because nobody could go back", () => {
+  const [core] = running();
+  expect(refusal(file(":2.4.1"), [core!])).toContain(
+    "isn't in the same Compose project",
+  );
+});
+
+test("refuses when an update would lose Komodo's key with its container", () => {
+  const [core, mongo] = running();
+  const without = { ...core!, Mounts: [] };
+  expect(refusal(file(":2.4.1"), [without, mongo!])).toContain(
+    "docker cp komodo-core-1:/config/keys",
+  );
 });
 
 test("a file without Core must not replace a whole Komodo", () => {
