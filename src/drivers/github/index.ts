@@ -91,10 +91,10 @@ export function githubDriver(
   const idOf = (number: number) => `${repo}#${number}`;
   const numberOf = (id: string) => Number(id.slice(repo.length + 1));
 
-  const isFromBot = ({ user, head }: Pull) =>
+  const isFromBot = ({ user, head, base }: Pull) =>
     user?.login.toLowerCase() === bot.toLowerCase() &&
-    // A copy of the repository belongs to someone else.
-    head.repo?.full_name.toLowerCase() === repo.toLowerCase();
+    // A copy of the repository belongs to someone else. Its own name can be newer than `repo`.
+    head.repo?.full_name === base.repo.full_name;
 
   async function read() {
     const pulls: Pull[] = [];

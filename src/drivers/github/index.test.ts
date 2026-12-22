@@ -130,6 +130,15 @@ test("only the bot can propose, and only in the repository itself", async () => 
   expect(den.state.updates).toEqual([]);
 });
 
+test("a repository that got a new name on GitHub still has its versions", async () => {
+  github.rename("Example/servers");
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  await den.accept(id, commit);
+  expect(await github.file(films)).toContain("10.11.5");
+});
+
 test("what speaks against a proposal is said before anyone tries, and refused again", async () => {
   const completed = { workflow_id: 1, event: "push", status: "completed" };
   const cases: [string, () => Promise<string>][] = [

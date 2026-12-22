@@ -54,6 +54,8 @@ export async function fakeGithub(
   const commitOf = async (name: string) =>
     (await git("rev-parse", name)).trim();
 
+  /** The old name still leads here after another one was given. */
+  let fullName = repo;
   const pulls = new Map<number, FakePull>();
   const statuses = new Map<string, Status[]>();
   const runs = new Map<string, Run[]>();
@@ -116,7 +118,11 @@ export async function fakeGithub(
         sha: await commitOf(pull.branch),
         repo: { full_name: pull.from },
       },
-      base: { ref: "main", sha: await commitOf("main") },
+      base: {
+        ref: "main",
+        sha: await commitOf("main"),
+        repo: { full_name: fullName },
+      },
     };
   }
 
@@ -265,7 +271,7 @@ export async function fakeGithub(
         author = "renovate[bot]",
         title = "Update a Docker tag",
         body = "",
-        from = repo,
+        from = fullName,
         draft = false,
       }: NewPull,
     ) {
@@ -294,6 +300,9 @@ export async function fakeGithub(
       await git("checkout", "main");
       if (branch === "main") await onPush(folder);
       return commitOf(name);
+    },
+    rename: (next: string) => {
+      fullName = next;
     },
     /** Takes the newest commit of the main branch back, as a forced push does. */
     dropCommit: () => git("reset", "--hard", "main~1"),

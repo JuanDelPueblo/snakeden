@@ -9,7 +9,7 @@ export type Pull = {
   body: string | null;
   user: { login: string } | null;
   head: { sha: string; repo: { full_name: string } | null };
-  base: { ref: string };
+  base: { ref: string; repo: { full_name: string } };
 };
 
 /** Only the answer about a single pull request has these. */
