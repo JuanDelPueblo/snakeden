@@ -63,7 +63,7 @@ export type App = {
    * Git has for the app.
    */
   settingsInGit?: { otherChanges?: OtherChanges };
-  /** Nothing is left of it on its machine, so "start" makes it from what Git has now. */
+  /** Nothing is left of it, or a part has never run, so "start" makes it from what Git has now. */
   startInstalls?: true;
   /** The actions that make sense for this app. SnakeDen never offers to stop what it depends on. */
   actions: AppAction[];

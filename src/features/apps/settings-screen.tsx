@@ -32,6 +32,7 @@ import {
   isChanged,
   openDraft,
   rebase,
+  takesBack,
   textOf,
   toForm,
   toText,
@@ -393,6 +394,10 @@ function FileEditor({
   const [isUnreadable, setUnreadable] = useState(false);
   const section = useRef<HTMLElement>(null);
   const canBeForm = useMemo(() => openDraft(git).edit.by === "form", [git]);
+  const isUndoing = useMemo(
+    () => newer !== undefined && takesBack(draft, newer),
+    [draft, newer],
+  );
 
   if (git.others.length > 0) {
     return (
@@ -462,7 +467,7 @@ function FileEditor({
             </div>
           }
         >
-          {edit.by === "text" && "Keeping your changes undoes the ones in Git."}
+          {isUndoing && "Keeping your changes undoes the ones in Git."}
         </ProblemNote>
       )}
       {isUnreadable && (

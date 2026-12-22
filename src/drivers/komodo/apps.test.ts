@@ -160,12 +160,17 @@ test("two apps never share an id, also when one is called like the other's spare
   );
 });
 
-test("a start installs what Git has only when nothing is left of the app", () => {
+test("a start installs what Git has only when a part of the app has never run", () => {
   const exited = { state: "exited", status: "Exited (0) 2 hours ago" };
   expect(only(world({ web: exited }, "stopped"))).not.toHaveProperty(
     "startInstalls",
   );
   expect(only(world({ web: { missing: true } }, "down"))).toMatchObject({
+    actions: ["start"],
+    startInstalls: true,
+  });
+  const failed = { state: "created", status: "Created" };
+  expect(only(world({ web: failed }, "stopped"))).toMatchObject({
     actions: ["start"],
     startInstalls: true,
   });

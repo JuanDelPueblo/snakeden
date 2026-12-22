@@ -1,6 +1,10 @@
 import { expect, spyOn, test } from "bun:test";
 import { contentId } from "../../core/content-id.ts";
-import type { DriverUpdate } from "../../core/drivers.ts";
+import {
+  type DriverUpdate,
+  type NewVersion,
+  Problem,
+} from "../../core/drivers.ts";
 import { makeCertificate } from "../truenas/fake-certificates.ts";
 import { connect } from "./api.ts";
 import type { KnownApp } from "./apps.ts";
@@ -318,7 +322,11 @@ test("new settings are started only from a commit that has them, and only as the
   type Side = [hash: string, contents: string];
   async function install(
     [before, after]: [Side, Side],
-    more: { known?: string; app?: Partial<KnownApp> } = {},
+    more: {
+      known?: string;
+      app?: Partial<KnownApp>;
+      findIn?: NonNullable<NewVersion["settings"]>["findIn"];
+    } = {},
   ) {
     [info.latest_hash, inGit.contents] = before;
     info.deployed_hash = "0000000";
@@ -335,12 +343,14 @@ test("new settings are started only from a commit that has them, and only as the
         undeployed: more.known,
         settings: {
           contents: { [file]: contentId(compose("new")) },
-          findIn: async (commit) =>
-            commit === "aaaaaaa"
-              ? "exact"
-              : commit === "bbbbbbb"
-                ? "older"
-                : undefined,
+          findIn:
+            more.findIn ??
+            (async (commit) =>
+              commit === "aaaaaaa"
+                ? "exact"
+                : commit === "bbbbbbb"
+                  ? "older"
+                  : undefined),
         },
         accept: async (runs) => {
           calls.push(`accept ${runs}`);
@@ -396,6 +406,31 @@ test("new settings are started only from a commit that has them, and only as the
   expect(await install([old, ["bbbbbbb", compose("newer")]])).toMatchObject({
     calls: [accepted],
     problem: more,
+  });
+
+  // GitHub is what doesn't answer, so nobody has to look at Komodo.
+  const newest: Side = ["bbbbbbb", compose("new")];
+  const refusal = new Problem("GitHub doesn't accept the token.");
+  expect(
+    await install([old, newest], { findIn: () => Promise.reject(refusal) }),
+  ).toMatchObject({
+    calls: [accepted],
+    problem:
+      "Git has the new settings, but Jellyfin isn't using them yet. GitHub doesn't accept the token.",
+  });
+  // It stops answering only after the start.
+  let questions = 0;
+  expect(
+    await install([old, newest], {
+      findIn: async () => {
+        if (++questions === 1) return "older";
+        throw refusal;
+      },
+    }),
+  ).toMatchObject({
+    calls: [accepted],
+    problem:
+      "Jellyfin has started, but nobody can tell yet if it uses the new settings. GitHub doesn't accept the token.",
   });
 
   deployWorks = false;
@@ -532,10 +567,33 @@ test("a paused app starts again, although Docker refuses to start it", async () 
     UnpauseStack: answer("UnpauseStack"),
     StartStack: answer("StartStack"),
   });
-  const container = { name: "jellyfin", service: "jellyfin", paused: true };
+  const name = "jellyfin";
+  const container = { name, service: name, paused: true };
   const paused = app({ actions: ["start"], containers: [container] });
   await changeApp(client, paused, "start", progress);
   expect(asked).toEqual(["UnpauseStack", "StartStack"]);
+  await server.stop(true);
+});
+
+test("an app whose last start failed starts from Git, and not with what it was given then", async () => {
+  const asked: string[] = [];
+  const answer = (name: string) => () => {
+    asked.push(name);
+    return done;
+  };
+  const { server, client } = fakeKomodo({
+    DeployStack: answer("DeployStack"),
+    StartStack: answer("StartStack"),
+  });
+  const name = "jellyfin";
+  const container = { name, service: name, paused: false };
+  const failed = app({
+    actions: ["start"],
+    containers: [container],
+    startInstalls: true,
+  });
+  await changeApp(client, failed, "start", progress);
+  expect(asked).toEqual(["DeployStack"]);
   await server.stop(true);
 });
 

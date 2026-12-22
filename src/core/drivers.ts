@@ -188,7 +188,8 @@ export interface UpdatesDriver extends Driver {
   saveSettings(change: SettingsChange, progress: Progress): Promise<string>;
   /**
    * Whether a commit is the one that brought these settings ("exact"), or builds on it ("older").
-   * Undefined when it doesn't have them. The start of the commit's own id is enough.
+   * Undefined when it doesn't have them. The start of the commit's own id is enough. Rejects with a
+   * `Problem` when nobody can tell now.
    */
   findSettings(
     id: string,

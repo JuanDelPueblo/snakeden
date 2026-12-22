@@ -157,7 +157,7 @@ export function requestProblem(error: unknown, repo: string): Problem {
   const { status, message, cause, isRateLimit } = error;
   const text = () => {
     if (isRateLimit) {
-      return "GitHub wants fewer requests. SnakeDen asks again in a few minutes.";
+      return "GitHub wants fewer requests. It should answer again in a few minutes.";
     }
     switch (status) {
       case undefined:

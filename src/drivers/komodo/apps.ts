@@ -16,6 +16,8 @@ export type ContainerView = {
   state: RunState;
   /** Somebody paused it with Docker or Komodo. It counts as stopped, but "start" alone fails. */
   paused: boolean;
+  /** It has never run, for example because Docker couldn't start it. */
+  isNew: boolean;
   /** The container did its job and isn't meant to run on, such as a database migration. */
   finished: boolean;
   /** Komodo has told the labels. */
@@ -262,12 +264,27 @@ function describe(found: {
   const runsPeriphery = images.some((image) =>
     isImage(image, "komodo-periphery"),
   );
+  const actions = actionsFor({
+    source,
+    state,
+    swarm: found.swarm,
+    runsKomodo,
+    runsPeriphery,
+    mustKeepRunning:
+      images.some((image) => isImage(image, "traefik", "snakeden")) ||
+      services.some(({ labels }) => "komodo.skip" in labels) ||
+      containers.some(({ labelsKnown }) => !labelsKnown),
+  });
 
   return {
     id: `${found.machineId}/${found.komodoName}`,
+    // A container that has never run can be left from a deploy that failed, with settings that Git
+    // doesn't have anymore.
     ...(source === "stack" &&
-      state === "stopped" &&
-      containers.length === 0 && { startInstalls: true }),
+      actions.includes("start") &&
+      (containers.length === 0 || containers.some(({ isNew }) => isNew)) && {
+        startInstalls: true,
+      }),
     machineId: found.machineId,
     ...present(found.komodoName, services),
     state,
@@ -277,17 +294,7 @@ function describe(found: {
       state,
     })),
     updateAvailable: found.updateAvailable,
-    actions: actionsFor({
-      source,
-      state,
-      swarm: found.swarm,
-      runsKomodo,
-      runsPeriphery,
-      mustKeepRunning:
-        images.some((image) => isImage(image, "traefik", "snakeden")) ||
-        services.some(({ labels }) => "komodo.skip" in labels) ||
-        containers.some(({ labelsKnown }) => !labelsKnown),
-    }),
+    actions,
     source,
     komodoName: found.komodoName,
     server: found.server,
@@ -356,6 +363,7 @@ function viewContainer(
     image: imageOf(item),
     state: containerState(item.state, status, crashing.has(id)),
     paused: item.state === "paused",
+    isNew: item.state === "created",
     finished:
       status.startsWith("Exited (0)") &&
       !["always", "unless-stopped"].includes(restartPolicy),

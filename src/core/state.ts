@@ -410,8 +410,8 @@ export class LiveState {
   }
 
   /**
-   * Leaves out the versions that were accepted and the settings that were saved here, because the page
-   * shows those as unfinished.
+   * Leaves out the versions that were accepted and the settings that were saved here, because the pages
+   * show those as unfinished.
    */
   private otherChangesFor(app: App): OtherChanges | undefined {
     const { undeployed } = this.filesOf(app.id) ?? {};

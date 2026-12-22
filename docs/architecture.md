@@ -205,9 +205,9 @@ A version counts as major when the first number in its tag changes.
 
 Komodo always deploys the newest commit, so an update also installs whatever else has changed in the files of the app since its last deploy. The page of the app and the question before the update say so. The Komodo driver finds these changes by comparing the files that Komodo noted at the last deploy with those that it found in Git. The den makes it look at Git after each look at the proposed versions, for the apps that have one. When Komodo doesn't know both sides, the den says nothing.
 
-An app that has no containers left is started with a deploy, so "Start app" installs these changes too. It asks first then, and the den refuses a start from a browser that didn't know of them. An app whose containers still exist starts as it was.
+An app is started with a deploy when it has no containers left, or one that has never run, as a failed start leaves it. "Start app" then installs these changes too. It asks first, and the den refuses a start from a browser that didn't know of them. All other apps start as they were.
 
-A version that the den accepted itself isn't another change. The page shows it as unfinished.
+A version that the den accepted itself isn't another change. The page of the app shows it as unfinished, and the settings page says that saving installs it too.
 
 ### When it stops in the middle
 
@@ -251,7 +251,7 @@ A value such as `${NAME}` is stored outside Git, and the form shows only its nam
 
 Saving is one operation. It takes the same path as [an accepted version](#what-an-update-does), with these differences:
 
-1. The den compares each file in Git with the one that the person started from. If somebody else has changed it, nothing is saved. The page keeps what was typed and can put changed rows on top of the new file. A text stays whole, and the comparison shows what it would take back.
+1. The den compares each file in Git with the one that the person started from. If somebody else has changed it, nothing is saved. The page keeps what was typed and can put changed rows on top of the new file. A text stays whole, and so does the form when it can't tell the changed rows apart. The page then warns that this undoes the changes in Git.
 2. Each file is a commit of its own through GitHub's contents API, which gets the id of the old content and refuses if the file has another one. If only some of the files get through, the operation fails and names them.
 3. The Komodo driver waits until Komodo sees the commit, or one that builds on it. It can't compare the files alone, because Komodo hides the secrets that it knows from a user who can't write.
 4. Komodo starts the app again without a download, unless the change names another image. A download could bring a newer version under the same tag.
@@ -263,7 +263,9 @@ An app that is stopped can get new settings too, and starts with them. They may 
 
 ### Settings that Git has and the app doesn't use
 
-If step 3 or 4 fails, or if Komodo started the app from an older commit, the settings stay in the table `accepted_updates` as an `AppUpdate` with `settings`. The page of the app then says that it isn't using its new settings yet, and "Use new settings" continues without another commit. This also works after a restart of the den. The entry ends when the app was started from another commit than before the change, whoever did that, because Komodo always deploys the newest one. A start that had begun before the change can end after it, so the den asks GitHub how the two commits relate, and the entry stays if the app got the older one. An app that starts with the settings and isn't healthy has them, so the operation fails but nothing waits. Correct the settings and save again.
+If step 3 or 4 fails, or if Komodo started the app from an older commit, the settings stay in the table `accepted_updates` as an `AppUpdate` with `settings`. The page of the app then says that it isn't using its new settings yet, and "Use new settings" continues without another commit. This also works after a restart of the den. The entry ends when the app was started from another commit than before the change, whoever did that, because Komodo always deploys the newest one. A start that had begun before the change can end after it, so the den asks GitHub how the two commits relate, and the entry stays if the app got the older one. The entry also ends when Git doesn't have the settings anymore: every file is again what it was before, someone replaced the history of the branch, or the files name another image than the settings did. The den looks for that with each look at GitHub, and before it uses the settings. An app that starts with the settings and isn't healthy has them, so the operation fails but nothing waits. Correct the settings and save again.
+
+A start that failed can leave an app with a container that has never run. "Start app" then deploys the app from Git, because that container can have settings that Git no longer has.
 
 The table holds only Git's ids of the files and never their content. Neither the history nor the log says what was changed.
 

@@ -6,6 +6,8 @@ export type Proposal = {
   notes?: string;
   /** For settings that were changed here: when that began. */
   savedAt?: number;
+  /** For those too: the `contentId` that each file had before, which tells when someone takes them back. */
+  before?: Record<string, string>;
 };
 
 /**
