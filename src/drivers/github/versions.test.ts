@@ -53,6 +53,17 @@ test("a new build of the same version is told apart by its digest", () => {
   ]);
 });
 
+test("a digest that comes or goes with a version is shown, because it alone decides what runs", () => {
+  const pinned = file.replace("10.11.4 #", `10.11.4@${digest("a")} #`);
+  const old = `10.11.4@${digest("a")}`;
+  expect(change(old, `10.11.5@${digest("b")}`, pinned)).toMatchObject([
+    { from: "10.11.4 (aaaaaaa)", to: "10.11.5 (bbbbbbb)", major: false },
+  ]);
+  expect(change(old, "10.11.5", pinned)).toMatchObject([
+    { from: "10.11.4 (aaaaaaa)", to: "10.11.5" },
+  ]);
+});
+
 test("an image in a shared section counts for the services that use it", () => {
   const shared = `x-app: &app
   image: example/app:1.0

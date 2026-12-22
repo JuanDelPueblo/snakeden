@@ -93,9 +93,9 @@ function compareImages(
 ): Pick<ImageChange, "from" | "to" | "major"> | undefined {
   const [a, b] = [before, after].map((text) => image.exec(text)?.groups);
   if (!a || !b || a.name !== b.name) return undefined;
-  const isRebuild = a.tag === b.tag;
+  // Docker ignores the tag next to a digest, so the tag alone could promise something else.
   const words = ({ tag = "latest", digest }: typeof a) =>
-    isRebuild && digest ? `${tag} (${digest.slice(7, 14)})` : tag;
+    digest ? `${tag} (${digest.slice(7, 14)})` : tag;
   const first = ({ tag }: typeof a) => /\d+/.exec(tag ?? "")?.[0];
   return { from: words(a), to: words(b), major: first(a) !== first(b) };
 }
