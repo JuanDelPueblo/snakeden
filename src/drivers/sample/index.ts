@@ -8,6 +8,7 @@ import {
   type TopicEvent,
   type VmsDriver,
 } from "../../core/drivers.ts";
+import { MachineList } from "../../core/machine-list.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type { AppAction, Machine } from "../../core/types.ts";
 import {
@@ -33,14 +34,21 @@ export function sampleHomelab(
   pace = 1,
   receive: (event: TopicEvent) => void = () => {},
 ): {
-  machines: Pick<Machine, "id" | "name">[];
+  machines: MachineList;
   drivers: Driver[];
   topics: string[];
 } {
   const homelab = buildHomelab(kind);
   const wait = (ms: number) => Bun.sleep(ms * pace);
   return {
-    machines: homelab.machines.map(({ id, name }) => ({ id, name })),
+    machines: new MachineList(
+      homelab.machines.map(({ id, name }) => ({
+        id,
+        name,
+        system: "debian",
+        komodoServer: id,
+      })),
+    ),
     drivers: [
       appsDriver(homelab, wait),
       storageDriver(homelab, wait),

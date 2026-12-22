@@ -21,6 +21,72 @@ export type Machine = {
   disks?: { name: string; usage: Usage }[];
   /** When the machine started, as an ISO date. */
   startedAt?: string;
+  /** It was added here and not in the machine list, so it can also be removed here. */
+  joined?: true;
+  /** What the helper on it says. Missing on a machine without one. */
+  system?: MachineSystem;
+  /** It has no helper but can get one. */
+  canGetHelper?: true;
+};
+
+/** What only a program on the machine itself can know. It stays as it was while that is silent. */
+export type MachineSystem = {
+  /** For example "Debian GNU/Linux 13 (trixie)". */
+  name: string;
+  /** Names one run of the machine, from its start to its end. */
+  bootId: string;
+  disks: SystemDisk[];
+  fileSystems: { path: string; usage: Usage; readOnly?: boolean }[];
+  /** Missing until the helper has looked for the first time. */
+  updates?: SystemUpdates;
+  /** Since when a restart is needed, as an ISO date. */
+  restartNeededSince?: string;
+  /** The system before the last update, when the machine can go back to it. */
+  previous?: { id: string; name: string };
+  /** The den has a newer helper for it. */
+  helperUpdate?: true;
+  /** Set while it can't be changed here, for example because two machines use its key. */
+  problem?: string;
+};
+
+export type SystemUpdates = {
+  /** Names exactly these updates, so that nobody agrees to others. */
+  id: string;
+  /** ISO date */
+  checkedAt?: string;
+  /** Why the last look for updates failed. */
+  problem?: string;
+  count: number;
+  securityCount: number;
+  /** The first of them, those for security first. */
+  items: { name: string; from?: string; to?: string; security?: boolean }[];
+};
+
+/** A disk as the machine sees it, whether or not it is part of a pool. */
+export type SystemDisk = {
+  id: string;
+  /** For example "sda". */
+  name: string;
+  model?: string;
+  serial?: string;
+  sizeBytes: number;
+  kind: Disk["kind"];
+  condition: "healthy" | "failing" | "unknown";
+  /** What is wrong with it, set when it's failing. */
+  problem?: string;
+  temperatureC?: number;
+  hoursOn?: number;
+  canTest?: boolean;
+  /** The newest self-test, or the one that runs. */
+  selfTest?: {
+    length: "short" | "long" | "other";
+    /** From 0 to 1, while it runs. */
+    progress?: number;
+    /** Missing while it runs or when it was cancelled. */
+    passed?: boolean;
+    /** ISO date */
+    at?: string;
+  };
 };
 
 export type Usage = { usedBytes: number; totalBytes: number };
@@ -249,7 +315,7 @@ export type ConfigSource = {
   problem?: string;
 };
 
-/** "komodo", "ntfy" or "truenas:<machine id>" */
+/** "komodo", "ntfy", "truenas:<machine id>" or "helper:<machine id>" */
 export type ConnectionId = string;
 
 /** The state of one system that SnakeDen reads from. */
@@ -291,7 +357,7 @@ export type NotificationCount = {
   revision: number;
 };
 
-export type TargetKind = "app" | "vm" | "automation" | "config";
+export type TargetKind = "app" | "vm" | "automation" | "config" | "machine";
 
 /** One change that SnakeDen made or is making. Every change goes through this. */
 export type Operation = {

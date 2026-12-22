@@ -110,6 +110,8 @@ export interface Driver {
   readonly name: string;
   /** Connects, keeps reporting and reconnects by itself until `signal` aborts. It never throws. */
   run(report: Report, signal: AbortSignal): Promise<void>;
+  /** A machine has joined or was removed. */
+  machinesChanged?(): void;
 }
 
 /**

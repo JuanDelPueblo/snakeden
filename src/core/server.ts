@@ -4,6 +4,7 @@ import type { Den } from "./den.ts";
 import { Problem } from "./drivers.ts";
 import {
   type Api,
+  type Handler,
   eventStream,
   problemResponse,
   readBody,
@@ -21,11 +22,21 @@ const day = 24 * 60 * 60 * 1000;
 /** The routes of the web app itself. */
 export type App = Awaited<ReturnType<typeof appFromSource>>;
 
+/**
+ * What machines reach without a login. They prove who they are by themselves, so nothing here may trust a
+ * request only because it arrived.
+ */
+export type MachineDoor = {
+  routes: Record<`/helper/${string}`, Handler>;
+  websocket: Bun.WebSocketHandler<undefined>;
+};
+
 export function serveDen(
   den: Den,
   settings: Settings,
   features: Api[],
   app: App,
+  door?: MachineDoor,
 ): Server<undefined> {
   const sessions = new Sessions(settings);
   const limit = new LoginLimit();
@@ -161,7 +172,9 @@ export function serveDen(
         }
         return response;
       },
+      ...door?.routes,
       ...app,
     },
+    websocket: door?.websocket ?? { message: (socket) => socket.close() },
   });
 }

@@ -20,5 +20,7 @@ export function targetPath({ kind, id }: Operation["target"]): string {
       return "/automations";
     case "config":
       return "/config";
+    case "machine":
+      return machinePath(id);
   }
 }

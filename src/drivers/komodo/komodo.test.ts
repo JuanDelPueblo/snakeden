@@ -20,6 +20,7 @@ import {
   type ProposedUpdate,
 } from "../../core/drivers.ts";
 import { startDen } from "../../core/den.ts";
+import { MachineList } from "../../core/machine-list.ts";
 import { openTestDatabase } from "../../core/test-database.ts";
 import type { LogLine, Operation } from "../../core/types.ts";
 import { appsApi } from "../../features/apps/api.ts";
@@ -573,7 +574,9 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       const stop = new AbortController();
       const den = startDen(
         {
-          machines,
+          machines: new MachineList(
+            machines.map((one) => ({ ...one, system: "debian" as const })),
+          ),
           database,
           drivers: [
             komodoDriver({ ...komodo, ...key, machines, repo }),

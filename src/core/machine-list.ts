@@ -5,7 +5,58 @@ export type MachineConfig = {
   system: "debian" | "truenas";
   komodoServer: string;
   truenas?: { url: string; username: string; certificateSha256?: string };
+  /** It was added in the app and isn't in the file. */
+  joined?: true;
+  /** As in `Machine`. */
+  canGetHelper?: true;
 };
+
+/**
+ * The machines from the file and those that joined later. `entries` is the same array for as long as the
+ * den runs, so whoever keeps it always sees the current ones.
+ */
+export class MachineList {
+  readonly entries: MachineConfig[];
+  private readonly listeners = new Set<() => void>();
+
+  constructor(entries: MachineConfig[] = []) {
+    this.entries = [...entries];
+  }
+
+  find(id: string): MachineConfig | undefined {
+    return this.entries.find((one) => one.id === id);
+  }
+
+  add(machine: MachineConfig): void {
+    this.entries.push(machine);
+    this.changed();
+  }
+
+  update(
+    id: string,
+    change: Pick<MachineConfig, "canGetHelper" | "name">,
+  ): void {
+    const machine = this.find(id);
+    if (!machine) return;
+    Object.assign(machine, change);
+    this.changed();
+  }
+
+  remove(id: string): void {
+    const place = this.entries.findIndex((one) => one.id === id);
+    if (place < 0) return;
+    this.entries.splice(place, 1);
+    this.changed();
+  }
+
+  onChange(listener: () => void): void {
+    this.listeners.add(listener);
+  }
+
+  private changed(): void {
+    for (const listener of this.listeners) listener();
+  }
+}
 
 /** The repository that holds the config of all apps, where a bot proposes new versions. */
 export type GithubConfig = {
@@ -60,10 +111,7 @@ function parseMachine(entry: Table, position: number): MachineConfig {
     throw new Error(`${name}: system must be "debian" or "truenas".`);
   }
 
-  const id = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
+  const id = machineIdOf(name);
   if (id === "") {
     throw new Error(`${name}: the name needs a letter from a to z or a digit.`);
   }
@@ -82,6 +130,14 @@ function parseMachine(entry: Table, position: number): MachineConfig {
     );
   }
   return machine;
+}
+
+/** Empty when the name has no letter from a to z and no digit. */
+export function machineIdOf(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
 }
 
 function parseTrueNas(value: unknown, name: string): MachineConfig["truenas"] {

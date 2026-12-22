@@ -194,6 +194,8 @@ export function komodoDriver(
       }
     },
 
+    machinesChanged: () => parts.forEach(readSoon),
+
     async changeApp(appId, action, progress, version) {
       const app = findApp(appId);
       try {

@@ -1,7 +1,9 @@
 import type { Database } from "bun:sqlite";
 import type { Driver, TopicEvent } from "../core/drivers.ts";
+import type { MachineCare } from "../core/machine-care.ts";
+import { MachineList } from "../core/machine-list.ts";
+import type { MachineDoor } from "../core/server.ts";
 import type { Settings } from "../core/settings.ts";
-import type { Machine } from "../core/types.ts";
 import { githubDriver } from "./github/index.ts";
 import { komodoDriver } from "./komodo/index.ts";
 import { ntfyDriver } from "./ntfy/index.ts";
@@ -10,8 +12,12 @@ import { sampleHomelab } from "./sample/index.ts";
 import { trueNasDriver } from "./truenas/index.ts";
 
 export type Systems = {
-  machines: Pick<Machine, "id" | "name">[];
+  machines: MachineList;
   drivers: Driver[];
+  /** Missing when nothing can look after machines. */
+  care?: MachineCare;
+  /** Where the helpers of machines connect. */
+  door?: MachineDoor;
   /** The topics whose messages arrive through `receive`. */
   topics?: string[];
 };
@@ -31,9 +37,11 @@ export function connectSystems(
     return sampleHomelab(settings.sample, 1, receive);
   }
 
-  const { machines, komodo, trueNasKeys, ntfy, github } = settings;
+  const { komodo, trueNasKeys, ntfy, github } = settings;
+  const list = new MachineList(settings.machines);
+  const machines = list.entries;
   return {
-    machines: machines.map(({ id, name }) => ({ id, name })),
+    machines: list,
     // When two drivers know the same thing about a machine, the later one wins. TrueNAS leaves the
     // file cache out of the memory in use and Komodo doesn't, so TrueNAS comes last.
     drivers: [
