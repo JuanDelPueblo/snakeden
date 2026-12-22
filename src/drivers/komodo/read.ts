@@ -448,7 +448,8 @@ export function createReader(
       const hasApps = items.some(({ info }) => info.server_id === server);
       if (!since || isKnown || !hasApps) return [];
       return {
-        id: `komodo/docker/${id}`,
+        // The same as from Komodo itself, whose own alert can follow this one.
+        id: `komodo/ServerDockerUnavailable/${server}`,
         source: "komodo",
         machineId: id,
         level: "critical",

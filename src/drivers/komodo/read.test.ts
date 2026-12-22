@@ -485,4 +485,9 @@ test("a disk has one alert, which names it, however many places show it", async 
     backup,
     "komodo/ServerDisk/s1/etc/hostname critical The system disk in Home server is 91% full",
   ]);
+  // When it comes back, Komodo can find the places in another order. It is still the same trouble.
+  alerts[1]!.ts = 0;
+  expect(await found()).toContain(
+    "komodo/ServerDisk/s1/etc/hostname critical The system disk in Home server is 91% full",
+  );
 });
