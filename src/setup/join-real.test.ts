@@ -104,8 +104,8 @@ describe.skipIf(!process.env.SETUP_TEST)(`joining Komodo ${version}`, () => {
       await $`docker exec -e KOMODO_CLI_HOST=http://localhost:9120 -e KOMODO_CLI_KEY=${id} -e KOMODO_CLI_SECRET=${secret} jointest-core km create onboarding-key jointest`
         .quiet()
         .nothrow();
-    const key = /MC[\w+/=]{40,}|O_\w+_O/.exec(made.stdout.toString())?.[0];
-    if (!key) throw new Error(`No key in: ${made.stdout}${made.stderr}`);
+    const key = /"private_key": "([^"]+)"/.exec(made.stdout.toString())?.[1];
+    if (!key) throw new Error(`Komodo made no key: ${made.stderr}`);
     await useKey(key);
     await run();
     expect(await plan(joinSteps(setup))).toEqual([]);
