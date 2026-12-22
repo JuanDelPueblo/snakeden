@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Operations } from "../../core/operations.ts";
 import { LiveState } from "../../core/state.ts";
 import { openTestDatabase } from "../../core/test-database.ts";
 import { isPushService } from "./endpoint.ts";
@@ -38,7 +39,9 @@ function startDen() {
     url: new URL("https://den.example.com"),
     isPushService: service.isPushService,
   });
-  den.start({ state: new LiveState([], []) }, ["backups"], stopping.signal);
+  const state = new LiveState([], []);
+  const operations = new Operations(database, state);
+  den.start({ state, operations }, ["backups"], stopping.signal);
 }
 
 function entry(more: Partial<NewEntry> = {}): NewEntry {
@@ -192,14 +195,41 @@ test("a clock that was wrong for a while doesn't keep the den busy", async () =>
   expect(titles()).toEqual(["A pool needs you"]);
 });
 
-test("an expired device disappears, and the others still get their message", async () => {
-  await den.push.register(service.subscribe("phone"), "Phone");
+test("a device whose subscription ended stays in the list and gets nothing more", async () => {
+  const phone = await den.push.register(service.subscribe("phone"), "Phone");
   await den.push.register(service.subscribe("laptop"), "Laptop");
-  service.unsubscribe("phone");
+  let calls = 0;
+  service.answers.set("phone", () => {
+    calls += 1;
+    return new Response(null, { status: 410 });
+  });
   den.inbox.save(entry(), "loud");
   await until(() => waiting().length === 0);
-  expect(den.push.devices().map(({ name }) => name)).toEqual(["Laptop"]);
-  expect(service.deliveries.map(({ device }) => device)).toEqual(["laptop"]);
+  expect(den.push.devices()).toMatchObject([
+    { name: "Phone", ended: true },
+    { name: "Laptop" },
+  ]);
+  expect(den.push.devices()[1]!.ended).toBeUndefined();
+
+  den.inbox.save(entry({ title: "The pool has failed" }), "loud");
+  await until(() => service.deliveries.length === 2 && waiting().length === 0);
+  await expect(den.push.test(phone.id)).rejects.toThrow("no longer accepts");
+  expect(calls).toBe(1);
+  expect(service.deliveries.map(({ device }) => device)).toEqual([
+    "laptop",
+    "laptop",
+  ]);
+
+  // Turned on again there, it goes on under its name.
+  const next = service.subscribe("phone-2");
+  await den.push.register(next, "Chrome on Android", phone.id);
+  expect(den.push.devices().map(({ name }) => name)).toEqual([
+    "Phone",
+    "Laptop",
+  ]);
+  expect(den.push.devices()[0]!.ended).toBeUndefined();
+  await den.push.test(await deviceId(next.endpoint));
+  expect(service.deliveries.at(-1)!.device).toBe("phone-2");
 });
 
 test("a refused message is not sent again and shows on the device", async () => {

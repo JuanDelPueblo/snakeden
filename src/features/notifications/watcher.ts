@@ -44,11 +44,13 @@ export class Watcher {
   private readonly settling = new Map<string, number>();
   /** The automations that ran at the last look. */
   private readonly ran = new Set<string>();
-  /** The last run of an automation that a change here has told about, by the automation's id. */
-  private readonly toldAsChange = new Map<string, number>();
   private lookedAt = 0;
 
-  constructor(private readonly inbox: Inbox) {}
+  constructor(
+    private readonly inbox: Inbox,
+    /** The newest runs of an automation that were started here. The state soon drops them. */
+    private readonly runsHere: (automationId: string) => Operation[],
+  ) {}
 
   look(state: Readonly<DenState>, now: number): void {
     // Someone set the clock, or the computer slept. Nobody knows how long anything has lasted then.
@@ -115,9 +117,7 @@ export class Watcher {
     }
 
     for (const operation of state.operations) this.report(operation, now);
-    for (const automation of state.automations) {
-      this.reportRun(automation, state.operations, now);
-    }
+    for (const automation of state.automations) this.reportRun(automation, now);
   }
 
   /** The problems that count now, by key. */
@@ -224,15 +224,20 @@ export class Watcher {
 
   private report(operation: Operation, now: number): void {
     const { id, status, startedAt, finishedAt, problem } = operation;
+    if (status === "running") {
+      if (problem) this.reportStuck(operation, now);
+      return;
+    }
     const started = Date.parse(startedAt);
     const ended = finishedAt ? Date.parse(finishedAt) : now;
     // An interrupted change has no end, so only its start tells how old it is.
     const age = now - (finishedAt ? ended : started);
-    if (status === "running" || age > newsMs) return;
     const tookMs = ended - started;
     if (status === "succeeded" && tookMs < longOperationMs) return;
-    const key = `operation:${id}`;
-    if (this.inbox.find(key)) return;
+    const key = operationKey(id);
+    const told = this.inbox.find(key);
+    // Whoever heard that it is stuck also hears how it ended, however old it is.
+    if (told ? !told.isOngoing : age > newsMs) return;
 
     const entry = { key, source: "operations", at: ended };
     if (status === "succeeded") {
@@ -258,10 +263,29 @@ export class Watcher {
     }
   }
 
+  /** A running change has a problem from the moment when it takes too long. */
+  private reportStuck(operation: Operation, now: number): void {
+    const { id, target } = operation;
+    const key = operationKey(id);
+    if (this.inbox.find(key)) return;
+    this.inbox.save(
+      {
+        key,
+        source: "operations",
+        level: "warning",
+        title: `${describeChange(operation)} is taking longer than usual`,
+        text: `Check ${target.name}.`,
+        appId: target.kind === "app" ? target.id : undefined,
+        isOngoing: true,
+        at: now,
+      },
+      "loud",
+    );
+  }
+
   /** Tells about a failed run that nobody started here, once per failure. */
   private reportRun(
     { id, name, running, lastRun }: Automation,
-    operations: Operation[],
     now: number,
   ): void {
     if (running) {
@@ -276,11 +300,7 @@ export class Watcher {
     const key = `automation:${id}`;
     const told = this.inbox.find(key);
     if (told && Date.parse(told.at) === at) return;
-    // The change itself is soon pushed out of the state by others.
-    if (operations.some((operation) => isRunOf(operation, id, at, now))) {
-      this.toldAsChange.set(id, at);
-    }
-    if (this.toldAsChange.get(id) === at) return;
+    if (this.runsHere(id).some((run) => isRun(run, at, now))) return;
     this.inbox.save(
       {
         key,
@@ -296,19 +316,16 @@ export class Watcher {
 }
 
 /**
- * Whether an operation is the run of an automation that another system dates to `at`, and has told how
- * it ended. After a restart of the den in the middle, only the other system can tell that.
+ * Whether a run that was started here is the one that another system dates to `at`, and has told how it
+ * ended. After a restart of the den in the middle, only the other system can tell that.
  */
-function isRunOf(
-  { target, status, startedAt, finishedAt = startedAt }: Operation,
-  automationId: string,
+function isRun(
+  { status, startedAt, finishedAt = startedAt }: Operation,
   at: number,
   now: number,
 ): boolean {
   const end = status === "running" ? now : Date.parse(finishedAt);
   return (
-    target.kind === "automation" &&
-    target.id === automationId &&
     status !== "interrupted" &&
     at >= Date.parse(startedAt) - clocksMs &&
     at <= end + clocksMs
@@ -329,6 +346,7 @@ function followsFailure(
   return Date.parse(since) <= end + settleMs;
 }
 
+const operationKey = (id: string) => `operation:${id}`;
 const machineKey = (id: string) => `machine:${id}`;
 const connectionKey = (id: string) => `connection:${id}`;
 /** The connection comes first, because a silent system can't say that its alert is over. */

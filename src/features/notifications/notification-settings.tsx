@@ -39,7 +39,9 @@ import { toast } from "@/web/components/ui/toast.tsx";
 import { useLive } from "@/web/live.ts";
 import type { NotificationSource, PushDevice } from "./shared.ts";
 import {
+  type Ability,
   forgetSubscription,
+  readLastId,
   readOwnId,
   turnOn,
   unblockHelp,
@@ -55,7 +57,11 @@ export function NotificationSettings() {
   const [sources, setSources] = useState<NotificationSource[]>();
   const [ownId, setOwnId] = useState<string>();
   const [problem, setProblem] = useState<string>();
-  const own = devices?.find(({ id }) => id === ownId);
+  const ability = useAbility();
+  const own = devices?.find(
+    ({ id, ended }) => id === ownId || (ended && id === readLastId()),
+  );
+  const canTurnOnInRow = own?.ended && ability === "possible";
 
   async function reload() {
     try {
@@ -98,9 +104,9 @@ export function NotificationSettings() {
           </div>
         )}
         {!sorted && !problem && <ListSkeleton rows={1} />}
-        {sorted && !own && (
+        {sorted && (!own || own.ended) && !canTurnOnInRow && (
           <div className="px-4 pb-4">
-            <TurnOn onChange={reload} />
+            <TurnOn ability={ability} onChange={reload} />
           </div>
         )}
         {sorted && sorted.length > 0 && (
@@ -111,6 +117,7 @@ export function NotificationSettings() {
                   key={device.id}
                   device={device}
                   isOwn={device === own}
+                  canTurnOn={device === own && canTurnOnInRow}
                   onChange={reload}
                 />
               ))}
@@ -134,9 +141,28 @@ export function NotificationSettings() {
   );
 }
 
+/** Asks the browser, and says how that went. Throws a `Problem` when it didn't work. */
+async function turnOnHere() {
+  const device = await turnOn();
+  if (device) {
+    toast.add({
+      type: "success",
+      title: "Notifications are on",
+      description: `This device is called ${device.name}.`,
+    });
+  } else if (Notification.permission !== "denied") {
+    throw new Problem("The browser didn't get an answer. Try again.", 0);
+  }
+}
+
 /** For a browser that isn't in the list. The switch in the list does the rest. */
-function TurnOn({ onChange }: { onChange: () => Promise<void> }) {
-  const ability = useAbility();
+function TurnOn({
+  ability,
+  onChange,
+}: {
+  ability: Ability;
+  onChange: () => Promise<void>;
+}) {
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string>();
 
@@ -144,16 +170,7 @@ function TurnOn({ onChange }: { onChange: () => Promise<void> }) {
     setPending(true);
     setProblem(undefined);
     try {
-      const device = await turnOn();
-      if (device) {
-        toast.add({
-          type: "success",
-          title: "Notifications are on",
-          description: `This device is called ${device.name}.`,
-        });
-      } else if (Notification.permission !== "denied") {
-        setProblem("The browser didn't get an answer. Try again.");
-      }
+      await turnOnHere();
       await onChange();
     } catch (error) {
       setProblem(messageOf(error));
@@ -212,13 +229,19 @@ async function removeDevice({ id }: PushDevice, isOwn: boolean) {
 function DeviceRow({
   device,
   isOwn,
+  canTurnOn = false,
   onChange,
 }: {
   device: PushDevice;
   isOwn: boolean;
+  /** Set for this browser when its notifications have ended and only need a tap. */
+  canTurnOn?: boolean;
   onChange: () => Promise<void>;
 }) {
-  const { id, name, push, addedAt, problem } = device;
+  const { id, name, push, addedAt, ended } = device;
+  const problem = ended
+    ? `${isOwn ? "This device no" : "No"} longer gets notifications.`
+    : device.problem;
   const [renaming, setRenaming] = useState(false);
   const [pending, setPending] = useState(false);
   const Icon = /Android|iPhone|iPad|phone|tablet/i.test(name)
@@ -237,6 +260,17 @@ function DeviceRow({
     setPending(false);
   }
 
+  const remove = () =>
+    confirm({
+      title: `Remove ${name}?`,
+      action: "Remove device",
+      destructive: true,
+      async run() {
+        await removeDevice(device, isOwn);
+        await onChange();
+      },
+    });
+
   return (
     <>
       <ListRow
@@ -246,8 +280,12 @@ function DeviceRow({
         title={name}
         detail={
           <>
-            {isOwn ? "This device, added " : "Added "}
-            <RelativeTime at={addedAt} />
+            {!ended && (
+              <>
+                {isOwn ? "This device, added " : "Added "}
+                <RelativeTime at={addedAt} />
+              </>
+            )}
             {problem && (
               <span className="mt-0.5 flex items-start gap-1.5 text-foreground">
                 <LevelIcon level="warning" className="mt-0.5" />
@@ -257,70 +295,73 @@ function DeviceRow({
           </>
         }
         actions={
-          <>
-            <Switch
-              aria-label={`Notifications on ${name}`}
-              checked={push}
+          ended ? (
+            <Button
+              variant="outline"
               disabled={pending}
-              onCheckedChange={(push) =>
-                change(() => send(`${devicesPath}/change`, { id, push }))
+              aria-label={
+                canTurnOn
+                  ? "Turn on notifications on this device"
+                  : `Remove ${name}`
               }
-              className="mr-2"
-            />
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    disabled={pending}
-                    aria-label={`More for ${name}`}
-                    className="-mr-2 text-muted-foreground"
-                  />
+              onClick={canTurnOn ? () => change(turnOnHere) : remove}
+            >
+              {canTurnOn ? "Turn on" : "Remove"}
+            </Button>
+          ) : (
+            <>
+              <Switch
+                aria-label={`Notifications on ${name}`}
+                checked={push}
+                disabled={pending}
+                onCheckedChange={(push) =>
+                  change(() => send(`${devicesPath}/change`, { id, push }))
                 }
-              >
-                {pending ? <Spinner /> : <EllipsisVerticalIcon />}
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-auto min-w-44">
-                <DropdownMenuItem
-                  onClick={() =>
-                    change(async () => {
-                      await send(`${devicesPath}/test`, { id });
-                      toast.add({
-                        type: "success",
-                        title: `Test sent to ${name}`,
-                        description: "It can take up to 30 seconds to show up.",
-                      });
-                    })
+                className="mr-2"
+              />
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      disabled={pending}
+                      aria-label={`More for ${name}`}
+                      className="-mr-2 text-muted-foreground"
+                    />
                   }
                 >
-                  <SendIcon />
-                  Send test
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setRenaming(true)}>
-                  <PencilIcon />
-                  Rename device
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  variant="destructive"
-                  onClick={() =>
-                    confirm({
-                      title: `Remove ${name}?`,
-                      action: "Remove device",
-                      destructive: true,
-                      async run() {
-                        await removeDevice(device, isOwn);
-                        await onChange();
-                      },
-                    })
-                  }
-                >
-                  <Trash2Icon />
-                  Remove device
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </>
+                  {pending ? <Spinner /> : <EllipsisVerticalIcon />}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-auto min-w-44">
+                  <DropdownMenuItem
+                    onClick={() =>
+                      change(async () => {
+                        await send(`${devicesPath}/test`, { id });
+                        toast.add({
+                          type: "success",
+                          title: `Test sent to ${name}`,
+                          description:
+                            "It can take up to 30 seconds to show up.",
+                        });
+                      })
+                    }
+                  >
+                    <SendIcon />
+                    Send test
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setRenaming(true)}>
+                    <PencilIcon />
+                    Rename device
+                  </DropdownMenuItem>
+                  <DropdownMenuItem variant="destructive" onClick={remove}>
+                    <Trash2Icon />
+                    Remove device
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )
         }
       />
       <RenameDialog

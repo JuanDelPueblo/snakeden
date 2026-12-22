@@ -17,12 +17,15 @@ let state: DenState;
 let inbox: Inbox;
 let watcher: Watcher;
 let now: number;
+/** Changes that the state no longer has. */
+let history: Operation[];
 /** What the devices heard. A quiet change is in brackets. */
 let heard: string[];
 
 beforeEach(() => {
   now = start;
   heard = [];
+  history = [];
   state = {
     connections: [
       { id: "komodo", name: "Apps", state: "connected" },
@@ -54,8 +57,16 @@ beforeEach(() => {
       heard.push(quiet ? `(${text})` : text);
     },
   });
-  watcher = new Watcher(inbox);
+  watcher = newWatcher();
 });
+
+const newWatcher = () =>
+  new Watcher(inbox, (automationId) =>
+    [...state.operations, ...history].filter(
+      ({ target }) =>
+        target.kind === "automation" && target.id === automationId,
+    ),
+  );
 
 /** Lets time pass, with a look at the state every five seconds. */
 function pass(seconds: number) {
@@ -229,7 +240,7 @@ test("a restart repeats nothing", () => {
 
   // At first the den knows nothing.
   const { alerts } = state;
-  watcher = new Watcher(inbox);
+  watcher = newWatcher();
   setOnline(null);
   state.alerts = [];
   state.connections[0]!.state = "connecting";
@@ -260,7 +271,9 @@ function operation(
     finishedAt: ["running", "interrupted"].includes(status)
       ? undefined
       : new Date(now).toISOString(),
-    problem: status === "succeeded" ? undefined : "Look at the log.",
+    problem: ["running", "succeeded"].includes(status)
+      ? undefined
+      : "Look at the log.",
   };
 }
 
@@ -277,7 +290,7 @@ test("only changes that took long or failed unseen are news, and only once", () 
     lastWeek,
   ];
   pass(20);
-  watcher = new Watcher(inbox);
+  watcher = newWatcher();
   pass(20);
   expect(heard.toSorted()).toEqual([
     "Couldn't update fails-late",
@@ -285,6 +298,34 @@ test("only changes that took long or failed unseen are news, and only once", () 
     "long updated",
   ]);
   expect(page()).toHaveLength(4);
+});
+
+test("a change that is stuck is news once, and so is its end", () => {
+  const app = "home-server/wiki";
+  const seconds = 30 * 60 * 60;
+  const running = operation(app, "running", seconds);
+  state.operations = [running];
+  pass(minutes(5));
+  expect(heard).toEqual([]);
+  running.problem = "This is taking longer than usual. Check Wiki.";
+  pass(minutes(30));
+  watcher = newWatcher();
+  pass(minutes(30));
+  expect(heard).toEqual([
+    "Updating home-server/wiki is taking longer than usual",
+  ]);
+  expect(page()).toMatchObject([
+    { appId: app, text: "Check home-server/wiki.", read: false },
+  ]);
+  expect(page()[0]).not.toHaveProperty("isOngoing");
+
+  // Its end takes the place of that, however old the change is.
+  state.operations = [operation(app, "interrupted", seconds)];
+  pass(minutes(5));
+  watcher = newWatcher();
+  pass(minutes(5));
+  expect(heard.slice(1)).toEqual(["Updating home-server/wiki didn't finish"]);
+  expect(page()).toHaveLength(1);
 });
 
 test("a change that took longer than a day is still news when it ends", () => {
@@ -307,7 +348,7 @@ test("an automation that fails on its schedule is news, once per failure", () =>
   const old = { ...backup, id: "old", lastRun: run(3 * 24 * 60 * 60) };
   state.automations = [{ ...backup, lastRun: run(60) }, old];
   pass(20);
-  watcher = new Watcher(inbox);
+  watcher = newWatcher();
   pass(minutes(10));
   expect(heard).toEqual(["Backup failed"]);
   expect(page()).toMatchObject([
@@ -339,7 +380,10 @@ test("a run that was started here isn't told a second time as an automation", ()
   pass(minutes(5));
   expect(heard).toEqual(["Couldn't update backup"]);
   // The state only has the newest changes, so others push it out.
+  history = state.operations;
   state.operations = [operation("quick", "succeeded", 10)];
+  pass(minutes(5));
+  watcher = newWatcher();
   pass(minutes(5));
   expect(heard).toHaveLength(1);
 
