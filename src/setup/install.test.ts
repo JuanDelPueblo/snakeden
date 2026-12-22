@@ -88,5 +88,7 @@ test("the last thing that Periphery says about Komodo counts", async () => {
   await expect(problemIn(failed)).resolves.toBe(failed);
   await expect(problemIn(failed, connected)).resolves.toBeUndefined();
   await expect(problemIn(connected, failed)).resolves.toBe(failed);
-  await expect(problemIn("INFO Starting")).resolves.toBeUndefined();
+  await expect(
+    problemIn(connected, "WARN Failed to resolve host public ip"),
+  ).resolves.toBeUndefined();
 });

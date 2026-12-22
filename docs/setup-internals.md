@@ -95,7 +95,11 @@ Setup changes nothing and says what it found when a container wasn't made by Com
 4. It starts the part with the new file and checks it. Komodo must answer with the new version, accept the key of the den and reach its server. Traefik must answer on its ports. Only what worked before the update has to work after it.
 5. If the check fails, it stops the part, puts the volumes back and starts the old file.
 
-Before it stops anything, setup writes down what it is doing in `applied/<part>.update.json`. After an interruption, the next `update` of this part reads that file. It keeps the old or the new version if one of them runs and passes the check. Otherwise it goes back to the old one.
+Before it stops anything, setup writes down what it is doing in `applied/<part>.update.json`. After an interruption, the next `update` of this part or the next normal run reads that file. It keeps the old or the new version if one of them runs and passes the check. Otherwise it goes back to the old one.
+
+A normal run of setup never changes a version. It starts a part again when other settings in its file have changed, but with the images that it has.
+
+On a machine that joined, the same function updates Periphery. The check is that it stays up and that Komodo lets it in.
 
 Copying the volumes of a stopped database takes a moment in which Komodo is away, but the way back is exact for every database and every version. Komodo 2.4 rewrites its database and its key files at the first start, and Komodo 2.3 can read neither afterwards.
 

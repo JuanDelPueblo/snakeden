@@ -170,9 +170,9 @@ sudo sh setup.sh update komodo
 
 Setup makes a backup, installs the new version and checks it. If the check fails, it goes back to the old version with the old data. Your apps keep running, but Komodo doesn't answer during its update, and no app opens through Traefik during the update of Traefik.
 
-If an update is interrupted, run the same update command again before you run setup without `update`.
+If an update is interrupted, run the same command again. It keeps a version that works, or goes back to the old one.
 
-`update komodo` works only on the machine with Komodo itself, not on one that joined.
+On a machine that joined, `update komodo` updates the part of Komodo that runs there. Update the machine with Komodo itself first, and then the others to the same version.
 
 ## Update SnakeDen
 

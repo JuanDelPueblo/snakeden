@@ -170,6 +170,37 @@ async function cleanUp() {
   await $`docker network rm ${project}_default ${network}`.quiet().nothrow();
 }
 
+/** A machine that has only Periphery, which connects to the Komodo of this test. */
+const joined = {
+  folder: "",
+  path: "",
+  file: (version: string, komodo = core) =>
+    `${peripheryFile(
+      {
+        answers: { machine: "Attic", komodoUrl: `ws://${komodo}:9120` },
+        folder: joined.folder,
+        timezone: "Etc/UTC",
+      } as Setup<JoinAnswers>,
+      version,
+    )
+      .replace("name: komodo\n", `name: ${joinedProject}\n`)
+      .replace("- /etc/komodo:", `- ${joined.folder}/etc-komodo:`)}
+networks:
+  default: { name: ${network}, external: true }
+`,
+  update: (patience: number) =>
+    updatePart("komodo", {
+      folder: joined.folder,
+      host: only(joinedProject),
+      refresh: async () => {},
+      patience,
+    }),
+  works: () =>
+    until("Attic", async () => (await servers()).includes("Attic: Ok")),
+  image: async () =>
+    (await containersOf(realHost, joinedProject))[0]?.Config.Image,
+};
+
 describe.skipIf(!process.env.SETUP_TEST)("a real Komodo", () => {
   beforeAll(async () => {
     await cleanUp();
@@ -221,7 +252,9 @@ describe.skipIf(!process.env.SETUP_TEST)("a real Komodo", () => {
 
   afterAll(async () => {
     await cleanUp();
-    if (folder) await rm(folder, { recursive: true, force: true });
+    for (const made of [folder, joined.folder]) {
+      if (made) await rm(made, { recursive: true, force: true });
+    }
   }, 120_000);
 
   test("moves into the config repo without a container noticing", async () => {
@@ -333,6 +366,37 @@ describe.skipIf(!process.env.SETUP_TEST)("a real Komodo", () => {
     expect(await lives()).toEqual(before);
   }, 400_000);
 
+  test("a machine that joined goes back when it can't log in", async () => {
+    joined.folder = await mkdtemp(join(tmpdir(), "updatetest-"));
+    joined.path = join(joined.folder, "repo/attic/komodo/compose.yaml");
+    const { private_key } = await ask<{ private_key: string }>(
+      "write",
+      "CreateOnboardingKey",
+      { name: "attic" },
+    );
+    await writeSecrets(joined.folder, "answers.env", {
+      SNAKEDEN_MACHINE: "Attic",
+    });
+    await writeSecrets(joined.folder, secretFiles.periphery, {
+      PERIPHERY_ONBOARDING_KEY: private_key,
+    });
+    await mkdir(dirname(joined.path), { recursive: true });
+    await Bun.write(joined.path, joined.file(oldVersion));
+    await up(realHost, joined.path);
+    await markApplied(joined.folder, "komodo", joined.path);
+    await joined.works();
+
+    await Bun.write(joined.path, joined.file(newVersion, "nobody.invalid"));
+    expect(await joined.update(30)).toEqual({
+      outcome: "undone",
+      from: oldVersion,
+      to: newVersion,
+      reason: expect.stringContaining("Failed to connect"),
+    });
+    expect(await joined.image()).toEndWith(`:${oldVersion}`);
+    await joined.works();
+  }, 400_000);
+
   test("updates and keeps its data", async () => {
     expect(await update()).toEqual({
       outcome: "updated",
@@ -341,74 +405,19 @@ describe.skipIf(!process.env.SETUP_TEST)("a real Komodo", () => {
     });
     expect(await version()).toBe(newVersion);
     expect(await variable()).toBe("still here");
-    expect(await servers()).toEqual(["Cloud server: Ok"]);
+    expect(await servers()).toContain("Cloud server: Ok");
     expect(await update()).toEqual({ outcome: "nothing" });
     expect(await upToDate(host, path)).toBe(true);
     // One from the takeover, and one from each update.
     expect(await readdir(join(folder, "backups/komodo"))).toHaveLength(4);
   }, 400_000);
 
-  test("updates a machine that joined, and goes back when it can't log in", async () => {
-    const joined = await mkdtemp(join(tmpdir(), "updatetest-"));
-    const path = join(joined, "repo/attic/komodo/compose.yaml");
-    const { private_key } = await ask<{ private_key: string }>(
-      "write",
-      "CreateOnboardingKey",
-      { name: "attic" },
-    );
-    await writeSecrets(joined, "answers.env", { SNAKEDEN_MACHINE: "Attic" });
-    await writeSecrets(joined, secretFiles.periphery, {
-      PERIPHERY_ONBOARDING_KEY: private_key.replaceAll("\n", ""),
-    });
-    const content = (version: string, komodo = core) =>
-      `${peripheryFile(
-        {
-          answers: { machine: "Attic", komodoUrl: `ws://${komodo}:9120` },
-          folder: joined,
-          timezone: "Etc/UTC",
-        } as Setup<JoinAnswers>,
-        version,
-      )
-        .replace("name: komodo\n", `name: ${joinedProject}\n`)
-        .replace("- /etc/komodo:", `- ${joined}/etc-komodo:`)}
-networks:
-  default: { name: ${network}, external: true }
-`;
-    const attic = async () =>
-      (await servers()).find((server) => server.startsWith("Attic"));
-    const image = async () =>
-      (await containersOf(realHost, joinedProject))[0]?.Config.Image;
-    const update = (patience: number) =>
-      updatePart("komodo", {
-        folder: joined,
-        host: only(joinedProject),
-        refresh: async () => {},
-        patience,
-      });
-    try {
-      await mkdir(dirname(path), { recursive: true });
-      await Bun.write(path, content(oldVersion));
-      await up(realHost, path);
-      await markApplied(joined, "komodo", path);
-      await until("Attic", async () => (await attic()) === "Attic: Ok");
-
-      await Bun.write(path, content(newVersion, "nobody.invalid"));
-      expect(await update(30)).toEqual({
-        outcome: "undone",
-        from: oldVersion,
-        to: newVersion,
-        reason: expect.stringContaining("Failed to connect"),
-      });
-      expect(await image()).toEndWith(`:${oldVersion}`);
-      await until("Attic", async () => (await attic()) === "Attic: Ok");
-
-      await Bun.write(path, content(newVersion));
-      expect(await update(90)).toMatchObject({ outcome: "updated" });
-      expect(await image()).toEndWith(`:${newVersion}`);
-      await until("Attic", async () => (await attic()) === "Attic: Ok");
-    } finally {
-      await rm(joined, { recursive: true, force: true });
-    }
+  test("then updates the machine that joined", async () => {
+    await joined.works();
+    await Bun.write(joined.path, joined.file(newVersion));
+    expect(await joined.update(90)).toMatchObject({ outcome: "updated" });
+    expect(await joined.image()).toEndWith(`:${newVersion}`);
+    await joined.works();
   }, 400_000);
 
   test("refuses an older version and changes nothing", async () => {

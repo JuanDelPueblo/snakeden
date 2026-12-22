@@ -199,15 +199,20 @@ export function joinSteps(setup: Setup<JoinAnswers>): Step[] {
           : [`Connect to the Komodo at ${answers.komodoUrl}`];
       },
       apply: async () => {
-        await start.apply();
+        // Since 2.4, Periphery is healthy only once Komodo let it in, but only its log says why not.
+        const failure = await start.apply().then(
+          () => undefined,
+          (error: unknown) => error,
+        );
         // It tries every few seconds and complains about the first failure.
-        await Bun.sleep(12_000);
+        if (!failure) await Bun.sleep(12_000);
         const complaint = await peripheryProblem(setup);
         if (complaint) {
           throw new Problem(
-            `Komodo didn't let this machine in. Check the onboarding key in Komodo. Periphery says: ${complaint}`,
+            `${refusal(complaint, answers.komodoUrl)} Periphery says: ${complaint}`,
           );
         }
+        if (failure) throw failure;
       },
     },
   ];
@@ -234,15 +239,27 @@ export async function peripheryProblem({
   const { out, error } = await host.run([
     ...["docker", "logs", "--tail", "500", "komodo-periphery-1"],
   ]);
+  // It warns about much that has nothing to do with Komodo, such as the address of the machine.
   const last = plainLines(out + error)
-    .filter((line) =>
-      /\b(WARN|ERROR)\b|Logged in to Komodo Core|onboarding flow .* successful/i.test(
-        line,
-      ),
+    .filter(
+      (line) =>
+        isConnected.test(line) ||
+        /\b(WARN|ERROR)\b.*(login|websocket|onboard)/i.test(line),
     )
     .at(-1);
-  return last && /\b(WARN|ERROR)\b/.test(last) ? last : undefined;
+  return last && !isConnected.test(last) ? last : undefined;
 }
+
+function refusal(complaint: string, komodoUrl: string): string {
+  if (/validate Core public key/i.test(complaint)) {
+    return "This machine belonged to another Komodo before. Remove /etc/komodo/keys/core.pub to let it join a new one.";
+  }
+  return /websocket/i.test(complaint)
+    ? `Periphery can't connect to the Komodo at ${komodoUrl}. Check that containers on this machine can reach it.`
+    : "Komodo didn't let this machine in. Check the onboarding key in Komodo.";
+}
+
+const isConnected = /Logged in to Komodo Core|onboarding flow .* successful/i;
 
 /** The secrets that nobody has to know. */
 function madeSecrets(setup: Setup<NewAnswers>, komodoPath?: string): Step {

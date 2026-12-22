@@ -47,9 +47,17 @@ jobs:
           KOMODO_VERSION: ${{ matrix.komodo }}
 
   parts:
-    name: Updates and takeovers
+    name: ${{ matrix.test }} with Komodo ${{ matrix.komodo }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [komodo, join]
+        komodo: [2.4.0, 2.3.4]
+        include:
+          # Goes from 2.3 to 2.4 by itself.
+          - { test: update, komodo: 2.4.0 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,6 +75,7 @@ jobs:
           sudo docker cp compose:/usr/local/libexec/docker/cli-plugins/docker-compose "$folder/docker-compose"
           sudo docker compose version
       # The test reads and writes the folders of the machine, as setup does.
-      - run: sudo --preserve-env=PATH,SETUP_TEST env "PATH=$PATH" bun test --timeout 600000 src/setup/update-real.test.ts src/setup/komodo-real.test.ts
+      - run: sudo --preserve-env=PATH,SETUP_TEST,KOMODO_VERSION env "PATH=$PATH" bun test --timeout 600000 src/setup/${{ matrix.test }}-real.test.ts
         env:
           SETUP_TEST: 1
+          KOMODO_VERSION: ${{ matrix.komodo }}
