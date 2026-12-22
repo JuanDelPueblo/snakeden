@@ -59,6 +59,13 @@ const migrations = [
     due_at INTEGER NOT NULL,
     PRIMARY KEY (device_id, key)
   ) STRICT;`,
+
+  `CREATE TABLE accepted_updates (
+    id TEXT PRIMARY KEY,
+    -- Null while nobody knows whether GitHub has done it.
+    merged_at INTEGER,
+    content TEXT NOT NULL
+  ) STRICT;`,
 ];
 
 export function openDatabase(folder: string): Database {

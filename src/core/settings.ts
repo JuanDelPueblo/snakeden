@@ -1,6 +1,11 @@
 import { accessSync, constants, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { type MachineConfig, parseMachines } from "./machine-list.ts";
+import {
+  type GithubConfig,
+  type MachineConfig,
+  parseGithub,
+  parseMachines,
+} from "./machine-list.ts";
 
 /** Which pretend homelab to show instead of the real one. */
 export const sampleKinds = ["homelab", "calm", "empty"] as const;
@@ -20,6 +25,7 @@ export type Settings = {
   /** By machine id. */
   trueNasKeys: Map<string, string>;
   ntfy?: { url: string; token: string; topics: string[] };
+  github?: GithubConfig & { token: string };
 };
 
 type Environment = Record<string, string | undefined>;
@@ -120,7 +126,8 @@ export function readSettings(
   if (sample) {
     settings.sample = sample;
   } else {
-    settings.machines = readMachines();
+    const { machines, github } = readMachineList();
+    settings.machines = machines;
     settings.komodo = {
       url: needUrl("KOMODO_URL", "https://komodo.example.com"),
       key: need("KOMODO_KEY", "Create an API key in Komodo."),
@@ -154,6 +161,19 @@ export function readSettings(
           .filter(Boolean),
       };
     }
+    if (github) {
+      settings.github = {
+        ...github,
+        token: need(
+          "GITHUB_TOKEN",
+          `Create a token on GitHub for ${github.repo}, or remove [github] from the machine list.`,
+        ),
+      };
+    } else if (machines.length > 0 && read("GITHUB_TOKEN")) {
+      mistakes.push(
+        "GITHUB_TOKEN is set, but the machine list has no [github]. Add it, or remove the token.",
+      );
+    }
   }
 
   if (mistakes.length > 0) throw new SettingsError(mistakes);
@@ -173,7 +193,10 @@ export function readSettings(
     return kind;
   }
 
-  function readMachines(): MachineConfig[] {
+  function readMachineList(): {
+    machines: MachineConfig[];
+    github?: GithubConfig;
+  } {
     const path = read("DEN_MACHINES") ?? "/config/machines.toml";
     let toml: string;
     try {
@@ -182,15 +205,15 @@ export function readSettings(
       mistakes.push(
         `DEN_MACHINES points to ${path}, which can't be read. Put your machine list there, or set DEN_MACHINES to its place.`,
       );
-      return [];
+      return { machines: [] };
     }
     try {
-      return parseMachines(toml);
+      return { machines: parseMachines(toml), github: parseGithub(toml) };
     } catch (error) {
       mistakes.push(
         `The machine list at ${path} (DEN_MACHINES) has a mistake. ${(error as Error).message}`,
       );
-      return [];
+      return { machines: [] };
     }
   }
 }
@@ -236,6 +259,7 @@ export function secretsOf(settings: Settings): string[] {
     settings.komodo?.key,
     settings.komodo?.secret,
     settings.ntfy?.token,
+    settings.github?.token,
     ...settings.trueNasKeys.values(),
   ].filter((value) => value !== undefined);
 }

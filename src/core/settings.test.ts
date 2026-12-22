@@ -97,6 +97,27 @@ test("a mistake in the machine list names the file", () => {
   expect(mistake).toContain("name is missing");
 });
 
+test("the token for GitHub and its repository only make sense together", () => {
+  const github = `${machines}\n[github]\nrepo = "example/homelab"\n`;
+  const environment = { ...complete, GITHUB_TOKEN: "token" };
+  expect(readSettings(environment, () => github).github).toEqual({
+    repo: "example/homelab",
+    bot: "renovate[bot]",
+    token: "token",
+  });
+  expect(readSettings(complete, () => machines).github).toBeUndefined();
+  expect(mistakesIn(complete, github)).toEqual([
+    expect.stringContaining("GITHUB_TOKEN is missing"),
+  ]);
+  expect(mistakesIn(environment)).toEqual([
+    expect.stringContaining("no [github]"),
+  ]);
+  const address = github.replace("example/homelab", "https://github.com/a/b");
+  expect(mistakesIn(environment, address)).toEqual([
+    expect.stringContaining('"owner/name"'),
+  ]);
+});
+
 test("only development gets the sample system and its simple password by itself", () => {
   const settings = readSettings({ NODE_ENV: "development", PORT: "5000" });
   expect(settings.sample).toBe("homelab");
