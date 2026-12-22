@@ -9,6 +9,7 @@ Both wait until the machine answers. It is reached on port 8080 of this computer
 
 import json
 import sys
+import threading
 import time
 
 import websocket
@@ -33,6 +34,16 @@ def call(socket, method, *params):
 call.number = 0
 
 
+def keep_open(socket):
+    """The installer's web server hangs up after a minute of silence, so this breaks it."""
+    while True:
+        time.sleep(15)
+        try:
+            socket.ping()
+        except Exception:
+            return
+
+
 def wait_for(path, first, seconds=600):
     """Connects as soon as FIRST, a function that gets the socket, works. Returns the socket."""
     limit = time.monotonic() + seconds
@@ -41,6 +52,7 @@ def wait_for(path, first, seconds=600):
             socket = websocket.create_connection(ADDRESS + path, timeout=10)
             first(socket)
             socket.settimeout(1500)
+            threading.Thread(target=keep_open, args=[socket], daemon=True).start()
             return socket
         except Exception as error:
             if time.monotonic() > limit:
