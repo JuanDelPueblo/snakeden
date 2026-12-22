@@ -14,20 +14,22 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { containersOf, markApplied, upToDate } from "./compose.ts";
+import { containersOf, markApplied, up, upToDate } from "./compose.ts";
 import { findExisting, komodoOf, proxyOf } from "./existing.ts";
 import { host as realHost } from "./host.ts";
-import { komodoFile, secretFiles } from "./layout.ts";
+import { startPart } from "./install.ts";
+import { komodoFile, peripheryFile, secretFiles, versions } from "./layout.ts";
 import { newSecret, readSecrets, writeSecrets } from "./secrets.ts";
 import {
   backupBeforeTakeover,
   checkTakeover,
   takeOverStep,
 } from "./takeover.ts";
-import type { Host, NewAnswers, Part, Setup } from "./types.ts";
+import type { Host, JoinAnswers, NewAnswers, Part, Setup } from "./types.ts";
 import { updatePart } from "./update.ts";
 
 const project = "updatetest-komodo";
+const joinedProject = "updatetest-joined";
 const network = "updatetest-proxy";
 const core = `${project}-core-1`;
 const [oldVersion, newVersion] = ["2.3.4", "2.4.0"];
@@ -156,11 +158,15 @@ async function until(what: string, check: () => Promise<boolean>) {
 }
 
 async function cleanUp() {
-  const ids = (await containersOf(realHost, project)).map(({ Id }) => Id);
+  const ids = [
+    ...(await containersOf(realHost, project)),
+    ...(await containersOf(realHost, joinedProject)),
+  ].map(({ Id }) => Id);
   if (ids.length > 0) await $`docker rm -fv ${ids}`.quiet();
   for (const name of ["keys", "mongo-data", "mongo-config"]) {
     await $`docker volume rm -f ${project}_${name}`.quiet().nothrow();
   }
+  await $`docker volume rm -f ${joinedProject}_keys`.quiet().nothrow();
   await $`docker network rm ${project}_default ${network}`.quiet().nothrow();
 }
 
@@ -265,7 +271,7 @@ describe.skipIf(!process.env.SETUP_TEST)("a real Komodo", () => {
       outcome: "undone",
       from: oldVersion,
       to: newVersion,
-      reason: "Komodo doesn't reach its server Cloud server any more.",
+      reason: "Komodo can't reach its server Cloud server any more.",
     });
     await expectOldKomodo();
     await Bun.write(path, content);
@@ -287,6 +293,46 @@ describe.skipIf(!process.env.SETUP_TEST)("a real Komodo", () => {
     await expectOldKomodo();
   }, 400_000);
 
+  test("a normal setup run repairs an interrupted update and keeps the version", async () => {
+    // The config repo has the new version, and now a new setting too.
+    const content = await Bun.file(path).text();
+    await Bun.write(
+      path,
+      content.replace(
+        'KOMODO_LOCAL_AUTH: "true"',
+        'KOMODO_LOCAL_AUTH: "true"\n      KOMODO_TITLE: New',
+      ),
+    );
+    await interrupt("komodo", "Stop Komodo");
+    await lockIsOld();
+    const step = startPart(
+      { answers: {}, folder, host, say: () => {} } as unknown as Setup,
+      "komodo",
+      "cloud-server/komodo/compose.yaml",
+      "Start Komodo",
+    );
+    expect(await step.needed()).toEqual([
+      "Finish the interrupted update of Komodo",
+    ]);
+    await step.apply();
+    expect(await step.needed()).toEqual([]);
+    await until(
+      "Periphery",
+      async () => (await servers())[0] === "Cloud server: Ok",
+    );
+    await expectOldKomodo();
+    expect(await $`docker exec ${core} printenv KOMODO_TITLE`.text()).toBe(
+      "New\n",
+    );
+
+    // As if the run was killed before it could write down what it started.
+    await rm(join(folder, "applied/komodo.yaml"));
+    expect(await step.needed()).toHaveLength(1);
+    const before = await lives();
+    await step.apply();
+    expect(await lives()).toEqual(before);
+  }, 400_000);
+
   test("updates and keeps its data", async () => {
     expect(await update()).toEqual({
       outcome: "updated",
@@ -300,6 +346,69 @@ describe.skipIf(!process.env.SETUP_TEST)("a real Komodo", () => {
     expect(await upToDate(host, path)).toBe(true);
     // One from the takeover, and one from each update.
     expect(await readdir(join(folder, "backups/komodo"))).toHaveLength(4);
+  }, 400_000);
+
+  test("updates a machine that joined, and goes back when it can't log in", async () => {
+    const joined = await mkdtemp(join(tmpdir(), "updatetest-"));
+    const path = join(joined, "repo/attic/komodo/compose.yaml");
+    const { private_key } = await ask<{ private_key: string }>(
+      "write",
+      "CreateOnboardingKey",
+      { name: "attic" },
+    );
+    await writeSecrets(joined, "answers.env", { SNAKEDEN_MACHINE: "Attic" });
+    await writeSecrets(joined, secretFiles.periphery, {
+      PERIPHERY_ONBOARDING_KEY: private_key.replaceAll("\n", ""),
+    });
+    const content = (version: string, komodo = core) =>
+      `${peripheryFile(
+        {
+          answers: { machine: "Attic", komodoUrl: `ws://${komodo}:9120` },
+          folder: joined,
+          timezone: "Etc/UTC",
+        } as Setup<JoinAnswers>,
+        version,
+      )
+        .replace("name: komodo\n", `name: ${joinedProject}\n`)
+        .replace("- /etc/komodo:", `- ${joined}/etc-komodo:`)}
+networks:
+  default: { name: ${network}, external: true }
+`;
+    const attic = async () =>
+      (await servers()).find((server) => server.startsWith("Attic"));
+    const image = async () =>
+      (await containersOf(realHost, joinedProject))[0]?.Config.Image;
+    const update = (patience: number) =>
+      updatePart("komodo", {
+        folder: joined,
+        host: only(joinedProject),
+        refresh: async () => {},
+        patience,
+      });
+    try {
+      await mkdir(dirname(path), { recursive: true });
+      await Bun.write(path, content(oldVersion));
+      await up(realHost, path);
+      await markApplied(joined, "komodo", path);
+      await until("Attic", async () => (await attic()) === "Attic: Ok");
+
+      await Bun.write(path, content(newVersion, "nobody.invalid"));
+      expect(await update(30)).toEqual({
+        outcome: "undone",
+        from: oldVersion,
+        to: newVersion,
+        reason: expect.stringContaining("Failed to connect"),
+      });
+      expect(await image()).toEndWith(`:${oldVersion}`);
+      await until("Attic", async () => (await attic()) === "Attic: Ok");
+
+      await Bun.write(path, content(newVersion));
+      expect(await update(90)).toMatchObject({ outcome: "updated" });
+      expect(await image()).toEndWith(`:${newVersion}`);
+      await until("Attic", async () => (await attic()) === "Attic: Ok");
+    } finally {
+      await rm(joined, { recursive: true, force: true });
+    }
   }, 400_000);
 
   test("refuses an older version and changes nothing", async () => {
@@ -349,9 +458,11 @@ describe.skipIf(!process.env.SETUP_TEST)("a real Traefik", () => {
 
   beforeAll(async () => {
     await cleanUp();
+    const known = `traefik:${versions.traefik}`;
+    await $`docker image inspect ${known} || docker pull ${known}`.quiet();
     // Two names for one image, so that nothing has to be downloaded.
     for (const tag of ["v1", "v2"]) {
-      await $`docker tag traefik:v3.7 ${image}:${tag}`;
+      await $`docker tag ${known} ${image}:${tag}`;
     }
     folder = await mkdtemp(join(tmpdir(), "updatetest-"));
     old = join(folder, "stacks/traefik");

@@ -2,7 +2,12 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findExisting, komodoOf, proxyOf } from "./existing.ts";
+import {
+  findExisting,
+  komodoOf,
+  needsCloudflareToken,
+  proxyOf,
+} from "./existing.ts";
 import { container, fakeDocker } from "./fake-docker.ts";
 
 let folder: string;
@@ -85,6 +90,28 @@ test("a part that was taken over is ours, although its containers name the old f
   expect((await findExisting(host, folder)).traefik?.ours).toBe(false);
   await Bun.write(applied, "name: traefik\nservices: {}\n");
   expect((await findExisting(host, folder)).traefik?.ours).toBe(true);
+  await rm(applied);
+});
+
+test("only the Traefik that setup installs needs the Cloudflare token", async () => {
+  const needs = async (host?: ReturnType<typeof fakeDocker>) =>
+    needsCloudflareToken(
+      folder,
+      host && (await findExisting(host, folder)).traefik,
+    );
+  const host = fakeDocker([traefik()]);
+  expect(await needs()).toBe(true);
+  expect(await needs(host)).toBe(false);
+
+  const applied = join(folder, "applied/traefik.yaml");
+  await Bun.write(applied, "name: traefik\nservices: {}\n");
+  // Taken over, so it still has its own certificates.
+  expect(await needs(host)).toBe(false);
+  await Bun.write(
+    applied,
+    `name: traefik\nservices:\n  traefik:\n    env_file: ${folder}/secrets/traefik.env\n`,
+  );
+  expect(await needs(host)).toBe(true);
   await rm(applied);
 });
 

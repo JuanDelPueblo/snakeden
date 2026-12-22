@@ -372,12 +372,12 @@ test("starts the den again after a change of its secrets or of Git", async () =>
   await run();
   komodo.state.container!.startedAt -= 60_000;
   expect(await plan(steps())).toMatchObject([
-    { sentences: ["Start the den again with its new secrets"] },
+    { sentences: ["Start SnakeDen again with its new secrets"] },
   ]);
   await run();
   komodo.state.git = "services: { snakeden: {} }";
   expect(await plan(steps())).toMatchObject([
-    { sentences: ["Start the den again with what the config repo has now"] },
+    { sentences: ["Start SnakeDen again with what the config repo has now"] },
   ]);
   await run();
   expect(await plan(steps())).toEqual([]);
@@ -433,6 +433,8 @@ test("shows the log of a den that doesn't get healthy", async () => {
     set: () => {},
   });
   await expect(deployed.apply()).rejects.toThrow("KOMODO_URL is missing");
+  state.log = "";
+  await expect(deployed.apply()).rejects.toThrow("its log is empty. Look at");
 });
 
 test("picks the server that is this machine", () => {

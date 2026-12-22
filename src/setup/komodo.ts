@@ -23,10 +23,14 @@ export type DenPlace = {
   file: string;
   /** The branch of the config repo. Default: main */
   branch?: () => Promise<string>;
+  /** The seconds until SnakeDen has to be healthy. Default: 180 */
+  patience?: number;
 };
 
 /** The name of the user, the stack and the Compose project of the den. */
 const den = "snakeden";
+
+const deployIt = `Deploy it as the stack "${den}" in Komodo`;
 
 const { Execute } = Types.PermissionLevel;
 const { Inspect, Logs, Processes } = Types.SpecificPermission;
@@ -129,7 +133,7 @@ export function komodoSteps(
   return [
     {
       id: "komodo-key",
-      title: "Get a key for Komodo",
+      title: "Let setup use Komodo",
       needed: async () =>
         (await komodo.admin()) ? [] : ["Create an API key for setup in Komodo"],
       async apply() {
@@ -179,7 +183,7 @@ export function komodoSteps(
         return server?.info.state === Types.ServerState.Ok
           ? []
           : [
-              `Wait until Komodo reaches the server "${server?.name ?? answers.machine}"`,
+              `Wait until Komodo can reach the server "${server?.name ?? answers.machine}"`,
             ];
       },
       async apply() {
@@ -198,7 +202,7 @@ export function komodoSteps(
         throw new Problem(
           server.info.state === Types.ServerState.Disabled
             ? `The server "${server.name}" is disabled in Komodo. Enable it there.`
-            : `Komodo doesn't reach the server "${server.name}". Look at the log of the Periphery container on this machine.${
+            : `Komodo can't reach the server "${server.name}". Look at the log of the Periphery container on this machine.${
                 server.info.err
                   ? ` Komodo says: ${plainText(server.info.err.error)}`
                   : ""
@@ -208,7 +212,7 @@ export function komodoSteps(
     },
     {
       id: "komodo-user",
-      title: "Create the user of the den in Komodo",
+      title: "Give SnakeDen a user in Komodo",
       async needed() {
         const access = await komodo.access();
         const user = access && (await findDenUser(access.client));
@@ -271,7 +275,7 @@ export function komodoSteps(
     },
     {
       id: "komodo-repo",
-      title: "Show Komodo the config repo",
+      title: "Connect Komodo to the config repo",
       async needed() {
         const client = await komodo.admin();
         if (!client) return ["Add the config repo and its token to Komodo"];
@@ -326,7 +330,7 @@ export function komodoSteps(
     },
     {
       id: "den",
-      title: "Start the den",
+      title: "Start SnakeDen",
       async needed() {
         const containers = await denContainers();
         const works =
@@ -334,8 +338,8 @@ export function komodoSteps(
         const client = await komodo.admin();
         if (!client) {
           return works
-            ? ["Start the den again if its settings have changed"]
-            : ["Start the den through Komodo"];
+            ? ["Start SnakeDen again if its settings have changed"]
+            : [deployIt];
         }
         const { stack, isOurs } = await findStack(client);
         if (!isOurs) {
@@ -344,12 +348,12 @@ export function komodoSteps(
           return [
             stack
               ? `Change the stack "${den}" in Komodo so that it reads ${denPlace.file} from the config repo, and start it`
-              : "Start the den through Komodo",
+              : deployIt,
           ];
         }
         if (!works) {
           await refuseOtherServer(setup, client, stack!);
-          return ["Start the den through Komodo"];
+          return [deployIt];
         }
         // The den reads the file only when it starts.
         const written = await stat(join(folder, secretFiles.den)).then(
@@ -360,10 +364,10 @@ export function komodoSteps(
           ({ State }) => Date.parse(State.StartedAt) > written,
         );
         return [
-          ...(hasSecrets ? [] : ["Start the den again with its new secrets"]),
+          ...(hasSecrets ? [] : ["Start SnakeDen again with its new secrets"]),
           ...((await isFromGit(client))
             ? []
-            : ["Start the den again with what the config repo has now"]),
+            : ["Start SnakeDen again with what the config repo has now"]),
         ];
       },
       async apply() {
@@ -371,7 +375,7 @@ export function komodoSteps(
         const { repo, stack, isOurs } = await findStack(client);
         if (!repo) {
           throw new Problem(
-            "Komodo doesn't have the config repo. Run setup again.",
+            "Komodo doesn't have the config repo any more. Check the repos in Komodo.",
           );
         }
         if (stack) await refuseOtherServer(setup, client, stack);
@@ -379,7 +383,9 @@ export function komodoSteps(
         if (!stack || !isOurs) {
           const server = await findServer(setup, client);
           if (!server) {
-            throw new Problem("Komodo has no server. Run setup again.");
+            throw new Problem(
+              `Komodo has no server. Add this machine as "${answers.machine}" under Servers in Komodo.`,
+            );
           }
           const config = stackConfig(server.id, idOf(repo), denPlace.file);
           await ask(
@@ -406,11 +412,11 @@ export function komodoSteps(
             )
             .join("\n");
           throw new Problem(
-            `Komodo couldn't start the den. Fix the reason and run setup again. Komodo says:\n${await withoutSecrets(setup, lastLines(plainText(text), 20))}`,
+            `Komodo couldn't start SnakeDen. It says:\n${await withoutSecrets(setup, lastLines(plainText(text), 20))}\nFix the reason.`,
           );
         }
 
-        const isHealthy = await waitFor(180, async () => {
+        const isHealthy = await waitFor(denPlace.patience ?? 180, async () => {
           const containers = await denContainers();
           if (containers.some(({ RestartCount }) => RestartCount > 2)) {
             return "failed";
@@ -419,19 +425,23 @@ export function komodoSteps(
         });
         if (isHealthy === true) return;
         const [container] = (await denContainers()).filter((one) => !one.works);
-        const log = container
-          ? await setup.host.run([
-              "docker",
-              "logs",
-              "--tail",
-              "20",
-              container.Id,
-            ])
-          : undefined;
+        if (!container) {
+          throw new Problem(
+            `Komodo started SnakeDen, but there's no container for it on this machine. Check the server of the stack "${den}" in Komodo.`,
+          );
+        }
+        const { out, error } = await setup.host.run([
+          "docker",
+          "logs",
+          "--tail",
+          "20",
+          container.Id,
+        ]);
+        const log = plainText(`${out}\n${error}`).trim();
         throw new Problem(
           log
-            ? `The den started, but it doesn't work. Fix the reason and run setup again. Its log ends with:\n${await withoutSecrets(setup, plainText(`${log.out}\n${log.error}`).trim())}`
-            : `Komodo started the den, but there's no container for it on this machine. Check the server of the stack "${den}" in Komodo.`,
+            ? `SnakeDen started, but it doesn't work. Its log ends with:\n${await withoutSecrets(setup, log)}\nFix the reason.`
+            : `SnakeDen started, but it doesn't work, and its log is empty. Look at the stack "${den}" in Komodo.`,
         );
       },
     },
@@ -552,7 +562,7 @@ function komodoAccess(setup: Setup, place: () => Promise<KomodoPlace>) {
     if (!answer.ok) {
       throw new Problem(
         answer.status === 429
-          ? "Komodo blocks logins for a moment after too many wrong keys. Wait a minute and run setup again."
+          ? "Komodo blocks logins for a moment after too many wrong keys. Wait a minute."
           : `Komodo can't check a key (status ${answer.status}). Look at the log of its Core container.`,
       );
     }
@@ -593,7 +603,9 @@ function komodoAccess(setup: Setup, place: () => Promise<KomodoPlace>) {
     if (!needsKey) return core;
     const found = await withClient(core);
     if (!found) {
-      throw new Problem("Setup has no key for Komodo. Run setup again.");
+      throw new Problem(
+        "Komodo doesn't accept the key of setup any more. Check that its administrator is still enabled in Komodo.",
+      );
     }
     return found;
   }
@@ -788,7 +800,7 @@ async function refuseOtherServer(
   const servers = await ask(client.read("ListServers", {}));
   const other = servers.find((one) => one.id === id)?.name ?? id;
   throw new Problem(
-    `Komodo already has a stack "${den}" on the server "${other}". Use that den, or delete the stack in Komodo.`,
+    `Komodo already has a stack "${den}" on the server "${other}". Use that SnakeDen, or delete the stack in Komodo.`,
   );
 }
 
@@ -826,7 +838,7 @@ async function deploy(client: Client): Promise<Types.Update> {
   });
   if (isDone) return update;
   throw new Problem(
-    `Komodo still hasn't finished starting the den after 15 minutes. Look at the stack "${den}" in Komodo.`,
+    `Komodo still hasn't finished starting SnakeDen after 15 minutes. Look at the stack "${den}" in Komodo.`,
   );
 }
 

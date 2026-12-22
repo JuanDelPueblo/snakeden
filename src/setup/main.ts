@@ -9,7 +9,7 @@ import {
   toAnswers,
 } from "./answers.ts";
 import { checkMachine, tailscaleAddress } from "./checks.ts";
-import { findExisting } from "./existing.ts";
+import { findExisting, needsCloudflareToken } from "./existing.ts";
 import { host } from "./host.ts";
 import { joinSteps, newSteps } from "./install.ts";
 import { machineEntry, secretFiles } from "./layout.ts";
@@ -20,18 +20,32 @@ import type { Answers, Finding, Part, Setup, Step } from "./types.ts";
 import { type UpdateResult, updatePart } from "./update.ts";
 
 const usage = `Use it like this:
-  setup [--plan] [--yes] [--answers FILE]
-  setup update traefik|komodo
+  sudo sh setup.sh [--plan] [--yes] [--answers FILE]
+  sudo sh setup.sh update traefik|komodo
+  sudo sh setup.sh --only-docker
 
   --plan          Show what would change, and stop
-  --yes           Don't ask before the changes
-  --answers FILE  Take the answers from a file with NAME=value lines`;
+  --yes           Agree to all changes, including installing Docker
+  --answers FILE  Take the answers from a file with NAME=value lines
+  --only-docker   Check the machine, install Docker if it's missing, and stop`;
 
 type Command =
   | { kind: "install"; planOnly: boolean; yes: boolean; file?: string }
   | { kind: "update"; part: Part };
 
-const say = (text: string) => console.log(hideSecrets(text));
+const say = (text: string) => console.log(printable(text));
+
+/**
+ * Names and errors come from Git, Komodo and containers. Nothing in them may move the cursor or
+ * clear the terminal of root.
+ */
+export function printable(text: string): string {
+  return hideSecrets(
+    Bun.stripANSI(text).replace(/\p{Cc}/gu, (character) =>
+      character === "\n" || character === "\t" ? character : "",
+    ),
+  );
+}
 
 if (import.meta.main) process.exit(await main(Bun.argv.slice(2)));
 
@@ -45,7 +59,7 @@ async function main(words: string[]): Promise<number> {
     if (process.env.SNAKEDEN_DEBUG) logError("Setup failed", error);
     const text = error instanceof Error ? error.message : String(error);
     console.error(
-      hideSecrets(`\n${text.trim()}\n\nRun setup again to continue.`),
+      printable(`\n${text.trim()}\n\nThen run the same command again.`),
     );
     return 1;
   }
@@ -78,6 +92,8 @@ async function install({
 }: Extract<Command, { kind: "install" }>): Promise<number> {
   const { folder, version, timezone } = readPlace(process.env);
   const ask = hasTerminal() ? askInTerminal : undefined;
+  let looking: ReturnType<typeof findExisting> | undefined;
+  const findParts = () => (looking ??= findExisting(host, folder));
   let values = await readAnswers({
     environment: process.env,
     file: file === undefined ? undefined : await readAnswersFile(file),
@@ -85,9 +101,10 @@ async function install({
     ask,
     hostName: hostname(),
     hasTailscale: tailscaleAddress() !== undefined,
+    needsCloudflareToken: async () =>
+      needsCloudflareToken(folder, (await findParts()).traefik),
   });
-  const existing =
-    values.SNAKEDEN_MODE === "join" ? {} : await findExisting(host, folder);
+  const existing = values.SNAKEDEN_MODE === "join" ? {} : await findParts();
   values = await askTakeOver(values, existing, ask);
 
   const answers = toAnswers(values);
@@ -95,7 +112,7 @@ async function install({
   const setup: Setup<Answers> = { ...shared, answers };
 
   say("\nChecking this machine");
-  const findings = await checkMachine(setup);
+  const findings = await checkMachine(setup, existing);
   if (findings.length > 0) say(findingsText(findings));
   if (findings.some(({ level }) => level === "problem")) {
     say("\nNothing was changed. Run setup again when this is solved.");
@@ -131,7 +148,9 @@ async function install({
   await apply(steps, say);
   say(`\n${addressText(answers)}`);
   if (answers.mode === "new") {
-    say(`To see the password, run: sudo cat ${folder}/${secretFiles.den}`);
+    say(
+      `To see the password, run: sudo grep DEN_PASSWORD ${folder}/${secretFiles.den}`,
+    );
   }
   return 0;
 }
@@ -172,7 +191,7 @@ export function readPlace(environment: Record<string, string | undefined>) {
   }
   if (!/^\w[\w.-]{0,127}$/.test(version)) {
     throw new Problem(
-      "SNAKEDEN_VERSION is missing or wrong. Start setup with setup.sh, which sets it.",
+      "SNAKEDEN_VERSION is missing or wrong. Start setup with setup.sh.",
     );
   }
   return {
@@ -201,7 +220,7 @@ function findingsText(findings: Finding[]): string {
       : [`\n${title}\n${texts.map(({ text }) => `  - ${text}`).join("\n")}`];
   };
   return [
-    ...list("warning", "Good to know:"),
+    ...list("warning", "Warnings:"),
     ...list("problem", "Setup can't start yet:"),
   ].join("\n");
 }
@@ -209,7 +228,7 @@ function findingsText(findings: Finding[]): string {
 function addressText(answers: Answers): string {
   return answers.mode === "new"
     ? `SnakeDen is ready: https://den.${answers.domain}`
-    : `${answers.machine} is in the Komodo at ${answers.komodoUrl}. To see it in SnakeDen, add this to machines.toml in the config repo and restart SnakeDen:
+    : `${answers.machine} is in the Komodo at ${answers.komodoUrl}. To see it in SnakeDen, add this to machines.toml in the config repo, then run setup again on the machine with SnakeDen:
 
 ${machineEntry(answers.machine, answers.machine).trimEnd()}`;
 }

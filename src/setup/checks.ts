@@ -1,4 +1,4 @@
-import { access, constants, readFile, statfs } from "node:fs/promises";
+import { access, constants, exists, readFile, statfs } from "node:fs/promises";
 import { lookup } from "node:dns/promises";
 import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
@@ -80,10 +80,8 @@ export async function checkMachine(
     }
     if (!found.komodo) checks.push(checkProcessor(machine));
     checks.push(checkMemory(machine), checkNames(answers, machine));
-    // A Traefik that somebody else installed has its own certificates.
-    if (!found.traefik || found.traefik.ours) {
-      checks.push(checkCloudflare(answers));
-    }
+    const { cloudflareToken } = answers;
+    if (cloudflareToken) checks.push(checkCloudflare(answers, cloudflareToken));
   }
   return [...docker, ...(await Promise.all(checks)).flat()];
 }
@@ -236,12 +234,14 @@ async function checkFolder(folder: string): Promise<Finding[]> {
       place = dirname(place);
     }
   }
+  // Written after the first run that worked. From then on, setup itself uses the space.
+  if (await exists(join(folder, "version"))) return [];
   const { bavail, bsize } = await statfs(place);
   const free = bavail * bsize;
   return free < 10 * gigabyte
     ? [
         problem(
-          `Only ${(free / gigabyte).toFixed(1)} GB are free on the disk with ${folder}. Make room for at least 10 GB.`,
+          `Only ${(free / gigabyte).toFixed(1)} GB are free on the disk with ${folder}, and setup needs 10 GB. Make room.`,
         ),
       ]
     : [];
@@ -306,7 +306,7 @@ async function checkNames(
   if (found.includes(undefined)) {
     return [
       warning(
-        `This machine can't ask for the address of ${names[0]}. Check its name server in /etc/resolv.conf.`,
+        `This machine can't look up ${names[0]}. Check its name server in /etc/resolv.conf.`,
       ),
     ];
   }
@@ -347,11 +347,10 @@ function mainAddress(own: Address[]): string | undefined {
   return candidates.find((address) => !isPrivate(address)) ?? candidates[0];
 }
 
-async function checkCloudflare({
-  domain,
-  cloudflareToken,
-  certificates,
-}: NewAnswers): Promise<Finding[]> {
+async function checkCloudflare(
+  { domain, certificates }: NewAnswers,
+  cloudflareToken: string,
+): Promise<Finding[]> {
   hideInLog([cloudflareToken]);
   const api =
     certificates.cloudflareApi ?? "https://api.cloudflare.com/client/v4";
@@ -405,7 +404,7 @@ async function checkCloudflare({
   } catch {
     return [
       problem(
-        `This machine doesn't reach Cloudflare at ${new URL(api).host}. Check its network and firewall.`,
+        `This machine can't reach Cloudflare at ${new URL(api).host}. Check its network and firewall.`,
       ),
     ];
   }
@@ -418,7 +417,11 @@ async function checkRepo(
   const place = repoPlace(answers.repo);
   const name = place.github ?? place.url;
   const readOnly = `The token may only read the config repo ${name}. Give it the right to write the contents too.`;
-  const findings: Finding[] = [];
+  const findings = unencrypted(
+    `the config repo ${name}`,
+    "the token",
+    place.url,
+  );
   try {
     if (place.github) {
       const { status, body } = await askGithub(
@@ -490,6 +493,17 @@ async function gitService(
   }
 }
 
+function unencrypted(what: string, secret: string, url: string): Finding[] {
+  const { protocol, hostname } = new URL(url);
+  return protocol === "https:" || /^(localhost|127\..*)$/.test(hostname)
+    ? []
+    : [
+        warning(
+          `The way to ${what} isn't encrypted, so others in the network can read ${secret}. Use an address with https:// if there is one.`,
+        ),
+      ];
+}
+
 async function checkKomodo({ komodoUrl }: JoinAnswers): Promise<Finding[]> {
   const url = `${komodoUrl.replace(/\/+$/, "").replace(/^ws/, "http")}/version`;
   let version = "";
@@ -515,7 +529,7 @@ async function checkKomodo({ komodoUrl }: JoinAnswers): Promise<Finding[]> {
           `The Komodo at ${komodoUrl} has version ${version}. Update it to 2.3 or newer first.`,
         ),
       ]
-    : [];
+    : unencrypted("Komodo", "the onboarding key", url);
 }
 
 function withTimeout<T>(promise: Promise<T>): Promise<T> {

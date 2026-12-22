@@ -131,7 +131,7 @@ function explain(place: RepoPlace, error: string): Problem {
     )
   ) {
     return new Problem(
-      `This machine doesn't reach ${place.domain}, where the config repo is. Check its network and try again.`,
+      `This machine can't reach ${place.domain}, where the config repo is. Check its network and try again.`,
     );
   }
   return new Problem(
@@ -182,7 +182,7 @@ export async function askGithub(
     };
   } catch (cause) {
     throw new Problem(
-      "This machine doesn't reach GitHub. Check its network and try again.",
+      "This machine can't reach GitHub. Check its network and try again.",
       502,
       { cause },
     );
@@ -223,7 +223,7 @@ async function createOnGithub(repo: Repo, api: string): Promise<Remote> {
   }
   if (status !== 201) {
     throw new Problem(
-      `The token may not create ${github}. Create it on GitHub, empty and private, give the token access to it, and run setup again.`,
+      `The token may not create ${github}. Create it on GitHub, empty and private, and give the token access to it.`,
     );
   }
   // GitHub needs a moment until Git finds a new repository.
@@ -246,7 +246,7 @@ async function hasClone(repo: Repo, folder: string): Promise<boolean> {
     const url = await must(repo, clone, ["config", "remote.origin.url"]);
     if (sameRepo(repoPlace(url), repo.place)) return true;
     throw new Problem(
-      `${clone} is a copy of ${url} and not of ${repo.place.url}. Move the folder away and run setup again.`,
+      `${clone} is a copy of ${url} and not of ${repo.place.url}. Move the folder away.`,
     );
   }
   const files = await Array.fromAsync(
@@ -254,7 +254,7 @@ async function hasClone(repo: Repo, folder: string): Promise<boolean> {
   ).catch(() => []);
   if (files.length === 0) return false;
   throw new Problem(
-    `${clone} isn't a copy of the config repo. Move the folder away and run setup again.`,
+    `${clone} isn't a copy of the config repo. Move the folder away.`,
   );
 }
 
@@ -301,7 +301,7 @@ async function refuseLocalChanges(
   }
   if (changed.length > 0) {
     throw new Problem(
-      `Someone changed ${changed.slice(0, 5).join(", ")} in ${clone}. Commit and push that, or undo it, and run setup again.`,
+      `Someone changed ${changed.slice(0, 5).join(", ")} in ${clone}. Commit and push that, or undo it.`,
     );
   }
   const head = await git(repo, clone, ["rev-parse", "--verify", "HEAD"]);
@@ -311,7 +311,7 @@ async function refuseLocalChanges(
   ]);
   if (branches === "") {
     throw new Problem(
-      `${clone} has commits that the config repo doesn't have. Push them, or move the folder away, and run setup again.`,
+      `${clone} has commits that the config repo doesn't have. Push them, or move the folder away.`,
     );
   }
 }
@@ -434,11 +434,11 @@ async function push(
 
 /**
  * Makes sure that the copy in `<folder>/repo` is up to date and has these files (path → text). A file
- * that is there already wins.
+ * that is there already wins. `files` gets the paths of all files that are there.
  */
 export function repoStep(
   { answers, folder, host }: Setup<Answers>,
-  files: () => Promise<Record<string, string>>,
+  files: (there: Set<string>) => Promise<Record<string, string>>,
   message: string,
   api = githubApi,
 ): Step {
@@ -450,7 +450,9 @@ export function repoStep(
     const there = remote?.commit
       ? await filesOnRemote(repo, folder, remote.commit)
       : new Set<string>();
-    return Object.entries(await files()).filter(([path]) => !there.has(path));
+    return Object.entries(await files(there)).filter(
+      ([path]) => !there.has(path),
+    );
   }
 
   return {
@@ -474,10 +476,10 @@ export function repoStep(
           sentences.push("Get the newest version of the config repo");
         }
       } else {
-        sentences.push(`Copy the config repo ${place.path} to ${clone}`);
+        sentences.push(`Copy ${place.path} to ${clone}`);
       }
       for (const [path] of await missing(remote)) {
-        sentences.push(`Add ${path} to the config repo`);
+        sentences.push(`Add ${path}`);
       }
       return sentences;
     },
@@ -493,7 +495,7 @@ export function repoStep(
         if (arrived) return sync(repo, folder, remote);
       }
       throw new Problem(
-        `Somebody else changes the config repo ${place.path} all the time. Run setup again later.`,
+        `The config repo ${place.path} keeps changing. Try again later.`,
       );
     },
   };

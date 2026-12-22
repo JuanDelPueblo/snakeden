@@ -2,7 +2,14 @@ import { connect as connectTls } from "node:tls";
 import { Problem } from "../core/drivers.ts";
 import { parseGithub } from "../core/machine-list.ts";
 import { tailscaleAddress } from "./checks.ts";
-import { markApplied, up, upToDate } from "./compose.ts";
+import {
+  appliedFile,
+  markRunning,
+  up,
+  updateMarker,
+  upToDate,
+  type Container,
+} from "./compose.ts";
 import { komodoOf, proxyOf } from "./existing.ts";
 import { komodoSteps, serverName } from "./komodo.ts";
 import {
@@ -18,7 +25,7 @@ import {
   traefikFile,
   versions,
 } from "./layout.ts";
-import { readRepoFile, repoPlace, repoStep } from "./repo.ts";
+import { readRepoFile, repoBranch, repoPlace, repoStep } from "./repo.ts";
 import { newSecret, readSecrets, writeSecrets } from "./secrets.ts";
 import { takeOverStep } from "./takeover.ts";
 import {
@@ -31,6 +38,7 @@ import {
   type Setup,
   type Step,
 } from "./types.ts";
+import { updatePart } from "./update.ts";
 
 type Found = { traefik?: Existing; komodo?: Existing };
 
@@ -45,7 +53,10 @@ export function newSteps(setup: Setup<NewAnswers>, found: Found): Step[] {
   const proxy = async () =>
     found.traefik ? proxyOf(found.traefik, host) : ownProxy;
   const komodo = async (): Promise<KomodoPlace> =>
-    found.komodo ? komodoOf(found.komodo, host) : ownKomodo("komodo-core-1");
+    found.komodo
+      ? komodoOf(found.komodo, host)
+      : // It joins the network of Traefik, whoever that belongs to.
+        { ...ownKomodo("komodo-core-1"), network: (await proxy()).network };
   const files: Record<Part, string> = {
     traefik: `${machine}/traefik/compose.yaml`,
     komodo: `${machine}/komodo/compose.yaml`,
@@ -55,9 +66,12 @@ export function newSteps(setup: Setup<NewAnswers>, found: Found): Step[] {
 
   const parts = repoStep(
     setup,
-    async () => ({
+    async (there) => ({
       "README.md": readmeFile,
-      "renovate.json": renovateFile,
+      // Renovate reads only one of them, so another one would switch off what is there.
+      ...(![...there].some((path) => renovateFiles.test(path)) && {
+        "renovate.json": renovateFile,
+      }),
       ...(own("traefik") && {
         [files.traefik]: traefikFile(setup, listenAddress(answers)),
       }),
@@ -83,7 +97,11 @@ export function newSteps(setup: Setup<NewAnswers>, found: Found): Step[] {
     `Add SnakeDen to ${answers.machine}`,
   );
 
-  const [adminKey, server, ...rest] = komodoSteps(setup, komodo, { file: den });
+  const [adminKey, server, ...rest] = komodoSteps(setup, komodo, {
+    file: den,
+    // Only while planning is there no copy yet that could tell.
+    branch: () => repoBranch(setup).catch(() => "main"),
+  });
   return [
     madeSecrets(setup, own("komodo") ? files.komodo : undefined),
     ...(answers.takeOver
@@ -91,7 +109,8 @@ export function newSteps(setup: Setup<NewAnswers>, found: Found): Step[] {
           .filter(foreign)
           .map((part) => takeOverStep(setup, found[part]!, files[part]))
       : []),
-    { ...parts, id: "repo", title: "Fill the config repo" },
+    { ...parts, id: "repo", title: "Set up the config repo" },
+    ...(own("traefik") ? [answersFit(setup, files.traefik, parts)] : []),
     ...(own("traefik") && answers.listen === "tailscale"
       ? [bindEarly(setup, files.traefik)]
       : []),
@@ -114,6 +133,50 @@ export function newSteps(setup: Setup<NewAnswers>, found: Found): Step[] {
   ];
 }
 
+export const renovateFiles =
+  /^((\.github|\.gitlab)\/)?renovate\.json5?$|^\.renovaterc(\.json5?)?$/;
+
+/** The files in the config repo win over the answers, so a new answer alone would do nothing. */
+export function answersFit(
+  setup: Setup<NewAnswers>,
+  path: string,
+  repo: Step,
+): Step {
+  const { answers } = setup;
+  async function mistake(): Promise<string | undefined> {
+    const file = await readRepoFile(setup, path);
+    // Traefik was taken over, or isn't in the config repo yet.
+    if (!file?.includes(secretFiles.traefik)) return undefined;
+    const domain = /tls\.domains\[0\]\.main=([^"'\s]+)/.exec(file)?.[1];
+    if (domain && domain !== answers.domain) {
+      return `${path} in the config repo is for ${domain}, and SNAKEDEN_DOMAIN is ${answers.domain}. Change the domain in the files there, or set SNAKEDEN_DOMAIN to ${domain}.`;
+    }
+    const address = listenAddress(answers);
+    const port = /["']?(?:([\d.]+):)?443:443["']?/.exec(file);
+    if (port && port[1] !== address) {
+      const now = port[1] ? `only at ${port[1]}` : "at every address";
+      return `${path} in the config repo lets Traefik listen ${now}, and SNAKEDEN_LISTEN is ${answers.listen}. Change "ports" there to ${address ? `${address}:80:80 and ${address}:443:443` : "80:80 and 443:443"}, or set SNAKEDEN_LISTEN back.`;
+    }
+    return undefined;
+  }
+  return {
+    id: "answers-fit",
+    title: "Compare the answers with the config repo",
+    needed: async () => {
+      const text = await mistake();
+      if (!text) return [];
+      // The newest files may be different already.
+      if ((await repo.needed()).length > 0) {
+        return [
+          "Make sure that the config repo has the same domain and address",
+        ];
+      }
+      throw new Problem(text);
+    },
+    apply: async () => {},
+  };
+}
+
 /** Only Periphery, which connects to the Komodo on another machine. */
 export function joinSteps(setup: Setup<JoinAnswers>): Step[] {
   const { answers } = setup;
@@ -129,9 +192,22 @@ export function joinSteps(setup: Setup<JoinAnswers>): Step[] {
     ),
     {
       ...start,
+      needed: async () => {
+        const starting = await start.needed();
+        return starting.length > 0 || !(await peripheryProblem(setup))
+          ? starting
+          : [`Connect to the Komodo at ${answers.komodoUrl}`];
+      },
       apply: async () => {
         await start.apply();
-        await periphery(setup);
+        // It tries every few seconds and complains about the first failure.
+        await Bun.sleep(12_000);
+        const complaint = await peripheryProblem(setup);
+        if (complaint) {
+          throw new Problem(
+            `Komodo didn't let this machine in. Check the onboarding key in Komodo. Periphery says: ${complaint}`,
+          );
+        }
       },
     },
   ];
@@ -151,25 +227,21 @@ export async function versionOf(komodoUrl: string): Promise<string> {
   return version;
 }
 
-/** Periphery's log is the only place that says whether Komodo let it in. */
-async function periphery({ host }: Setup<JoinAnswers>): Promise<void> {
-  // It tries every few seconds and complains about the first failure.
-  await Bun.sleep(12_000);
+/** Its log is the only place that says whether Komodo let it in. The last word counts. */
+export async function peripheryProblem({
+  host,
+}: Setup<JoinAnswers>): Promise<string | undefined> {
   const { out, error } = await host.run([
-    "docker",
-    "logs",
-    "komodo-periphery-1",
+    ...["docker", "logs", "--tail", "500", "komodo-periphery-1"],
   ]);
-  const log = plainLines(out + error);
-  const complaint = log.filter((line) => /\b(WARN|ERROR)\b/.test(line)).at(-1);
-  if (
-    complaint &&
-    !log.some((line) => /onboarding flow .* successful/i.test(line))
-  ) {
-    throw new Problem(
-      `Komodo didn't let this machine in. Check the onboarding key in Komodo. Periphery says: ${complaint}`,
-    );
-  }
+  const last = plainLines(out + error)
+    .filter((line) =>
+      /\b(WARN|ERROR)\b|Logged in to Komodo Core|onboarding flow .* successful/i.test(
+        line,
+      ),
+    )
+    .at(-1);
+  return last && /\b(WARN|ERROR)\b/.test(last) ? last : undefined;
 }
 
 /** The secrets that nobody has to know. */
@@ -178,7 +250,11 @@ function madeSecrets(setup: Setup<NewAnswers>, komodoPath?: string): Step {
   /** A Komodo that was taken over has its secrets elsewhere. */
   async function needsKomodo() {
     if (!komodoPath) return false;
-    const file = await readRepoFile(setup, komodoPath);
+    const file =
+      (await readRepoFile(setup, komodoPath)) ??
+      (await Bun.file(appliedFile(folder, "komodo"))
+        .text()
+        .catch(() => undefined));
     return file === undefined || file.includes(secretFiles.komodo);
   }
   async function missing() {
@@ -332,13 +408,11 @@ function bindEarly(setup: Setup<NewAnswers>, path: string): Step {
   };
   return {
     id: "bind-early",
-    title: "Let Traefik wait for Tailscale",
+    title: "Let Traefik start before Tailscale",
     needed: async () =>
       (await isSet()) || !(await listensThere())
         ? []
-        : [
-            `Set ${setting} in ${file}, so that Traefik starts before Tailscale does`,
-          ],
+        : [`Set ${setting} to 1 in ${file}`],
     apply: async () => {
       const { code, error } = await onMachine(
         `echo '${setting} = 1' > ${file} && echo 1 > /proc/sys/net/ipv4/ip_nonlocal_bind`,
@@ -350,27 +424,38 @@ function bindEarly(setup: Setup<NewAnswers>, path: string): Step {
   };
 }
 
-function startPart(
+export function startPart(
   setup: Setup<NewAnswers> | Setup<JoinAnswers>,
   part: Part,
   file: string,
   title: string,
 ): Step {
-  const { folder, host } = setup;
+  const { folder, host, say } = setup;
   const path = `${folder}/repo/${file}`;
+  const name = part === "traefik" ? "Traefik" : "Komodo";
+  const isInterrupted = () => Bun.file(updateMarker(folder, part)).exists();
   return {
     id: part,
     title,
     needed: async () => {
+      if (await isInterrupted()) {
+        return [`Finish the interrupted update of ${name}`];
+      }
       if (!(await Bun.file(path).exists()))
-        return [`Start it with ${file} from the config repo`];
-      return (await upToDate(host, path))
+        return [`Use ${file} from the config repo`];
+      if (!(await upToDate(host, path)))
+        return [`Use ${file} from the config repo`];
+      // An update refuses to start without it.
+      return (await Bun.file(appliedFile(folder, part)).exists())
         ? []
-        : [`Start it with ${file} from the config repo`];
+        : [`Remember what ${name} was started with`];
     },
     apply: async () => {
-      await up(host, path);
-      await markApplied(folder, part, path);
+      if (await isInterrupted()) {
+        await updatePart(part, { folder, host, say, file: path });
+      }
+      if (!(await upToDate(host, path))) await up(host, path);
+      await markRunning(host, folder, part, path);
     },
   };
 }
@@ -390,18 +475,33 @@ function openDen(
       "docker",
       "inspect",
       "--format",
-      "{{json .NetworkSettings.Networks}}",
+      "{{json .}}",
       container,
     ]);
-    const address = code === 0 && JSON.parse(out)?.[network]?.IPAddress;
+    if (code !== 0) return "Traefik isn't running.";
+    const { NetworkSettings, HostConfig } = JSON.parse(out) as Container;
+    const onHost = HostConfig.NetworkMode === "host";
+    const address = onHost
+      ? "127.0.0.1"
+      : NetworkSettings.Networks?.[network]?.IPAddress;
     if (!address) return "Traefik isn't running.";
-    return open(address, name, answers.certificates.acmeServer !== undefined);
+    // Inside its container it can be another one, such as 8443.
+    const published = Object.entries(HostConfig.PortBindings ?? {}).find(
+      ([, bindings]) => bindings?.some(({ HostPort }) => HostPort === "443"),
+    );
+    return open(
+      { address, port: Number.parseInt(published?.[0] ?? "443") },
+      name,
+      answers.certificates.acmeServer !== undefined,
+    );
   }
   return {
     id: "open",
     title: `Open https://${name}`,
     needed: async () =>
-      (await problem()) ? ["Get a certificate and open SnakeDen"] : [],
+      (await problem())
+        ? ["Wait until it opens with a certificate, for up to 5 minutes"]
+        : [],
     apply: async () => {
       const start = Date.now();
       const end = start + 5 * 60_000;
@@ -430,13 +530,13 @@ function openDen(
 }
 
 function open(
-  address: string,
+  { address, port }: { address: string; port: number },
   name: string,
   ownAuthority: boolean,
 ): Promise<string | undefined> {
   return new Promise((resolve) => {
     const socket = connectTls(
-      { host: address, port: 443, servername: name, rejectUnauthorized: false },
+      { host: address, port, servername: name, rejectUnauthorized: false },
       () => {
         const names = socket.getPeerCertificate().subjectaltname ?? "";
         const [, ...parents] = name.split(".");
@@ -464,7 +564,7 @@ function open(
       finish(
         /^HTTP\/1\.1 200 /.test(answer)
           ? undefined
-          : "Traefik doesn't reach SnakeDen.",
+          : "Traefik can't reach SnakeDen.",
       ),
     );
     socket.on("error", () => finish("Traefik doesn't answer."));

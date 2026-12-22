@@ -33,6 +33,7 @@ const read = (sources: Partial<Sources> = {}) =>
     folder,
     hostName: "server.example",
     hasTailscale: false,
+    needsCloudflareToken: async () => true,
     ...sources,
   });
 /** Answers in this order, and remembers the questions. */
@@ -161,6 +162,25 @@ test("the next run reads everything back, asks nothing and writes nothing", asyn
   expect(await readSecrets(folder, secretFiles.den)).toEqual({
     DEN_PASSWORD: "a long password ",
   });
+});
+
+test("a Traefik with its own certificates needs no Cloudflare token", async () => {
+  const { SNAKEDEN_CLOUDFLARE_TOKEN: _, ...environment } = complete;
+  const needsCloudflareToken = async () => false;
+  const { ask, questions } = person("", "", "");
+  await read({ environment, needsCloudflareToken, ask });
+  expect(questions.map(({ text }) => text).join()).not.toContain(
+    "Cloudflare API",
+  );
+
+  // Not even a wrong one matters.
+  const values = await read({
+    environment: { ...complete, SNAKEDEN_CLOUDFLARE_TOKEN: "two words" },
+    needsCloudflareToken,
+  });
+  expect(toAnswers(values)).toMatchObject({ cloudflareToken: undefined });
+  await saveAnswers(folder, values).apply();
+  expect(await readSecrets(folder, secretFiles.traefik)).toEqual({});
 });
 
 test("nobody is asked again for a password that setup should make", async () => {

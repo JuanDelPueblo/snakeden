@@ -88,6 +88,16 @@ test.each([
     "traefik.http.middlewares.me.basicauth.users",
   ],
   ["image: a # KOMODO_JWT_SECRET=a_random_secret", "KOMODO_JWT_SECRET"],
+  ["image: a # TOKEN=a_random_secret from the wiki", "TOKEN"],
+  ["command: [mongosh, -u, admin, -p, hunter2]", "password"],
+  ["command: app --password hunter2", "--password"],
+  ["command: [app, --api-token, hunter2]", "--api-token"],
+  [
+    "labels: { a.customrequestheaders.Authorization: Basic abc }",
+    "a.customrequestheaders.Authorization",
+  ],
+  ["labels: ['a.digestauth.users=me:realm:abc']", "a.digestauth.users"],
+  ['environment: { FILE: "a = 1\\npassword = hunter2" }', "password"],
 ])("finds the secret in %s", (lines, name) => {
   expect(findSecret(service(lines))).toBe(name);
 });
@@ -100,6 +110,8 @@ test.each([
   "environment: { HIDE_TOKEN: true, KEYBOARD: de, MONKEY: yes }",
   "environment: { DB: 'mongodb://user:${PASSWORD}@mongo' }",
   "secrets: [db_password] # The token: see the wiki",
+  "command: [docker, -p, '8080:80', --password-file, /run/secrets/x]",
+  "command: app --token-from-env --password ${PASSWORD}",
 ])("finds no secret in %s", (lines) => {
   expect(findSecret(service(lines))).toBeUndefined();
 });

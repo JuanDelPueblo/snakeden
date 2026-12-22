@@ -31,6 +31,7 @@ If the den restarts during an operation, it marks the operation as interrupted a
 | `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.           |
 | `src/drivers/<system>` | Everything that knows a vendor. `sample` is a pretend system for development. |
 | `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                    |
+| `src/setup`            | What `setup.sh` starts. [How setup works](setup-internals.md) explains it.    |
 | `src/web`              | The app shell, the shared components, the live state and the service worker   |
 | `e2e`                  | Tests in a real browser, run against the sample system                        |
 
@@ -87,6 +88,8 @@ Any of them can also stand in a file, one `NAME=value` on each line without quot
 
 ## First start
 
+[Set up SnakeDen](setup.md) installs SnakeDen, Komodo and Traefik on a Debian machine with one command. The steps below are the manual way. Use them if your machine or your reverse proxy is a different one. After setup, you only need steps 4 to 6, to add TrueNAS or ntfy. Write the settings from those steps into `/etc/snakeden/secrets/apps/snakeden.env`, and run setup again.
+
 You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that belongs to SnakeDen alone.
 
 1. In Komodo, open Settings, then Users, and create a service user named `snakeden`. It does not need to be an admin.
@@ -107,7 +110,7 @@ You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that b
 Keep these things in mind:
 
 - Komodo 2.3 has no alert for an app that fails its own health check. SnakeDen then shows the app as unhealthy, but sends no notification. Komodo 2.4 has one.
-- SnakeDen reads the machine list only when it starts. A deploy does not restart it when only `machines.toml` has changed, so restart the app after a change.
+- SnakeDen reads the machine list only when it starts. A deploy does not restart it when only `machines.toml` has changed, so restart the app after a change. With the stack that setup creates, every deploy restarts SnakeDen.
 - The image runs as user 1000. If you choose another one with `user`, the volume at `/data` must belong to that user.
 - "Apply changes" does what a resource sync does. It writes new config into Komodo, but Komodo starts an app again with it only if the app has `deploy = true` in the sync file. Without that, the app keeps its old config until someone updates it.
 - If Komodo or ntfy have a certificate from an authority of your own, mount the certificate of that authority and set `NODE_EXTRA_CA_CERTS` to its path.
@@ -359,7 +362,7 @@ To change the tables, add an entry to the end of `migrations` in `src/core/datab
 
 ## The image
 
-`bun run build` writes the server and the app to `dist`, and `bun start` runs them with the settings above. The `Dockerfile` puts the same files into an image. Every commit on `main` gets one at `ghcr.io/juandelpueblo/snakeden`, tagged with the full commit id. There is no `latest` tag, so a server always runs a version that someone chose. [`compose.example.yaml`](../compose.example.yaml) shows how to run it. The file system can be read-only. Only the pinned connection to TrueNAS needs `/tmp`, for a private socket that exists for a moment.
+`bun run build` writes the server and the app to `dist`, and `bun start` runs them with the settings above. The `Dockerfile` puts the same files into an image. Every commit on `main` gets one at `ghcr.io/juandelpueblo/snakeden`, tagged with the full commit id. A second image with the tag `COMMIT_ID-setup` also contains the tools for [setup](setup-internals.md), and only `setup.sh` uses it. There is no `latest` tag, so a server always runs a version that someone chose. [`compose.example.yaml`](../compose.example.yaml) shows how to run it. The file system can be read-only. Only the pinned connection to TrueNAS needs `/tmp`, for a private socket that exists for a moment.
 
 ## Fewer concepts than the tools underneath
 

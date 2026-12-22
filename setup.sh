@@ -39,9 +39,10 @@ usage() {
   say "Use it like this:
   sudo sh setup.sh [--plan] [--yes] [--answers FILE]
   sudo sh setup.sh update traefik|komodo
+  sudo sh setup.sh --only-docker
 
   --plan          Show what would change, and stop
-  --yes           Don't ask, not even before Docker gets installed
+  --yes           Agree to all changes, including installing Docker
   --answers FILE  Take the answers from a file with NAME=value lines
   --only-docker   Check the machine, install Docker if it's missing, and stop"
 }
@@ -57,7 +58,7 @@ check_space() {
   at=$(existing_folder "$1")
   free=$(df -Pk "$at" | awk 'NR == 2 { print $4 }')
   [ "$free" -ge 10485760 ] ||
-    problem "Only $((free / 1048576)) GB are free for $1. Make room, so that there are at least 10 GB."
+    problem "Only $((free / 1048576)) GB are free for $1, and setup needs 10 GB. Make room."
 }
 
 system_value() { sed -n "s/^$1=//p" /etc/os-release 2>/dev/null | tr -d "\"'"; }
@@ -70,7 +71,7 @@ check_system() {
     debian) [ "$major" -ge 12 ] && return ;;
     ubuntu) [ "$major" -ge 24 ] && return ;;
   esac
-  problem "Setup can install Docker only on Debian 12, Ubuntu 24.04 and newer ones. Install Docker yourself and run setup again."
+  problem "Setup can install Docker only on Debian 12 or newer and Ubuntu 24.04 or newer. Install Docker yourself and run setup again."
 }
 
 check_ports() {
@@ -90,7 +91,7 @@ check_docker() {
     return
   fi
   case $docker_folder in
-    /var/snap/*) problem "Docker comes from snap here, and that one can't open $folder. Remove it with \"snap remove docker\" and run setup again." ;;
+    /var/snap/*) problem "Docker was installed with snap, so it can't open $folder. Remove it with \"snap remove docker\" and run setup again." ;;
   esac
   case $(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null) in
     unix:///var/run/docker.sock | unix:///run/docker.sock) ;;
@@ -146,7 +147,7 @@ filesystem() { df -Pk "$(existing_folder "$1")" | awk 'NR == 2 { print $1, $6 }'
 agree_to_docker() {
   [ "${SNAKEDEN_INSTALL_DOCKER:-}" = yes ] && return
   if [ "$answers" ] && tr -d '\r' <"$answers" | grep -qx 'SNAKEDEN_INSTALL_DOCKER=yes'; then return; fi
-  [ "$yes" ] && [ -z "$plan" ] && return
+  [ "$yes" ] && return
   has_terminal ||
     fail "Docker is missing, and there is no terminal to ask in. To let setup install it, add --yes or set SNAKEDEN_INSTALL_DOCKER=yes."
   printf 'Docker is missing. Install it from download.docker.com? [y/N] ' >/dev/tty
@@ -207,7 +208,7 @@ find_version() {
   fi
   case $version in
     "" | [!A-Za-z0-9]* | *[!A-Za-z0-9_.-]*)
-      fail "The version \"$version\" isn't right. Set SNAKEDEN_VERSION to the id of a commit of SnakeDen."
+      fail "\"$version\" isn't a version of SnakeDen. Set SNAKEDEN_VERSION to the id of a commit."
       ;;
   esac
 }
@@ -219,7 +220,7 @@ get_image() {
   say "$error" >&2
   case $error in
     *"not found"* | *"manifest unknown"* | *denied*)
-      fail "There is no image for the version $version yet. GitHub needs a few minutes to make one. Try again later, or set SNAKEDEN_VERSION to an older commit."
+      fail "There is no image for the version $version yet. Try again in a few minutes, or set SNAKEDEN_VERSION to an older commit."
       ;;
   esac
   fail "Setup couldn't be downloaded. Check the internet connection and run setup again."
@@ -314,6 +315,9 @@ main() {
 
   check_machine
   if ! has docker; then
+    # A plan changes nothing, whatever the answers allow.
+    [ -z "$plan" ] ||
+      fail "Docker is missing, and the plan needs it. Without --plan, setup would install Docker first. To install only Docker, run: sudo sh setup.sh --only-docker"
     agree_to_docker
     install_docker
   fi

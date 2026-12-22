@@ -258,7 +258,7 @@ export function denFile(
       # Holds the password, the session key and the keys for Komodo and GitHub.
       DEN_SECRETS: /run/secrets/snakeden.env
     volumes:
-      # SnakeDen reads this file only when it starts. Restart it after a change.
+      # SnakeDen reads this file only when it starts. Deploy it again after a change.
       - ./machines.toml:/config/machines.toml:ro
       - type: bind
         source: ${folder}/${secretFiles.den}
@@ -313,7 +313,7 @@ export function machinesFile(
   /** "owner/name" when the config repo is on GitHub. */
   github?: string,
 ): string {
-  return `# The machines that SnakeDen manages. Restart SnakeDen after a change.
+  return `# The machines that SnakeDen manages. After a change, deploy the stack "snakeden" in Komodo again.
 # https://github.com/JuanDelPueblo/snakeden/blob/main/machines.example.toml shows every setting.
 
 ${machineEntry(answers.machine, server)}${
@@ -342,8 +342,7 @@ export const renovateFile = `${JSON.stringify(
     extends: ["config:recommended"],
     packageRules: [
       {
-        description:
-          "Komodo's Core and Periphery belong together, and SnakeDen updates them itself.",
+        description: "Komodo's Core and Periphery need the same version.",
         matchPackageNames: ["ghcr.io/moghtech/komodo-*"],
         groupName: "Komodo",
       },

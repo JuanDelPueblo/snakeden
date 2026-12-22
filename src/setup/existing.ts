@@ -14,7 +14,7 @@ import {
   parseImage,
   serviceOf,
 } from "./compose.ts";
-import { ownKomodo, ownProxy } from "./layout.ts";
+import { ownKomodo, ownProxy, secretFiles } from "./layout.ts";
 import type { Existing, Host, KomodoPlace, Part, Proxy } from "./types.ts";
 
 const imageOf: Record<Part, string> = {
@@ -123,6 +123,20 @@ async function isOurs(
   const project = Config.Labels?.[labels.project];
   if (!project) return false;
   return (await projectIn(appliedFile(folder, part))) === project;
+}
+
+/** Only the Compose file that setup writes for Traefik reads the token. One that moved here doesn't. */
+export async function needsCloudflareToken(
+  folder: string,
+  traefik?: Existing,
+): Promise<boolean> {
+  if (!traefik) return true;
+  if (!traefik.ours) return false;
+  for (const path of [appliedFile(folder, "traefik"), ...traefik.files]) {
+    if (!(await exists(path))) continue;
+    return (await Bun.file(path).text()).includes(secretFiles.traefik);
+  }
+  return true;
 }
 
 /** The name of the project that a Compose file gives itself. */
@@ -241,7 +255,7 @@ function parseFile(file: string, content: string): Settings {
     return (plain(parsed ?? {}) ?? {}) as Settings;
   } catch {
     throw new Problem(
-      `Traefik's settings file ${file} has a mistake in it, so setup can't read it.`,
+      `The settings file ${file} has a mistake in it, so setup can't read it.`,
     );
   }
 }

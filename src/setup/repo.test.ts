@@ -94,9 +94,9 @@ test("a repository is a short name on GitHub or a full address", () => {
 
 test("an empty repository gets the files, and then nothing is left to do", async () => {
   expect(await step.needed()).toEqual([
-    `Copy the config repo home/config to ${clone}`,
-    "Add README.md to the config repo",
-    "Add a/x.yaml to the config repo",
+    `Copy home/config to ${clone}`,
+    "Add README.md",
+    "Add a/x.yaml",
   ]);
   expect(await exists(folder)).toBe(false);
 
@@ -113,8 +113,8 @@ test("an empty repository gets the files, and then nothing is left to do", async
 test("a file that is there wins, and the rest of the repository stays", async () => {
   await change("README.md", "theirs\n");
   expect(await step.needed()).toEqual([
-    `Copy the config repo home/config to ${clone}`,
-    "Add a/x.yaml to the config repo",
+    `Copy home/config to ${clone}`,
+    "Add a/x.yaml",
   ]);
   await step.apply();
   expect(await readRepoFile({ folder }, "README.md")).toBe("theirs\n");
@@ -221,7 +221,7 @@ test("a wrong token, a wrong name and no connection have different texts", async
     `There is no repository at ${url}x, or the token can't see it.`,
   );
   expect(await problem({ repo: "http://127.0.0.1:9/a/b" })).toStartWith(
-    "This machine doesn't reach 127.0.0.1:9,",
+    "This machine can't reach 127.0.0.1:9,",
   );
 });
 

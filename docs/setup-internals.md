@@ -1,10 +1,10 @@
 # How setup works
 
-Setup turns a clean Debian machine into a working den. This page explains how it works and why. [Set up SnakeDen](setup.md) is the guide for people who run it.
+Setup installs SnakeDen, Komodo and Traefik on a clean Debian machine. This page explains how it works and why. [Set up SnakeDen](setup.md) is the guide for people who run it.
 
 ## The two halves
 
-`setup.sh` runs on the machine itself. It needs only what every Debian has. It checks the machine, offers to install Docker, and starts the second half.
+`setup.sh` runs on the machine itself. It needs only `curl` and what every Debian has. It checks the machine, offers to install Docker, and starts the second half.
 
 The second half is the library in `src/setup` with a thin command around it. It runs in a container that is removed when it ends. The container comes from the image `ghcr.io/juandelpueblo/snakeden:COMMIT_ID-setup`, which is the image of the den plus Docker's command line, Compose and Git. It uses the network of the machine, so it sees the machine's ports and addresses. It gets Docker's socket and the folder `/etc/snakeden` at the same path as on the machine, because Compose resolves paths on its own side and Docker opens them on the machine's side.
 
@@ -18,17 +18,31 @@ A step has no memory of its own. It looks at what is there, so a run that was in
 
 ## What is on the machine
 
-| Place                                  | What it holds                                                                    |
-| -------------------------------------- | -------------------------------------------------------------------------------- |
-| `/etc/snakeden/answers.env`            | The answers, so that the next run doesn't ask again                              |
-| `/etc/snakeden/version`                | The version of setup, so that the next run uses the same one                     |
-| `/etc/snakeden/secrets/`               | The secrets that setup made or was given. Only root can open the folder.         |
-| `/etc/snakeden/secrets/apps/<app>.env` | Secrets of an app. Periphery sees this folder, so that Komodo can start the app. |
-| `/etc/snakeden/repo/`                  | A copy of the config repo                                                        |
-| `/etc/snakeden/backups/<part>/<time>/` | Backups from before a takeover or an update                                      |
-| `/etc/komodo/`                         | The folder in which Periphery works                                              |
+| Place                                     | What it holds                                                                                          |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `/etc/snakeden/answers.env`               | The answers, so that the next run doesn't ask again                                                    |
+| `/etc/snakeden/version`                   | The version of setup, so that the next run uses the same one                                           |
+| `/etc/snakeden/secrets/`                  | The secrets that setup made or was given. Only root can open the folder.                               |
+| `/etc/snakeden/secrets/apps/snakeden.env` | The secrets of the den. Only this file is mounted into its container.                                  |
+| `/etc/snakeden/repo/`                     | A copy of the config repo                                                                              |
+| `/etc/snakeden/applied/`                  | The Compose files that Traefik and Komodo were last started with, and the state of an update that runs |
+| `/etc/snakeden/backups/<part>/<time>/`    | Backups from before a takeover or an update. Setup keeps the last five from updates.                   |
+| `/etc/snakeden/backups/komodo-daily/`     | The backups that Komodo makes of its database                                                          |
+| `/etc/sysctl.d/90-snakeden.conf`          | Only with Tailscale: lets Traefik start before Tailscale has its address                               |
+| `/etc/komodo/`                            | The folder in which Periphery works                                                                    |
 
 Secrets never go into the config repo. The Compose files name their secret files by their full path.
+
+The den gets its file as a mount, and `DEN_SECRETS` names the path inside the container. Komodo shows the environment of a container to everyone who may see the app there, but not the content of a mounted file. Periphery doesn't mount the secrets.
+
+## Networks
+
+The Traefik that setup installs is in two Docker networks:
+
+- `proxy` is for the apps. Traefik looks for them there.
+- `snakeden` is for the den and Komodo's Core. An app that could reach the den directly could make up the address of its visitors, and guess the password without waiting.
+
+MongoDB and Periphery are only in the network of the Compose project `komodo`.
 
 ## The config repo
 
@@ -45,13 +59,13 @@ cloud-server/snakeden/machines.toml
 
 Setup adds a file only when it is missing. A file that is already there wins, also when it differs from what setup would write. The versions of Traefik and Komodo are the ones in these files.
 
-Setup starts Traefik and Komodo itself, with Compose and the files in `/etc/snakeden/repo`. The den is an app in Komodo like any other, so it is updated like any other.
+Setup starts Traefik and Komodo itself, with Compose and the files in `/etc/snakeden/repo`. The den is an app in Komodo like any other, so Komodo deploys it from the config repo. Setup deploys it again when its files in the config repo or its secrets have changed.
 
 ## Komodo without a person
 
 Komodo's image contains its command line tool `km`. It writes to the database directly, so `docker exec CORE km create api-key --for admin snakeden-setup` gives an API key without a login. This works the same in Komodo 2.3.4 and 2.4.0. Whoever may use Docker on the machine is root there, so this opens nothing new.
 
-With that key, setup creates the user `snakeden` with the rights from [First start](architecture.md#first-start) and a key for it, registers the token of the config repo, and creates the repo `config` and the stack `snakeden`. The first server comes from Komodo's own setting `KOMODO_FIRST_SERVER_NAME`. Core and Periphery trust each other through the public keys in a volume that both use.
+With that key, setup creates the user `snakeden` with the rights from [First start](architecture.md#first-start) and a key for it, registers the token of the config repo, and creates the repo `config` and the stack `snakeden`. If Komodo already has another repo named `config`, the new one is named `snakeden-config`. The first server comes from Komodo's own setting `KOMODO_FIRST_SERVER_NAME`. Core and Periphery trust each other through the public keys in a volume that both use.
 
 ## Certificates
 
@@ -66,10 +80,10 @@ With `SNAKEDEN_TAKE_OVER=yes`, the part moves into the config repo, so that [an 
 1. Setup reads the Compose files that the running containers name in their labels.
 2. It writes the same content for the config repo, with the project name in it, and with full paths instead of relative ones.
 3. It lets Compose resolve the old and the new files and compares the results. It also compares them with the running containers. Volumes, networks, images and settings must be equal.
-4. It backs up Komodo's database with `km database backup`, and the folder with the keys.
+4. It makes a backup. For Komodo, this is the database, with `km database backup`, and the folder with the keys. For Traefik, it is the certificates. The old Compose file is in it too.
 5. It commits the file.
 
-Setup changes nothing and says what it found when a container wasn't made by Compose, when a file is missing or can't be resolved, when the results differ, or when a file has a secret written in it.
+Setup changes nothing and says what it found when a container wasn't made by Compose, when there are several Compose files, when a file is missing or can't be resolved, when the results differ, or when a file has a secret written in it.
 
 ## Updates of Traefik and Komodo
 
@@ -78,14 +92,23 @@ Setup changes nothing and says what it found when a container wasn't made by Com
 1. It gets the newest config repo and compares the images there with the running ones. It refuses an older Komodo and another major version of the database, because neither can read the data.
 2. It downloads the new images while the old ones still run.
 3. It stops the part and copies its volumes, its Compose file and its secrets into a backup.
-4. It starts the part with the new file and checks it. Komodo must answer with the new version, accept the key of the den and reach its server. Traefik must answer on its ports.
+4. It starts the part with the new file and checks it. Komodo must answer with the new version, accept the key of the den and reach its server. Traefik must answer on its ports. Only what worked before the update has to work after it.
 5. If the check fails, it stops the part, puts the volumes back and starts the old file.
+
+Before it stops anything, setup writes down what it is doing in `applied/<part>.update.json`. After an interruption, the next `update` of this part reads that file. It keeps the old or the new version if one of them runs and passes the check. Otherwise it goes back to the old one.
 
 Copying the volumes of a stopped database takes a moment in which Komodo is away, but the way back is exact for every database and every version. Komodo 2.4 rewrites its database and its key files at the first start, and Komodo 2.3 can read neither afterwards.
 
 ## Joining
 
 A machine that joins runs only Periphery, which connects out to the Komodo that exists. It needs Komodo's address and an onboarding key from there. Setup asks that Komodo for its version and installs the same one.
+
+## Known limits
+
+- **Traefik holds Docker's socket.** It needs it to find the apps, and mounting the socket read-only doesn't limit what Docker does. Whoever breaks into Traefik is root on the machine. A second container that passes on only harmless requests would prevent that. It isn't built yet.
+- **An existing Traefik that stays shares one network with every app.** The den joins that network, so an app there can reach the den without Traefik and guess the password without waiting. The Traefik that setup installs doesn't have this problem.
+- **`SNAKEDEN_LISTEN=tailscale` isn't a firewall.** Traefik listens only on the Tailscale address. A machine in the same local network segment can still send packets for that address to this machine, and Docker passes them on. Add a firewall rule if you don't trust the machines in that segment.
+- **A list of names decides what looks like a secret.** A takeover refuses a Compose file with a value behind a name such as `PASSWORD`, `TOKEN` or `API_KEY`. It can't recognise a secret with a harmless name, so read the file before you agree.
 
 ## Rejected alternatives
 

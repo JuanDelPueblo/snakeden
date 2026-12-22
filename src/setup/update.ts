@@ -3,7 +3,6 @@ import {
   exists,
   mkdir,
   readFile,
-  rename,
   rm,
   stat,
   utimes,
@@ -38,10 +37,10 @@ import {
   serviceOf,
   start,
   stop,
-  sync,
+  updateMarker,
   valuesFile,
+  writeWhole,
 } from "./compose.ts";
-import { isMain } from "./existing.ts";
 import { host as realHost } from "./host.ts";
 import { secretFiles } from "./layout.ts";
 import { pullRepo } from "./repo.ts";
@@ -86,6 +85,8 @@ type Expected = {
   key: boolean;
   /** The servers that were OK. One of them must be again. */
   servers: string[];
+  /** Whether Periphery was logged in to a Komodo on another machine */
+  login?: boolean;
 };
 
 /** Written down before anything stops, so that the next call can finish what the power interrupted. */
@@ -153,14 +154,14 @@ async function update(
   const containers = await containersOf(host, next.name);
   if (sameImages(next, containers)) return { outcome: "nothing" };
 
-  const main = containers.find((container) => isMain(part, container));
+  const main = containers.find(isMain(part, next));
   if (!main?.State.Running) {
     throw new Problem(
       `${name} doesn't run in the Compose project ${next.name}, so it can't be updated. Run setup to start it.`,
     );
   }
   const oldVersion =
-    part === "komodo" ? await komodoVersion(host, main) : undefined;
+    part === "komodo" ? await versionOf(host, main) : undefined;
   const refusal = refuse(part, containers, next, oldVersion);
   if (refusal) throw new Problem(refusal);
 
@@ -191,7 +192,7 @@ async function update(
       }),
       expected: await whatWorks(job, containers, main),
     };
-    await writeSafely(
+    await writeWhole(
       join(backup, updateFile),
       JSON.stringify({ from: marker.from, to: marker.to, sources }, null, 2),
     );
@@ -235,7 +236,7 @@ async function finish(job: Job, marker: Marker): Promise<UpdateResult> {
   const { say, part, host } = job;
   const { from, to, backup } = marker;
   const reason = "The update was interrupted.";
-  say(`Look after the interrupted update of ${title[part]}`);
+  say(`Finish the interrupted update of ${title[part]}`);
   const runs = async (version: "old" | "new") => {
     const file = await resolved(
       host,
@@ -364,7 +365,7 @@ async function findOldFile(
     if (file && sameImages(file, containers)) return;
   }
   throw new Problem(
-    `Nobody knows the Compose file that ${title[job.part]} was started with, so there would be no way back. Run setup again.`,
+    `Setup can't find the Compose file that ${title[job.part]} was started with, so it couldn't go back after a failed update. Run setup again.`,
   );
 }
 
@@ -373,7 +374,12 @@ async function copySecrets(folder: string, part: Part, target: string) {
   await mkdir(target, { mode: 0o700 });
   const files = {
     traefik: [secretFiles.traefik],
-    komodo: [secretFiles.komodo, secretFiles.database, secretFiles.komodoAdmin],
+    komodo: [
+      secretFiles.komodo,
+      secretFiles.database,
+      secretFiles.komodoAdmin,
+      secretFiles.periphery,
+    ],
   }[part].map((file) => join(folder, file));
   for (const file of [...files, valuesFile(folder, part)]) {
     if (await exists(file)) await copyFile(file, join(target, basename(file)));
@@ -405,7 +411,11 @@ export function refuse(
   running?: string,
 ): string | undefined {
   const main = mainImage(part, next);
-  if (!main) return `The new Compose file has no ${title[part]} in it.`;
+  const losesCore =
+    mainName(part, next) === "komodo-periphery" &&
+    containers.some((container) => isCore(container));
+  if (!main || losesCore)
+    return `The new Compose file has no ${title[part]} in it.`;
   if (part === "traefik") return undefined;
 
   const wanted = Object.values(next.services)
@@ -444,12 +454,26 @@ export function refuse(
   return undefined;
 }
 
-const mainImage = (part: Part, { services }: Resolved) =>
-  Object.values(services).find(
-    ({ image }) =>
-      parseImage(image ?? "").name ===
-      (part === "traefik" ? "traefik" : "komodo-core"),
+/** On a machine that joined, Periphery is all there is of Komodo. */
+function mainName(part: Part, { services }: Resolved): string {
+  if (part === "traefik") return "traefik";
+  const hasCore = Object.values(services).some(
+    ({ image }) => parseImage(image ?? "").name === "komodo-core",
+  );
+  return hasCore ? "komodo-core" : "komodo-periphery";
+}
+
+const mainImage = (part: Part, file: Resolved) =>
+  Object.values(file.services).find(
+    ({ image }) => parseImage(image ?? "").name === mainName(part, file),
   )?.image;
+
+const isMain = (part: Part, file: Resolved) => (container: Container) =>
+  parseImage(container.Config.Image).name === mainName(part, file) &&
+  serviceOf(container) in file.services;
+
+const isCore = ({ Config }: Container) =>
+  parseImage(Config.Image).name === "komodo-core";
 
 function numbersOf(version = ""): number[] | undefined {
   const match = /^v?(\d+(?:\.\d+)*)/.exec(version);
@@ -469,7 +493,7 @@ function versionNames(part: Part, containers: Container[], next: Resolved) {
     const image = next.services[serviceOf(container)]?.image;
     const old = container.Config.Image;
     return image && image !== old
-      ? [{ old, image, main: isMain(part, container) }]
+      ? [{ old, image, main: isMain(part, next)(container) }]
       : [];
   });
   const change = changes.find(({ main }) => main) ?? changes[0];
@@ -501,6 +525,9 @@ async function whatWorks(
       if (await portAnswers(host, main, port)) ports.push(port);
     }
     return { ...none, ports };
+  }
+  if (!isCore(main)) {
+    return { ...none, login: (await loginProblem(host, main)) === undefined };
   }
   const ok = await okServers(host, main, folder);
   if (!ok) return none;
@@ -536,10 +563,7 @@ async function problemOf(
   file: Resolved,
 ): Promise<string | undefined> {
   const containers = await containersOf(host, project);
-  const main = containers.find(
-    (container) =>
-      isMain(part, container) && serviceOf(container) in file.services,
-  );
+  const main = containers.find(isMain(part, file));
   if (!main?.State.Running) return `${title[part]} doesn't run.`;
   const running = new Set(
     containers.filter(({ State }) => State.Running).map(serviceOf),
@@ -553,7 +577,7 @@ async function problemOf(
     const health = main.State.Health?.Status;
     if (health && health !== "healthy") return "Traefik isn't healthy.";
     // A container that crashes again and again always has a new start time.
-    if (!health && Date.now() - Date.parse(main.State.StartedAt) < 10_000) {
+    if (!health && secondsUp(main) < 10) {
       return "Traefik doesn't stay up.";
     }
     const published = publishedPorts(main);
@@ -563,6 +587,11 @@ async function problemOf(
       }
     }
     return undefined;
+  }
+
+  if (!isCore(main)) {
+    if (secondsUp(main) < 15) return "Komodo's Periphery doesn't stay up.";
+    return expected.login ? loginProblem(host, main) : undefined;
   }
 
   const wanted = version === "old" ? oldVersion : newVersion;
@@ -578,9 +607,34 @@ async function problemOf(
     expected.servers.length > 0 &&
     !expected.servers.some((server) => ok.includes(server))
   ) {
-    return `Komodo doesn't reach its server ${expected.servers.join(" or ")} any more.`;
+    return `Komodo can't reach its server ${expected.servers.join(" or ")} any more.`;
   }
   return undefined;
+}
+
+const secondsUp = ({ State }: Container) =>
+  (Date.now() - Date.parse(State.StartedAt)) / 1000;
+
+/** Periphery's log is the only place that says whether the Komodo on another machine let it in. */
+async function loginProblem(
+  host: Host,
+  periphery: Container,
+): Promise<string | undefined> {
+  const { out, error } = await host.run([
+    ...["docker", "logs", "--since", periphery.State.StartedAt],
+    nameOf(periphery),
+  ]);
+  const last = Bun.stripANSI(`${out}\n${error}`)
+    .split("\n")
+    .filter((line) =>
+      /Logged in to Komodo Core|Failed to (connect|login)|Onboarding|onboard|can't connect to Core/.test(
+        line,
+      ),
+    )
+    .at(-1);
+  if (last?.includes("Logged in to Komodo Core")) return undefined;
+  const complaint = last?.replace(/^\S+Z\s+[A-Z]+\s+/, "").slice(0, 500);
+  return `Komodo's Periphery isn't logged in to Komodo.${complaint ? ` It says: ${complaint}` : ""}`;
 }
 
 /** "2" and "2.4" match 2.4.0. */
@@ -604,6 +658,10 @@ async function portAnswers(host: Host, container: Container, port: string) {
   ]);
   return code === 0;
 }
+
+/** Periphery has nobody to ask, so its image has to say it. */
+const versionOf = async (host: Host, main: Container) =>
+  isCore(main) ? komodoVersion(host, main) : parseImage(main.Config.Image).tag;
 
 async function komodoVersion(
   host: Host,
@@ -672,8 +730,7 @@ async function askKomodo(
     : { status: 0, body: "" };
 }
 
-const markerFile = ({ folder, part }: Job) =>
-  join(folder, "applied", `${part}.update.json`);
+const markerFile = ({ folder, part }: Job) => updateMarker(folder, part);
 
 async function readMarker(job: Job): Promise<Marker | undefined> {
   const text = await readFile(markerFile(job), "utf8").catch(() => undefined);
@@ -681,18 +738,10 @@ async function readMarker(job: Job): Promise<Marker | undefined> {
 }
 
 const writeMarker = (job: Job, marker: Marker) =>
-  writeSafely(markerFile(job), JSON.stringify(marker, null, 2));
+  writeWhole(markerFile(job), JSON.stringify(marker, null, 2));
 
 const removeMarker = (job: Job) => rm(markerFile(job), { force: true });
 const remove = (folder: string) => rm(folder, { recursive: true, force: true });
-
-/** Nobody ever sees half a file, also when the power fails. */
-async function writeSafely(path: string, text: string) {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await writeFile(`${path}.new`, text, { mode: 0o600 });
-  await sync(`${path}.new`);
-  await rename(`${path}.new`, path);
-}
 
 /** Docker sometimes needs a moment to let go of the port of a container that kept crashing. */
 async function startPatiently(host: Host, place: Place): Promise<void> {

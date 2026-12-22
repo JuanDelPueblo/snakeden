@@ -46,7 +46,7 @@ let setup: Setup;
 let healthcheck = "test -s /config/machines.toml && test -r $$DEN_SECRETS";
 let extraMachines = "";
 
-const steps = () => komodoSteps(setup, place, { file });
+const steps = () => komodoSteps(setup, place, { file, patience: 30 });
 const planned = async () =>
   (await plan(steps())).map(({ step, sentences }) => [step.id, ...sentences]);
 const run = () => apply(steps(), () => {});
@@ -79,7 +79,8 @@ async function pushDen() {
   await rm(bare, { recursive: true, force: true });
   const compose = denFile(setup, proxy, await place()).replace(
     /image: .*/,
-    `image: ${image}
+    // A function, because "$$" means something else in a text.
+    () => `image: ${image}
     init: true
     user: "1000"
     command: ["sh", "-c", "cat $$DEN_SECRETS; sleep infinity"]
@@ -160,6 +161,15 @@ describe.skipIf(!process.env.SETUP_TEST)(`a real Komodo ${version}`, () => {
     };
     await $`docker network create ${network}`.quiet();
     await $`docker run -d --init --name ${gitContainer} --network ${network} --network-alias git.example.com ${image} sh -c ${'mkdir -p /git/home && exec bun -e "$0"'} ${gitServer}`.quiet();
+    const isReady = "test -d /git/home && nc -z 127.0.0.1 80";
+    for (let tries = 0; ; tries++) {
+      const { exitCode } = await $`docker exec ${gitContainer} sh -c ${isReady}`
+        .quiet()
+        .nothrow();
+      if (exitCode === 0) break;
+      if (tries > 100) throw new Error("The Git server doesn't start.");
+      await Bun.sleep(300);
+    }
     await setToken("first token/of the+repo");
     await writeSecrets(folder, secretFiles.den, {
       DEN_PASSWORD: newSecret(16),
@@ -275,7 +285,7 @@ describe.skipIf(!process.env.SETUP_TEST)(`a real Komodo ${version}`, () => {
     await pushDen();
     setup.answers.repoToken = "a wrong/token";
     const error = await run().catch(String);
-    expect(error).toContain("Komodo couldn't start the den.");
+    expect(error).toContain("Komodo couldn't start SnakeDen.");
     expect(error).not.toMatch(/a wrong(\/|%2F| |%20)token/);
     await setToken("second-token");
     await run();

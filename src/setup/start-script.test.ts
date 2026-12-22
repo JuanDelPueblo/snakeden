@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { chmod, mkdir } from "node:fs/promises";
+import { chmod, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -43,7 +43,7 @@ async function start(
   words: string[],
   environment: Record<string, string> = {},
 ) {
-  const child = Bun.spawn(["sh", script, ...words], {
+  const child = Bun.spawn(["/bin/sh", script, ...words], {
     cwd: place,
     env: {
       PATH: `${join(place, "bin")}:/usr/sbin:/usr/bin:/sbin:/bin`,
@@ -134,4 +134,34 @@ test("a version without an image and a missing connection are told apart", async
 test("--only-docker stops when Docker is there", async () => {
   expect((await start(["--only-docker"])).code).toBe(0);
   expect(existsSync(join(place, "arguments"))).toBe(false);
+});
+
+test("a plan never installs Docker, whatever the answers allow", async () => {
+  // Without the folders of the machine, because Docker may be in them.
+  for (const name of ["awk", "tr", "cut", "dirname", "grep", "head", "cat"]) {
+    await program(name, `exec ${Bun.which(name)} "$@"`);
+  }
+  await program(
+    "sed",
+    `case "$*" in
+  *VERSION_ID*) echo 12 ;;
+  *ID=*) echo debian ;;
+  *) exec ${Bun.which("sed")} "$@" ;;
+esac`,
+  );
+  await program("apt-get", `echo "$@" >>${place}/installed; exit 1`);
+  await rm(join(place, "bin/docker"));
+  const environment = {
+    PATH: join(place, "bin"),
+    SNAKEDEN_INSTALL_DOCKER: "yes",
+  };
+
+  const planned = await start(["--plan", "--yes"], environment);
+  expect(planned.code).toBe(1);
+  expect(planned.text).toContain("Docker is missing");
+  expect(planned.text).toContain("--only-docker");
+  expect(existsSync(join(place, "installed"))).toBe(false);
+
+  await start(["--only-docker"], environment);
+  expect(existsSync(join(place, "installed"))).toBe(true);
 });

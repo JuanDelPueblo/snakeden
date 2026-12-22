@@ -14,7 +14,8 @@ export type NewAnswers = Shared & {
   mode: "new";
   /** The den gets the name `den` below it. */
   domain: string;
-  cloudflareToken: string;
+  /** Only for a Traefik that setup installs. Any other one has certificates of its own. */
+  cloudflareToken?: string;
   /** Who can open what runs here. */
   listen: "everyone" | "tailscale";
   /** Whether an existing Traefik and Komodo move into the config repo. Otherwise they are used as they are. */

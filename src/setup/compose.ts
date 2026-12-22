@@ -1,12 +1,6 @@
-import {
-  copyFile,
-  exists,
-  mkdir,
-  open,
-  rename,
-  writeFile,
-} from "node:fs/promises";
+import { exists, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { parseDocument } from "yaml";
 import { Problem } from "../core/drivers.ts";
 import { answersFile } from "./answers.ts";
 import { readSecrets } from "./secrets.ts";
@@ -81,7 +75,10 @@ export type Container = {
   };
   Mounts: Mount[];
   NetworkSettings: {
-    Networks: Record<string, { Aliases?: string[] | null }> | null;
+    Networks: Record<
+      string,
+      { IPAddress?: string; Aliases?: string[] | null }
+    > | null;
   };
 };
 
@@ -153,6 +150,10 @@ export const valuesFile = (folder: string, part: string) =>
 /** Where the Compose file is that a part was last started with. */
 export const appliedFile = (folder: string, part: Part) =>
   join(folder, "applied", `${part}.yaml`);
+
+/** It's there from the moment an update stops the part until the part works again. */
+export const updateMarker = (folder: string, part: Part) =>
+  join(folder, "applied", `${part}.update.json`);
 
 /** The part's Compose file in the copy of the config repo. */
 export async function partFile(
@@ -247,16 +248,63 @@ export function bind(source: string, target: string, readOnly = false): string {
   ].join(",");
 }
 
-/** Starts what the file says and waits until it's healthy. */
+/**
+ * Starts what the file says and waits until it's healthy. A service that exists keeps its image: only
+ * `updatePart` changes those, because it knows the way back.
+ */
 export async function up(host: Host, path: string): Promise<void> {
-  const place = await placeOf(path);
-  await fetchEnvironmentFiles(host, place);
-  await output(
-    host,
-    [...composeCommand(place), "up", "--detach", "--wait"],
-    `Docker Compose couldn't start ${path}.`,
-    { timeout: oneHour },
-  );
+  const folder = join(dirname(path), "../../..");
+  const part = basename(dirname(path)) as Part;
+  const text = await withKnownImages(host, path);
+  const temporary = `${appliedFile(folder, part)}.starting`;
+  if (text !== undefined) await writeWhole(temporary, text);
+  try {
+    const place = await placeOf(path, text === undefined ? path : temporary);
+    await fetchEnvironmentFiles(host, place);
+    await output(
+      host,
+      [...composeCommand(place), "up", "--detach", "--wait"],
+      `Docker Compose couldn't start ${path}.`,
+      { timeout: oneHour },
+    );
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+/** The file with the images that the part has now. Undefined when they are the ones in the file. */
+async function withKnownImages(
+  host: Host,
+  path: string,
+): Promise<string | undefined> {
+  const file = await resolved(host, await placeOf(path));
+  const folder = join(dirname(path), "../../..");
+  const applied = appliedFile(folder, basename(dirname(path)) as Part);
+  const known = new Map<string, string | undefined>();
+  // The data can be there without the containers.
+  if (await exists(applied)) {
+    const { name, services } = await resolved(
+      host,
+      await placeOf(path, applied),
+    );
+    if (name === file.name) {
+      for (const [service, { image }] of Object.entries(services)) {
+        known.set(service, image);
+      }
+    }
+  }
+  for (const container of await containersOf(host, file.name)) {
+    known.set(serviceOf(container), container.Config.Image);
+  }
+  const document = parseDocument(await Bun.file(path).text());
+  let changed = false;
+  for (const [service, { image }] of Object.entries(file.services)) {
+    const now = known.get(service);
+    if (!now || now === image) continue;
+    document.setIn(["services", service, "image"], now);
+    changed = true;
+  }
+  return changed ? document.toString({ lineWidth: 0 }) : undefined;
 }
 
 /** Starts what the file says and doesn't wait. A file that isn't in the config repo keeps the place of the one that is. */
@@ -341,15 +389,33 @@ export async function markApplied(
   part: Part,
   path: string,
 ): Promise<void> {
-  const target = appliedFile(folder, part);
-  await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-  await copyFile(path, `${target}.new`);
-  await sync(`${target}.new`);
-  await rename(`${target}.new`, target);
+  await writeWhole(appliedFile(folder, part), await Bun.file(path).text());
+}
+
+/** The same after `up`, which can have kept other images than the file has. */
+export async function markRunning(
+  host: Host,
+  folder: string,
+  part: Part,
+  path: string,
+): Promise<void> {
+  const text = await withKnownImages(host, path);
+  await writeWhole(
+    appliedFile(folder, part),
+    text ?? (await Bun.file(path).text()),
+  );
+}
+
+/** Nobody ever sees half a file, also when the power fails. */
+export async function writeWhole(path: string, text: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  await writeFile(`${path}.new`, text, { mode: 0o600 });
+  await sync(`${path}.new`);
+  await rename(`${path}.new`, path);
 }
 
 /** Waits until a file is really on the disk, in case the power fails. */
-export async function sync(path: string): Promise<void> {
+async function sync(path: string): Promise<void> {
   const file = await open(path, "r+");
   await file.sync();
   await file.close();

@@ -1,5 +1,6 @@
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import * as files from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -140,6 +141,32 @@ test("a port is named with the container that has it", async () => {
   expect(await texts({}, { traefik })).toEqual([]);
 });
 
+test("without a Cloudflare token, only the names are checked", async () => {
+  machine.resolve = async () => ["192.0.2.99"];
+  const found = await texts({
+    cloudflareToken: undefined,
+    certificates: { cloudflareApi: cloudflareAt(9) },
+  });
+  expect(found).toHaveLength(1);
+  expect(found[0]).toContain("lead to 192.0.2.99");
+});
+
+test("the space matters only until setup has worked once", async () => {
+  const place = join(folder, "not/there");
+  const disk = spyOn(files, "statfs").mockResolvedValue({
+    bavail: 2,
+    bsize: 1e9,
+  } as never);
+  try {
+    expect((await texts())[0]).toContain("Only 2.0 GB are free");
+    await Bun.write(join(place, "version"), "older\n");
+    expect(await texts()).toEqual([]);
+  } finally {
+    disk.mockRestore();
+    rmSync(place, { recursive: true, force: true });
+  }
+});
+
 test("the kernel's list of ports is read", () => {
   const list = [
     row("0100007F:0050"),
@@ -197,7 +224,7 @@ test("Cloudflare's answers have different texts", async () => {
     "The Cloudflare token may not use the DNS records of example.com.",
   );
   expect((await texts(api(9)))[0]).toStartWith(
-    "This machine doesn't reach Cloudflare at 127.0.0.1:9.",
+    "This machine can't reach Cloudflare at 127.0.0.1:9.",
   );
 });
 

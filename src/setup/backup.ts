@@ -138,7 +138,7 @@ export async function checkSpace(
       ? `${(kilobytes / 1024 ** 2).toFixed(1)} GB`
       : "an unknown amount";
   throw new Problem(
-    `There isn't enough space for a backup: it needs ${gb(needed)}, and ${gb(free)} is free. Make some space and try again.`,
+    `There isn't enough space for a backup: it needs ${gb(needed)}, and ${gb(free)} is free. Make room.`,
   );
 }
 

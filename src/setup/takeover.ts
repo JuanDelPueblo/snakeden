@@ -32,6 +32,7 @@ import {
   nameOf,
   output,
   resolved,
+  updateMarker,
   type Resolved,
   serviceOf,
   valuesFile,
@@ -76,25 +77,23 @@ export function takeOverStep(
     const takeover = await checkTakeover(existing, target, there);
     if (!("why" in takeover)) return { there, takeover };
     throw new Problem(
-      `Setup can't take over ${name}: ${takeover.why} To use ${name} as it is, set SNAKEDEN_TAKE_OVER=no.`,
+      `Setup can't move ${name} into the config repo: ${takeover.why} To use ${name} as it is, set SNAKEDEN_TAKE_OVER=no.`,
     );
   }
 
   return {
     id: `take-over-${part}`,
-    title: `Take over ${name}`,
+    title: `Move ${name} into the config repo`,
     needed: async () => {
       const { there } = await check();
       if (there === undefined) {
         return [
-          `Back up ${name} and copy its Compose file to ${file} in the config repo. Its containers keep running.`,
+          `Back up ${name} and copy its Compose file to ${file}. Its containers keep running.`,
         ];
       }
       return (await exists(appliedFile(folder, part)))
         ? []
-        : [
-            `Back up ${name} and use the file ${file} in the config repo for it`,
-          ];
+        : [`Back up ${name} and use ${file}, which is there already`];
     },
     apply: async () => {
       const { takeover } = await check();
@@ -125,7 +124,12 @@ export async function checkTakeover(
   { host, folder, path }: Target,
   there?: string,
 ): Promise<Takeover> {
-  const { project, files, workingFolder } = existing;
+  const { part, project, files, workingFolder } = existing;
+  if (await exists(updateMarker(folder, part))) {
+    return {
+      why: `an update of it was interrupted. Finish that first with: sudo sh setup.sh update ${part}.`,
+    };
+  }
   if (!project || files.length === 0 || !workingFolder) {
     return {
       why: `Docker Compose didn't start the container ${existing.services[0]?.container}, so there's no Compose file.`,
@@ -323,7 +327,7 @@ function findUnsupported(document: Document): string | undefined {
 }
 
 const secretName =
-  /(PASS(WORD|WD|PHRASE|KEY)?S?$|PASSWORD|PASSWD|PASSKEY|SECRET|TOKEN|API_?KEY|CREDENTIAL|(^|[^A-Z])(KEY|PWD)S?$|BASICAUTH\.USERS$)/;
+  /(PASS(WORD|WD|PHRASE|KEY)?S?$|PASSWORD|PASSWD|PASSKEY|SECRET|TOKEN|API_?KEY|CREDENTIAL|(^|[^A-Z])(KEY|PWD)S?$|(BASIC|DIGEST)AUTH\.USERS$|AUTHORIZATION$)/;
 /** These names say where a secret is, or that it isn't one. */
 const harmlessName = /(_FILE|_PATH|PUBLIC_?KEYS?|_TTL|_EXPIRY)$/;
 
@@ -340,7 +344,22 @@ export function findSecret(content: string): string | undefined {
       found = "A password in an address";
     }
   };
+  /** A command, such as mongosh -u admin --password VALUE. */
+  const checkWords = (words: string[]) => {
+    const hasUser = words.some((word) => /^(-u|--user(name)?)$/.test(word));
+    for (const [index, word] of words.entries()) {
+      const next = words[index + 1];
+      if (next === undefined || next.startsWith("-")) continue;
+      if (word === "-p" && hasUser) check("password", next);
+      else if (/^--?[\w.-]+$/.test(word)) check(word, next);
+    }
+  };
   visit(parseDocument(content), {
+    Seq(_, { items }) {
+      checkWords(
+        items.map((item) => (isScalar(item) ? String(item.value) : "")),
+      );
+    },
     Pair(_, { key, value }) {
       if (isScalar(key) && isScalar(value)) check(key.value, value.value);
     },
@@ -348,12 +367,21 @@ export function findSecret(content: string): string | undefined {
       if (position === "key" || typeof node.value !== "string") return;
       checkText(node.value);
       // A command can be one long line.
-      for (const word of node.value.split(/\s+/)) checkText(word);
+      const words = node.value.split(/\s+/);
+      for (const word of words) checkText(word);
+      checkWords(words);
+      // The content of a settings file.
+      if (!node.value.includes("\n")) return;
+      for (const line of node.value.split("\n")) {
+        const setting =
+          /^\s*(?:-\s*)?["']?([\w.-]+)["']?\s*[:=]\s*["']?([^"']+)/.exec(line);
+        if (setting) check(setting[1], setting[2]);
+      }
     },
   });
   for (const line of content.split("\n")) {
     const comment =
-      /(?:^|\s)#+\s*(?:-\s*)?["']?([\w.-]+)["']?\s*[:=]\s*["']?([^\s"']{6,})["']?\s*$/.exec(
+      /(?:^|\s)#+\s*(?:-\s*)?["']?([\w.-]+)["']?\s*[:=]\s*["']?([^\s"']{6,})["']?(?:\s|$)/.exec(
         line,
       );
     if (comment) check(comment[1], comment[2]);

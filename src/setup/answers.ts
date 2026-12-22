@@ -58,39 +58,40 @@ const rules = {
   SNAKEDEN_DOMAIN: {
     mode: "new",
     meaning:
-      "Your domain at Cloudflare, for example example.com. SnakeDen opens at den.example.com",
+      "Your domain at Cloudflare. With example.com, SnakeDen opens at den.example.com",
     read: domain,
     mistake: "isn't a domain. Write it like example.com.",
   },
   SNAKEDEN_LISTEN: {
     mode: "new",
     meaning:
-      'Who can open what runs here: "everyone" who reaches this machine, or only your devices in "tailscale"',
+      'Who can open your apps: "everyone" who can reach this machine, or "tailscale" for only the devices in your Tailscale network',
     read: matching(/^(everyone|tailscale)$/),
     mistake: 'must be "everyone" or "tailscale".',
   },
   SNAKEDEN_CLOUDFLARE_TOKEN: {
     mode: "new",
-    meaning: "A Cloudflare API token that can edit the DNS of the domain",
+    meaning:
+      "A Cloudflare API token that can edit the DNS records of your domain",
     secret: { file: secretFiles.traefik, name: "CF_DNS_API_TOKEN" },
     ...token,
   },
   SNAKEDEN_REPO: {
     meaning:
-      "The repository for your settings, as owner/name on GitHub or as a full address",
+      "The config repo, a private repository that says what runs on your machines, as owner/name on GitHub or as a full address",
     read: repository,
     mistake:
       "isn't a repository. Write it like owner/name, or like https://git.example.com/owner/name without a password in it.",
   },
   SNAKEDEN_REPO_TOKEN: {
-    meaning: "A token that can read and write that repository",
+    meaning: "A token that can read and write the config repo",
     secret: { file: secretFiles.repo, name: "REPO_TOKEN" },
     ...token,
   },
   SNAKEDEN_PASSWORD: {
     mode: "new",
     meaning:
-      "A password for SnakeDen with at least 12 characters, or nothing to get one made",
+      "A password for SnakeDen with at least 12 characters. Leave it empty, and setup makes one",
     secret: { file: secretFiles.den, name: "DEN_PASSWORD" },
     read: (value) =>
       value.trim().length >= 12 && !/\p{Cc}/u.test(value) ? value : undefined,
@@ -105,14 +106,16 @@ const rules = {
   },
   SNAKEDEN_ONBOARDING_KEY: {
     mode: "join",
-    meaning: "An onboarding key, which you create in Komodo's settings",
+    meaning:
+      "An onboarding key, which you create in Komodo under Settings, Onboarding",
     secret: { file: secretFiles.periphery, name: "PERIPHERY_ONBOARDING_KEY" },
     ...token,
   },
   SNAKEDEN_TAKE_OVER: {
     mode: "new",
     optional: true,
-    meaning: "Whether setup moves them into your repository",
+    meaning:
+      "Whether setup moves the Compose files of Traefik and Komodo into the config repo",
     read: (value) =>
       ({ yes: "yes", y: "yes", no: "no", n: "no" })[value.toLowerCase()],
     mistake: 'must be "yes" or "no".',
@@ -120,7 +123,7 @@ const rules = {
   SNAKEDEN_KOMODO_ADMIN: {
     mode: "new",
     optional: true,
-    meaning: "An administrator of the Komodo that is here",
+    meaning: "An administrator of the Komodo on this machine",
     // It must not look like an option of Komodo's command line.
     read: matching(/^[\w@.][\w@.+-]{0,99}$/),
     mistake: "isn't a user name in Komodo.",
@@ -128,7 +131,7 @@ const rules = {
   SNAKEDEN_KOMODO_SERVER: {
     mode: "new",
     optional: true,
-    meaning: "The name of this machine in the Komodo that is here",
+    meaning: "The name that the Komodo on this machine has for it",
     read: matching(/^[^\p{Cc}"'`$\\]{1,100}$/u),
     mistake: "isn't the name of a server in Komodo.",
   },
@@ -185,6 +188,8 @@ export type Sources = {
   ask?: Ask;
   hostName: string;
   hasTailscale: boolean;
+  /** Asked only when setup installs everything here. */
+  needsCloudflareToken: () => Promise<boolean>;
 };
 
 /** Takes each answer from the first source that has it. Reports everything that is wrong or missing at once. */
@@ -195,12 +200,16 @@ export async function readAnswers({
   ask,
   hostName,
   hasTailscale,
+  needsCloudflareToken,
 }: Sources): Promise<Values> {
   const given = parseValues(file ?? "");
   const known: string[] = [...names, ...forStartScript];
   const mistakes = Object.keys(given)
     .filter((name) => !known.includes(name))
-    .map((name) => `${name} in the answers file isn't an answer. Remove it.`);
+    .map(
+      (name) =>
+        `${name} in the answers file isn't an answer that setup knows. Correct or remove it.`,
+    );
   const sources = [environment, given, await readSaved(folder)];
 
   const values: Values = {};
@@ -218,6 +227,8 @@ export async function readAnswers({
       hideInLog(sources.map((source) => source[name] ?? ""));
     }
     if (!applies(name, values)) continue;
+    if (name === "SNAKEDEN_CLOUDFLARE_TOKEN" && !(await needsCloudflareToken()))
+      continue;
     const found = sources.map((source) => source[name]);
     const full = found.find((value) => value?.trim());
     // Nothing is an answer for some, so that a person can take one back.
@@ -268,8 +279,9 @@ export async function askTakeOver(
     existing.komodo && !existing.komodo.ours && "Komodo",
   ].filter(Boolean);
   if (found.length === 0 || values.SNAKEDEN_TAKE_OVER || !ask) return values;
-  const [them, are] = found.length > 1 ? ["them", "are"] : ["it", "is"];
-  const question = `${found.join(" and ")} ${are} here already. Setup can move ${them} into your repository, so that SnakeDen can update ${them}. Nothing starts again for that. Without it, setup uses ${them} and changes nothing`;
+  const [them, are, their] =
+    found.length > 1 ? ["them", "are", "their"] : ["it", "is", "its"];
+  const question = `${found.join(" and ")} ${are} already on this machine, and setup uses ${them} without a change. Answer yes to also move ${their} Compose ${found.length > 1 ? "files" : "file"} into the config repo, so that setup can update ${them}`;
   return {
     ...values,
     SNAKEDEN_TAKE_OVER: await askFor("SNAKEDEN_TAKE_OVER", ask, "no", question),
@@ -300,7 +312,7 @@ export function toAnswers(values: Values): Answers {
     ...shared,
     mode: "new",
     domain: need("SNAKEDEN_DOMAIN"),
-    cloudflareToken: need("SNAKEDEN_CLOUDFLARE_TOKEN"),
+    cloudflareToken: maybe("SNAKEDEN_CLOUDFLARE_TOKEN"),
     listen: need("SNAKEDEN_LISTEN") === "tailscale" ? "tailscale" : "everyone",
     takeOver: values.SNAKEDEN_TAKE_OVER === "yes",
     password: maybe("SNAKEDEN_PASSWORD"),
@@ -339,16 +351,18 @@ export function saveAnswers(folder: string, values: Values): Step {
   }
   return {
     id: "answers",
-    title: "Save the answers",
+    title: "Save your answers",
     needed: async () => {
       const files = await changed();
       return [
         ...(files.includes(answersFile)
-          ? [`Save your answers in ${folder}/${answersFile}`]
+          ? [
+              `Write them to ${folder}/${answersFile}, so that the next run doesn't ask again`,
+            ]
           : []),
         ...(files.some((file) => file !== answersFile)
           ? [
-              `Save the passwords and tokens in ${folder}/secrets, which only root can open`,
+              `Write the passwords and tokens to ${folder}/secrets, which only root can open`,
             ]
           : []),
       ];
@@ -424,12 +438,12 @@ function explain(mistakes: string[], missing: AnswerName[]): string {
   const parts = [];
   if (mistakes.length > 0) {
     parts.push(
-      `The answers need a change:\n${mistakes.map((mistake) => `- ${mistake}`).join("\n")}`,
+      `These answers are wrong:\n${mistakes.map((mistake) => `- ${mistake}`).join("\n")}`,
     );
   }
   if (missing.length > 0) {
     parts.push(
-      `These answers are missing:\n${missing.map((name) => `- ${name}: ${ruleOf(name).meaning}`).join("\n")}\nSet them in the environment, or put them into a file as NAME=value lines and add --answers FILE.`,
+      `These answers are missing:\n${missing.map((name) => `- ${name}: ${ruleOf(name).meaning}`).join("\n")}\nPut them into a file as NAME=value lines, and add --answers FILE.`,
     );
   }
   return parts.join("\n\n");
