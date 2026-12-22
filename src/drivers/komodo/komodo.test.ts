@@ -37,10 +37,12 @@ import {
 import { fakeGithub, token } from "../github/fake-github.ts";
 import { githubDriver } from "../github/index.ts";
 import {
+  offeredPeripheryKey,
   type Place,
   peripheryKey,
   removePeriphery,
   startPeriphery,
+  usePeripheryKey,
 } from "../../helper/periphery.ts";
 import { komodoDriver } from "./index.ts";
 import { komodoServers } from "./servers.ts";
@@ -794,7 +796,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       container: "dentest-joined",
       secrets: join(folder, "secrets"),
       certificates: join(folder, "certificates"),
-      patienceMs: 30_000,
+      patienceMs: 60_000,
     };
     const list = [...machines];
     const machine = {
@@ -860,6 +862,15 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       await expect(host.prepare("loft", publicKey)).rejects.toThrow(
         "Another machine is connected to Komodo as loft.",
       );
+
+      // It was removed here and joins anew, while the old program still runs with the old key.
+      await host.remove("loft");
+      const newKey = await offeredPeripheryKey({ renew: true }, place);
+      expect(newKey).not.toBe(nextKey);
+      await host.prepare("loft", newKey);
+      usePeripheryKey(place);
+      await start();
+      await until("the machine anew", async () => loft()?.online === true, 30);
 
       const { client } = komodo;
       await client.write("CreateStack", {

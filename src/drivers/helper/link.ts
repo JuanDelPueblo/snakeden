@@ -133,6 +133,10 @@ export class Link {
       for (const report of [this.report, this.held]) {
         if (report) noteJob(report, job);
       }
+      // What a change has done must be on screen when it ends.
+      if (job.status !== "running" && this.waiting.has(job.id) && this.held) {
+        this.take(line, this.held);
+      }
       this.hearJob(job);
       return;
     }
@@ -221,6 +225,7 @@ export class Link {
 
   private take(line: Line, report: Report): void {
     this.held = undefined;
+    clearTimeout(this.pause);
     this.pause = setTimeout(() => {
       this.pause = undefined;
       if (this.held && this.line) this.take(this.line, this.held);

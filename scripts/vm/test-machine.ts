@@ -365,19 +365,15 @@ async function test(): Promise<void> {
   await step("The VM starts", startVm);
   const listeningBefore = await listening();
 
-  const { command } = await step("The den invites a machine", async () => {
-    const invitation = await den.post<Invitation>("/api/machines/invite", {
-      name: "Attic",
-    });
-    check(
-      invitation.appsProblem === undefined,
-      `it can run apps: ${invitation.appsProblem}`,
+  async function pasteCommand(): Promise<void> {
+    const { command, appsProblem } = await den.post<Invitation>(
+      "/api/machines/invite",
+      { name: "Attic" },
     );
-    return invitation;
-  });
-  await step("The pasted command adds it", async () => {
+    check(appsProblem === undefined, `it can run apps: ${appsProblem}`);
     console.log((await inVm(`${command} --yes`)).replace(/^/gm, "        | "));
-  });
+  }
+  await step("The pasted command adds it", pasteCommand);
   const system = await step("The den shows what it reports", () =>
     until("its report", 3, async () => {
       const machine = await attic();
@@ -471,6 +467,23 @@ async function test(): Promise<void> {
       return left === "" || (console.log(`        | ${left}`), false);
     }),
   );
+
+  await step("The pasted command adds it again", async () => {
+    await pasteCommand();
+    await until("it to be ready for apps", 3, async () =>
+      (await attic())?.capabilities.includes("apps"),
+    );
+  });
+  await step("It is locked out and can't come back", async () => {
+    await den.post("/api/machines/expel", { id: "attic" });
+    check((await attic()) === undefined, "the den has forgotten it");
+    check((await inKomodo()) === undefined, "Komodo has forgotten it");
+    await until("the helper to notice", 2, async () =>
+      (await inVm("snakeden-helper status 2>&1; true")).includes(
+        "Not connected",
+      ),
+    );
+  });
 }
 
 let failed = false;

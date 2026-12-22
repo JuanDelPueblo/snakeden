@@ -54,7 +54,10 @@ afterEach(async () => {
 });
 
 /** The service. The processes of its jobs only run when the test says so. */
-function service(running = new Set<string>()) {
+function service(
+  running = new Set<string>(),
+  finished?: (told: Job[]) => Promise<void>,
+) {
   const told: Job[] = [];
   const requests = new Requests({
     jobs,
@@ -64,7 +67,8 @@ function service(running = new Set<string>()) {
       isRunning: async (id) => running.has(id),
     },
     tell: (job) => told.push(structuredClone(job)),
-    timing: { farewellMs: 30, watchMs: 2, lostMs: 40 },
+    finished: finished && (() => finished(told)),
+    timing: { farewellMs: 30, watchMs: 2, lostMs: 40, reportMs: 100 },
   });
   const stopping = new AbortController();
   const watching = requests.watch(stopping.signal);
@@ -90,6 +94,25 @@ test("a job outlives the service that started it", async () => {
   await until(() => second.last("one")?.status === "succeeded");
   expect(done).toEqual(["install list-1"]);
   expect(second.requests.list().map(({ id }) => id)).toEqual(["one"]);
+});
+
+test("the end of a job comes after the report that shows its effect, unless that hangs", async () => {
+  const seen: (string | undefined)[] = [];
+  const quick = service(new Set(), async (told) => {
+    await Bun.sleep(10);
+    seen.push(told.at(-1)?.status);
+  });
+  await quick.requests.receive("one", updates, fresh);
+  await until(() => quick.last("one")?.status === "running");
+  await runJob("one", { jobs, machine });
+  await until(() => quick.last("one")?.status === "succeeded");
+  expect(seen).toEqual(["running"]);
+  await quick.stop();
+
+  const stuck = service(new Set(), () => new Promise(() => {}));
+  await stuck.requests.receive("two", updates, fresh);
+  await runJob("two", { jobs, machine });
+  await until(() => stuck.last("two")?.status === "succeeded");
 });
 
 test("does nothing twice", async () => {

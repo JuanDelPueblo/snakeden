@@ -36,7 +36,8 @@ const machine: Place = {
   container: "snakeden-periphery",
   secrets: "/etc/snakeden/secrets/apps",
   certificates: "/usr/local/share/ca-certificates",
-  patienceMs: 60_000,
+  // Its container first renews the list of certificates, which a slow processor needs a while for.
+  patienceMs: 180_000,
 };
 
 const image = "ghcr.io/moghtech/komodo-periphery";
@@ -248,16 +249,20 @@ async function waitUntilConnected(
   coreUrl: string,
   { container, patienceMs }: Place,
 ) {
-  const end = performance.now() + patienceMs;
+  const start = performance.now();
   for (;;) {
     const { out, error } = await docker("logs", "--tail=50", container);
     const lines = Bun.stripANSI(out + error).split("\n");
     if (lines.some((line) => line.includes("Logged in to Komodo Core"))) return;
-    if (performance.now() > end) {
-      const reason = lines.findLast((line) => /\b(WARN|ERROR)\b/.test(line));
-      const said = reason?.replace(/^\S+\s+(WARN|ERROR)\s+/, "").slice(0, 300);
+    const reason = lines
+      .findLast((line) => /\b(WARN|ERROR)\b/.test(line))
+      ?.replace(/^\S+\s+(WARN|ERROR)\s+/, "")
+      .slice(0, 300);
+    // It goes on trying, but one that already says what is wrong rarely gets further.
+    const patience = reason ? patienceMs / 6 : patienceMs;
+    if (performance.now() - start > patience) {
       throw new HelperProblem(
-        `Periphery can't connect to Komodo at ${coreUrl}. ${said ? `It says: ${said}` : `See "docker logs ${container}".`}`,
+        `Periphery can't connect to Komodo at ${coreUrl}. ${reason ? `It says: ${reason}` : `See "docker logs ${container}".`}`,
       );
     }
     await Bun.sleep(500);

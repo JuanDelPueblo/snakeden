@@ -105,6 +105,8 @@ const defaultTiming = {
   /** How long the den has to hear about a success before the line or the machine goes away. */
   farewellMs: 2000,
   watchMs: 500,
+  /** How long the end of a job waits for the report that shows its effect. */
+  reportMs: 20_000,
   /** How long a process can be gone before its job counts as failed. */
   lostMs: 10_000,
 };
@@ -198,8 +200,11 @@ export class Requests {
         for (const job of all) {
           if (told.get(job.id) === stateOf(job)) continue;
           told.set(job.id, stateOf(job));
+          if (job.status !== "running" && finished) {
+            // Whoever sees the end also sees what has changed. A slow report must not hide the end, though.
+            await Promise.race([finished(), sleep(this.timing.reportMs)]);
+          }
           tell(job);
-          if (job.status !== "running") finished?.();
         }
         const running = all.filter((job) => job.status === "running");
         for (const { id } of running) await this.lookAfter(id, goneSince);
@@ -262,8 +267,8 @@ export type RequestsOptions = {
   machine: Machine;
   /** Sends the den the state of a job, when there is a line. */
   tell(job: Job): void;
-  /** Called when a job is over, because the machine has changed. */
-  finished?(): void;
+  /** Sends a new report, because the machine has changed. Called when a job is over. */
+  finished?(): Promise<void>;
   timing?: Partial<Timing>;
 };
 

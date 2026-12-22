@@ -151,7 +151,7 @@ async function runService(): Promise<number> {
     },
     tell: (job) => connection.sendJob(job),
     finished: () =>
-      void connection
+      connection
         .sendReport(false)
         .catch((error) => console.error("Couldn't report:", error)),
   });
