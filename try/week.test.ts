@@ -41,7 +41,7 @@ test("a week", async () => {
   boot();
   const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
   const facts = { opFails: 0, opLong: 0, autoFails: 0, alertsLong: 0, restarts: 0 };
-  let idle = 0, idleChanges = 0, msg = 0;
+  let jumps = 0, idle = 0, idleChanges = 0, msg = 0;
   const idleBy: Record<string, number> = {};
   const start = (kind: "app" | "automation", id: string, ms: number, fail: boolean) => {
     const go = Promise.withResolvers<void>();
@@ -71,12 +71,12 @@ test("a week", async () => {
     const before = changes;
     watcher.look(state.read(), t);
     if (changes > before && events === 0) { idle++; const last = db.query('SELECT key FROM notifications ORDER BY id DESC LIMIT 1').get() as any; const k = String(last?.key).split(':')[0]!; idleBy[k] = (idleBy[k] ?? 0) + 1; }
-    if (process.env.CLOCK && chance(1 / 17280)) { t += (rnd() - 0.5) * 2 * 26 * H; }
+    if (process.env.CLOCK && chance(1 / 17280)) { t += Math.round((rnd() - 0.5) * 2 * 26 * H); jumps++; }
   }
   const byKey = new Map<string, number>();
   for (const p of pushes) if (!p.quiet) byKey.set(p.key, (byKey.get(p.key) ?? 0) + 1);
   const repeated = [...byKey].filter(([k, n]) => n > 1 && !k.startsWith("machine") && !k.startsWith("automation"));
-  console.log(facts, "pushes", pushes.length, "looks that changed the inbox without news in the same 5 s:", idle, "of", (7 * 24 * H) / (5 * S));
+  console.log("jumps", jumps, facts, "pushes", pushes.length, "looks that changed the inbox without news in the same 5 s:", idle, "of", (7 * 24 * H) / (5 * S));
   console.log("by newest entry", idleBy, "revision bumps", changes); console.log("pushed loudly more than once:", repeated.length, repeated.slice(0, 5));
   const autoPush = pushes.filter((p) => p.key === "automation:clean").length;
   console.log("failed runs", facts.autoFails, "pushes about them", autoPush);
