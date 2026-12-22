@@ -7,7 +7,6 @@ import { sleep } from "./time.ts";
 
 /** Komodo never gives more lines than this. */
 const longestTail = 5000;
-const pollEvery = 2000;
 const usualTail = 200;
 
 /** One place that Komodo can read a log from: a container, or a service in a swarm. */
@@ -32,6 +31,8 @@ export async function* followLogs(
   findApp: () => KnownApp,
   lines: number,
   signal: AbortSignal,
+  /** Only tests change this. */
+  pollEvery = 2000,
 ): AsyncGenerator<LogLine[]> {
   const readers = new Map<string, TailReader>();
   let failingSince = 0;

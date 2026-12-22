@@ -117,7 +117,13 @@ test("a change that worked stays one when Komodo has a problem right after it", 
     GetServerState: () => (asked++ === 0 ? problem() : { status: "Ok" }),
   });
   const komodo = app({ runsKomodo: true });
+  const realSleep = Bun.sleep;
+  // Shortens the second between two looks, but not the time that Komodo has for an answer.
+  const sleep = spyOn(Bun, "sleep").mockImplementation((ms) =>
+    realSleep(ms === 1000 ? 1 : ms),
+  );
   await changeApp(restarting.client, komodo, "restart", progress);
+  sleep.mockRestore();
   expect(asked).toBe(2);
   await restarting.server.stop(true);
 });
@@ -159,7 +165,7 @@ test("a clock that is set back doesn't stop the reading", async () => {
   let reads = 0;
   const { server } = fakeKomodo({
     GetVersion: () => ({ version: "2.4.0" }),
-    // While a machine is away, the next look comes after five seconds.
+    // While a machine is away, the next look comes after the short interval.
     ListServers: () => {
       reads++;
       return [{ id: "1", name: "home", info: { state: "NotOk" } }];
@@ -181,26 +187,26 @@ test("a clock that is set back doesn't stop the reading", async () => {
   });
   const stop = new AbortController();
   const first = Promise.withResolvers<unknown>();
-  const run = komodoDriver({
-    url: server.url.href,
-    key: "K_1",
-    secret: "S_1",
-    machines: [{ id: "home", name: "Home", komodoServer: "home" }],
-  }).run(first.resolve, stop.signal);
+  const machines = [{ id: "home", name: "Home", komodoServer: "home" }];
+  const run = komodoDriver(
+    { url: server.url.href, key: "K_1", secret: "S_1", machines },
+    50,
+  ).run(first.resolve, stop.signal);
   expect(await first.promise).toMatchObject({
     connection: { state: "connected" },
   });
   // The closed websocket asks for one more read right away.
-  await Bun.sleep(500);
+  await Bun.sleep(400);
   const before = reads;
   const realNow = Date.now;
   const clock = spyOn(Date, "now").mockImplementation(
     () => realNow() - 3_600_000,
   );
-  await Bun.sleep(6000);
+  await Bun.sleep(150);
   clock.mockRestore();
-  expect(reads).toBeGreaterThan(before);
+  // One look was planned before the clock changed.
+  expect(reads).toBeGreaterThan(before + 1);
   stop.abort();
   await run;
   await server.stop(true);
-}, 10_000);
+});

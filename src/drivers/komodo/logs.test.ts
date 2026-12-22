@@ -81,17 +81,15 @@ test("one container that can't be read for a moment doesn't cost the lines of an
   const containers = ["web", "worker"].map((name) => ({ name, service: name }));
   const app = { name: "Example", containers } as KnownApp;
   const leaving = new AbortController();
-  const batches = followLogs(client, () => app, 100, leaving.signal);
+  const batches = followLogs(client, () => app, 100, leaving.signal, 10);
 
   logs.web.write(line(1, "one"));
   expect((await batches.next()).value).toMatchObject([{ text: "one" }]);
   broken = true;
   logs.web.write(line(2, "two"));
-  setTimeout(() => {
-    broken = false;
-    logs.worker.write(line(3, "three"));
-  }, 3000);
   expect((await batches.next()).value).toMatchObject([{ text: "two" }]);
+  broken = false;
+  logs.worker.write(line(3, "three"));
   expect((await batches.next()).value).toMatchObject([{ text: "three" }]);
   leaving.abort();
-}, 10_000);
+});

@@ -37,15 +37,17 @@ const intervals = { apps: 30_000, automations: 300_000, config: 300_000 };
 type Part = keyof typeof intervals;
 const parts = Object.keys(intervals) as Part[];
 
-/** While something starts, a look every few seconds shows when it's ready. */
-const startingInterval = 5000;
 /** For this long after Komodo's own start, it may still wait for its machines to connect. */
 const settlingTime = 60_000;
 /** One change in Komodo sends several messages within moments. */
 const settleTime = 300;
 const longestWait = 60_000;
 
-export function komodoDriver(options: Options): AppsDriver {
+export function komodoDriver(
+  options: Options,
+  /** While something starts, a look every few seconds shows when it's ready. Only tests change this. */
+  startingInterval = 5000,
+): AppsDriver {
   const client = connect(options.url, options.key, options.secret);
   const reader = createReader(client, options.machines, () => readSoon("apps"));
   /** In the time of `performance.now()`, because the clock of a computer can be set back. */
