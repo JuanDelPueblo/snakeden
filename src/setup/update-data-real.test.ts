@@ -120,7 +120,7 @@ apt() { :; }; curl() { :; }; chmod() { :; }; docker() { :; }
 install_docker
 apt-get check`;
     const { exitCode, stderr } =
-      await $`docker run --rm --network none --entrypoint sh -v ${script}:/setup.sh:ro oven/bun:1.5.0-slim -c ${inside}`
+      await $`docker run --quiet --rm --network none --entrypoint sh -v ${script}:/setup.sh:ro oven/bun:1.5.0-slim -c ${inside}`
         .quiet()
         .nothrow();
     expect(stderr.toString()).toBe("");
