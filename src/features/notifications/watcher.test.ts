@@ -345,6 +345,21 @@ test("a run that was started here isn't told a second time as an automation", ()
   expect(heard.slice(1)).toEqual(["Backup failed"]);
 });
 
+test("a run that goes on after the den restarted is news when it fails", () => {
+  const backup: Automation = { id: "backup", name: "Backup", running: true };
+  const interrupted = operation("backup", "interrupted", 60, "automation");
+  state.operations = [interrupted];
+  state.automations = [backup];
+  pass(minutes(10));
+  expect(heard).toEqual(["Updating backup didn't finish"]);
+
+  // Komodo dates the run by its start, which was in SnakeDen.
+  const lastRun = { at: interrupted.startedAt, succeeded: false };
+  state.automations = [{ ...backup, running: false, lastRun }];
+  pass(minutes(10));
+  expect(heard.slice(1)).toEqual(["Backup failed"]);
+});
+
 test("an app that doesn't get well after a failed change is one cause", () => {
   const app = "home-server/wiki";
   const unhealthy = () =>

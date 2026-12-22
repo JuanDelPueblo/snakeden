@@ -286,7 +286,10 @@ export class Watcher {
   }
 }
 
-/** Whether an operation is the run of an automation that another system dates to `at`. */
+/**
+ * Whether an operation is the run of an automation that another system dates to `at`, and has told how
+ * it ended. After a restart of the den in the middle, only the other system can tell that.
+ */
 function isRunOf(
   { target, status, startedAt, finishedAt = startedAt }: Operation,
   automationId: string,
@@ -297,6 +300,7 @@ function isRunOf(
   return (
     target.kind === "automation" &&
     target.id === automationId &&
+    status !== "interrupted" &&
     at >= Date.parse(startedAt) - clocksMs &&
     at <= end + clocksMs
   );
