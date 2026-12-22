@@ -48,6 +48,7 @@ const realPace: Pace = {
   reconnectMs: 2 * 60_000,
   startMs: 30_000,
   stopMarginMs: 15_000,
+  answerMs: 180_000,
 };
 
 /** A connection that lasted this long worked, so the next pause starts short again. */

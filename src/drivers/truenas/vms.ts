@@ -1,6 +1,12 @@
 import { Problem, type Progress } from "../../core/drivers.ts";
 import type { RunState, Vm, VmAction } from "../../core/types.ts";
-import { type Call, ConnectionLost, type Rpc, RpcError } from "./rpc.ts";
+import {
+  AnswerLate,
+  type Call,
+  ConnectionLost,
+  type Rpc,
+  RpcError,
+} from "./rpc.ts";
 import { cleanReason, duration, gigabytes } from "./words.ts";
 
 /** The parts of a `vm.query` entry that matter here (VMEntry in api/v25_10_0/vm.py). */
@@ -67,6 +73,8 @@ export type VmPace = {
   startMs: number;
   /** On top of the time that TrueNAS gives the guest. */
   stopMarginMs: number;
+  /** How long TrueNAS may take to answer a change. */
+  answerMs: number;
 };
 
 /** The connection that comes and goes while an action runs. */
@@ -128,15 +136,23 @@ export async function changeVm(options: {
     try {
       const rpc = link.current();
       if (!rpc) throw new ConnectionLost();
-      return await rpc.call<Result>(method, params, 180_000);
+      return await rpc.call<Result>(method, params, pace.answerMs);
     } catch (error) {
-      if (error instanceof ConnectionLost) return "lost";
+      if (error instanceof ConnectionLost || error instanceof AnswerLate) {
+        return "lost";
+      }
       throw explain(error);
     }
   }
 
   function explain(error: unknown): unknown {
     if (!(error instanceof RpcError)) return error;
+    if (error instanceof AnswerLate) {
+      return new Problem(
+        `${machine} takes too long to answer. Check whether ${name} is running before you try again.`,
+        504,
+      );
+    }
     return new Problem(
       `${name} couldn't ${action}. ${cleanReason(error.message)}`,
       502,
@@ -190,7 +206,7 @@ export async function changeVm(options: {
     if (job) return job.id;
     if ((await look()).status.state !== "RUNNING") return null;
     throw new Problem(
-      `The connection to ${machine} was lost before ${name} could shut down. Try again.`,
+      `${machine} stopped answering before ${name} could shut down. Try again.`,
     );
   }
 
@@ -238,7 +254,7 @@ export async function changeVm(options: {
       if (Date.now() > deadline) {
         throw new Problem(
           sent === "lost"
-            ? `The connection to ${machine} was lost before ${name} could start. Try again.`
+            ? `${machine} stopped answering before ${name} could start. Try again.`
             : `${name} stopped right after it started. Look at its display on the TrueNAS page.`,
         );
       }

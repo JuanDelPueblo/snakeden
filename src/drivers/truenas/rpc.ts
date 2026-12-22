@@ -6,7 +6,7 @@ export class ConnectionLost extends Error {
   override name = "ConnectionLost";
 }
 
-/** TrueNAS answered with an error, or not in time. */
+/** TrueNAS answered with an error. */
 export class RpcError extends Error {
   override name = "RpcError";
   constructor(
@@ -16,6 +16,11 @@ export class RpcError extends Error {
   ) {
     super(message);
   }
+}
+
+/** No answer came in time. What was asked for may still happen. */
+export class AnswerLate extends RpcError {
+  override name = "AnswerLate";
 }
 
 /** The key or the user was refused. Trying again soon would only use up login attempts. */
@@ -91,7 +96,7 @@ export async function connect(
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         answers.delete(id);
-        reject(new RpcError("TrueNAS took too long to answer."));
+        reject(new AnswerLate("TrueNAS took too long to answer."));
       }, timeoutMs);
       answers.set(id, (message) => {
         clearTimeout(timer);

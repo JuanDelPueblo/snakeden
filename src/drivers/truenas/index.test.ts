@@ -27,6 +27,7 @@ const pace = {
   reconnectMs: 500,
   startMs: 200,
   stopMarginMs: 100,
+  answerMs: 100,
 };
 
 const cleanups: (() => void)[] = [];
@@ -451,7 +452,7 @@ test("a request that got lost is not sent again", async () => {
   const { connected, change } = startDriver(server);
   await connected();
   await expect(change("stop")).rejects.toThrow(
-    "The connection to Home server was lost before debian could shut down. Try again.",
+    "Home server stopped answering before debian could shut down. Try again.",
   );
   expect(server.callsTo("vm.stop")).toHaveLength(1);
 });
@@ -499,3 +500,20 @@ test("a slow answer can't bring an old state back, and events don't pile up requ
   expect(seen.alerts).toEqual([]);
   expect(mostOpen).toBe(1);
 });
+
+for (const action of ["start", "stop"] as const) {
+  test(`${action} looks at the guest when TrueNAS takes too long to answer`, async () => {
+    const server = startServer();
+    const before = action === "start" ? "STOPPED" : "RUNNING";
+    const after = action === "start" ? "RUNNING" : "STOPPED";
+    server.state.vms = [vm(7, "debian", before)];
+    server.methods[`vm.${action}`] = () => {
+      setTimeout(() => (server.state.vms = [vm(7, "debian", after)]), 80);
+      return new Promise(() => {});
+    };
+    const { connected, change } = startDriver(server);
+    await connected();
+    await change(action);
+    expect(server.callsTo(`vm.${action}`)).toHaveLength(1);
+  });
+}
