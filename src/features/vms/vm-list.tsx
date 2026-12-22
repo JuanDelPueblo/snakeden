@@ -76,6 +76,12 @@ function MachineVms({
   );
 }
 
+/** The button goes away while the VM starts. Then the link of its row takes the focus. */
+const passFocusOn = (button: HTMLButtonElement) => () => {
+  if (document.activeElement !== button) return;
+  button.closest("li")?.querySelector("a")?.focus({ preventScroll: true });
+};
+
 function VmRow({ vm, outdated }: { vm: Vm; outdated?: Outdated }) {
   const { id, name, state, actions } = vm;
   const operation = useRunningOperation(id);
@@ -110,10 +116,12 @@ function VmRow({ vm, outdated }: { vm: Vm; outdated?: Outdated }) {
         !operation &&
         actions.includes("start") && (
           <Button
+            ref={passFocusOn}
             size="sm"
             variant="outline"
             aria-label={`Start ${name}`}
             disabled={change.pending}
+            focusableWhenDisabled
             onClick={() => change.run({ id, action: "start" })}
           >
             <PlayIcon />

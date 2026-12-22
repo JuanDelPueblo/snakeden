@@ -83,9 +83,10 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 - Screens work from 320 px wide. The sidebar gives way to the bottom bar below 768 px. Check long names and 200% zoom.
 - Lay out a row by the width of its card with container queries such as `@3xl:`, not by the width of the window. With the sidebar open, a tablet has less room for a row than its window suggests.
 - Nothing depends on hovering. A tooltip may only repeat or refine what is already there.
+- A contrast theme of the device removes shadows and replaces the colours of backgrounds. The rules at the end of `styles.css` draw a line around what is chosen and what has the focus. Anything else that only a background shows needs a class for `forced-colors`.
 - Everything that can be tapped answers on at least 44 by 44 pixels on a touch screen. The components in `ui` do this by themselves, some of them with an invisible edge.
-- The Back button of a phone closes what lies over the page. The question of `confirm` does this by itself. Anything else that opens over a page calls `useCloseOnBack`.
-- A page with something typed that isn't saved calls `useLeaveQuestion`. It asks before a link, the search or Back leaves the page.
+- The Back button of a phone closes what lies over the page. The question of `confirm` and every `DropdownMenu` do this by themselves. Anything else that opens over a page calls `useCloseOnBack`.
+- A page with something typed that isn't saved calls `useLeaveQuestion`. It asks before a link, the search or Back leaves the page. It can't ask when the session ends, so such a page keeps what was typed until the person has logged in again.
 - Everything works with the keyboard. A button with only an icon has an `aria-label` that names what it acts on.
 
 A panel that stays open next to the page, like the logs of an app, sets the CSS variable `--docked-panel` on the root element to its width. The shell then leaves that room free.
@@ -117,6 +118,8 @@ The service worker keeps the app's files on the device, one cache per version. A
 2. Five seconds after a page of the new version has started, the new service worker takes over.
 3. The files of the old version are deleted.
 
+A window with something typed that isn't saved asks first. If the person stays, it keeps the old version and offers the new one again.
+
 The windows don't wait for step 2, because Chromium can leave the new service worker waiting for half a minute or longer while the old one is busy. It must not come before step 1 either: Chromium can then end the old service worker while a file is still on its way, and the page stays blank.
 
 If a window misses all that and later needs a file that is gone, `loadPart` in `src/web/pwa.ts` reloads it. It does the same when a file didn't arrive, for example because a phone changed networks. Asking for the file again isn't enough, because Chromium can remember the failure for as long as the page is open.
@@ -125,7 +128,9 @@ On a first visit there is no service worker yet, and the app itself may not arri
 
 The den answers 404 for a missing file in `/assets`. With the page as the answer, a service worker could keep it in place of a script, and the app would stay broken until the next version.
 
-The service worker never touches `/api`. The last known state is in the browser's local storage. Logging out and an ended session both remove it, in every tab. Logging out also closes the notifications that are still on screen.
+The service worker never touches `/api`. The last known state is in the browser's local storage. Logging out and an ended session both remove it, in every tab. Logging out also turns notifications off on the device and closes the ones that are still on screen, but only once the den has answered. Without a connection, the person stays logged in and nothing changes.
+
+Use `recall` and `remember` from `src/web/storage.ts` for anything else that the browser should keep. They never throw, although the browser can be out of space or refuse to store anything.
 
 While developing, the service worker runs but keeps nothing. Use `bun run build` and `bun start` to try the app offline.
 
