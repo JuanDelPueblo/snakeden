@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { useEffect, useReducer, useState } from "react";
-import { useConnected } from "@/web/live.ts";
+import { useLive } from "@/web/live.ts";
 
 const sizes = {
   sm: "size-6 rounded-md text-xs",
@@ -32,7 +32,7 @@ export function AppIcon({
   className?: string;
 }) {
   const [broken, setBroken] = useState<string>();
-  const connected = useConnected();
+  const connected = useLive("connected");
   // Without a network, every picture fails. It is worth another try once there is one.
   useEffect(() => {
     if (connected) setBroken(undefined);

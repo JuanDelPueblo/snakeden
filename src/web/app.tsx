@@ -16,7 +16,7 @@ const loadPalette = () => import("@/web/palette.tsx");
 const Palette = lazy(() => loadPart(loadPalette));
 
 export function App() {
-  const { session } = useLive();
+  const session = useLive("session");
   useEffect(startServiceWorker, []);
   return (
     <Toaster limit={3}>

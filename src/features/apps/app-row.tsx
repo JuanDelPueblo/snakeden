@@ -5,8 +5,9 @@ import {
   EllipsisVerticalIcon,
   ScrollTextIcon,
 } from "lucide-react";
+import { memo } from "react";
 import { doing } from "@/core/change-words.ts";
-import type { App, Machine } from "@/core/types.ts";
+import type { App } from "@/core/types.ts";
 import { describeApp, partsOf } from "@/web/apps.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { ListRow } from "@/web/components/list.tsx";
@@ -27,15 +28,17 @@ import { nextUpdate, updateLabel } from "./describe.ts";
 import { Marked } from "./marked.tsx";
 import { Versions } from "./updates.tsx";
 
-/** One app in the list of all apps. */
-export function AppRow({
+/** One app in the list of all apps, which can be long. Give it only what it shows. */
+export const AppRow = memo(function AppRow({
   app,
-  machine,
+  machineName,
+  isOffline,
   pattern,
   explainsUpdate = false,
 }: {
   app: App;
-  machine?: Machine;
+  machineName: string;
+  isOffline: boolean;
   /** What to highlight. */
   pattern?: RegExp;
   /** Also say why an update is on hold. */
@@ -45,8 +48,6 @@ export function AppRow({
   const parts = partsOf(app);
   const links = parts.length > 0 ? parts : app.links.slice(0, 1);
   const description = describeApp(app);
-  const machineName = machine?.name ?? app.machineId;
-  const isOffline = machine?.online === false;
   const actions = actionsOf(app);
   const { icon: UpdateIcon } = actionWords.update;
   const update = nextUpdate(app) ?? app.updates?.[0];
@@ -170,4 +171,4 @@ export function AppRow({
       }
     />
   );
-}
+});

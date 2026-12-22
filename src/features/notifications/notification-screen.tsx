@@ -8,7 +8,7 @@ import { Card } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { useIsLost } from "@/web/connection-note.tsx";
 import { formatDate } from "@/web/format.ts";
-import { useConnected, useDen } from "@/web/live.ts";
+import { useDen, useLive } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import {
   NotificationContent,
@@ -41,7 +41,7 @@ function isVisible(): Promise<void> {
 
 function NotificationPage({ id }: { id: string }) {
   const revision = useDen("notifications")?.revision;
-  const connected = useConnected();
+  const connected = useLive("connected");
   const isLost = useIsLost();
   const [notification, setNotification] = useState<Notification>();
   const [problem, setProblem] = useState<Problem>();

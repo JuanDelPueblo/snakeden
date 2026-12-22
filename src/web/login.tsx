@@ -10,7 +10,7 @@ import { Label } from "@/web/components/ui/label.tsx";
 import { connect, useLive } from "@/web/live.ts";
 
 export function LoginScreen() {
-  const { isExpired } = useLive();
+  const isExpired = useLive("isExpired");
   const [visible, setVisible] = useState(false);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string>();
