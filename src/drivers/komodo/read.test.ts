@@ -215,3 +215,43 @@ test("an app has files in Git only while its linked repository follows the newes
   linked.config.commit = "abc";
   expect(await files()).toEqual([]);
 });
+
+test("a file that an app on an unlisted machine uses too has two owners", async () => {
+  const stack = (name: string, server: string, template = false) => ({
+    id: `${name}-id`,
+    name,
+    template,
+    info: {
+      server_id: server,
+      swarm_id: "",
+      state: "running",
+      services: [],
+      git_provider: "github.com",
+      repo: "example/homelab",
+      branch: "main",
+    },
+  });
+  const stacks = [
+    stack("films", "s1"),
+    stack("films-attic", "s2"),
+    // Nothing runs from a template.
+    stack("films-template", "s1", true),
+  ];
+  const { reader } = setUp(
+    async () => ({}),
+    {
+      ListStacks: () => stacks,
+      ListFullStacks: () =>
+        stacks.map(({ name }) => ({
+          name,
+          config: { run_directory: "films" },
+        })),
+    },
+    { name: "example/homelab" },
+  );
+  const files = ["example/homelab@main:films/compose.yaml"];
+  expect((await reader.apps()).appFiles).toEqual([
+    { appId: "home-server/films", files },
+    { appId: "films-attic-id", files },
+  ]);
+});
