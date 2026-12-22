@@ -636,15 +636,33 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     let own = startOwnDen();
     try {
       await until("the app", async () => Boolean(own.app()?.settingsInGit), 40);
+      // Someone deploys the app right before the commit. For five seconds, Periphery then starts it from
+      // that copy, although Core has seen the new commit.
+      let isDeployed = false;
+      github.intercept((name, go) => {
+        if (!name.startsWith("PUT") || isDeployed) return undefined;
+        isDeployed = true;
+        // Core looked at Git just now, and must look again as soon as the commit is there.
+        return Bun.sleep(3500)
+          .then(() =>
+            komodo.client.execute_and_poll("DeployStack", { stack: "desk" }),
+          )
+          .then(go);
+      });
       const first = await own.save(compose(settings("pin-4711")));
+      github.intercept(() => undefined);
       expect(first).toMatchObject({
         status: "succeeded",
         title: "Change the settings of Desk",
       });
-      expect(first.steps.map((step) => step.title)).toEqual([
-        "Saving the new settings",
+      const again = [
         "Waiting until the new settings arrive",
         "Starting it with the new settings",
+      ];
+      expect(first.steps.map((step) => step.title)).toEqual([
+        "Saving the new settings",
+        ...again,
+        ...again,
         "Checking that it's healthy",
       ]);
       expect(await environment()).toContain("A=pin-4711");

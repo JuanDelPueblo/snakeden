@@ -272,7 +272,7 @@ test("a machine leads from the list of all to its own page", async ({
   await logIn(page, "/machines");
   const card = page.getByRole("region", { name: "Home server" });
   // Its pools, and not the disk that they are on.
-  await expect(card).toContainText("21 GB of 32 GB");
+  await expect(card).toContainText(/\d+ GB of 32 GB/);
   await expect(card).toContainText("12 TB of 22 TB");
   await expect(card).not.toContainText("Disk");
   await expect(

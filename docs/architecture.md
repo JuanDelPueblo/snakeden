@@ -237,6 +237,8 @@ Saving is one operation. It takes the same path as [an accepted version](#what-a
 4. Komodo starts the app again without a download, unless the change names another image. A download could bring a newer version under the same tag.
 5. The driver checks that Komodo started the app from a commit with the settings, and that the app is healthy.
 
+Komodo's Core and each Periphery have their own copy of the repository, and neither fetches again within five seconds. If the app was deployed just before, Periphery can start it from the older copy. The driver then waits six seconds and repeats steps 3 to 5 once, for a new version too.
+
 An app that is stopped can get new settings too, and starts with them. They may be just what it needs.
 
 ### Settings that Git has and the app doesn't use

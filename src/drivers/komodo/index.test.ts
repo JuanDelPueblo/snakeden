@@ -297,14 +297,18 @@ test("new settings are started only from a commit that has them, and only as the
     info: { repo: repo.name, branch: "main", git_provider: "github.com" },
   };
   let deployWorks = true;
-  /** What a Komodo with an old copy of the repository starts. */
+  /** What a Komodo with an old copy of the repository starts, and how often it does. */
   let ownCopy = "";
+  let staleStarts = Infinity;
+  let deploys = 0;
   const { server, client } = fakeKomodo({
     ListStacks: () => [stack],
     RefreshStackCache: () => ({}),
     GetStack: () => ({ name: "jellyfin", config: {}, info }),
     DeployStack: () => {
-      if (deployWorks) info.deployed_hash = ownCopy || info.latest_hash;
+      const isStale = ownCopy !== "" && ++deploys <= staleStarts;
+      if (deployWorks)
+        info.deployed_hash = isStale ? ownCopy : info.latest_hash;
       const log = { success: false, stderr: "Address in use", stdout: "" };
       return { ...done, success: deployWorks, logs: [log] };
     },
@@ -400,10 +404,30 @@ test("new settings are started only from a commit that has them, and only as the
   });
   deployWorks = true;
   ownCopy = "1111111";
+  const realSleep = Bun.sleep;
+  const sleep = spyOn(Bun, "sleep").mockImplementation(() => realSleep(1));
   expect(await install([old, saved])).toMatchObject({
     calls: [accepted],
     problem: expect.stringContaining("Komodo started it with older ones"),
   });
+  expect(deploys).toBe(2);
+  // It uses its copy only for a few seconds, so the second start brings the settings.
+  staleStarts = 1;
+  deploys = 0;
+  expect(await install([old, saved])).toMatchObject(works);
+  expect(deploys).toBe(2);
+  // Someone changed the file before that second start, and nobody has seen it.
+  deploys = 0;
+  sleep.mockImplementation(async (ms) => {
+    if (ms === 6000) [info.latest_hash, inGit.contents] = ["bbbbbbb", "a: b"];
+    await realSleep(1);
+  });
+  expect(await install([old, saved])).toMatchObject({
+    calls: [accepted],
+    problem: more,
+  });
+  expect(deploys).toBe(1);
+  sleep.mockRestore();
   expect(
     await install([old, saved], { app: { canDeploy: false } }),
   ).toMatchObject({
