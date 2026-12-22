@@ -38,16 +38,21 @@ export function textField(body: Record<string, unknown>, name: string): string {
   return value;
 }
 
+/** When the session of a request ends. The den fills it in before a feature gets the request. */
+export const sessionEnds = new WeakMap<Request, number>();
+
 type Send = (event: string, json: string) => void;
 
 const heartbeatMs = 20_000;
+const longestStreamMs = 24 * 60 * 60 * 1000;
 /** A browser that has this much waiting is asleep or gone. It reconnects by itself. */
 const mostWaitingBytes = 4 * 1024 * 1024;
 
 /**
  * Answers with server-sent events. `open` gets the function that sends one, and returns the function
  * that cleans up after the browser has left. A heartbeat event tells the browser that the line is
- * still alive.
+ * still alive. The stream closes when the session ends, and after a day at the latest. The browser
+ * then reconnects, which checks the session again.
  */
 export function eventStream(
   request: Request,
@@ -64,10 +69,16 @@ export function eventStream(
           () => send("heartbeat", "{}"),
           heartbeatMs,
         );
+        const leftMs = (sessionEnds.get(request) ?? Infinity) - Date.now();
+        const end = setTimeout(
+          () => finish(),
+          Math.min(longestStreamMs, leftMs),
+        );
         finish = () => {
           if (finished) return;
           finished = true;
           clearInterval(heartbeat);
+          clearTimeout(end);
           request.signal.removeEventListener("abort", finish);
           cleanUp();
           try {

@@ -165,3 +165,27 @@
     }
   }
 }
+
+/*
+ * A contrast theme of the device takes away the colours of all backgrounds, and every shadow. A line
+ * says instead what is chosen and where the keyboard is. This stands outside the layers to win over them.
+ */
+@media (forced-colors: active) {
+  [role^="menuitem"],
+  [role="option"] {
+    outline: none;
+  }
+  [aria-current],
+  [aria-pressed="true"],
+  [data-highlighted],
+  [data-selected="true"],
+  label:has([type="radio"]:checked) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  :focus-visible,
+  label:has([type="radio"]:focus-visible) {
+    outline: 3px solid CanvasText;
+    outline-offset: 0;
+  }
+}

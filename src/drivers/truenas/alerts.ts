@@ -39,7 +39,13 @@ const goodNews = new Set([
   "EnclosureHealthy",
 ]);
 
-/** Joins what TrueNAS reports with what `tasks.ts` found, so that no failure shows up twice. */
+/** The end of a task and the alert about it are not noted at the same moment. */
+const sameMoment = 60_000;
+
+/**
+ * Joins what TrueNAS reports with what `tasks.ts` found, so that no failure shows up twice. Both have the
+ * same id for a failure, because TrueNAS's own alert comes first and stays while the task runs again.
+ */
 export function joinAlerts(
   source: string,
   machineId: string,
@@ -55,10 +61,10 @@ export function joinAlerts(
   );
   const covered = new Set(shownTasks.map((task) => task.sameAs));
 
-  return [
-    ...shownTasks.map(({ sameAs: _, ...task }) => ({
+  const alerts = [
+    ...shownTasks.map(({ sameAs, failedAt: _, ...task }) => ({
       ...task,
-      id: `${source}/${task.id}`,
+      id: `${source}/${sameAs ?? task.id}`,
       isAboutStorage: true,
     })),
     ...reported
@@ -69,7 +75,7 @@ export function joinAlerts(
           !covered.has(truenasKey(alert)),
       )
       .map((alert) => ({
-        id: `${source}/${alert.uuid}`,
+        id: `${source}/${truenasKey(alert)}`,
         level: levels[alert.level] ?? "warning",
         ...describe(alert, titles, pools),
         isAboutStorage:
@@ -77,11 +83,41 @@ export function joinAlerts(
         since: new Date(alert.datetime.$date).toISOString(),
       })),
   ].map((alert) => ({ ...alert, machineId, source }));
+  // Several snapshot tasks of one folder fail under the same name.
+  return [...new Map(alerts.map((alert) => [alert.id, alert])).values()];
+}
+
+/**
+ * The dismissed alerts whose task has failed once more since then, by their uuid. TrueNAS has one alert
+ * for all failures of a cloud backup, with the date of the first, and it stays dismissed until a run
+ * succeeds (`__handle_alert` in plugins/alert.py).
+ */
+export function failedAgain(
+  reported: AlertReply[],
+  tasks: TaskAlert[],
+  /** When each alert was dismissed, by its uuid, as far as the den saw it happen. */
+  dismissals: Map<string, number>,
+): string[] {
+  return reported
+    .filter((alert) => {
+      if (!alert.dismissed) return false;
+      const key = truenasKey(alert);
+      const dismissedAt = dismissals.get(alert.uuid) ?? alert.datetime.$date;
+      return tasks.some(
+        ({ sameAs, failedAt = 0 }) =>
+          sameAs === key && failedAt > dismissedAt + sameMoment,
+      );
+    })
+    .map(({ uuid }) => uuid);
 }
 
 /** Names what an alert is about: the failed task by its id or name, otherwise the alert itself. */
 function truenasKey(alert: AlertReply): string {
-  const args = (alert.args ?? {}) as { id?: number; name?: string };
+  const args = (alert.args ?? {}) as {
+    id?: number;
+    name?: string;
+    type?: string;
+  };
   switch (alert.klass) {
     case "SnapshotFailed":
     case "ReplicationFailed":
@@ -89,6 +125,9 @@ function truenasKey(alert: AlertReply): string {
     case "CloudBackupTaskFailed":
     case "CloudSyncTaskFailed":
       return `${alert.klass}/${args.id}`;
+    // `generate_locked_alert` in service/sharing_service.py. The type is "CloudBackup", for example.
+    case "TaskLocked":
+      return `${alert.klass}/${args.type}/${args.id}`;
     default:
       return alert.uuid;
   }

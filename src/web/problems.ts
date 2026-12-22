@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { describeChange, lowerFirst, upperFirst } from "@/core/change-words.ts";
 import type {
   Alert,
@@ -8,9 +8,10 @@ import type {
   Level,
   Pool,
 } from "@/core/types.ts";
+import { fullDisk } from "@/features/notifications/shared.ts";
 import { serviceLabel } from "@/web/apps.ts";
 import { lastResult } from "@/web/last-result.ts";
-import { useDen } from "@/web/live.ts";
+import { readDen, subscribe, useDen } from "@/web/live.ts";
 import { appPath, machinePath, poolPath, targetPath } from "@/web/paths.ts";
 
 /** Something that is wrong now, with the page where a person can do something about it. */
@@ -40,6 +41,7 @@ export function findProblems({
   machines = [],
   operations = [],
   pools = [],
+  notifications,
 }: Partial<DenState>): FoundProblem[] {
   const offline = new Map(
     machines
@@ -61,13 +63,11 @@ export function findProblems({
   const found: FoundProblem[] = [];
   for (const { id, name } of machines) {
     if (!offline.has(id)) continue;
-    const alert = offline.get(id);
     found.push({
       id: `offline ${id}`,
-      level: alert?.level ?? "critical",
-      title: alert?.title ?? `${name} is offline`,
-      text: alert?.text,
-      since: alert?.since,
+      level: "critical",
+      title: `${name} is offline`,
+      since: offline.get(id)?.since,
       machineId: id,
       href: machinePath(id),
     });
@@ -85,6 +85,15 @@ export function findProblems({
       since: answeredAt,
       machineId,
       href: machineId ? machinePath(machineId) : "/settings",
+    });
+  }
+
+  if (notifications?.diskIsFull) {
+    found.push({
+      id: "full disk",
+      level: "critical",
+      ...fullDisk,
+      href: "/activity",
     });
   }
 
@@ -303,6 +312,7 @@ export function useProblems(): FoundProblem[] {
   const machines = useDen("machines");
   const operations = useDen("operations");
   const pools = useDen("pools");
+  const notifications = useDen("notifications");
   return useMemo(
     () =>
       findProblems({
@@ -314,6 +324,7 @@ export function useProblems(): FoundProblem[] {
         machines,
         operations,
         pools,
+        notifications,
       }),
     [
       alerts,
@@ -324,12 +335,21 @@ export function useProblems(): FoundProblem[] {
       machines,
       operations,
       pools,
+      notifications,
     ],
   );
 }
 
 export function useAppsOutdated(): Outdated | undefined {
   return findAppsOutdated(useDen("connections"));
+}
+
+/** For a row in a long list, which is drawn again only when this answer changes. */
+export function useAreAppsOutdated(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => findAppsOutdated(readDen().connections) !== undefined,
+  );
 }
 
 export function useOutdated(machineId: string): Outdated | undefined {

@@ -2,7 +2,7 @@ import type { Types } from "komodo_client";
 import { type DriverUpdate, Problem } from "../../core/drivers.ts";
 import { logError } from "../../core/log.ts";
 import type { Alert, Automation, Machine } from "../../core/types.ts";
-import { translateAlerts } from "./alerts.ts";
+import { dockerMounts, dockerSilent, translateAlerts } from "./alerts.ts";
 import { type Client, isPassing } from "./api.ts";
 import {
   type AppsWorld,
@@ -56,13 +56,15 @@ export function createReader(
   const crashedAt = new Map<string, number>();
   const stats = new Map<string, MachineStats>();
   const missingSince = new Map<string, string>();
+  /** Since when the Docker of a server doesn't answer, by server id. */
+  const silentSince = new Map<string, string>();
 
   async function readApps(): Promise<DriverUpdate> {
     const [
       serverList,
-      stacks,
+      allStacks,
       services,
-      deployments,
+      allDeployments,
       containers,
       { alerts },
       fullStacks,
@@ -78,6 +80,16 @@ export function createReader(
       repo ? client.read("ListFullRepos", all) : [],
     ]);
     servers = serverList;
+    await findSilentDocker(containers);
+    // Komodo 2.3 calls them "down" then.
+    const asKnown = <T extends { info: { server_id: string; state: string } }>(
+      item: T,
+    ): T =>
+      silentSince.has(item.info.server_id)
+        ? { ...item, info: { ...item.info, state: "unknown" } }
+        : item;
+    const stacks = allStacks.map(asKnown);
+    const deployments = allDeployments.map(asKnown);
     const usesSwarm = [...stacks, ...deployments].some(
       ({ info }) => info.swarm_id !== "",
     );
@@ -104,7 +116,7 @@ export function createReader(
     );
     world.crashing = findCrashing(world.containers);
 
-    apps = buildApps(world);
+    apps = buildApps(world, apps);
     appsByKomodoId.clear();
     const linkApps = (
       source: KnownApp["source"],
@@ -136,9 +148,11 @@ export function createReader(
       ),
       alerts: [
         ...missingMachines(),
+        ...silentDockers([...stacks, ...deployments], alerts),
         ...translateAlerts(alerts, {
           machines: machinesById(),
           apps: appsByKomodoId,
+          diskAt,
         }),
       ],
       ...(repo && {
@@ -172,6 +186,34 @@ export function createReader(
     };
   }
 
+  /**
+   * Komodo 2.3 says that all is well with a machine whose Docker doesn't answer, and that it has no
+   * containers. But every Docker has networks, and those are missing then too.
+   */
+  async function findSilentDocker(containers: Types.ContainerListItem[]) {
+    const listed = machinesById();
+    const busy = new Set(containers.map(({ server_id }) => server_id));
+    const empty = servers.filter(
+      ({ id, info }) =>
+        listed.has(id) && info.state === "Ok" && !info.err && !busy.has(id),
+    );
+    const silent = new Set<string>();
+    await inTurns(empty, async ({ id }) => {
+      const networks = await client
+        .read("ListNetworks", { server: id })
+        .catch((error: unknown) => {
+          if (isPassing(error)) throw error;
+        });
+      if (networks?.length === 0) silent.add(id);
+    });
+    for (const id of silentSince.keys()) {
+      if (!silent.has(id)) silentSince.delete(id);
+    }
+    for (const id of silent) {
+      if (!silentSince.has(id)) silentSince.set(id, new Date().toISOString());
+    }
+  }
+
   /** Komodo lists no containers for a machine that is off. Its apps stay, in an unknown state. */
   function keepWhatIsOffline(world: AppsWorld) {
     for (const { id, info } of world.servers) {
@@ -179,7 +221,7 @@ export function createReader(
         ({ server_id }) => server_id === id,
       );
       const names = new Set(containers.map(({ name }) => name));
-      if (info.state === "Ok" && !info.err) {
+      if (info.state === "Ok" && !info.err && !silentSince.has(id)) {
         const services = world.services.filter(
           ({ container }) => container?.server_id === id,
         );
@@ -289,8 +331,9 @@ export function createReader(
     const unknown = stacks.filter(
       ({ id, info }) =>
         !running.has(id) &&
-        !configLabels.has(id) &&
-        (info.state === "down" || info.swarm_id !== ""),
+        // A swarm never has containers here, so nothing shows that it got a newer config.
+        (info.swarm_id !== "" ||
+          (info.state === "down" && !configLabels.has(id))),
     );
     await inTurns(unknown, async ({ id }) => {
       const config = await client
@@ -323,6 +366,7 @@ export function createReader(
       ]);
       stats.set(id, {
         readAt: Date.now(),
+        mounts: system?.disks,
         disks: system && listDisks(system.disks),
         startedAt: (processes && startTime(processes)) ?? known?.startedAt,
       });
@@ -378,6 +422,43 @@ export function createReader(
     });
   }
 
+  function diskAt(server: string, path: string) {
+    const { mounts = [], disks = [] } = stats.get(server) ?? {};
+    const place = mounts.find(({ mount }) => mount === path);
+    if (!place) return undefined;
+    const { usedBytes, totalBytes } = usage(place.used_gb, place.total_gb);
+    return disks.find(
+      (disk) =>
+        disk.usage.totalBytes === totalBytes &&
+        Math.abs(disk.usage.usedBytes - usedBytes) < sameUse * gib,
+    );
+  }
+
+  /** Komodo 2.4 has such an alert itself. Neither has one for a machine without apps. */
+  function silentDockers(
+    items: { info: { server_id: string } }[],
+    alerts: Types.Alert[],
+  ): Alert[] {
+    return [...machinesById()].flatMap(([server, { id, name }]) => {
+      const since = silentSince.get(server);
+      const isKnown = alerts.some(
+        ({ data, target }) =>
+          data.type === "ServerDockerUnavailable" && target.id === server,
+      );
+      const hasApps = items.some(({ info }) => info.server_id === server);
+      if (!since || isKnown || !hasApps) return [];
+      return {
+        // The same as from Komodo itself, whose own alert can follow this one.
+        id: `komodo/ServerDockerUnavailable/${server}`,
+        source: "komodo",
+        machineId: id,
+        level: "critical",
+        since,
+        ...dockerSilent(name),
+      };
+    });
+  }
+
   function missingMachines(): Alert[] {
     return machines.flatMap(({ id, name, komodoServer }) => {
       if (servers.some((server) => server.name === komodoServer)) {
@@ -392,7 +473,11 @@ export function createReader(
         machineId: id,
         level: "warning",
         title: `Komodo doesn't know ${name}`,
-        text: `It has no server called "${komodoServer}". Correct komodo_server in the machine list.`,
+        // Komodo leaves out what a user may not see, without an error.
+        text:
+          servers.length === 0
+            ? "It shows no servers at all to SnakeDen. Give the user of the API key the permission Execute for Server in Komodo."
+            : `It has no server called "${komodoServer}". Correct komodo_server in the machine list.`,
         since,
       };
     });
@@ -476,6 +561,8 @@ export function createReader(
 
 type MachineStats = {
   readAt: number;
+  /** Every place that shows a disk, as Komodo lists them. */
+  mounts?: Types.SingleDiskUsage[];
   disks?: Machine["disks"];
   startedAt?: string;
 };
@@ -492,14 +579,16 @@ function usage(usedGib: number, totalGib: number) {
  * container that is the disk of the apps. Outside a container it is the longest path around that place.
  */
 function appsDisk(disks: Types.SingleDiskUsage[]) {
-  const mounts = ["/etc/hostname", "/etc/hosts", "/etc/resolv.conf"];
   return (
-    disks.find(({ mount }) => mounts.includes(mount)) ??
+    disks.find(({ mount }) => dockerMounts.includes(mount)) ??
     ["/var/lib/docker", "/var/lib", "/var", "/etc/komodo", "/"]
       .map((path) => disks.find(({ mount }) => mount === path))
       .find((found) => found !== undefined)
   );
 }
+
+/** In GiB. Komodo looks at the places one after the other, and something may write meanwhile. */
+const sameUse = 0.1;
 
 /** Not a disk in the machine, or only a small part that starts it. Every folder of a ZFS pool is one. */
 const otherSystems =
@@ -517,8 +606,7 @@ export function listDisks(
     const isKnown = found.some(
       ({ used_gb, total_gb }) =>
         total_gb === disk.total_gb &&
-        // Komodo looks at them one after the other, and something may write meanwhile.
-        Math.abs(used_gb - disk.used_gb) < 0.1,
+        Math.abs(used_gb - disk.used_gb) < sameUse,
     );
     const isDisk = !otherSystems.test(disk.file_system) && disk.total_gb >= 2;
     if (isDisk && !isKnown) found.push(disk);

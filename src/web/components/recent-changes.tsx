@@ -47,7 +47,7 @@ export function RecentChanges({ kind, id }: { kind: TargetKind; id: string }) {
  */
 function useRecentOperations(kind: TargetKind, id: string) {
   const live = useDen("operations") ?? [];
-  const { connected } = useLive();
+  const connected = useLive("connected");
   const isLost = useIsLost();
   const [older, setOlder] = useState<Operation[]>();
   const [failed, setFailed] = useState(false);

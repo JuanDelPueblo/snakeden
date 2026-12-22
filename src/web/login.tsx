@@ -7,9 +7,10 @@ import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { Input } from "@/web/components/ui/input.tsx";
 import { Label } from "@/web/components/ui/label.tsx";
-import { connect } from "@/web/live.ts";
+import { connect, useLive } from "@/web/live.ts";
 
 export function LoginScreen() {
+  const isExpired = useLive("isExpired");
   const [visible, setVisible] = useState(false);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -43,6 +44,9 @@ export function LoginScreen() {
         <h1 className="mt-5 text-2xl font-semibold tracking-tight">
           Log in to SnakeDen
         </h1>
+        {isExpired && (
+          <p className="mt-2 text-muted-foreground">Your login has ended.</p>
+        )}
         <form onSubmit={logIn} className="mt-6 flex flex-col gap-2">
           {/* Password managers want a name to file the password under. */}
           <input

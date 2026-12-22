@@ -8,6 +8,7 @@ import {
   type Node,
   type Pair,
   parseDocument,
+  visit,
 } from "yaml";
 
 export type Mistake = {
@@ -80,6 +81,11 @@ function check(files: File[]): Mistake[] {
       });
     }
     if (document.errors.length > 0) continue;
+    // Compose takes these away, whatever value they have.
+    visit(document, {
+      Pair: (_, { value }) =>
+        isNode(value) && value.tag === "!reset" ? visit.REMOVE : undefined,
+    });
     let data: unknown;
     try {
       data = document.toJS();

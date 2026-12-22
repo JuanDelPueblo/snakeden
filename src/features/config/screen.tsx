@@ -66,10 +66,7 @@ export default function ConfigScreen() {
     problem ? 0 : changes.length > 0 ? 1 : 2;
   return (
     <>
-      <PageHeader
-        title="Config changes"
-        description="What Git has and your machines don't have yet"
-      />
+      <PageHeader title="Config changes" />
       {!sources && <CardSkeleton cards={1} />}
       {sources?.length === 0 && (
         <NoneLoaded what="config changes">

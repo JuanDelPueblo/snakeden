@@ -87,6 +87,7 @@ export function notificationsApi({
               ? browserName(request.headers.get("user-agent") ?? "")
               : nameField(body),
             body.replaces && textField(body, "replaces"),
+            body.isRenewal === true,
           ),
         );
       },

@@ -9,7 +9,10 @@ import {
 import type { ReactNode } from "react";
 import type { Connection } from "@/core/types.ts";
 import { NotificationSettings } from "@/features/notifications/notification-settings.tsx";
-import { leaveDevices } from "@/features/notifications/this-device.ts";
+import {
+  clearNotifications,
+  leaveDevices,
+} from "@/features/notifications/this-device.ts";
 import { NameSetting } from "@/features/profile/name-setting.tsx";
 import { useAction } from "@/web/api.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
@@ -21,12 +24,25 @@ import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
-import { endSession, useDen } from "@/web/live.ts";
+import { endSession, readLive, useDen } from "@/web/live.ts";
 import { isInstalled, useInstall } from "@/web/pwa.ts";
 import { setTheme, type Theme, useTheme } from "@/web/theme.ts";
 
 export default function SettingsScreen() {
   const logOut = useAction("/api/logout");
+
+  async function leave() {
+    const hasLeft = await leaveDevices();
+    const isOut = await logOut.run();
+    // The login can also have ended before.
+    if (!isOut && readLive().session !== "out") return;
+    // Whoever has this browser next must not get messages about the homelab.
+    const leftOver = await clearNotifications(hasLeft);
+    endSession();
+    // After that, because the end of a session closes every message.
+    if (leftOver) toast.add({ type: "warning", title: leftOver });
+  }
+
   return (
     <>
       <PageHeader title="Settings" />
@@ -45,13 +61,7 @@ export default function SettingsScreen() {
               <Button
                 variant="outline"
                 disabled={logOut.pending}
-                onClick={async () => {
-                  // Whoever has this browser next must not get messages about the homelab.
-                  const leftOver = await leaveDevices();
-                  if (await logOut.run()) endSession();
-                  // After that, because the end of a session closes every message.
-                  if (leftOver) toast.add({ type: "warning", title: leftOver });
-                }}
+                onClick={leave}
               >
                 {logOut.pending ? <Spinner /> : <LogOutIcon />}
                 Log out

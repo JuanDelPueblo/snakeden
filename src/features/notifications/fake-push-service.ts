@@ -25,7 +25,7 @@ export function fakePushService() {
   >();
   const deliveries: Delivery[] = [];
   /** What a device's next requests get instead of 201. */
-  const answers = new Map<string, () => Response>();
+  const answers = new Map<string, () => Response | Promise<Response>>();
 
   const server = Bun.serve({
     port: 0,

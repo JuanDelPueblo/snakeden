@@ -1,9 +1,12 @@
 # Copy this file, and machines.example.toml as machines.toml, into your own private repo.
-# Put the values that start with $ into a file named .env next to it, each in single quotes.
+# Put the values that start with $ into the Environment of the stack in Komodo, each in single
+# quotes, for example: DEN_PASSWORD='...'. As soon as the Environment has a line, Komodo no longer
+# uses a file named .env next to this one.
 # docs/architecture.md, "First start", says where they come from.
 services:
   snakeden:
-    # Replace the tag with the full id of the commit that you want to run.
+    # Replace the tag with the full id of the commit that you want to run. For `bun run deploy`, use
+    # ${SNAKEDEN_COMMIT} instead, as docs/architecture.md, "Deploying a change", describes.
     image: ghcr.io/juandelpueblo/snakeden:COMMIT_ID
     restart: unless-stopped
     # SnakeDen runs as user 1000 and writes only to /data and /tmp.
