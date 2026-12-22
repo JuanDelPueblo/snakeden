@@ -29,13 +29,26 @@ const looks = {
 /** The state of an app, a service or a VM: a shape, a word and, only if it needs attention, a colour. */
 export function StateBadge({
   state,
+  label,
+  isOld = false,
+  iconOnly = false,
   className,
 }: {
   state: RunState;
+  /** A better word than the usual one, where the page knows more. */
+  label?: string;
+  /** Set when nobody knows whether it's still like this. */
+  isOld?: boolean;
+  /** Leaves the word to screen readers, where there is only room for the shape. */
+  iconOnly?: boolean;
   className?: string;
 }) {
-  const { label, icon: Icon, tone } = looks[state];
-  const needsAttention = state === "partial" || state === "unhealthy";
+  const { icon: Icon, tone } = looks[isOld ? "unknown" : state];
+  const usual = looks[state].label;
+  const word =
+    isOld && state !== "unknown" ? `Was ${usual.toLowerCase()}` : usual;
+  const needsAttention =
+    !isOld && (state === "partial" || state === "unhealthy");
   return (
     <span
       className={cn(
@@ -51,10 +64,10 @@ export function StateBadge({
         className={cn(
           "size-4 shrink-0",
           tone,
-          state === "starting" && "animate-spin",
+          state === "starting" && !isOld && "animate-spin",
         )}
       />
-      {label}
+      <span className={iconOnly ? "sr-only" : undefined}>{label ?? word}</span>
     </span>
   );
 }

@@ -50,6 +50,20 @@ const levels = {
   },
 } satisfies Record<Level, object>;
 
+/** The shape and colour that stand for a level everywhere. The text next to it says what is wrong. */
+export function LevelIcon({
+  level,
+  className,
+}: {
+  level: Level;
+  className?: string;
+}) {
+  const { icon: Icon, tone } = levels[level];
+  return (
+    <Icon aria-hidden className={cn("size-4 shrink-0", tone, className)} />
+  );
+}
+
 /** Something that needs attention, next to what it is about. */
 export function ProblemNote({
   level = "warning",
@@ -64,7 +78,7 @@ export function ProblemNote({
   action?: ReactNode;
   className?: string;
 }) {
-  const { icon: Icon, look, tone } = levels[level];
+  const { look } = levels[level];
   return (
     <div
       className={cn(
@@ -73,7 +87,7 @@ export function ProblemNote({
         className,
       )}
     >
-      <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", tone)} />
+      <LevelIcon level={level} className="mt-0.5" />
       <div className="flex min-w-0 grow flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="min-w-0 [overflow-wrap:anywhere]">
           {title && <p className="font-medium">{title}</p>}
