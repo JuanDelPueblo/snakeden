@@ -20,7 +20,7 @@ When a system stops answering, its driver reports the failed connection and noth
 
 An operation that takes too long stays open and says so. It ends when the driver knows the result, because a change that was sent can't be called back, and a second one on top of it could do harm.
 
-If the den restarts during an operation, it marks the operation as interrupted and does not resume it. It shows the real state again before anyone can retry.
+If the den restarts during an operation, it marks the operation as interrupted and does not resume it. It shows the real state again before anyone can retry. The exception is a step that restarts the den itself, such as an update of SnakeDen. The driver marks it with `restartsDen`, and the den that starts next knows that it worked.
 
 ## Folders
 
@@ -77,6 +77,33 @@ The den reads its settings from environment variables. The machine list is a TOM
 | `NTFY_URL`, `NTFY_TOKEN`, `NTFY_TOPICS`     | The ntfy server, a read-only token and the topics to follow, separated by commas                                                                         |
 
 `bun dev` needs none of them. It uses the sample system and the password `snakeden`, and listens only on `localhost`. `SAMPLE` chooses the pretend homelab: `homelab`, `calm` (no problems) or `empty` (a machine with nothing on it).
+
+## First start
+
+You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that belongs to SnakeDen alone.
+
+1. In Komodo, open Settings, then Users, and create a service user named `snakeden`. It does not need to be an admin.
+2. On the page of that user, set "Base Permissions on Resource Types" to Execute for Server, Stack, Deployment, Swarm, Procedure, Action, Repo and ResourceSync. Also give it the specific permissions Inspect and Logs for Server, Stack and Deployment, and Processes for Server. Without Inspect, apps have only their names from Komodo, no icons or links, and SnakeDen does not offer to stop them.
+3. Create an API key on the same page. Komodo shows the secret once. These are `KOMODO_KEY` and `KOMODO_SECRET`.
+4. For each TrueNAS machine, create a user named `snakeden` in TrueNAS and an API key for it. The roles Readonly Admin and VM Write are enough. This is `TRUENAS_KEY`.
+5. If TrueNAS uses its own certificate, read the fingerprint for `certificate_sha256` on a computer in the same network:
+
+   ```bash
+   openssl s_client -connect nas.example.com:443 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
+   ```
+
+6. In ntfy, create a user that can only read, and a token for it. This is `NTFY_TOKEN`. The user needs access to every topic in `NTFY_TOPICS`, because ntfy refuses all of them otherwise.
+7. Copy [`compose.example.yaml`](../compose.example.yaml) and [`machines.example.toml`](../machines.example.toml) into your private repo, and fill them in. `komodo_server` is the name of the server in Komodo.
+8. Deploy it as a stack named `snakeden` in Komodo, and look at its log. If a setting is wrong, SnakeDen stops and lists every mistake there.
+9. Open the address, log in, and look at Connections in Settings. It says for each system whether it answers, and what to do if it doesn't.
+
+Keep these things in mind:
+
+- Komodo 2.3 has no alert for an app that fails its own health check. SnakeDen then shows the app as unhealthy, but sends no notification. Komodo 2.4 has one.
+- SnakeDen reads the machine list only when it starts. A deploy does not restart it when only `machines.toml` has changed, so restart the app after a change.
+- The image runs as user 1000. If you choose another one with `user`, the volume at `/data` must belong to that user.
+- "Apply changes" does what a resource sync does. It writes new config into Komodo, but Komodo starts an app again with it only if the app has `deploy = true` in the sync file. Without that, the app keeps its old config until someone updates it.
+- If Komodo or ntfy have a certificate from an authority of your own, mount the certificate of that authority and set `NODE_EXTRA_CA_CERTS` to its path.
 
 ## Deploying a change
 
@@ -190,7 +217,7 @@ To change the tables, add an entry to the end of `migrations` in `src/core/datab
 
 ## The image
 
-`bun run build` writes the server and the app to `dist`, and `bun start` runs them with the settings above. The `Dockerfile` puts the same files into an image. Every commit on `main` gets one at `ghcr.io/juandelpueblo/snakeden`, tagged with the full commit id. There is no `latest` tag, so a server always runs a version that someone chose. [`compose.example.yaml`](../compose.example.yaml) shows how to run it.
+`bun run build` writes the server and the app to `dist`, and `bun start` runs them with the settings above. The `Dockerfile` puts the same files into an image. Every commit on `main` gets one at `ghcr.io/juandelpueblo/snakeden`, tagged with the full commit id. There is no `latest` tag, so a server always runs a version that someone chose. [`compose.example.yaml`](../compose.example.yaml) shows how to run it. The file system can be read-only. Only the pinned connection to TrueNAS needs `/tmp`, for a private socket that exists for a moment.
 
 ## Fewer concepts than the tools underneath
 

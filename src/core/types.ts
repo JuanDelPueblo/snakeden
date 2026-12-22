@@ -258,6 +258,8 @@ export type Operation = {
 export type OperationStep = {
   title: string;
   status: "waiting" | "running" | "succeeded" | "failed";
+  /** This step ends the den itself, so a den that starts again proves that it worked. */
+  restartsDen?: true;
 };
 
 export type LogLine = {

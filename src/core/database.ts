@@ -90,6 +90,13 @@ export function migrate(database: Database): void {
   }
 }
 
+/** What to tell people about an error of the database that they can solve, if it is one. */
+export function databaseProblem(error: unknown): string | undefined {
+  return (error as { code?: unknown } | null)?.code === "SQLITE_FULL"
+    ? "SnakeDen can't save anything, because its disk is full. Free up space on its machine."
+    : undefined;
+}
+
 const day = 24 * 60 * 60 * 1000;
 
 /**

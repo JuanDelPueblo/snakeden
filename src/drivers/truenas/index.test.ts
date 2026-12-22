@@ -101,7 +101,13 @@ test("a connected driver reports the machine, its storage and its virtual machin
   await connected();
 
   expect(seen.machines).toEqual([
-    { id: "home-server", online: true, startedAt: "2026-05-01T06:00:00.000Z" },
+    {
+      id: "home-server",
+      // Without these, the app has no pages for storage and virtual machines.
+      capabilities: ["storage", "vms"],
+      online: true,
+      startedAt: "2026-05-01T06:00:00.000Z",
+    },
   ]);
   expect(seen.pools).toMatchObject([
     {
@@ -347,7 +353,7 @@ test("a changed certificate stops the driver before it sends the key", async () 
   });
   await failed();
   expect(seen.connection?.problem).toContain(
-    `has changed. If you renewed it, set certificate_sha256 in the machine list to ${certificate.sha256}.`,
+    `has changed. If you renewed it, set certificate_sha256 in the machine list to ${certificate.sha256} and restart SnakeDen.`,
   );
   expect(server.calls).toEqual([]);
 });

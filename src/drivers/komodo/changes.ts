@@ -38,8 +38,18 @@ export async function changeApp(
       );
       return;
 
-    case "start":
+    case "start": {
       progress.step("Starting");
+      const paused = app.containers.filter(({ paused }) => paused);
+      if (paused.length > 0) {
+        const services = paused.map(({ service }) => service);
+        await run(() =>
+          isStack
+            ? client.execute("UnpauseStack", { stack, services })
+            : client.execute("UnpauseDeployment", { deployment }),
+        );
+      }
+      // This finds nothing to do when every part was only paused.
       await run(() => {
         // "Start" only works on containers that exist. Deploying makes them.
         if (app.containers.length === 0) {
@@ -52,9 +62,10 @@ export async function changeApp(
           : client.execute("StartDeployment", { deployment });
       });
       break;
+    }
 
     case "restart":
-      progress.step("Restarting");
+      progress.step("Restarting", { restartsDen: app.runsDen });
       if (app.runsKomodo) return restartKomodo(client, app);
       await run(() =>
         isStack
@@ -74,7 +85,7 @@ export async function changeApp(
             : client.execute("PullDeployment", { deployment }),
         );
       }
-      progress.step("Starting the new version");
+      progress.step("Starting the new version", { restartsDen: app.runsDen });
       await run(() =>
         isStack
           ? // Komodo 2.3 doesn't know `auto_pull` here and looks for a download once more.
@@ -134,13 +145,16 @@ export async function finish(
   throw updateProblem(await findCause(client, update));
 }
 
-/** A procedure only says which other change failed. The reason is in that one. */
+/** Procedures and config sources only say which other change failed. The reason is in that one. */
 async function findCause(
   client: Client,
   update: Types.Update,
 ): Promise<Types.Update> {
   const cause = update.logs
-    .map(({ stderr }) => stderr.match(/\/updates\/([0-9a-f]{24})/)?.[1])
+    .map(
+      ({ stderr }) =>
+        stderr.match(/(?:\/updates\/|see update )([0-9a-f]{24})/)?.[1],
+    )
     .find((id) => id !== undefined);
   const inner = cause
     ? await client.read("GetUpdate", { id: cause }).catch(() => undefined)
@@ -190,7 +204,7 @@ async function follow(
   } catch (error) {
     if (isLost(error) || (sent && isPassing(error))) {
       throw new Problem(
-        "Komodo stopped answering in the middle of this. Check the result before you try again.",
+        "Komodo stopped answering. Check the result before you try again.",
         504,
         { cause: error },
       );

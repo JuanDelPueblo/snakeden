@@ -110,6 +110,7 @@ export function createReader(
           swarm: _swarm,
           containers: _containers,
           runsKomodo: _runsKomodo,
+          runsDen: _runsDen,
           ...app
         }) => app,
       ),
@@ -159,6 +160,8 @@ export function createReader(
   async function askInTime(ask: () => Promise<unknown>) {
     if (asking) return;
     let late = false;
+    // The first look asks about every container. Browsers still show what they had until it's done.
+    const patience = apps.length === 0 ? 3 * patienceMs : patienceMs;
     asking = ask()
       .catch((error: unknown) => {
         if (!late) throw error;
@@ -168,10 +171,7 @@ export function createReader(
         asking = undefined;
         if (late) onNews();
       });
-    await Promise.race([
-      asking,
-      Bun.sleep(patienceMs).then(() => (late = true)),
-    ]);
+    await Promise.race([asking, Bun.sleep(patience).then(() => (late = true))]);
   }
 
   /** Forgets containers that are gone. A new one looks like the one that it replaced at first. */
@@ -398,7 +398,10 @@ export function createReader(
   async function readConfigSources() {
     const syncs = await client.read("ListFullResourceSyncs", all);
     const names: ConfigNames = {
-      apps: appsByKomodoId,
+      apps: new Map([
+        ...appsByKomodoId,
+        ...apps.map((app) => [app.komodoName, app] as const),
+      ]),
       machines: new Map(
         machines.map(({ komodoServer, name }) => [komodoServer, name]),
       ),

@@ -287,6 +287,12 @@ function Agreement({ changes }: { changes: ConfigChange[] }) {
           )
         );
       })}
+      {/* Applying records the settings. Komodo gives them to an app when it is deployed again. */}
+      {changes.some(({ kind }) => kind === "change") && (
+        <p className="text-muted-foreground">
+          Running apps get changed settings with their next update.
+        </p>
+      )}
     </div>
   );
 }

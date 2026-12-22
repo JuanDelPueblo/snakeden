@@ -6,7 +6,9 @@ import {
   type Report,
   type TopicEvent,
 } from "../../core/drivers.ts";
+import { databaseProblem } from "../../core/database.ts";
 import { logError } from "../../core/log.ts";
+import { certificateProblem } from "../certificates.ts";
 import { type NtfyMessage, translate } from "./messages.ts";
 import { Received } from "./received.ts";
 
@@ -22,6 +24,9 @@ export type NtfyOptions = {
 /** ntfy sends a sign of life every 45 seconds unless its owner changed that. */
 const silenceMs = 150_000;
 const longestWaitMs = 60_000;
+
+const unreachable =
+  "Couldn't reach ntfy. Check that it runs and that NTFY_URL is right.";
 
 /** Follows all topics through one connection and catches up after every interruption. */
 export function ntfyDriver(options: NtfyOptions): Driver {
@@ -44,7 +49,12 @@ export function ntfyDriver(options: NtfyOptions): Driver {
           const problem =
             error instanceof Problem
               ? error.message
-              : "Couldn't reach ntfy. Check that it runs and that NTFY_URL is right.";
+              : (databaseProblem(error) ??
+                certificateProblem(
+                  "ntfy",
+                  (error as { code?: unknown }).code,
+                ) ??
+                unreachable);
           report({ connection: { state: "failed", problem } });
         }
         if (Date.now() - startedAt > longestWaitMs) failures = 0;
@@ -133,6 +143,10 @@ function refusal(status: number): Problem {
     return new Problem(
       "ntfy refused the token. Check that NTFY_TOKEN is right and can read every topic in NTFY_TOPICS.",
     );
+  }
+  if (status >= 502 && status <= 504) {
+    // That is what a reverse proxy says when nothing answers behind it.
+    return new Problem(unreachable);
   }
   if (status === 429) {
     return new Problem(

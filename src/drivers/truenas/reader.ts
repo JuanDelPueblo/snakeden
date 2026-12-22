@@ -62,7 +62,12 @@ export function createReader(
   username: string,
   report: (update: DriverUpdate) => void,
 ) {
-  const facts: Pick<Machine, "id"> & Partial<Machine> = { id: machine.id };
+  const facts: Pick<Machine, "id"> & Partial<Machine> = {
+    id: machine.id,
+    capabilities: ["storage", "vms"],
+  };
+  // Even before the first answer, so that the pages exist and can say why there isn't one.
+  report({ machines: [{ ...facts }] });
   let timeZone = "UTC";
   let titles: Map<string, string> | null = null;
   let copies = new Map<string, "local" | "remote">();
