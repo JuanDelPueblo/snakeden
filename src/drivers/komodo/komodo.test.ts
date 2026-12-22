@@ -794,7 +794,6 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     const place: Place = {
       root: join(folder, "komodo"),
       container: "dentest-joined",
-      secrets: join(folder, "secrets"),
       certificates: join(folder, "certificates"),
       patienceMs: 60_000,
     };

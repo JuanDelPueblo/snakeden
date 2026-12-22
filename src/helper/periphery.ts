@@ -22,8 +22,6 @@ export type Place = {
   /** Everything of Komodo. Docker opens the files of an app at the same path as Periphery. */
   root: string;
   container: string;
-  /** Secrets of apps that aren't in Git. Only root can open it. */
-  secrets: string;
   /** Holds the certificate of an authority of one's own. */
   certificates: string;
   /** How long Periphery may take to reach Komodo. */
@@ -34,7 +32,6 @@ export type Place = {
 const machine: Place = {
   root: "/etc/komodo",
   container: "snakeden-periphery",
-  secrets: "/etc/snakeden/secrets/apps",
   certificates: "/usr/local/share/ca-certificates",
   // Its container first renews the list of certificates, which a slow processor needs a while for.
   patienceMs: 180_000,
@@ -142,7 +139,6 @@ export async function startPeriphery(
     core,
     `-----BEGIN PUBLIC KEY-----\n${corePublicKey}\n-----END PUBLIC KEY-----\n`,
   );
-  mkdirSync(place.secrets, { recursive: true, mode: 0o700 });
   mkdirSync(place.certificates, { recursive: true });
 
   const wanted = `${image}:${version}`;
@@ -168,7 +164,6 @@ export async function startPeriphery(
     `${socket}:/var/run/docker.sock`,
     "/proc:/proc",
     `${place.root}:${place.root}`,
-    `${place.secrets}:${place.secrets}:ro`,
     `${place.certificates}:/usr/local/share/ca-certificates:ro`,
   ];
   needed(
