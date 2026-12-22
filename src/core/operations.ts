@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { databaseProblem } from "./database.ts";
-import { Problem, type Progress } from "./drivers.ts";
+import { PartlyDone, Problem, type Progress } from "./drivers.ts";
 import { logError } from "./log.ts";
 import type { LiveState } from "./state.ts";
 import type { Operation, TargetKind } from "./types.ts";
@@ -14,6 +14,8 @@ type Row = { operation: string };
 
 const recentCount = 20;
 const pageSize = 50;
+/** A machine names its own steps, so it could go on forever. */
+const mostSteps = 50;
 
 /** Runs every change that SnakeDen makes, one at a time per target, and remembers them. */
 export class Operations {
@@ -71,6 +73,7 @@ export class Operations {
       step: (stepTitle, { restartsDen } = {}) => {
         if (operation.status !== "running") return;
         finishStep(operation, "succeeded");
+        if (operation.steps.length === mostSteps) operation.steps.pop();
         operation.steps.push({
           title: stepTitle,
           status: "running",
@@ -143,7 +146,8 @@ export class Operations {
     } catch (error) {
       finishStep(operation, "failed");
       operation.status = "failed";
-      if (error instanceof Problem) {
+      if (error instanceof PartlyDone) operation.outcome = error.outcome;
+      if (error instanceof Problem || error instanceof PartlyDone) {
         operation.problem = error.message;
       } else {
         operation.problem =

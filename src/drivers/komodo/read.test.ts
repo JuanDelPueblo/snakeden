@@ -1,9 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
 import type { Client } from "./api.ts";
 import type { ConfigRepo } from "./files.ts";
-import { createReader } from "./read.ts";
+import { createReader, type MachineEntry } from "./read.ts";
 
-const machines = [
+const machines: MachineEntry[] = [
   { id: "home-server", name: "Home server", komodoServer: "home" },
 ];
 const patienceMs = 20;
@@ -13,6 +13,7 @@ function setUp(
   inspect: (name: string) => Promise<Record<string, string>>,
   more: Record<string, () => unknown> = {},
   repo?: ConfigRepo,
+  watchesDisks?: (machineId: string) => boolean,
 ) {
   const ids: Record<string, string> = { films: "1", music: "2" };
   const containers = () =>
@@ -55,7 +56,11 @@ function setUp(
     },
   } as unknown as Client;
   let news = 0;
-  const reader = createReader(client, machines, () => news++, patienceMs, repo);
+  const reader = createReader(client, machines, () => news++, {
+    patienceMs,
+    repo,
+    watchesDisks,
+  });
   const app = async (id: string) =>
     (await reader.apps()).apps?.find((one) => one.id === `home-server/${id}`);
   return { ids, asked, app, reader, news: () => news };
@@ -168,6 +173,7 @@ test("an alert names its own app, not another one of the same name", async () =>
 test("trouble that comes back has the same id, and an unreachable machine isn't called offline", async () => {
   let count = 0;
   const { reader } = setUp(async () => ({}), {
+    ListServers: () => [{ id: "s1", name: "home", info: { state: "NotOk" } }],
     ListAlerts: () => ({
       alerts: [
         {
@@ -304,6 +310,132 @@ test("a file that an app on an unlisted machine uses too has two owners", async 
     { appId: "home-server/films", files },
     { appId: "films-attic-id", files },
   ]);
+});
+
+test("a machine comes and goes with its apps and alerts", async () => {
+  const attic: MachineEntry = {
+    id: "attic",
+    name: "Attic",
+    komodoServer: "attic",
+    joined: true,
+  };
+  // Komodo's ids begin with the time at which something was made.
+  const s2 = `${Math.floor(Date.now() / 1000).toString(16)}0123456789abcdef`;
+  type State = { id: string; name: string; info: { state: string } };
+  const home = { id: "s1", name: "home", info: { state: "Ok" } };
+  let servers: State[] = [home];
+  let hasAlert = true;
+  const stack = (name: string, server_id: string) => ({
+    id: name,
+    name,
+    info: { server_id, swarm_id: "", state: "unknown", services: [] },
+  });
+  const { reader } = setUp(async () => ({}), {
+    ListServers: () => servers,
+    ListStacks: () => [stack("films", "s1"), stack("backup", s2)],
+    ListNetworks: () => [{ name: "bridge" }],
+    ListAlerts: () => ({
+      alerts: hasAlert
+        ? [
+            {
+              _id: { $oid: "a1" },
+              ts: 0,
+              level: "CRITICAL",
+              target: { type: "Server", id: s2 },
+              data: { type: "ServerUnreachable", data: { id: s2 } },
+            },
+          ]
+        : [],
+    }),
+    ListFullResourceSyncs: () => [],
+  });
+  const look = async () => {
+    const { machines, apps, alerts } = await reader.apps();
+    return {
+      machines: machines?.map(({ id, online }) => `${id} ${online}`),
+      apps: apps
+        ?.filter(({ machineId }) => machineId === "attic")
+        .map(({ id }) => id),
+      alerts: alerts?.map(({ title }) => title),
+    };
+  };
+  const onlyHome = { machines: ["home-server true"], apps: [], alerts: [] };
+  expect(await look()).toEqual(onlyHome);
+
+  try {
+    // The den knows it a moment before Komodo does.
+    machines.push(attic);
+    expect(await look()).toEqual(onlyHome);
+    // Its program still has to be downloaded, so it isn't offline.
+    const server = { id: s2, name: "attic", info: { state: "NotOk" } };
+    servers = [home, server];
+    expect(await look()).toEqual({ ...onlyHome, apps: ["attic/backup"] });
+    expect(reader.awaitsMachine()).toBe(true);
+    server.info = { state: "Ok" };
+    // Komodo opened its alert meanwhile and closes it a little later.
+    expect(await look()).toMatchObject({
+      machines: ["home-server true", "attic true"],
+      alerts: [],
+    });
+    expect(reader.awaitsMachine()).toBe(false);
+    server.info = { state: "NotOk" };
+    expect(await look()).toMatchObject({
+      machines: ["home-server true", "attic false"],
+      alerts: ["Couldn't load the apps on Attic"],
+    });
+    servers = [home];
+    hasAlert = false;
+    expect((await look()).alerts).toEqual(["Komodo doesn't know Attic"]);
+    servers = [home, server];
+    machines.pop();
+    expect(await look()).toEqual(onlyHome);
+  } finally {
+    if (machines.at(-1) === attic) machines.pop();
+  }
+});
+
+test("doesn't wait for a machine that joined without apps", async () => {
+  const attic = { id: "attic", name: "Attic", komodoServer: "attic" };
+  machines.push({ ...attic, joined: true });
+  try {
+    // Each den that starts has a new reader.
+    for (let i = 0; i < 2; i++) {
+      const { reader } = setUp(async () => ({}));
+      const { machines: seen, alerts } = await reader.apps();
+      expect(seen?.map(({ id }) => id)).toEqual(["home-server"]);
+      expect(alerts).toEqual([]);
+      expect(reader.awaitsMachine()).toBe(false);
+    }
+  } finally {
+    machines.pop();
+  }
+});
+
+test("a full disk is reported once when something else watches the disks", async () => {
+  let watched = false;
+  const { reader } = setUp(
+    async () => ({}),
+    {
+      ListAlerts: () => ({
+        alerts: [
+          {
+            _id: { $oid: "a1" },
+            ts: 0,
+            level: "WARNING",
+            target: { type: "Server", id: "s1" },
+            data: { type: "ServerDisk", data: { used_gb: 9, total_gb: 10 } },
+          },
+        ],
+      }),
+    },
+    undefined,
+    (id) => watched && id === "home-server",
+  );
+  const titles = async () =>
+    (await reader.apps()).alerts?.map(({ title }) => title);
+  expect(await titles()).toEqual(["The disk in Home server is 90% full"]);
+  watched = true;
+  expect(await titles()).toEqual([]);
 });
 
 test("a Docker that doesn't answer doesn't make running apps look stopped", async () => {

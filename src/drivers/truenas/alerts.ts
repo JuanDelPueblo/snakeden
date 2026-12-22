@@ -1,5 +1,5 @@
 import type { Alert, Level, Pool } from "../../core/types.ts";
-import type { DateReply } from "./pools.ts";
+import type { DateReply } from "./rpc.ts";
 import type { TaskAlert } from "./tasks.ts";
 import { plainText, sentenceCase, withoutJargon } from "./words.ts";
 

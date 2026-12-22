@@ -61,8 +61,19 @@ export function findProblems({
 
   // What takes the place of other entries comes first.
   const found: FoundProblem[] = [];
+  /** Someone wanted these to go away for a moment. If it takes too long, the change says so. */
+  const restarting = new Set(
+    operations
+      .filter(
+        ({ status, action, target }) =>
+          status === "running" &&
+          action === "restart" &&
+          target.kind === "machine",
+      )
+      .map(({ target }) => target.id),
+  );
   for (const { id, name } of machines) {
-    if (!offline.has(id)) continue;
+    if (!offline.has(id) || restarting.has(id)) continue;
     found.push({
       id: `offline ${id}`,
       level: "critical",
@@ -88,6 +99,9 @@ export function findProblems({
     });
   }
 
+  /** Such a machine shows its disks and file systems on its own page. */
+  const hasOwnDisks = (machineId?: string) =>
+    machines.some(({ id, system }) => id === machineId && system);
   if (notifications?.diskIsFull) {
     found.push({
       id: "full disk",
@@ -106,6 +120,8 @@ export function findProblems({
     if (machineId && offline.has(machineId)) {
       if (alert.offline || !isOlder(alert)) continue;
     }
+    // The system with its apps needs a moment to notice that it's back.
+    if (alert.offline && restarting.has(machineId ?? "")) continue;
     const app = apps.find((one) => one.id === alert.appId);
     const pool = pools.find((one) => one.id === alert.poolId);
     const subject = app?.id ?? pool?.id;
@@ -124,7 +140,7 @@ export function findProblems({
         ? appPath(app.id)
         : pool
           ? poolPath(pool.id)
-          : alert.isAboutStorage
+          : alert.isAboutStorage && !hasOwnDisks(machineId)
             ? "/storage"
             : machineId && machines.some((one) => one.id === machineId)
               ? machinePath(machineId)
@@ -135,6 +151,8 @@ export function findProblems({
     const { id, machineId, state } = app;
     if (state !== "unhealthy" && state !== "partial") continue;
     if (covered.has(id) || offline.has(machineId)) continue;
+    // Apps come back one part after the other.
+    if (restarting.has(machineId)) continue;
     others.push({
       id: `app ${id}`,
       level: "warning",

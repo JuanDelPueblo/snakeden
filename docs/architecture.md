@@ -24,15 +24,17 @@ If the den restarts during an operation, it marks the operation as interrupted a
 
 ## Folders
 
-| Folder                 | What it holds                                                                 |
-| ---------------------- | ----------------------------------------------------------------------------- |
-| `src/main.ts`          | Reads the settings and starts the den                                         |
-| `src/start.ts`         | Puts the parts of the den together                                            |
-| `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.           |
-| `src/drivers/<system>` | Everything that knows a vendor. `sample` is a pretend system for development. |
-| `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                    |
-| `src/web`              | The app shell, the shared components, the live state and the service worker   |
-| `e2e`                  | Tests in a real browser, run against the sample system                        |
+| Folder                 | What it holds                                                                                        |
+| ---------------------- | ---------------------------------------------------------------------------------------------------- |
+| `src/main.ts`          | Reads the settings and starts the den                                                                |
+| `src/start.ts`         | Puts the parts of the den together                                                                   |
+| `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.                                  |
+| `src/drivers/<system>` | Everything that knows a vendor. `sample` is a pretend system for development.                        |
+| `src/zfs`              | How a ZFS pool becomes a `Pool`. TrueNAS and the helper share it.                                    |
+| `src/helper`           | The program that runs on a machine that joined. See [Machines that join by themselves](machines.md). |
+| `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                           |
+| `src/web`              | The app shell, the shared components, the live state and the service worker                          |
+| `e2e`                  | Tests in a real browser, run against the sample system                                               |
 
 Features may import from `src/core` and `src/web`, never from each other or from a driver. The one exception is the activity page, which shows the inbox of the notifications. The shell imports from the notifications too, for the settings page and the service worker. Code moves to a shared folder when a second feature needs it.
 
@@ -56,6 +58,14 @@ Every path except the login and the app shell needs a session. A failed request 
 | `POST /api/automations/run`                        | `{ id }`, answers with the `Operation`                                                                                                                                                                                                                    |
 | `POST /api/config/check`                           | `{ id }` of a config source, answers 204 when the check is done                                                                                                                                                                                           |
 | `POST /api/config/apply`                           | `{ id, commit, seen }`, answers with the `Operation`. `commit` is the id of the commit that the person saw. `seen` is the list of changes that the person agreed to, as `{ id, kind }`. The den refuses if the source holds another one by now.           |
+| `POST /api/machines/invite`                        | `{ name }` of a new machine or `{ id }` of one with `canGetHelper`, answers with an `Invitation`. Only this answer has the command.                                                                                                                       |
+| `POST /api/machines/updates/check`                 | `{ id }`, answers 204 when the machine has looked for system updates                                                                                                                                                                                      |
+| `POST /api/machines/updates/install`               | `{ id, seen }`, answers with the `Operation`. `seen` is the id of the updates that the person saw. This and the next ones fail if the machine has something else by now.                                                                                  |
+| `POST /api/machines/restart`                       | `{ id, seen, apps }`, answers with the `Operation`. `seen` is the `bootId`, and `apps` the ids of the apps that the question named.                                                                                                                       |
+| `POST /api/machines/go-back`                       | `{ id, seen }`, answers with the `Operation`. `seen` is the id of the previous system.                                                                                                                                                                    |
+| `POST /api/machines/disks/test`                    | `{ id, disk, length }` with `short` or `long`, answers 204 when the test has begun                                                                                                                                                                        |
+| `POST /api/machines/update-helper`                 | `{ id }`, answers with the `Operation`                                                                                                                                                                                                                    |
+| `POST /api/machines/remove`                        | `{ id }`, answers with the `Operation`. Only for a machine that was added in the app. The den refuses while apps run there, unless the machine is offline.                                                                                                |
 | `POST /api/profile`                                | `{ name }`, saves the name that Home greets for every device. An empty one removes it                                                                                                                                                                     |
 | `GET /api/operations?before=&target=&kind=&failed` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have.                                                                                                                                                   |
 | `/api/notifications` and below                     | See [Notifications](#notifications)                                                                                                                                                                                                                       |
@@ -88,7 +98,7 @@ The den reads its settings from environment variables. The machine list is a TOM
 You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that belongs to SnakeDen alone.
 
 1. In Komodo, open Settings, then Users, and create a service user named `snakeden`. It does not need to be an admin.
-2. On the page of that user, set "Base Permissions on Resource Types" to Execute for Server, Stack, Deployment, Swarm, Procedure, Action, Repo and ResourceSync. Also give it the specific permissions Inspect and Logs for Server, Stack and Deployment, and Processes for Server. Without Inspect, apps have only their names from Komodo, no icons or links, and SnakeDen does not offer to stop them. It then also takes a part that ended without an error for a finished job, and shows the app as running.
+2. On the page of that user, set "Base Permissions on Resource Types" to Execute for Server, Stack, Deployment, Swarm, Procedure, Action, Repo and ResourceSync. Also give it the specific permissions Inspect and Logs for Server, Stack and Deployment, and Processes for Server. Without Inspect, apps have only their names from Komodo, no icons or links, and SnakeDen does not offer to stop them. It then also takes a part that ended without an error for a finished job, and shows the app as running. To [add machines in SnakeDen](machines.md#what-komodo-needs-for-this), also turn on "Create Server Permission".
 3. Create an API key on the same page. Komodo shows the secret once. These are `KOMODO_KEY` and `KOMODO_SECRET`.
 4. For each TrueNAS machine, create a user named `snakeden` in TrueNAS and an API key for it. The roles Readonly Admin and VM Write are enough. This is `TRUENAS_KEY`.
 5. If TrueNAS uses its own certificate, read the fingerprint for `certificate_sha256` on a computer in the same network:
@@ -105,6 +115,7 @@ You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that b
 Keep these things in mind:
 
 - Komodo 2.3 has no alert for an app that fails its own health check. SnakeDen then shows the app as unhealthy, but sends no notification. Komodo 2.4 has one.
+- Machines that join with "Add machine" are in the database and not in `machines.toml`. [Machines that join by themselves](machines.md) explains them.
 - Komodo 2.3 reports nothing when the Docker of a machine doesn't answer. It says that the machine has no containers and that its apps are down. SnakeDen notices this because Docker always has networks, keeps the apps in an unknown state, and shows an alert. Komodo 2.4 reports the error itself.
 - An update of an app in a swarm counts as done when the swarm has accepted it, because Komodo does not wait for the new version to start. The page of the app shows whether it runs.
 - SnakeDen reads the machine list only when it starts. A deploy does not restart it when only `machines.toml` has changed, so restart the app after a change.
@@ -151,8 +162,9 @@ The command waits for the checks, writes the commit into the Komodo variable `SN
 
 After five wrong passwords, a client has to wait one second. Each further one doubles the wait, up to five minutes. The den counts per client, because a shared count would let a stranger lock everyone out. With IPv6, a whole /48 network counts as one client. One person easily gets that much, and could otherwise use a new address for every guess.
 
-Behind a reverse proxy, every connection comes from the proxy. The den then takes the last address in the `X-Forwarded-For` header, which is the one that the proxy added. Clients can make up every address before it. The den reads the header only when the connection comes from a private address. Two rules follow for the setup:
+Behind a reverse proxy, every connection comes from the proxy. The den then takes the last address in the `X-Forwarded-For` header, which is the one that the proxy added. Clients can make up every address before it. The den reads the header only when the connection comes from a private address. Three rules follow for the setup:
 
+- The reverse proxy must send `X-Forwarded-For`. Otherwise all browsers and all machines that connect count as one client.
 - Let only the reverse proxy reach the den's port. Anyone else in the private network could make up the header and guess without waiting.
 - If a second proxy stands in front of the first, all of its visitors count as one client, unless the first proxy is set up to pass their addresses on as the last entry.
 

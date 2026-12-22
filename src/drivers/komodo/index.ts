@@ -9,6 +9,7 @@ import {
 import { logError } from "../../core/log.ts";
 import type { Alert, ConfigChange, ConfigSource } from "../../core/types.ts";
 import {
+  checkVersion,
   type Client,
   connect,
   connectionProblem,
@@ -28,7 +29,10 @@ type Options = {
   url: string;
   key: string;
   secret: string;
+  /** The array may change while the driver runs. `machinesChanged` then has to be called. */
   machines: MachineEntry[];
+  /** Whether something else on this machine warns about full disks. Komodo's own warning is left out then. */
+  watchesDisks?: (machineId: string) => boolean;
   /** Set when new versions are proposed there. Without it, nothing asks for the files of apps. */
   repo?: ConfigRepo;
 };
@@ -59,13 +63,16 @@ export function komodoDriver(
   startingInterval = 5000,
 ): AppsDriver {
   const client = connect(options.url, options.key, options.secret);
-  const { machines, repo } = options;
+  const { machines, repo, watchesDisks } = options;
   const onNews = () => {
     readSoon("apps");
     // Its changes carry the names of apps, which may have been missing.
     readSoon("config");
   };
-  const reader = createReader(client, machines, onNews, undefined, repo);
+  const reader = createReader(client, machines, onNews, {
+    repo,
+    watchesDisks,
+  });
   /** In the time of `performance.now()`, because the clock of a computer can be set back. */
   const due: Record<Part, number> = { apps: 0, automations: 0, config: 0 };
   let wake = () => {};
@@ -130,7 +137,8 @@ export function komodoDriver(
           shownConfig = update.configSources ?? shownConfig;
           if (
             apps.apps?.some(({ state }) => state === "starting") ||
-            (isMissing && age < settlingTime)
+            (isMissing && age < settlingTime) ||
+            reader.awaitsMachine()
           ) {
             due.apps = Math.min(due.apps, performance.now() + startingInterval);
           }
@@ -225,6 +233,8 @@ export function komodoDriver(
       }
     },
 
+    machinesChanged: () => parts.forEach(readSoon),
+
     async changeApp(appId, action, progress, version) {
       const app = findApp(appId);
       try {
@@ -306,15 +316,6 @@ function logMistake(error: unknown) {
 }
 
 const changeKey = ({ kind, id }: ConfigChange) => `${kind} ${id}`;
-
-function checkVersion(version: string) {
-  const [major = 0, minor = 0] = version.split(".").map(Number);
-  if (major < 2 || (major === 2 && minor < 3)) {
-    throw new Problem(
-      `Komodo ${version} is too old for SnakeDen. Update it to 2.3 or later.`,
-    );
-  }
-}
 
 /**
  * Komodo sends a message for each step of each change. A closed socket isn't a problem by itself: the

@@ -41,7 +41,7 @@ The title of a problem must be enough on its own, because `ProblemList` shows no
 - `load(path)` reads what isn't part of the live state, such as older operations.
 - `send(path, body)` is for everything else. It throws a `Problem` with a sentence for people.
 
-When the reply is an operation, a toast tells how it ended, whatever screen the person is on. Only the page of the app or VM itself and the list of automations show the result in its place. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `StateCard` or `OperationProgress` to show the steps, and disable the buttons meanwhile. `describeChange(operation)` says how a change ended, in the same words everywhere.
+When the reply is an operation, a toast tells how it ended, whatever screen the person is on. Only the page of the app, VM or machine itself and the list of automations show the result in its place. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `StateCard` or `OperationProgress` to show the steps, and disable the buttons meanwhile. `describeChange(operation)` says how a change ended, in the same words everywhere.
 
 ## Choose a component
 
@@ -59,7 +59,8 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 | A list with nothing in it                    | `EmptyState`                                     |
 | The state of an app, a service or a VM       | `StateBadge`                                     |
 | The first card on the page of an app or a VM | `StateCard` with `Fact` entries                  |
-| What was last done to an app or a VM         | `RecentChanges`                                  |
+| The same for the system of a machine         | `StateCard` with a `title`                       |
+| What was last done to an app, VM or machine  | `RecentChanges`                                  |
 | A change in a list of changes                | `OperationRow`                                   |
 | Space, memory or processor use               | `UsageBar` with `usage`, `memory` or `value`     |
 | Everything that is in use on a machine       | `MachineUsage`                                   |
@@ -111,6 +112,17 @@ The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `s
 - In an empty state, say that it is empty and offer the action that fills it, if there is one.
 - Describe a setting in one sentence.
 - Do not reassure, and do not explain how things work inside.
+
+## The page of a machine
+
+`machine.system` is what the machine says about itself. Without it, the page has only what Komodo and TrueNAS know. Each card shows the change that belongs to it, so the steps of an update are next to its button. `useMachineChange(machine)` tells what runs and whether anything can be done.
+
+- Call the program on the machine "SnakeDen's program", never "helper".
+- Send back what the person saw: `updates.id`, `bootId`, `previous.id` and the apps from the question. The den decides whether it is still true.
+- `isUp(app)` decides which apps the question before a restart names. The den counts with the same function.
+- Alerts about disks and full file systems lead to this page if the machine has `system`, and to Storage otherwise.
+
+The page that adds a machine keeps the name in its address. The command isn't kept anywhere, because it holds a secret. After a reload, one click makes a new one, and the one before stops working.
 
 ## Without a connection
 

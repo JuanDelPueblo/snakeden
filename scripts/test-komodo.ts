@@ -19,6 +19,10 @@ const registry = "127.0.0.1:25055";
 const clockImage = `${registry}/dentest-clock:latest`;
 const project = "dentest-komodo";
 const password = "only-for-tests";
+/** Where machines reach Komodo, as its settings say. */
+export const publicUrl = "http://192.0.2.7:9120";
+/** The network of Komodo, where it is called "core". */
+export const komodoNetwork = `${project}_default`;
 
 const infrastructure = `
 services:
@@ -39,6 +43,8 @@ services:
       KOMODO_DATABASE_ADDRESS: mongo:27017
       # Works without IPv6 too.
       KOMODO_BIND_IP: 0.0.0.0
+      # Nothing answers there. Tests only look at what Komodo says about it.
+      KOMODO_HOST: ${publicUrl}
       KOMODO_LOCAL_AUTH: "true"
       KOMODO_INIT_ADMIN_USERNAME: admin
       KOMODO_INIT_ADMIN_PASSWORD: ${password}
@@ -278,7 +284,7 @@ async function dockerCompose(file: string, ...args: string[]) {
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());
 }
 
-async function createKey(url: string) {
+export async function createKey(url: string) {
   const guest = KomodoClient(url, { type: "jwt", params: { jwt: "" } });
   const login = await guest.auth.login("LoginLocalUser", {
     username: "admin",
@@ -290,6 +296,48 @@ async function createKey(url: string) {
     params: { jwt: login.data.jwt },
   });
   return admin.auth.manage("CreateApiKey", { name: "den" });
+}
+
+/** A key with the rights that docs/architecture.md asks for, and no more. */
+export async function limitedKey(
+  client: TestKomodo["client"],
+  username = "snakeden",
+) {
+  const user = await client.write("CreateServiceUser", {
+    username,
+    description: "",
+  });
+  const user_id = user._id!.$oid;
+  const { Inspect, Logs, Processes } = Types.SpecificPermission;
+  const specific: Record<string, Types.SpecificPermission[]> = {
+    Server: [Inspect, Logs, Processes],
+    Stack: [Inspect, Logs],
+    Deployment: [Inspect, Logs],
+  };
+  for (const resource_type of [
+    "Server",
+    "Stack",
+    "Deployment",
+    "Swarm",
+    "Procedure",
+    "Action",
+    "Repo",
+    "ResourceSync",
+  ] as const) {
+    await client.write("UpdatePermissionOnResourceType", {
+      user_target: { type: "User", id: user_id },
+      resource_type,
+      permission: {
+        level: Types.PermissionLevel.Execute,
+        specific: specific[resource_type] ?? [],
+      },
+    });
+  }
+  const { key, secret } = await client.write("CreateApiKeyForServiceUser", {
+    user_id,
+    name: "den",
+  });
+  return { key, secret, user_id };
 }
 
 /**

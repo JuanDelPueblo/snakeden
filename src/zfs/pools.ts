@@ -1,7 +1,10 @@
-import { lowerFirst } from "../../core/change-words.ts";
-import type { Disk, Pool } from "../../core/types.ts";
+import { lowerFirst } from "../core/change-words.ts";
+import type { Disk, Pool } from "../core/types.ts";
 
-/** The parts of a `pool.query` entry that matter here (middlewared/plugins/pool_/pool.py). */
+/**
+ * A pool as TrueNAS describes it: the parts of a `pool.query` entry that matter here
+ * (middlewared/plugins/pool_/pool.py). `src/helper/zfs.ts` makes the same from `zpool status`.
+ */
 export type PoolReply = {
   name: string;
   status: string;
@@ -10,14 +13,12 @@ export type PoolReply = {
   scan: {
     function: string | null;
     state: string | null;
-    end_time: DateReply | null;
+    /** In milliseconds. */
+    end_time: { $date: number } | null;
     percentage: number | null;
   } | null;
   topology: Record<string, Vdev[]> | null;
 };
-
-/** Dates arrive as milliseconds (truenas_api_client/ejson.py). */
-export type DateReply = { $date: number };
 
 /** One node of a pool's layout (ZFSVdev in py-libzfs, extended by plugins/pool_/topology.py). */
 export type Vdev = {
@@ -33,7 +34,7 @@ export type Vdev = {
   };
   /** The current name of the disk, for example "sda". Null when the disk is gone. */
   disk?: string | null;
-  /** What TrueNAS remembers about a disk that doesn't work. */
+  /** What is still known about a disk that doesn't work. */
   unavail_disk?: DiskReply | null;
   children: Vdev[];
 };
@@ -48,6 +49,13 @@ export type DiskReply = {
 
 export type Temperatures = Record<string, number | null>;
 
+/** What to do where only the system itself can help. */
+export type PoolAdvice = {
+  look: string;
+  damagedFiles: string;
+  turnedOff: string;
+};
+
 /** Losing one of these loses the pool. The others hold copies or nothing yet. */
 const critical = ["data", "special", "dedup"];
 
@@ -55,6 +63,7 @@ export function translatePool(
   pool: PoolReply,
   known: Map<string, DiskReply>,
   temperatures: Temperatures,
+  advice: PoolAdvice,
 ): Omit<Pool, "id" | "machineId" | "usage" | "contents"> {
   const disks = listDisks(pool, known, temperatures);
   const toleratesFailures = countSpareFailures(pool);
@@ -67,7 +76,7 @@ export function translatePool(
   const neverChecked = scan !== null && scan.function === null;
   return {
     name: pool.name,
-    ...judge(pool, disks),
+    ...judge(pool, disks, advice),
     toleratesFailures,
     disks: disks.map(
       ({ status: _, errors: __, isReplaced: ___, ...disk }) => disk,
@@ -91,7 +100,7 @@ function countSpareFailures(pool: PoolReply): number {
   if (groups.length === 0) return 0;
 
   const rebuilding = isRebuilding(pool);
-  // The disk that is being filled counts as failed. TrueNAS only tells which one it is when it
+  // The disk that is being filled counts as failed. ZFS only tells which one it is when it
   // replaces another disk, so in any other case every group loses one.
   const unknownRebuild =
     rebuilding && !groups.some((group) => group.children.some(isReplacement));
@@ -192,6 +201,7 @@ function isBad(status: string): boolean {
 function judge(
   pool: PoolReply,
   disks: FoundDisk[],
+  advice: PoolAdvice,
 ): Pick<Pool, "condition" | "problem" | "advice"> {
   const { name } = pool;
   const bad = disks.filter((disk) => isBad(disk.status));
@@ -222,7 +232,7 @@ function judge(
       return {
         condition: "unknown",
         problem: `Pool ${name} is in an unknown state`,
-        advice: "Look at it in TrueNAS.",
+        advice: advice.look,
       };
   }
 
@@ -230,11 +240,11 @@ function judge(
     const percent = Math.floor(pool.scan?.percentage ?? 0);
     const others = bad.filter((disk) => !disk.isReplaced);
     if (others.length > 0) {
-      const { problem, advice } = describe(others, name);
+      const { problem, advice: what } = describe(others, name, advice);
       return {
         condition: "degraded",
         problem,
-        advice: `Leave the machine running until the new disk is ready (${percent}% done). Then ${lowerFirst(advice)}`,
+        advice: `Leave the machine running until the new disk is ready (${percent}% done). Then ${lowerFirst(what)}`,
       };
     }
     return {
@@ -243,13 +253,14 @@ function judge(
       advice: "Leave the machine running.",
     };
   }
-  if (bad.length > 0) return { condition: "degraded", ...describe(bad, name) };
+  if (bad.length > 0)
+    return { condition: "degraded", ...describe(bad, name, advice) };
   if (pool.status === "ONLINE" && pool.healthy) return { condition: "healthy" };
   if (pool.status_code === "CORRUPT_DATA") {
     return {
       condition: "degraded",
       problem: `Some files in pool ${name} are damaged`,
-      advice: "Find them in TrueNAS and restore them from a backup.",
+      advice: advice.damagedFiles,
     };
   }
   const suspects = disks.filter((disk) => disk.errors > 0);
@@ -269,13 +280,14 @@ function judge(
   return {
     condition: "degraded",
     problem: `Pool ${name} has a problem`,
-    advice: "Look at it in TrueNAS.",
+    advice: advice.look,
   };
 }
 
 function describe(
   bad: FoundDisk[],
   pool: string,
+  advice: PoolAdvice,
 ): { problem: string; advice: string } {
   const first = bad[0]!;
   if (bad.length > 1) {
@@ -291,7 +303,7 @@ function describe(
     case "OFFLINE":
       return {
         problem: `${subject} is turned off`,
-        advice: "Turn it on again in TrueNAS, or replace it.",
+        advice: advice.turnedOff,
       };
     case "REMOVED":
     case "UNAVAIL":

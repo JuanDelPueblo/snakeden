@@ -2,6 +2,7 @@ import { CloudOffIcon } from "lucide-react";
 import type { Machine } from "@/core/types.ts";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { formatDate } from "@/web/format.ts";
+import { useRunningOperation } from "@/web/live.ts";
 import type { FoundProblem } from "@/web/problems.ts";
 
 /** Whether a machine is on, and since when. */
@@ -12,6 +13,10 @@ export function MachineSummary({
   machine: Machine;
   problems: FoundProblem[];
 }) {
+  const operation = useRunningOperation(id);
+  if (operation?.target.kind === "machine" && operation.action === "restart") {
+    return "Restarting";
+  }
   if (online === null) return "Not known yet";
   if (!online) {
     const since = problems.find((one) => one.id === offlineProblem(id))?.since;

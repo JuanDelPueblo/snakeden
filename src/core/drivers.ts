@@ -110,6 +110,8 @@ export interface Driver {
   readonly name: string;
   /** Connects, keeps reporting and reconnects by itself until `signal` aborts. It never throws. */
   run(report: Report, signal: AbortSignal): Promise<void>;
+  /** A machine has joined or was removed. */
+  machinesChanged?(): void;
 }
 
 /**
@@ -273,6 +275,19 @@ export type TopicMessage = {
   /** A full address of an image. */
   icon?: string;
 };
+
+/** What a change throws when it did what it's called, but something that belongs to it failed. */
+export class PartlyDone extends Error {
+  override name = "PartlyDone";
+  constructor(
+    /** What became of it, for example "Home server restarted, but Photos didn't start". */
+    readonly outcome: string,
+    /** The next step, as in a `Problem`. */
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 /** An error whose message is written for the person who uses SnakeDen. */
 export class Problem extends Error {

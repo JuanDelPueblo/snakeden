@@ -61,7 +61,7 @@ export class Notifications {
 
   /** Watches the den's state and sends what waits, until `signal` aborts. */
   start(
-    { state, operations }: Den,
+    { state, operations }: Pick<Den, "state" | "operations">,
     topics: string[],
     signal: AbortSignal,
   ): void {

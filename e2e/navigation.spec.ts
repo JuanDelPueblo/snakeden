@@ -33,7 +33,7 @@ test("details open from a list and lead back to it", async ({ page }) => {
   await expect(title(page, "Grafana")).toBeFocused();
   await page.getByRole("main").getByRole("link", { name: "Apps" }).click();
   await expect(title(page, "Apps")).toBeFocused();
-  await expect(page.getByText("1 of 16 apps")).toBeVisible();
+  await expect(page.getByText("1 of 18 apps")).toBeVisible();
 });
 
 test("a page opens although the network changed while it loaded", async ({
@@ -131,6 +131,9 @@ test("no page scrolls sideways, even at 200% zoom", async ({
     "/vms",
     "/machines",
     "/machines/home-server",
+    "/machines/garage-server",
+    "/machines/cloud-server",
+    "/machines/add",
     "/automations",
     "/config",
     "/activity",

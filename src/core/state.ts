@@ -20,6 +20,11 @@ import type {
   Pool,
 } from "./types.ts";
 
+type ListedMachine = Pick<
+  Machine,
+  "id" | "name" | "joined" | "canGetHelper" | "canGetApps"
+>;
+
 const ownedKeys = [
   "apps",
   "bookmarks",
@@ -72,19 +77,11 @@ export class LiveState {
   private timer: Timer | undefined;
 
   constructor(
-    private readonly machines: Pick<Machine, "id" | "name">[],
+    /** The list may change later. `machinesChanged` then has to be called. */
+    private readonly machines: readonly ListedMachine[],
     drivers: Driver[],
   ) {
-    for (const driver of drivers) {
-      if (this.sources.has(driver.id)) {
-        throw new Error(`Two drivers have the id ${driver.id}.`);
-      }
-      this.sources.set(driver.id, {
-        driver,
-        connection: { id: driver.id, name: driver.name, state: "connecting" },
-        known: {},
-      });
-    }
+    for (const driver of drivers) this.addSource(driver);
     this.current = {
       connections: this.joinConnections(),
       machines: this.joinMachines(),
@@ -102,6 +99,35 @@ export class LiveState {
     for (const key of Object.keys(this.current) as (keyof DenState)[]) {
       this.sent.set(key, JSON.stringify(this.current[key]));
     }
+  }
+
+  machinesChanged(): void {
+    this.set("machines", this.joinMachines());
+  }
+
+  addDriver(driver: Driver): void {
+    this.addSource(driver);
+    this.set("connections", this.joinConnections());
+  }
+
+  /** Everything that only this driver knew disappears. */
+  removeDriver(driverId: string): void {
+    if (!this.sources.delete(driverId)) return;
+    this.sortFiles();
+    this.set("connections", this.joinConnections());
+    this.set("machines", this.joinMachines());
+    for (const key of ownedKeys) this.set(key, this.joinEntries(key));
+  }
+
+  private addSource(driver: Driver): void {
+    if (this.sources.has(driver.id)) {
+      throw new Error(`Two drivers have the id ${driver.id}.`);
+    }
+    this.sources.set(driver.id, {
+      driver,
+      connection: { id: driver.id, name: driver.name, state: "connecting" },
+      known: {},
+    });
   }
 
   report(driverId: string, update: DriverUpdate): void {
@@ -296,40 +322,45 @@ export class LiveState {
     const sources = [...this.sources.values()].sort(
       (a, b) => answers(a) - answers(b),
     );
-    return this.machines.map(({ id, name }) => {
-      const machine: Machine = { id, name, online: null, capabilities: [] };
-      const capabilities = new Set<Machine["capabilities"][number]>();
-      const online: boolean[] = [];
-      const onlineBefore: boolean[] = [];
+    return this.machines.map(
+      ({ id, name, joined, canGetHelper, canGetApps }) => {
+        const machine: Machine = { id, name, online: null, capabilities: [] };
+        const capabilities = new Set<Machine["capabilities"][number]>();
+        const online: boolean[] = [];
+        const onlineBefore: boolean[] = [];
 
-      for (const { connection, known } of sources) {
-        const part = known.machines?.find((entry) => entry.id === id);
-        if (!part) continue;
-        for (const [key, value] of Object.entries(part)) {
-          if (value !== undefined) Object.assign(machine, { [key]: value });
+        for (const { connection, known } of sources) {
+          const part = known.machines?.find((entry) => entry.id === id);
+          if (!part) continue;
+          for (const [key, value] of Object.entries(part)) {
+            if (value !== undefined) Object.assign(machine, { [key]: value });
+          }
+          for (const one of part.capabilities ?? []) capabilities.add(one);
+          if (typeof part.online === "boolean") {
+            const answers = connection.state === "connected";
+            (answers ? online : onlineBefore).push(part.online);
+          }
         }
-        for (const one of part.capabilities ?? []) capabilities.add(one);
-        if (typeof part.online === "boolean") {
-          const answers = connection.state === "connected";
-          (answers ? online : onlineBefore).push(part.online);
-        }
-      }
 
-      // A system that no longer answers can't outvote one that does.
-      const votes = online.length > 0 ? online : onlineBefore;
-      const isOnline = votes.length > 0 ? votes.includes(true) : null;
-      // Drivers stop measuring a machine that is off, but how full it was is still worth knowing.
-      const before = isOnline
-        ? undefined
-        : this.current?.machines.find((entry) => entry.id === id);
-      return {
-        ...before,
-        ...machine,
-        name,
-        online: isOnline,
-        capabilities: [...capabilities],
-      };
-    });
+        // A system that no longer answers can't outvote one that does.
+        const votes = online.length > 0 ? online : onlineBefore;
+        const isOnline = votes.length > 0 ? votes.includes(true) : null;
+        // Drivers stop measuring a machine that is off, but how full it was is still worth knowing.
+        const before = isOnline
+          ? undefined
+          : this.current?.machines.find((entry) => entry.id === id);
+        return {
+          ...before,
+          ...machine,
+          name,
+          online: isOnline,
+          capabilities: [...capabilities],
+          joined,
+          canGetHelper,
+          canGetApps,
+        };
+      },
+    );
   }
 
   private joinEntries<K extends (typeof ownedKeys)[number]>(

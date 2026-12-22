@@ -1,9 +1,15 @@
 import { expect, test } from "bun:test";
 import { disk, group, leaf, mirror, pool } from "./fake-truenas.ts";
-import { type PoolReply, translatePool, type Vdev } from "./pools.ts";
+import { type PoolReply, translatePool, type Vdev } from "../../zfs/pools.ts";
+import { poolAdvice } from "./reader.ts";
 
 const translate = (reply: PoolReply) =>
-  translatePool(reply, new Map([["sda", disk("sda")]]), { sda: 34.6 });
+  translatePool(
+    reply,
+    new Map([["sda", disk("sda")]]),
+    { sda: 34.6 },
+    poolAdvice,
+  );
 
 const resilver = {
   function: "RESILVER",

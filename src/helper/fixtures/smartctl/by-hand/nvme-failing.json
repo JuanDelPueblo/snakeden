@@ -1,0 +1,36 @@
+{
+  "smartctl": { "version": [7, 4], "exit_status": 8 },
+  "device": { "name": "/dev/nvme0n1", "type": "nvme", "protocol": "NVMe" },
+  "model_name": "Example NVMe 1TB",
+  "serial_number": "SERIAL-2002",
+  "smart_support": { "available": true, "enabled": true },
+  "smart_status": { "passed": false, "nvme": { "value": 9 } },
+  "nvme_smart_health_information_log": {
+    "critical_warning": 9,
+    "temperature": 44,
+    "available_spare": 2,
+    "available_spare_threshold": 10,
+    "percentage_used": 118,
+    "media_errors": 211
+  },
+  "temperature": { "current": 44 },
+  "power_on_time": { "hours": 70000 },
+  "nvme_self_test_log": {
+    "current_self_test_operation": {
+      "value": 0,
+      "string": "No self-test in progress"
+    },
+    "table": [
+      null,
+      {
+        "self_test_code": { "value": 2, "string": "Extended" },
+        "self_test_result": {
+          "value": 7,
+          "string": "Completed: failed segments"
+        },
+        "power_on_hours": 1000,
+        "segment": 3
+      }
+    ]
+  }
+}

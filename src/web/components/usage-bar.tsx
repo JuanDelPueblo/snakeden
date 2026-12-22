@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import type { Usage } from "@/core/types.ts";
+import type { Level, Usage } from "@/core/types.ts";
 import {
   formatBytes,
   formatMemory,
@@ -8,8 +8,11 @@ import {
 } from "@/web/format.ts";
 
 type Amount =
-  /** Space on a disk. Only this turns amber and red, because only space runs out for good. */
-  | { usage: Usage; memory?: never; value?: never }
+  /**
+   * Space on a disk. Only this turns amber and red, because only space runs out for good. `level` decides
+   * the colour where something else knows whether it's too full. Null means that it isn't.
+   */
+  | { usage: Usage; level?: Level | null; memory?: never; value?: never }
   | { memory: Usage; usage?: never; value?: never }
   /** From 0 to 1, for a plain share such as the processor. */
   | { value: number; usage?: never; memory?: never };
@@ -26,8 +29,19 @@ export function UsageBar({
   const bytes = amount.usage ?? amount.memory;
   const format = amount.memory ? formatMemory : formatBytes;
   const value = bytes ? share(bytes) : (amount.value ?? 0);
-  const level =
-    !amount.usage || value < 0.85 ? "fine" : value < 0.95 ? "high" : "full";
+  const level = !amount.usage
+    ? "fine"
+    : amount.level === undefined
+      ? value < 0.85
+        ? "fine"
+        : value < 0.95
+          ? "high"
+          : "full"
+      : amount.level === "critical"
+        ? "full"
+        : amount.level
+          ? "high"
+          : "fine";
   return (
     <div className={cn("min-w-0", className)}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">

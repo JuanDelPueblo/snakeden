@@ -1,0 +1,1 @@
+No changes in: docker://10.0.2.2:5000/snakeden-os:stable
