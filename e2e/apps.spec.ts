@@ -72,11 +72,18 @@ test("a new version shows its number, its notes and what keeps it out", async ({
   await expect(row).toContainText("One of its checks failed.");
   await expect(row).toContainText("Update on hold");
   await row.getByRole("link", { name: "Miniflux" }).click();
-  await expect(page.getByRole("button", { name: "Update app" })) //
-    .toBeDisabled();
+  await expect(page.getByText("One of its checks failed.")).toBeVisible();
   await expect(
     page.getByRole("link", { name: /^Open on github.com/ }),
   ).toHaveAttribute("href", /\/pull\/43$/);
+
+  // The app's own update still works, and says that it's the other one.
+  await page.getByRole("button", { name: "Update app" }).click();
+  const question = page.getByRole("alertdialog", { name: "Update Miniflux?" });
+  await expect(question).toContainText(
+    "This installs the version that Git has now. 2.2.16 stays on hold.",
+  );
+  await question.getByRole("button", { name: "Cancel" }).click();
 });
 
 test("release notes are text, and a try that got stuck says where it stands", async ({

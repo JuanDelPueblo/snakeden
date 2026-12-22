@@ -168,6 +168,8 @@ A pull request can be accepted when all of this is true. Otherwise the den says 
 - No commit status and no workflow run has failed or is still running, and GitHub calls its `mergeable_state` clean. A fine-grained token can't read check runs, so `mergeable_state` stands in for the checks of GitHub Apps. A commit without any checks has passed once it is two minutes old, because its checks may not have begun before that.
 - It has no conflict and is not a draft.
 
+A version that can't be accepted stays on the page of the app with its reason. When there is no other one, "Update app" does what Komodo's own update does, and its question says so.
+
 A version counts as major when the first number in its tag changes.
 
 ### What an update does

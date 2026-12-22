@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
-import type { App } from "../../core/types.ts";
-import { alsoAffected, readImage } from "./describe.ts";
+import type { App, AppUpdate } from "../../core/types.ts";
+import {
+  aboutUpdate,
+  alsoAffected,
+  nextUpdate,
+  readImage,
+} from "./describe.ts";
 
 const media: App = {
   id: "home-server/media",
@@ -48,4 +53,31 @@ test("a version is found in every kind of image address", () => {
   for (const [image, expected] of Object.entries(cases)) {
     expect(readImage(image)).toEqual(expected);
   }
+});
+
+test("the question before an update says which version it installs", () => {
+  const update = (to: string, more: Partial<AppUpdate> = {}): AppUpdate => ({
+    id: to,
+    commit: "c",
+    url: "https://example.com",
+    changes: [{ service: "app", from: "1.0", to }],
+    major: false,
+    hasNotes: false,
+    ...more,
+  });
+  const ask = (...updates: AppUpdate[]) => {
+    const held = { ...media, updates };
+    return aboutUpdate(held, nextUpdate(held));
+  };
+  const problem = "A check failed.";
+  expect(ask(update("1.1"), update("2.0", { problem }))).toBe(
+    "From 1.0 to 1.1.",
+  );
+  expect(ask(update("1.1", { problem }))).toBe(
+    "This installs the version that Git has now. 1.1 stays on hold.",
+  );
+  expect(ask(update("1.1", { problem }), update("2.0", { problem }))).toBe(
+    "This installs the version that Git has now. 1.1 and 2.0 stay on hold.",
+  );
+  expect(aboutUpdate(media, undefined)).toBeUndefined();
 });

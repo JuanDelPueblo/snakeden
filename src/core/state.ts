@@ -304,7 +304,12 @@ export class LiveState {
     const rank = ({ accepted, problem, major }: (typeof updates)[number]) =>
       accepted ? 0 : problem ? 3 : major ? 2 : 1;
     updates.sort((a, b) => rank(a) - rank(b));
-    return { ...app, updateAvailable: true, updates };
+    const isReady = updates.some(({ problem }) => problem === undefined);
+    return {
+      ...app,
+      updateAvailable: app.updateAvailable || isReady,
+      updates,
+    };
   }
 
   /**

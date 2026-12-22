@@ -323,6 +323,26 @@ test("an update accepts exactly the version that the person saw", async () => {
   );
 });
 
+test("a version on hold leaves an app its own update", async () => {
+  const id = "cloud-server/miniflux";
+  const find = ({ apps = [] }: Partial<DenState>) =>
+    apps.find((app) => app.id === id);
+  const before = find(await until((state) => Boolean(find(state)?.updates)))!;
+  expect(before.updateAvailable).toBe(false);
+  const response = await post("/api/apps/action", { id, action: "update" });
+  const operation = (await response.json()) as Operation;
+  expect(operation.title).toBe("Update Miniflux");
+  const after = await until(({ operations = [] }) =>
+    operations.some(
+      (one) => one.id === operation.id && one.status === "succeeded",
+    ),
+  );
+  expect(find(after)).toMatchObject({
+    services: before.services.map(({ image }) => ({ image })),
+    updates: before.updates!,
+  });
+});
+
 test("config changes from another commit than the person saw aren't applied", async () => {
   const response = await post("/api/config/apply", {
     id: "homelab-config",

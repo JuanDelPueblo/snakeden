@@ -11,8 +11,8 @@ import { confirm } from "@/web/components/confirm.tsx";
 import { useRunningOperation } from "@/web/live.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
 import {
+  aboutUpdate,
   alsoAffected,
-  describeUpdate,
   interrupts,
   nextUpdate,
 } from "./describe.ts";
@@ -38,7 +38,7 @@ export const actionsOf = (app: App): AppAction[] =>
 /**
  * Changes an app. It asks first when the action interrupts an app that runs: stopping, restarting and
  * updating do. Starting never does, and neither does updating an app that is stopped, unless the new
- * version is a major one.
+ * version is a major one or stays on hold.
  */
 export function useAppChange(app: App) {
   const plain = useAction(path);
@@ -52,7 +52,9 @@ export function useAppChange(app: App) {
       // The den refuses when it has another version by now.
       ...(update && { update: { id: update.id, commit: update.commit } }),
     };
-    if (!interrupts(app, action) && !update?.major) {
+    const about = action === "update" ? aboutUpdate(app, update) : undefined;
+    const isPlain = update ? !update.major : about === undefined;
+    if (!interrupts(app, action) && isPlain) {
       void plain.run(body);
       return;
     }
@@ -60,9 +62,8 @@ export function useAppChange(app: App) {
     confirm({
       title: `${verb} ${app.name}?`,
       description:
-        [update && describeUpdate(update), alsoAffected(app, action)]
-          .filter(Boolean)
-          .join(" ") || undefined,
+        [about, alsoAffected(app, action)].filter(Boolean).join(" ") ||
+        undefined,
       action: `${verb} app`,
       destructive: action === "stop",
       run: () => send(path, body),

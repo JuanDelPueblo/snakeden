@@ -49,10 +49,11 @@ export type App = {
   services: AppService[];
   /** The first link is the one that the app's tile opens. */
   links: AppLink[];
+  /** Whether there is something that "update" can install. */
   updateAvailable: boolean;
   /**
-   * New versions that were proposed in Git, the next one to accept first. "update" accepts one of them,
-   * and does what it always did for an app that has none.
+   * New versions that were proposed in Git, the next one to accept first. "update" accepts one without a
+   * problem. When all of them have one, it does what it always does for an app without any.
    */
   updates?: AppUpdate[];
   /** The actions that make sense for this app. SnakeDen never offers to stop what it depends on. */

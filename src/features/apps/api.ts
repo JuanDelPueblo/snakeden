@@ -24,11 +24,12 @@ export function appsApi({ state, operations }: Den): Api {
   }
 
   /**
-   * The proposed version that the person agreed to. While an app has one, a plain update is refused:
-   * whoever asked for it can't have seen which version they would get.
+   * The proposed version that the person agreed to. While an app has one that can be installed, a plain
+   * update is refused: whoever asked for it can't have seen which version they would get.
    */
   function findVersion(app: App, seen: unknown) {
-    if (seen === undefined && !app.updates) return undefined;
+    const isReady = app.updates?.some(({ problem }) => problem === undefined);
+    if (seen === undefined && !isReady) return undefined;
     const { id, commit } = (seen ?? {}) as { id?: unknown; commit?: unknown };
     const found =
       typeof id === "string" ? state.findUpdate(app, id) : undefined;
