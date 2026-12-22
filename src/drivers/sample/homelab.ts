@@ -37,6 +37,9 @@ export const home = "home-server";
 const cloud = "cloud-server";
 const workshop = "workshop-server";
 
+/** This one ignores every request to shut down. */
+export const stubbornVm = "Old accounting";
+
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
 export function buildHomelab(kind: SampleKind): Homelab {
@@ -83,14 +86,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
 /** The same homelab on a day without a single problem. */
 function calm(homelab: Homelab): Homelab {
   for (const machine of homelab.machines) {
-    if (machine.online) continue;
-    Object.assign(machine, {
-      online: true,
-      cpuUse: 0.03,
-      memory: { usedBytes: 1.2 * GiB, totalBytes: 8 * GiB },
-      disk: { usedBytes: 21 * GB, totalBytes: 120 * GB },
-      startedAt: ago(12 * day),
-    });
+    machine.online = true;
   }
   for (const app of homelab.apps) {
     if (app.state === "stopped") continue;
@@ -168,6 +164,10 @@ function machines(): Machine[] {
       name: "Workshop server",
       online: false,
       capabilities: ["apps"],
+      cpuUse: 0.03,
+      memory: { usedBytes: 1.2 * GiB, totalBytes: 8 * GiB },
+      disk: { usedBytes: 21 * GB, totalBytes: 120 * GB },
+      startedAt: ago(12 * day),
     },
   ];
 }
@@ -227,6 +227,26 @@ function apps(): App[] {
     app(home, "Navidrome", "Media", "Music on every device", {
       navidrome: "deluan/navidrome:0.59.0",
     }),
+    app(
+      home,
+      "Downloads",
+      "Media",
+      "Finds and sorts films and series",
+      {
+        sonarr: "ghcr.io/home-operations/sonarr:4.0.16",
+        radarr: "ghcr.io/home-operations/radarr:6.0.4",
+      },
+      {
+        links: [
+          ["Sonarr", "sonarr", "New episodes of series"],
+          ["Radarr", "radarr", "New films"],
+        ].map(([label = "", service = "", description]) => ({
+          label,
+          url: `https://${service}.example.com`,
+          tile: { service, description, icon: icon(service), group: "Media" },
+        })),
+      },
+    ),
     app(
       home,
       "Nextcloud",
@@ -346,6 +366,7 @@ function vms(): Vm[] {
     vm("Home Assistant", "running", 2, 4, true),
     vm("Windows 11", "stopped", 4, 8, false),
     vm("Debian test", "stopped", 2, 2, false),
+    vm(stubbornVm, "running", 1, 2, false),
   ];
 }
 
