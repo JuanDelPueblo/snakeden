@@ -237,12 +237,13 @@ test("a restart repeats nothing", () => {
   expect(page()).toHaveLength(2);
 });
 
-test("only changes that took long or failed unseen are news, and only once", () => {
-  const operation = (
-    id: string,
-    status: Operation["status"],
-    seconds: number,
-  ): Operation => ({
+/** A change that ends now. */
+function operation(
+  id: string,
+  status: Operation["status"],
+  seconds: number,
+): Operation {
+  return {
     id,
     status,
     action: "update",
@@ -250,10 +251,14 @@ test("only changes that took long or failed unseen are news, and only once", () 
     target: { kind: "app", id, name: id },
     steps: [],
     startedAt: new Date(now - seconds * 1000).toISOString(),
-    finishedAt:
-      status === "interrupted" ? undefined : new Date(now).toISOString(),
+    finishedAt: ["running", "interrupted"].includes(status)
+      ? undefined
+      : new Date(now).toISOString(),
     problem: status === "succeeded" ? undefined : "Look at the log.",
-  });
+  };
+}
+
+test("only changes that took long or failed unseen are news, and only once", () => {
   state.operations = [
     operation("quick", "succeeded", 10),
     operation("long", "succeeded", 200),
@@ -271,4 +276,20 @@ test("only changes that took long or failed unseen are news, and only once", () 
     "Failed: Update fails-late",
   ]);
   expect(page()).toHaveLength(4);
+});
+
+test("a clock that gets set neither invents an outage nor hides one", () => {
+  setOnline(false);
+  pass(10);
+  now += 60 * 60 * 1000;
+  pass(10);
+  setOnline(true);
+  pass(10);
+  expect(heard).toEqual([]);
+
+  setOnline(false);
+  pass(10);
+  now -= 60 * 60 * 1000;
+  pass(minutes(4));
+  expect(heard).toEqual(["Home server is offline"]);
 });

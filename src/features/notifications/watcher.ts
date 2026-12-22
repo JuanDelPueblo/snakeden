@@ -19,7 +19,7 @@ const alertMs = 30 * second;
 const longOperationMs = 2 * minute;
 /** Whoever started it has likely seen a failure that came sooner. */
 const noticedMs = 30 * second;
-const operationNewsMs = 24 * 60 * minute;
+const newsMs = 24 * 60 * minute;
 
 /** Something that is wrong now, and for how long it must be before it counts. */
 type Problem = Omit<NewEntry, "at"> & { holdMs: number };
@@ -34,10 +34,18 @@ export class Watcher {
   private readonly since = new Map<string, number>();
   /** Until when nothing on a machine counts, by machine id. */
   private readonly settling = new Map<string, number>();
+  private lookedAt = 0;
 
   constructor(private readonly inbox: Inbox) {}
 
   look(state: Readonly<DenState>, now: number): void {
+    // Someone set the clock, or the computer slept. Nobody knows how long anything has lasted then.
+    if (now < this.lookedAt || now - this.lookedAt > minute) {
+      this.since.clear();
+      this.settling.clear();
+    }
+    this.lookedAt = now;
+
     const open = new Map(
       this.inbox.openProblems().map((entry) => [entry.key, entry]),
     );
@@ -184,7 +192,7 @@ export class Watcher {
   private report(operation: Operation, now: number): void {
     const { id, title, status, startedAt, finishedAt, problem } = operation;
     const started = Date.parse(startedAt);
-    if (status === "running" || now - started > operationNewsMs) return;
+    if (status === "running" || now - started > newsMs) return;
     const ended = finishedAt ? Date.parse(finishedAt) : now;
     const tookMs = ended - started;
     if (status === "succeeded" && tookMs < longOperationMs) return;
