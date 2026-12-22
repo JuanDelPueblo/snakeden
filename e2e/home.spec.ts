@@ -1,5 +1,6 @@
 import type { Locator } from "@playwright/test";
-import { expect, logIn, test, title } from "./app.ts";
+import type { DenState, Machine } from "../src/core/types.ts";
+import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
 test("a tile opens its app in a new tab, and its details have their own control", async ({
   page,
@@ -92,6 +93,7 @@ test("a failed disk leads to its place in storage, with what it means", async ({
 });
 
 test("nothing moves while values change", async ({ page }) => {
+  const say = await speakForDen(page);
   await logIn(page);
   const machine = page
     .getByRole("listitem")
@@ -107,14 +109,34 @@ test("nothing moves while values change", async ({ page }) => {
         return [x, y, width, height].map(Math.round);
       }),
     );
-  // Other tests may change the state of an app meanwhile, which must not move anything either.
+  // The rest of the state stays as it is, because a new problem may well move things.
+  const machines = await page.evaluate(
+    () =>
+      new Promise<Machine[]>((resolve) => {
+        const stream = new EventSource("/api/events");
+        stream.addEventListener("state", ({ data }) => {
+          stream.close();
+          resolve((JSON.parse(data) as DenState).machines);
+        });
+      }),
+  );
+  await say("/api/events", "state", { machines });
   const everything = page.getByRole("main").getByRole("link");
   const before = await places(everything);
-  const values = await machine.innerText();
-  await expect
-    .poll(() => machine.innerText(), { timeout: 15_000 })
-    .not.toBe(values);
-  expect(await places(everything)).toEqual(before);
+  for (const share of [0.02, 1]) {
+    const changed = machines.map((one) =>
+      one.memory
+        ? {
+            ...one,
+            cpuUse: share,
+            memory: { ...one.memory, usedBytes: share * one.memory.totalBytes },
+          }
+        : one,
+    );
+    await say("/api/events", "state", { machines: changed });
+    await expect(machine).toContainText(share === 1 ? "100%" : "2%");
+    expect(await places(everything)).toEqual(before);
+  }
 });
 
 test("old values aren't passed off as new ones", async ({ page }) => {

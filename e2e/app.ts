@@ -1,22 +1,17 @@
-import { test as base, expect, type Page } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
-export { expect };
+export { expect, test };
 
-/** Tests don't depend on other sites, and the app has to look right without its pictures anyway. */
-export const test = base.extend({
-  context: async ({ context }, use) => {
-    await context.route(/^https:/, (route) => route.abort());
-    await use(context);
-  },
-});
-
+/** Opens a page with a session. The login itself has its own tests. */
 export async function logIn(page: Page, path = "/") {
+  const { origin } = new URL(path, test.info().project.use.baseURL);
+  const answer = await page.request.post(`${origin}/api/login`, {
+    headers: { origin },
+    data: { password: "snakeden-sample" },
+  });
+  expect(answer.status()).toBe(200);
   await page.goto(path);
-  await page.getByLabel("Password", { exact: true }).fill("snakeden-sample");
-  await page.getByRole("button", { name: "Log in" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).not.toHaveText(
-    "Log in to SnakeDen",
-  );
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 }
 
 export const title = (page: Page, name: string) =>
