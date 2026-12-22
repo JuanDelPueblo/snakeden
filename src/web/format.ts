@@ -1,0 +1,88 @@
+import type { Usage } from "@/core/types.ts";
+
+/** The device's own English if it has one, so that times look the way the person is used to. */
+const locale = navigator.language?.startsWith("en") ? navigator.language : "en";
+
+const byteUnits = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"];
+
+/** Counts in thousands, like the label on a disk: 4_000_000_000_000 is "4 TB". */
+export function formatBytes(bytes: number): string {
+  return formatSize(bytes, 1000);
+}
+
+/** Memory is sold in steps of 1024: a machine with 32 GB has 34_359_738_368 bytes. */
+export function formatMemory(bytes: number): string {
+  return formatSize(bytes, 1024);
+}
+
+function formatSize(bytes: number, base: number): string {
+  let value = bytes;
+  let step = 0;
+  while (value >= base && step < byteUnits.length - 1) {
+    value /= base;
+    step += 1;
+  }
+  if (step === 0) return `${Math.round(value)} B`;
+  return new Intl.NumberFormat(locale, {
+    style: "unit",
+    unit: byteUnits[step],
+    unitDisplay: "short",
+    maximumFractionDigits: value < 10 ? 1 : 0,
+  }).format(value);
+}
+
+/** From 0 to 1, as a whole percentage. */
+export function formatPercent(share: number): string {
+  return new Intl.NumberFormat(locale, { style: "percent" }).format(share);
+}
+
+export function share({ usedBytes, totalBytes }: Usage): number {
+  return totalBytes > 0 ? Math.min(usedBytes / totalBytes, 1) : 0;
+}
+
+export function formatDate(iso: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(iso));
+}
+
+const spans = [
+  ["day", 86_400_000],
+  ["hour", 3_600_000],
+  ["minute", 60_000],
+] as const;
+
+/** "just now", "5 min ago", "in 3 hr" or "yesterday". */
+export function formatRelative(at: number, now: number): string {
+  const difference = at - now;
+  for (const [unit, length] of spans) {
+    if (Math.abs(difference) >= length) {
+      return new Intl.RelativeTimeFormat("en-GB", {
+        numeric: "auto",
+        style: "short",
+      }).format(Math.trunc(difference / length), unit);
+    }
+  }
+  return difference > 0 ? "in a moment" : "just now";
+}
+
+/** The two largest units, for example "3 days 4 hr" or "12 sec". */
+export function formatDuration(milliseconds: number): string {
+  let rest = Math.max(milliseconds, 0);
+  const parts: string[] = [];
+  for (const [unit, length] of [...spans, ["second", 1000] as const]) {
+    const count = Math.floor(rest / length);
+    rest -= count * length;
+    if (count > 0 && parts.length < 2) {
+      parts.push(
+        new Intl.NumberFormat("en", {
+          style: "unit",
+          unit,
+          unitDisplay: "short",
+        }).format(count),
+      );
+    }
+  }
+  return parts.join(" ") || "under a second";
+}

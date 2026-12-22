@@ -15,7 +15,8 @@
     "check:format": "bun fmt --no-script --check",
     "check:private": "bun scripts/check-private.ts",
     "test": "bun test",
-    "test:komodo": "KOMODO_TEST=1 bun test src/drivers/komodo/komodo.test.ts"
+    "test:komodo": "KOMODO_TEST=1 bun test src/drivers/komodo/komodo.test.ts",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",

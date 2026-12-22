@@ -1,0 +1,215 @@
+/**
+ * The state that every screen shows. One event stream fills it, and the last known state stays in
+ * the browser, so that the app opens at once and also without a connection.
+ */
+import { useSyncExternalStore } from "react";
+import type { DenState, Operation } from "@/core/types.ts";
+
+export type Live = {
+  /** "unknown" until the den has answered for the first time. */
+  session: "unknown" | "in" | "out";
+  /** Whether the stream is open now. */
+  connected: boolean;
+  /** When the den last said anything. What is on screen is at least as new as this. */
+  heardAt: number | undefined;
+};
+
+const storageKey = "den";
+/** The den says something at least every 20 seconds, so a longer silence means that the line is dead. */
+const silenceMs = 45_000;
+const longestWaitMs = 30_000;
+
+const stored = readStored();
+let live: Live = {
+  session: stored ? "in" : "unknown",
+  connected: false,
+  heardAt: stored?.at,
+};
+/** What the den sent, and what screens see of it. */
+let sent: Partial<DenState> = stored?.state ?? {};
+let shown: Partial<DenState> = sent;
+
+let stream: EventSource | undefined;
+let retry: ReturnType<typeof setTimeout> | undefined;
+let failures = 0;
+/** The last sign of life from the stream, or the moment of trying to open it. */
+let aliveAt = 0;
+
+const listeners = new Set<() => void>();
+
+export function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** One key of the live state. It is undefined until the den knows it, which is when to show a skeleton. */
+export function useDen<K extends keyof DenState>(
+  key: K,
+): DenState[K] | undefined {
+  return useSyncExternalStore(subscribe, () => shown[key]);
+}
+
+export function useLive(): Live {
+  return useSyncExternalStore(subscribe, () => live);
+}
+
+/** The change that is being made to an app, VM, automation or config source right now, if any. */
+export function useRunningOperation(targetId: string): Operation | undefined {
+  return useDen("operations")?.find(
+    ({ status, target }) => status === "running" && target.id === targetId,
+  );
+}
+
+export function readDen(): Partial<DenState> {
+  return shown;
+}
+
+/** Opens the stream now, whether or not one is open or about to be tried again. */
+export function connect() {
+  clearTimeout(retry);
+  stream?.close();
+  if (live.connected) update({ connected: false });
+  const current = new EventSource("/api/events");
+  stream = current;
+  aliveAt = Date.now();
+
+  current.addEventListener("open", () => {
+    failures = 0;
+    heard();
+  });
+  current.addEventListener("heartbeat", heard);
+  current.addEventListener("state", (event: MessageEvent<string>) => {
+    receive(JSON.parse(event.data) as Partial<DenState>);
+  });
+  // The browser's own retry has no backoff and gives up on some errors, so `lose` does it.
+  current.addEventListener("error", () => {
+    if (stream === current) void lose();
+  });
+}
+
+/** Forgets everything about the den on this device and shows the login. */
+export function endSession() {
+  clearTimeout(retry);
+  stream?.close();
+  stream = undefined;
+  sent = {};
+  shown = sent;
+  localStorage.removeItem(storageKey);
+  update({ session: "out", connected: false, heardAt: undefined });
+}
+
+function heard() {
+  aliveAt = Date.now();
+  update({ session: "in", connected: true, heardAt: aliveAt });
+}
+
+function receive(change: Partial<DenState>) {
+  sent = { ...sent, ...change };
+  shown = keepKnown(sent, shown);
+  heard();
+  storeSoon();
+}
+
+/**
+ * A den that has just started sends empty lists for the systems that haven't answered yet. Such a
+ * list doesn't mean that there is nothing, so what was known before stays.
+ */
+export function keepKnown(
+  next: Partial<DenState>,
+  before: Partial<DenState>,
+): Partial<DenState> {
+  const { connections = [] } = next;
+  if (connections.every(({ answeredAt }) => answeredAt)) return next;
+  const waiting = connections.some(({ state }) => state === "connecting");
+  const known: Partial<DenState> = { ...next };
+  for (const key of Object.keys(next) as (keyof DenState)[]) {
+    if (next[key]?.length !== 0) continue;
+    if (before[key]?.length || waiting) {
+      Object.assign(known, { [key]: before[key] });
+    }
+  }
+  return known;
+}
+
+async function lose() {
+  stream?.close();
+  stream = undefined;
+  update({ connected: false });
+  // The browser doesn't say why a stream was refused, so ask whether it was the session.
+  const answer = await fetch("/api/session", {
+    signal: AbortSignal.timeout(10_000),
+  })
+    .then(async (response) => {
+      if (!response.ok) return undefined;
+      return (await response.json()) as { loggedIn: boolean };
+    })
+    .catch(() => undefined);
+  if (stream) return;
+  if (answer?.loggedIn === false) return endSession();
+
+  // Without anything to show, the login is the only useful screen.
+  if (live.session === "unknown") update({ session: "out" });
+  const wait = Math.min(1000 * 2 ** failures, longestWaitMs);
+  failures += 1;
+  clearTimeout(retry);
+  retry = setTimeout(connect, wait * (0.75 + Math.random() / 2));
+}
+
+function update(change: Partial<Live>) {
+  live = { ...live, ...change };
+  for (const listener of listeners) listener();
+}
+
+/** Phones close connections in the background without telling the page. */
+function checkConnection() {
+  if (document.visibilityState !== "visible" || live.session === "out") return;
+  if (!stream || Date.now() - aliveAt > silenceMs) connect();
+}
+
+export function startLive() {
+  connect();
+  addEventListener("online", checkConnection);
+  addEventListener("offline", () => {
+    if (live.session === "in") void lose();
+  });
+  document.addEventListener("visibilitychange", () => {
+    checkConnection();
+    if (document.visibilityState === "hidden") store();
+  });
+  setInterval(() => {
+    if (stream && Date.now() - aliveAt > silenceMs) void lose();
+  }, 5000);
+  window.addEventListener("storage", (event) => {
+    // Another tab logged out.
+    if (event.key === storageKey && event.newValue === null) endSession();
+  });
+}
+
+let storing: ReturnType<typeof setTimeout> | undefined;
+
+function storeSoon() {
+  storing ??= setTimeout(store, 5000);
+}
+
+function store() {
+  clearTimeout(storing);
+  storing = undefined;
+  if (live.session !== "in" || live.heardAt === undefined) return;
+  try {
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({ at: live.heardAt, state: shown }),
+    );
+  } catch {
+    // The browser is out of space. The app works without a stored copy.
+  }
+}
+
+function readStored(): { at: number; state: Partial<DenState> } | undefined {
+  try {
+    const text = localStorage.getItem(storageKey);
+    return text === null ? undefined : JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}

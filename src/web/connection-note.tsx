@@ -1,0 +1,49 @@
+import { CloudOffIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+import { RelativeTime } from "@/web/components/relative-time.tsx";
+import { connect, useLive } from "@/web/live.ts";
+
+/** Most breaks in the connection heal before anyone would have read about them. */
+const patienceMs = 2000;
+
+/** Says that the connection is lost and how old everything on screen is. */
+export function ConnectionNote() {
+  const { connected, heardAt } = useLive();
+  const [lost, setLost] = useState(false);
+
+  useEffect(() => {
+    if (connected) {
+      setLost(false);
+      return;
+    }
+    const timer = setTimeout(() => setLost(true), patienceMs);
+    return () => clearTimeout(timer);
+  }, [connected]);
+
+  return (
+    <div role="status">
+      {lost && !connected && (
+        <div className="flex items-center justify-center gap-2 border-y bg-warning-surface px-4 py-1 animate-in fade-in-0">
+          <CloudOffIcon aria-hidden className="size-4 shrink-0 text-warning" />
+          <span>
+            Not connected.
+            {heardAt !== undefined && (
+              <>
+                {" "}
+                Last updated{" "}
+                <RelativeTime at={new Date(heardAt).toISOString()} />.
+              </>
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={connect}
+            className="min-h-7 rounded-md px-1.5 font-medium whitespace-nowrap underline underline-offset-3"
+          >
+            Try again
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
