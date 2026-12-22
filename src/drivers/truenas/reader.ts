@@ -14,6 +14,7 @@ import {
   poolContents,
   poolUsage,
 } from "./contents.ts";
+import { createMemory } from "./memory.ts";
 import {
   type DateReply,
   type DiskReply,
@@ -83,7 +84,13 @@ export function createReader(
   let temperatures: Temperatures = {};
   let vmDisks = new Map<string, string>();
   let reported: AlertReply[] = [];
-  let dismissals = new Map<string, number>();
+  // TrueNAS doesn't tell when an alert was dismissed.
+  const memory = createMemory<number>(
+    database,
+    `dismissals ${source}`,
+    "when alerts were dismissed",
+  );
+  let dismissals = new Map(memory.entries);
   /** Dismissed alerts that count again, also while their task runs once more, by uuid. */
   const reopened = new Set<string>();
   let taskAlerts: TaskAlert[] = [];
@@ -221,6 +228,7 @@ export function createReader(
           return at === undefined ? [] : [[uuid, at] as const];
         }),
       );
+      memory.save(dismissals);
       for (const uuid of reopened) {
         const was = before.get(uuid);
         const alert = reported.find((one) => one.uuid === uuid);

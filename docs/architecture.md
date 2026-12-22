@@ -319,7 +319,7 @@ Every event has a key. News with the same key changes the entry in the inbox and
 - An automation gives one notification for each failed run. Failures from before the last 24 hours are left out, so the first start of the den doesn't repeat old ones. A run that was started in SnakeDen is reported as a change instead.
 - When the clock jumps, everything starts to last anew. A new time neither makes an outage look long nor hides one.
 
-The inbox is on disk, so a restart repeats nothing. TrueNAS does not tell since when a backup is stuck, so its driver keeps that in the `preferences` table.
+The inbox is on disk, so a restart repeats nothing. TrueNAS does not tell since when a backup is stuck or when an alert was dismissed, so its driver keeps both in the `preferences` table.
 
 A full disk stops the inbox and the queue. When the den can't save news because of that, it sends "SnakeDen's disk is full" to every device without them, and sets `diskIsFull` in the live state, which shows it on Home. News that comes in meanwhile is saved and sent once there is space again, if it is still true then. A device that heard about the full disk also hears when it has been over for 30 seconds. All of this counts as `critical`.
 
