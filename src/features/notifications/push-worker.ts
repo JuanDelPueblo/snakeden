@@ -107,8 +107,8 @@ async function open(
   notification.close();
   const { id, open = "/", links } = notification.data ?? {};
   const address = action === "" ? open : (links?.[Number(action)]?.url ?? open);
-  await openAddress(new URL(address, location.origin));
   // Opening comes first, because the browser allows it only right after the tap.
+  await openAddress(new URL(address, location.origin));
   if (id !== undefined) {
     await post("/api/notifications/read", { ids: [id] }).catch(() => {
       // Without the den it stays unread.
@@ -117,26 +117,23 @@ async function open(
 }
 
 async function openAddress({ href, origin }: URL): Promise<void> {
-  if (origin === location.origin) {
-    const windows = await worker.clients.matchAll({
-      type: "window",
-      includeUncontrolled: true,
-    });
-    const window =
-      windows.find(({ url }) => url === href) ??
-      windows.find(({ focused }) => focused) ??
-      windows[0];
-    try {
-      if (window) {
-        await window.focus();
-        if (window.url !== href) await window.navigate(href);
-        return;
-      }
-    } catch {
-      // A window that another version of the app opened can't be sent to another page.
-    }
+  // A tap allows either one focus or one new window. So this must not try a window that can't be
+  // sent to another page, such as one that opened before this worker was there. The browser leaves
+  // those out of this list.
+  const windows =
+    origin === location.origin
+      ? await worker.clients.matchAll({ type: "window" })
+      : [];
+  const window =
+    windows.find(({ url }) => url === href) ??
+    windows.find(({ focused }) => focused) ??
+    windows[0];
+  if (!window) {
+    await worker.clients.openWindow(href);
+    return;
   }
-  await worker.clients.openWindow(href);
+  await window.focus();
+  if (window.url !== href) await window.navigate(href);
 }
 
 /** The browser replaced the subscription, so the den has to learn the new one. */
