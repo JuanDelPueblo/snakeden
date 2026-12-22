@@ -1,0 +1,247 @@
+import type { Types } from "komodo_client";
+import {
+  type AppsDriver,
+  type DriverUpdate,
+  Problem,
+  type Report,
+} from "../../core/drivers.ts";
+import {
+  type Client,
+  connect,
+  connectionProblem,
+  isRefusal,
+  requestProblem,
+} from "./api.ts";
+import type { KnownApp } from "./apps.ts";
+import { changeApp, finish, runAutomation } from "./changes.ts";
+import { readableName } from "./labels.ts";
+import { followLogs } from "./logs.ts";
+import { createReader, type MachineEntry } from "./read.ts";
+import { sleep } from "./time.ts";
+
+type Options = {
+  url: string;
+  key: string;
+  secret: string;
+  machines: MachineEntry[];
+};
+
+/**
+ * What the den reads together. The websocket tells about changes that Komodo makes, but not about a
+ * container that stops by itself or a commit in Git, so every part is also read again after a while.
+ * Komodo answers these from memory and its database, and looks at the machines every 15 seconds.
+ */
+const intervals = { apps: 30_000, automations: 300_000, config: 300_000 };
+type Part = keyof typeof intervals;
+const parts = Object.keys(intervals) as Part[];
+
+/** While something starts, a look every few seconds shows when it's ready. */
+const startingInterval = 5000;
+/** For this long after Komodo's own start, it may still wait for its machines to connect. */
+const settlingTime = 60_000;
+/** One change in Komodo sends several messages within moments. */
+const settleTime = 300;
+const longestWait = 60_000;
+
+export function komodoDriver(options: Options): AppsDriver {
+  const client = connect(options.url, options.key, options.secret);
+  const reader = createReader(client, options.machines);
+  const due: Record<Part, number> = { apps: 0, automations: 0, config: 0 };
+  let wake = () => {};
+
+  function readSoon(part: Part) {
+    due[part] = Math.min(due[part], Date.now() + settleTime);
+    wake();
+  }
+
+  /** Reads and reports until something fails. */
+  async function stayConnected(report: Report, signal: AbortSignal) {
+    const connectedAt = Date.now();
+    checkVersion((await client.read("GetVersion", {})).version);
+    for (const part of parts) due[part] = 0;
+    const socket = openSocket(client, {
+      // A change can be missed between two sockets.
+      onOpen: () => parts.forEach(readSoon),
+      onChange: (target) => affectedParts(target).forEach(readSoon),
+      onClose: () => readSoon("apps"),
+    });
+    try {
+      while (!signal.aborted) {
+        const now = parts.filter((part) => due[part] <= Date.now());
+        if (now.length > 0) {
+          for (const part of now) due[part] = Date.now() + intervals[part];
+          // Alerts and config use the names of apps, so apps go first.
+          const update: DriverUpdate = { connection: { state: "connected" } };
+          if (now.includes("apps")) Object.assign(update, await reader.apps());
+          await Promise.all([
+            now.includes("automations") &&
+              reader.automations().then((automations) => {
+                update.automations = automations;
+              }),
+            now.includes("config") &&
+              reader.configSources().then((configSources) => {
+                update.configSources = configSources;
+              }),
+          ]);
+          if (signal.aborted) return;
+          report(update);
+          if (
+            update.apps?.some(({ state }) => state === "starting") ||
+            (Date.now() - connectedAt < settlingTime &&
+              update.machines?.some(({ online }) => !online))
+          ) {
+            due.apps = Math.min(due.apps, Date.now() + startingInterval);
+          }
+          socket.reopenIfClosed();
+        }
+        const pause = new AbortController();
+        wake = () => pause.abort();
+        const next = Math.min(...parts.map((part) => due[part]));
+        await sleep(
+          Math.max(0, next - Date.now()),
+          AbortSignal.any([signal, pause.signal]),
+        );
+      }
+    } finally {
+      socket.close();
+    }
+  }
+
+  function findApp(id: string): KnownApp {
+    const app = reader.knownApps().find((app) => app.id === id);
+    if (!app) throw new Problem("This app isn't there any more.", 404);
+    return app;
+  }
+
+  return {
+    id: "komodo",
+    name: "Apps",
+
+    async run(report, signal) {
+      let wait = 1000;
+      while (!signal.aborted) {
+        const connectedReport: Report = (update) => {
+          wait = 1000;
+          report(update);
+        };
+        try {
+          await stayConnected(connectedReport, signal);
+        } catch (error) {
+          if (signal.aborted) return;
+          const problem = connectionProblem(error);
+          report({ connection: { state: "failed", problem } });
+          if (isRefusal(error)) wait = longestWait;
+          await sleep(wait, signal);
+          wait = Math.min(wait * 2, longestWait);
+        }
+      }
+    },
+
+    async changeApp(appId, action, progress) {
+      try {
+        await changeApp(client, findApp(appId), action, progress);
+      } finally {
+        readSoon("apps");
+      }
+    },
+
+    appLogs: (appId, lines, signal) =>
+      followLogs(client, () => findApp(appId), lines, signal),
+
+    async runAutomation(id, progress) {
+      try {
+        await runAutomation(client, id, reader.automationName(id), progress);
+      } finally {
+        readSoon("automations");
+      }
+    },
+
+    // Komodo answers from its last look at Git when that is less than five seconds old.
+    async checkConfig(sync) {
+      try {
+        await client.write("RefreshResourceSyncPending", { sync });
+      } catch (error) {
+        throw requestProblem(
+          error,
+          `Couldn't check ${readableName(sync)} for changes.`,
+        );
+      } finally {
+        readSoon("config");
+      }
+    },
+
+    async applyConfig(sync, progress) {
+      progress.step("Applying the changes");
+      try {
+        await finish(
+          client,
+          () => client.execute("RunSync", { sync }),
+          `Couldn't apply ${readableName(sync)}.`,
+        );
+      } finally {
+        parts.forEach(readSoon);
+      }
+    },
+  };
+}
+
+function checkVersion(version: string) {
+  const [major = 0, minor = 0] = version.split(".").map(Number);
+  if (major < 2 || (major === 2 && minor < 3)) {
+    throw new Problem(
+      `Komodo ${version} is too old for SnakeDen. Update it to 2.3 or later.`,
+    );
+  }
+}
+
+/**
+ * Komodo sends a message for each step of each change. A closed socket isn't a problem by itself: the
+ * regular reads go on, and tell whether Komodo still answers.
+ */
+function openSocket(
+  client: Client,
+  on: {
+    onOpen: () => void;
+    onChange: (target: Types.ResourceTarget["type"]) => void;
+    onClose: () => void;
+  },
+) {
+  let stopped = false;
+  let openedAt = 0;
+  let socket = open();
+  function open() {
+    openedAt = Date.now();
+    return client.get_update_websocket({
+      on_login: on.onOpen,
+      on_update: ({ target }) => on.onChange(target.type),
+      on_close: () => {
+        if (!stopped) on.onClose();
+      },
+    });
+  }
+  return {
+    reopenIfClosed() {
+      const closed = socket.readyState === WebSocket.CLOSED;
+      if (closed && Date.now() - openedAt > intervals.apps) socket = open();
+    },
+    close() {
+      stopped = true;
+      socket.close();
+    },
+  };
+}
+
+function affectedParts(target: Types.ResourceTarget["type"]): Part[] {
+  switch (target) {
+    case "Procedure":
+    case "Action":
+      return ["automations"];
+    case "ResourceSync":
+      // Applying the config can change everything.
+      return parts;
+    case "Repo":
+      return ["config"];
+    default:
+      return ["apps"];
+  }
+}

@@ -61,7 +61,24 @@ export type AppService = {
   state: RunState;
 };
 
-export type AppLink = { label: string; url: string };
+export type AppLink = {
+  label: string;
+  url: string;
+  /**
+   * Set when the link opens a part of the app that people know by its own name, such as Sonarr in an
+   * app called Media. `label` is then that name, and the link gets a tile of its own in place of a
+   * tile for the app. Actions still change the whole app.
+   */
+  tile?: AppTile;
+};
+export type AppTile = {
+  /** The name of the `AppService` behind the link, which has its own state. */
+  service: string;
+  description?: string;
+  /** A full address of an image. */
+  icon?: string;
+  group?: string;
+};
 export type AppAction = "start" | "stop" | "restart" | "update";
 
 /** A link to something that is not an app, such as a router's own web page. */
