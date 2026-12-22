@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import type { Client } from "./api.ts";
+import type { ConfigRepo } from "./files.ts";
 import { createReader } from "./read.ts";
 
 const machines = [
@@ -11,6 +12,7 @@ const patienceMs = 20;
 function setUp(
   inspect: (name: string) => Promise<Record<string, string>>,
   more: Record<string, () => unknown> = {},
+  repo?: ConfigRepo,
 ) {
   const ids: Record<string, string> = { films: "1", music: "2" };
   const containers = () =>
@@ -53,7 +55,7 @@ function setUp(
     },
   } as unknown as Client;
   let news = 0;
-  const reader = createReader(client, machines, () => news++, patienceMs);
+  const reader = createReader(client, machines, () => news++, patienceMs, repo);
   const app = async (id: string) =>
     (await reader.apps()).apps?.find((one) => one.id === `home-server/${id}`);
   return { ids, asked, app, reader, news: () => news };
@@ -170,4 +172,86 @@ test("a restart of a machine shows even when nobody saw it offline", async () =>
   const clock = spyOn(Date, "now").mockImplementation(() => later);
   expect(await startedAt()).toBe("2026-05-20T03:00:00.000Z");
   clock.mockRestore();
+});
+
+test("an app has files in Git only while its linked repository follows the newest commit", async () => {
+  const linked = { _id: { $oid: "r1" }, name: "apps", config: { commit: "" } };
+  const { reader } = setUp(
+    async () => ({}),
+    {
+      ListStacks: () => [
+        {
+          id: "films",
+          name: "films",
+          info: {
+            server_id: "s1",
+            swarm_id: "",
+            state: "running",
+            services: [],
+            linked_repo: "r1",
+            git_provider: "github.com",
+            repo: "example/homelab",
+            branch: "main",
+          },
+        },
+      ],
+      ListFullStacks: () => [
+        {
+          name: "films",
+          config: { linked_repo: "r1", run_directory: "films" },
+        },
+      ],
+      ListFullRepos: () => [linked],
+    },
+    { name: "example/homelab" },
+  );
+  const files = async () => (await reader.apps()).appFiles;
+  expect(await files()).toEqual([
+    {
+      appId: "home-server/films",
+      files: ["example/homelab@main:films/compose.yaml"],
+    },
+  ]);
+  linked.config.commit = "abc";
+  expect(await files()).toEqual([]);
+});
+
+test("a file that an app on an unlisted machine uses too has two owners", async () => {
+  const stack = (name: string, server: string, template = false) => ({
+    id: `${name}-id`,
+    name,
+    template,
+    info: {
+      server_id: server,
+      swarm_id: "",
+      state: "running",
+      services: [],
+      git_provider: "github.com",
+      repo: "example/homelab",
+      branch: "main",
+    },
+  });
+  const stacks = [
+    stack("films", "s1"),
+    stack("films-attic", "s2"),
+    // Nothing runs from a template.
+    stack("films-template", "s1", true),
+  ];
+  const { reader } = setUp(
+    async () => ({}),
+    {
+      ListStacks: () => stacks,
+      ListFullStacks: () =>
+        stacks.map(({ name }) => ({
+          name,
+          config: { run_directory: "films" },
+        })),
+    },
+    { name: "example/homelab" },
+  );
+  const files = ["example/homelab@main:films/compose.yaml"];
+  expect((await reader.apps()).appFiles).toEqual([
+    { appId: "home-server/films", files },
+    { appId: "films-attic-id", files },
+  ]);
 });

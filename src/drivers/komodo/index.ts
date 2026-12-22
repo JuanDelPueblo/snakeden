@@ -205,6 +205,17 @@ export function komodoDriver(
       }
     },
 
+    async checkFiles(appId) {
+      const app = reader.knownApps().find(({ id }) => id === appId);
+      if (!app) return;
+      try {
+        await client.write("RefreshStackCache", { stack: app.komodoName });
+        readSoon("apps");
+      } catch {
+        // The last answer stays, and an update asks again before it changes anything.
+      }
+    },
+
     appLogs: (appId, lines, signal) =>
       followLogs(client, () => findApp(appId), lines, signal),
 

@@ -14,10 +14,10 @@ const good = [
   A: 1
   B: true
   C:
-  D: "\${X:-a}\${Y:?no \${Z}}$$1$W"`),
+  D: "\${X:-a}\${Y:?no \${Z}}$$1$W 5$"`),
   app(`environment: [A=1, B, "C=", D==]`),
   app(
-    `ports: [80, "8080:80", "127.0.0.1:53:53/udp", "3000-3005:3000-3005", "[::1]:80:80", ":81"]`,
+    `ports: [80, "8080:80", "127.0.0.1:53:53/udp", "3000-3005:3000-3005", "[::1]:80:80", "0.0.0.0:82:82"]`,
   ),
   app(
     `volumes: [/a:/b, ./c:/d:ro, "~/e:/f", data:/g, /h, "\${X}:/i:rw,z"]`,
@@ -29,27 +29,27 @@ depends_on: { db: { condition: service_started } }
 secrets: [key, { source: key, target: other }]`,
     "  db: { build: . }\nnetworks: { web: }\nsecrets: { key: { file: ./key } }",
   ),
-  `x-base: &base\n  image: a\n  cost: 5 $\nservices:\n  one:\n    <<: *base\n    cost: !reset null\n`,
-].map((text) => text.replaceAll(/\n    cost: .*|\n  cost: 5 \$/g, ""));
+  `x-base: &base\n  image: a\nservices:\n  one:\n    <<: *base\n`,
+];
 
 /** What Compose refuses, with the line that it is about. */
 const bad: [string, number | undefined, RegExp][] = [
-  [app("environment:\n  A: 1\n   B: 2"), 6, /spaces|valid/],
+  [app("environment:\n  A: 1\n   B: 2"), 5, /spaces/],
   [app("environment:\n  A: 1\n  A: 2"), 6, /twice/],
   [app("environment:\n\tA: 1"), 5, /tab/],
   [app('environment:\n  A: "1'), 6, /missing/],
   [app("enviroment:\n  A: 1"), 4, /know "enviroment"/],
-  [app("environment:\n  A: 5$"), 5, /dollar/],
-  [app("environment:\n  A: ${1}"), 5, /dollar/],
+  [app("environment:\n  A: x${"), 5, /kept elsewhere/],
+  [app("environment:\n  A: ${1}"), 5, /kept elsewhere/],
+  [app("environment:"), 4, /empty/],
+  [app("volumes:"), 4, /empty/],
   [app("environment:\n  A: [1]"), 5, /single text/],
   [app("environment: text"), 4, /list of settings/],
   [app("environment:\n  - A: 1"), 5, /NAME=value/],
   [app("ports:\n  - 80\n  - 80000:80"), 6, /65535/],
   [app("ports:\n  - web"), 5, /8080:80/],
   [app("ports: 80"), 4, /list/],
-  [app("volumes:\n  - a:/b"), 5, /neither/],
-  [app("volumes:\n  - /a:b"), 5, /slash/],
-  [app("volumes:\n  - /a:/b\n  - /c:/b"), 6, /Two entries/],
+  [app("volumes:\n  - other:/b"), 5, /neither/],
   [app("volumes:\n  - /a:/b:ro:x"), 5, /look like/],
   [app("depends_on: [db]"), 4, /no service "db"/],
   [app("networks:\n  web:"), 5, /no network "web"/],
@@ -61,12 +61,18 @@ const bad: [string, number | undefined, RegExp][] = [
   ["", undefined, /list of services/],
 ];
 
+/** These get past Compose, and then Docker refuses to start the app. */
+const badForDocker: typeof bad = [
+  [app("volumes:\n  - /a:b"), 5, /slash/],
+  [app("volumes:\n  - /a:/b\n  - /c:/b"), 6, /Two entries/],
+];
+
 test("nothing is said about a file that Compose accepts", () => {
   for (const text of good) expect(check(text), text).toEqual([]);
 });
 
 test("a file that Compose refuses is refused with its line", () => {
-  for (const [text, line, sentence] of bad) {
+  for (const [text, line, sentence] of [...bad, ...badForDocker]) {
     const mistakes = check(text);
     expect(mistakes, text).not.toBeEmpty();
     expect(mistakes[0], text).toStartWith(`${line}: `);
@@ -97,7 +103,7 @@ test.skipIf(!process.env.COMPOSE_TEST)(
 test("a mistake that was there before doesn't stand in the way", () => {
   const before = app("newer_thing: 1\nenvironment:\n  A: 1");
   expect(check(before.replace("A: 1", "A: 2"), before)).toEqual([]);
-  expect(check(before.replace("A: 1", "A: 2$"), before)).toHaveLength(1);
+  expect(check(before.replace("A: 1", "A: ${"), before)).toHaveLength(1);
 });
 
 test("files of one app may name what another one of them defines", () => {

@@ -35,7 +35,7 @@ afterEach(async () => {
 });
 
 /** Starts a den's driver. A second one with the same database is the den after a restart. */
-function startDriver(options: { token?: string } = {}) {
+function startDriver(options: { token?: string; bot?: string } = {}) {
   const driver = githubDriver(
     {
       repo,
@@ -130,6 +130,15 @@ test("only the bot can propose, and only in the repository itself", async () => 
   expect(den.state.updates).toEqual([]);
 });
 
+test("a repository that got a new name on GitHub still has its versions", async () => {
+  github.rename("Example/servers");
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  await den.accept(id, commit);
+  expect(await github.file(films)).toContain("10.11.5");
+});
+
 test("what speaks against a proposal is said before anyone tries, and refused again", async () => {
   const completed = { workflow_id: 1, event: "push", status: "completed" };
   const cases: [string, () => Promise<string>][] = [
@@ -198,6 +207,59 @@ test("what speaks against a proposal is said before anyone tries, and refused ag
     });
   }
 }, 20_000);
+
+test("a new version with another change in the same file is shown, but not accepted", async () => {
+  const commit = await proposeFilms("10.11.5", {
+    files: {
+      [films]: `${compose("jellyfin/jellyfin:10.11.5")}    privileged: true\n`,
+    },
+  });
+  await github.propose(13, {
+    files: { [photos]: compose("elsewhere/photos:v2.4.1") },
+  });
+  const den = startDriver();
+  const updates = await den.until((all) => all.length === 2);
+  const problem = "It changes more than versions, so look at it first.";
+  expect(updates).toMatchObject([
+    { problem, changes: [{ service: "app", from: "10.11.4", to: "10.11.5" }] },
+    {
+      problem,
+      changes: [
+        { from: "example/photos:v2.4.1", to: "elsewhere/photos:v2.4.1" },
+      ],
+    },
+  ]);
+  await expect(den.accept(id, commit)).rejects.toThrow(problem);
+  expect(github.mergeBodies).toEqual([]);
+});
+
+test("a text names Renovate only where Renovate is the bot", async () => {
+  await proposeFilms("10.11.5", { author: "my-bot" });
+  await github.push("main", { [films]: compose("jellyfin/jellyfin:10.12.0") });
+  const den = startDriver({ bot: "my-bot" });
+  const [update] = await den.until((all) => all.length > 0);
+  expect(update?.problem).toEndWith("Wait until the bot has renewed it.");
+});
+
+test("a new commit without checks waits, because its checks may not have begun", async () => {
+  const problem = "Its checks are still running.";
+  github.setTime(Date.now() - 60_000);
+  const young = await proposeFilms();
+  github.setTime(Date.now() - 180_000);
+  await github.propose(13, {
+    files: { [photos]: compose("example/photos:v2.4.2") },
+  });
+  const den = startDriver();
+  const updates = await den.until((all) => all.length === 2);
+  const find = (number: number) =>
+    updates.find((one) => one.id === `${repo}#${number}`);
+  expect(find(12)).toMatchObject({ problem, waiting: true });
+  expect(find(13)?.problem).toBeUndefined();
+  await expect(den.accept(id, young)).rejects.toThrow(problem);
+
+  github.setStatuses(young, [{ context: "ci", state: "success" }]);
+  await den.accept(id, young);
+});
 
 test("a check that no list shows still keeps a version out", async () => {
   const commit = await proposeFilms();
@@ -269,6 +331,38 @@ test("a commit that came after the person looked isn't accepted", async () => {
   await den.until((all) => all.every(({ accepted }) => !accepted));
 });
 
+test("a change that was taken back from Git doesn't return with a version", async () => {
+  const both = (app: string, database: string) =>
+    `${compose(`jellyfin/jellyfin:${app}`)}  database:\n    image: postgres:${database}\n`;
+  await github.push("main", { [films]: both("10.11.4", "17.1") });
+  // The bot starts from the newest commit, and then someone takes that commit back.
+  await github.push("main", {
+    [photos]: `${compose("example/photos:v2.4.1")}    privileged: true\n`,
+  });
+  const first = await github.propose(12, {
+    files: { [films]: both("10.11.5", "17.1") },
+  });
+  const den = startDriver();
+  await den.until(([one]) => one !== undefined && !one.problem);
+  await github.dropCommit();
+  await expect(den.accept(id, first)).rejects.toThrow("Look at it");
+  await den.until(([one]) => one?.problem !== undefined);
+
+  await github.push("main", { [films]: both("10.11.4", "17.2") });
+  const second = await github.propose(13, {
+    files: { [films]: both("10.11.5", "17.2") },
+  });
+  const other = `${repo}#13`;
+  const find = (all: ProposedUpdate[]) => all.find((one) => one.id === other);
+  const next = startDriver();
+  expect(find(await next.until((all) => Boolean(find(all))))?.changes) //
+    .toHaveLength(1);
+  await github.dropCommit();
+  await expect(next.accept(other, second)).rejects.toThrow("has changed since");
+  await next.until((all) => find(all)?.changes.length === 2);
+  expect(github.mergeBodies).toEqual([]);
+});
+
 test("a merge whose answer got lost counts, and a new den knows of it", async () => {
   const commit = await proposeFilms();
   const den = startDriver();
@@ -292,6 +386,24 @@ test("a merge whose answer got lost counts, and a new den knows of it", async ()
   });
   await next.accept(id, commit);
   expect(github.mergeBodies).toHaveLength(1);
+});
+
+test("an answer that breaks off in the middle is no answer", async () => {
+  const half = () => new Response('{"merged": tr');
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  github.intercept((name, go) =>
+    name.startsWith("PUT") ? go().then(half) : undefined,
+  );
+  await den.accept(id, commit);
+  expect(den.state.updates).toMatchObject([{ id, accepted: true }]);
+  await den.end();
+
+  github.intercept(() => Promise.resolve(half()));
+  expect((await startDriver().connection())?.problem).toContain(
+    "GitHub doesn't answer.",
+  );
 });
 
 test("GitHub that goes silent after the merge is asked again later", async () => {
@@ -338,6 +450,29 @@ test("a den that ended during the merge finds out how it went", async () => {
   const now = await next.until((all) => all.length === 2);
   expect(now.find((one) => one.id === id)?.accepted).toBe(true);
   expect(now.find((one) => one.id !== id)?.accepted).toBeUndefined();
+});
+
+test("a version that never ran stops waiting once a newer one is accepted", async () => {
+  const first = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  await den.accept(id, first);
+  // Its image doesn't exist, for example, and the next one comes soon.
+  const second = await github.propose(13, {
+    files: { [films]: compose("jellyfin/jellyfin:10.11.6") },
+  });
+  const third = await github.propose(14, {
+    files: { [photos]: compose("example/photos:v2.4.2") },
+  });
+  const next = startDriver();
+  await next.until((all) => all.length === 3);
+  await next.accept(`${repo}#14`, third);
+  expect(next.state.updates).toHaveLength(3);
+  await next.accept(`${repo}#13`, second);
+  expect(next.state.updates?.map((one) => one.id).toSorted()).toEqual([
+    `${repo}#13`,
+    `${repo}#14`,
+  ]);
 });
 
 test("a version that Git doesn't have anymore stops waiting", async () => {
@@ -400,6 +535,18 @@ test("a wrong token, missing rights and a missing repository are explained", asy
       Response.json(
         { message: "API rate limit exceeded" },
         { status: 403, headers: { "x-ratelimit-remaining": "0" } },
+      ),
+    ),
+  );
+  expect((await startDriver().connection())?.problem).toContain(
+    "fewer requests",
+  );
+  // The second limit has no such header, only its text.
+  github.intercept(() =>
+    Promise.resolve(
+      Response.json(
+        { message: "You have exceeded a secondary rate limit." },
+        { status: 403, headers: { "x-ratelimit-remaining": "4000" } },
       ),
     ),
   );

@@ -49,14 +49,20 @@ export type App = {
   services: AppService[];
   /** The first link is the one that the app's tile opens. */
   links: AppLink[];
+  /** Whether there is something that "update" can install. */
   updateAvailable: boolean;
   /**
-   * New versions that were proposed in Git, the next one to accept first. "update" accepts one of them,
-   * and does what it always did for an app that has none.
+   * New versions that were proposed in Git, the next one to accept first. "update" accepts one without a
+   * problem. When all of them have one, it does what it always does for an app without any.
    */
   updates?: AppUpdate[];
-  /** Its settings are in files in Git that the den can change. */
-  settingsInGit?: true;
+  /** Only next to `updates`: what else Git has for this app. Every update installs it too. */
+  otherChanges?: OtherChanges;
+  /**
+   * Its settings are in files in Git that the den can change. New settings also install whatever else
+   * Git has for the app.
+   */
+  settingsInGit?: { otherChanges?: OtherChanges };
   /** The actions that make sense for this app. SnakeDen never offers to stop what it depends on. */
   actions: AppAction[];
   /** How much space the app's data takes, where the machine can tell. */
@@ -111,6 +117,18 @@ export type AppUpdate = {
   problem?: string;
   /** Set when the problem is only that something hasn't finished. */
   waiting?: true;
+};
+
+/** Changes in the files of an app that Git has and the app doesn't run. */
+export type OtherChanges = {
+  /** Names exactly these changes, so that nobody agrees to others. */
+  id: string;
+  files: {
+    path: string;
+    url: string;
+    /** A unified diff. Missing when it would be too long to read here. */
+    diff?: string;
+  }[];
 };
 
 /** A link to something that is not an app, such as a router's own web page. */

@@ -103,6 +103,7 @@ test("what isn't in the file or can't be told apart is not a value to edit", () 
       - URL=http://\${USER}:x@host
       - WORD=$HOME/x
       - EMPTY=
+      - PRICE=5$
       - "TOKEN=\${TOKEN:?missing}"
 `,
     "app",
@@ -113,6 +114,7 @@ test("what isn't in the file or can't be told apart is not a value to edit", () 
     { left: "URL", right: "http://${USER}:x@host" },
     { left: "WORD", right: "$HOME/x", isFixed: true },
     { left: "EMPTY", right: "" },
+    { left: "PRICE", right: "5$" },
     { left: "TOKEN", keptAs: "TOKEN" },
   ]);
   expect(rows[1]).not.toHaveProperty("keptAs");

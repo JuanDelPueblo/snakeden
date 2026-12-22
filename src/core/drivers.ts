@@ -11,6 +11,7 @@ import type {
   Link,
   LogLine,
   Machine,
+  OtherChanges,
   Pool,
   Vm,
   VmAction,
@@ -42,10 +43,22 @@ export type AppFiles = {
   appId: string;
   /** As `gitFile` writes them. */
   files: string[];
+  undeployed?: Undeployed;
   /** The commit that the app was last started from, in the way that its system writes it. */
   runs?: string;
   /** The app can't be started again from its files, for example because it runs Komodo itself. */
   locked?: true;
+};
+
+/**
+ * How the files of an app in Git differ from those that it was last started from. Only set when the
+ * system knows both.
+ */
+export type Undeployed = OtherChanges & {
+  /** When only versions differ: the image that each of these services gets. */
+  images?: Record<string, string>;
+  /** The id of what each changed file holds in Git now, by the name that `gitFile` writes. */
+  contents: Record<string, string>;
 };
 
 /** What a driver knows about a new version. The last entries stay in the den. */
@@ -54,6 +67,8 @@ export type ProposedUpdate = AppUpdate & {
   files: string[];
   /** The full image of each service that it changes, as it is afterwards. */
   images: Record<string, string>;
+  /** For settings: the `contentId` of each file that was saved. The content itself may hold a secret. */
+  contents?: Record<string, string>;
   /** For settings: what `AppFiles.runs` was before. Any start after that brings the settings. */
   replaces?: string;
 };
@@ -109,6 +124,8 @@ export interface AppsDriver extends Driver {
     progress: Progress,
     version?: NewVersion,
   ): Promise<void>;
+  /** Asks Git for news about the files of an app. The result arrives through `Report`. It never fails. */
+  checkFiles(appId: string): Promise<void>;
   /** The last `lines` lines, then new ones until `signal` aborts. */
   appLogs(
     appId: string,
@@ -130,17 +147,20 @@ export interface AppsDriver extends Driver {
 }
 
 /** What an update needs to know about a version that waits in Git. */
-export type NewVersion = Pick<
-  ProposedUpdate,
-  "files" | "images" | "settings"
-> & {
+export type NewVersion = Pick<ProposedUpdate, "files" | "images"> & {
   /**
    * Puts it into Git, unless it is there already. The driver calls this only when nothing on its own
    * side stands in the way anymore, because it can't be called back. `runs` is that of `AppFiles`.
    */
   accept: (runs?: string) => Promise<void>;
-  /** Whether a commit has it. Only set for settings, because images say nothing about those. */
-  isIn?: (commit: string) => Promise<boolean>;
+  /** The id of the `Undeployed` that the person knew of. The driver refuses when there is more by now. */
+  undeployed?: string;
+  /** Set when it is a change of settings and not a new version. Images say nothing about those. */
+  settings?: {
+    contents: NonNullable<ProposedUpdate["contents"]>;
+    /** As `UpdatesDriver.findSettings`. */
+    findIn: (commit: string) => Promise<"exact" | "older" | undefined>;
+  };
   /** Called when the app runs it. */
   arrived: () => void;
 };
@@ -166,8 +186,14 @@ export interface UpdatesDriver extends Driver {
    * reported as accepted until it has arrived, also by the next den. Resolves to its id.
    */
   saveSettings(change: SettingsChange, progress: Progress): Promise<string>;
-  /** Whether a commit has the settings with this id. The start of the commit's own id is enough. */
-  settingsAreIn(id: string, commit: string): Promise<boolean>;
+  /**
+   * Whether a commit is the one that brought these settings ("exact"), or builds on it ("older").
+   * Undefined when it doesn't have them. The start of the commit's own id is enough.
+   */
+  findSettings(
+    id: string,
+    commit: string,
+  ): Promise<"exact" | "older" | undefined>;
 }
 
 export interface VmsDriver extends Driver {
@@ -178,6 +204,14 @@ export interface VmsDriver extends Driver {
 export function changedInGit(): Problem {
   return new Problem(
     "The file in Git has changed since you opened it. Compare your settings with it and save again.",
+    409,
+  );
+}
+
+/** What an update answers when Git has more for an app than the person saw. */
+export function moreChanges(name: string): Problem {
+  return new Problem(
+    `Git has other changes for ${name} by now. Look at them and update again.`,
     409,
   );
 }

@@ -42,5 +42,9 @@ test("every kind of change ends in a sentence that names it as it is spelled", (
     "Back up failed",
     "Changes from lab applied",
     "Couldn't apply changes from lab",
+    "Changing the settings of Wiki",
+    "Changed the settings of Wiki",
+    "Couldn't change the settings of Wiki",
+    "Changing the settings of Wiki didn't finish",
   ]);
 });

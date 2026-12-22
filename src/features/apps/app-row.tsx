@@ -23,7 +23,7 @@ import {
 import { open } from "@/web/navigation.ts";
 import { appPath } from "@/web/paths.ts";
 import { actionsOf, actionWords, useAppChange } from "./actions.ts";
-import { isOnHold, nextUpdate, updateLabel } from "./describe.ts";
+import { nextUpdate, updateLabel } from "./describe.ts";
 import { Marked } from "./marked.tsx";
 import { Versions } from "./updates.tsx";
 
@@ -49,8 +49,7 @@ export function AppRow({
   const isOffline = machine?.online === false;
   const actions = actionsOf(app);
   const { icon: UpdateIcon } = actionWords.update;
-  const update = nextUpdate(app);
-  const onHold = isOnHold(app);
+  const update = nextUpdate(app) ?? app.updates?.[0];
 
   const isQuiet = app.state === "running" && !operation && !isOffline;
   const state = operation ? (
@@ -108,8 +107,8 @@ export function AppRow({
       }
       actions={
         <div className="flex items-center justify-end gap-2 @3xl:w-34">
-          {app.updateAvailable &&
-            ((actions.includes("update") && !onHold) || busy ? (
+          {(app.updateAvailable || app.updates) &&
+            ((app.updateAvailable && actions.includes("update")) || busy ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -157,7 +156,7 @@ export function AppRow({
                 return (
                   <DropdownMenuItem
                     key={action}
-                    disabled={disabled || (action === "update" && onHold)}
+                    disabled={disabled}
                     onClick={() => change(action)}
                   >
                     <Icon />

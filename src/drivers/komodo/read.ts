@@ -13,7 +13,7 @@ import {
 import { translateAutomations } from "./automations.ts";
 import { lastFailure } from "./changes.ts";
 import { type ConfigNames, translateSync } from "./config.ts";
-import { composeFiles, type ConfigRepo } from "./files.ts";
+import { composeFiles, type ConfigRepo, findUndeployed } from "./files.ts";
 import type { Labels } from "./labels.ts";
 
 export type MachineEntry = { id: string; name: string; komodoServer: string };
@@ -66,6 +66,7 @@ export function createReader(
       containers,
       { alerts },
       fullStacks,
+      gitRepos,
     ] = await Promise.all([
       client.read("ListServers", all),
       client.read("ListStacks", all),
@@ -74,6 +75,7 @@ export function createReader(
       client.read("ListAllContainers", all),
       client.read("ListAlerts", { query: { resolved: false } }),
       repo ? client.read("ListFullStacks", all) : [],
+      repo ? client.read("ListFullRepos", all) : [],
     ]);
     servers = serverList;
     const usesSwarm = [...stacks, ...deployments].some(
@@ -141,20 +143,27 @@ export function createReader(
       ],
       ...(repo && {
         appFiles: stacks.flatMap((stack) => {
-          const id = appsByKomodoId.get(stack.id)?.id;
-          const app = apps.find((one) => one.id === id);
-          const config = fullStacks.find(({ name }) => name === stack.name);
-          const files = composeFiles(repo, stack.info, config?.config);
-          if (!app || files.length === 0) return [];
-          const { deployed_hash } = stack.info;
-          // While a machine is off, nothing can be started there either. But that is no rule.
-          const locked = !app.canDeploy && app.state !== "unknown";
+          const app = appsByKomodoId.get(stack.id);
+          const { config = {}, info } =
+            fullStacks.find(({ name }) => name === stack.name) ?? {};
+          const linked = gitRepos.find(
+            ({ _id }) => _id?.$oid === stack.info.linked_repo,
+          );
+          const files = composeFiles(repo, stack.info, config, linked);
+          if (files.length === 0 || stack.template) return [];
+          // An app that the den doesn't show still uses its files.
+          const appId = app?.id ?? stack.id;
+          const { canDeploy, state } =
+            apps.find(({ id }) => id === app?.id) ?? {};
+          // While a machine is off, nothing can be started there either. But that ends by itself.
+          const isLocked = canDeploy === false && state !== "unknown";
           return [
             {
-              appId: app.id,
+              appId,
               files,
-              ...(deployed_hash && { runs: deployed_hash }),
-              ...(locked && { locked }),
+              undeployed: findUndeployed(repo, stack.info, config, info),
+              runs: stack.info.deployed_hash,
+              ...(isLocked && { locked: true }),
             },
           ];
         }),

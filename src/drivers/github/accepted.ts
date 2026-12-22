@@ -4,12 +4,8 @@ import type { ProposedUpdate } from "../../core/drivers.ts";
 export type Proposal = {
   update: ProposedUpdate;
   notes?: string;
-  /** For settings that were changed here. */
-  saved?: {
-    at: number;
-    /** Git's id of the new content of each file. The content itself may hold a secret. */
-    contents: Record<string, string>;
-  };
+  /** For settings that were changed here: when that began. */
+  savedAt?: number;
 };
 
 /**

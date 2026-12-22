@@ -15,6 +15,7 @@ import type {
   Machine,
   NotificationCount,
   Operation,
+  OtherChanges,
   Pool,
 } from "./types.ts";
 
@@ -177,11 +178,19 @@ export class LiveState {
   findUpdate(
     app: App,
     id: string,
-  ): { update: ProposedUpdate; driver: UpdatesDriver } | undefined {
+  ):
+    | { update: ProposedUpdate; driver: UpdatesDriver; undeployed?: string }
+    | undefined {
     for (const { driver, known, connection } of this.sources.values()) {
       const update = this.updatesFor(app, known).find((one) => one.id === id);
       // Only a driver of this kind reports updates.
-      if (update) return { update, driver: driver as UpdatesDriver };
+      if (update) {
+        return {
+          update,
+          driver: driver as UpdatesDriver,
+          undeployed: this.filesOf(app.id)?.undeployed?.id,
+        };
+      }
       if ("acceptUpdate" in driver && !connection.answeredAt) {
         throw new Problem(connection.problem ?? stillConnecting, 503);
       }
@@ -194,6 +203,7 @@ export class LiveState {
     | {
         files: { file: string; others: string[] }[];
         driver: UpdatesDriver;
+        undeployed?: string;
       }
     | undefined {
     const own = this.filesOf(app.id);
@@ -208,6 +218,7 @@ export class LiveState {
           .map(({ name }) => name),
       })),
       driver: source.driver,
+      undeployed: own.undeployed?.id,
     };
   }
 
@@ -341,7 +352,7 @@ export class LiveState {
     const files = this.filesOf(app.id);
     const isOpen = files && !files.locked;
     return isOpen && this.sources.values().some(savesFiles)
-      ? { ...app, settingsInGit: true }
+      ? { ...app, settingsInGit: { otherChanges: this.otherChangesFor(app) } }
       : app;
   }
 
@@ -349,15 +360,51 @@ export class LiveState {
     const updates = [...this.sources.values()]
       .flatMap(({ known }) => this.updatesFor(app, known))
       .map(
-        ({ files: _files, images: _images, replaces: _replaces, ...update }) =>
-          update,
+        ({
+          files: _files,
+          images: _images,
+          contents: _contents,
+          replaces: _replaces,
+          ...update
+        }) => update,
       );
     if (updates.length === 0) return app;
     // The first is the one that a single button accepts. A small step comes before a big one.
     const rank = ({ accepted, problem, major }: (typeof updates)[number]) =>
       accepted ? 0 : problem ? 3 : major ? 2 : 1;
     updates.sort((a, b) => rank(a) - rank(b));
-    return { ...app, updateAvailable: true, updates };
+    const isReady = updates.some(({ problem }) => problem === undefined);
+    return {
+      ...app,
+      updateAvailable: app.updateAvailable || isReady,
+      updates,
+      otherChanges: this.otherChangesFor(app),
+    };
+  }
+
+  /**
+   * Leaves out the versions that were accepted and the settings that were saved here, because the page
+   * shows those as unfinished.
+   */
+  private otherChangesFor(app: App): OtherChanges | undefined {
+    const { undeployed } = this.filesOf(app.id) ?? {};
+    if (!undeployed) return undefined;
+    const { images, contents, ...changes } = undeployed;
+    const accepted = [...this.sources.values()]
+      .flatMap(({ known }) => this.updatesFor(app, known))
+      .filter((update) => update.accepted);
+    const isKnown =
+      images &&
+      Object.entries(images).every(
+        ([service, image]) =>
+          runs(app, { images: { [service]: image } }) ||
+          accepted.some((update) => update.images[service] === image),
+      );
+    // Whatever these files had besides the settings was shown to the person who saved them.
+    const isSaved = Object.entries(contents).every(([file, content]) =>
+      accepted.some((update) => update.contents?.[file] === content),
+    );
+    return isKnown || isSaved ? undefined : changes;
   }
 
   /**
@@ -406,7 +453,7 @@ function savesFiles(
   return "saveSettings" in source.driver;
 }
 
-function runs(app: App, { images }: ProposedUpdate): boolean {
+function runs(app: App, { images }: Pick<ProposedUpdate, "images">): boolean {
   return Object.entries(images).every(([service, image]) =>
     app.services.some((one) => one.name === service && one.image === image),
   );

@@ -70,6 +70,17 @@ export function imageChanges(
   }
 }
 
+/** The images that differ in a file that also changes in other ways, to show and not to accept. */
+export function otherChanges(before: string, after: string): ImageChange[] {
+  const old = imagesIn(before);
+  return Object.entries(imagesIn(after)).flatMap(([service, image]) => {
+    const from = old[service];
+    if (from === undefined || from === image) return [];
+    const step = compareImages(from, image);
+    return { service, image, ...(step ?? { from, to: image, major: false }) };
+  });
+}
+
 /** The image of each service in a Compose file. */
 export function imagesIn(file: string): Record<string, string> {
   try {
@@ -93,9 +104,9 @@ function compareImages(
 ): Pick<ImageChange, "from" | "to" | "major"> | undefined {
   const [a, b] = [before, after].map((text) => image.exec(text)?.groups);
   if (!a || !b || a.name !== b.name) return undefined;
-  const isRebuild = a.tag === b.tag;
+  // Docker ignores the tag next to a digest, so the tag alone could promise something else.
   const words = ({ tag = "latest", digest }: typeof a) =>
-    isRebuild && digest ? `${tag} (${digest.slice(7, 14)})` : tag;
+    digest ? `${tag} (${digest.slice(7, 14)})` : tag;
   const first = ({ tag }: typeof a) => /\d+/.exec(tag ?? "")?.[0];
   return { from: words(a), to: words(b), major: first(a) !== first(b) };
 }

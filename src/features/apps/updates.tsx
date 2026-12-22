@@ -1,13 +1,16 @@
 import { ArrowRightIcon, ArrowUpRightIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Problem } from "@/core/drivers.ts";
-import type { App, AppUpdate } from "@/core/types.ts";
+import type { App, AppUpdate, OtherChanges } from "@/core/types.ts";
 import { load } from "@/web/api.ts";
+import { DiffView } from "@/web/components/diff-view.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
+import { parseDiff } from "@/web/diff.ts";
 import { useAppChange } from "./actions.ts";
+import { otherChangesText } from "./describe.ts";
 
 /** The old and the new version, for example "10.11.4 → 10.11.5". */
 export function Versions({ update }: { update: AppUpdate }) {
@@ -44,6 +47,7 @@ export function UpdatesCard({ app }: { app: App }) {
       title={updates.length === 1 ? "New version" : "New versions"}
       padded={false}
     >
+      {app.otherChanges && <OtherChangesNote changes={app.otherChanges} />}
       <ul className="divide-y divide-border/70">
         {updates.map((update) => (
           <UpdateItem
@@ -56,6 +60,68 @@ export function UpdatesCard({ app }: { app: App }) {
         ))}
       </ul>
     </SectionCard>
+  );
+}
+
+/** An update always installs the newest state of the files, so this is part of what a person agrees to. */
+function OtherChangesNote({ changes: { files } }: { changes: OtherChanges }) {
+  const [open, setOpen] = useState(false);
+  const lines = files.flatMap(({ path, diff }) =>
+    diff === undefined
+      ? []
+      : [{ kind: "file" as const, text: path }, ...parseDiff(diff)],
+  );
+  return (
+    <div className="flex flex-col items-start gap-3 px-4 pt-1 pb-3">
+      <ProblemNote level="info" className="w-full">
+        {otherChangesText}
+      </ProblemNote>
+      {files
+        .filter(({ diff }) => diff === undefined)
+        .map(({ path, url }) => (
+          <OutsideLink key={path} href={url}>
+            Open {path.split("/").at(-1)} on {hostOf(url)}
+          </OutsideLink>
+        ))}
+      {lines.length > 0 && (
+        <Button
+          size="sm"
+          variant="outline"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Hide other changes" : "Show other changes"}
+        </Button>
+      )}
+      {open && (
+        <div className="w-full">
+          <DiffView lines={lines} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+const hostOf = (url: string) => URL.parse(url)?.hostname ?? "the web";
+
+function OutsideLink({
+  href,
+  children,
+}: {
+  href: string;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className={buttonVariants({ variant: "ghost", size: "sm" })}
+    >
+      {children}
+      <ArrowUpRightIcon aria-hidden />
+      <span className="sr-only"> (opens in a new tab)</span>
+    </a>
   );
 }
 
@@ -114,18 +180,9 @@ function UpdateItem({
             {open ? "Hide release notes" : "Show release notes"}
           </Button>
         )}
-        <a
-          href={url}
-          target="_blank"
-          rel="noreferrer"
-          className={buttonVariants({ variant: "ghost", size: "sm" })}
-        >
-          Open on {URL.parse(url)?.hostname ?? "the web"}
-          <ArrowUpRightIcon aria-hidden />
-          <span className="sr-only"> (opens in a new tab)</span>
-        </a>
+        <OutsideLink href={url}>Open on {hostOf(url)}</OutsideLink>
       </div>
-      {open && <ReleaseNotes app={app} update={update} />}
+      {open && <ReleaseNotes key={update.commit} app={app} update={update} />}
     </li>
   );
 }

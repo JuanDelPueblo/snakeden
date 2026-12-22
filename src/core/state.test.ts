@@ -288,3 +288,146 @@ test("a new version belongs to the app whose files it changes, and to no other",
   });
   expect(updatesOf("films")).toBeUndefined();
 });
+
+test("other changes in Git are shown next to a version, but not the version itself", () => {
+  const { state } = setUp();
+  const films = (version: string) =>
+    app("films", {
+      services: [
+        { name: "films", image: `films:${version}`, state: "running" as const },
+      ],
+    });
+  const files = [{ path: "films", url: "https://example.com" }];
+  const report = (
+    id: string,
+    images?: Record<string, string>,
+    version = "1.0",
+  ) =>
+    state.report("one", {
+      connection: connected,
+      apps: [films(version)],
+      appFiles: [
+        {
+          appId: "home-server/films",
+          files: ["films"],
+          undeployed: { id, files, images, contents: { films: id } },
+        },
+      ],
+    });
+  const update: ProposedUpdate = {
+    id: "u",
+    commit: "c",
+    url: "https://example.com",
+    changes: [{ service: "films", from: "1.0", to: "1.1" }],
+    major: false,
+    hasNotes: false,
+    files: ["films"],
+    images: { films: "films:1.1" },
+  };
+  const other = { ...update, id: "other", images: { films: "films:2.0" } };
+  const shown = () => state.read().apps[0]?.otherChanges;
+
+  report("a");
+  // Without a proposed version, nothing changes.
+  expect(shown()).toBeUndefined();
+  state.report("two", { connection: connected, updates: [update] });
+  expect(shown()).toEqual({ id: "a", files });
+  expect(state.findUpdate(films("1.0"), "u")?.undeployed).toBe("a");
+
+  // Someone merged another version by hand, which nobody has seen here.
+  report("b", { films: "films:1.5" });
+  expect(shown()).toEqual({ id: "b", files });
+  // The den accepted this one itself, and the page says that it's unfinished.
+  report("c", { films: "films:1.1" });
+  state.report("two", { updates: [{ ...update, accepted: true }, other] });
+  expect(shown()).toBeUndefined();
+  expect(state.findUpdate(films("1.0"), "other")?.undeployed).toBe("c");
+  // It runs, although Komodo didn't note the start.
+  report("c", { films: "films:1.1" }, "1.1");
+  expect(state.read().apps[0]?.updates).toHaveLength(1);
+  expect(shown()).toBeUndefined();
+});
+
+test("saved settings wait until the app starts again, and aren't called other changes", () => {
+  const github = { ...driver("github"), saveSettings: async () => "" };
+  const state = new LiveState([machine], [driver("one"), github]);
+  const files = [{ path: "films", url: "https://example.com" }];
+  const report = (runs: string, contents?: Record<string, string>) =>
+    state.report("one", {
+      connection: connected,
+      apps: [app("films")],
+      appFiles: [
+        {
+          appId: "home-server/films",
+          files: ["films", "extra"],
+          runs,
+          undeployed: contents && { id: "d", files, contents },
+        },
+      ],
+    });
+  const saved: ProposedUpdate = {
+    id: "s",
+    commit: "c",
+    url: "https://example.com",
+    changes: [],
+    major: false,
+    hasNotes: false,
+    accepted: true,
+    settings: true,
+    files: ["films"],
+    images: {},
+    contents: { films: "new" },
+    replaces: "1111111",
+  };
+  const films = () => state.read().apps[0]!;
+
+  // Whoever opens the settings has to know what else would come along.
+  report("1111111", { films: "other" });
+  expect(films().settingsInGit).toEqual({ otherChanges: { id: "d", files } });
+  expect(films().otherChanges).toBeUndefined();
+
+  state.report("github", { connection: connected, updates: [saved] });
+  report("1111111", { films: "new" });
+  expect(films().updates).toMatchObject([{ id: "s", settings: true }]);
+  expect(films().updates?.[0]).not.toHaveProperty("contents");
+  expect(films().otherChanges).toBeUndefined();
+  expect(films().settingsInGit).toEqual({});
+  expect(state.findUpdate(films(), "s")?.undeployed).toBe("d");
+
+  // Someone pushed to the same file, or to another one of this app, after that.
+  report("1111111", { films: "newer" });
+  expect(films().otherChanges?.id).toBe("d");
+  report("1111111", { films: "new", extra: "newer" });
+  expect(films().otherChanges?.id).toBe("d");
+
+  // It has started from a newer commit, whoever did that.
+  report("2222222");
+  expect(films().updates).toBeUndefined();
+});
+
+test("settings can be changed only where Git and the app allow it", () => {
+  const github = { ...driver("github"), saveSettings: async () => "" };
+  const appFiles = [
+    { appId: "home-server/films", files: ["films", "shared"] },
+    { appId: "home-server/photos", files: ["shared"] },
+    { appId: "home-server/komodo", files: ["komodo"], locked: true as const },
+  ];
+  const apps = ["films", "photos", "komodo", "by-hand"].map((name) =>
+    app(name),
+  );
+  const open = (state: LiveState) => {
+    state.report("one", { connection: connected, apps, appFiles });
+    return state
+      .read()
+      .apps.filter(({ settingsInGit }) => settingsInGit)
+      .map(({ name }) => name);
+  };
+  expect(open(new LiveState([machine], [driver("one")]))).toEqual([]);
+  const state = new LiveState([machine], [driver("one"), github]);
+  expect(open(state)).toEqual(["films", "photos"]);
+  expect(state.findFiles(apps[0]!)?.files).toEqual([
+    { file: "films", others: [] },
+    { file: "shared", others: ["photos"] },
+  ]);
+  expect(state.findFiles(apps[2]!)).toBeUndefined();
+});

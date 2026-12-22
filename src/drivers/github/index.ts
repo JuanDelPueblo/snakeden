@@ -21,7 +21,12 @@ import {
 import { findObjection } from "./checks.ts";
 import { releaseNotes } from "./notes.ts";
 import { settingsFiles } from "./settings.ts";
-import { type ImageChange, imageChanges, imagesIn } from "./versions.ts";
+import {
+  type ImageChange,
+  imageChanges,
+  imagesIn,
+  otherChanges,
+} from "./versions.ts";
 
 export type GithubOptions = {
   /** "owner/name" */
@@ -49,6 +54,7 @@ type Content = {
   changes: ImageChange[];
   /** It changes versions of images and nothing else. */
   isPure: boolean;
+  committedAt?: string;
 };
 
 /** The version that a person agreed to. */
@@ -73,7 +79,7 @@ export function githubDriver(
   const settings = settingsFiles(client, repo, accepted, pause);
   /** By id. */
   let proposals = new Map<string, Proposal>();
-  /** By commit and target branch, which decide everything about it. */
+  /** By commit and target branch. Good enough to show, but a merge reads them again. */
   let contents = new Map<string, Content>();
   /** A look at GitHub that began before the end of a merge must not bring back what was merged. */
   const done = new Set<string>();
@@ -85,13 +91,15 @@ export function githubDriver(
     pausing.abort();
   }
 
+  const botName =
+    bot.toLowerCase() === "renovate[bot]" ? "Renovate" : "the bot";
   const idOf = (number: number) => `${repo}#${number}`;
   const numberOf = (id: string) => Number(id.slice(repo.length + 1));
 
-  const isFromBot = ({ user, head }: Pull) =>
+  const isFromBot = ({ user, head, base }: Pull) =>
     user?.login.toLowerCase() === bot.toLowerCase() &&
-    // A copy of the repository belongs to someone else.
-    head.repo?.full_name.toLowerCase() === repo.toLowerCase();
+    // A copy of the repository belongs to someone else. Its own name can be newer than `repo`.
+    head.repo?.full_name === base.repo.full_name;
 
   async function read() {
     const pulls: Pull[] = [];
@@ -130,11 +138,14 @@ export function githubDriver(
   }
 
   /** Undefined when it isn't about the version of an image. */
-  async function describe(pull: PullDetails): Promise<Proposal | undefined> {
-    const { files, changes, isPure } = await readContent(pull);
+  async function describe(
+    pull: PullDetails,
+    content = readContent(pull),
+  ): Promise<Proposal | undefined> {
+    const { files, changes, isPure, committedAt } = await content;
     if (changes.length === 0) return undefined;
     const objection = isPure
-      ? await findObjection(client, pull)
+      ? await findObjection(client, pull, botName, committedAt)
       : { problem: "It changes more than versions, so look at it first." };
     const notes = releaseNotes(pull.body);
     return {
@@ -159,10 +170,10 @@ export function githubDriver(
     };
   }
 
-  async function readContent(pull: Pull): Promise<Content> {
+  async function readContent(pull: Pull, again = false): Promise<Content> {
     const { head, base } = pull;
     const known = contents.get(contentKey(pull));
-    if (known) return known;
+    if (known && !again) return known;
     const comparison = await client.get<Comparison>(
       `/compare/${encodeURIComponent(base.ref)}...${head.sha}`,
     );
@@ -170,20 +181,25 @@ export function githubDriver(
     const changes: ImageChange[] = [];
     let isPure = changed.length <= mostFiles;
     for (const { filename, status } of changed.slice(0, mostFiles)) {
-      const found =
-        status === "modified" && /\.ya?ml$/.test(filename)
-          ? imageChanges(
-              await client.file(filename, comparison.merge_base_commit.sha),
-              await client.file(filename, head.sha),
-            )
-          : undefined;
-      if (found) changes.push(...found);
-      else isPure = false;
+      if (status !== "modified" || !/\.ya?ml$/.test(filename)) {
+        isPure = false;
+        continue;
+      }
+      const before = await client.file(
+        filename,
+        comparison.merge_base_commit.sha,
+      );
+      const after = await client.file(filename, head.sha);
+      const found = imageChanges(before, after);
+      if (!found) isPure = false;
+      changes.push(...(found ?? otherChanges(before, after)));
     }
     const content = {
       files: changed.map(({ filename }) => gitFile(repo, base.ref, filename)),
       changes,
       isPure,
+      committedAt: comparison.commits.find(({ sha }) => sha === head.sha)
+        ?.commit.committer?.date,
     };
     contents.set(contentKey(pull), content);
     return content;
@@ -209,6 +225,21 @@ export function githubDriver(
         // Someone may have put another version into Git since then.
         if (!(await isInGit(update))) accepted.remove(id);
       }
+    }
+  }
+
+  /** A version that never ran can't come anymore when another one has taken its place in Git. */
+  function forgetOlder(id: string) {
+    const newest = accepted.get(id)?.update;
+    if (!newest) return;
+    for (const { update } of accepted.all()) {
+      const isReplaced =
+        update.files.some((file) => newest.files.includes(file)) &&
+        ((update.settings && newest.settings) ||
+          Object.keys(update.images).some(
+            (service) => service in newest.images,
+          ));
+      if (update.id !== id && isReplaced) accepted.remove(update.id);
     }
   }
 
@@ -263,9 +294,15 @@ export function githubDriver(
           409,
         );
       }
-      const proposal = await describe(pull);
+      // When someone takes a commit back from the target branch, the same commit here changes more.
+      const proposal = await describe(pull, readContent(pull, true));
+      const shown = proposals.get(id)?.update.images;
       // With another target branch, the same commit would end up somewhere else.
-      if (!proposal || String(proposal.update.files) !== String(files)) {
+      if (
+        !proposal ||
+        String(proposal.update.files) !== String(files) ||
+        (shown && !Bun.deepEquals(proposal.update.images, shown))
+      ) {
         throw newerVersion();
       }
       const { problem } = proposal.update;
@@ -365,6 +402,7 @@ export function githubDriver(
       if (before?.mergedAt && before.update.commit === commit) return;
       try {
         await merge(update, progress);
+        forgetOlder(id);
         done.add(id);
         proposals.delete(id);
       } catch (error) {
@@ -387,7 +425,10 @@ export function githubDriver(
 
     async saveSettings(change, progress) {
       try {
-        return await settings.save(change, progress);
+        const id = await settings.save(change, progress);
+        // The text of the whole file can also name another version.
+        forgetOlder(id);
+        return id;
       } catch (error) {
         throw requestProblem(error, repo);
       } finally {
@@ -396,7 +437,7 @@ export function githubDriver(
       }
     },
 
-    settingsAreIn: (id, commit) => settings.areIn(id, commit),
+    findSettings: (id, commit) => settings.findIn(id, commit),
   };
 }
 

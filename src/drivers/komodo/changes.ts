@@ -1,6 +1,15 @@
 import type { Types } from "komodo_client";
-import { type NewVersion, Problem, type Progress } from "../../core/drivers.ts";
+import { contentId } from "../../core/content-id.ts";
+import {
+  gitFile,
+  moreChanges,
+  type NewVersion,
+  Problem,
+  type Progress,
+  type Undeployed,
+} from "../../core/drivers.ts";
 import type { AppAction } from "../../core/types.ts";
+import { imageChanges } from "../github/versions.ts";
 import {
   type Client,
   isLost,
@@ -10,7 +19,13 @@ import {
   statusOf,
 } from "./api.ts";
 import type { KnownApp } from "./apps.ts";
-import { composeFiles, type ConfigRepo } from "./files.ts";
+import {
+  changedFiles,
+  composeFiles,
+  type ConfigRepo,
+  findUndeployed,
+  pathInRepo,
+} from "./files.ts";
 
 /** Core needs a few seconds to restart, and longer after an update of its own. */
 const longestSilence = 3 * 60_000;
@@ -52,16 +67,29 @@ export async function installVersion(
     throw new Problem(`${app.name} can't be updated right now.`, 409);
   }
   const stack = app.komodoName;
-  const [item, { config }] = await Promise.all([
-    client
-      .read("ListStacks", { limit: 0 })
-      .then((stacks) => stacks.find(({ name }) => name === stack)),
-    client.read("GetStack", { stack }),
-  ]).catch((error: unknown) => {
+  const readFiles = async () => {
+    const stacks = await client.read("ListStacks", { limit: 0 });
+    const item = stacks.find(({ name }) => name === stack);
+    if (!item) return undefined;
+    await client.write("RefreshStackCache", { stack });
+    const { config, info } = await client.read("GetStack", { stack });
+    const linked = config?.linked_repo
+      ? await client.read("GetRepo", { repo: config.linked_repo })
+      : undefined;
+    return {
+      files: composeFiles(repo, item.info, config, linked),
+      undeployed: config && findUndeployed(repo, item.info, config, info),
+      contents: info?.remote_contents,
+      commit: info?.latest_hash ?? "",
+      runs: info?.deployed_hash,
+      nameOf: (path: string) =>
+        gitFile(repo.name, item.info.branch, pathInRepo(config ?? {}, path)),
+    };
+  };
+  const own = await readFiles().catch((error: unknown) => {
     throw requestProblem(error);
   });
-  const own = item ? composeFiles(repo, item.info, config) : [];
-  if (!version.files.every((file) => own.includes(file))) {
+  if (!own || !version.files.every((file) => own.files.includes(file))) {
     throw new Problem(
       settings
         ? `${app.name} isn't made from this file in Git anymore. Open its settings again.`
@@ -70,11 +98,60 @@ export async function installVersion(
     );
   }
 
-  await version.accept(item?.info.deployed_hash);
+  /** Whether nothing else is in these files than what is being installed now. */
+  const isOnly = async (
+    images: Undeployed["images"],
+    contents: Undeployed["contents"],
+    commit: string,
+  ) => {
+    if (!settings) {
+      return (
+        images !== undefined &&
+        Object.entries(images).every(
+          ([service, image]) => version.images[service] === image,
+        )
+      );
+    }
+    const files = Object.entries(contents);
+    if (files.every(([file, id]) => settings.contents[file] === id)) {
+      return true;
+    }
+    // Komodo hides the secrets that it knows, so a file can look different from the one in Git.
+    return (
+      files.every(([file]) => file in settings.contents) &&
+      (await settings.findIn(commit)) === "exact"
+    );
+  };
+
+  const { undeployed } = own;
+  if (
+    undeployed &&
+    undeployed.id !== version.undeployed &&
+    !(await isOnly(undeployed.images, undeployed.contents, own.commit))
+  ) {
+    throw moreChanges(app.name);
+  }
+
+  await version.accept(own.runs);
   const news = settings ? "the new settings" : "the new version";
   try {
     progress.step(`Waiting until ${news} ${settings ? "arrive" : "arrives"}`);
-    await waitForVersion(client, stack, version);
+    const now = await waitForVersion(client, stack, version);
+    // Komodo's look before the merge can be a few seconds old, and the merge takes some too.
+    for (const { path, before, after } of changedFiles(
+      own.contents,
+      now.contents,
+    )) {
+      const changes = imageChanges(before, after)?.map(
+        ({ service, image }) => [service, image] as const,
+      );
+      const isExpected = await isOnly(
+        changes && Object.fromEntries(changes),
+        { [own.nameOf(path)]: contentId(after) },
+        now.commit,
+      );
+      if (!isExpected) throw moreChanges(app.name);
+    }
     if (settings && Object.keys(version.images).length === 0) {
       // A download could bring a newer version under the same name, which nobody has asked for.
       progress.step("Starting it with the new settings", {
@@ -102,11 +179,11 @@ export async function installVersion(
   await waitUntilHealthy(client, app, settings ? `with ${news}` : news);
 }
 
-/** Komodo looks at Git only now and then, unless it is asked to. */
+/** Komodo looks at Git only now and then, unless it is asked to. Resolves to the files that it found. */
 async function waitForVersion(
   client: Client,
   stack: string,
-  { images, isIn }: NewVersion,
+  { images, settings }: NewVersion,
 ) {
   const end = Date.now() + longestArrival;
   let problem = "";
@@ -121,7 +198,10 @@ async function waitForVersion(
           (one) => one.service_name === service && one.image === image,
         ),
       );
-      if (has && (!isIn || (await isIn(info?.latest_hash ?? "")))) return;
+      const commit = info?.latest_hash ?? "";
+      if (has && (!settings || (await settings.findIn(commit)))) {
+        return { contents: info?.remote_contents, commit };
+      }
       problem = usefulPart(info?.remote_errors?.[0]?.contents ?? "");
     } catch (error) {
       if (!isPassing(error)) throw requestProblem(error);
@@ -137,15 +217,14 @@ async function waitForVersion(
 async function checkRunsVersion(
   client: Client,
   app: KnownApp,
-  { images, isIn }: NewVersion,
+  { images, settings }: NewVersion,
 ) {
-  if (isIn) {
-    const { info } = await client
+  if (settings) {
+    const deployed = await client
       .read("GetStack", { stack: app.komodoName })
-      .catch((error: unknown) => {
-        throw requestProblem(error);
-      });
-    if (!(await isIn(info?.deployed_hash ?? ""))) {
+      .then(({ info }) => info?.deployed_hash)
+      .catch(unknown);
+    if (deployed && !(await settings.findIn(deployed))) {
       throw new Problem("Komodo started it with older ones. Try again.");
     }
   }

@@ -114,13 +114,15 @@ function check(files: File[]): Mistake[] {
     secrets: names("secrets"),
     configs: names("configs"),
   };
-  if (isWhole && all.every((data) => !data.services && !data.include)) {
-    const [first] = files;
-    if (first) {
-      mistakes.push({ file: first.file, text: "It needs a list of services." });
-    }
-  }
   for (const { data, report } of readable) checkFile(data, known, report);
+  const [first] = files;
+  if (
+    first &&
+    isWhole &&
+    all.every((data) => !data.services && !data.include)
+  ) {
+    mistakes.push({ file: first.file, text: "It needs a list of services." });
+  }
   return mistakes;
 }
 
@@ -208,9 +210,14 @@ function checkService(
   }
 }
 
+const notList = (value: unknown, what: string) =>
+  value === null
+    ? `This list of ${what} is empty. Add an entry, or remove the line.`
+    : `This has to be a list of ${what}.`;
+
 function checkEnvironment(value: unknown, report: Report) {
   const at = "environment";
-  if (value === undefined || value === null) return;
+  if (value === undefined) return;
   if (Array.isArray(value)) {
     for (const [index, entry] of value.entries()) {
       if (typeof entry !== "string") {
@@ -222,7 +229,7 @@ function checkEnvironment(value: unknown, report: Report) {
     return;
   }
   if (!isData(value)) {
-    return report([at], "This has to be a list of settings.");
+    return report([at], notList(value, "settings"));
   }
   for (const [name, one] of Object.entries(value)) {
     if (name === "") report([at, name], "This setting needs a name.");
@@ -234,14 +241,15 @@ function checkEnvironment(value: unknown, report: Report) {
 
 function checkVolumes(value: unknown, known: Known, report: Report) {
   const at = "volumes";
-  if (value === undefined || value === null) return;
+  if (value === undefined) return;
   if (!Array.isArray(value)) {
-    return report([at], "This has to be a list of folders.");
+    return report([at], notList(value, "folders"));
   }
   const targets = new Set<string>();
   for (const [index, entry] of value.entries()) {
     const path = [at, index];
-    let [source, target]: unknown[] = [];
+    let source: unknown;
+    let target: unknown;
     if (typeof entry === "string") {
       if (entry.includes("$")) continue;
       const pieces = entry.split(":");
@@ -251,7 +259,9 @@ function checkVolumes(value: unknown, known: Known, report: Report) {
         report(path, "This has to look like /on/the/machine:/in/the/app.");
         continue;
       }
-      [source, target] = pieces.length === 1 ? [, pieces[0]] : pieces;
+      // Without a place on the machine, Docker makes one of its own.
+      if (pieces.length === 1) target = pieces[0];
+      else [source, target] = pieces;
     } else if (isData(entry)) {
       if (!isText(entry.type)) {
         report(path, "This folder needs a type.");
@@ -294,9 +304,9 @@ const port = new RegExp(
 
 function checkPorts(value: unknown, report: Report) {
   const at = "ports";
-  if (value === undefined || value === null) return;
+  if (value === undefined) return;
   if (!Array.isArray(value)) {
-    return report([at], "This has to be a list of addresses.");
+    return report([at], notList(value, "addresses"));
   }
   for (const [index, entry] of value.entries()) {
     const path = [at, index];
@@ -308,24 +318,21 @@ function checkPorts(value: unknown, report: Report) {
     }
     const text = String(entry);
     if (text.includes("$")) continue;
-    const numbers = text.match(/\d+(?=$|[:/-])/g) ?? [];
-    if (
-      !port.test(text) ||
-      numbers.some((one) => Number(one) > 65535 || Number(one) === 0)
-    ) {
+    const numbers = text.replace(/^[\d.]+\.\d+:/, "").match(/\d+/g) ?? [];
+    if (!port.test(text) || numbers.some((one) => Number(one) > 65535)) {
       report(path, "This has to look like 8080:80, with numbers up to 65535.");
     }
   }
 }
 
-/** Compose replaces names behind a dollar sign, and stops at one that has no name behind it. */
+/** Compose puts a value in place of "${NAME}", and stops when there is no name in it. */
 function checkDollars(value: unknown, path: Path, report: Report) {
   if (typeof value === "string") {
     const rest = value.replaceAll("$$", "").replace(nameBehindDollar, "");
-    if (rest.includes("$")) {
+    if (rest.includes("${")) {
       report(
         path,
-        "Write $$ for a dollar sign, because a single one starts a name.",
+        'After "${" there has to be the name of a value that is kept elsewhere. Write "$${" for the two characters.',
       );
     }
   } else if (Array.isArray(value)) {
@@ -374,7 +381,7 @@ const isText = (value: unknown): value is string =>
   typeof value === "string" && value !== "";
 
 const secretName =
-  /pass(word|wd|phrase|code)?(_|$)|pwd|secret|token|credential|(^|_|api|private|access|encryption)keys?(_|$)/i;
+  /(^|_)pass(_|$)|passw(or)?d|passphrase|pwd|secret|token|credential|(^|_|api|private|access|encryption)keys?(_|$)/i;
 const isPointer = /_(file|path|dir|url|id|length|expir\w*|ttl|enabled?)$/i;
 
 /**

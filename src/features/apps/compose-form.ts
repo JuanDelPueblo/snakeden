@@ -370,7 +370,9 @@ function describeValue(value: string): Omit<Row, "id" | "left"> {
   const kept = reference.exec(value);
   if (kept) return { right: value, keptAs: kept[1] ?? kept[2]! };
   const right = value.replaceAll("$$", "$");
-  return escape(right) === value ? { right } : { right: value, isFixed: true };
+  // A dollar sign that no name can follow stands for itself.
+  const same = value.replace(/\$\$|\$(?![A-Za-z_{])/g, "$$$$");
+  return escape(right) === same ? { right } : { right: value, isFixed: true };
 }
 
 /** The value as the file has it. For example 1.10 stays that, and doesn't become 1.1. */

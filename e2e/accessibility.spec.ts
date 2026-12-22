@@ -7,6 +7,7 @@ const paths = [
   "/apps",
   "/apps?show=updates",
   "/apps/home-server/media",
+  "/apps/home-server/nextcloud",
   "/apps/cloud-server/miniflux",
   "/apps/workshop-server/octoprint",
   "/storage",

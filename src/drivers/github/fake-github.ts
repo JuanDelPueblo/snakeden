@@ -45,15 +45,20 @@ export async function fakeGithub(
   onPush: (folder: string) => Promise<void> = async () => {},
 ) {
   const folder = mkdtempSync(join(tmpdir(), "fake-github-"));
+  /** Long ago, so that nobody waits for checks that a new commit could still get. */
+  let committedAt = "2026-01-01T00:00:00Z";
   const git = async (...args: string[]) =>
     (
       await $`git -c user.name=Test -c user.email=test@example.com -c init.defaultBranch=main ${args}`
         .cwd(folder)
+        .env({ ...process.env, GIT_COMMITTER_DATE: committedAt })
         .quiet()
     ).text();
   const commitOf = async (name: string) =>
     (await git("rev-parse", name)).trim();
 
+  /** The old name still leads here after another one was given. */
+  let fullName = repo;
   const pulls = new Map<number, FakePull>();
   const statuses = new Map<string, Status[]>();
   const runs = new Map<string, Run[]>();
@@ -121,7 +126,11 @@ export async function fakeGithub(
         sha: await commitOf(pull.branch),
         repo: { full_name: pull.from },
       },
-      base: { ref: "main", sha: await commitOf("main") },
+      base: {
+        ref: "main",
+        sha: await commitOf("main"),
+        repo: { full_name: fullName },
+      },
     };
   }
 
@@ -156,6 +165,14 @@ export async function fakeGithub(
 
   async function compare(range: string) {
     const [base = "", head = ""] = range.split("...");
+    const isKnown = (name: string) =>
+      git("cat-file", "-e", `${name}^{commit}`).then(
+        () => true,
+        () => false,
+      );
+    if (!(await isKnown(base)) || !(await isKnown(head))) {
+      return refuse(404, "Not Found");
+    }
     const ancestor = (await git("merge-base", base, head)).trim();
     const words = { M: "modified", A: "added", D: "removed" };
     const lines = await git(
@@ -166,6 +183,12 @@ export async function fakeGithub(
       head,
     );
     const [baseSha, headSha] = await Promise.all([base, head].map(commitOf));
+    const commits = await git(
+      "log",
+      "--reverse",
+      "--format=%H %cI",
+      `${ancestor}..${head}`,
+    );
     return Response.json({
       status:
         baseSha === headSha
@@ -176,6 +199,14 @@ export async function fakeGithub(
               ? "behind"
               : "diverged",
       merge_base_commit: { sha: ancestor },
+      commits: commits
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          const [sha, date] = line.split(" ");
+          return { sha, commit: { committer: { date } } };
+        }),
       files: lines
         .trim()
         .split("\n")
@@ -346,7 +377,7 @@ export async function fakeGithub(
         author = "renovate[bot]",
         title = "Update a Docker tag",
         body = "",
-        from = repo,
+        from = fullName,
         draft = false,
       }: NewPull,
     ) {
@@ -376,6 +407,15 @@ export async function fakeGithub(
       if (branch === "main") await onPush(folder);
       return commitOf(name);
     },
+    /** The time that the next commits get. */
+    setTime: (time: number) => {
+      committedAt = new Date(time).toISOString();
+    },
+    rename: (next: string) => {
+      fullName = next;
+    },
+    /** Takes the newest commit of the main branch back, as a forced push does. */
+    dropCommit: () => git("reset", "--hard", "main~1"),
     close: (number: number) => {
       pulls.get(number)!.state = "closed";
     },

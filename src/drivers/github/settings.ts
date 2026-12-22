@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { contentId } from "../../core/content-id.ts";
 import {
   changedInGit,
   type FileInGit,
@@ -145,12 +146,7 @@ export function settingsFiles(
       const describe = (count: number, commit = ""): Proposal => {
         const saved = files.slice(0, count);
         return {
-          saved: {
-            at: Date.now(),
-            contents: Object.fromEntries(
-              saved.map(({ file, text }) => [file, contentId(text)]),
-            ),
-          },
+          savedAt: Date.now(),
           update: {
             id,
             commit,
@@ -161,6 +157,9 @@ export function settingsFiles(
             settings: true,
             files: saved.map(({ file }) => file),
             images,
+            contents: Object.fromEntries(
+              saved.map(({ file, text }) => [file, contentId(text)]),
+            ),
             replaces,
           },
         };
@@ -200,21 +199,25 @@ export function settingsFiles(
     },
 
     /** Finds out whether Git has settings whose saving never got an answer, or was cut off. */
-    async check({ update, saved }: Proposal): Promise<void> {
-      if (!saved || busy.has(update.id)) return;
-      const { files, commit } = await findSaved(saved.contents);
-      const isOver = Date.now() - saved.at > longestDelay;
+    async check({ update, savedAt = 0 }: Proposal): Promise<void> {
+      if (busy.has(update.id)) return;
+      const { files, commit } = await findSaved(update.contents ?? {});
+      const isOver = Date.now() - savedAt > longestDelay;
       if (files.length < update.files.length && !isOver) return;
       if (files.length === 0) return accepted.remove(update.id);
-      accepted.begin({ update: { ...update, commit, files }, saved });
+      accepted.begin({ update: { ...update, commit, files }, savedAt });
       accepted.merged(update.id);
     },
 
-    async areIn(id: string, commit: string): Promise<boolean> {
+    async findIn(
+      id: string,
+      commit: string,
+    ): Promise<"exact" | "older" | undefined> {
       const own = accepted.get(id)?.update.commit;
-      if (!own || !/^[0-9a-f]{7,}$/.test(commit)) return false;
+      if (!own || !/^[0-9a-f]{7,}$/.test(commit)) return undefined;
+      if (own.startsWith(commit)) return "exact";
       const key = `${own} ${commit}`;
-      if (own.startsWith(commit) || known.has(key)) return true;
+      if (known.has(key)) return "older";
       // Another commit may have followed at once. GitHub knows whether it builds on this one.
       const { status } = await client
         .get<{ status?: string }>(`/compare/${own}...${commit}`)
@@ -222,9 +225,9 @@ export function settingsFiles(
           if (error instanceof RequestError) return { status: undefined };
           throw error;
         });
-      if (status !== "ahead" && status !== "identical") return false;
+      if (status !== "ahead" && status !== "identical") return undefined;
       known.add(key);
-      return true;
+      return "older";
     },
   };
 }
@@ -233,13 +236,4 @@ function placeOf(file: string): { branch: string; path: string } {
   // A branch can't have a colon in its name.
   const [, branch = "", path = ""] = /@([^:]*):(.*)$/s.exec(file) ?? [];
   return { branch, path };
-}
-
-/** The id that Git gives to a file with this text. */
-export function contentId(text: string): string {
-  const bytes = Buffer.from(text);
-  return new Bun.CryptoHasher("sha1")
-    .update(`blob ${bytes.length}\0`)
-    .update(bytes)
-    .digest("hex");
 }

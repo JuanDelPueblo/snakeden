@@ -29,7 +29,7 @@ import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, machinePath } from "@/web/paths.ts";
 import { describeTrouble, useAppsOutdated } from "@/web/problems.ts";
 import { actionsOf, actionWords, useAppChange } from "./actions.ts";
-import { isOnHold, readImage, serviceRows, updateLabel } from "./describe.ts";
+import { readImage, serviceRows, updateLabel } from "./describe.ts";
 import { LogPanel } from "./log-panel.tsx";
 import { UpdatesCard } from "./updates.tsx";
 
@@ -225,9 +225,17 @@ function AppState({
       state={
         <>
           <StateBadge state={app.state} isOffline={isOffline} isOld={isOld} />
-          {app.updateAvailable && (
+          {(app.updateAvailable || app.updates) && (
             <span className="inline-flex items-center gap-1.5">
-              <CircleArrowUpIcon aria-hidden className="size-4 text-primary" />
+              <CircleArrowUpIcon
+                aria-hidden
+                className={cn(
+                  "size-4",
+                  app.updateAvailable
+                    ? "text-primary"
+                    : "text-muted-foreground",
+                )}
+              />
               {updateLabel(app)}
             </span>
           )}
@@ -242,7 +250,7 @@ function AppState({
             <Button
               key={action}
               variant={isNext ? "default" : "outline"}
-              disabled={disabled || (action === "update" && isOnHold(app))}
+              disabled={disabled}
               focusableWhenDisabled
               onClick={() => change(action)}
             >

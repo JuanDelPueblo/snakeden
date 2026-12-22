@@ -9,7 +9,7 @@ export type Pull = {
   body: string | null;
   user: { login: string } | null;
   head: { sha: string; repo: { full_name: string } | null };
-  base: { ref: string };
+  base: { ref: string; repo: { full_name: string } };
 };
 
 /** Only the answer about a single pull request has these. */
@@ -23,6 +23,7 @@ export type PullDetails = Pull & {
 
 export type Comparison = {
   merge_base_commit: { sha: string };
+  commits: { sha: string; commit: { committer: { date?: string } | null } }[];
   files?: { filename: string; status: string }[];
 };
 
@@ -61,6 +62,12 @@ export class RequestError extends Error {
   }
 }
 
+/** An answer that breaks off says no more than none. */
+const whole = <T>(reading: Promise<T>): Promise<T> =>
+  reading.catch((error: unknown) => {
+    throw new RequestError("No answer", undefined, false, { cause: error });
+  });
+
 /** Asks GitHub about one repository. */
 export function connect(api: string, repo: string, token: string) {
   async function request(
@@ -93,7 +100,9 @@ export function connect(api: string, repo: string, token: string) {
       status === 429 ||
         (status === 403 &&
           (headers.has("retry-after") ||
-            headers.get("x-ratelimit-remaining") === "0")),
+            headers.get("x-ratelimit-remaining") === "0" ||
+            // The second limit may have only this text.
+            /rate limit/i.test(reply?.message ?? ""))),
     );
   }
   type Options = { accept?: string; method?: string; body?: string };
@@ -101,13 +110,14 @@ export function connect(api: string, repo: string, token: string) {
     `/contents/${path.split("/").map(encodeURIComponent).join("/")}`;
 
   return {
-    get: async <T>(path: string) => (await (await request(path)).json()) as T,
+    get: async <T>(path: string) =>
+      (await whole((await request(path)).json())) as T,
     file: async (path: string, ref: string) => {
       const response = await request(
         `${contents(path)}?${new URLSearchParams({ ref })}`,
         { accept: "application/vnd.github.raw+json" },
       );
-      return response.text();
+      return whole(response.text());
     },
     content: async (path: string, ref: string) =>
       (await (
@@ -128,9 +138,11 @@ export function connect(api: string, repo: string, token: string) {
       return commit.sha;
     },
     put: async <T>(path: string, body: unknown) =>
-      (await (
-        await request(path, { method: "PUT", body: JSON.stringify(body) })
-      ).json()) as T,
+      (await whole(
+        (
+          await request(path, { method: "PUT", body: JSON.stringify(body) })
+        ).json(),
+      )) as T,
   };
 }
 
