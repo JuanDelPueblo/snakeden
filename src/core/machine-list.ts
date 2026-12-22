@@ -1,4 +1,4 @@
-export type Machine = {
+export type MachineConfig = {
   name: string;
   system: "debian" | "truenas";
   komodoServer: string;
@@ -10,7 +10,7 @@ type Table = Record<string, unknown>;
 const fingerprint = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/i;
 
 /** Reads the machine list and explains the first mistake it finds. */
-export function parseMachines(toml: string): Machine[] {
+export function parseMachines(toml: string): MachineConfig[] {
   const list = (Bun.TOML.parse(toml) as Table).machine;
   if (!Array.isArray(list) || list.length === 0) {
     throw new Error("The machine list has no [[machine]] entries.");
@@ -27,14 +27,14 @@ export function parseMachines(toml: string): Machine[] {
   return machines;
 }
 
-function parseMachine(entry: Table, position: number): Machine {
+function parseMachine(entry: Table, position: number): MachineConfig {
   const name = text(entry, "name", `Machine ${position}`);
   const system = text(entry, "system", name);
   if (system !== "debian" && system !== "truenas") {
     throw new Error(`${name}: system must be "debian" or "truenas".`);
   }
 
-  const machine: Machine = {
+  const machine: MachineConfig = {
     name,
     system,
     komodoServer: text(entry, "komodo_server", name),
@@ -49,7 +49,7 @@ function parseMachine(entry: Table, position: number): Machine {
   return machine;
 }
 
-function parseTrueNas(value: unknown, name: string): Machine["truenas"] {
+function parseTrueNas(value: unknown, name: string): MachineConfig["truenas"] {
   if (typeof value !== "object" || value === null) {
     throw new Error(`${name}: the [machine.truenas] settings are missing.`);
   }
