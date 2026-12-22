@@ -382,7 +382,7 @@ test("the machine, a number and a place are asked for only where they matter", a
       takenNames: ["vaultwarden"],
       takenAddresses: [],
       address: "number",
-      machineAddress: "192.168.1.20",
+      machineAddress: "192.0.2.20",
       places: [
         { id: "tank", path: "/mnt/tank/apps", freeBytes: 2.1e12 },
         { id: "fast", path: "/mnt/fast/apps" },
@@ -391,11 +391,11 @@ test("the machine, a number and a place are asked for only where they matter", a
   );
   await page.getByLabel("Machine").selectOption("Cloud server");
   await expect(text(page, "Name")).toHaveValue("vaultwarden-2");
-  await expect(text(page, "Address")).toHaveValue("192.168.1.20");
+  await expect(text(page, "Address")).toHaveValue("192.0.2.20");
   await button(page, "Review install").click();
   await expect(text(page, "Number")).toBeFocused();
   await text(page, "Number").fill("8222");
-  await expect(page.getByText("Opens at 192.168.1.20:8222")).toBeVisible();
+  await expect(page.getByText("Opens at 192.0.2.20:8222")).toBeVisible();
   await page.getByLabel("Folder for its data").selectOption("fast");
   await button(page, "Review install").click();
   await expect(card(page, "Review")).toContainText("Cloud server");
@@ -747,7 +747,7 @@ test("everything fits on the narrowest phone", async ({ page }) => {
         install({ state: "kept", dataBytes: 3.2e9 }),
       ],
     },
-    { ...site, address: "number", machineAddress: "192.168.1.20" },
+    { ...site, address: "number", machineAddress: "192.0.2.20" },
   );
   await expect(card(page, "Kept data")).toBeVisible();
   await expectNoSidewaysScrolling(page);
