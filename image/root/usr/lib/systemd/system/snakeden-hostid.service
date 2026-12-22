@@ -1,0 +1,13 @@
+[Unit]
+Description=Give this machine a host ID, which ZFS writes into its pools
+ConditionPathExists=!/etc/hostid
+DefaultDependencies=no
+After=local-fs.target
+Before=zfs-import.target zfs-import-cache.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/zgenhostid
+
+[Install]
+WantedBy=zfs-import.target

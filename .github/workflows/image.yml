@@ -1,0 +1,84 @@
+name: System image
+
+on:
+  push:
+    branches: [swarm/os-image]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.sha }}
+
+env:
+  # AlmaLinux 10.3 of 2026-12-15 (kernel 264.25.1) and 2026-12-22 (264.28.1).
+  FIRST: quay.io/almalinuxorg/almalinux-bootc@sha256:4e2f007b123c0ab3e2e4552aa29a95de9b9eece1be85d6300682be0ec6895f81
+  SECOND: quay.io/almalinuxorg/almalinux-bootc@sha256:3b15423d220f156b292151470c0c3da16fdd4779bd0698d406ea67f0bfa55a9f
+
+jobs:
+  build:
+    name: Build (${{ matrix.version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        version: [first, second]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: registry.tar
+          key: image-${{ matrix.version }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/test/build.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: image/test/build.sh "${{ matrix.version }}" "${{ matrix.version == 'first' && env.FIRST || env.SECOND }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: registry-${{ matrix.version }}
+          path: registry.tar
+          compression-level: 0
+          retention-days: 3
+
+  prove:
+    name: Prove (${{ matrix.proof }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        proof: [life]
+    steps:
+      # While working: a line "Proofs: life, iso" in the message of a commit runs only those.
+      - id: wanted
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+          PROOF: ${{ matrix.proof }}
+        run: |
+          line="$(grep '^Proofs:' <<< "$MESSAGE" || true)"
+          if [ -z "$line" ] || grep -qw -- "$PROOF" <<< "$line"; then echo yes=1 >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.wanted.outputs.yes
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.wanted.outputs.yes
+        with:
+          path: artifacts
+      - if: steps.wanted.outputs.yes
+        run: image/test/prepare.sh
+      - if: steps.wanted.outputs.yes
+        env:
+          PROOF: ${{ matrix.proof }}
+        run: image/test/prove-$PROOF.sh
+      - if: failure()
+        run: sudo tail -n 300 /tmp/snakeden-os/*.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.wanted.outputs.yes
+        with:
+          name: answers-${{ matrix.proof }}
+          path: /tmp/snakeden-os/answers
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,0 +1,11 @@
+[Unit]
+Description=SnakeDen helper
+# A stub: the program from src/helper/ will go here.
+ConditionPathExists=/usr/libexec/snakeden/helper
+
+[Service]
+ExecStart=/usr/libexec/snakeden/helper
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+8f33cb6dfa5af0f7e0fc8b372af0781fcb39e27d5149b964ac47391a6d683107 https://download.docker.com/linux/centos/10/x86_64/stable/Packages/containerd.io-2.4.3-1.el10.x86_64.rpm
+3ea7362834852203b5f0688247f831ae8b2d70b65739df3cf48edb79a73f10da https://download.docker.com/linux/centos/10/x86_64/stable/Packages/docker-buildx-plugin-0.39.1-1.el10.x86_64.rpm
+c24294024f8a9d2a9e3f5960243ecf68bf1bb2e585cf5227b1a694c5082da720 https://download.docker.com/linux/centos/10/x86_64/stable/Packages/docker-ce-29.10.2-1.el10.x86_64.rpm
+4df38dbd038ebf0ba3873d93b620bb6c921a5a32df12a25382dfeaac159a87aa https://download.docker.com/linux/centos/10/x86_64/stable/Packages/docker-ce-cli-29.10.2-1.el10.x86_64.rpm
+900fc24e3b9f8d03fb5778b82542b70ae2e5bab47b65e6dd1422bb79d823d8c3 https://download.docker.com/linux/centos/10/x86_64/stable/Packages/docker-compose-plugin-5.8.1-1.el10.x86_64.rpm
+06ef147b7b0da725a531d97c9b4d8f704480bc9d42dada194177a4ad328c0fe2 https://pkgs.tailscale.com/stable/centos/10/x86_64/tailscale_1.106.6_x86_64.rpm

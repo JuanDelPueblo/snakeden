@@ -1,0 +1,36 @@
+# Everything arrives over Tailscale. From other networks only SSH is open, so
+# that a machine can be reached before it has joined Tailscale.
+#
+# Ports that containers publish are closed there too. To open one, put a file
+# such as /etc/snakeden/firewall.d/dns.nft on the machine:
+#   add rule inet snakeden allowed udp dport 53 accept
+# Docker changes the port before this table sees it, so for a container write
+# the port that the container listens on.
+#
+# This table is separate from the rules of Docker and Tailscale.
+table inet snakeden
+delete table inet snakeden
+table inet snakeden {
+  chain allowed {
+  }
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ct state established,related accept
+    ct state invalid drop
+    iifname { "lo", "tailscale0", "docker0" } accept
+    iifname "br-*" accept
+    meta l4proto { icmp, ipv6-icmp } accept
+    udp dport { 546, 41641 } accept
+    tcp dport 22 accept
+    jump allowed
+  }
+  chain forward {
+    type filter hook forward priority filter - 10; policy accept;
+    ct state established,related accept
+    iifname { "lo", "tailscale0", "docker0" } accept
+    iifname "br-*" accept
+    ct status dnat jump allowed
+    ct status dnat drop
+  }
+}
+include "/etc/snakeden/firewall.d/*.nft"
