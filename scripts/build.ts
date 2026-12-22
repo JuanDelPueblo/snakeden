@@ -1,5 +1,6 @@
 // Builds the server into `dist` and the web app into `dist/web`, ready for `bun start`.
 import { cp, exists, rm } from "node:fs/promises";
+import { relative } from "node:path";
 import tailwind from "bun-plugin-tailwind";
 import { serviceWorker } from "../src/core/web-files.ts";
 
@@ -10,7 +11,7 @@ const shared = {
 
 await rm("dist", { recursive: true, force: true });
 
-await Bun.build({
+const app = await Bun.build({
   ...shared,
   entrypoints: ["src/web/index.html"],
   outdir: "dist/web",
@@ -28,7 +29,19 @@ if (await exists("src/web/public")) {
 }
 const worker = `src/web/${serviceWorker.source}`;
 if (await exists(worker)) {
-  await Bun.build({ ...shared, entrypoints: [worker], outdir: "dist/web" });
+  const names = app.outputs.map(({ path }) => `/${relative("dist/web", path)}`);
+  const page = await Bun.file("dist/web/index.html").text();
+  // The page names its scripts by their hashes, so it changes with every version of the app.
+  const APP = {
+    version: Bun.hash(page).toString(36),
+    files: ["/", ...names.filter((name) => name.startsWith("/assets/"))],
+  };
+  await Bun.build({
+    ...shared,
+    define: { ...shared.define, APP: JSON.stringify(APP) },
+    entrypoints: [worker],
+    outdir: "dist/web",
+  });
 }
 
 await Bun.build({

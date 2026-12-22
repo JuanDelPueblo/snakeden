@@ -1,0 +1,88 @@
+# Interface
+
+This page is for people who build a screen. [Architecture](architecture.md) explains where the state on it comes from.
+
+Run `bun dev`, open <http://localhost:4400/dev/components> and log in with `snakeden`. That page shows every shared component. The production build leaves it out.
+
+## Add a screen
+
+1. Create the screen in `src/features/<name>` and export it as the default from its file.
+2. Add its address to `screens` in [`src/web/routes.tsx`](../src/web/routes.tsx) in one line. Each screen loads on demand.
+3. To give it a place in the navigation, add it to `sections` in the same file. A section with `needs` stays hidden until a machine has that capability.
+
+Every screen starts with exactly one `PageHeader`. It names the browser tab, and it takes the focus after a navigation so that a screen reader says where the person is.
+
+Use `useParams` from wouter for the parts of an address. Use `appPath`, `vmPath` and `machinePath` from `src/web/paths.ts` to link to an app, a VM or a machine.
+
+## Read the state
+
+`useDen("apps")` returns one key of `DenState` and draws the screen again when that key changes. Handle its three cases:
+
+| Value       | Meaning                         | Show            |
+| ----------- | ------------------------------- | --------------- |
+| `undefined` | No system has said anything yet | A skeleton      |
+| `[]`        | There is nothing                | An `EmptyState` |
+| Entries     | The last known values           | The entries     |
+
+A screen does not deal with lost connections. The shell says that the connection is lost and how old the values are.
+
+## Change something
+
+- `useAction(path)` is for a plain button. It gives `run(body)` and `pending`, and shows a toast when the den refuses.
+- `confirm({ title, action, run })` asks first. Pass `run` a plain `send(path, body)`. The dialog waits for it and shows its problem.
+- `send(path, body)` is for everything else. It throws a `Problem` with a sentence for people.
+
+When the reply is an operation, a toast tells how it ended, whatever screen the person is on. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `OperationProgress` to show the steps, and disable the buttons meanwhile.
+
+## Choose a component
+
+| For                                       | Use                                                             |
+| ----------------------------------------- | --------------------------------------------------------------- |
+| A group with a heading                    | `SectionCard`                                                   |
+| Things of the same kind                   | `List` with `ListRow`, in a `SectionCard` with `padded={false}` |
+| The state of an app, a service or a VM    | `StateBadge`                                                    |
+| Space, memory or processor use            | `UsageBar` with `usage`, `memory` or `value`                    |
+| A moment                                  | `RelativeTime`                                                  |
+| The picture of an app or bookmark         | `AppIcon`                                                       |
+| Something wrong, next to what it is about | `ProblemNote`                                                   |
+| The result of something the person did    | `toast.add`                                                     |
+| A list with nothing in it                 | `EmptyState`                                                    |
+| Details without leaving the page          | `SidePanel`, which comes up from the bottom on a phone          |
+| An address whose app or machine is gone   | `NotFoundScreen`                                                |
+| Sizes, dates and durations in a sentence  | The functions in `src/web/format.ts`                            |
+
+`src/web/components/ui` holds components from [shadcn/ui](https://ui.shadcn.com) in the `base-nova` style, which builds on Base UI. Add one with `bunx shadcn add <name>`. Some have local changes, such as larger buttons for fingers, so do not overwrite them.
+
+## Look
+
+- The colours are in [`src/web/styles.css`](../src/web/styles.css) and have names for their purpose. Use `text-muted-foreground`, never `text-gray-500`.
+- Green marks the main action, the current section and a good result. Amber and red are only for what needs attention, so a healthy homelab looks quiet.
+- Colour never carries a meaning alone. An icon or a word says the same.
+- Screens work from 320 px wide. The sidebar gives way to the bottom bar below 768 px. Check long names and 200% zoom.
+- Everything works with the keyboard. A button with only an icon has an `aria-label` that names what it acts on.
+
+The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `src/web/components/mark.tsx` and run `bun scripts/make-icons.ts`.
+
+## Write text
+
+- Write short, plain sentences in sentence case. Use contractions. Leave out jokes, exclamation marks, emoji and "we".
+- Never use words from Komodo or TrueNAS, or words about infrastructure. The words that SnakeDen uses are in [Architecture](architecture.md#fewer-concepts-than-the-tools-underneath).
+- Name a button with a verb and an object: "Restart app". In a row of actions for one named thing the verb is enough, if the accessible name has the object.
+- Start a toast with the fact and add one useful detail: "Jellyfin restarted", "Took 12 sec."
+- In an error, say what failed and the one thing to do. Do not list causes.
+- Ask a question in a dialog and let the button name the action: "Stop Jellyfin?", "Stop app". Add a sentence only when the action cannot be undone.
+- In an empty state, say that it is empty and offer the action that fills it, if there is one.
+- Describe a setting in one sentence.
+- Do not reassure, and do not explain how things work inside.
+
+## Without a connection
+
+The service worker keeps the app's files on the device, one cache per version. A page always gets its files from the version it came from, so an update never mixes two versions. The new version waits until the person chooses "Reload" or closes every window of the app.
+
+The service worker never touches `/api`. The last known state is in the browser's local storage. Logging out and an ended session both remove it.
+
+While developing, the service worker runs but keeps nothing. Use `bun run build` and `bun start` to try the app offline.
+
+## Tests in a browser
+
+`bun run test:e2e` starts its own servers with the sample system and runs `e2e` on a desktop and a phone size. The tests for offline use and updates run against the built app. Install the browser once with `bunx playwright install chromium`.

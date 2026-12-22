@@ -1,0 +1,67 @@
+import { GitCompareArrowsIcon, SearchIcon } from "lucide-react";
+import { Link } from "wouter";
+import { Mark } from "@/web/components/mark.tsx";
+import { Button } from "@/web/components/ui/button.tsx";
+import { useDen } from "@/web/live.ts";
+
+const isMac = navigator.platform.startsWith("Mac");
+
+export function Header({ onSearch }: { onSearch: () => void }) {
+  return (
+    <header className="mx-auto flex h-14 w-full max-w-6xl items-center gap-2 px-4 md:px-8">
+      <Link
+        href="/"
+        aria-label="SnakeDen, go to Home"
+        className="flex items-center gap-2 rounded-md font-semibold md:hidden"
+      >
+        <Mark className="size-6 text-primary" />
+        SnakeDen
+      </Link>
+      <button
+        type="button"
+        onClick={onSearch}
+        aria-keyshortcuts="Control+K Meta+K"
+        className="hidden h-9 w-72 items-center gap-2 rounded-lg border bg-card px-3 text-muted-foreground transition-colors hover:border-input md:flex"
+      >
+        <SearchIcon aria-hidden className="size-4" />
+        Search
+        <kbd aria-hidden className="ml-auto font-sans text-xs">
+          {isMac ? "⌘K" : "Ctrl K"}
+        </kbd>
+      </button>
+      <div className="ml-auto flex items-center gap-1">
+        <ConfigChip />
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Search"
+          onClick={onSearch}
+          className="-mr-2 md:hidden"
+        >
+          <SearchIcon className="size-5" />
+        </Button>
+      </div>
+    </header>
+  );
+}
+
+/** Shown only while Git holds something that the servers don't have yet. */
+function ConfigChip() {
+  const count = (useDen("configSources") ?? []).reduce(
+    (sum, { changes }) => sum + changes.length,
+    0,
+  );
+  if (count === 0) return null;
+  return (
+    <Link
+      href="/config"
+      className="inline-flex h-8 items-center gap-1.5 rounded-full border bg-card px-3 text-[0.8125rem] whitespace-nowrap transition-colors hover:border-input pointer-coarse:h-9"
+    >
+      <GitCompareArrowsIcon
+        aria-hidden
+        className="size-3.5 text-muted-foreground"
+      />
+      {count} config {count === 1 ? "change" : "changes"}
+    </Link>
+  );
+}

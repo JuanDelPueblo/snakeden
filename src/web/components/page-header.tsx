@@ -1,0 +1,68 @@
+import { ArrowLeftIcon } from "lucide-react";
+import { type ReactNode, useEffect, useRef } from "react";
+import { Link, useLocation } from "wouter";
+import { takeNavigation } from "@/web/navigation.ts";
+
+/**
+ * The top of every screen, exactly one per screen. It names the browser tab, and after a navigation
+ * it takes the focus, so that a screen reader says where the person is.
+ */
+export function PageHeader({
+  title,
+  icon,
+  description,
+  actions,
+  back,
+}: {
+  title: string;
+  icon?: ReactNode;
+  description?: ReactNode;
+  /** Buttons for the whole page. */
+  actions?: ReactNode;
+  /** The page above this one. */
+  back?: { href: string; label: string };
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [path] = useLocation();
+
+  useEffect(() => {
+    document.title = title === "SnakeDen" ? title : `${title} · SnakeDen`;
+  }, [title]);
+  useEffect(() => {
+    if (takeNavigation()) heading.current?.focus({ preventScroll: true });
+  }, [path]);
+
+  return (
+    <header className="mb-5 flex flex-col gap-1">
+      {back && (
+        <Link
+          href={back.href}
+          className="-ml-1 inline-flex min-h-8 items-center gap-1 self-start rounded-md px-1 text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeftIcon className="size-4" aria-hidden />
+          {back.label}
+        </Link>
+      )}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <div className="flex min-w-0 grow basis-60 items-center gap-3">
+          {icon}
+          <div className="min-w-0">
+            <h1
+              ref={heading}
+              tabIndex={-1}
+              className="text-2xl font-semibold tracking-tight text-balance outline-none"
+            >
+              {title}
+            </h1>
+            {description && (
+              <div className="text-muted-foreground">{description}</div>
+            )}
+          </div>
+        </div>
+        {actions && (
+          <div className="flex flex-wrap items-center gap-2">{actions}</div>
+        )}
+      </div>
+    </header>
+  );
+}
