@@ -28,6 +28,7 @@ import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { useDen, useRunningOperation } from "@/web/live.ts";
+import { useAppsOutdated } from "@/web/problems.ts";
 import { parseDiff } from "./diff.ts";
 import { DiffView } from "./diff-view.tsx";
 
@@ -99,7 +100,8 @@ function Source({ source }: { source: ConfigSource }) {
     ({ target }) => target.kind === "config" && target.id === id,
   );
   const check = useAction("/api/config/check");
-  const busy = operation !== undefined || check.pending;
+  const isUnreachable = useAppsOutdated() !== undefined;
+  const disabled = operation !== undefined || check.pending || isUnreachable;
   const sorted = kinds.flatMap((kind) =>
     changes.filter((change) => change.kind === kind),
   );
@@ -154,7 +156,7 @@ function Source({ source }: { source: ConfigSource }) {
           <div className="flex grow flex-wrap gap-2 *:grow sm:grow-0 sm:*:grow-0">
             <Button
               variant="outline"
-              disabled={busy}
+              disabled={disabled}
               focusableWhenDisabled
               onClick={() => check.run({ id })}
               aria-label={`Check for changes in ${name}`}
@@ -164,7 +166,7 @@ function Source({ source }: { source: ConfigSource }) {
             </Button>
             {canApply && (
               <Button
-                disabled={busy}
+                disabled={disabled}
                 focusableWhenDisabled
                 onClick={() => askToApply(source)}
                 aria-label={`Apply changes from ${name}`}

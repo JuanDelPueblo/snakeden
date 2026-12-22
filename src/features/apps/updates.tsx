@@ -68,7 +68,7 @@ function UpdateItem({
   update: AppUpdate;
   hasButton: boolean;
 }) {
-  const { change, busy } = useAppChange(app);
+  const { change, disabled } = useAppChange(app);
   const [open, setOpen] = useState(false);
   const { changes, major, accepted, problem, waiting, hasNotes, url } = update;
   const to = changes.map((one) => one.to).join(", ");
@@ -96,7 +96,7 @@ function UpdateItem({
           <Button
             size="sm"
             variant="outline"
-            disabled={busy || problem !== undefined}
+            disabled={disabled || problem !== undefined}
             focusableWhenDisabled
             aria-label={`Update to ${to}`}
             onClick={() => change("update", update)}

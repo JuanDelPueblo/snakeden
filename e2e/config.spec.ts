@@ -36,9 +36,12 @@ test("the keyboard keeps its place while the config is checked", async ({
 }) => {
   await logIn(page, "/config");
   const check = page.getByRole("button", { name: "Check for changes" });
+  // Another test may be applying the changes right now, which takes a while.
+  const patience = { timeout: 15_000 };
+  await expect(check).toBeEnabled(patience);
   await check.focus();
   await page.keyboard.press("Enter");
   await expect(check).toBeDisabled();
-  await expect(check).toBeEnabled();
+  await expect(check).toBeEnabled(patience);
   await expect(check).toBeFocused();
 });

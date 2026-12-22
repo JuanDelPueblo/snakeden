@@ -41,7 +41,7 @@ export function AppRow({
   /** Also say why an update is on hold. */
   explainsUpdate?: boolean;
 }) {
-  const { change, operation, busy } = useAppChange(app);
+  const { change, operation, busy, disabled } = useAppChange(app);
   const parts = partsOf(app);
   const links = parts.length > 0 ? parts : app.links.slice(0, 1);
   const description = describeApp(app);
@@ -113,7 +113,7 @@ export function AppRow({
               <Button
                 variant="outline"
                 size="sm"
-                disabled={busy}
+                disabled={disabled}
                 focusableWhenDisabled
                 aria-label={`Update ${app.name}`}
                 onClick={() => change("update")}
@@ -157,7 +157,7 @@ export function AppRow({
                 return (
                   <DropdownMenuItem
                     key={action}
-                    disabled={busy || (action === "update" && onHold)}
+                    disabled={disabled || (action === "update" && onHold)}
                     onClick={() => change(action)}
                   >
                     <Icon />

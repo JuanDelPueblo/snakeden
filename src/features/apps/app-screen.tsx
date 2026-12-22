@@ -211,7 +211,7 @@ function AppState({
   isOffline: boolean;
   version?: string;
 }) {
-  const { change, operation, busy } = useAppChange(app);
+  const { change, operation, busy, disabled } = useAppChange(app);
   const actions = useSteadyActions(
     actionsOf(app),
     busy || app.state === "starting",
@@ -242,7 +242,7 @@ function AppState({
             <Button
               key={action}
               variant={isNext ? "default" : "outline"}
-              disabled={busy || (action === "update" && isOnHold(app))}
+              disabled={disabled || (action === "update" && isOnHold(app))}
               focusableWhenDisabled
               onClick={() => change(action)}
             >

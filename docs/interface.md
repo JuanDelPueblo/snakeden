@@ -116,6 +116,8 @@ The windows don't wait for step 2, because Chromium can leave the new service wo
 
 If a window misses all that and later needs a file that is gone, `loadPart` in `src/web/pwa.ts` reloads it. It does the same when a file didn't arrive, for example because a phone changed networks. Asking for the file again isn't enough, because Chromium can remember the failure for as long as the page is open.
 
+On a first visit there is no service worker yet, and the app itself may not arrive. `src/web/first-load.ts` is a small script of its own that `scripts/build.ts` puts at the top of the page. It reloads the page once, and if that didn't help, it says "Couldn't open SnakeDen" with a button. Both use `reloadOnce`, so together they reload once in ten seconds at most. If the small script doesn't arrive either, the page stays blank.
+
 The den answers 404 for a missing file in `/assets`. With the page as the answer, a service worker could keep it in place of a script, and the app would stay broken until the next version.
 
 The service worker never touches `/api`. The last known state is in the browser's local storage. Logging out and an ended session both remove it, in every tab. Logging out also closes the notifications that are still on screen.

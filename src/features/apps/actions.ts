@@ -9,6 +9,7 @@ import type { App, AppAction } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
 import { useRunningOperation } from "@/web/live.ts";
+import { useAppsOutdated } from "@/web/problems.ts";
 import {
   alsoAffected,
   describeUpdate,
@@ -68,5 +69,8 @@ export function useAppChange(app: App) {
     });
   }
 
-  return { change, operation, busy: plain.pending || operation !== undefined };
+  const busy = plain.pending || operation !== undefined;
+  // The page says why nothing can be done while the system behind the apps can't be reached.
+  const disabled = useAppsOutdated() !== undefined || busy;
+  return { change, operation, busy, disabled };
 }
