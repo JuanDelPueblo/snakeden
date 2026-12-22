@@ -103,6 +103,14 @@ export async function forgetSubscription(): Promise<void> {
   await (await readSubscription())?.unsubscribe();
 }
 
+/** Takes what the den has said here off the screen, or whoever has this device next could read it. */
+async function closeNotifications(): Promise<void> {
+  const registration = await navigator.serviceWorker?.getRegistration();
+  for (const shown of (await registration?.getNotifications()) ?? []) {
+    shown.close();
+  }
+}
+
 /**
  * Takes this browser out of the list before a log-out, which doesn't stop notifications by itself.
  * It never fails, because a person must be able to log out in any case. It returns what is left to
@@ -110,6 +118,7 @@ export async function forgetSubscription(): Promise<void> {
  */
 export async function leaveDevices(): Promise<string | undefined> {
   try {
+    await closeNotifications();
     const id = await readOwnId();
     if (id === undefined) return undefined;
     // The browser stops first, because that works without a connection.

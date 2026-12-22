@@ -52,8 +52,9 @@ export default function SettingsScreen() {
                 onClick={async () => {
                   // Whoever has this browser next must not get messages about the homelab.
                   const leftOver = await leaveDevices();
-                  if (leftOver) toast.add({ type: "warning", title: leftOver });
                   if (await logOut.run()) endSession();
+                  // After that, because the end of a session closes every message.
+                  if (leftOver) toast.add({ type: "warning", title: leftOver });
                 }}
               >
                 {logOut.pending ? <Spinner /> : <LogOutIcon />}

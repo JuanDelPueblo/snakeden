@@ -4,6 +4,7 @@
  */
 import { useSyncExternalStore } from "react";
 import type { DenState, Operation } from "@/core/types.ts";
+import { toast } from "@/web/components/ui/toast.tsx";
 
 export type Live = {
   /** "unknown" until the den has answered for the first time. */
@@ -95,6 +96,7 @@ export function endSession() {
   sent = {};
   shown = sent;
   localStorage.removeItem(storageKey);
+  toast.close();
   update({ session: "out", connected: false, heardAt: undefined });
 }
 

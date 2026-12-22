@@ -37,9 +37,29 @@ test("an ended session leads to the login and back to the same page", async ({
 });
 
 test("logging out forgets what the browser knew", async ({ page }) => {
+  // Browsers for tests show no notifications.
+  await page.addInitScript(() => {
+    const shown = new Set(["A pool needs you"]);
+    ServiceWorkerRegistration.prototype.getNotifications = async () =>
+      [...shown].map(
+        (title) => ({ close: () => shown.delete(title) }) as never,
+      );
+    Object.assign(globalThis, { shown });
+  });
   await logIn(page, "/settings");
+  await page.route("**/sources", (route) => route.abort());
+  await page.getByRole("switch", { name: "Critical alerts" }).click();
+  const message = page.getByText("Couldn't reach the server");
+  await expect(message).toBeVisible();
+
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+  await expect(message).toBeHidden({ timeout: 1000 });
+  expect(
+    await page.evaluate(
+      () => (globalThis as unknown as { shown: Set<string> }).shown.size,
+    ),
+  ).toBe(0);
   expect(await page.evaluate(() => localStorage.getItem("den"))).toBeNull();
   await page.reload();
   await expect(title(page, "Log in to SnakeDen")).toBeVisible();
