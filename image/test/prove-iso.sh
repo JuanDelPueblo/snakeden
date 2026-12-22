@@ -24,10 +24,17 @@ off() {
     sleep 2
   done
 }
+# look_inside: the labels and the journal on the disk of a machine that does not answer.
+look_inside() {
+  local loop; loop="$(sudo losetup --find --show --partscan --read-only "$WORK/system.raw")"; sleep 2
+  sudo mkdir -p /mnt/system; sudo mount -o ro,norecovery "${loop}p3" /mnt/system || sudo mount -o ro,norecovery "${loop}p4" /mnt/system
+  sudo sh -c 'cd /mnt/system/ostree/deploy/default; getfattr -n security.selinux var var/roothome var/roothome/.ssh var/roothome/.ssh/* deploy/*.0/etc deploy/*.0/etc/passwd deploy/*.0/etc/shadow
+    journalctl --directory var/log/journal --no-pager | grep -i -E "avc|denied|fail|sshd" | head -80'
+}
 pull_the_plug() { sudo kill "$(sudo cat "$WORK/pid")"; sleep 3; }
 
 say "Build the ISO"
-sudo apt-get install -q -y --no-install-recommends socat netpbm tesseract-ocr
+sudo apt-get install -q -y --no-install-recommends attr socat netpbm tesseract-ocr
 mkdir -p "$WORK/iso"
 sudo podman pull --quiet --tls-verify=false "$REGISTRY/$NAME:first"
 start=$SECONDS
@@ -54,7 +61,7 @@ until screen welcome; tesseract "$answers/welcome.png" - 2>/dev/null | grep -i '
   sleep 5
 done
 result "Installer shows its window after" "$((SECONDS - start)) seconds"
-monitor 'sendkey alt-c'; sleep 60; screen overview
+monitor 'sendkey alt-c'; sleep 40; screen overview
 tesseract "$answers/overview.png" - 2>/dev/null | grep -v '^ *$' | tee "$answers/overview.txt"
 pull_the_plug
 [ "$(sums)" = "$before" ] || fail "The installer changed a disk without being asked"
@@ -71,7 +78,7 @@ second_stick="-drive if=none,id=ks,format=raw,file=$WORK/answers.img -device usb
 say "Start it with answers that name a disk that is not there"
 answers_for virtio-other
 vm_start wrong $system $data $stick $second_stick
-sleep 120; screen wrong-disk
+sleep 90; screen wrong-disk
 pull_the_plug
 [ "$(sums)" = "$before" ] || fail "The installer took another disk"
 result "Answers with a wrong name of the disk" "nothing is installed and no disk has changed"
@@ -93,7 +100,7 @@ for firmware in uefi bios; do
 
   say "Start the installed machine ($firmware)"
   vm_start "installed-$firmware" $system $data
-  vm_wait
+  (vm_wait 150) || { screen silent; pull_the_plug; look_inside; fail "The installed machine does not answer"; }
   on 'uname -r; getenforce; lsblk -f; findmnt /sysroot; systemctl --failed; journalctl -b --no-pager -p err; journalctl -b --no-pager -u bootloader-update -u zfs-zed
     ls -laZ /root/ /root/.ssh; cat /proc/cmdline; bootc status' | tee "$answers/iso-machine-$firmware.txt" || true
   on bootc status --json > "$answers/status-iso-$firmware.json"

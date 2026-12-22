@@ -52,7 +52,7 @@ boot_id() { on cat /proc/sys/kernel/random/boot_id 2>/dev/null || true; }
 vm_wait() {
   local limit=$((SECONDS + ${1:-240}))
   until on true 2>/dev/null; do
-    [ "$SECONDS" -lt "$limit" ] || { sudo tail -60 "$WORK"/*.log; fail "The machine does not answer"; }
+    [ "$SECONDS" -lt "$limit" ] || { sudo tail -n 60 "$WORK"/*.log; fail "The machine does not answer"; }
     sleep 1
   done
 }
@@ -68,7 +68,7 @@ vm_wait_new_boot() {
   while :; do
     now="$(boot_id)"
     if [ -n "$now" ] && [ "$now" != "$1" ]; then return; fi
-    [ "$SECONDS" -lt "$limit" ] || { sudo tail -60 "$WORK"/*.log; fail "The machine does not come back"; }
+    [ "$SECONDS" -lt "$limit" ] || { sudo tail -n 60 "$WORK"/*.log; fail "The machine does not come back"; }
     sleep 1
   done
 }

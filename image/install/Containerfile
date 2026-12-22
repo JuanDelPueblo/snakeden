@@ -18,11 +18,12 @@ RUN set -eux; \
 # What the installer puts on the disk, and where the machine asks for updates.
 ARG TARGET
 COPY image/install/iso.yaml /usr/lib/image-builder/bootc/iso.yaml
+COPY image/install/snakeden.ks /usr/share/anaconda/snakeden.ks
 RUN set -eux; \
     test -n "$TARGET"; \
-    echo "bootc --source-imgref containers-storage:localhost/snakeden-os:install --target-imgref $TARGET" \
-      > /usr/share/anaconda/snakeden.ks; \
-    cp /usr/share/anaconda/snakeden.ks /usr/share/anaconda/interactive-defaults.ks
+    sed -i "s|TARGET|$TARGET|" /usr/share/anaconda/snakeden.ks; \
+    cp /usr/share/anaconda/snakeden.ks /usr/share/anaconda/interactive-defaults.ks; \
+    printf '[Main]\nProduct=SnakeDen OS\nVersion=10\nIsFinal=True\n' > /.buildstamp
 
 # The rest is what Anaconda needs to be the only program of a system. The link to
 # anaconda.target has to be written exactly like this: a program compares it.
