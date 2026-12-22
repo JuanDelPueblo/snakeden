@@ -150,11 +150,11 @@ Nobody has to update Periphery on the machines after an update of Komodo's Core.
 This isn't urgent. Komodo 2.3.4 and 2.4.0 work together in both directions: a machine connects, starts and stops apps, and connects again after a restart. But a later version may not, and Periphery would otherwise stay old for good.
 
 1. Every report names the version of the Periphery that the helper has started. One that somebody else set up isn't in the report, so the den leaves it alone.
-2. Every five minutes, the den compares that with the version of Core. It goes on only if both are plain version numbers, Periphery is the older one, and nothing else changes on that machine. A running change of an app there, an automation or a change of the config also makes it wait. While it updates Periphery, none of these can start in SnakeDen.
+2. Every five minutes, the den compares that with the version of Core. It goes on only if both are plain version numbers, Periphery is the older one, and nothing else changes on that machine. A running change of an app there, an automation or a change of the config also makes it wait. While it updates Periphery, none of these can start in SnakeDen. That takes a minute or two, and half an hour at most.
 3. The den sends the request `update-periphery`. It has no arguments.
 4. The helper asks Core for its version at `/version`, at the address that Periphery has used since the machine joined. It stops if the answer isn't a plain version number or isn't newer.
 5. It downloads the image, copies Periphery's key, stops the old container and starts the new one with the same settings. That takes a few seconds. The apps are containers of their own and go on.
-6. If the new one hasn't logged in to Core after three minutes, the helper restores the key and starts the old container again. A power failure in between is repaired when the helper starts.
+6. If the new one hasn't logged in to Core after three minutes, the helper stops it, looks at its log once more, restores the key and starts the old container again. An update that was cut off, for example by a power failure, is repaired by the helper within moments.
 
 The old one can come back only as long as the new one hasn't logged in. Periphery 2.4 adds a second key at its first start, and Core refuses a login without it from then on. So the first login is the moment at which the helper throws the old one away.
 

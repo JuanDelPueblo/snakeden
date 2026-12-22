@@ -57,6 +57,9 @@ export async function keepKomodoEqual(
     // One that is still being made has another kind of number, and may not have a program yet.
     if (!plainVersion.test(version)) return;
     for (const link of links()) {
+      const own = link.report?.periphery;
+      // Komodo itself may have gone back.
+      if (own && !isOlder(own, version)) link.setStuck(undefined);
       if (signal.aborted || !isReady(link, version)) continue;
       const result = await update(link);
       if (result === "updated") failures.delete(link.id);

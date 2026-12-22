@@ -142,6 +142,7 @@ test("removing waits for Docker when ours may still be there", async () => {
  * new Periphery says is in the file `says`.
  */
 const dockerWithMemory = (state: string) => `cd "${state}"
+case "$1" in stop|start) [ -e "c-$2" ] || exit 1 ;; esac
 echo "$*" >> asked
 last() { for one in "$@"; do :; done; echo "$one"; }
 case "$1" in
@@ -277,11 +278,27 @@ describe("an update of Komodo", () => {
     expect(containers()).toEqual(["snakeden-periphery 2.4.0 running"]);
     expect(readFileSync(key, "utf8")).toBe("maybe changed");
 
+    // It logs in while the helper looks.
+    writeFileSync(join(state, "says"), "nothing yet");
+    cutOff("2.4.0 running", "2.3.4 stopped");
+    setTimeout(
+      () => writeFileSync(join(state, "says"), "Logged in to Komodo Core"),
+      200,
+    );
+    await repairPeriphery(quick);
+    expect(containers()).toEqual(["snakeden-periphery 2.4.0 running"]);
+
     writeFileSync(join(state, "says"), "nothing yet");
     cutOff("2.4.0 running", "2.3.4 stopped");
     await repairPeriphery(quick);
     expect(containers()).toEqual(oldIsBack);
     expect(needsRepair(quick)).toBe(false);
+
+    // A copy that a power failure has emptied must not take the place of the key.
+    cutOff(undefined, "2.3.4 stopped");
+    writeFileSync(before, "");
+    await expect(repairPeriphery(quick)).rejects.toThrow("is empty");
+    expect(readFileSync(key, "utf8")).toBe("maybe changed");
   });
 
   test("never touches a Periphery that somebody else set up", async () => {

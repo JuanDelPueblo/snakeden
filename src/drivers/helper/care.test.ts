@@ -1155,14 +1155,36 @@ test("a machine follows the version of Komodo, and only an alert tells about a f
   new Watcher(inbox, () => []).look(den.den.state.read(), Date.now() + 1000);
   expect(inbox.page({}).notifications).toEqual([]);
 
-  // It tries again after a while.
+  // It tries again after a while. The version changes for a moment, which doesn't end the alert.
   const second = await line.request();
-  line.job(second, { status: "succeeded" });
   line.tell({ periphery: "2.4.0" });
+  await Bun.sleep(40);
+  expect(alerts()).toHaveLength(1);
+  line.tell({ periphery: "2.3.4" });
+  await Bun.sleep(20);
+  // The machine found nothing newer, so this didn't help either.
+  line.job(second, { status: "succeeded" });
+  await until(() => automatic(den)[0]?.status === "failed");
+  expect(automatic(den)[0]?.problem).toContain("KOMODO_HOST");
+
+  const third = await line.request();
+  line.tell({ periphery: "2.4.0" });
+  line.job(third, { status: "succeeded" });
   await until(() => alerts().length === 0);
   await Bun.sleep(120);
   expect(line.requests).toEqual([]);
-  expect(automatic(den)).toHaveLength(2);
+  expect(automatic(den)).toHaveLength(3);
+});
+
+test("the alert ends when Komodo goes back to the version of the machine", async () => {
+  let version = "2.4.0";
+  const { den, line } = await outdated(async () => version);
+  line.job(await line.request(), { status: "failed", problem: "No." });
+  const isStuck = () =>
+    den.den.state.read().alerts.some(({ id }) => id.endsWith("/komodo"));
+  await until(isStuck);
+  version = "2.3.4";
+  await until(() => !isStuck());
 });
 
 test("Komodo on a machine is left alone unless it's plainly older and nothing else happens", async () => {

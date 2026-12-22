@@ -33,12 +33,7 @@ export function helperDriver(
     const { report, isCopied } = link;
     if (!report) return;
     const pools = poolsOf(machineId, report);
-    const alerts = findAlerts(
-      report,
-      pools,
-      isCopied,
-      link.stuckOn !== undefined && link.stuckOn === report.periphery,
-    );
+    const alerts = findAlerts(report, pools, isCopied, link.isStuck);
     last = {
       id: machineId,
       startedAt: report.startedAt,
