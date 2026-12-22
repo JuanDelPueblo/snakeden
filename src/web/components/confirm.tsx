@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { Problem } from "@/core/drivers.ts";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import {
@@ -18,6 +18,8 @@ type Question = {
   title: string;
   /** Only for what can't be undone. */
   description?: string;
+  /** What it is about in detail, such as a list of things that get removed. */
+  details?: ReactNode;
   /** What the button does, for example "Stop app". */
   action: string;
   /** Set this for what stops or deletes something. */
@@ -88,6 +90,15 @@ export function ConfirmDialog() {
             <AlertDialogDescription>{last.description}</AlertDialogDescription>
           )}
         </AlertDialogHeader>
+        {last?.details && (
+          // The keyboard can scroll it only when it takes the focus.
+          <div
+            tabIndex={0}
+            className="-mx-4 max-h-[50dvh] overflow-y-auto overscroll-contain px-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            {last.details}
+          </div>
+        )}
         {problem && (
           <div role="alert">
             <ProblemNote level="critical">{problem}</ProblemNote>

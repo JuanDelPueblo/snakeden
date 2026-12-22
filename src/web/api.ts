@@ -13,11 +13,23 @@ export async function send<T = unknown>(
   path: string,
   body: unknown = {},
 ): Promise<T> {
-  const response = await fetch(path, {
+  const reply = await ask<T>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-  }).catch(() => {
+  });
+  if (isOperation(reply)) followOperation(reply.id);
+  return reply;
+}
+
+/** Reads something that isn't part of the live state. Fails in the same way as `send`. */
+export function load<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return ask<T>(path, { signal });
+}
+
+async function ask<T>(path: string, options: RequestInit): Promise<T> {
+  const response = await fetch(path, options).catch(() => {
+    options.signal?.throwIfAborted();
     throw new Problem(
       "Couldn't reach the server. Check your connection and try again.",
       0,
@@ -36,7 +48,6 @@ export async function send<T = unknown>(
       response.status,
     );
   }
-  if (isOperation(reply)) followOperation(reply.id);
   return reply as T;
 }
 

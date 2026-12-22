@@ -47,6 +47,48 @@ export function formatDate(iso: string): string {
   }).format(new Date(iso));
 }
 
+export function formatTime(iso: string): string {
+  return new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(
+    new Date(iso),
+  );
+}
+
+/** Whole days from one to the other by the calendar, whatever the time of day. */
+function daysBetween(from: number, to: number): number {
+  const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0);
+  // A day in which the clocks change has 23 or 25 hours.
+  return Math.round((midnight(to) - midnight(from)) / 86_400_000);
+}
+
+/** A heading for everything on one day: "Today", "Yesterday" or "Sunday 20 December". */
+export function formatDay(at: number, now: number): string {
+  const days = daysBetween(at, now);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
+  return new Intl.DateTimeFormat(locale, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: sameYear ? undefined : "numeric",
+  }).format(at);
+}
+
+/** When something is going to happen: "in 12 min", "tomorrow at 03:00" or "on Sunday at 05:00". */
+export function formatUpcoming(at: number, now: number): string {
+  if (at <= now) return "any moment";
+  if (at - now < 3_600_000) return formatRelative(at, now);
+  const days = daysBetween(now, at);
+  const time = formatTime(new Date(at).toISOString());
+  if (days === 0) return `today at ${time}`;
+  if (days === 1) return `tomorrow at ${time}`;
+  const day = new Intl.DateTimeFormat(
+    locale,
+    days < 7 ? { weekday: "long" } : { day: "numeric", month: "long" },
+  ).format(at);
+  return `on ${day} at ${time}`;
+}
+
 const spans = [
   ["day", 86_400_000],
   ["hour", 3_600_000],

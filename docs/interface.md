@@ -24,12 +24,15 @@ Use `useParams` from wouter for the parts of an address. Use `appPath`, `vmPath`
 | `[]`        | There is nothing                | An `EmptyState` |
 | Entries     | The last known values           | The entries     |
 
+`useProblems()` lists everything that is wrong now, with the page where it can be looked into. It has more than the alerts, for example failed automations. The badge in the navigation counts the same list.
+
 A screen does not deal with lost connections. The shell says that the connection is lost and how old the values are.
 
 ## Change something
 
 - `useAction(path)` is for a plain button. It gives `run(body)` and `pending`, and shows a toast when the den refuses.
-- `confirm({ title, action, run })` asks first. Pass `run` a plain `send(path, body)`. The dialog waits for it and shows its problem.
+- `confirm({ title, action, run })` asks first. Pass `run` a plain `send(path, body)`. The dialog waits for it and shows its problem. `details` holds a list of what the action touches.
+- `load(path)` reads what isn't part of the live state, such as older operations.
 - `send(path, body)` is for everything else. It throws a `Problem` with a sentence for people.
 
 When the reply is an operation, a toast tells how it ended, whatever screen the person is on. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `OperationProgress` to show the steps, and disable the buttons meanwhile.
@@ -47,6 +50,7 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 | Something wrong, next to what it is about | `ProblemNote`                                                   |
 | The result of something the person did    | `toast.add`                                                     |
 | A list with nothing in it                 | `EmptyState`                                                    |
+| A row that opens to show more below it    | `ExpandableRow`                                                 |
 | Details without leaving the page          | `SidePanel`, which comes up from the bottom on a phone          |
 | An address whose app or machine is gone   | `NotFoundScreen`                                                |
 | Sizes, dates and durations in a sentence  | The functions in `src/web/format.ts`                            |
