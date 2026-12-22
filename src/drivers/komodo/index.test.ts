@@ -121,3 +121,53 @@ test("a change that worked stays one when Komodo has a problem right after it", 
   expect(asked).toBe(2);
   await restarting.server.stop(true);
 });
+
+test("a clock that is set back doesn't stop the reading", async () => {
+  let reads = 0;
+  const { server } = fakeKomodo({
+    GetVersion: () => ({ version: "2.4.0" }),
+    // While a machine is away, the next look comes after five seconds.
+    ListServers: () => {
+      reads++;
+      return [{ id: "1", name: "home", info: { state: "NotOk" } }];
+    },
+    ListAlerts: () => ({ alerts: [] }),
+    ...Object.fromEntries(
+      [
+        "ListStacks",
+        "ListAllStackServices",
+        "ListDeployments",
+        "ListAllContainers",
+        "ListProcedures",
+        "ListActions",
+        "ListFullProcedures",
+        "ListFullActions",
+        "ListFullResourceSyncs",
+      ].map((name) => [name, () => []]),
+    ),
+  });
+  const stop = new AbortController();
+  const first = Promise.withResolvers<unknown>();
+  const run = komodoDriver({
+    url: server.url.href,
+    key: "K_1",
+    secret: "S_1",
+    machines: [{ id: "home", name: "Home", komodoServer: "home" }],
+  }).run(first.resolve, stop.signal);
+  expect(await first.promise).toMatchObject({
+    connection: { state: "connected" },
+  });
+  // The closed websocket asks for one more read right away.
+  await Bun.sleep(500);
+  const before = reads;
+  const realNow = Date.now;
+  const clock = spyOn(Date, "now").mockImplementation(
+    () => realNow() - 3_600_000,
+  );
+  await Bun.sleep(6000);
+  clock.mockRestore();
+  expect(reads).toBeGreaterThan(before);
+  stop.abort();
+  await run;
+  await server.stop(true);
+}, 10_000);

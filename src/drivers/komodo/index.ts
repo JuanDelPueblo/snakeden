@@ -47,17 +47,18 @@ const longestWait = 60_000;
 export function komodoDriver(options: Options): AppsDriver {
   const client = connect(options.url, options.key, options.secret);
   const reader = createReader(client, options.machines);
+  /** In the time of `performance.now()`, because the clock of a computer can be set back. */
   const due: Record<Part, number> = { apps: 0, automations: 0, config: 0 };
   let wake = () => {};
 
   function readSoon(part: Part) {
-    due[part] = Math.min(due[part], Date.now() + settleTime);
+    due[part] = Math.min(due[part], performance.now() + settleTime);
     wake();
   }
 
   /** Reads and reports until something fails. */
   async function stayConnected(report: Report, signal: AbortSignal) {
-    const connectedAt = Date.now();
+    const connectedAt = performance.now();
     checkVersion((await client.read("GetVersion", {})).version);
     for (const part of parts) due[part] = 0;
     const socket = openSocket(client, {
@@ -68,9 +69,10 @@ export function komodoDriver(options: Options): AppsDriver {
     });
     try {
       while (!signal.aborted) {
-        const now = parts.filter((part) => due[part] <= Date.now());
+        const now = parts.filter((part) => due[part] <= performance.now());
         if (now.length > 0) {
-          for (const part of now) due[part] = Date.now() + intervals[part];
+          for (const part of now)
+            due[part] = performance.now() + intervals[part];
           // Alerts and config use the names of apps, so apps go first.
           const update: DriverUpdate = { connection: { state: "connected" } };
           if (now.includes("apps")) Object.assign(update, await reader.apps());
@@ -88,10 +90,10 @@ export function komodoDriver(options: Options): AppsDriver {
           report(update);
           if (
             update.apps?.some(({ state }) => state === "starting") ||
-            (Date.now() - connectedAt < settlingTime &&
+            (performance.now() - connectedAt < settlingTime &&
               update.machines?.some(({ online }) => !online))
           ) {
-            due.apps = Math.min(due.apps, Date.now() + startingInterval);
+            due.apps = Math.min(due.apps, performance.now() + startingInterval);
           }
           socket.reopenIfClosed();
         }
@@ -99,7 +101,7 @@ export function komodoDriver(options: Options): AppsDriver {
         wake = () => pause.abort();
         const next = Math.min(...parts.map((part) => due[part]));
         await sleep(
-          Math.max(0, next - Date.now()),
+          Math.max(0, next - performance.now()),
           AbortSignal.any([signal, pause.signal]),
         );
       }
@@ -215,7 +217,7 @@ function openSocket(
   let openedAt = 0;
   let socket = open();
   function open() {
-    openedAt = Date.now();
+    openedAt = performance.now();
     return client.get_update_websocket({
       on_login: on.onOpen,
       on_update: ({ target }) => on.onChange(target.type),
@@ -227,7 +229,8 @@ function openSocket(
   return {
     reopenIfClosed() {
       const closed = socket.readyState === WebSocket.CLOSED;
-      if (closed && Date.now() - openedAt > intervals.apps) socket = open();
+      if (closed && performance.now() - openedAt > intervals.apps)
+        socket = open();
     },
     close() {
       stopped = true;
