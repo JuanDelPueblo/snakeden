@@ -122,9 +122,11 @@ export function keepKnown(
   if (connections.every(({ answeredAt }) => answeredAt)) return next;
   const waiting = connections.some(({ state }) => state === "connecting");
   const known: Partial<DenState> = { ...next };
+  const isEmpty = (value: unknown) =>
+    Array.isArray(value) && value.length === 0;
   for (const key of Object.keys(next) as (keyof DenState)[]) {
-    if (next[key]?.length !== 0) continue;
-    if (before[key]?.length || waiting) {
+    if (!isEmpty(next[key])) continue;
+    if ((before[key] && !isEmpty(before[key])) || waiting) {
       Object.assign(known, { [key]: before[key] });
     }
   }

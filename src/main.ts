@@ -20,7 +20,7 @@ try {
     : await builtApp(web);
   const { stop } = start(
     settings,
-    (database) => connectSystems(settings, database),
+    (database, receive) => connectSystems(settings, database, receive),
     app,
   );
   console.log(`SnakeDen is ready at ${settings.url.origin}`);

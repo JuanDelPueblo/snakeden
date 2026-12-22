@@ -2,6 +2,7 @@ import type { Server } from "bun";
 import type { Database } from "bun:sqlite";
 import { backUpDaily, openDatabase } from "./core/database.ts";
 import { startDen } from "./core/den.ts";
+import type { TopicEvent } from "./core/drivers.ts";
 import { logError } from "./core/log.ts";
 import { type App, serveDen } from "./core/server.ts";
 import type { Settings } from "./core/settings.ts";
@@ -10,6 +11,8 @@ import { activityApi } from "./features/activity/api.ts";
 import { appsApi } from "./features/apps/api.ts";
 import { automationsApi } from "./features/automations/api.ts";
 import { configApi } from "./features/config/api.ts";
+import { notificationsApi } from "./features/notifications/api.ts";
+import { Notifications } from "./features/notifications/notifications.ts";
 import { vmsApi } from "./features/vms/api.ts";
 
 const hour = 60 * 60 * 1000;
@@ -17,7 +20,10 @@ const hour = 60 * 60 * 1000;
 /** Puts the parts of the den together and starts them. */
 export function start(
   settings: Settings,
-  connect: (database: Database) => Systems,
+  connect: (
+    database: Database,
+    receive: (event: TopicEvent) => void,
+  ) => Systems,
   app: App,
 ): { server: Server<undefined>; stop: () => Promise<void> } {
   const database = openDatabase(settings.dataFolder);
@@ -32,12 +38,21 @@ export function start(
   const backupTimer = setInterval(backUp, hour);
 
   const stopping = new AbortController();
-  const den = startDen({ ...connect(database), database }, stopping.signal);
+  const notifications = new Notifications({
+    database,
+    folder: settings.dataFolder,
+    url: settings.url,
+  });
+  const { topics = [], ...systems } = connect(database, (event) =>
+    notifications.receive(event),
+  );
+  const den = startDen({ ...systems, database }, stopping.signal);
+  notifications.start(den, topics, stopping.signal);
   const features = [appsApi, vmsApi, automationsApi, configApi, activityApi];
   const server = serveDen(
     den,
     settings,
-    features.map((api) => api(den)),
+    [...features.map((api) => api(den)), notificationsApi(notifications)],
     app,
   );
 

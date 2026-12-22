@@ -61,9 +61,8 @@ export type AppService = {
   state: RunState;
 };
 
-export type AppLink = {
-  label: string;
-  url: string;
+export type Link = { label: string; url: string };
+export type AppLink = Link & {
   /**
    * Set when the link opens a part of the app that people know by its own name, such as Sonarr in an
    * app called Media. `label` is then that name, and the link gets a tile of its own in place of a
@@ -225,6 +224,14 @@ export type DenState = {
   configSources: ConfigSource[];
   /** Running operations and the most recent finished ones, newest first. */
   operations: Operation[];
+  notifications: NotificationCount;
+};
+
+/** The inbox itself is too long to send with every change, so a screen asks for its pages. */
+export type NotificationCount = {
+  unread: number;
+  /** Goes up with every change to the inbox. A screen that shows it then asks again. */
+  revision: number;
 };
 
 export type TargetKind = "app" | "vm" | "automation" | "config";

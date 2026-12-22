@@ -12,6 +12,53 @@ const migrations = [
     operation TEXT NOT NULL
   ) STRICT;
   CREATE INDEX operations_by_target ON operations (target_id, id);`,
+
+  // Times in the ntfy tables are seconds on ntfy's own clock. All others are milliseconds.
+  `CREATE TABLE ntfy_topics (
+    topic TEXT PRIMARY KEY,
+    since INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE ntfy_messages (
+    id TEXT PRIMARY KEY,
+    topic TEXT NOT NULL,
+    sequence TEXT NOT NULL,
+    time INTEGER NOT NULL,
+    expires INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX ntfy_messages_by_time ON ntfy_messages (time);
+  CREATE INDEX ntfy_messages_by_sequence ON ntfy_messages (topic, sequence, time);
+
+  CREATE TABLE notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL,
+    source TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    read INTEGER NOT NULL,
+    resolved_at INTEGER,
+    content TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX notifications_by_time ON notifications (at, id);
+  CREATE INDEX notifications_by_key ON notifications (key, id);
+  CREATE INDEX unread_notifications ON notifications (read) WHERE read = 0;
+  CREATE TABLE muted_sources (id TEXT PRIMARY KEY) STRICT;
+  CREATE TABLE push_devices (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    push INTEGER NOT NULL,
+    subscription TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    problem TEXT
+  ) STRICT;
+  CREATE TABLE push_queue (
+    device_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    notification_id INTEGER NOT NULL,
+    quiet INTEGER NOT NULL,
+    queued_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL,
+    due_at INTEGER NOT NULL,
+    PRIMARY KEY (device_id, key)
+  ) STRICT;`,
 ];
 
 export function openDatabase(folder: string): Database {

@@ -3,6 +3,7 @@ import type {
   Connection,
   DenState,
   Machine,
+  NotificationCount,
   Operation,
   Pool,
 } from "./types.ts";
@@ -71,6 +72,7 @@ export class LiveState {
       automations: [],
       configSources: [],
       operations: [],
+      notifications: { unread: 0, revision: 0 },
     };
     for (const key of Object.keys(this.current) as (keyof DenState)[]) {
       this.sent.set(key, JSON.stringify(this.current[key]));
@@ -117,6 +119,10 @@ export class LiveState {
 
   setOperations(operations: Operation[]): void {
     this.set("operations", operations);
+  }
+
+  setNotifications(notifications: NotificationCount): void {
+    this.set("notifications", notifications);
   }
 
   /** Finds an entry together with the driver that reported it. */
