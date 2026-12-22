@@ -91,6 +91,10 @@ RUN set -eux; \
       greenboot-healthcheck.service greenboot-set-rollback-trigger.service; \
     echo '/var/lib/snakeden/bin(/.*)? system_u:object_r:bin_t:s0' \
       >> /etc/selinux/targeted/contexts/files/file_contexts.local; \
+    # After a few failed starts, greenboot has GRUB choose the second entry. On a
+    # machine with only one version that was the menu of the firmware, where the
+    # machine then waits for a person. Without that entry, the version starts.
+    rm /usr/lib/bootupd/grub2-static/configs.d/30_uefi-firmware.cfg; \
     # State belongs to the machine, not to the image.
     rm --recursive --force /var/log/* /var/cache/* /var/lib/dnf /var/lib/rpm-state /run/*; \
     bootc container lint
