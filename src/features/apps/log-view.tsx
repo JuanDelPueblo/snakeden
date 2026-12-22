@@ -30,6 +30,7 @@ import {
   DropdownMenuTrigger,
 } from "@/web/components/ui/dropdown-menu.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
+import { recall, remember } from "@/web/storage.ts";
 import { type Line, mostLines } from "./log-buffer.ts";
 import { LogChunk } from "./log-chunk.tsx";
 import { useFiltered } from "./log-filter.ts";
@@ -62,9 +63,7 @@ export function LogView({ app }: { app: App }) {
   }, [search]);
   const pattern = useMemo(() => searchPattern(wanted), [wanted]);
   const [onlyMatches, setOnlyMatches] = useState(false);
-  const [wrap, setWrap] = useState(
-    () => localStorage.getItem(wrapKey) !== "off",
-  );
+  const [wrap, setWrap] = useState(() => recall(wrapKey) !== "off");
   const [currentKey, setCurrentKey] = useState<number>();
 
   const { pieces, matches, count, longest } = useFiltered(log.chunks, {
@@ -198,7 +197,7 @@ export function LogView({ app }: { app: App }) {
             <DropdownMenuCheckboxItem
               checked={wrap}
               onCheckedChange={(next) => {
-                localStorage.setItem(wrapKey, next ? "on" : "off");
+                remember(wrapKey, next ? "on" : "off");
                 setWrap(next);
               }}
             >

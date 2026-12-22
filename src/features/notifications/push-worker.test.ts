@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { listenForPush } from "./push-worker.ts";
-import type { PushMessage } from "./shared.ts";
+import { deviceId, type PushMessage } from "./shared.ts";
 
 const origin = "https://den.example.com";
 
@@ -18,6 +18,7 @@ let shown: { title: string; options: Record<string, unknown> }[];
 /** What the worker did, in order. */
 let done: string[];
 let denAnswers: boolean;
+let kept: Map<string, Response>;
 let tapUsed: boolean;
 
 /** Only what the worker touches, with the browser's rules that matter here. */
@@ -56,6 +57,12 @@ const browser: Record<string, unknown> = {
       spendTap();
       done.push(`open ${url}`);
     },
+  },
+  caches: {
+    open: async () => ({
+      put: async (key: string, value: Response) => void kept.set(key, value),
+    }),
+    match: async (key: string) => kept.get(key)?.clone(),
   },
   fetch: async (path: string, init?: RequestInit) => {
     if (!denAnswers) throw new TypeError("Failed to fetch");
@@ -105,6 +112,7 @@ beforeEach(() => {
   shown = [];
   done = [];
   denAnswers = true;
+  kept = new Map();
 });
 
 /** Runs a listener and waits for the work that it gave to the browser. */
@@ -201,18 +209,30 @@ test("a tap works while the den doesn't answer", async () => {
 });
 
 test("the den learns the new address of a device that the browser moved", async () => {
+  // A browser that says nothing about the old one, and has never said who it is.
+  await send("pushsubscriptionchange", {});
   await send("pushsubscriptionchange", {
     oldSubscription: subscription("old"),
     newSubscription: null,
   });
-  // The browser may have forgotten the old one.
+  // Now the worker knows what the old one was.
   await send("pushsubscriptionchange", {});
   const bodies = done.map((entry) => JSON.parse(entry.split(" ")[2]!));
+  const isRenewal = true;
   expect(bodies).toEqual([
     {
-      subscription: { endpoint: "https://push.example.com/new-old-key" },
-      replaces: expect.stringMatching(/^[0-9a-f]{32}$/),
+      subscription: { endpoint: "https://push.example.com/new-key" },
+      isRenewal,
     },
-    { subscription: { endpoint: "https://push.example.com/new-key" } },
+    {
+      subscription: { endpoint: "https://push.example.com/new-old-key" },
+      replaces: await deviceId("https://push.example.com/old"),
+      isRenewal,
+    },
+    {
+      subscription: { endpoint: "https://push.example.com/new-key" },
+      replaces: await deviceId("https://push.example.com/new-old-key"),
+      isRenewal,
+    },
   ]);
 });

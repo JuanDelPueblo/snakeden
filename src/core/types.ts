@@ -133,6 +133,8 @@ export type App = {
    * Git has for the app.
    */
   settingsInGit?: { otherChanges?: OtherChanges };
+  /** Nothing is left of it, or a part has never run, so "start" makes it from what Git has now. */
+  startInstalls?: true;
   /** The actions that make sense for this app. SnakeDen never offers to stop what it depends on. */
   actions: AppAction[];
   /** How much space the app's data takes, where the machine can tell. */
@@ -236,8 +238,8 @@ export type Pool = {
   /** How many more disks can fail from now on without losing data. */
   toleratesFailures: number;
   disks: Disk[];
-  /** The last full check for damaged data, as an ISO date. */
-  checkedAt?: string;
+  /** The last full check for damaged data, as an ISO date. Null when there was none, missing when unknown. */
+  checkedAt?: string | null;
   /**
    * What takes the space, largest first. Nothing counts twice. A storage driver doesn't know which apps
    * exist, so it makes `appId` from the machine and the folder name. The den removes an `appId` that no
@@ -268,8 +270,13 @@ export type Alert = {
   poolId?: string;
   /** The disk that it is about, one of `MachineSystem.disks`. */
   diskId?: string;
-  /** Set when it says that the whole machine doesn't answer. */
+  /**
+   * Set when a system can't reach the whole machine. While the machine is offline, its own entry takes
+   * the place of this alert, so the words are for when another system still reaches it.
+   */
   offline?: true;
+  /** Set when other alerts of its source may be missing because nobody could read them yet. */
+  hidesOthers?: true;
   /** Set when it is about pools, disks or backups. */
   isAboutStorage?: boolean;
   source: ConnectionId;
@@ -301,6 +308,7 @@ export type Automation = {
 
 /** One difference between Git and what the servers run. */
 export type ConfigChange = {
+  /** Names exactly this change, so that nobody agrees to another. */
   id: string;
   kind: "add" | "change" | "remove";
   /** What changes, for example "Jellyfin on Home server". */
@@ -361,6 +369,8 @@ export type NotificationCount = {
   unread: number;
   /** Goes up with every change to the inbox. A screen that shows it then asks again. */
   revision: number;
+  /** Set while the disk of the den is full, so it can't save or send any news. */
+  diskIsFull?: true;
 };
 
 export type TargetKind = "app" | "vm" | "automation" | "config" | "machine";

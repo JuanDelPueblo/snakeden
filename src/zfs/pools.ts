@@ -72,12 +72,20 @@ export function translatePool(
     scan?.function === "SCRUB" && scan.state === "FINISHED"
       ? scan.end_time?.$date
       : undefined;
+  // TrueNAS only knows the newest check or rebuild. A pool that had neither was never checked.
+  const neverChecked = scan !== null && scan.function === null;
   return {
     name: pool.name,
     ...judge(pool, disks, advice),
     toleratesFailures,
-    disks: disks.map(({ status: _, errors: __, ...disk }) => disk),
-    checkedAt: checked ? new Date(checked).toISOString() : undefined,
+    disks: disks.map(
+      ({ status: _, errors: __, isReplaced: ___, ...disk }) => disk,
+    ),
+    checkedAt: checked
+      ? new Date(checked).toISOString()
+      : neverChecked
+        ? null
+        : undefined,
   };
 }
 
@@ -126,7 +134,12 @@ function works(vdev: Vdev, rebuilding: boolean): boolean {
   return complete.some((child) => child.status === "ONLINE");
 }
 
-type FoundDisk = Disk & { status: string; errors: number };
+type FoundDisk = Disk & {
+  status: string;
+  errors: number;
+  /** Another disk is taking its place. */
+  isReplaced: boolean;
+};
 
 function listDisks(
   pool: PoolReply,
@@ -135,7 +148,10 @@ function listDisks(
 ): FoundDisk[] {
   // A spare in use appears twice: in its own list and where it stands in.
   const leaves = new Map<string, Vdev>();
+  const replaced = new Set<string>();
   const visit = (vdev: Vdev) => {
+    // The first child is the original disk.
+    if (isReplacement(vdev)) replaced.add(vdev.children[0]?.guid ?? "");
     if (vdev.children.length > 0) vdev.children.forEach(visit);
     else if (!leaves.has(vdev.guid)) leaves.set(vdev.guid, vdev);
   };
@@ -170,6 +186,7 @@ function listDisks(
       temperatureC: temperature == null ? undefined : Math.round(temperature),
       status: leaf.status,
       errors,
+      isReplaced: replaced.has(leaf.guid),
     };
   });
 }
@@ -221,6 +238,15 @@ function judge(
 
   if (isRebuilding(pool)) {
     const percent = Math.floor(pool.scan?.percentage ?? 0);
+    const others = bad.filter((disk) => !disk.isReplaced);
+    if (others.length > 0) {
+      const { problem, advice: what } = describe(others, name, advice);
+      return {
+        condition: "degraded",
+        problem,
+        advice: `Leave the machine running until the new disk is ready (${percent}% done). Then ${lowerFirst(what)}`,
+      };
+    }
     return {
       condition: "degraded",
       problem: `Pool ${name} is copying data to a new disk, ${percent}% done`,
@@ -245,7 +271,10 @@ function judge(
         suspects.length === 1
           ? `Disk ${suspects[0]!.name} in pool ${name} had read or write errors`
           : `${suspects.length} disks in pool ${name} had read or write errors`,
-      advice: `Check the cable of ${joinNames(suspects)}. Replace the disk if the errors come back.`,
+      advice:
+        suspects.length === 1
+          ? `Check the cable of ${joinNames(suspects)}. Replace the disk if the errors come back.`
+          : `Check the cables of ${joinNames(suspects)}. Replace a disk if its errors come back.`,
     };
   }
   return {
@@ -259,7 +288,7 @@ function describe(
   bad: FoundDisk[],
   pool: string,
   advice: PoolAdvice,
-): Pick<Pool, "problem" | "advice"> {
+): { problem: string; advice: string } {
   const first = bad[0]!;
   if (bad.length > 1) {
     return {

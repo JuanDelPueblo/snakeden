@@ -13,6 +13,9 @@ test.each([
   ["0 15 6,18 * * ?", "Every day at 06:15 and 18:15"],
   ["0 */5 * * * ?", "Every 5 minutes"],
   ["0 0 */6 * * *", "Every 6 hours"],
+  ["0 */1 * * * *", "Every minute"],
+  ["0 1 */1 * * *", "Every hour, 1 minute past"],
+  ["0 5 * * * *", "Every hour, 5 minutes past"],
   ["0 0 0 1,15 * ?", "Every month on day 1 and 15 at 00:00"],
   ["*/10 * * * * *", "On its own schedule (*/10 * * * * *)"],
   ["0 0 4 * 1 *", "On its own schedule (0 0 4 * 1 *)"],
@@ -22,6 +25,23 @@ test.each([
 
 test("an English schedule stays as it was written", () => {
   expect(describeSchedule("every day at 3am", false)).toBe("Every day at 3am");
+});
+
+test.each([
+  [
+    `/etc/komodo/stacks/notes/.env: line 2: unterminated quoted value 'hunter2`,
+    "/etc/komodo/stacks/notes/.env: line 2: unterminated quoted value [hidden]",
+  ],
+  [
+    `/etc/komodo/stacks/notes/.env: line 1: unexpected character "/" in variable name "x/hunter2'"`,
+    `/etc/komodo/stacks/notes/.env: line 1: unexpected character "/" in variable name [hidden]`,
+  ],
+  [
+    `/etc/komodo/stacks/notes/.env: Invalid template: "hunter2\${x"`,
+    "/etc/komodo/stacks/notes/.env: Invalid template: [hidden]",
+  ],
+])("a mistake in an environment is told without its value: %s", (log, told) => {
+  expect(usefulPart(`failed to read ${log}\n`)).toBe(`failed to read ${told}`);
 });
 
 test("the useful part of a log is its last different errors, without markup", () => {
@@ -93,6 +113,23 @@ test("an app that changes and starts again is one config change, under its own n
   ]);
 });
 
+test("a variable keeps the name that it has in Git", () => {
+  const toml = (value: string) =>
+    `[[variable]]\nname = "APP_VERSION"\nvalue = "${value}"\n`;
+  const { changes } = translateSync(
+    {
+      name: "home",
+      info: {
+        variable_updates: [
+          { type: "Update", data: { current: toml("1"), proposed: toml("2") } },
+        ],
+      },
+    } as never,
+    { machines: new Map(), apps: new Map() },
+  );
+  expect(changes.map(({ title }) => title)).toEqual(["Variable APP_VERSION"]);
+});
+
 test("a secret never gets into a config change", () => {
   const proposed = `[[variable]]\nname = "TOKEN"\nvalue = "hunter2"\nis_secret = true\n`;
   const source = translateSync(
@@ -109,6 +146,83 @@ test("a secret never gets into a config change", () => {
   expect(source.changes).toEqual([
     { id: "Variable/TOKEN", kind: "add", title: "Variable TOKEN" },
   ]);
+});
+
+test("a secret stays out of a config change that makes it an open value", () => {
+  const current = `[[variable]]\nname = "TOKEN"\nvalue = "hunter2"\nis_secret = true\n`;
+  const proposed = `[[variable]]\nname = "TOKEN"\nis_secret = false\n`;
+  const source = translateSync(
+    {
+      name: "home",
+      info: {
+        variable_updates: [{ type: "Update", data: { current, proposed } }],
+      },
+    } as never,
+    { machines: new Map(), apps: new Map() },
+  );
+  expect(source.changes).toEqual([
+    { id: "Variable/TOKEN", kind: "change", title: "Variable TOKEN" },
+  ]);
+});
+
+test("values that only Komodo has don't get into a config change", () => {
+  const stack = `[[stack]]\nname = "notes"\n[stack.config]\n`;
+  const current = `${stack}branch = "old"
+webhook_secret = "hunter2"
+file_contents = """
+services:
+  notes:
+    image: example:1
+    environment:
+      API_KEY: hunter2
+"""
+environment = """
+SAME=1
+LEVEL=info
+A="""
+# OLD=hunter2
+environment = """
+  PASSWORD: 'hunter2'
+CERT="-----BEGIN
+hunter2==
+"
+"""
+`;
+  const proposed = `${stack}branch = "new"
+file_contents = """
+services:
+  notes:
+    image: example:2
+"""
+environment = """
+SAME=1
+LEVEL=debug
+"""
+`;
+  const { changes } = translateSync(
+    {
+      name: "home",
+      info: {
+        resource_updates: [
+          {
+            target: { type: "Stack", id: "1" },
+            data: { type: "Update", data: { current, proposed } },
+          },
+        ],
+      },
+    } as never,
+    { machines: new Map(), apps: new Map() },
+  );
+  const lines = changes[0]?.diff?.split("\n");
+  expect(changes[0]?.diff).not.toContain("hunter2");
+  expect(lines).toContain('-branch = "old"');
+  expect(lines).toContain("-webhook_secret = [hidden]");
+  expect(lines).toContain("-    image: example:1");
+  expect(lines).toContain("-      API_KEY: [hidden]");
+  expect(lines).toContain(" SAME=1");
+  expect(lines).toContain("-LEVEL=[hidden]");
+  expect(lines).toContain("+LEVEL=debug");
+  expect(lines).toContain("-  PASSWORD: [hidden]");
 });
 
 test("an alert says which app it is about and whether its machine is off", () => {

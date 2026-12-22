@@ -20,6 +20,7 @@ FROM oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88
 LABEL org.opencontainers.image.source=https://github.com/JuanDelPueblo/snakeden
 LABEL org.opencontainers.image.licenses=GPL-3.0-or-later
 WORKDIR /app
+COPY LICENSE ./
 COPY --from=build /app/dist ./dist
 COPY --from=helper /app/dist/helper ./dist/helper
 # A new volume at /data takes over this owner.

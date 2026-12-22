@@ -246,6 +246,35 @@ updating(
 );
 
 updating(
+  "someone who stays for what isn't saved is asked only once",
+  async ({ page, den }) => {
+    await logIn(page, `${den.url}/apps/home-server/jellyfin/settings`);
+    await waitUntilKept(page);
+    const zone = page.getByRole("textbox", { name: "TZ", exact: true });
+    await zone.fill("Etc/UTC");
+    await den.release("second");
+    await lookForUpdate(page);
+    let questions = 0;
+    let isLeaving = false;
+    page.on("dialog", (dialog) => {
+      questions += 1;
+      return isLeaving ? dialog.accept() : dialog.dismiss();
+    });
+    await reload(page);
+    await expect.poll(() => questions).toBe(1);
+    // Long enough to ask again.
+    await page.waitForTimeout(7000);
+    expect(questions).toBe(1);
+    await expect(zone).toHaveValue("Etc/UTC");
+
+    // The offer stays for later.
+    isLeaving = true;
+    await reload(page);
+    await expectVersion(page, "second");
+  },
+);
+
+updating(
   "a third version can arrive while the second one takes over",
   async ({ page, context, den }) => {
     await logIn(page, den.url);

@@ -25,7 +25,7 @@ import { usePages } from "./pages.ts";
 /** Messages from ntfy, alerts and other news in one timeline. */
 export function Inbox() {
   const [source, setSource] = useState("");
-  const { connected } = useLive();
+  const connected = useLive("connected");
   const isLost = useIsLost();
   const count = useDen("notifications");
   const readAll = useAction("/api/notifications/read-all");
@@ -146,7 +146,7 @@ function SourceFilter({
   source: string;
   onChange: (source: string) => void;
 }) {
-  const { connected } = useLive();
+  const connected = useLive("connected");
   const [sources, setSources] = useState<NotificationSource[]>([]);
   useEffect(() => {
     if (!connected) return;

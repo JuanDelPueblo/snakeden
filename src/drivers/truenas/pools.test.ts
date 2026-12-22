@@ -126,6 +126,32 @@ test("a rebuild is not healthy, and the new disk doesn't count until it is done"
   expect(translate(attached).toleratesFailures).toBe(0);
 });
 
+test("another disk that fails during a rebuild is named", () => {
+  const replacing = group("REPLACING", [leaf("sdb", "UNAVAIL"), leaf("sdf")]);
+  const others = [leaf("sda"), leaf("sdc", "FAULTED"), leaf("sdd")];
+  const result = translate(
+    pool("fast", [group("RAIDZ2", [replacing, ...others])], {
+      status: "DEGRADED",
+      status_code: "RESILVERING",
+      scan: resilver,
+    }),
+  );
+  expect(result).toMatchObject({
+    toleratesFailures: 0,
+    problem: "Disk sdc in pool fast has failed",
+    advice:
+      "Leave the machine running until the new disk is ready (45% done). Then replace the disk.",
+  });
+});
+
+test("only a pool without any check or rebuild was never checked", () => {
+  const checkedAt = (scan: PoolReply["scan"]) =>
+    translate(pool("fast", [leaf("sda")], { scan })).checkedAt;
+  const none = { state: null, end_time: null, percentage: null };
+  expect(checkedAt({ ...none, function: null })).toBeNull();
+  expect(checkedAt({ ...resilver, state: "FINISHED" })).toBeUndefined();
+});
+
 test("a disk with errors is named although the pool still works", () => {
   const suspect = leaf("sda");
   suspect.stats = { size: 1e12, checksum_errors: 12 };
@@ -136,6 +162,19 @@ test("a disk with errors is named although the pool still works", () => {
   const result = translate(reply);
   expect(result.condition).toBe("degraded");
   expect(result.problem).toContain("Disk sda in pool fast had read");
+  expect(result.advice).toBe(
+    "Check the cable of sda. Replace the disk if the errors come back.",
+  );
+
+  const other = leaf("sdb");
+  other.stats = { size: 1e12, read_errors: 3 };
+  const both = pool("fast", [group("MIRROR", [suspect, other])], {
+    healthy: false,
+    status_code: "FAILING_DEV",
+  });
+  expect(translate(both).advice).toBe(
+    "Check the cables of sda and sdb. Replace a disk if its errors come back.",
+  );
 });
 
 test("a pool that isn't there has failed", () => {

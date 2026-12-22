@@ -11,6 +11,28 @@ test("a problem leads to the place where it can be looked into", async ({
   await expect(title(page, "Storage")).toBeVisible();
 });
 
+test("without a problem, the page starts with the messages", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/activity");
+  const problem = page.getByRole("link", { name: /^Disk nvme1n1/ });
+  await expect(problem).toBeVisible();
+  await say("/api/events", "state", {
+    alerts: [],
+    apps: [],
+    automations: [],
+    configSources: [],
+    connections: [],
+    machines: [],
+    operations: [],
+    pools: [],
+  });
+  await expect(problem).toHaveCount(0);
+  await expect(page.getByText("All is well")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "History" })).toBeVisible();
+});
+
 test("the history finds what failed, and says why", async ({ page }) => {
   await logIn(page, "/activity");
   await page.getByRole("link", { name: "History" }).click();

@@ -1,4 +1,5 @@
-import { expect, logIn, test, title } from "./app.ts";
+import type { ConfigSource } from "../src/core/types.ts";
+import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
 test("config changes are looked at, agreed to and applied", async ({
   page,
@@ -44,4 +45,39 @@ test("the keyboard keeps its place while the config is checked", async ({
   await expect(check).toBeDisabled();
   await expect(check).toBeEnabled(patience);
   await expect(check).toBeFocused();
+});
+
+test("a long question can be answered in a very short window", async ({
+  page,
+}) => {
+  // A phone at 400% zoom.
+  await page.setViewportSize({ width: 320, height: 256 });
+  const say = await speakForDen(page);
+  const source: ConfigSource = {
+    id: "homelab",
+    name: "homelab",
+    changes: Array.from({ length: 15 }, (_, i) => ({
+      id: `change-${i}`,
+      kind: "add",
+      title: `App ${i} on Home server`,
+    })),
+  };
+  await page.route("**/api/config/apply", (route) =>
+    route.fulfill({ status: 409, json: { problem: "Git has newer changes." } }),
+  );
+  await logIn(page, "/config");
+  await say("/api/events", "state", { configSources: [source] });
+  await page.getByRole("button", { name: "Apply changes" }).click();
+
+  const question = page.getByRole("alertdialog", { name: "Apply 15 changes" });
+  await question.getByRole("button", { name: "Apply changes" }).click();
+  await expect(question.getByRole("alert")).toContainText("newer changes");
+  for (const part of [
+    question.getByRole("heading"),
+    question.getByRole("button", { name: "Apply changes" }),
+    question.getByRole("button", { name: "Cancel" }),
+  ]) {
+    await part.scrollIntoViewIfNeeded();
+    await expect(part).toBeInViewport({ ratio: 1 });
+  }
 });

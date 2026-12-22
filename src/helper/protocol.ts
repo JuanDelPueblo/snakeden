@@ -2,6 +2,7 @@ import {
   date,
   flag,
   list,
+  nullable,
   number,
   object,
   oneOf,
@@ -207,7 +208,8 @@ const pool = object({
     }),
     200,
   ),
-  checkedAt: optional(date),
+  /** Null when it was never checked. */
+  checkedAt: nullable(optional(date)),
   contents: list(object({ label: text(200), bytes }), 200),
 });
 export type PoolReport = ReturnType<typeof pool>;

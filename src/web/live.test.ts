@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Alert, App, Connection } from "@/core/types.ts";
-import { keepKnown } from "@/web/live.ts";
+import { keepKnown, keepSame } from "@/web/live.ts";
 
 const app = { id: "home-server/jellyfin" } as App;
 const connection = (
@@ -38,4 +38,21 @@ test("an alert goes away when its system says so, whatever the others do", () =>
     const next = { connections: [answered, other], alerts: [] };
     expect(keepKnown(next, before).alerts).toEqual([alert("ntfy")]);
   }
+});
+
+test("only what changed in a list is a new object", () => {
+  const entry = (name: string, state = "running") =>
+    ({ id: `home-server/${name}`, state }) as App;
+  const before = { apps: [entry("films"), entry("music")] };
+  const same = keepSame({ apps: [entry("films"), entry("music")] }, before);
+  expect(same.apps).toBe(before.apps);
+
+  const next = [entry("books"), entry("films"), entry("music", "stopped")];
+  const { apps } = keepSame({ apps: next }, before);
+  expect(apps).toEqual(next);
+  expect(apps?.[1]).toBe(before.apps[0]!);
+
+  const fewer = keepSame({ apps: [entry("films")] }, before);
+  expect(fewer.apps).toEqual([entry("films")]);
+  expect(keepSame({ apps: next }, {}).apps).toEqual(next);
 });

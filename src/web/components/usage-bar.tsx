@@ -56,11 +56,11 @@ export function UsageBar({
       </div>
       <div
         aria-hidden
-        className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-foreground/10"
+        className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-foreground/10 forced-colors:h-2 forced-colors:border"
       >
         <div
           className={cn(
-            "h-full origin-left rounded-full transition-transform duration-500",
+            "h-full origin-left rounded-full transition-transform duration-500 forced-colors:bg-[CanvasText]!",
             level === "fine" && "bg-foreground/55",
             level === "high" && "bg-warning",
             level === "full" && "bg-destructive",

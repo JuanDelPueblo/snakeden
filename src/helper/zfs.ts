@@ -128,8 +128,14 @@ export function createPools({ run, resolve = realpath }: PoolsOptions) {
       console.error(`Couldn't read what is in the pool ${pool.name}:`, error);
       return undefined;
     });
+    const translated = translatePool(reply, known, temperatures, advice);
     return {
-      ...translatePool(reply, known, temperatures, advice),
+      ...translated,
+      // ZFS only knows the newest check or rebuild, and while one runs, not the one before.
+      checkedAt:
+        translated.checkedAt === undefined
+          ? before?.checkedAt
+          : translated.checkedAt,
       usage: root
         ? poolUsage(root)
         : (before?.usage ?? { usedBytes: 0, totalBytes: 0 }),

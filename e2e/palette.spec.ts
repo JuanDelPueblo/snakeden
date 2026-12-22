@@ -72,3 +72,26 @@ test("a phone finds machines and app details by touch", async ({
   await page.getByRole("option", { name: "Cloud server" }).last().tap();
   await expect(title(page, "Cloud server")).toBeVisible();
 });
+
+test("the search waits until a question is answered", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile);
+  await logIn(page, "/apps/home-server/grafana");
+  await page.getByRole("button", { name: "Stop app" }).click();
+  const question = page.getByRole("alertdialog", { name: "Stop Grafana?" });
+  await expect(question).toBeVisible();
+  const search = page.getByPlaceholder("Search apps");
+  await page.keyboard.press("Control+k");
+  // It would need a moment to open.
+  await page.waitForTimeout(1500);
+  await expect(search).toBeHidden();
+
+  await page.keyboard.press("Escape");
+  await expect(question).toBeHidden();
+  await page.keyboard.press("Control+k");
+  await expect(search).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await expect(search).toBeHidden();
+});

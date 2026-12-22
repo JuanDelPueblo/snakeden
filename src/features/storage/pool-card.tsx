@@ -32,6 +32,8 @@ export function PoolCard({
   const { id, name, problem, advice, usage, checkedAt } = pool;
   const safety = describeSafety(pool);
   const isSafe = pool.toleratesFailures > 0;
+  // A pool that could not be opened since the den started has no size.
+  const isSizeKnown = usage.totalBytes > 0;
   return (
     <SectionCard
       id={id}
@@ -49,7 +51,7 @@ export function PoolCard({
             {advice}
           </ProblemNote>
         )}
-        <UsageBar label="Space in use" usage={usage} />
+        {isSizeKnown && <UsageBar label="Space in use" usage={usage} />}
         <ul className="flex flex-wrap gap-x-6 gap-y-2">
           {safety && (
             <Remark
@@ -59,18 +61,20 @@ export function PoolCard({
               {safety}
             </Remark>
           )}
-          <Remark icon={ScanSearchIcon}>
-            {checkedAt ? (
-              <>
-                Checked for damage <RelativeTime at={checkedAt} />
-              </>
-            ) : (
-              "Not checked for damage yet"
-            )}
-          </Remark>
+          {checkedAt !== undefined && (
+            <Remark icon={ScanSearchIcon}>
+              {checkedAt ? (
+                <>
+                  Checked for damage <RelativeTime at={checkedAt} />
+                </>
+              ) : (
+                "Not checked for damage yet"
+              )}
+            </Remark>
+          )}
         </ul>
         <div className="mt-1 grid gap-x-10 gap-y-6 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-          <Contents pool={pool} />
+          {isSizeKnown && <Contents pool={pool} />}
           <Disks disks={pool.disks} />
         </div>
       </div>
