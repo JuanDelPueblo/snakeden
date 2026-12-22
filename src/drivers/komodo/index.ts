@@ -5,6 +5,7 @@ import {
   Problem,
   type Report,
 } from "../../core/drivers.ts";
+import { logError } from "../../core/log.ts";
 import {
   type Client,
   connect,
@@ -129,6 +130,10 @@ export function komodoDriver(options: Options): AppsDriver {
         } catch (error) {
           if (signal.aborted) return;
           const problem = connectionProblem(error);
+          // Komodo's client never throws an error of its own, so this one is a mistake in here.
+          if (error instanceof Error && !(error instanceof Problem)) {
+            logError("An answer from Komodo couldn't be understood", error);
+          }
           report({ connection: { state: "failed", problem } });
           if (isRefusal(error)) wait = longestWait;
           await sleep(wait, signal);

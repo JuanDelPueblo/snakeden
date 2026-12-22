@@ -1,4 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import { connect } from "./api.ts";
+import type { KnownApp } from "./apps.ts";
+import { changeApp } from "./changes.ts";
 import { komodoDriver } from "./index.ts";
 
 /** What the driver reports first when the server at KOMODO_URL answers everything like this. */
@@ -39,4 +42,82 @@ test("a login page in front of Komodo isn't taken for a wrong key", async () => 
       Response.json({ error: "Invalid", trace: [] }, { status: 401 }),
     ),
   ).toEqual(failed("Komodo doesn't accept the key."));
+});
+
+/** A Komodo that answers with what `replies` says about a request, and with "no such thing" otherwise. */
+function fakeKomodo(replies: Record<string, () => unknown>) {
+  const server = Bun.serve({
+    port: 0,
+    fetch(request) {
+      const name = new URL(request.url).pathname.split("/").at(-1)!;
+      const reply = replies[name];
+      return reply
+        ? Promise.try(reply).then(
+            Response.json,
+            () => new Response("Busy", { status: 503 }),
+          )
+        : Response.json({ error: "No such thing", trace: [] }, { status: 404 });
+    },
+  });
+  return { server, client: connect(server.url.href, "K_1", "S_1") };
+}
+
+const app = (more: Partial<KnownApp> = {}) =>
+  ({
+    name: "Jellyfin",
+    komodoName: "jellyfin",
+    source: "stack",
+    actions: ["restart"],
+    containers: [{ name: "jellyfin", service: "jellyfin" }],
+    services: [],
+    ...more,
+  }) as unknown as KnownApp;
+const progress = { step: () => {} };
+const done = {
+  _id: { $oid: "1" },
+  status: "Complete",
+  success: true,
+  logs: [],
+};
+
+test("an answer that can't be understood isn't called silence, and is logged", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  expect(await firstReport(() => Response.json({ surprise: true }))).toEqual(
+    failed("Komodo gave an answer that SnakeDen doesn't understand."),
+  );
+  expect(log).toHaveBeenCalled();
+  log.mockRestore();
+});
+
+test("a change whose answer got lost isn't called failed", async () => {
+  const { server, client } = fakeKomodo({
+    RestartStack: () => server.stop(true),
+  });
+  const change = () => changeApp(client, app(), "restart", progress);
+  await expect(change()).rejects.toThrow("Check the result");
+  // Now nobody even takes the request, so it is certain that nothing happens.
+  await expect(change()).rejects.toThrow("Couldn't restart Jellyfin.");
+});
+
+test("a change that worked stays one when Komodo has a problem right after it", async () => {
+  const problem = () => {
+    throw new Error("Busy");
+  };
+  const { server, client } = fakeKomodo({
+    RestartStack: () => done,
+    ListStackServices: problem,
+  });
+  await changeApp(client, app(), "restart", progress);
+  await server.stop(true);
+
+  // The first answers after Komodo's own restart can be errors.
+  let asked = 0;
+  const restarting = fakeKomodo({
+    RestartStack: () => done,
+    GetServerState: () => (asked++ === 0 ? problem() : { status: "Ok" }),
+  });
+  const komodo = app({ runsKomodo: true });
+  await changeApp(restarting.client, komodo, "restart", progress);
+  expect(asked).toBe(2);
+  await restarting.server.stop(true);
 });
