@@ -12,7 +12,7 @@ import type { Automation, Operation } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
 import { List } from "@/web/components/list.tsx";
-import { EmptyState } from "@/web/components/notes.tsx";
+import { EmptyState, ProblemNote } from "@/web/components/notes.tsx";
 import { OperationSteps } from "@/web/components/operation-progress.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { RelativeTime, useNow } from "@/web/components/relative-time.tsx";
@@ -189,6 +189,9 @@ function AutomationRow({
           <div className="mt-2.5">
             <OperationSteps steps={operation.steps} />
           </div>
+        )}
+        {operation?.problem && (
+          <ProblemNote className="mt-2.5">{operation.problem}</ProblemNote>
         )}
         {failed && last?.problem && (
           <p className="mt-2 max-w-prose border-l-2 border-warning pl-3 whitespace-pre-line [overflow-wrap:anywhere]">

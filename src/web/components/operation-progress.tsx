@@ -34,7 +34,12 @@ export function OperationProgress({ operation }: { operation: Operation }) {
         </span>
       </p>
       <OperationSteps steps={steps} />
-      {problem && <ProblemNote level="critical">{problem}</ProblemNote>}
+      {/* While it runs, this says that it takes longer than expected. */}
+      {problem && (
+        <ProblemNote level={running ? "warning" : "critical"}>
+          {problem}
+        </ProblemNote>
+      )}
     </div>
   );
 }
