@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { lowerFirst } from "@/core/change-words.ts";
+import { describeChange, lowerFirst } from "@/core/change-words.ts";
 import type {
   Alert,
   App,
@@ -11,7 +11,7 @@ import type {
 import { joinNames, serviceLabel } from "@/web/apps.ts";
 import { lastResult } from "@/web/last-result.ts";
 import { useDen } from "@/web/live.ts";
-import { appPath, machinePath, poolPath } from "@/web/paths.ts";
+import { appPath, machinePath, poolPath, targetPath } from "@/web/paths.ts";
 
 /** Something that is wrong now, with the page where a person can do something about it. */
 export type FoundProblem = {
@@ -170,6 +170,18 @@ export function findProblems({
       title: `Couldn't load ${name}`,
       text: problem,
       href: "/config",
+    });
+  }
+  for (const operation of operations) {
+    // While it still runs, this says that it takes too long.
+    if (operation.status !== "running" || !operation.problem) continue;
+    others.push({
+      id: `operation ${operation.id}`,
+      level: "warning",
+      title: `${describeChange(operation)} is taking long`,
+      text: operation.problem,
+      since: operation.startedAt,
+      href: targetPath(operation.target),
     });
   }
   return bySeriousness([...found, ...newestFirst(others)]);
