@@ -4,8 +4,6 @@ import {
   mkdir,
   readFile,
   rm,
-  stat,
-  utimes,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -13,7 +11,9 @@ import { Problem } from "../core/drivers.ts";
 import {
   checkSpace,
   copySources,
+  isBelow,
   newBackupFolder,
+  otherWriter,
   putBack,
   removeOldBackups,
   type Source,
@@ -30,6 +30,7 @@ import {
   output,
   parseImage,
   partFile,
+  pinnedImage,
   type Place,
   pull,
   type Resolved,
@@ -39,6 +40,8 @@ import {
   stop,
   updateMarker,
   valuesFile,
+  withImages,
+  withLock,
   writeWhole,
 } from "./compose.ts";
 import { host as realHost } from "./host.ts";
@@ -91,8 +94,12 @@ type Expected = {
 
 /** Written down before anything stops, so that the next call can finish what the power interrupted. */
 type Marker = {
-  /** `copying`: the data is untouched. `started`: the copy is complete, and the new version may have changed the data. */
-  phase: "copying" | "started";
+  /**
+   * `copying`: the data is untouched. `started`: the copy is complete, and the new version may have
+   * changed the data. `returning`: the old data is on its way back, so nothing may run with it.
+   * `returned`: the old data is back, and the old version may have changed it since.
+   */
+  phase: "copying" | "started" | "returning" | "returned";
   backup: string;
   project: string;
   /** An image with a shell and tar */
@@ -178,6 +185,12 @@ async function update(
     await pull(host, await place(job, path));
 
     const sources = sourcesOf(containers, folder);
+    const other = await otherWriter(host, next.name, sources);
+    if (other) {
+      throw new Problem(
+        `The container ${other} writes to the data of ${name} too, and would lose something if the update had to go back. Stop it during the update with: docker stop ${other}`,
+      );
+    }
     await checkSpace(host, main.Image, backup, sources);
     marker = {
       phase: "copying",
@@ -234,7 +247,7 @@ async function update(
 /** The last call was interrupted. */
 async function finish(job: Job, marker: Marker): Promise<UpdateResult> {
   const { say, part, host } = job;
-  const { from, to, backup } = marker;
+  const { from, to, backup, phase } = marker;
   const reason = "The update was interrupted.";
   say(`Finish the interrupted update of ${title[part]}`);
   const runs = async (version: "old" | "new") => {
@@ -250,22 +263,24 @@ async function finish(job: Job, marker: Marker): Promise<UpdateResult> {
       () => false,
     );
   };
+  // Docker may have started the new version with half of the old data.
+  if (phase === "returning") return undo(job, marker, reason);
   // Docker starts the containers again after a power failure. Data that came since then would be
   // lost with the backup, so a version that works stays.
   if (await runs("old")) {
-    if (marker.phase === "started") {
+    if (phase !== "copying") {
       await markApplied(job.folder, part, fileOf(marker, "old"));
     }
     await removeMarker(job);
-    if (marker.phase === "copying") await remove(backup);
+    if (phase === "copying") await remove(backup);
     return { outcome: "undone", from, to, reason };
   }
-  if (marker.phase === "copying") {
+  if (phase === "copying") {
     await startAgain(job, marker, reason);
     return { outcome: "undone", from, to, reason };
   }
-  if (await runs("new")) return succeed(job, marker);
-  return undo(job, marker, reason);
+  if (phase === "started" && (await runs("new"))) return succeed(job, marker);
+  return undo(job, marker, reason, true);
 }
 
 async function succeed(job: Job, marker: Marker): Promise<UpdateResult> {
@@ -292,32 +307,31 @@ async function startAgain(job: Job, marker: Marker, reason: string) {
   await remove(marker.backup);
 }
 
+/** `wasUsed` is for a new version that may have run for days before anybody noticed that it doesn't work. */
 async function undo(
   job: Job,
   marker: Marker,
   reason: string,
+  wasUsed = false,
 ): Promise<UpdateResult> {
   const { part, folder, host, say } = job;
   const { from, to, backup } = marker;
   say(`${title[part]} ${to} doesn't work. Go back to ${from}`);
   try {
-    const containers = await containersOf(host, marker.project);
-    if (containers.length > 0) {
-      await output(
-        host,
-        ["docker", "stop", "--time", "60", ...containers.map(({ Id }) => Id)],
-        "The new version couldn't be stopped.",
-      );
-    }
-    await putBack(host, marker.image, backup, marker.sources);
+    // Afterwards the old version may write something new, so its data comes back only once.
+    if (marker.phase !== "returned") await returnData(job, marker, wasUsed);
     await markApplied(folder, part, fileOf(marker, "old"));
     // Its path ends up on the containers, and the backup won't stay forever.
     const old = await place(job, appliedFile(folder, part));
     await startPatiently(host, old);
     const { services } = await resolved(host, old);
-    const extra = containers.filter(
-      (container) => !(serviceOf(container) in services),
-    );
+    const next = await resolved(host, await place(job, fileOf(marker, "new")));
+    // Only what the update made. Anything else was there before.
+    const extra = (await containersOf(host, marker.project))
+      .map((container) => ({ ...container, service: serviceOf(container) }))
+      .filter(
+        ({ service }) => service in next.services && !(service in services),
+      );
     if (extra.length > 0) {
       await host.run(["docker", "rm", ...extra.map(({ Id }) => Id)]);
     }
@@ -332,6 +346,42 @@ async function undo(
   await removeMarker(job);
   await removeOldBackups(folder, part);
   return { outcome: "undone", from, to, reason };
+}
+
+async function returnData(job: Job, marker: Marker, wasUsed: boolean) {
+  const { host, part, say } = job;
+  const { backup, sources, project } = marker;
+  const containers = await containersOf(host, project);
+  // Komodo removes unused images every day, so the old one can be gone.
+  const image = async () => {
+    const helper = containers.find(({ Config }) =>
+      ["traefik", ...komodoImages].includes(parseImage(Config.Image).name),
+    );
+    const { code } = await host.run([
+      ...["docker", "image", "inspect", marker.image],
+    ]);
+    return code === 0 || !helper ? marker.image : helper.Image;
+  };
+  const newData = join(backup, "new-data");
+  if (wasUsed && marker.phase === "started") {
+    await remove(newData);
+    await mkdir(newData, { mode: 0o700 });
+    await checkSpace(host, await image(), newData, sources);
+  }
+  if (containers.length > 0) {
+    await output(
+      host,
+      ["docker", "stop", "--time", "60", ...containers.map(({ Id }) => Id)],
+      `The new version of ${title[part]} couldn't be stopped.`,
+    );
+  }
+  if (wasUsed && marker.phase === "started") {
+    say(`Keep what the new version wrote in ${newData}`);
+    await copySources(host, await image(), newData, sources);
+  }
+  await writeMarker(job, { ...marker, phase: "returning" });
+  await putBack(host, await image(), backup, sources);
+  await writeMarker(job, { ...marker, phase: "returned" });
 }
 
 const fileOf = ({ backup }: Marker, version: "old" | "new") =>
@@ -349,7 +399,7 @@ async function place(
   };
 }
 
-/** Writes the file that the containers were started with to `target`. */
+/** Writes the file that the containers were started with to `target`, so that it starts the same images again. */
 async function findOldFile(
   job: Job,
   containers: Container[],
@@ -362,7 +412,15 @@ async function findOldFile(
     const file = await resolved(job.host, await place(job, target)).catch(
       () => undefined,
     );
-    if (file && sameImages(file, containers)) return;
+    if (!file || !sameImages(file, containers)) continue;
+    const images = new Map<string, string>();
+    for (const container of containers) {
+      if (!(serviceOf(container) in file.services)) continue;
+      images.set(serviceOf(container), await pinnedImage(job.host, container));
+    }
+    const pinned = withImages(content, file, images);
+    if (pinned) await writeFile(target, pinned, { mode: 0o600 });
+    return;
   }
   throw new Problem(
     `Setup can't find the Compose file that ${title[job.part]} was started with, so it couldn't go back after a failed update. Run setup again.`,
@@ -433,9 +491,24 @@ export function refuse(
     return `The config repo has Komodo ${tag}, but Komodo ${running} is running. An older Komodo can't read its data. Put ${running} into the config repo.`;
   }
 
+  const isDatabase = ({ Config }: Container) =>
+    databases.test(parseImage(Config.Image).name);
+  // A new Komodo rewrites its database, and nobody could undo that.
+  if (containers.some(isCore) && !containers.some(isDatabase)) {
+    return "Komodo's database isn't in the same Compose project as Komodo, so setup can't copy it and couldn't go back after a failed update. Move it into Komodo's Compose file, or back it up and update Komodo yourself.";
+  }
+  const core = containers.find(isCore);
+  const key = "/config/keys";
+  if (
+    core &&
+    !environmentOf(core).KOMODO_PRIVATE_KEY &&
+    !core.Mounts.some(({ Destination }) => isBelow(key, Destination))
+  ) {
+    return `Komodo's key is only inside its container, so an update would lose it, and the servers wouldn't let Komodo in any more. Copy it to a folder with "docker cp ${nameOf(core)}:${key} FOLDER", and mount that folder at ${key}.`;
+  }
   for (const container of containers) {
+    if (!isDatabase(container)) continue;
     const old = parseImage(container.Config.Image);
-    if (!databases.test(old.name)) continue;
     const service = serviceOf(container);
     const image = next.services[service]?.image;
     if (image === container.Config.Image) continue;
@@ -757,45 +830,3 @@ async function startPatiently(host: Host, place: Place): Promise<void> {
 
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
-
-/** A lock is alive as long as somebody touches it. The number of a process says nothing across containers. */
-const beat = 5000;
-const dead = 60_000;
-
-async function withLock<T>(folder: string, work: () => Promise<T>): Promise<T> {
-  const path = join(folder, "update.lock");
-  const id = crypto.randomUUID();
-  await mkdir(folder, { recursive: true, mode: 0o700 });
-  const create = () =>
-    writeFile(path, id, { flag: "wx", mode: 0o600 }).then(
-      () => true,
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === "EEXIST") return false;
-        throw error;
-      },
-    );
-
-  if (!(await create())) {
-    const age = await stat(path).then(
-      ({ mtimeMs }) => Math.abs(Date.now() - mtimeMs),
-      () => Infinity,
-    );
-    if (age > dead) await rm(path, { force: true });
-    // Two can find the same dead lock. The last one to write its name has it.
-    const taken = age > dead && (await create());
-    if (taken) await Bun.sleep(200);
-    if (!taken || (await readFile(path, "utf8").catch(() => "")) !== id) {
-      throw new Problem("Another update is running. Wait until it's done.");
-    }
-  }
-  const timer = setInterval(() => {
-    const now = new Date();
-    utimes(path, now, now).catch(() => {});
-  }, beat);
-  try {
-    return await work();
-  } finally {
-    clearInterval(timer);
-    await rm(path, { force: true });
-  }
-}

@@ -8,6 +8,7 @@ import {
   up,
   updateMarker,
   upToDate,
+  withLock,
   type Container,
 } from "./compose.ts";
 import { komodoOf, proxyOf } from "./existing.ts";
@@ -471,8 +472,11 @@ export function startPart(
       if (await isInterrupted()) {
         await updatePart(part, { folder, host, say, file: path });
       }
-      if (!(await upToDate(host, path))) await up(host, path);
-      await markRunning(host, folder, part, path);
+      // An update must not copy the data while this starts the part.
+      await withLock(folder, async () => {
+        if (!(await upToDate(host, path))) await up(host, path);
+        await markRunning(host, folder, part, path);
+      });
     },
   };
 }

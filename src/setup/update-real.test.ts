@@ -315,7 +315,6 @@ describe.skipIf(!process.env.SETUP_TEST)("a real Komodo", () => {
     const content = await Bun.file(path).text();
     await Bun.write(path, content.replaceAll(oldVersion, newVersion));
     await interrupt("komodo", "Start Komodo 2.4.0");
-    await expect(update()).rejects.toThrow("Another update is running");
     await lockIsOld();
     expect(await update()).toEqual({
       outcome: "undone",
