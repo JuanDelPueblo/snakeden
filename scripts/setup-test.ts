@@ -78,7 +78,8 @@ let machine: Machine | undefined;
 try {
   await buildImages();
   machine = kind === "vm" ? await startVm() : await startDocker();
-  const world = await startWorld(machine.host);
+  // Not example.com: the den takes komodo.example.com for the placeholder in Komodo's own settings.
+  const world = await startWorld(machine.host, { domain: "example.org" });
   const setup = await prepare(machine, world);
   await tests[scenario as keyof typeof tests](machine, world, setup);
 } catch (error) {
@@ -128,7 +129,7 @@ async function prepare(on: Machine, world: World): Promise<RunSetup> {
     Object.entries({
       ...world.answers,
       SNAKEDEN_MACHINE: "Cloud server",
-      SNAKEDEN_DOMAIN: "example.com",
+      SNAKEDEN_DOMAIN: "example.org",
       SNAKEDEN_LISTEN: "everyone",
       SNAKEDEN_PASSWORD: password,
       SNAKEDEN_KOMODO_VERSION: komodo,
@@ -175,7 +176,7 @@ async function testClean(on: Machine, world: World, setup: RunSetup) {
   expect("the first run works", first.code === 0);
   expect(
     "it prints the address",
-    first.out.includes("https://den.example.com"),
+    first.out.includes("https://den.example.org"),
   );
   for (const secret of [
     password,
@@ -291,7 +292,7 @@ volumes: { mongo-data: {}, mongo-config: {}, keys: {} }
   const settings = `KOMODO_DATABASE_USERNAME=owner
 KOMODO_DATABASE_PASSWORD=only-for-this-database
 KOMODO_BIND_IP=0.0.0.0
-KOMODO_HOST=https://komodo.example.com
+KOMODO_HOST=https://komodo.example.org
 KOMODO_PERIPHERY_PUBLIC_KEY=file:/config/keys/periphery.pub
 KOMODO_LOCAL_AUTH=true
 KOMODO_INIT_ADMIN_USERNAME=owner
@@ -448,19 +449,19 @@ async function testMachine(on: Machine, world: World, setup: RunSetup) {
 bind-interfaces
 no-resolv
 server=10.0.2.3
-address=/example.com/${on.host}`;
+address=/example.org/${on.host}`;
   const names = await inSecond(`set -e
 mkdir -p /etc/dnsmasq.d /etc/docker
 echo '${dns}' > /etc/dnsmasq.d/test.conf
 echo '{"dns":["10.0.2.15"]}' > /etc/docker/daemon.json
-echo '${on.host} den.example.com komodo.example.com' >> /etc/hosts
+echo '${on.host} den.example.org komodo.example.org' >> /etc/hosts
 apt-get -qq update
 apt-get -qq install -y dnsmasq >/dev/null`);
   if (names.code !== 0) throw new Error(names.out);
 
   const invited = await browser(on, world)(
     "/api/machines/invite",
-    ...["-b", jar, "-H", "Origin: https://den.example.com"],
+    ...["-b", jar, "-H", "Origin: https://den.example.org"],
     ...["-H", "Content-Type: application/json"],
     ...["-d", JSON.stringify({ name: "Attic" })],
   );
@@ -528,7 +529,7 @@ function browser(
   { root }: World,
 ): (path: string, ...options: string[]) => Promise<$.ShellOutput> {
   return (path, ...options) =>
-    $`curl -sS --max-time 10 --noproxy '*' --cacert ${root} --connect-to ::${address}:${port} ${options} https://den.example.com${path}`
+    $`curl -sS --max-time 10 --noproxy '*' --cacert ${root} --connect-to ::${address}:${port} ${options} https://den.example.org${path}`
       .quiet()
       .nothrow();
 }
@@ -559,7 +560,7 @@ async function openDen(on: Machine, world: World) {
   );
   const login = await ask(
     "/api/login",
-    ...["-c", jar, "-H", "Origin: https://den.example.com"],
+    ...["-c", jar, "-H", "Origin: https://den.example.org"],
     ...["-H", "Content-Type: application/json", "-w", "%{http_code}"],
     ...["-d", JSON.stringify({ password })],
   );
