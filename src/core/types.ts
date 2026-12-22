@@ -111,7 +111,7 @@ export type Pool = {
   /** A sentence for people, set when the condition isn't healthy. */
   problem?: string;
   usage: Usage;
-  /** How many disks can fail without losing data. */
+  /** How many more disks can fail from now on without losing data. */
   toleratesFailures: number;
   disks: Disk[];
   /** The last full check for damaged data, as an ISO date. */
@@ -140,6 +140,12 @@ export type Alert = {
   /** Stays the same while the same problem lasts. */
   id: string;
   machineId?: string;
+  /** The app that it is about. */
+  appId?: string;
+  /** The pool that it is about. */
+  poolId?: string;
+  /** Set when it says that the whole machine doesn't answer. */
+  offline?: true;
   source: ConnectionId;
   level: Level;
   title: string;

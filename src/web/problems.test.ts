@@ -1,0 +1,139 @@
+import { expect, test } from "bun:test";
+import type { Alert, App, Machine, Pool } from "@/core/types.ts";
+import { findOutdated, findProblems } from "@/web/problems.ts";
+
+const machine = (id: string, online: boolean): Machine => ({
+  id,
+  name: id,
+  online,
+  capabilities: ["apps"],
+});
+const app = (machineId: string, name: string, state: App["state"]): App => ({
+  id: `${machineId}/${name}`,
+  machineId,
+  name,
+  state,
+  services: [],
+  links: [],
+  updateAvailable: false,
+  actions: [],
+});
+const alert = (id: string, more: Partial<Alert> = {}): Alert => ({
+  id,
+  source: "komodo",
+  level: "warning",
+  title: id,
+  since: "2026-05-02T00:00:00.000Z",
+  ...more,
+});
+const pool = (more: Partial<Pool>): Pool => ({
+  id: "home/tank",
+  machineId: "home",
+  name: "tank",
+  condition: "degraded",
+  usage: { usedBytes: 1, totalBytes: 2 },
+  toleratesFailures: 1,
+  disks: [],
+  contents: [],
+  ...more,
+});
+const titles = (state: Parameters<typeof findProblems>[0]) =>
+  findProblems(state).map(({ title }) => title);
+
+test("an offline machine is one problem, whatever follows from it", () => {
+  const state = {
+    machines: [machine("home", false), machine("cloud", true)],
+    apps: [
+      app("home", "one", "unhealthy"),
+      app("home", "two", "partial"),
+      app("cloud", "three", "partial"),
+    ],
+    pools: [pool({})],
+    alerts: [
+      alert("one is down", { machineId: "home", appId: "home/one" }),
+      alert("home doesn't answer", {
+        machineId: "home",
+        offline: true,
+        level: "critical",
+      }),
+    ],
+    connections: [
+      { id: "truenas:home", name: "Storage", state: "failed" as const },
+    ],
+  };
+  expect(titles(state)).toEqual([
+    "home doesn't answer",
+    "three runs only partly",
+  ]);
+  expect(titles({ ...state, alerts: [] })[0]).toBe("home is offline");
+});
+
+test("a disk that failed before its machine went offline isn't forgotten", () => {
+  const at = (day: number) => `2026-05-0${day}T00:00:00.000Z`;
+  const home = { machineId: "home", level: "critical" } as const;
+  expect(
+    titles({
+      machines: [machine("home", false)],
+      alerts: [
+        alert("offline", { ...home, offline: true, since: at(3) }),
+        alert("disk failed", { ...home, since: at(1) }),
+        alert("app down", { ...home, since: at(4) }),
+      ],
+    }),
+  ).toEqual(["offline", "disk failed"]);
+});
+
+test("an alert and the state it is about are one problem, and lead to its page", () => {
+  const found = findProblems({
+    machines: [machine("home", true)],
+    apps: [app("home", "one", "unhealthy")],
+    pools: [pool({})],
+    alerts: [
+      alert("one isn't healthy", { machineId: "home", appId: "home/one" }),
+      alert("disk failed", {
+        machineId: "home",
+        poolId: "home/tank",
+        level: "critical",
+      }),
+      alert("update ready", { machineId: "home", level: "info" }),
+    ],
+  });
+  expect(found.map(({ title, href }) => [title, href])).toEqual([
+    ["disk failed", "/storage#home/tank"],
+    ["one isn't healthy", "/apps/home/one"],
+  ]);
+});
+
+test("what nobody sent an alert for is still a problem", () => {
+  expect(
+    titles({
+      machines: [machine("home", true)],
+      connections: [{ id: "komodo", name: "Apps", state: "failed" }],
+      pools: [pool({ toleratesFailures: 0 })],
+      automations: [
+        {
+          id: "backup",
+          name: "Back up",
+          running: false,
+          lastRun: { at: "2026-05-01T00:00:00.000Z", succeeded: false },
+        },
+      ],
+    }),
+  ).toEqual(["tank has a problem", "Couldn't load apps", "Back up failed"]);
+});
+
+test("storage is outdated when nothing reads it, and only then", () => {
+  const connection = {
+    id: "truenas:home",
+    name: "Storage",
+    state: "failed" as const,
+    answeredAt: "2026-05-01T00:00:00.000Z",
+  };
+  const machines = [machine("home", true), machine("cloud", true)];
+  const state = { machines, connections: [connection] };
+  expect(findOutdated("home", state)?.reason).toBe("unreachable");
+  expect(findOutdated("cloud", state)).toBeUndefined();
+  expect(
+    findOutdated("home", { ...state, machines: [machine("home", false)] }),
+  ).toEqual({ reason: "offline", seenAt: connection.answeredAt });
+});

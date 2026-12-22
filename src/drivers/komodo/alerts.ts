@@ -6,7 +6,7 @@ type Names = {
   /** By Komodo's server id. Servers that aren't in the machine list are missing. */
   machines: Map<string, { id: string; name: string }>;
   /** By the id of a Komodo stack or deployment. */
-  apps: Map<string, string>;
+  apps: Map<string, { id: string; name: string }>;
 };
 
 /** Translates Komodo's open alerts. Those about servers outside the machine list are left out. */
@@ -23,6 +23,8 @@ export function translateAlerts(alerts: Types.Alert[], names: Names): Alert[] {
       id: `komodo/${alert._id?.$oid}`,
       source: "komodo",
       machineId: machine?.id,
+      appId: names.apps.get(alert.target.id)?.id,
+      ...(alert.data.type === "ServerUnreachable" && { offline: true }),
       level: alert.level === "CRITICAL" ? "critical" : "warning",
       since: new Date(alert.ts).toISOString(),
       ...describe(alert, machine?.name ?? "A machine", names),
@@ -68,7 +70,8 @@ function describe(
       };
     case "StackUnhealthy":
     case "ContainerUnhealthy": {
-      const name = names.apps.get(target.id) ?? readableName(alert.data.name);
+      const name =
+        names.apps.get(target.id)?.name ?? readableName(alert.data.name);
       const services = "services" in alert.data ? alert.data.services : [];
       return {
         title: `${name} isn't healthy`,
