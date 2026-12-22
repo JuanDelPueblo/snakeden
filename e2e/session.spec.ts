@@ -24,6 +24,10 @@ test("an ended session leads to the login and back to the same page", async ({
 
   await context.clearCookies();
   await page.getByRole("button", { name: "Restart app" }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Restart app" })
+    .click();
   await expect(title(page, "Log in to SnakeDen")).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("den"))).toBeNull();
 

@@ -46,12 +46,12 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: "bun run dev",
+      command: `rm -rf .data/e2e-${sourcePort} && bun run dev`,
       url: `http://localhost:${sourcePort}/api/health`,
       env: sample(sourcePort),
     },
     {
-      command: "bun run build && bun run start",
+      command: `rm -rf .data/e2e-${builtPort} && bun run build && bun run start`,
       url: `http://localhost:${builtPort}/api/health`,
       env: sample(builtPort),
     },

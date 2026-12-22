@@ -40,7 +40,7 @@ test("a part of an app with its own name has a tile and leads to the app", async
     "https://sonarr.example.com",
   );
   await page.getByRole("link", { name: "Details of Sonarr" }).click();
-  await expect(title(page, "Downloads")).toBeVisible();
+  await expect(title(page, "Media")).toBeVisible();
 });
 
 test("one key opens the search, and it finds parts of apps", async ({

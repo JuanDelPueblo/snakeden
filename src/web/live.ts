@@ -16,7 +16,7 @@ export type Live = {
 
 const storageKey = "den";
 /** The den says something at least every 20 seconds, so a longer silence means that the line is dead. */
-const silenceMs = 45_000;
+export const silenceMs = 45_000;
 const longestWaitMs = 30_000;
 
 const stored = readStored();
