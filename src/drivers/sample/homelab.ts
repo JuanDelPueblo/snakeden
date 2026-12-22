@@ -226,6 +226,7 @@ function apps(): App[] {
     app(home, "Navidrome", "Media", "Music on every device", {
       navidrome: "deluan/navidrome:0.59.0",
     }),
+    mediaApp(),
     app(
       home,
       "Nextcloud",
@@ -322,6 +323,40 @@ function apps(): App[] {
       { state: "unknown" },
     ),
   ];
+}
+
+/** One app whose parts people know by their own names. The app itself has no page to open. */
+function mediaApp(): App {
+  const parts = [
+    ["Sonarr", "Finds and sorts series", "4.0.16"],
+    ["Radarr", "Finds and sorts films", "6.0.4"],
+    ["Prowlarr", "Knows where to search", "2.3.0"],
+  ] as const;
+  const service = (label: string) => label.toLowerCase();
+  return {
+    id: `${home}/media`,
+    machineId: home,
+    name: "Media",
+    group: "Media",
+    state: "partial",
+    services: parts.map(([label, , version]) => ({
+      name: service(label),
+      image: `ghcr.io/hotio/${service(label)}:release-${version}`,
+      state: label === "Prowlarr" ? "stopped" : "running",
+    })),
+    links: parts.map(([label, description]) => ({
+      label,
+      url: `https://${service(label)}.example.com`,
+      tile: {
+        service: service(label),
+        description,
+        icon: icon(service(label)),
+        group: "Media",
+      },
+    })),
+    updateAvailable: true,
+    actions: [],
+  };
 }
 
 function vms(): Vm[] {
@@ -428,6 +463,7 @@ function pools(): Pool[] {
           appId: `${home}/paperless-ngx`,
         },
         { label: "Grafana", bytes: 31 * GB, appId: `${home}/grafana` },
+        { label: "Media", bytes: 3.1 * GB, appId: `${home}/media` },
         { label: "Mealie", bytes: 2.4 * GB, appId: `${home}/mealie` },
       ].sort((a, b) => b.bytes - a.bytes),
     },
