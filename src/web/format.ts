@@ -100,10 +100,12 @@ export function formatRelative(at: number, now: number): string {
   const difference = at - now;
   for (const [unit, length] of spans) {
     if (Math.abs(difference) >= length) {
+      const count =
+        unit === "day" ? daysBetween(now, at) : Math.trunc(difference / length);
       return new Intl.RelativeTimeFormat("en-GB", {
         numeric: "auto",
         style: "short",
-      }).format(Math.trunc(difference / length), unit);
+      }).format(count, unit);
     }
   }
   return difference > 0 ? "in a moment" : "just now";

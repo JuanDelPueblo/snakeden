@@ -25,6 +25,15 @@ test("times are told from the reader's now", () => {
   expect(formatRelative(3 * 60 * minute, 0)).toBe("in 3 hr");
 });
 
+test("yesterday is the day before today, not anything up to 48 hours ago", () => {
+  const at = (day: number, hour: number) =>
+    new Date(2026, 11, day, hour).getTime();
+  expect(formatRelative(at(21, 10), at(23, 9))).toBe("2 days ago");
+  expect(formatRelative(at(22, 10), at(23, 11))).toBe("yesterday");
+  expect(formatRelative(at(23, 10), at(23, 9) - 86_400_000)).toBe("tomorrow");
+  expect(formatRelative(at(25, 8), at(23, 9))).toBe("in 2 days");
+});
+
 test("durations show their two largest units", () => {
   expect(formatDuration(400)).toBe("under a second");
   expect(formatDuration(12_000)).toBe("12 sec");
