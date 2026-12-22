@@ -16,6 +16,8 @@ export type ContainerView = {
   state: RunState;
   /** The container did its job and isn't meant to run on, such as a database migration. */
   finished: boolean;
+  /** Komodo has told the labels. */
+  labelsKnown: boolean;
   labels: Labels;
 };
 
@@ -264,7 +266,8 @@ function describe(found: {
       runsPeriphery: images.some((image) => isImage(image, "komodo-periphery")),
       mustKeepRunning:
         images.some((image) => isImage(image, "traefik", "snakeden")) ||
-        services.some(({ labels }) => "komodo.skip" in labels),
+        services.some(({ labels }) => "komodo.skip" in labels) ||
+        containers.some(({ labelsKnown }) => !labelsKnown),
     }),
     source,
     komodoName: found.komodoName,
@@ -280,7 +283,8 @@ function describe(found: {
 
 /**
  * SnakeDen never offers to stop what it depends on: Komodo, Traefik, the den itself, and whatever
- * carries Komodo's own label for "never stop this", `komodo.skip`.
+ * carries Komodo's own label for "never stop this", `komodo.skip`. While the labels aren't known, it
+ * doesn't offer that either.
  */
 function actionsFor(app: {
   source: KnownApp["source"];
@@ -328,6 +332,7 @@ function viewContainer(
     finished:
       status.startsWith("Exited (0)") &&
       !["always", "unless-stopped"].includes(restartPolicy),
+    labelsKnown: details.has(id),
     labels,
   };
 }

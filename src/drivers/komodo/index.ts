@@ -47,7 +47,7 @@ const longestWait = 60_000;
 
 export function komodoDriver(options: Options): AppsDriver {
   const client = connect(options.url, options.key, options.secret);
-  const reader = createReader(client, options.machines);
+  const reader = createReader(client, options.machines, () => readSoon("apps"));
   /** In the time of `performance.now()`, because the clock of a computer can be set back. */
   const due: Record<Part, number> = { apps: 0, automations: 0, config: 0 };
   let wake = () => {};

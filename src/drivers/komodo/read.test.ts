@@ -1,0 +1,101 @@
+import { expect, test } from "bun:test";
+import type { Client } from "./api.ts";
+import { createReader } from "./read.ts";
+
+const machines = [
+  { id: "home-server", name: "Home server", komodoServer: "home" },
+];
+const patienceMs = 20;
+
+/** A Komodo with one app per container. `inspect` answers for a container's own details. */
+function setUp(inspect: (name: string) => Promise<Record<string, string>>) {
+  const ids: Record<string, string> = { films: "1", music: "2" };
+  const containers = () =>
+    Object.entries(ids).map(([name, id]) => ({
+      id,
+      name,
+      server_id: "s1",
+      state: "running",
+      status: "Up 2 hours",
+      image: "example/image:latest",
+      compose_project: name,
+    }));
+  const replies: Record<string, () => unknown> = {
+    ListServers: () => [{ id: "s1", name: "home", info: { state: "Ok" } }],
+    ListStacks: () =>
+      Object.keys(ids).map((name) => ({
+        id: name,
+        name,
+        info: { server_id: "s1", swarm_id: "", state: "running", services: [] },
+      })),
+    ListAllStackServices: () =>
+      containers().map((container) => ({
+        stack_id: container.name,
+        service: container.name,
+        container,
+      })),
+    ListAllContainers: containers,
+    ListAlerts: () => ({ alerts: [] }),
+    GetSystemStats: () => ({ disks: [] }),
+  };
+  const asked: string[] = [];
+  const client = {
+    async read(type: string, params: { container?: string }) {
+      if (type !== "InspectContainer") return replies[type]?.() ?? [];
+      const name = params.container!;
+      asked.push(name);
+      const Id = ids[name];
+      return { Id, Config: { Labels: await inspect(name) } };
+    },
+  } as unknown as Client;
+  let news = 0;
+  const reader = createReader(client, machines, () => news++, patienceMs);
+  const app = async (id: string) =>
+    (await reader.apps()).apps?.find((one) => one.id === `home-server/${id}`);
+  return { ids, asked, app, news: () => news };
+}
+
+test("a container that hangs delays nothing but its own name", async () => {
+  const music = Promise.withResolvers<Record<string, string>>();
+  const { app, asked, news } = setUp(async (name) =>
+    name === "music" ? music.promise : { "homepage.name": "Film night" },
+  );
+
+  // What answers in time has its name from the start, so that it doesn't change on screen.
+  expect(await app("films")).toMatchObject({
+    name: "Film night",
+    actions: ["stop", "restart", "update"],
+  });
+  // Its labels could say that it must keep running, so nobody can stop it yet.
+  expect(await app("music")).toMatchObject({
+    name: "Music",
+    state: "running",
+    actions: ["restart", "update"],
+  });
+  // Nobody asks a second time while the first question is open.
+  expect(asked).toEqual(["films", "music"]);
+  expect(news()).toBe(0);
+
+  music.resolve({ "homepage.name": "Concerts" });
+  await Bun.sleep(5);
+  expect(news()).toBe(1);
+  expect(await app("music")).toMatchObject({
+    name: "Concerts",
+    actions: ["stop", "restart", "update"],
+  });
+});
+
+test("an app keeps its name while its new container doesn't answer yet", async () => {
+  let answer = Promise.resolve({ "homepage.name": "Film night" });
+  const { app, ids } = setUp(() => answer);
+  expect((await app("films"))?.name).toBe("Film night");
+
+  const next = Promise.withResolvers<{ "homepage.name": string }>();
+  answer = next.promise;
+  ids.films = "3";
+  expect((await app("films"))?.name).toBe("Film night");
+  expect((await app("films"))?.name).toBe("Film night");
+  next.resolve({ "homepage.name": "Cinema" });
+  await Bun.sleep(5);
+  expect((await app("films"))?.name).toBe("Cinema");
+});
