@@ -1,0 +1,140 @@
+import { Database } from "bun:sqlite";
+import { expect, spyOn, test } from "bun:test";
+import { migrate } from "./database.ts";
+import { Problem } from "./drivers.ts";
+import { type NewOperation, Operations } from "./operations.ts";
+import { LiveState } from "./state.ts";
+
+function setUp(database = new Database(":memory:", { strict: true })) {
+  migrate(database);
+  const state = new LiveState([], []);
+  const operations = new Operations(database, state);
+  const latest = () => state.read().operations[0];
+  return { database, operations, state, latest };
+}
+
+const restart = (id = "home/jellyfin", timeoutMs = 1000): NewOperation => ({
+  title: "Restart Jellyfin",
+  action: "restart",
+  target: { kind: "app", id, name: "Jellyfin" },
+  timeoutMs,
+});
+
+test("one target has one running operation, and other targets go on", async () => {
+  const { operations, latest, state } = setUp();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  operations.start(restart(), async (progress) => {
+    progress.step("Stopping");
+    await promise;
+    progress.step("Starting");
+  });
+
+  let refusal: unknown;
+  try {
+    operations.start(restart(), async () => {});
+  } catch (error) {
+    refusal = error;
+  }
+  expect(refusal).toBeInstanceOf(Problem);
+  expect((refusal as Problem).status).toBe(409);
+  expect((refusal as Problem).message).toContain("Restart Jellyfin");
+
+  operations.start(restart("home/immich"), async () => {});
+  operations.start(
+    { ...restart(), target: { kind: "vm", id: "home/jellyfin", name: "x" } },
+    async () => {},
+  );
+  resolve();
+  await Bun.sleep(5);
+  expect(state.read().operations.map(({ status }) => status)).toEqual(
+    Array(3).fill("succeeded"),
+  );
+  expect(state.read().operations[2]?.steps).toEqual([
+    { title: "Stopping", status: "succeeded" },
+    { title: "Starting", status: "succeeded" },
+  ]);
+
+  operations.start(restart(), async () => {});
+  expect(latest()?.status).toBe("running");
+});
+
+test("a failure frees the target and hides unexpected errors from people", async () => {
+  const { operations, latest } = setUp();
+  const log = spyOn(console, "error").mockImplementation(() => {});
+
+  operations.start(restart(), async (progress) => {
+    progress.step("Starting");
+    throw new Problem("Jellyfin didn't start. Look at its logs.");
+  });
+  await Bun.sleep(5);
+  expect(latest()).toMatchObject({
+    status: "failed",
+    problem: "Jellyfin didn't start. Look at its logs.",
+    steps: [{ status: "failed" }],
+  });
+  expect(log).not.toHaveBeenCalled();
+
+  operations.start(restart(), () => {
+    throw new TypeError("undefined is not a function");
+  });
+  await Bun.sleep(5);
+  expect(latest()?.problem).not.toContain("undefined");
+  expect(log.mock.calls.join()).toContain("undefined is not a function");
+  log.mockRestore();
+});
+
+test("an operation that takes too long fails and ignores what comes later", async () => {
+  const { operations, latest } = setUp();
+  operations.start(restart(undefined, 20), async (progress) => {
+    await Bun.sleep(40);
+    progress.step("Too late");
+    throw new Error("Also too late");
+  });
+  await Bun.sleep(30);
+  const timedOut = structuredClone(latest());
+  expect(timedOut?.status).toBe("failed");
+  expect(timedOut?.problem).toContain("taking too long");
+  await Bun.sleep(30);
+  expect(latest()).toEqual(timedOut);
+});
+
+test("a restart of the den marks what was running as interrupted", async () => {
+  const first = setUp();
+  first.operations.start(restart("done"), async () => {});
+  await Bun.sleep(5);
+  first.operations.start(restart(), (progress) => {
+    progress.step("Stopping");
+    return new Promise(() => {});
+  });
+
+  const second = setUp(first.database);
+  expect(second.state.read().operations.map(({ status }) => status)).toEqual([
+    "interrupted",
+    "succeeded",
+  ]);
+  expect(second.latest()?.steps).toEqual([
+    { title: "Stopping", status: "failed" },
+  ]);
+  // Nothing is left that would block the next try.
+  second.operations.start(restart(), async () => {});
+});
+
+test("the history comes in pages, newest first, for one target or all", async () => {
+  const { operations } = setUp();
+  const ids: string[] = [];
+  for (let i = 0; i < 60; i++) {
+    ids.unshift(operations.start(restart(`app-${i}`), async () => {}).id);
+  }
+  await Bun.sleep(5);
+  const first = operations.page({});
+  const second = operations.page({ before: first.operations.at(-1)?.id });
+  expect([first.more, second.more]).toEqual([true, false]);
+  expect(
+    [...first.operations, ...second.operations].map(({ id }) => id),
+  ).toEqual(ids);
+
+  const one = operations.page({ targetId: "app-7", targetKind: "app" });
+  expect(one.operations).toHaveLength(1);
+  const none = operations.page({ targetId: "app-7", targetKind: "vm" });
+  expect(none.operations).toHaveLength(0);
+});

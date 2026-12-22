@@ -1,0 +1,51 @@
+import type { Den } from "../../core/den.ts";
+import { Problem } from "../../core/drivers.ts";
+import { type Api, readBody, textField } from "../../core/http.ts";
+
+const timeoutMs = 60 * 60_000;
+
+export function configApi({ state, operations }: Den): Api {
+  async function findSource(request: Request) {
+    const id = textField(await readBody(request), "id");
+    const found = state.find("configSources", id);
+    if (!found) {
+      throw new Problem(
+        "This config doesn't exist anymore. Go back to config changes.",
+        404,
+      );
+    }
+    return found;
+  }
+
+  return {
+    "/api/config/check": {
+      async POST(request) {
+        const { entry: source, driver } = await findSource(request);
+        await driver.checkConfig(source.id);
+        return new Response(null, { status: 204 });
+      },
+    },
+
+    "/api/config/apply": {
+      async POST(request) {
+        const { entry: source, driver } = await findSource(request);
+        if (source.changes.length === 0) {
+          throw new Problem(
+            `${source.name} has no changes to apply. Check for new ones first.`,
+            409,
+          );
+        }
+        const operation = operations.start(
+          {
+            title: `Apply changes from ${source.name}`,
+            action: "apply",
+            target: { kind: "config", id: source.id, name: source.name },
+            timeoutMs,
+          },
+          (progress) => driver.applyConfig(source.id, progress),
+        );
+        return Response.json(operation);
+      },
+    },
+  };
+}

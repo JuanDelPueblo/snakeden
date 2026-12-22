@@ -1,0 +1,78 @@
+import { expect, logIn, test, title } from "./app.ts";
+
+test("every section opens from the navigation", async ({ page, isMobile }) => {
+  await logIn(page);
+  await expect(title(page, "Home")).toBeVisible();
+  const main = page.getByRole("navigation", { name: "Main" });
+
+  for (const name of ["Apps", "Storage", "Activity", "Home"]) {
+    await main.getByRole("link", { name }).click();
+    await expect(title(page, name)).toBeFocused();
+    await expect(main.getByRole("link", { name })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  }
+  for (const name of ["VMs", "Automations", "Settings"]) {
+    if (isMobile) await main.getByRole("button", { name: "More" }).click();
+    await page.getByRole("link", { name }).click();
+    await expect(title(page, name)).toBeVisible();
+  }
+});
+
+test("details open from a list and lead back to it", async ({ page }) => {
+  await logIn(page, "/apps");
+  await page.getByRole("link", { name: "Grafana" }).click();
+  await expect(title(page, "Grafana")).toBeFocused();
+  await page.goBack();
+  await expect(title(page, "Apps")).toBeVisible();
+});
+
+test("an address that leads nowhere says so", async ({ page }) => {
+  await logIn(page, "/no/such/page");
+  await expect(title(page, "Page not found")).toBeVisible();
+  await page.getByRole("link", { name: "Go to Home", exact: true }).click();
+  await expect(title(page, "Home")).toBeVisible();
+});
+
+test("the keyboard reaches the content without passing the navigation", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile);
+  await logIn(page, "/apps");
+  await expect(title(page, "Apps")).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("link", { name: "Skip to content" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Jellyfin" })).toBeFocused();
+});
+
+test("the sidebar stays narrow after a reload", async ({ page, isMobile }) => {
+  test.skip(isMobile);
+  await logIn(page);
+  await page.getByRole("button", { name: "Hide menu" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "Show menu" }).click();
+  await expect(page.getByRole("button", { name: "Hide menu" })).toBeVisible();
+});
+
+test("no page scrolls sideways, even at 200% zoom", async ({
+  page,
+  isMobile,
+}) => {
+  if (!isMobile) await page.setViewportSize({ width: 720, height: 450 });
+  await logIn(page);
+  for (const path of ["/", "/apps", "/settings", "/dev/components"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    const extra = await page.evaluate(
+      () => document.documentElement.scrollWidth - innerWidth,
+    );
+    expect(extra, path).toBeLessThanOrEqual(0);
+  }
+});

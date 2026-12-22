@@ -1,0 +1,84 @@
+import type {
+  Alert,
+  App,
+  AppAction,
+  Automation,
+  Bookmark,
+  ConfigSource,
+  Connection,
+  LogLine,
+  Machine,
+  Pool,
+  Vm,
+  VmAction,
+} from "./types.ts";
+
+/**
+ * What a driver tells the den. A driver sends a key only when it has read it, and it always sends the
+ * full list of its own entries. When a system stops answering, the driver reports that in
+ * `connection` and sends nothing else, so the last known values stay on screen.
+ */
+export type DriverUpdate = {
+  connection?: Pick<Connection, "state" | "problem">;
+  /** Joined with what other drivers know about the same machine. */
+  machines?: (Pick<Machine, "id"> & Partial<Machine>)[];
+  apps?: App[];
+  bookmarks?: Bookmark[];
+  vms?: Vm[];
+  pools?: Pool[];
+  alerts?: Alert[];
+  automations?: Automation[];
+  configSources?: ConfigSource[];
+};
+
+export type Report = (update: DriverUpdate) => void;
+
+/** Tells a person what a running change is doing. */
+export type Progress = {
+  /** Finishes the current step and starts the next one. */
+  step: (title: string) => void;
+};
+
+export interface Driver {
+  readonly id: string;
+  /** For people, for example "Apps". */
+  readonly name: string;
+  /** Connects, keeps reporting and reconnects by itself until `signal` aborts. It never throws. */
+  run(report: Report, signal: AbortSignal): Promise<void>;
+}
+
+/** Each method resolves when the change is really done, and throws a `Problem` when it isn't. */
+export interface AppsDriver extends Driver {
+  changeApp(
+    appId: string,
+    action: AppAction,
+    progress: Progress,
+  ): Promise<void>;
+  /** The last `lines` lines, then new ones until `signal` aborts. */
+  appLogs(
+    appId: string,
+    lines: number,
+    signal: AbortSignal,
+  ): AsyncIterable<LogLine[]>;
+  runAutomation(automationId: string, progress: Progress): Promise<void>;
+  /** Asks Git for news. The result arrives through `Report`. */
+  checkConfig(sourceId: string): Promise<void>;
+  applyConfig(sourceId: string, progress: Progress): Promise<void>;
+}
+
+export interface VmsDriver extends Driver {
+  changeVm(vmId: string, action: VmAction, progress: Progress): Promise<void>;
+}
+
+/** An error whose message is written for the person who uses SnakeDen. */
+export class Problem extends Error {
+  override name = "Problem";
+  /** The HTTP status that fits, when the problem reaches a browser. */
+  constructor(
+    message: string,
+    readonly status = 502,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+}

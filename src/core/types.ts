@@ -1,0 +1,220 @@
+/**
+ * The words that SnakeDen uses for everything it shows. Drivers translate vendor replies into these
+ * types, and nothing outside a driver knows about Komodo, TrueNAS or ntfy.
+ */
+
+/** What a machine can do. Screens check for these, never for a vendor or operating system. */
+export type Capability = "apps" | "storage" | "vms";
+
+export type Machine = {
+  /** Made from the name in the machine list, for example "home-server". */
+  id: string;
+  name: string;
+  /** Null until the first answer arrives. */
+  online: boolean | null;
+  capabilities: Capability[];
+  /** From 0 to 1. */
+  cpuUse?: number;
+  memory?: Usage;
+  /** The file system that holds the apps. */
+  disk?: Usage;
+  /** When the machine started, as an ISO date. */
+  startedAt?: string;
+};
+
+export type Usage = { usedBytes: number; totalBytes: number };
+
+export type RunState =
+  | "running"
+  | "starting"
+  | "stopped"
+  /** Some services run and others don't. */
+  | "partial"
+  /** Running, but its own health check fails. */
+  | "unhealthy"
+  | "unknown";
+
+/** One Compose project on one machine, whether Komodo calls it a stack, a deployment or a swarm. */
+export type App = {
+  /** "<machine id>/<app name>" */
+  id: string;
+  machineId: string;
+  name: string;
+  description?: string;
+  /** A full address of an image. */
+  icon?: string;
+  group?: string;
+  state: RunState;
+  services: AppService[];
+  /** The first link is the one that the app's tile opens. */
+  links: AppLink[];
+  updateAvailable: boolean;
+  /** The actions that make sense for this app. SnakeDen never offers to stop what it depends on. */
+  actions: AppAction[];
+  /** How much space the app's data takes, where the machine can tell. */
+  dataBytes?: number;
+};
+
+export type AppService = {
+  name: string;
+  image: string;
+  state: RunState;
+};
+
+export type AppLink = { label: string; url: string };
+export type AppAction = "start" | "stop" | "restart" | "update";
+
+/** A link to something that is not an app, such as a router's own web page. */
+export type Bookmark = {
+  name: string;
+  url: string;
+  icon?: string;
+  group?: string;
+};
+
+export type Vm = {
+  /** "<machine id>/<vm name>" */
+  id: string;
+  machineId: string;
+  name: string;
+  state: RunState;
+  cpus: number;
+  memoryBytes: number;
+  startsWithMachine: boolean;
+  actions: VmAction[];
+};
+export type VmAction = "start" | "stop" | "restart";
+
+export type Pool = {
+  /** "<machine id>/<pool name>" */
+  id: string;
+  machineId: string;
+  name: string;
+  condition: "healthy" | "degraded" | "failed" | "unknown";
+  /** A sentence for people, set when the condition isn't healthy. */
+  problem?: string;
+  usage: Usage;
+  /** How many disks can fail without losing data. */
+  toleratesFailures: number;
+  disks: Disk[];
+  /** The last full check for damaged data, as an ISO date. */
+  checkedAt?: string;
+  /** What takes the space, largest first. */
+  contents: { label: string; bytes: number; appId?: string }[];
+};
+
+export type Disk = {
+  name: string;
+  model?: string;
+  sizeBytes: number;
+  kind: "hdd" | "ssd" | "unknown";
+  condition: "healthy" | "failed" | "unknown";
+  temperatureC?: number;
+};
+
+export type Level = "info" | "warning" | "critical";
+
+/** A problem that exists now. It disappears when its source says that it is over. */
+export type Alert = {
+  /** Stays the same while the same problem lasts. */
+  id: string;
+  machineId?: string;
+  source: ConnectionId;
+  level: Level;
+  title: string;
+  text?: string;
+  /** ISO date */
+  since: string;
+};
+
+/** Something that can be run on demand or on a schedule. Komodo splits these into procedures and actions. */
+export type Automation = {
+  id: string;
+  name: string;
+  description?: string;
+  running: boolean;
+  /** A schedule in words, for example "Every day at 04:00". */
+  schedule?: string;
+  nextRunAt?: string;
+  lastRun?: { at: string; succeeded: boolean };
+};
+
+/** One difference between Git and what the servers run. */
+export type ConfigChange = {
+  id: string;
+  kind: "add" | "change" | "remove";
+  /** What changes, for example "Jellyfin on Home server". */
+  title: string;
+  /** Unified diff text. */
+  diff?: string;
+};
+
+/** Where the config comes from, and what it holds that the servers don't have yet. */
+export type ConfigSource = {
+  id: string;
+  name: string;
+  /** The newest commit that SnakeDen has seen. */
+  commit?: { id: string; message: string };
+  changes: ConfigChange[];
+  problem?: string;
+};
+
+/** "komodo", "ntfy" or "truenas:<machine id>" */
+export type ConnectionId = string;
+
+/** The state of one system that SnakeDen reads from. */
+export type Connection = {
+  id: ConnectionId;
+  /** A name for people, for example "Storage on Home server". */
+  name: string;
+  state: "connecting" | "connected" | "failed";
+  /** When it last answered, as an ISO date. What it said then stays on screen. */
+  answeredAt?: string;
+  /** A sentence for people, set when the state is "failed". */
+  problem?: string;
+};
+
+/** Everything that the browser shows live. The den sends whole keys, never parts of them. */
+export type DenState = {
+  connections: Connection[];
+  machines: Machine[];
+  apps: App[];
+  bookmarks: Bookmark[];
+  vms: Vm[];
+  pools: Pool[];
+  alerts: Alert[];
+  automations: Automation[];
+  configSources: ConfigSource[];
+  /** Running operations and the most recent finished ones, newest first. */
+  operations: Operation[];
+};
+
+export type TargetKind = "app" | "vm" | "automation" | "config";
+
+/** One change that SnakeDen made or is making. Every change goes through this. */
+export type Operation = {
+  id: string;
+  action: string;
+  /** In words, for example "Restart Jellyfin". */
+  title: string;
+  target: { kind: TargetKind; id: string; name: string };
+  status: "running" | "succeeded" | "failed" | "interrupted";
+  steps: OperationStep[];
+  startedAt: string;
+  finishedAt?: string;
+  /** What failed and what to do about it, in words for people. */
+  problem?: string;
+};
+
+export type OperationStep = {
+  title: string;
+  status: "waiting" | "running" | "succeeded" | "failed";
+};
+
+export type LogLine = {
+  /** ISO date, where the source has one. */
+  at?: string;
+  service: string;
+  stream: "stdout" | "stderr";
+  text: string;
+};

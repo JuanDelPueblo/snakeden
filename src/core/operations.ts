@@ -1,0 +1,194 @@
+import type { Database } from "bun:sqlite";
+import { Problem, type Progress } from "./drivers.ts";
+import { logError } from "./log.ts";
+import type { LiveState } from "./state.ts";
+import type { Operation, TargetKind } from "./types.ts";
+
+export type NewOperation = Pick<Operation, "title" | "action" | "target"> & {
+  timeoutMs: number;
+};
+
+type Row = { operation: string };
+
+const recentCount = 20;
+const pageSize = 50;
+
+/** Runs every change that SnakeDen makes, one at a time per target, and remembers them. */
+export class Operations {
+  private readonly running = new Map<string, Operation>();
+  /** Finished ones, newest first. */
+  private recent: Operation[];
+
+  constructor(
+    private readonly database: Database,
+    private readonly state: LiveState,
+  ) {
+    this.markInterrupted();
+    this.recent = this.page({}).operations.slice(0, recentCount);
+    this.publish();
+  }
+
+  /** Returns at once. The operation goes on by itself and never rejects. */
+  start(
+    { title, action, target, timeoutMs }: NewOperation,
+    run: (progress: Progress) => Promise<void>,
+  ): Operation {
+    const lock = `${target.kind} ${target.id}`;
+    const other = this.running.get(lock);
+    if (other) {
+      throw new Problem(
+        `"${other.title}" is still running. Try again when it's done.`,
+        409,
+      );
+    }
+
+    const operation: Operation = {
+      // These ids sort by time, which is how the history is ordered.
+      id: Bun.randomUUIDv7(),
+      action,
+      title,
+      target,
+      status: "running",
+      steps: [],
+      startedAt: new Date().toISOString(),
+    };
+    this.save(operation);
+    this.running.set(lock, operation);
+    this.publish();
+
+    const progress: Progress = {
+      step: (stepTitle) => {
+        // A run that timed out may still be going.
+        if (operation.status !== "running") return;
+        finishStep(operation, "succeeded");
+        operation.steps.push({ title: stepTitle, status: "running" });
+        this.save(operation);
+        this.publish();
+      },
+    };
+    void this.follow(operation, () => run(progress), timeoutMs).then(() => {
+      this.running.delete(lock);
+      this.recent = [operation, ...this.recent].slice(0, recentCount);
+      this.publish();
+    });
+    return structuredClone(operation);
+  }
+
+  /** Newest first. `before` is the id of the last operation that the reader already has. */
+  page({
+    before,
+    targetId,
+    targetKind,
+  }: {
+    before?: string;
+    targetId?: string;
+    targetKind?: TargetKind;
+  }): { operations: Operation[]; more: boolean } {
+    const rows = this.database
+      .query<Row, Record<string, string | number | null>>(
+        `SELECT operation FROM operations
+        WHERE ($before IS NULL OR id < $before)
+          AND ($targetId IS NULL OR target_id = $targetId)
+          AND ($targetKind IS NULL OR target_kind = $targetKind)
+        ORDER BY id DESC LIMIT $limit`,
+      )
+      .all({
+        before: before ?? null,
+        targetId: targetId ?? null,
+        targetKind: targetKind ?? null,
+        limit: pageSize + 1,
+      });
+    return {
+      operations: rows.slice(0, pageSize).map(parse),
+      more: rows.length > pageSize,
+    };
+  }
+
+  private async follow(
+    operation: Operation,
+    run: () => Promise<void>,
+    timeoutMs: number,
+  ): Promise<void> {
+    const { promise: timeout, reject } = Promise.withResolvers<never>();
+    const timer = setTimeout(
+      () =>
+        reject(
+          new Problem(
+            `"${operation.title}" is taking too long. Check ${operation.target.name} before you try again.`,
+          ),
+        ),
+      timeoutMs,
+    );
+    try {
+      await Promise.race([Promise.try(run), timeout]);
+      finishStep(operation, "succeeded");
+      operation.status = "succeeded";
+    } catch (error) {
+      finishStep(operation, "failed");
+      operation.status = "failed";
+      if (error instanceof Problem) {
+        operation.problem = error.message;
+      } else {
+        operation.problem = `"${operation.title}" failed for an unexpected reason. The server log has the details.`;
+        logError(`${operation.title} failed`, error);
+      }
+    }
+    clearTimeout(timer);
+    operation.finishedAt = new Date().toISOString();
+    this.save(operation);
+  }
+
+  private markInterrupted(): void {
+    const rows = this.database
+      .query<Row, []>(
+        "SELECT operation FROM operations WHERE status = 'running'",
+      )
+      .all();
+    for (const operation of rows.map(parse)) {
+      finishStep(operation, "failed");
+      operation.status = "interrupted";
+      operation.problem = `SnakeDen restarted in the middle of this. Check ${operation.target.name} before you try again.`;
+      this.save(operation);
+    }
+  }
+
+  /** A full disk must not keep anyone from restarting an app, so this only logs a failure. */
+  private save(operation: Operation): void {
+    try {
+      this.database
+        .query(
+          `INSERT OR REPLACE INTO operations (id, target_kind, target_id, status, operation)
+          VALUES ($id, $kind, $targetId, $status, $operation)`,
+        )
+        .run({
+          id: operation.id,
+          kind: operation.target.kind,
+          targetId: operation.target.id,
+          status: operation.status,
+          operation: JSON.stringify(operation),
+        });
+    } catch (error) {
+      logError(`Couldn't save the operation "${operation.title}"`, error);
+    }
+  }
+
+  private publish(): void {
+    this.state.setOperations(
+      [...this.running.values(), ...this.recent].sort((a, b) =>
+        a.id < b.id ? 1 : -1,
+      ),
+    );
+  }
+}
+
+function parse(row: Row): Operation {
+  return JSON.parse(row.operation) as Operation;
+}
+
+function finishStep(
+  operation: Operation,
+  status: "succeeded" | "failed",
+): void {
+  const step = operation.steps.at(-1);
+  if (step?.status === "running") step.status = status;
+}

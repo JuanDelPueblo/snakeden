@@ -1,0 +1,31 @@
+# Copy this file, and machines.example.toml as machines.toml, into your own private repo.
+# Put the values that start with $ into a file named .env next to it.
+services:
+  snakeden:
+    # Replace the tag with the full id of the commit that you want to run.
+    image: ghcr.io/juandelpueblo/snakeden:COMMIT_ID
+    restart: unless-stopped
+    ports:
+      # Only a reverse proxy on this machine can reach it here. The proxy must use HTTPS.
+      - 127.0.0.1:4400:4400
+    environment:
+      DEN_URL: https://den.example.com
+      # At least 12 characters.
+      DEN_PASSWORD: $DEN_PASSWORD
+      # Make one with: openssl rand -hex 32
+      DEN_SESSION_KEY: $DEN_SESSION_KEY
+      KOMODO_URL: https://komodo.example.com
+      KOMODO_KEY: $KOMODO_KEY
+      KOMODO_SECRET: $KOMODO_SECRET
+      # Only with a TrueNAS machine.
+      TRUENAS_KEY: $TRUENAS_KEY
+      # Only with ntfy.
+      NTFY_URL: https://ntfy.example.com
+      NTFY_TOKEN: $NTFY_TOKEN
+      NTFY_TOPICS: homelab,backups
+    volumes:
+      - ./machines.toml:/config/machines.toml:ro
+      - data:/data
+
+volumes:
+  data:

@@ -1,0 +1,148 @@
+import { expect, test } from "bun:test";
+import type { Driver } from "./drivers.ts";
+import { LiveState } from "./state.ts";
+import type { App, DenState, Pool, Vm } from "./types.ts";
+
+const driver = (id: string): Driver => ({ id, name: id, run: async () => {} });
+const machine = { id: "home-server", name: "Home server" };
+const app = (name: string, more: Partial<App> = {}): App => ({
+  id: `home-server/${name}`,
+  machineId: "home-server",
+  name,
+  state: "running",
+  services: [],
+  links: [],
+  updateAvailable: false,
+  actions: [],
+  ...more,
+});
+
+function setUp() {
+  const state = new LiveState([machine], [driver("one"), driver("two")]);
+  const messages: Partial<DenState>[] = [];
+  const stop = state.subscribe((json) => messages.push(JSON.parse(json)));
+  return { state, messages, stop };
+}
+
+const connected = { state: "connected" } as const;
+const afterBurst = () => Bun.sleep(130);
+
+test("machines are there before any driver answers, and drivers add to them", () => {
+  const { state, messages } = setUp();
+  expect(messages[0]?.machines).toEqual([
+    { ...machine, online: null, capabilities: [] },
+  ]);
+  expect(messages[0]?.connections?.[0]?.state).toBe("connecting");
+
+  state.report("one", {
+    connection: connected,
+    machines: [
+      { id: machine.id, online: true, capabilities: ["apps"], cpuUse: 0.5 },
+      { id: "stranger", online: true },
+    ],
+  });
+  state.report("two", {
+    connection: connected,
+    machines: [
+      {
+        id: machine.id,
+        name: "nas01",
+        capabilities: ["storage", "apps"],
+        cpuUse: undefined,
+      },
+    ],
+  });
+  expect(state.read().machines).toEqual([
+    {
+      ...machine,
+      online: true,
+      capabilities: ["apps", "storage"],
+      cpuUse: 0.5,
+    },
+  ]);
+});
+
+test("a system that stopped answering can't keep a machine online", () => {
+  const { state } = setUp();
+  const online = (value: boolean) => [{ id: machine.id, online: value }];
+  state.report("one", { connection: connected, machines: online(true) });
+  state.report("two", { connection: connected, machines: online(false) });
+  expect(state.read().machines[0]?.online).toBe(true);
+
+  state.report("one", { connection: { state: "failed", problem: "Gone." } });
+  expect(state.read().machines[0]?.online).toBe(false);
+
+  // With nobody left to ask, the last known value stays.
+  state.report("two", { connection: { state: "failed", problem: "Gone." } });
+  expect(state.read().machines[0]?.online).toBe(true);
+});
+
+test("a driver replaces only its own entries, and owns them", () => {
+  const { state } = setUp();
+  state.report("one", { apps: [app("a"), app("shared", { name: "first" })] });
+  state.report("two", { apps: [app("b"), app("shared", { name: "second" })] });
+  state.report("one", { apps: [app("shared", { name: "first" })] });
+
+  expect(state.read().apps.map(({ name }) => name)).toEqual(["first", "b"]);
+  expect(state.find("apps", "home-server/b")?.driver.id).toBe("two");
+  expect(state.find("apps", "home-server/shared")?.driver.id).toBe("one");
+  expect(state.find("apps", "home-server/a")).toBeUndefined();
+
+  // The same id can exist as an app and as a virtual machine.
+  state.report("two", { vms: [{ id: "home-server/x" } as Vm] });
+  expect(state.find("apps", "home-server/x")).toBeUndefined();
+});
+
+test("a lost connection keeps the last values and says when they were read", () => {
+  const { state } = setUp();
+  state.report("one", { connection: connected, apps: [app("a")] });
+  const { answeredAt } = state.read().connections[0]!;
+  expect(answeredAt).toBeDefined();
+
+  state.report("one", { connection: { state: "failed", problem: "Gone." } });
+  expect(state.read().connections[0]).toMatchObject({
+    state: "failed",
+    problem: "Gone.",
+    answeredAt,
+  });
+  expect(state.read().apps).toHaveLength(1);
+
+  state.report("one", { connection: connected });
+  expect(state.read().connections[0]?.problem).toBeUndefined();
+});
+
+test("an app gets its size from the pools of another driver", () => {
+  const { state } = setUp();
+  const contents = [
+    { label: "a", bytes: 5, appId: "home-server/a" },
+    { label: "rest", bytes: 100 },
+  ];
+  state.report("one", { apps: [app("a"), app("b", { dataBytes: 1 })] });
+  state.report("two", {
+    pools: [
+      { id: "p", contents },
+      { id: "q", contents },
+    ] as Pool[],
+  });
+  expect(state.read().apps.map(({ dataBytes }) => dataBytes)).toEqual([10, 1]);
+});
+
+test("browsers get whole keys, once per burst and only when they changed", async () => {
+  const { state, messages, stop } = setUp();
+  state.report("one", { apps: [app("a")] });
+  state.report("one", { apps: [app("a"), app("b")], alerts: [] });
+  expect(messages).toHaveLength(1);
+  await afterBurst();
+  expect(messages).toHaveLength(2);
+  expect(Object.keys(messages[1]!)).toEqual(["apps"]);
+  expect(messages[1]?.apps).toHaveLength(2);
+
+  state.report("one", { apps: [app("a"), app("b")] });
+  await afterBurst();
+  expect(messages).toHaveLength(2);
+
+  stop();
+  state.report("one", { apps: [] });
+  await afterBurst();
+  expect(messages).toHaveLength(2);
+});

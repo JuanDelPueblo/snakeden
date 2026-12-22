@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseMachines } from "./machines.ts";
+import { parseMachines } from "./machine-list.ts";
 
 const example = await Bun.file(
   new URL("../../machines.example.toml", import.meta.url),

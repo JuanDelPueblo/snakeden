@@ -1,0 +1,42 @@
+import { expect, logIn, test, title } from "./app.ts";
+
+test("Enter opens the app itself and Shift+Enter its details", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(isMobile);
+  await logIn(page);
+  await expect(title(page, "Home")).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search apps")).toBeFocused();
+  await page.keyboard.type("grafa");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  const opened = context.waitForEvent("page");
+  await page.keyboard.press("Enter");
+  await opened;
+  await expect(page.getByRole("dialog")).toBeHidden();
+
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search apps")).toBeFocused();
+  await page.keyboard.type("grafa");
+  await page.keyboard.press("Shift+Enter");
+  await expect(title(page, "Grafana")).toBeFocused();
+});
+
+test("a phone finds machines and app details by touch", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile);
+  await logIn(page);
+  await page.getByRole("button", { name: "Search" }).tap();
+  await page.getByPlaceholder("Search apps").fill("jelly");
+  await page.getByLabel("Details of Jellyfin").tap();
+  await expect(title(page, "Jellyfin")).toBeVisible();
+
+  await page.getByRole("button", { name: "Search" }).tap();
+  await page.getByPlaceholder("Search apps").fill("cloud server");
+  await page.getByRole("option", { name: "Cloud server" }).last().tap();
+  await expect(title(page, "Cloud server")).toBeVisible();
+});

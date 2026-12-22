@@ -1,0 +1,587 @@
+import type { SampleKind } from "../../core/settings.ts";
+import type {
+  Alert,
+  App,
+  AppLink,
+  AppService,
+  Automation,
+  Bookmark,
+  ConfigSource,
+  Machine,
+  Pool,
+  RunState,
+  Vm,
+} from "../../core/types.ts";
+
+/** Everything that the pretend homelab holds. The drivers change it in place. */
+export type Homelab = {
+  machines: Machine[];
+  apps: App[];
+  bookmarks: Bookmark[];
+  vms: Vm[];
+  pools: Pool[];
+  alerts: Alert[];
+  storageAlerts: Alert[];
+  automations: Automation[];
+  configSources: ConfigSource[];
+};
+
+const GB = 1e9;
+const TB = 1e12;
+const GiB = 2 ** 30;
+const minute = 60_000;
+const hour = 60 * minute;
+const day = 24 * hour;
+
+export const home = "home-server";
+const cloud = "cloud-server";
+const workshop = "workshop-server";
+
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+export function buildHomelab(kind: SampleKind): Homelab {
+  if (kind === "empty") {
+    return {
+      machines: machines().filter(({ id }) => id === home),
+      apps: [],
+      bookmarks: [],
+      vms: [],
+      pools: [],
+      alerts: [],
+      storageAlerts: [],
+      automations: [],
+      configSources: [],
+    };
+  }
+  const homelab: Homelab = {
+    machines: machines(),
+    apps: apps(),
+    bookmarks: [
+      {
+        name: "Router",
+        url: "https://router.example.com",
+        icon: icon("openwrt"),
+        group: "Network",
+      },
+      {
+        name: "Printer",
+        url: "https://printer.example.com",
+        icon: icon("cups"),
+        group: "Network",
+      },
+    ],
+    vms: vms(),
+    pools: pools(),
+    alerts: alerts(),
+    storageAlerts: storageAlerts(),
+    automations: automations(),
+    configSources: configSources(),
+  };
+  return kind === "calm" ? calm(homelab) : homelab;
+}
+
+/** The same homelab on a day without a single problem. */
+function calm(homelab: Homelab): Homelab {
+  for (const machine of homelab.machines) {
+    if (machine.online) continue;
+    Object.assign(machine, {
+      online: true,
+      cpuUse: 0.03,
+      memory: { usedBytes: 1.2 * GiB, totalBytes: 8 * GiB },
+      disk: { usedBytes: 21 * GB, totalBytes: 120 * GB },
+      startedAt: ago(12 * day),
+    });
+  }
+  for (const app of homelab.apps) {
+    if (app.state === "stopped") continue;
+    setAppState(app, "running");
+    app.updateAvailable = false;
+  }
+  for (const pool of homelab.pools) {
+    pool.condition = "healthy";
+    delete pool.problem;
+    for (const disk of pool.disks) disk.condition = "healthy";
+  }
+  for (const automation of homelab.automations) {
+    if (automation.lastRun) automation.lastRun.succeeded = true;
+  }
+  for (const source of homelab.configSources) source.changes = [];
+  homelab.alerts = [];
+  homelab.storageAlerts = [];
+  return homelab;
+}
+
+export function setAppState(app: App, state: RunState): void {
+  app.state = state;
+  for (const service of app.services) service.state = state;
+}
+
+/** What an app offers depends on its state, and on whether SnakeDen itself needs it. */
+export function withActions(app: App): App {
+  const isNeeded = app.name === "Caddy";
+  const update = app.updateAvailable ? (["update"] as const) : [];
+  const actions = {
+    running: ["restart", "stop", ...update],
+    unhealthy: ["restart", "stop", ...update],
+    partial: ["start", "restart", "stop", ...update],
+    stopped: ["start", ...update],
+    starting: [],
+    unknown: [],
+  } satisfies Record<RunState, App["actions"]>;
+  return {
+    ...app,
+    actions: actions[app.state].filter(
+      (action) => !isNeeded || action !== "stop",
+    ),
+  };
+}
+
+function icon(name: string): string {
+  return `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/${name}.svg`;
+}
+
+function machines(): Machine[] {
+  return [
+    {
+      id: home,
+      name: "Home server",
+      online: true,
+      capabilities: ["apps", "storage", "vms"],
+      cpuUse: 0.18,
+      memory: { usedBytes: 21 * GiB, totalBytes: 32 * GiB },
+      disk: { usedBytes: 182 * GB, totalBytes: 500 * GB },
+      startedAt: ago(41 * day),
+    },
+    {
+      id: cloud,
+      name: "Cloud server",
+      online: true,
+      capabilities: ["apps"],
+      cpuUse: 0.07,
+      memory: { usedBytes: 2.3 * GiB, totalBytes: 4 * GiB },
+      disk: { usedBytes: 31 * GB, totalBytes: 80 * GB },
+      startedAt: ago(9 * day),
+    },
+    {
+      id: workshop,
+      name: "Workshop server",
+      online: false,
+      capabilities: ["apps"],
+    },
+  ];
+}
+
+function app(
+  machineId: string,
+  name: string,
+  group: string,
+  description: string,
+  images: Record<string, string>,
+  more: Partial<App> & { iconName?: string } = {},
+): App {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const { iconName = slug, ...rest } = more;
+  const state = rest.state ?? "running";
+  const services = Object.entries(images).map(
+    ([service, image]): AppService => ({ name: service, image, state }),
+  );
+  const links: AppLink[] = [
+    { label: "Open", url: `https://${slug}.example.com` },
+  ];
+  return {
+    id: `${machineId}/${slug}`,
+    machineId,
+    name,
+    group,
+    description,
+    icon: icon(iconName),
+    state,
+    services,
+    links,
+    updateAvailable: false,
+    actions: [],
+    ...rest,
+  };
+}
+
+function apps(): App[] {
+  return [
+    app(
+      home,
+      "Jellyfin",
+      "Media",
+      "Films, series and music",
+      { jellyfin: "jellyfin/jellyfin:10.11.4" },
+      { updateAvailable: true },
+    ),
+    app(home, "Immich", "Media", "Photos and videos from every phone", {
+      server: "ghcr.io/immich-app/immich-server:v2.4.1",
+      "machine-learning": "ghcr.io/immich-app/immich-machine-learning:v2.4.1",
+      database: "ghcr.io/immich-app/postgres:14",
+      cache: "docker.io/valkey/valkey:9",
+    }),
+    app(home, "Audiobookshelf", "Media", "Audiobooks and podcasts", {
+      audiobookshelf: "ghcr.io/advplyr/audiobookshelf:2.32.1",
+    }),
+    app(home, "Navidrome", "Media", "Music on every device", {
+      navidrome: "deluan/navidrome:0.59.0",
+    }),
+    app(
+      home,
+      "Nextcloud",
+      "Files",
+      "Files, calendars and contacts",
+      {
+        app: "nextcloud:32-apache",
+        cron: "nextcloud:32-apache",
+        database: "postgres:18-alpine",
+      },
+      {
+        updateAvailable: true,
+        links: [
+          { label: "Open", url: "https://nextcloud.example.com" },
+          {
+            label: "Settings",
+            url: "https://nextcloud.example.com/settings/admin",
+          },
+        ],
+      },
+    ),
+    app(
+      home,
+      "Paperless-ngx",
+      "Files",
+      "Scanned letters and invoices",
+      {
+        web: "ghcr.io/paperless-ngx/paperless-ngx:2.20.3",
+        database: "postgres:18-alpine",
+        cache: "redis:8-alpine",
+      },
+      { state: "unhealthy" },
+    ),
+    app(home, "Syncthing", "Files", "Keeps folders equal between computers", {
+      syncthing: "syncthing/syncthing:2.0.13",
+    }),
+    app(
+      home,
+      "Mealie",
+      "Household",
+      "Recipes and the shopping list",
+      { mealie: "ghcr.io/mealie-recipes/mealie:v3.8.0" },
+      { state: "stopped" },
+    ),
+    app(
+      home,
+      "Grafana",
+      "Monitoring",
+      "Charts of everything that is measured",
+      { grafana: "grafana/grafana:12.3.1", metrics: "prom/prometheus:v3.8.1" },
+    ),
+    app(
+      cloud,
+      "Vaultwarden",
+      "Household",
+      "Passwords for the whole family",
+      { vaultwarden: "vaultwarden/server:1.35.1" },
+      { updateAvailable: true },
+    ),
+    app(cloud, "Miniflux", "Reading", "News from the sites you follow", {
+      miniflux: "miniflux/miniflux:2.2.15",
+      database: "postgres:18-alpine",
+    }),
+    app(cloud, "Uptime Kuma", "Monitoring", "Checks that sites still answer", {
+      "uptime-kuma": "louislam/uptime-kuma:2",
+    }),
+    app(
+      cloud,
+      "Forgejo",
+      "Development",
+      "Git repositories",
+      { forgejo: "codeberg.org/forgejo/forgejo:13" },
+      {
+        links: [
+          { label: "Open", url: "https://forgejo.example.com" },
+          { label: "Documentation", url: "https://forgejo.org/docs" },
+        ],
+      },
+    ),
+    app(
+      cloud,
+      "Caddy",
+      "Network",
+      "Gives every app its own address",
+      { caddy: "caddy:2.10-alpine" },
+      { links: [] },
+    ),
+    app(
+      workshop,
+      "OctoPrint",
+      "Workshop",
+      "Runs the 3D printer",
+      { octoprint: "octoprint/octoprint:1.11.4" },
+      { state: "unknown" },
+    ),
+  ];
+}
+
+function vms(): Vm[] {
+  const vm = (
+    name: string,
+    state: RunState,
+    cpus: number,
+    memory: number,
+    startsWithMachine: boolean,
+  ): Vm => ({
+    id: `${home}/${name.toLowerCase().replaceAll(" ", "-")}`,
+    machineId: home,
+    name,
+    state,
+    cpus,
+    memoryBytes: memory * GiB,
+    startsWithMachine,
+    actions: [],
+  });
+  return [
+    vm("Home Assistant", "running", 2, 4, true),
+    vm("Windows 11", "stopped", 4, 8, false),
+    vm("Debian test", "stopped", 2, 2, false),
+  ];
+}
+
+export function withVmActions(vm: Vm): Vm {
+  const actions: Vm["actions"] =
+    vm.state === "running"
+      ? ["restart", "stop"]
+      : vm.state === "stopped"
+        ? ["start"]
+        : [];
+  return { ...vm, actions };
+}
+
+function pools(): Pool[] {
+  const hdd = (name: string, size: number, temperatureC: number) => ({
+    name,
+    model: "WDC WD80EFPX",
+    sizeBytes: size,
+    kind: "hdd" as const,
+    condition: "healthy" as const,
+    temperatureC,
+  });
+  const ssd = (name: string, temperatureC: number) => ({
+    name,
+    model: "Samsung SSD 990 PRO",
+    sizeBytes: 2 * TB,
+    kind: "ssd" as const,
+    condition: "healthy" as const,
+    temperatureC,
+  });
+  return [
+    {
+      id: `${home}/tank`,
+      machineId: home,
+      name: "tank",
+      condition: "healthy",
+      usage: { usedBytes: 11.9 * TB, totalBytes: 21.8 * TB },
+      toleratesFailures: 1,
+      disks: [
+        hdd("sda", 8 * TB, 36),
+        hdd("sdb", 8 * TB, 37),
+        hdd("sdc", 8 * TB, 35),
+        hdd("sdd", 8 * TB, 38),
+      ],
+      checkedAt: ago(12 * day),
+      contents: [
+        { label: "Jellyfin", bytes: 7.4 * TB, appId: `${home}/jellyfin` },
+        { label: "Immich", bytes: 2.1 * TB, appId: `${home}/immich` },
+        { label: "Computer backups", bytes: 1.3 * TB },
+        { label: "Nextcloud", bytes: 640 * GB, appId: `${home}/nextcloud` },
+        {
+          label: "Audiobookshelf",
+          bytes: 310 * GB,
+          appId: `${home}/audiobookshelf`,
+        },
+        { label: "Navidrome", bytes: 150 * GB, appId: `${home}/navidrome` },
+      ],
+    },
+    {
+      id: `${home}/fast`,
+      machineId: home,
+      name: "fast",
+      condition: "degraded",
+      problem:
+        "Disk nvme1n1 has failed. Your data is still there, but one more failed disk would lose it. Replace the disk.",
+      usage: { usedBytes: 0.72 * TB, totalBytes: 1.9 * TB },
+      toleratesFailures: 1,
+      disks: [
+        ssd("nvme0n1", 44),
+        { ...ssd("nvme1n1", 0), condition: "failed", temperatureC: undefined },
+      ],
+      checkedAt: ago(3 * day),
+      contents: [
+        { label: "Home Assistant", bytes: 48 * GB },
+        { label: "Windows 11", bytes: 210 * GB },
+        { label: "Immich", bytes: 190 * GB, appId: `${home}/immich` },
+        { label: "Syncthing", bytes: 170 * GB, appId: `${home}/syncthing` },
+        {
+          label: "Paperless-ngx",
+          bytes: 62 * GB,
+          appId: `${home}/paperless-ngx`,
+        },
+        { label: "Grafana", bytes: 31 * GB, appId: `${home}/grafana` },
+        { label: "Mealie", bytes: 2.4 * GB, appId: `${home}/mealie` },
+      ].sort((a, b) => b.bytes - a.bytes),
+    },
+  ];
+}
+
+function alerts(): Alert[] {
+  return [
+    {
+      id: "sample-apps/offline/workshop-server",
+      machineId: workshop,
+      source: "sample-apps",
+      level: "warning",
+      title: "Workshop server is offline",
+      text: "It stopped answering. Check that it has power and a network connection.",
+      since: ago(26 * hour),
+    },
+    {
+      id: "sample-apps/unhealthy/paperless-ngx",
+      machineId: home,
+      source: "sample-apps",
+      level: "warning",
+      title: "Paperless-ngx isn't healthy",
+      text: "It runs, but its own health check fails.",
+      since: ago(47 * minute),
+    },
+  ];
+}
+
+function storageAlerts(): Alert[] {
+  const source = `sample-storage:${home}`;
+  return [
+    {
+      id: `${source}/disk/nvme1n1`,
+      machineId: home,
+      source,
+      level: "critical",
+      title: "A disk in fast has failed",
+      text: "Replace nvme1n1. One more failed disk would lose data.",
+      since: ago(5 * hour),
+    },
+    {
+      id: `${source}/update`,
+      machineId: home,
+      source,
+      level: "info",
+      title: "A system update is ready for Home server",
+      since: ago(4 * day),
+    },
+  ];
+}
+
+function automations(): Automation[] {
+  const nextAt = (hours: number) => {
+    const next = new Date();
+    next.setHours(hours, 0, 0, 0);
+    if (next.getTime() < Date.now()) next.setDate(next.getDate() + 1);
+    return next.toISOString();
+  };
+  return [
+    {
+      id: "back-up-to-cloud",
+      name: "Back up to the cloud",
+      description: "Copies photos, files and app data to another place.",
+      running: false,
+      schedule: "Every day at 03:00",
+      nextRunAt: nextAt(3),
+      lastRun: { at: ago(8 * hour), succeeded: true },
+    },
+    {
+      id: "update-all-apps",
+      name: "Update all apps",
+      description: "Installs every update that is available.",
+      running: false,
+      schedule: "Every Sunday at 05:00",
+      nextRunAt: ago(-4 * day),
+      lastRun: { at: ago(3 * day), succeeded: true },
+    },
+    {
+      id: "clean-up-images",
+      name: "Clean up old images",
+      description: "Deletes downloads that no app uses anymore.",
+      running: false,
+      schedule: "Every day at 04:00",
+      nextRunAt: nextAt(4),
+      lastRun: { at: ago(7 * hour), succeeded: false },
+    },
+    {
+      id: "test-restore",
+      name: "Test the backup",
+      description: "Restores a few files and compares them.",
+      running: false,
+    },
+  ];
+}
+
+function configSources(): ConfigSource[] {
+  return [
+    {
+      id: "homelab-config",
+      name: "homelab-config",
+      commit: {
+        id: "8f3c1d27b6a94e0f5d2c7b18a3e6f9014c5d7e82",
+        message: "Give Jellyfin the graphics card and add Memos",
+      },
+      changes: [
+        {
+          id: "jellyfin",
+          kind: "change",
+          title: "Jellyfin on Home server",
+          diff: `--- a/home/jellyfin/compose.yaml
++++ b/home/jellyfin/compose.yaml
+@@ -1,9 +1,11 @@
+ services:
+   jellyfin:
+-    image: jellyfin/jellyfin:10.11.4
++    image: jellyfin/jellyfin:10.11.5
+     restart: unless-stopped
++    devices:
++      - /dev/dri:/dev/dri
+     volumes:
+       - /mnt/tank/apps/jellyfin:/config
+       - /mnt/tank/media:/media:ro
+`,
+        },
+        {
+          id: "memos",
+          kind: "add",
+          title: "Memos on Cloud server",
+          diff: `--- /dev/null
++++ b/cloud/memos/compose.yaml
+@@ -0,0 +1,6 @@
++services:
++  memos:
++    image: neosmemo/memos:0.25.3
++    restart: unless-stopped
++    volumes:
++      - ./data:/var/opt/memos
+`,
+        },
+        {
+          id: "old-wiki",
+          kind: "remove",
+          title: "Old wiki on Cloud server",
+          diff: `--- a/cloud/old-wiki/compose.yaml
++++ /dev/null
+@@ -1,4 +0,0 @@
+-services:
+-  wiki:
+-    image: requarks/wiki:2
+-    restart: unless-stopped
+`,
+        },
+      ],
+    },
+  ];
+}
