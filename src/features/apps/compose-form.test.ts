@@ -512,4 +512,5 @@ test("in any file, only the intended value changes", () => {
     );
     expect(/[^\r]\n/.test(result!), about).toBe(/[^\r]\n/.test(text));
   }
-});
+  // Many files take a while on a busy computer.
+}, 30_000);

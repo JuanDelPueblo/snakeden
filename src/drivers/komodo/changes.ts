@@ -32,6 +32,15 @@ const longestSilence = 3 * 60_000;
 /** How long a new commit may take to arrive, and an app to pass its own health check. */
 const longestArrival = 3 * 60_000;
 const longestRecovery = 10 * 60_000;
+/**
+ * Komodo doesn't fetch from Git again within five seconds. Core and each Periphery count for
+ * themselves, so Core can know a commit while Periphery starts the app from the copy of an earlier
+ * deploy. After this time it fetches again.
+ */
+const copyReuse = 6000;
+
+/** The app was started, but from a commit without what is being installed. */
+class StartedOlder extends Problem {}
 
 export async function changeApp(
   client: Client,
@@ -142,7 +151,8 @@ export async function installVersion(
 
   await version.accept(own.runs);
   const news = settings ? "the new settings" : "the new version";
-  try {
+  /** Starts the app from what Git has now, if that holds nothing unexpected. */
+  const startNews = async () => {
     progress.step(`Waiting until ${news} ${settings ? "arrive" : "arrives"}`);
     const now = await waitForVersion(client, stack, version);
     // Komodo's look before the merge can be a few seconds old, and the merge takes some too.
@@ -172,6 +182,14 @@ export async function installVersion(
       await runAction(client, app, "update", progress);
     }
     await checkRunsVersion(client, app, version);
+  };
+  try {
+    await startNews().catch(async (error: unknown) => {
+      if (!(error instanceof StartedOlder)) throw error;
+      await Bun.sleep(copyReuse);
+      // Git can have changed meanwhile, so this looks at it again too.
+      await startNews();
+    });
   } catch (error) {
     if (!(error instanceof Problem)) throw error;
     throw new Problem(
@@ -233,7 +251,7 @@ async function checkRunsVersion(
       .then(({ info }) => info?.deployed_hash)
       .catch(unknown);
     if (deployed && !(await settings.findIn(deployed))) {
-      throw new Problem("Komodo started it with older ones. Try again.");
+      throw new StartedOlder("Komodo started it with older ones. Try again.");
     }
   }
   if (app.swarm) return;
@@ -245,7 +263,7 @@ async function checkRunsVersion(
     if (!image || !container) continue;
     const now = await inspect(client, app.server, container.name);
     if (now?.Config?.Image && now.Config.Image !== image) {
-      throw new Problem(`${service} still runs ${now.Config.Image}.`);
+      throw new StartedOlder(`${service} still runs ${now.Config.Image}.`);
     }
   }
 }
