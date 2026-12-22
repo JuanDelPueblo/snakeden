@@ -3,7 +3,11 @@ import { lookup } from "node:dns/promises";
 import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import { hideInLog } from "../core/log.ts";
-import { findExisting } from "./existing.ts";
+import {
+  findExisting,
+  httpsAddresses,
+  needsCloudflareToken,
+} from "./existing.ts";
 import {
   askGithub,
   askRemote,
@@ -54,6 +58,10 @@ const gigabyte = 1e9;
 const problem = (text: string): Finding => ({ level: "problem", text });
 const warning = (text: string): Finding => ({ level: "warning", text });
 
+const noTailscale = problem(
+  "Tailscale isn't running on this machine. Start it with: sudo tailscale up",
+);
+
 type Found = { traefik?: Existing; komodo?: Existing };
 
 /** Everything that would make setup fail later, at once. Changes nothing. */
@@ -77,6 +85,9 @@ export async function checkMachine(
   } else {
     if (!found.traefik) {
       checks.push(checkPorts(answers, works ? host : undefined, machine));
+    } else if (!(await needsCloudflareToken(folder, found.traefik))) {
+      // Setup didn't write its settings, so the answer doesn't change where it listens.
+      checks.push(checkListening(answers, found.traefik, host, machine));
     }
     if (!found.komodo) checks.push(checkProcessor(machine));
     checks.push(checkMemory(machine), checkNames(answers, machine));
@@ -154,13 +165,7 @@ async function checkPorts(
 ): Promise<Finding[]> {
   const wanted =
     answers.listen === "tailscale" ? tailscaleAddress(addresses()) : undefined;
-  if (answers.listen === "tailscale" && !wanted) {
-    return [
-      problem(
-        "Tailscale isn't running on this machine. Start it with: sudo tailscale up",
-      ),
-    ];
-  }
+  if (answers.listen === "tailscale" && !wanted) return [noTailscale];
   const isInTheWay = (address: string) =>
     !wanted || ["0.0.0.0", "::", "[::]", wanted].includes(address);
 
@@ -203,6 +208,31 @@ async function checkPorts(
         ]
       : [];
   });
+}
+
+/** Whether a Traefik that's there already opens the den to more people than the answer says. */
+async function checkListening(
+  { listen }: NewAnswers,
+  traefik: Existing,
+  host: Host,
+  { addresses }: Machine,
+): Promise<Finding[]> {
+  if (listen !== "tailscale") return [];
+  const wanted = tailscaleAddress(addresses());
+  if (!wanted) return [noTailscale];
+  const own = addresses()
+    .filter(({ name }) => /^(lo$|tailscale)/.test(name))
+    .map(({ address }) => address);
+  const others = (await httpsAddresses(traefik, host)).filter(
+    (address) => !own.includes(address),
+  );
+  return others.length === 0
+    ? []
+    : [
+        problem(
+          `SNAKEDEN_LISTEN is tailscale, but the Traefik on this machine also listens outside Tailscale, so others could open SnakeDen and Komodo. Let it listen only at ${wanted}, or set SNAKEDEN_LISTEN=everyone.`,
+        ),
+      ];
 }
 
 /** Reads "0.0.0.0:80-81->80-81/tcp, [::]:443->443/tcp, 9000/tcp". */

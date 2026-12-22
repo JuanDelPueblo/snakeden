@@ -339,6 +339,28 @@ function httpsEntrypoint(container: Container, settings: Settings): string {
   );
 }
 
+/** The addresses of the machine at which a Traefik that's there takes HTTPS. "0.0.0.0" is all of them. */
+export async function httpsAddresses(
+  existing: Existing,
+  host: Host,
+): Promise<string[]> {
+  const container = await mainContainer(existing, host);
+  const settings = await traefikSettings(container, host);
+  const entrypoint = httpsEntrypoint(container, settings);
+  const inside = text(get(settings, `entrypoints.${entrypoint}.address`)) ?? "";
+  const [, address = "", port] =
+    /^\[?(.*?)\]?:(\d+)(?:\/\w+)?$/.exec(inside) ?? [];
+  const { NetworkMode, PortBindings } = container.HostConfig;
+  const all = (one = "") => (one === "" ? "0.0.0.0" : one);
+  if (NetworkMode === "host") return [all(address)];
+  // HTTP/3 goes over UDP.
+  return ["tcp", "udp"].flatMap((protocol) =>
+    (PortBindings?.[`${port}/${protocol}`] ?? []).map(({ HostIp }) =>
+      all(HostIp),
+    ),
+  );
+}
+
 type Labels = Record<string, string>;
 
 /** Undefined when the entry point brings the certificate by itself. */

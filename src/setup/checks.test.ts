@@ -14,6 +14,8 @@ import {
   type Machine,
   tailscaleAddress,
 } from "./checks.ts";
+import { findExisting } from "./existing.ts";
+import { container, fakeDocker } from "./fake-docker.ts";
 import { host as realHost } from "./host.ts";
 import type { Answers, Host, NewAnswers, Setup } from "./types.ts";
 
@@ -33,10 +35,13 @@ afterAll(() => {
   rmSync(folder, { recursive: true });
 });
 
-let docker: { version: string; ps: string };
+let docker: { version: string; ps: string; more?: Host };
 const host: Host = {
   async run(command, options) {
     if (command[0] !== "docker") return realHost.run(command, options);
+    if (docker.more && command[1] !== "version") {
+      return docker.more.run(command, options);
+    }
     const out = command[1] === "version" ? docker.version : docker.ps;
     return { code: out ? 0 : 1, out, error: "" };
   },
@@ -198,6 +203,40 @@ test("with Tailscale, only its address matters", async () => {
   const other = { ...tailscale, name: "eth1" };
   const outside = { ...tailscale, address: "100.128.0.1" };
   expect(tailscaleAddress([lan, other, outside])).toBeUndefined();
+});
+
+test("with Tailscale, a Traefik that's there already must not listen elsewhere", async () => {
+  machine.addresses = () => [
+    { name: "lo", address: "127.0.0.1", family: "IPv4" },
+    lan,
+    tailscale,
+  ];
+  machine.resolve = async () => ["100.64.0.7"];
+  const found = async (HostIp: string) => {
+    const traefik = container("web-traefik-1", {
+      image: "traefik:v3.7.23",
+      args: ["traefik", "--entrypoints.https.address=:8443"],
+    });
+    traefik.HostConfig.PortBindings = {
+      "8443/tcp": [{ HostIp, HostPort: "443" }],
+      "8080/tcp": [{ HostIp: "", HostPort: "8080" }],
+    };
+    docker.more = fakeDocker([traefik]);
+    return check(
+      { listen: "tailscale" },
+      await findExisting(docker.more, folder),
+    );
+  };
+  for (const address of ["", "0.0.0.0", "::", "192.0.2.10"]) {
+    expect(await found(address)).toEqual([
+      {
+        level: "problem",
+        text: expect.stringContaining("also listens outside Tailscale"),
+      },
+    ]);
+  }
+  expect(await found("100.64.0.7")).toEqual([]);
+  expect(await found("127.0.0.1")).toEqual([]);
 });
 
 test("a name that leads to a router is only a warning", async () => {

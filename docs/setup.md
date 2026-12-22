@@ -152,6 +152,8 @@ Before you agree, read the two Compose files and make sure that no password or t
 
 If setup can't do that safely, it says what it found and changes nothing. To use Traefik and Komodo as they are, answer `no` or set `SNAKEDEN_TAKE_OVER=no`.
 
+Setup doesn't change where such a Traefik listens. If you want only your Tailscale devices to open SnakeDen, let Traefik listen only at the Tailscale address before you run setup. Otherwise setup stops and says so.
+
 ## Add another machine
 
 1. In Komodo, open Settings, then Onboarding, and create an onboarding key.
