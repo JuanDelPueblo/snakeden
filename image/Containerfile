@@ -27,6 +27,7 @@ WORKDIR /tmp/zfs
 RUN set -eux; \
     kernel="$(ls /usr/lib/modules)"; \
     ./configure --quiet --prefix=/usr --libdir=/usr/lib64 --sysconfdir=/etc \
+      --localstatedir=/var --runstatedir=/run \
       --sbindir=/usr/sbin --disable-static --disable-pyzfs \
       --with-linux="/usr/src/kernels/${kernel}" \
       --with-linux-obj="/usr/src/kernels/${kernel}"; \

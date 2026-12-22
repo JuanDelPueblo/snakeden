@@ -16,6 +16,7 @@ app_is_back() {
 write_note() { on docker exec notes-db-1 psql -U postgres -qc '"insert into notes values (now())"'; }
 healthy() {
   [ "$(on zpool list -H -o health tank)" = ONLINE ] || fail "The pool is not there"
+  on systemctl is-active --quiet zfs-zed.service || fail "Nothing reports broken disks"
   app_is_back "$1"
   local limit=$((SECONDS + 120))
   until on systemctl is-active --quiet greenboot-healthcheck.service; do
