@@ -43,7 +43,7 @@ export function connectSystems(
   const { komodo, trueNasKeys, ntfy, github } = settings;
   const list = new MachineList(settings.machines);
   const machines = list.entries;
-  const { care, door } = machineCare({
+  const { care, door, updatesKomodo } = machineCare({
     database,
     dataFolder: settings.dataFolder,
     url: settings.url,
@@ -67,6 +67,7 @@ export function connectSystems(
           const machine = list.find(id);
           return machine?.system === "debian" && !machine.canGetHelper;
         },
+        updatesKomodo,
         repo: github && { name: github.repo },
       }),
       ...machines.flatMap(({ id, name, truenas }) =>

@@ -1,11 +1,15 @@
 import { readFileSync } from "node:fs";
-import { Connection, denAddress } from "./connection.ts";
+import { Connection, denAddress, sleep } from "./connection.ts";
 import { join, Usage } from "./join.ts";
 import {
   appsProblem,
   offeredPeripheryKey,
+  needsRepair,
+  peripheryVersion,
   removePeriphery,
+  repairPeriphery,
   startPeriphery,
+  updatePeriphery,
   usePeripheryKey,
 } from "./periphery.ts";
 import {
@@ -92,6 +96,7 @@ const machine: Machine = {
     };
     await updateProgram(program, options, step);
   },
+  updatePeriphery: (step) => updatePeriphery(step),
   removePeriphery: () => removePeriphery(),
   async leave() {
     if (!(await leave(store))) throw new Error("Something is still here.");
@@ -121,6 +126,7 @@ async function runService(): Promise<number> {
         ...found,
         helperVersion,
         architecture,
+        periphery: await peripheryVersion(),
         jobs: requests.list(),
       });
     },
@@ -137,7 +143,13 @@ async function runService(): Promise<number> {
   });
   const requests = new Requests({
     jobs,
-    runner: jobRunner,
+    runner: {
+      ...jobRunner,
+      async start(id) {
+        await repairing;
+        await jobRunner.start(id);
+      },
+    },
     machine: {
       ...machine,
       report: (findUpdates) => connection.sendReport(findUpdates),
@@ -156,6 +168,7 @@ async function runService(): Promise<number> {
         .catch((error) => console.error("Couldn't report:", error)),
   });
 
+  void keepRepairing(stopping.signal);
   try {
     const watching = requests.watch(stopping.signal);
     await connection.keep(stopping.signal);
@@ -165,6 +178,35 @@ async function runService(): Promise<number> {
     if (!(error instanceof HelperProblem)) throw error;
     console.error(error.message);
     return cannotRun;
+  }
+}
+
+/** Ends an update of Periphery that a power failure or a restart has cut off. */
+async function keepRepairing(signal: AbortSignal): Promise<void> {
+  while (!signal.aborted) {
+    // An update that is still running isn't one that was cut off.
+    const isBusy = jobs.list().some(({ status }) => status === "running");
+    if (needsRepair() && !isBusy) {
+      // Docker may still be starting. The next round tries again.
+      repairing = repairPeriphery().catch((error) =>
+        console.error("Couldn't repair Periphery:", error),
+      );
+      await repairing;
+    }
+    await sleep(15_000, signal);
+  }
+}
+let repairing: Promise<void> | undefined;
+
+/** A command on the machine would otherwise take away what an update needs. */
+async function waitForNoUpdate(): Promise<void> {
+  for (const { id, kind, status } of jobs.list()) {
+    if (kind !== "update-periphery" || status !== "running") continue;
+    if (await jobRunner.isRunning(id)) {
+      throw new HelperProblem(
+        "Periphery is being updated. Run this again in a few minutes.",
+      );
+    }
   }
 }
 
@@ -187,6 +229,7 @@ async function joinHere(address: string, secret: string): Promise<number> {
   if (!hasSystemd()) {
     throw new HelperProblem("This machine doesn't run systemd.");
   }
+  await waitForNoUpdate();
   // It says so when it doesn't know the system, before the key is used.
   await updater();
   let linked = true;
@@ -311,6 +354,7 @@ async function main([
       return await showStatus();
     default: {
       // When this fails, everything stays, so that the same command can be run again.
+      await waitForNoUpdate();
       await removePeriphery();
       const complete = await leave(store);
       console.log(

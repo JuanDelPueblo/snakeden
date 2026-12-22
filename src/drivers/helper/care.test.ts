@@ -538,6 +538,7 @@ function host(
 ): AppsHost {
   return {
     problem: async () => undefined,
+    version: async () => "2.4.0",
     prepare: async (server) => {
       await prepare(server);
       return {
@@ -1100,4 +1101,142 @@ test("without its key the den starts, says what to do, and can start over", asyn
   await refusesToConnect(den, { ...cloud, denKey: again.denKey });
   await den.stop();
   log.mockRestore();
+});
+
+/** A den whose Komodo has this version, and a machine with an older one. */
+async function outdated(version: () => Promise<string>) {
+  const den = start({
+    appsHost: { ...host(async () => "gone"), version },
+  });
+  const line = await helperOf(den, await joinDen(den), {
+    periphery: "2.3.4",
+  });
+  return { den, line };
+}
+const newest = async () => "2.4.0";
+const automatic = (den: TestDen) =>
+  den.den.state
+    .read()
+    .operations.filter(({ action }) => action === "update-periphery");
+
+test("a machine follows the version of Komodo, and only an alert tells about a failure", async () => {
+  const { den, line } = await outdated(newest);
+  const first = await line.request();
+  // The den can't choose anything.
+  expect(first.request).toEqual({ kind: "update-periphery" });
+  expect(automatic(den)).toMatchObject([
+    { title: "Update Komodo on Cloud server", automatic: true },
+  ]);
+  // Nothing that needs it can begin meanwhile.
+  const begin = (kind: "app" | "config", target: string) =>
+    den.den.operations.start(
+      {
+        title: "Restart",
+        action: "restart",
+        target: { kind, id: target, name: "x" },
+        timeoutMs: 1000,
+      },
+      async () => {},
+    );
+  expect(() => begin("app", `${id}/wiki`)).toThrow("Update Komodo on Cloud");
+  expect(() => begin("config", "sync")).toThrow("Update Komodo on Cloud");
+  begin("app", "home-server/wiki");
+
+  line.job(first, { status: "failed", problem: "Couldn't download it." });
+  line.tell({ periphery: "2.3.4" });
+  const alerts = () =>
+    den.den.state.read().alerts.filter(({ id }) => id.endsWith("/komodo"));
+  await until(() => alerts().length === 1);
+  expect(alerts()[0]).toMatchObject({
+    level: "warning",
+    title: "Couldn't update Komodo on Cloud server",
+  });
+  const inbox = new Inbox(den.database, { changed() {}, push() {} });
+  new Watcher(inbox, () => []).look(den.den.state.read(), Date.now() + 1000);
+  expect(inbox.page({}).notifications).toEqual([]);
+
+  // It tries again after a while. The version changes for a moment, which doesn't end the alert.
+  const second = await line.request();
+  line.tell({ periphery: "2.4.0" });
+  await Bun.sleep(40);
+  expect(alerts()).toHaveLength(1);
+  line.tell({ periphery: "2.3.4" });
+  await Bun.sleep(20);
+  // The machine found nothing newer, so this didn't help either.
+  line.job(second, { status: "succeeded" });
+  await until(() => automatic(den)[0]?.status === "failed");
+  expect(automatic(den)[0]?.problem).toContain("KOMODO_HOST");
+
+  const third = await line.request();
+  line.tell({ periphery: "2.4.0" });
+  line.job(third, { status: "succeeded" });
+  await until(() => alerts().length === 0);
+  await Bun.sleep(120);
+  expect(line.requests).toEqual([]);
+  expect(automatic(den)).toHaveLength(3);
+});
+
+test("the alert ends when Komodo goes back to the version of the machine", async () => {
+  let version = "2.4.0";
+  const { den, line } = await outdated(async () => version);
+  line.job(await line.request(), { status: "failed", problem: "No." });
+  const isStuck = () =>
+    den.den.state.read().alerts.some(({ id }) => id.endsWith("/komodo"));
+  await until(isStuck);
+  version = "2.3.4";
+  await until(() => !isStuck());
+});
+
+test("Komodo on a machine is left alone unless it's plainly older and nothing else happens", async () => {
+  let version = "2.3.4";
+  const { den, line } = await outdated(async () => {
+    if (version === "") throw new Problem("Komodo doesn't answer.");
+    return version;
+  });
+  const isQuiet = async () => {
+    await Bun.sleep(60);
+    return line.requests.length === 0 && automatic(den).length === 0;
+  };
+  expect(await isQuiet()).toBe(true);
+  for (const other of ["2.3.3", "2.4.0-dev-3", "latest", ""]) {
+    version = other;
+    expect(await isQuiet()).toBe(true);
+  }
+  // One that somebody else set up isn't in the report.
+  line.tell({ periphery: undefined });
+  await Bun.sleep(20);
+  version = "2.4.0";
+  expect(await isQuiet()).toBe(true);
+
+  const { promise, resolve } = Promise.withResolvers<void>();
+  den.den.operations.start(
+    {
+      title: "Update Wiki",
+      action: "update",
+      target: { kind: "app", id: `${id}/wiki`, name: "Wiki" },
+      timeoutMs: 10_000,
+    },
+    () => promise,
+  );
+  line.tell({ periphery: "2.3.4" });
+  expect(await isQuiet()).toBe(true);
+  resolve();
+  expect((await line.request()).request.kind).toBe("update-periphery");
+});
+
+test("one machine after the other gets the new version, and a failure stops the rest for now", async () => {
+  const den = start({
+    appsHost: { ...host(async () => "gone"), version: newest },
+    pace: { versionsMs: 100, retryMs: 10_000 },
+  });
+  const old = { periphery: "2.3.4" };
+  const one = await helperOf(den, await joinDen(den), old);
+  const two = await helperOf(den, await joinDen(den, { name: "Attic" }), old);
+  const first = await one.request();
+  await Bun.sleep(150);
+  expect(two.requests).toEqual([]);
+  one.job(first, { status: "failed", problem: "No." });
+  await Bun.sleep(40);
+  expect(two.requests).toEqual([]);
+  expect((await two.request()).request.kind).toBe("update-periphery");
 });

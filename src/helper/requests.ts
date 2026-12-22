@@ -13,6 +13,7 @@ export type Machine = {
   testDisk(disk: string, length: "short" | "long"): Promise<void>;
   restart(): Promise<void>;
   replaceProgram(program: SignedRelease, step: Step): Promise<void>;
+  updatePeriphery(step: Step): Promise<void>;
   removePeriphery(): Promise<void>;
   /** Removes the rest of what `join` has set up: the service, the program and the keys. */
   leave(): Promise<void>;
@@ -78,6 +79,10 @@ const handlers: { [K in RequestKind]: Handler<K> } = {
   "update-helper": {
     how: "job",
     run: ({ program }, machine, step) => machine.replaceProgram(program, step),
+  },
+  "update-periphery": {
+    how: "job",
+    run: (_, machine, step) => machine.updatePeriphery(step),
   },
   leave: {
     how: "job",

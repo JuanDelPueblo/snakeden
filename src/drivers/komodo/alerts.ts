@@ -11,6 +11,7 @@ type Names = {
   /** The ids of servers that aren't offline, whatever an alert from a moment ago says. */
   notOffline?: Set<string>;
   watchesDisks?: (machineId: string) => boolean;
+  updatesKomodo?: (machineId: string) => boolean;
   /** The disk that a server shows at a path, as far as the den knows. */
   diskAt?: (serverId: string, path: string) => Disk | undefined;
 };
@@ -44,6 +45,8 @@ export function translateAlerts(all: Types.Alert[], names: Names): Alert[] {
     const isUnreachable = alert.data.type === "ServerUnreachable";
     if (isUnreachable && names.notOffline?.has(serverId!)) return [];
     if (disk && names.watchesDisks?.(machine!.id)) return [];
+    const isOld = alert.data.type === "ServerVersionMismatch";
+    if (isOld && names.updatesKomodo?.(machine!.id)) return [];
     // Komodo gives trouble that comes back a new id each time. A machine can have several full disks, and
     // the order of the places that show one can change.
     const [path = ""] = (disk?.same ?? [alert])

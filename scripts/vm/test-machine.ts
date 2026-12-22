@@ -20,6 +20,8 @@ import { makeCertificate } from "../../src/drivers/truenas/fake-certificates.ts"
 import { createKey, limitedKey } from "../test-komodo.ts";
 
 const komodoVersion = process.env.KOMODO_VERSION || "2.4.0";
+/** Komodo is updated to this one while the machine is there. */
+const newerKomodo = "2.4.0";
 /** An older build than the one in vm.sh, so that updates wait. */
 const debianBuild = "20261026-2643";
 /** What the VM calls this computer. */
@@ -117,8 +119,11 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-async function startKomodo(publicUrl: string): Promise<string> {
-  const file = `
+async function startKomodo(
+  publicUrl: string,
+): Promise<{ url: string; update(): Promise<void> }> {
+  const port = await freePort();
+  const fileOf = (version: string) => `
 services:
   mongo:
     image: mongo:7
@@ -128,11 +133,12 @@ services:
       interval: 2s
       retries: 60
   core:
-    image: ghcr.io/moghtech/komodo-core:${komodoVersion}
+    image: ghcr.io/moghtech/komodo-core:${version}
     init: true
     depends_on:
       mongo: { condition: service_healthy }
-    ports: ["127.0.0.1::9120"]
+    ports: ["127.0.0.1:${port}:9120"]
+    volumes: ["keys:/config/keys"]
     environment:
       KOMODO_DATABASE_ADDRESS: mongo:27017
       KOMODO_BIND_IP: 0.0.0.0
@@ -141,7 +147,9 @@ services:
       KOMODO_INIT_ADMIN_USERNAME: admin
       KOMODO_INIT_ADMIN_PASSWORD: only-for-tests
       KOMODO_DISABLE_INIT_RESOURCES: "true"
+volumes: { keys: {} }
 `;
+  let file = fileOf(komodoVersion);
   const compose = async (...args: string[]) => {
     const command = $`docker compose -p ${project} -f - ${args} < ${Buffer.from(file)}`;
     const { exitCode, stdout, stderr } = await command.quiet().nothrow();
@@ -149,15 +157,24 @@ services:
     return stdout.toString().trim();
   };
   cleanUps.push(() => compose("down", "--volumes", "--timeout", "2"));
-  await compose("up", "-d", "--wait");
-  const url = `http://${await compose("port", "core", "9120")}`;
-  await until("Komodo", 1, () =>
-    fetch(url).then(
-      ({ ok }) => ok,
-      () => false,
-    ),
-  );
-  return url;
+  const url = `http://127.0.0.1:${port}`;
+  const up = async () => {
+    await compose("up", "-d", "--wait");
+    await until("Komodo", 1, () =>
+      fetch(url).then(
+        ({ ok }) => ok,
+        () => false,
+      ),
+    );
+  };
+  await up();
+  return {
+    url,
+    async update() {
+      file = fileOf(newerKomodo);
+      await up();
+    },
+  };
 }
 
 async function startDen(
@@ -335,8 +352,9 @@ async function test(): Promise<void> {
   const komodoDoor = await openDoor();
   const denDoor = await openDoor();
 
-  const komodoUrl = await step(`Komodo ${komodoVersion} starts`, () =>
-    startKomodo(komodoDoor.url),
+  const { url: komodoUrl, update: updateKomodo } = await step(
+    `Komodo ${komodoVersion} starts`,
+    () => startKomodo(komodoDoor.url),
   );
   komodoDoor.leadTo(Number(new URL(komodoUrl).port));
   const komodo = KomodoClient(komodoUrl, {
@@ -437,6 +455,36 @@ async function test(): Promise<void> {
     check((await attic())?.system?.bootId !== bootId, "it has restarted");
     check((await app())?.state === "running", "the app runs again");
   });
+
+  if (komodoVersion !== newerKomodo) {
+    await step(`It follows Komodo to ${newerKomodo}`, async () => {
+      const startedAt = () =>
+        inVm("docker inspect --format '{{.State.StartedAt}}' clock-clock-1");
+      const before = await startedAt();
+      await updateKomodo();
+      // The den compares the versions every five minutes.
+      await until("Periphery to follow", 9, async () =>
+        (
+          await inVm("docker ps --format '{{.Image}}' --filter name=periphery")
+        ).endsWith(`:${newerKomodo}`),
+      );
+      await until(
+        "the end of the change",
+        2,
+        async () =>
+          (await den.state()).operations.find(
+            ({ action }) => action === "update-periphery",
+          )?.status === "succeeded",
+      );
+      await until(
+        "Komodo to see it",
+        1,
+        async () => (await inKomodo())?.info.state === "Ok",
+      );
+      check((await startedAt()) === before, "the app has kept running");
+      check((await app())?.state === "running", "the den sees the app");
+    });
+  }
 
   await step("It can't be removed while the app runs", async () => {
     const response = await den.send("/api/machines/remove", { id: "attic" });

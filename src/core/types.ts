@@ -397,6 +397,8 @@ export type Operation = {
    * this takes too long.
    */
   problem?: string;
+  /** The den began it itself. An alert says when it fails, so its end is no news. */
+  automatic?: true;
   /** Takes the place of the usual words when it failed only in part. */
   outcome?: string;
 };

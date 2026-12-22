@@ -57,6 +57,10 @@ export class Link {
   report: Report | undefined;
   /** Whether there is a line on which a report has arrived. */
   isReady = false;
+  /** The version of Komodo's program that the last update of it couldn't replace. */
+  private stuckOn: string | undefined;
+  /** Komodo's program is being updated, so its version in the report can be either. */
+  isUpdating = false;
   /** The machine has confirmed that nothing of SnakeDen is left on it. */
   hasLeft = false;
   /** Aborted when the machine was removed. */
@@ -206,6 +210,21 @@ export class Link {
     line?.close();
     const gone = new Problem(`${this.name} was removed.`, 404);
     for (const one of [...this.waiting.values()]) one.settle(gone);
+  }
+
+  /** Whether Komodo's program on the machine is old and the last try to update it has failed. */
+  get isStuck(): boolean {
+    const { stuckOn } = this;
+    return (
+      stuckOn !== undefined &&
+      (this.isUpdating || this.report?.periphery === stuckOn)
+    );
+  }
+
+  setStuck(version: string | undefined): void {
+    if (version === this.stuckOn) return;
+    this.stuckOn = version;
+    if (this.isReady) this.tell("report");
   }
 
   private stop(): void {

@@ -58,15 +58,16 @@ A signature alone doesn't say when a request was sent. So the helper sends somet
 
 The den can ask for exactly these things, and `parseRequest` in `protocol.ts` checks every field:
 
-| Request           | Arguments                              | What the helper does                                                           |
-| ----------------- | -------------------------------------- | ------------------------------------------------------------------------------ |
-| `report`          | Whether to look for updates            | Reads everything again and reports it                                          |
-| `install-updates` | The id of the list that the person saw | Looks for updates again, refuses if the list is another one, and installs them |
-| `restart`         | The boot id that the person saw        | Restarts the machine, unless it has already restarted since then               |
-| `test-disk`       | The id of a disk, `short` or `long`    | Starts the self-test of a disk that it has reported itself                     |
-| `go-back`         | The id of the version before           | Only on a machine with a system image: starts the version before next time     |
-| `update-helper`   | A signed description of the program    | Replaces itself, see below                                                     |
-| `leave`           | None                                   | Stops Periphery and the helper, and deletes the keys                           |
+| Request            | Arguments                              | What the helper does                                                                                |
+| ------------------ | -------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `report`           | Whether to look for updates            | Reads everything again and reports it                                                               |
+| `install-updates`  | The id of the list that the person saw | Looks for updates again, refuses if the list is another one, and installs them                      |
+| `restart`          | The boot id that the person saw        | Restarts the machine, unless it has already restarted since then                                    |
+| `test-disk`        | The id of a disk, `short` or `long`    | Starts the self-test of a disk that it has reported itself                                          |
+| `go-back`          | The id of the version before           | Only on a machine with a system image: starts the version before next time                          |
+| `update-helper`    | A signed description of the program    | Replaces itself, see below                                                                          |
+| `update-periphery` | None                                   | Brings Periphery to the version of Komodo, see [below](#keeping-periphery-at-the-version-of-komodo) |
+| `leave`            | None                                   | Stops Periphery and the helper, and deletes the keys                                                |
 
 There is no request that carries a command, a script, a path or an address to download from, and none may be added. A new one gets its own entry in `Request`, its own check, and its own function in `src/helper/requests.ts`. The request that updates Traefik and Komodo belongs there as well.
 
@@ -142,6 +143,29 @@ curl -fsSL https://den.example.com/helper/install.sh | sudo sh -s -- https://den
 
 Raise `helperVersion` in `src/helper/protocol.ts` with every change to the helper. Otherwise no machine gets it.
 
+## Keeping Periphery at the version of Komodo
+
+Nobody has to update Periphery on the machines after an update of Komodo's Core. The den does that by itself, one machine after the other.
+
+This isn't urgent. Komodo 2.3.4 and 2.4.0 work together in both directions: a machine connects, starts and stops apps, and connects again after a restart. But a later version may not, and Periphery would otherwise stay old for good.
+
+1. Every report names the version of the Periphery that the helper has started. One that somebody else set up isn't in the report, so the den leaves it alone.
+2. Every five minutes, the den compares that with the version of Core. It goes on only if both are plain version numbers, Periphery is the older one, and nothing else changes on that machine. A running change of an app there, an automation or a change of the config also makes it wait. While it updates Periphery, none of these can start in SnakeDen. That takes a minute or two, and half an hour at most.
+3. The den sends the request `update-periphery`. It has no arguments.
+4. The helper asks Core for its version at `/version`, at the address that Periphery has used since the machine joined. It stops if the answer isn't a plain version number or isn't newer.
+5. It downloads the image, copies Periphery's key, stops the old container and starts the new one with the same settings. That takes a few seconds. The apps are containers of their own and go on.
+6. If the new one hasn't logged in to Core after three minutes, the helper stops it, looks at its log once more, restores the key and starts the old container again. An update that was cut off, for example by a power failure, is repaired by the helper within moments.
+
+The old one can come back only as long as the new one hasn't logged in. Periphery 2.4 adds a second key at its first start, and Core refuses a login without it from then on. So the first login is the moment at which the helper throws the old one away.
+
+A success is in the history of the machine and is no news. After a failure, one alert says "Couldn't update Komodo on" with the name of the machine. The den tries again after an hour, then after two, and at last once a day. The other machines wait until the next look, because they would likely have the same trouble. Komodo's own alert about different versions is left out for these machines.
+
+SnakeDen can't see what others do in Komodo itself. If someone deploys an app there in the few seconds of the update, that deploy can fail and has to be repeated.
+
+### Why the request has no version
+
+A den in wrong hands could otherwise choose which version runs as root on every machine. Now it can only ask a machine to do what it should do anyway. The name of the image is in the helper, the address of Core comes from the time when the machine joined, and an older version is never installed. Whoever controls Core can choose among the released versions of Periphery, but Core can already do everything on a machine that Periphery can.
+
 ## Restarting a machine
 
 The question names the apps that will stop. The den notes them and the boot id, and asks the helper to restart. It then waits for a report with another boot id, and until every one of these apps runs again. If an app doesn't come back within ten minutes, the change fails and names it.
@@ -167,6 +191,8 @@ A machine whose helper hasn't answered for a while can be set up again. Its old 
 
 ## Rejected alternatives
 
+- **Sending the version of Komodo with the request.** The den would then choose what runs on the machine, although the machine can ask Core itself.
+- **Letting the helper follow Core without the den.** All machines would update at the same time, also in the middle of a change, and a version that doesn't work would reach all of them at once.
 - **Onboarding keys of Komodo.** Only an administrator of Komodo can make them. They are secrets that can be used many times, and a Periphery that still has one brings its server back after it was removed.
 - **SSH from the den.** It needs an open port and a key in the den that can do everything.
 - **Commands through Komodo.** Komodo can run a shell on a machine with Periphery, so the den could do everything here without a program of its own. But the key in the den would then need the right to run any command on every machine.

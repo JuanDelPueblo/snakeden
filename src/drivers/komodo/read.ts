@@ -41,11 +41,13 @@ export function createReader(
     patienceMs = 3000,
     repo,
     watchesDisks,
+    updatesKomodo,
   }: {
     /** Details that arrive within this time are in the first report, so that no name changes on screen. */
     patienceMs?: number;
     repo?: ConfigRepo;
     watchesDisks?: (machineId: string) => boolean;
+    updatesKomodo?: (machineId: string) => boolean;
   } = {},
 ) {
   let apps: KnownApp[] = [];
@@ -179,6 +181,7 @@ export function createReader(
               .map(({ id }) => id),
           ]),
           watchesDisks,
+          updatesKomodo,
           diskAt,
         }),
       ],

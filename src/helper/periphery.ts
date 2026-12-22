@@ -14,8 +14,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import type { KomodoAccess } from "./protocol.ts";
+import { run as runBriefly } from "./run.ts";
 import { writeSafely } from "./store.ts";
-import { HelperProblem } from "./system.ts";
+import { HelperProblem, type Step } from "./system.ts";
+import { isOlder, plainVersion } from "./versions.ts";
 
 /** What this file needs from the machine. Only tests change it. */
 export type Place = {
@@ -49,6 +51,7 @@ const filesIn = ({ root }: Place) => {
     folder,
     key: join(folder, "periphery.key"),
     next: join(folder, "periphery.next.key"),
+    before: join(folder, "periphery.before.key"),
     core: join(folder, "core.pub"),
   };
 };
@@ -123,9 +126,8 @@ export async function appsProblem(
 }
 
 /**
- * Starts Periphery, which connects to Komodo and listens on no port. It replaces the one from before, so
- * whoever updates Komodo can call it again with the same access and another `version`. It isn't part of a
- * Compose project, so it doesn't show up as an app.
+ * Starts Periphery, which connects to Komodo and listens on no port. It replaces the one from before. It
+ * isn't part of a Compose project, so it doesn't show up as an app.
  */
 export async function startPeriphery(
   { coreUrl, version, server, corePublicKey }: KomodoAccess,
@@ -134,22 +136,44 @@ export async function startPeriphery(
   const problem = await appsProblem(place);
   if (problem) throw new HelperProblem(problem);
 
-  const { key, core } = filesIn(place);
+  const { core } = filesIn(place);
   writeSafely(
     core,
     `-----BEGIN PUBLIC KEY-----\n${corePublicKey}\n-----END PUBLIC KEY-----\n`,
   );
   mkdirSync(place.certificates, { recursive: true });
 
-  const wanted = `${image}:${version}`;
-  if (!(await docker("image", "inspect", wanted)).ok) {
+  if (!(await hasImage(version))) {
     console.log(`Downloading Periphery ${version}`);
-    needed(
-      await docker("pull", "--quiet", wanted),
-      `Couldn't download Periphery ${version}.`,
-    );
+    await download(version);
   }
   await removeContainer(place);
+  // What is left of an update has nothing to come back to.
+  await removeContainer(beforeOf(place));
+  rmSync(filesIn(place).before, { force: true });
+  await runContainer({ coreUrl, version, server }, place);
+  await waitUntilConnected(coreUrl, place);
+}
+
+const hasImage = async (version: string) =>
+  (await docker("image", "inspect", `${image}:${version}`)).ok;
+
+async function download(version: string): Promise<void> {
+  needed(
+    // One that hangs would keep everything else on this machine waiting.
+    await run(
+      ["docker", "pull", "--quiet", `${image}:${version}`],
+      20 * 60_000,
+    ),
+    `Couldn't download Periphery ${version}.`,
+  );
+}
+
+async function runContainer(
+  { coreUrl, version, server }: Omit<KomodoAccess, "corePublicKey">,
+  place: Place,
+): Promise<void> {
+  const { key, core } = filesIn(place);
   const settings = {
     PERIPHERY_CORE_ADDRESS: coreUrl,
     PERIPHERY_CONNECT_AS: server,
@@ -178,11 +202,194 @@ export async function startPeriphery(
         ([name, value]) => `--env=${name}=${value}`,
       ),
       ...volumes.map((volume) => `--volume=${volume}`),
-      wanted,
+      `${image}:${version}`,
     ),
     "Couldn't start Periphery.",
   );
-  await waitUntilConnected(coreUrl, place);
+}
+
+/** The one from before an update waits here until the new one has connected. */
+const beforeOf = (place: Place): Place => ({
+  ...place,
+  container: `${place.container}-before`,
+});
+
+/** The version of the Periphery that this program has started. Undefined without one. */
+export async function peripheryVersion(
+  place = machine,
+): Promise<string | undefined> {
+  const command = [
+    "docker",
+    "ps",
+    "--all",
+    `--filter=name=^/${place.container}$`,
+    `--filter=label=${label}`,
+    `--format={{.Label "${label}"}}`,
+  ];
+  const { out } = await runBriefly(command, { timeoutMs: 10_000 }).catch(
+    () => ({ out: "" }),
+  );
+  return plainVersion.exec(out.trim())?.[0];
+}
+
+/**
+ * Brings Periphery to the version of the Core that it is connected to. Core says itself which one that is,
+ * at the address that this machine got when it joined, so nobody else can choose. The apps don't notice.
+ */
+export async function updatePeriphery(
+  step: Step,
+  place = machine,
+): Promise<void> {
+  await repairPeriphery(place);
+  const own = await peripheryVersion(place);
+  const access = own && (await accessOf(place));
+  if (!access) {
+    throw new HelperProblem("SnakeDen didn't set up Komodo on this machine.");
+  }
+  step("Asking Komodo for its version");
+  const version = await askCore(access.coreUrl);
+  // Periphery can't go back: a newer one changes its key so that an older one can't read it.
+  if (!isOlder(own, version)) return;
+  if (!(await hasImage(version))) {
+    step("Downloading the new version");
+    try {
+      await download(version);
+    } catch (error) {
+      console.error(error);
+      throw new HelperProblem(
+        "Couldn't download the new version. Check the internet connection of this machine.",
+      );
+    }
+  }
+
+  step("Waiting until the new version connects");
+  const { key, before } = filesIn(place);
+  const old = beforeOf(place);
+  writeSafely(before, readFileSync(key, "utf8"));
+  needed(await docker("stop", place.container), "Couldn't stop Periphery.");
+  needed(
+    await docker("rename", place.container, old.container),
+    "Couldn't put the old Periphery aside.",
+  );
+  try {
+    await runContainer({ ...access, version }, place);
+    await waitUntilConnected(access.coreUrl, place);
+  } catch (error) {
+    console.error("The new Periphery didn't connect:", error);
+    if (!(await keepNew(place))) {
+      await goBack(place);
+      throw new HelperProblem(
+        "The new version couldn't connect to Komodo, so the old one is back.",
+      );
+    }
+  }
+  await dropBefore(place);
+}
+
+/** The copy of the key is there from before the old one stops until all is well. */
+export const needsRepair = (place = machine) =>
+  existsSync(filesIn(place).before);
+
+/** Ends an update that was cut off, for example by a power failure. */
+export async function repairPeriphery(place = machine): Promise<void> {
+  if (!needsRepair(place)) return;
+  if (await exists(beforeOf(place))) {
+    if (await exists(place)) {
+      // It may be about to log in, for example when Docker has just started it again.
+      await docker("start", place.container);
+      const { coreUrl } = await accessOf(place);
+      await waitUntilConnected(coreUrl, place).catch(() => {});
+    }
+    if (!(await keepNew(place))) return goBack(place);
+  } else {
+    // The old one was stopped and still has its name, or the new one has already taken its place.
+    needed(await docker("start", place.container), "Couldn't start Periphery.");
+  }
+  await dropBefore(place);
+}
+
+/**
+ * Whether the new one has logged in. Komodo refuses the old one from then on for good, so this first makes
+ * sure that the new one can't do it a moment later.
+ */
+async function keepNew(place: Place): Promise<boolean> {
+  await docker("stop", place.container);
+  if (!(await hasConnected(place))) return false;
+  needed(await docker("start", place.container), "Couldn't start Periphery.");
+  return true;
+}
+
+async function goBack(place: Place): Promise<void> {
+  const { key, before } = filesIn(place);
+  const old = beforeOf(place);
+  // The new one may have changed its key.
+  const kept = readFileSync(before, "utf8");
+  if (!kept) throw new HelperProblem("The copy of the key is empty.");
+  await removeContainer(place);
+  writeSafely(key, kept);
+  needed(
+    await docker("rename", old.container, place.container),
+    "Couldn't bring the old Periphery back.",
+  );
+  needed(
+    await docker("start", place.container),
+    "Couldn't start the old Periphery.",
+  );
+  rmSync(before, { force: true });
+}
+
+async function dropBefore(place: Place): Promise<void> {
+  const used = await removeContainer(beforeOf(place));
+  // It takes much space. It stays when something else needs it.
+  if (used) await docker("image", "rm", used);
+  rmSync(filesIn(place).before, { force: true });
+}
+
+const exists = async ({ container }: Place) =>
+  (await docker("container", "inspect", "--format={{.Id}}", container)).ok;
+
+async function hasConnected({ container }: Place): Promise<boolean> {
+  const { ok, out, error } = await docker("logs", container);
+  return ok && (out + error).includes(connected);
+}
+
+/** Where the Periphery that runs here connects to, and under which name. */
+async function accessOf({
+  container,
+}: Place): Promise<{ coreUrl: string; server: string }> {
+  const settings = needed(
+    await docker(
+      "container",
+      "inspect",
+      "--format={{range .Config.Env}}{{println .}}{{end}}",
+      container,
+    ),
+    "Couldn't read the settings of Periphery.",
+  ).split("\n");
+  const valueOf = (name: string) =>
+    settings
+      .find((line) => line.startsWith(`${name}=`))
+      ?.slice(name.length + 1) ?? "";
+  return {
+    coreUrl: valueOf("PERIPHERY_CORE_ADDRESS"),
+    server: valueOf("PERIPHERY_CONNECT_AS"),
+  };
+}
+
+async function askCore(coreUrl: string): Promise<string> {
+  try {
+    const answer = await fetch(`${coreUrl}/version`, {
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+    const version = answer.ok && (await answer.text()).trim();
+    if (version && plainVersion.test(version)) return version;
+  } catch (error) {
+    console.error("Komodo didn't say its version:", error);
+  }
+  throw new HelperProblem(
+    `Komodo doesn't tell its version at ${coreUrl}. Check that this machine can reach it.`,
+  );
 }
 
 /** Docker, the apps and their files stay, and so does a Periphery that this program didn't start. */
@@ -197,6 +404,7 @@ export async function removePeriphery(place = machine): Promise<void> {
         "Periphery can't be removed while Docker is stopped, so start Docker and try again.",
       );
     }
+    if (answers) await removeContainer(beforeOf(place));
     const used = answers ? await removeContainer(place) : undefined;
     if (used) {
       // It takes much space, and nothing else needs it. It stays when that isn't true.
@@ -258,11 +466,13 @@ async function findAnother({ container }: Place): Promise<string | undefined> {
     return `This machine already has a Periphery in the container ${other[0]}. Remove it first if you don't need it.`;
   }
   const unit = "periphery.service";
-  if (find("systemctl") && (await run("systemctl", "is-active", unit)).ok) {
+  if (find("systemctl") && (await run(["systemctl", "is-active", unit])).ok) {
     return `This machine already has a Periphery that runs as ${unit}. Remove it first if you don't need it.`;
   }
   return undefined;
 }
+
+const connected = "Logged in to Komodo Core";
 
 /** Without this, a wrong address or certificate would only show as a machine without apps. */
 async function waitUntilConnected(
@@ -273,7 +483,7 @@ async function waitUntilConnected(
   for (;;) {
     const { out, error } = await docker("logs", "--tail=50", container);
     const lines = Bun.stripANSI(out + error).split("\n");
-    if (lines.some((line) => line.includes("Logged in to Komodo Core"))) return;
+    if (lines.some((line) => line.includes(connected))) return;
     const reason = lines
       .findLast((line) => /\b(WARN|ERROR)\b/.test(line))
       ?.replace(/^\S+\s+(WARN|ERROR)\s+/, "")
@@ -293,10 +503,14 @@ type Result = { ok: boolean; out: string; error: string };
 
 const find = (program: string) =>
   Bun.which(program, { PATH: process.env.PATH ?? "" });
-const docker = (...options: string[]) => run("docker", ...options);
+const docker = (...options: string[]) => run(["docker", ...options]);
 
-async function run(program: string, ...rest: string[]): Promise<Result> {
+async function run(
+  [program = "", ...rest]: string[],
+  timeout?: number,
+): Promise<Result> {
   const child = Bun.spawn([find(program) ?? program, ...rest], {
+    timeout,
     stdin: "ignore",
     stderr: "pipe",
     env: { ...process.env, LC_ALL: "C" },

@@ -44,6 +44,8 @@ const quickPace: Partial<Pace> = {
   graceMs: 150,
   firstMs: 300,
   copiedMs: 400,
+  versionsMs: 15,
+  retryMs: 80,
   lookMs: 5,
   backMs: 1500,
   appsMs: 500,
