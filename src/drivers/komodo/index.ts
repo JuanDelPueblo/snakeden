@@ -16,6 +16,7 @@ import {
 } from "./api.ts";
 import type { KnownApp } from "./apps.ts";
 import { changeApp, finish, runAutomation } from "./changes.ts";
+import { translateSync } from "./config.ts";
 import { readableName } from "./labels.ts";
 import { followLogs } from "./logs.ts";
 import { createReader, type MachineEntry } from "./read.ts";
@@ -44,6 +45,7 @@ const returningTime = 20_000;
 /** One change in Komodo sends several messages within moments. */
 const settleTime = 300;
 const longestWait = 60_000;
+const noNames = { machines: new Map(), apps: new Map() };
 
 export function komodoDriver(
   options: Options,
@@ -216,10 +218,12 @@ export function komodoDriver(
     async applyConfig(sync, commit, progress) {
       try {
         progress.step("Looking for newer changes");
-        const { info } = await refreshSync(sync);
-        if (info?.pending_hash && info.pending_hash !== commit) {
-          throw newerChanges();
-        }
+        const refreshed = await refreshSync(sync);
+        const { pending_hash } = refreshed.info ?? {};
+        if (pending_hash && pending_hash !== commit) throw newerChanges();
+        // Without Git there is no commit to compare, and Komodo asks Git once more when it applies.
+        const { problem } = translateSync(refreshed, noNames);
+        if (problem) throw new Problem(problem);
         progress.step("Applying the changes");
         await finish(client, () => client.execute("RunSync", { sync }));
         reader.configChecked(sync);

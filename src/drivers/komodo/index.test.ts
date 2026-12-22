@@ -192,7 +192,7 @@ test("config that can't be applied names the reason, not the number of a record"
     logs: [{ stage: "", success: false, stdout: "", stderr }],
   });
   const { server } = fakeKomodo({
-    RefreshResourceSyncPending: () => ({ info: {} }),
+    RefreshResourceSyncPending: () => ({ name: "home", info: {} }),
     RunSync: () =>
       failed(`ERROR: failed to deploy Stack 'a' | see update ${id}`),
     GetUpdate: () => failed("Error: port is already in use"),
@@ -213,7 +213,10 @@ test("config is applied only as the person saw it", async () => {
   let newest: string | undefined;
   let applied = 0;
   const { server } = fakeKomodo({
-    RefreshResourceSyncPending: () => ({ info: { pending_hash: newest } }),
+    RefreshResourceSyncPending: () => ({
+      name: "home-config",
+      info: { pending_hash: newest },
+    }),
     RunSync: () => {
       applied++;
       return done;
@@ -333,6 +336,35 @@ test("a machine doesn't seem offline while it connects to a Komodo that has just
   expect(online).not.toContain(false);
   stop.abort();
   await run;
+  await server.stop(true);
+});
+
+test("config isn't applied while nobody can tell what is new in Git", async () => {
+  let applied = 0;
+  const { server } = fakeKomodo({
+    // Komodo forgets the commit when it can't reach Git. Its next try may find a newer one.
+    RefreshResourceSyncPending: () => ({
+      name: "home",
+      info: {
+        remote_errors: [{ contents: "fatal: unable to access the repo" }],
+        pending_error: "Remote resources have errors. Cannot compute diffs.",
+      },
+    }),
+    RunSync: () => {
+      applied++;
+      return done;
+    },
+  });
+  const driver = komodoDriver({
+    url: server.url.href,
+    key: "K_1",
+    secret: "S_1",
+    machines: [],
+  });
+  await expect(driver.applyConfig("home", "aaaaaaa", progress)).rejects.toThrow(
+    "The config couldn't be read. fatal: unable to access the repo",
+  );
+  expect(applied).toBe(0);
   await server.stop(true);
 });
 
