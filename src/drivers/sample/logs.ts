@@ -8,7 +8,7 @@ const usual = [
   "Cache hit for user 7",
   "WebSocket client connected from 192.0.2.23",
   "Saved the settings",
-  "WARN  Slow query took 1 204 ms: SELECT * FROM items WHERE owner = $1 ORDER BY created_at DESC LIMIT 500",
+  "\x1b[33mWARN\x1b[0m  Slow query took 1 204 ms: SELECT * FROM items WHERE owner = $1 ORDER BY created_at DESC LIMIT 500",
 ];
 const database = [
   "LOG:  checkpoint starting: time",
@@ -16,15 +16,26 @@ const database = [
 ];
 const failing = "ERROR Health check failed: database did not answer in 5 s";
 
-/** The same place in the log always holds the same line, so that tests can rely on it. */
-export function logLine(app: App, index: number, at: Date): LogLine {
+const everyMs = 1200;
+
+/** The number of the newest line at this moment. The pretend log goes back for ever. */
+export const newestLine = () => Math.floor(Date.now() / everyMs);
+
+/** How long until this line is written. */
+export const untilLine = (index: number) => index * everyMs - Date.now();
+
+/**
+ * The same place in the log always holds the same line, so that whoever reads it twice gets the same
+ * answer twice.
+ */
+export function logLine(app: App, index: number): LogLine {
   const service = app.services[index % app.services.length]!;
   const isDatabase = /database|cache/.test(service.name);
   const fails = app.state === "unhealthy" && !isDatabase && index % 5 === 0;
   const lines = isDatabase ? database : usual;
   const text = fails ? failing : lines[(index * 7) % lines.length]!;
   return {
-    at: at.toISOString(),
+    at: new Date(index * everyMs).toISOString(),
     service: service.name,
     stream: fails || text.startsWith("LOG:") ? "stderr" : "stdout",
     text,

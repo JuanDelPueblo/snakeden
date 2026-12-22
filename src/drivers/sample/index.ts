@@ -6,7 +6,7 @@ import {
   type VmsDriver,
 } from "../../core/drivers.ts";
 import type { SampleKind } from "../../core/settings.ts";
-import type { AppAction, LogLine, Machine } from "../../core/types.ts";
+import type { AppAction, Machine } from "../../core/types.ts";
 import {
   buildHomelab,
   home,
@@ -15,7 +15,7 @@ import {
   withActions,
   withVmActions,
 } from "./homelab.ts";
-import { logLine } from "./logs.ts";
+import { logLine, newestLine, untilLine } from "./logs.ts";
 
 /**
  * A pretend homelab for development and tests. `pace` stretches or shortens every wait, so that
@@ -138,15 +138,20 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
 
     async *appLogs(appId, lines, signal) {
       const app = findApp(appId);
-      const now = Date.now();
-      const old: LogLine[] = Array.from({ length: lines }, (_, index) =>
-        logLine(app, index, new Date(now - (lines - index) * 7000)),
+      const machine = homelab.machines.find(({ id }) => id === app.machineId);
+      if (machine?.online === false) {
+        throw new Problem(
+          `${machine.name} is offline, so the logs of ${app.name} can't be read. Turn it on and try again.`,
+        );
+      }
+      let index = newestLine();
+      yield Array.from({ length: lines }, (_, place) =>
+        logLine(app, index - lines + 1 + place),
       );
-      yield old;
-      for (let index = lines; !signal.aborted; index++) {
-        await wait(400 + Math.random() * 1600);
-        if (signal.aborted || app.state === "stopped") return;
-        yield [logLine(app, index, new Date())];
+      while (!signal.aborted && app.state !== "stopped") {
+        index += 1;
+        await Bun.sleep(Math.max(untilLine(index), 0));
+        if (!signal.aborted) yield [logLine(app, index)];
       }
     },
 

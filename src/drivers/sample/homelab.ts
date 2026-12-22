@@ -114,6 +114,9 @@ function calm(homelab: Homelab): Homelab {
 export function setAppState(app: App, state: RunState): void {
   app.state = state;
   for (const service of app.services) service.state = state;
+  // One broken service is enough to make the whole app unhealthy.
+  if (state !== "unhealthy") return;
+  for (const service of app.services.slice(1)) service.state = "running";
 }
 
 /** What an app offers depends on its state, and on whether SnakeDen itself needs it. */
@@ -188,7 +191,7 @@ function app(
   const links: AppLink[] = [
     { label: "Open", url: `https://${slug}.example.com` },
   ];
-  return {
+  const app: App = {
     id: `${machineId}/${slug}`,
     machineId,
     name,
@@ -202,6 +205,8 @@ function app(
     actions: [],
     ...rest,
   };
+  setAppState(app, state);
+  return app;
 }
 
 function apps(): App[] {
