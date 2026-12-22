@@ -68,6 +68,12 @@ export function isLost(error: unknown): boolean {
   return isPassing(error) && !server && !isRefused;
 }
 
+/** Whether Docker itself answered that it doesn't have this. Komodo calls that a failure of its own. */
+export function isMissing(error: unknown): boolean {
+  const said = JSON.stringify(requestError(error).result ?? "");
+  return /no such (container|image|volume)|status code 404/i.test(said);
+}
+
 /** Komodo blocks an address for a while after a few wrong keys, so these need a long pause. */
 export function isRefusal(error: unknown): boolean {
   return [401, 403, 429].includes(statusOf(error) ?? 0);

@@ -77,6 +77,48 @@ export function withOldImages(
   return changes;
 }
 
+/**
+ * The Compose file from the catalog with the images that kept data comes from, unless the catalog has the
+ * same or newer ones. All of them or none, because the parts of an app are made for each other.
+ */
+export function keepImages(
+  compose: string,
+  kept: Record<string, string>,
+): { compose: string; images: ImageSteps } | undefined {
+  const steps: ImageSteps = {};
+  let isNeeded = false;
+  for (const [service, to] of Object.entries(imagesIn([compose]))) {
+    const from = kept[service];
+    if (!from || from === to) continue;
+    steps[service] = { from, to };
+    isNeeded ||= !isNewer(to, from);
+  }
+  if (!isNeeded) return undefined;
+  const file = { file: "", version: "", text: compose };
+  return { compose: withOldImages([file], steps)[0]!.text!, images: steps };
+}
+
+/** Whether `a` is surely a later version of the same image than `b`. */
+function isNewer(a: string, b: string): boolean {
+  const [name = "", tag = ""] = splitImage(a);
+  const [otherName, otherTag = ""] = splitImage(b);
+  // Tags such as "19-vectorchord1.5.0" can be compared only when everything but the numbers is the same.
+  const shape = (text: string) => text.replace(/\d+/g, "#");
+  if (name !== otherName || shape(tag) !== shape(otherTag)) return false;
+  const numbers = (text: string) => (text.match(/\d+/g) ?? []).map(Number);
+  const others = numbers(otherTag);
+  for (const [i, number] of numbers(tag).entries()) {
+    if (number !== others[i]) return number > others[i]!;
+  }
+  return false;
+}
+
+function splitImage(image: string): [name: string, tag: string] {
+  const [plain = ""] = image.split("@");
+  const [, name = plain, tag = "latest"] = /^(.*):([^:/]+)$/.exec(plain) ?? [];
+  return [name, tag];
+}
+
 const unclear = () =>
   new Problem(
     "The version in the files of this app can't be changed safely. Change it in the settings of the app.",

@@ -4,6 +4,7 @@ import { makeCertificate } from "./fake-certificates.ts";
 import type { Extras, FakeDataset } from "./fake-data.ts";
 import {
   dataset,
+  FakeError,
   type FakeTrueNas,
   pool,
   startFakeTrueNas,
@@ -40,9 +41,11 @@ async function start(
       extras: ours(jellyfin.id),
     }),
   ],
+  prepare: (server: FakeTrueNas) => void = () => {},
 ) {
   const server = startFakeTrueNas(certificate);
   cleanups.push(server.stop);
+  prepare(server);
   server.state.datasets = [
     dataset("fast", { available: 700 }, [
       dataset("fast/apps", { available: 700 }, apps),
@@ -600,12 +603,88 @@ test("a change that never arrived is an error, and the next try does it", async 
 });
 
 test("a missing role is named", async () => {
-  const { driver, state } = await start();
-  state.roles = ["DATASET_WRITE"];
+  const { driver } = await start(undefined, ({ state }) => {
+    state.roles = ["DATASET_WRITE"];
+  });
   await expect(driver.takeSnapshot(jellyfin, before)).rejects.toThrow(
     'The user "snakeden" isn\'t allowed to do this on Home server. Add the role "Snapshot Write" to it in TrueNAS, then try again.',
   );
   await expect(driver.deleteData(jellyfin, mark)).rejects.toThrow(
     '"Dataset Delete"',
   );
+});
+
+const allRoles = [
+  "DATASET_WRITE",
+  "DATASET_DELETE",
+  "SNAPSHOT_WRITE",
+  "SNAPSHOT_DELETE",
+];
+const existing = [jellyfin.path];
+
+test("without every right for it, app data is left out, so updates work as before", async () => {
+  for (const roles of [
+    [],
+    ["VM_WRITE"],
+    ...allRoles.map((role) => allRoles.filter((other) => other !== role)),
+  ]) {
+    const { driver, server } = await start(undefined, ({ state }) => {
+      state.roles = roles;
+    });
+    expect(await driver.findData("jellyfin", existing)).toBeUndefined();
+    server.stop();
+    // Also when TrueNAS is away, which didn't matter for updates before either.
+    expect(await driver.findData("jellyfin", existing)).toBeUndefined();
+  }
+});
+
+test("rights that can't be read count as missing", async () => {
+  for (const answer of [
+    () => {
+      throw new FakeError("EFAULT", "The database is locked");
+    },
+    () => new Promise(() => {}),
+  ]) {
+    const { driver } = await start(undefined, ({ methods }) => {
+      methods["auth.me"] = answer;
+    });
+    expect(await driver.findData("jellyfin", existing)).toBeUndefined();
+    await expect(driver.dataPlaces()).rejects.toThrow("Add these roles");
+  }
+});
+
+test("a full admin needs no other role, and the rights are asked once", async () => {
+  const { driver, server } = await start(undefined, ({ state }) => {
+    state.roles = ["FULL_ADMIN"];
+  });
+  expect(await driver.findData("jellyfin", existing)).toEqual(jellyfin);
+  expect(await driver.dataPlaces()).toHaveLength(1);
+  expect(server.callsTo("auth.me")).toHaveLength(1);
+});
+
+test("someone with the rights hears when TrueNAS is away, instead of losing the copy", async () => {
+  const { driver, server } = await start();
+  expect(await driver.findData("jellyfin", existing)).toEqual(jellyfin);
+  server.stop();
+  await expect(driver.findData("jellyfin", existing)).rejects.toThrow(
+    "can't be reached right now",
+  );
+});
+
+test("an install names the missing roles and works right after they were added", async () => {
+  const { driver, server, state } = await start(undefined, (one) => {
+    one.state.roles = ["DATASET_WRITE", "SNAPSHOT_WRITE"];
+  });
+  const message =
+    'The user "snakeden" isn\'t allowed to look after app data on Home server. Add these roles to it in TrueNAS, then try again: Dataset Delete, Snapshot Delete.';
+  await expect(driver.dataPlaces()).rejects.toThrow(message);
+  await expect(driver.makeData("fast/apps", "immich", mark)).rejects.toThrow(
+    message,
+  );
+  expect(changes(server)).toEqual([]);
+
+  state.roles = allRoles;
+  expect(await driver.dataPlaces()).toHaveLength(1);
+  await driver.makeData("fast/apps", "immich", mark);
+  expect(server.connections).toBe(1);
 });

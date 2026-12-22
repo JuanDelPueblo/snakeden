@@ -1,5 +1,5 @@
 import { Undo2Icon } from "lucide-react";
-import type { App, AppUndo, AppUpdate } from "@/core/types.ts";
+import type { App, AppUndo, AppUpdate, Operation } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
@@ -7,11 +7,16 @@ import { useNow } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
+import { toast } from "@/web/components/ui/toast.tsx";
 import { useRunningOperation } from "@/web/live.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
 import { aboutUndo, needsAttention, otherChangesText } from "./describe.ts";
 
 const path = "/api/apps/undo";
+
+/** Whether a change is going back, or giving that up. */
+export const isUndoing = ({ action }: Pick<Operation, "action">): boolean =>
+  action === "undo" || action === "stop-undo";
 
 /** Whether going back is what to do next, and not only something that can be done. */
 export const isUndoNext = (app: App): boolean =>
@@ -26,25 +31,54 @@ export function UndoCard({ app, undo }: { app: App; undo: AppUndo }) {
   const plain = useAction(path);
   const { version, from, restoresData, unfinished } = undo;
   // The state of the app shows the steps then.
-  if (operation && (unfinished || operation.action === "undo")) return null;
+  if (operation && (unfinished || isUndoing(operation))) return null;
 
   const others = app.settingsInGit?.otherChanges ?? app.otherChanges;
   const body = { id: app.id, undo: undo.id, otherChanges: others?.id };
   const disabled = isOld || operation !== undefined || plain.pending;
 
   if (unfinished) {
+    const askStop = () =>
+      confirm({
+        title: "Stop going back?",
+        description: `${app.name} stays on ${from}, unless ${version} is saved already. SnakeDen then says what data it has.`,
+        action: "Stop going back",
+        run: async () => {
+          const { text } = await send<{ text: string }>(`${path}/stop`, {
+            id: app.id,
+            undo: undo.id,
+          });
+          // It says which version and data the app has now, so it stays until someone has read it.
+          toast.add({
+            type: "success",
+            title: `${app.name} isn't going back anymore`,
+            description: text,
+            timeout: 0,
+          });
+        },
+      });
     return (
       <ProblemNote
         title={`${app.name} hasn't gone back to ${version} yet`}
         action={
-          <Button
-            disabled={disabled}
-            focusableWhenDisabled
-            onClick={() => void plain.run(body)}
-          >
-            {plain.pending ? <Spinner /> : <Undo2Icon />}
-            Continue going back
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={disabled}
+              focusableWhenDisabled
+              onClick={() => void plain.run(body)}
+            >
+              {plain.pending ? <Spinner /> : <Undo2Icon />}
+              Continue going back
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={disabled}
+              focusableWhenDisabled
+              onClick={askStop}
+            >
+              Stop going back
+            </Button>
+          </div>
         }
       >
         It can't start before that.
@@ -88,7 +122,14 @@ export function UndoCard({ app, undo }: { app: App; undo: AppUndo }) {
 }
 
 /** Someone went back from this version, and may have changed their mind. */
-export function AllowButton({ app, update }: { app: App; update: AppUpdate }) {
+export function AllowButton({
+  app,
+  version,
+}: {
+  app: App;
+  /** A proposal, or the versions that Git has without one. */
+  version: { update: AppUpdate["id"] } | Required<Pick<App, "blocked">>;
+}) {
   const { run, pending } = useAction("/api/apps/allow");
   const isOld = useAppsOutdated() !== undefined;
   return (
@@ -97,7 +138,7 @@ export function AllowButton({ app, update }: { app: App; update: AppUpdate }) {
       variant="outline"
       disabled={pending || isOld}
       focusableWhenDisabled
-      onClick={() => void run({ id: app.id, update: update.id })}
+      onClick={() => void run({ id: app.id, ...version })}
     >
       {pending && <Spinner />}
       Allow this version

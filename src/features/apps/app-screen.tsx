@@ -31,11 +31,12 @@ import { appPath, appSettingsPath, machinePath } from "@/web/paths.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
 import { actionsOf, actionWords, useAppChange } from "./actions.ts";
 import { readImage, serviceRows, updateLabel } from "./describe.ts";
+import { FirstSteps } from "./install/first-steps.tsx";
 import { InstallPage } from "./install/install-page.tsx";
 import { LogPanel } from "./log-panel.tsx";
 import { RemoveApp, RemovedScreen } from "./removal.tsx";
-import { isUndoNext, UndoCard } from "./undo.tsx";
-import { UnfinishedSettings, UpdatesCard } from "./updates.tsx";
+import { isUndoing, isUndoNext, UndoCard } from "./undo.tsx";
+import { BlockedCard, UnfinishedSettings, UpdatesCard } from "./updates.tsx";
 
 const back = { href: "/apps", label: "Apps" };
 
@@ -190,9 +191,11 @@ function AppPage({ app: now, result }: { app: App; result?: Operation }) {
                   : readImage(app.services[0]?.image ?? "").version
               }
             />
+            <FirstSteps app={app} result={result} />
             {isUndoNext(app) && !isOffline && undo}
             <UnfinishedSettings app={app} />
             <UpdatesCard app={app} />
+            <BlockedCard app={app} />
             {showsServices && (
               <ServicesCard rows={rows} isOffline={isOffline} />
             )}
@@ -301,7 +304,10 @@ function AppState({
       actions={
         actions.length > 0 &&
         // The app is down on purpose then, and "Start app" would look like the next step.
-        !["undo", "remove"].includes(operation?.action ?? "") &&
+        !(
+          operation &&
+          (isUndoing(operation) || operation.action === "remove")
+        ) &&
         actions.map((action) => {
           const { verb, icon: Icon } = actionWords[action];
           const isNext = action === "start" && app.state === "stopped";

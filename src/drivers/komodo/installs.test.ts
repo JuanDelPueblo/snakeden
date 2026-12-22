@@ -1,0 +1,780 @@
+// Installs, updates, takes back and removes an app in a real Komodo, through the same requests that a
+// browser sends. It takes several minutes, so it only runs with KOMODO_TEST=1.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { $ } from "bun";
+import type { Types } from "komodo_client";
+import {
+  addHouse,
+  diaryFile,
+  houseFiles,
+  pushDiaryImage,
+  serveRepo,
+  startKomodo,
+  stopKomodo,
+  testData,
+  type TestKomodo,
+  until,
+} from "../../../scripts/test-komodo.ts";
+import { startDen } from "../../core/den.ts";
+import {
+  type AppData,
+  type AppInstalls,
+  type DataDriver,
+  type FolderJob,
+  gitFile,
+  Problem,
+} from "../../core/drivers.ts";
+import type { Api } from "../../core/http.ts";
+import { openTestDatabase } from "../../core/test-database.ts";
+import type { Operation } from "../../core/types.ts";
+import { appsApi } from "../../features/apps/api.ts";
+import { installApi } from "../../features/apps/install/api.ts";
+import type { Context } from "../../features/apps/install/context.ts";
+import { dump } from "../../features/apps/install/fake-systems.ts";
+import { Records } from "../../features/apps/install/records.ts";
+import type {
+  AnswerMistake,
+  InstallForm,
+  InstallPlan,
+  Removal,
+} from "../../features/apps/install/shared.ts";
+import { configApi } from "../../features/config/api.ts";
+import { fakeGithub, token } from "../github/fake-github.ts";
+import { githubDriver } from "../github/index.ts";
+import { komodoDriver } from "./index.ts";
+import { helperPrefix, nameOf } from "./jobs.ts";
+
+const machines = [{ id: "home", name: "Home server", komodoServer: "home" }];
+
+/** Files that jobs and apps make belong to root, so a container has to look at them. */
+const files = "dentest-files";
+const shell = async (script: string) =>
+  (await $`docker exec ${files} sh -c ${script}`.quiet()).stdout
+    .toString()
+    .trim();
+
+/** Keeps the data of each app in a folder of its own, and copies it where ZFS would take a snapshot. */
+function copyingStorage(): DataDriver {
+  const place = `${testData}/tank`;
+  const copies = `${testData}/copies`;
+  const nameIn = ({ id }: AppData) => id.split("/")[1]!;
+  const dataOf = async (name: string): Promise<AppData | undefined> => {
+    const stamp = await shell(
+      `cat ${copies}/${name}/stamp 2>/dev/null || true`,
+    );
+    return stamp
+      ? { id: `tank/${name}`, path: `${place}/${name}`, stamp }
+      : undefined;
+  };
+  const measure = async (path: string) => ({
+    usedBytes: Number(await shell(`du -sk ${path} | cut -f 1`)) * 1024,
+    freeBytes: 1e12,
+  });
+  return {
+    id: "copies",
+    name: "Storage",
+    dataOf: "home",
+    async run(report, signal) {
+      report({ connection: { state: "connected" } });
+      await new Promise((resolve) => signal.addEventListener("abort", resolve));
+    },
+    dataPlaces: async () => [{ id: "tank", path: place, freeBytes: 1e12 }],
+    async makeData(_place, name, mark) {
+      const known = await dataOf(name);
+      if (known) return known;
+      await shell(
+        `mkdir -p ${place}/${name} ${copies}/${name} && echo ${mark} > ${copies}/${name}/mark && echo ${crypto.randomUUID()} > ${copies}/${name}/stamp`,
+      );
+      return (await dataOf(name))!;
+    },
+    findData: async (name, folders) => {
+      const data = await dataOf(name);
+      const isUsed = folders.some((one) => one.startsWith(`${data?.path}/`));
+      return isUsed ? data : undefined;
+    },
+    measureData: (data) => measure(data.path),
+    async deleteData(data, mark) {
+      const own = `${copies}/${nameIn(data)}`;
+      if ((await shell(`cat ${own}/mark`)) !== mark) {
+        throw new Problem("It has another mark.", 409);
+      }
+      await shell(`rm -rf ${data.path} ${own}`);
+    },
+    async takeSnapshot(data, name) {
+      const own = `${copies}/${nameIn(data)}`;
+      await shell(`cp -a ${data.path} ${own}/${name}`);
+    },
+    hasSnapshot: async (data, name) =>
+      (await shell(`ls ${copies}/${nameIn(data)}`)).split("\n").includes(name),
+    openSnapshot: async (data, name) => `${copies}/${nameIn(data)}/${name}`,
+    closeSnapshot: async () => {},
+    deleteSnapshot: async (data, name) => {
+      await shell(`rm -rf ${copies}/${nameIn(data)}/${name}`);
+    },
+  };
+}
+
+type Reply<T> = T & { problem?: string; mistakes?: AnswerMistake[] };
+
+/** A den with its real server side, whose repository is a fake GitHub and whose Komodo is real. */
+async function startHouse(
+  komodo: TestKomodo,
+  name: string,
+  declares: "each app" | "all apps",
+  storage?: DataDriver,
+) {
+  const repo = { name: `home/${name}`, provider: "git" };
+  const github = await fakeGithub(
+    repo.name,
+    houseFiles(name, declares),
+    (folder) => serveRepo(folder, name),
+  );
+  await addHouse(komodo, name, declares);
+  const database = openTestDatabase();
+  const stopping = new AbortController();
+  const apps = komodoDriver({ ...komodo, machines, repo });
+  const git = githubDriver(
+    { repo: repo.name, token, bot: "renovate[bot]", database, api: github.api },
+    50,
+  );
+  const den = startDen(
+    {
+      machines,
+      drivers: [apps, git, ...(storage ? [storage] : [])],
+      database,
+    },
+    stopping.signal,
+  );
+  /** Everything that any browser has ever been sent. */
+  let sent = "";
+  den.state.subscribe((json) => (sent += json));
+  const records = new Records(database, den.state);
+  records.follow(stopping.signal);
+  const context: Context = {
+    den,
+    records,
+    ask: async () => 200,
+    patience: { forMs: 1000, everyMs: 100 },
+  };
+  const routes: Api = {
+    ...appsApi(den, context),
+    ...configApi(den),
+    ...installApi(context),
+  };
+  const ask = async <T>(path: string, body?: object): Promise<Reply<T>> => {
+    const [route = ""] = path.split("?");
+    const request = new Request(`http://den${path}`, {
+      ...(body && { method: "POST", body: JSON.stringify(body) }),
+    });
+    const handler = routes[route as keyof Api]!;
+    try {
+      const answer = await (body ? handler.POST! : handler.GET!)(
+        request,
+        undefined as never,
+      );
+      const text = await answer.text();
+      sent += text;
+      return (text ? JSON.parse(text) : {}) as Reply<T>;
+    } catch (error) {
+      if (!(error instanceof Problem)) throw error;
+      sent += error.message;
+      return { problem: error.message } as Reply<T>;
+    }
+  };
+  const stateOf = () => den.state.read();
+  await until("the den to know its apps", async () =>
+    stateOf().apps.some(({ removable }) => removable),
+  );
+  return {
+    komodo,
+    github,
+    database,
+    installs: apps.installs!,
+    ask,
+    file: (path: string) => github.file(path).catch(() => undefined),
+    app: (id: string) => stateOf().apps.find((one) => one.id === id),
+    install: (id: string) => stateOf().installs.find((one) => one.id === id),
+    machine: () => stateOf().machines[0],
+    config: () => stateOf().configSources.find(({ id }) => id === name),
+    sent: () => sent,
+    /** Runs something to its end. */
+    async run(path: string, body: object): Promise<Operation> {
+      const started = await ask<Operation>(path, body);
+      if (!started.steps) throw new Error(JSON.stringify(started));
+      for (;;) {
+        const now = stateOf().operations.find(({ id }) => id === started.id);
+        if (now && now.status !== "running") return now;
+        await Bun.sleep(100);
+      }
+    },
+    /** The bot proposes a version, and the den finds it. */
+    async propose(
+      number: number,
+      appId: string,
+      path: string,
+      version: string,
+    ) {
+      const text = (await github.file(path)).replace(
+        /(dentest-diary:)[\d.]+/,
+        `$1${version}`,
+      );
+      await github.propose(number, { files: { [path]: text } });
+      await git
+        .acceptUpdate(
+          { id: `${repo.name}#0`, commit: "", files: [] },
+          { step: () => {} },
+        )
+        .catch(() => {});
+      await until("the version", async () =>
+        Boolean(stateOf().apps.find(({ id }) => id === appId)?.updates?.length),
+      );
+      return stateOf().apps.find(({ id }) => id === appId)!.updates![0]!;
+    },
+    async stop() {
+      stopping.abort();
+      await github.stop();
+    },
+  };
+}
+type House = Awaited<ReturnType<typeof startHouse>>;
+
+/** Which containers there are and since when, without those of the app under test. */
+async function othersOnMachine(own: string) {
+  const ids = (await $`docker ps -aq --no-trunc`.text()).trim().split("\n");
+  const lines =
+    await $`docker inspect ${ids} --format ${"{{.Name}} {{.Id}} {{.State.StartedAt}}"}`
+      .nothrow()
+      .text();
+  return (
+    lines
+      .trim()
+      .split("\n")
+      // One of the homelab fails on purpose and starts again all the time.
+      .filter(
+        (line) =>
+          !line.startsWith(`/${own}-`) &&
+          !line.startsWith("/dentest-crashing-") &&
+          !line.startsWith(`/${helperPrefix}`),
+      )
+      .sort()
+  );
+}
+
+const inspect = async (container: string, format: string) =>
+  (
+    await $`docker inspect ${container} --format ${format}`.quiet().nothrow()
+  ).stdout
+    .toString()
+    .trim();
+
+const helpersLeft = async ({ client }: TestKomodo) => ({
+  stacks: (await client.read("ListStacks", { limit: 0 }))
+    .map(({ name }) => name)
+    .filter((name) => name.startsWith(helperPrefix)),
+  containers: (
+    await $`docker ps -aq --filter name=^${helperPrefix}`.text()
+  ).trim(),
+});
+
+describe.skipIf(!process.env.KOMODO_TEST)("installs in a real Komodo", () => {
+  let komodo: TestKomodo;
+  const emptyData = () =>
+    $`docker run --rm -v /tmp:/host python:3-alpine rm -rf /host/dentest-data`.quiet();
+
+  beforeAll(async () => {
+    komodo = await startKomodo();
+    await emptyData();
+    await $`docker run -d --init --name ${files} -v ${testData}:${testData} python:3-alpine sleep infinity`.quiet();
+    await pushDiaryImage("1.0");
+    await pushDiaryImage("2.0", "RUN touch /broken");
+  }, 300_000);
+
+  afterAll(async () => {
+    await stopKomodo();
+    await emptyData();
+  }, 60_000);
+
+  const diary = {
+    machine: "home",
+    name: "dentest-diary",
+    compose: diaryFile("1.0"),
+    address: "diary.example.com",
+    opens: { service: "diary", port: 80 },
+  };
+  const id = "home/dentest-diary";
+  const container = "dentest-diary-diary-1";
+  const secret = 'long "pass"#1: word';
+
+  async function install(house: House, place: string) {
+    const request = { ...diary, place, answers: { PASSWORD: secret } };
+    const plan = await house.ask<InstallPlan>("/api/install/plan", request);
+    expect(plan).toMatchObject({ id: expect.any(String) });
+    const done = await house.run("/api/install/start", {
+      ...request,
+      plan: plan.id,
+    });
+    return { plan, done };
+  }
+
+  test("an app is installed, updated badly, taken back and removed, with nothing else touched", async () => {
+    const house = await startHouse(
+      komodo,
+      "folders",
+      "each app",
+      copyingStorage(),
+    );
+    const others = await othersOnMachine("dentest-diary");
+    const pagesPath = `${testData}/tank/dentest-diary/pages`;
+    const composePath = "home/dentest-diary/compose.yaml";
+    try {
+      expect(house.machine()?.capabilities).toContain("installs");
+      const form = await house.ask<InstallForm>(
+        "/api/install/site?machine=home",
+      );
+      expect(form).toMatchObject({
+        address: "name",
+        domain: "example.com",
+        places: [{ id: "tank" }],
+      });
+      expect(form.problem).toBeUndefined();
+      expect(form.takenNames).toEqual(
+        expect.arrayContaining([
+          "dentest-folders-reader",
+          "jellyfin",
+          "dentest-jellyfin",
+          "notes",
+        ]),
+      );
+      const site = await house.installs.site("home");
+      expect(site.dataFolder).toBe(`${testData}/apps`);
+      expect(site.address?.networks).toEqual(["dentest-shared"]);
+
+      // Komodo couldn't hide this one, so it refuses it. Nothing but the entry of the den exists then.
+      const request = { ...diary, place: "tank" };
+      const bad = { ...request, answers: { PASSWORD: "it's $HOME" } };
+      const plan = await house.ask<InstallPlan>("/api/install/plan", bad);
+      expect(plan.files.map(({ path }) => path)).toEqual([
+        composePath,
+        "home/dentest-diary/stack.toml",
+      ]);
+      expect(plan.files[1]!.text).toBe(`[[stack]]
+name = "dentest-diary"
+description = "Installed by SnakeDen"
+tags = ["folders"]
+[stack.config]
+server = "home"
+linked_repo = "folders"
+run_directory = "home/dentest-diary"
+auto_pull = false
+environment = """
+PASSWORD='[[DENTEST_DIARY_PASSWORD]]'
+"""
+`);
+      const refused = await house.run("/api/install/start", {
+        ...bad,
+        plan: plan.id,
+      });
+      expect(refused).toMatchObject({
+        status: "failed",
+        problem: expect.stringContaining("Choose one without"),
+      });
+      expect(house.install(id)).toMatchObject({
+        state: "unfinished",
+        needs: [{ id: "PASSWORD" }],
+      });
+      expect(await house.file(composePath)).toBeUndefined();
+      expect(await house.ask("/api/install/continue", { id })).toMatchObject({
+        mistakes: [{ field: "PASSWORD" }],
+      });
+
+      const done = await house.run("/api/install/continue", {
+        id,
+        answers: { PASSWORD: secret },
+      });
+      expect(done.problem).toBeUndefined();
+      expect(done.status).toBe("succeeded");
+      expect(house.install(id)).toBeUndefined();
+      expect(await inspect(container, "{{json .Config.Env}}")).toContain(
+        JSON.stringify(`PASSWORD=${secret}`),
+      );
+      expect(await inspect(container, "{{json .Mounts}}")).toContain(pagesPath);
+      expect(await shell(`cat ${pagesPath}/pages`)).toBe("1.0");
+      await until("the app", async () => house.app(id)?.removable === true);
+
+      // The den made the app itself, and Komodo's own look at Git finds nothing to change.
+      const sync = await komodo.client.write("RefreshResourceSyncPending", {
+        sync: "folders",
+      });
+      expect(sync.info?.resource_updates).toEqual([]);
+      expect(sync.info?.pending_error || "").toBe("");
+      expect(await helpersLeft(komodo)).toEqual({ stacks: [], containers: "" });
+      expect(await othersOnMachine("dentest-diary")).toEqual(others);
+
+      // The new version writes into the data, and then it isn't healthy.
+      const update = await house.propose(1, id, composePath, "2.0");
+      const failed = await house.run("/api/apps/action", {
+        id,
+        action: "update",
+        update: { id: update.id, commit: update.commit },
+      });
+      expect(failed).toMatchObject({
+        status: "failed",
+        problem: expect.stringContaining("isn't healthy"),
+      });
+      expect(await inspect(container, "{{.Config.Image}}")).toEndWith(":2.0");
+      expect(await shell(`cat ${pagesPath}/pages`)).toBe("1.0\n2.0");
+
+      await until("the offer", async () => house.app(id)?.undo !== undefined);
+      const { undo } = house.app(id)!;
+      expect(undo).toMatchObject({ restoresData: true, version: "1.0" });
+      const back = await house.run("/api/apps/undo", { id, undo: undo!.id });
+      expect(back.problem).toBeUndefined();
+      expect(back.status).toBe("succeeded");
+      expect(await inspect(container, "{{.Config.Image}}")).toEndWith(":1.0");
+      expect(await inspect(container, "{{.State.Health.Status}}")).toBe(
+        "healthy",
+      );
+      // It refuses to start with pages from 2.0, and it has added a line of its own since.
+      expect(await shell(`cat ${pagesPath}/pages`)).toBe("1.0\n1.0");
+      expect(await house.file(composePath)).toContain("dentest-diary:1.0");
+
+      // Whatever Git has is still the old version, so another start doesn't bring the new one back.
+      const again = (await komodo.client.execute_and_poll("DeployStack", {
+        stack: "dentest-diary",
+      })) as Types.Update;
+      // What Komodo shows about a start has only the name of the password.
+      expect(JSON.stringify(again)).toContain("DENTEST_DIARY_PASSWORD");
+      const { info } = await komodo.client.read("GetStack", {
+        stack: "dentest-diary",
+      });
+      for (const text of [JSON.stringify(again.logs), info?.deployed_config]) {
+        expect(text).not.toContain("long");
+      }
+      expect(again.success).toBe(true);
+      expect(await inspect(container, "{{.Config.Image}}")).toEndWith(":1.0");
+      expect(await othersOnMachine("dentest-diary")).toEqual(others);
+
+      const removal = await house.ask<Removal>(`/api/apps/removal?id=${id}`);
+      expect(removal.files.toSorted()).toEqual([
+        composePath,
+        "home/dentest-diary/stack.toml",
+      ]);
+      expect(removal.secrets).toBe(1);
+      const removed = await house.run("/api/apps/remove", {
+        id,
+        seen: removal.id,
+        deleteData: false,
+      });
+      expect(removed.problem).toBeUndefined();
+      expect(await house.file(composePath)).toBeUndefined();
+      expect(await inspect(container, "{{.Id}}")).toBe("");
+      expect(await shell(`cat ${pagesPath}/pages`)).toBe("1.0\n1.0\n1.0");
+      expect(house.install(id)).toMatchObject({
+        state: "kept",
+        has: ["data", "secrets"].toSorted(),
+      });
+      const stacks = await komodo.client.read("ListStacks", { limit: 0 });
+      expect(stacks.map(({ name }) => name)).not.toContain("dentest-diary");
+      expect(await othersOnMachine("dentest-diary")).toEqual(others);
+
+      const left = await house.ask<Removal>(`/api/apps/removal?id=${id}`);
+      const deleted = await house.run("/api/apps/remove", {
+        id,
+        seen: left.id,
+        deleteData: true,
+      });
+      expect(deleted.problem).toBeUndefined();
+      expect(house.install(id)).toBeUndefined();
+      expect(await shell(`ls -A ${testData}/tank`)).toBe("");
+      const variables = await komodo.client.read("ListVariables", {});
+      expect(variables).toEqual([]);
+      expect(await helpersLeft(komodo)).toEqual({ stacks: [], containers: "" });
+
+      for (const text of [dump(house.database), house.sent()]) {
+        expect(text).toContain("dentest-diary");
+        expect(text).not.toContain(secret);
+        expect(text).not.toContain(JSON.stringify(secret).slice(1, -1));
+        expect(text).not.toContain("The password is");
+      }
+      expect(plan.files.map(({ text }) => text).join()).not.toContain(secret);
+    } finally {
+      await house.stop();
+    }
+  }, 600_000);
+
+  test("an app in one file with others is added and cut out again, and its folder is deleted", async () => {
+    const house = await startHouse(komodo, "single", "all apps");
+    const others = await othersOnMachine("dentest-diary");
+    const before = await house.file("komodo/apps.toml");
+    const place = `${testData}/apps`;
+    const folder = `${place}/dentest-diary`;
+    try {
+      const { plan, done } = await install(house, place);
+      expect(done.problem).toBeUndefined();
+      expect(plan.files).toMatchObject([
+        { path: "home/dentest-diary/compose.yaml", isNew: true },
+        { path: "komodo/apps.toml", isNew: false },
+      ]);
+      expect(plan.files[1]!.text).toStartWith(before!);
+      expect(plan.notes.join()).toContain("login@docker");
+      expect(await shell(`cat ${folder}/pages/pages`)).toBe("1.0");
+      expect(await house.installs.foldersOf(id)).toEqual({
+        folders: [`${folder}/pages`],
+        managed: [],
+      });
+      await until("the app", async () => house.app(id) !== undefined);
+      const { name } = house.app(id)!;
+      expect(await house.installs.usersOf("home", folder)).toEqual([name]);
+      expect(await house.installs.usersOf("home", `${folder}/`)).toEqual([
+        name,
+      ]);
+      expect(await house.installs.usersOf("home", `${folder}2`)).toEqual([]);
+      expect(await house.installs.usersOf("home", folder, id)).toEqual([]);
+      expect(await house.installs.usersOf("home", place, id)).toHaveLength(2);
+
+      // Nothing deletes the files of an app that is there.
+      const { mark } = JSON.parse(
+        house.database
+          .query<{ content: string }, []>("SELECT content FROM app_records")
+          .get()!.content,
+      ).made as { mark: string };
+      const deletion: FolderJob = { kind: "delete", path: folder, mark };
+      const runs = house.installs.runFolderJob("home", "early", deletion);
+      expect(await runs.catch(String)).toContain(`still uses ${folder}`);
+      expect(await house.installs.findSecrets(["DENTEST_DIARY_PASSWORD"], mark)) //
+        .toEqual(new Map([["DENTEST_DIARY_PASSWORD", true]]));
+      expect(await house.installs.findSecrets(["DENTEST_DIARY_PASSWORD"], "x")) //
+        .toEqual(new Map([["DENTEST_DIARY_PASSWORD", false]]));
+
+      const removal = await house.ask<Removal>(`/api/apps/removal?id=${id}`);
+      expect(removal.data?.bytes).toBeGreaterThan(0);
+      expect(removal.data?.keptBecause).toBeUndefined();
+      const removed = await house.run("/api/apps/remove", {
+        id,
+        seen: removal.id,
+        deleteData: true,
+      });
+      expect(removed.problem).toBeUndefined();
+      expect(await house.file("komodo/apps.toml")).toBe(before);
+      expect(await shell(`ls -A ${place}`)).not.toContain("diary");
+      expect(await shell(`ls -A ${place}`)).toContain("dentest-single-reader");
+      expect(await komodo.client.read("ListVariables", {})).toEqual([]);
+      expect(await othersOnMachine("dentest-diary")).toEqual(others);
+
+      // A file that belongs to another app too stays, and so does everything else in it.
+      const reader = "home/dentest-single-reader";
+      const changes = await house.installs.planRemoval(reader, async (file) => {
+        const text = await house.file(file.replace(/^[^:]*:/, ""));
+        return text === undefined ? undefined : { file, version: "v", text };
+      });
+      expect(changes).toEqual([
+        {
+          file: gitFile(
+            "home/single",
+            "main",
+            "home/dentest-single-reader/compose.yaml",
+          ),
+          seen: "v",
+        },
+        { file: gitFile("home/single", "main", "komodo/apps.toml"), seen: "v" },
+      ]);
+    } finally {
+      await house.stop();
+    }
+  }, 600_000);
+
+  describe("folder jobs", () => {
+    let installs: AppInstalls;
+    const folder = `${testData}/jobs/films`;
+    const mark = "job-mark";
+    const make: FolderJob = {
+      kind: "make",
+      path: folder,
+      mark,
+      folders: ["config", "db"],
+      owner: "1000:1000",
+    };
+    const copies = `${testData}/snapshots/films`;
+    const copy: FolderJob = { kind: "copy-back", path: folder, from: copies };
+    const helper = `${nameOf("home", folder)}-job-1`;
+    const isThere = async () =>
+      (await inspect(helper, "{{.State.Running}}")) === "true";
+    const kill = async (afterMs: number) => {
+      const end = Date.now() + 20_000;
+      while (!(await isThere())) {
+        if (Date.now() > end) throw new Error("The job never ran.");
+      }
+      await Bun.sleep(afterMs);
+      await $`docker kill ${helper}`.quiet().nothrow();
+    };
+    const problemOf = (work: Promise<unknown>) =>
+      work.then(
+        () => "",
+        (error: Problem) => error.message,
+      );
+    /** What another den after a restart has. */
+    const nextDen = () =>
+      komodoDriver({
+        ...komodo,
+        machines,
+        repo: { name: "home/folders", provider: "git" },
+      }).installs!;
+
+    beforeAll(() => {
+      installs = nextDen();
+    });
+
+    test("a folder is made, measured, and deleted only with its mark", async () => {
+      const facts = await installs.runFolderJob("home", "make-1", make);
+      expect(facts.freeBytes).toBeGreaterThan(1e6);
+      expect(await shell(`stat -c '%n %u' ${folder}/*`)).toBe(
+        `${folder}/config 1000\n${folder}/db 1000`,
+      );
+      await installs.runFolderJob("home", "make-2", make);
+      const other: FolderJob = { ...make, mark: "other" };
+      expect(
+        await problemOf(installs.runFolderJob("home", "make-3", other)),
+      ).toContain("something else in");
+      await shell(`head -c 5000000 /dev/urandom > ${folder}/db/data`);
+      const [one, two] = await Promise.all(
+        ["a", "b"].map((id) =>
+          installs.runFolderJob("home", id, { kind: "measure", path: folder }),
+        ),
+      );
+      expect(one!.usedBytes).toBeWithin(5_000_000, 5_200_000);
+      expect(two).toEqual(one!);
+      const missing = installs.runFolderJob("home", "c", {
+        kind: "measure",
+        path: `${testData}/jobs/nothing`,
+      });
+      expect(await missing.catch((error: Problem) => error.status)).toBe(404);
+      const wrong: FolderJob = { kind: "delete", path: folder, mark: "other" };
+      expect(
+        await problemOf(installs.runFolderJob("home", "d", wrong)),
+      ).toContain("doesn't have the mark");
+      const right: FolderJob = { kind: "delete", path: folder, mark };
+      await installs.runFolderJob("home", "e", right);
+      expect(await shell(`ls -A ${testData}/jobs`)).toBe("");
+      await installs.runFolderJob("home", "e", right);
+      await installs.runFolderJob("home", "f", {
+        ...right,
+        path: `${testData}/none/films`,
+      });
+      expect(await helpersLeft(komodo)).toEqual({ stacks: [], containers: "" });
+    }, 120_000);
+
+    test("a copy back that is killed goes on, and the next den finds one that runs", async () => {
+      await shell(`rm -rf ${folder} ${copies}; mkdir -p ${copies}/db ${folder}/db
+echo old > ${copies}/db/data; echo new > ${folder}/db/data; echo ${mark} > ${folder}/.snakeden
+for i in $(seq 40); do head -c 40000000 /dev/urandom > ${copies}/db/$i; done; chown -R 999:999 ${copies}`);
+      const listing = (path: string) =>
+        shell(`cd ${path} && ls -ln db && md5sum db/*`);
+      const wanted = await listing(copies);
+      const run = (id: string, from = installs) =>
+        from.runFolderJob("home", id, copy);
+
+      for (const ms of [0, 150, 600]) {
+        const [problem] = await Promise.all([problemOf(run("copy")), kill(ms)]);
+        if (problem) expect(problem).toContain("was cut off");
+      }
+      expect(await installs.stopCopy!("home", "copy", folder)).toBeOneOf([
+        "untouched",
+        "replaced",
+      ]);
+
+      await shell(`rm -f ${folder}/.snakeden-restored`);
+      const first = problemOf(run("copy"));
+      await until("the job", isThere);
+      const next = nextDen();
+      expect(await problemOf(run("another", next))).toContain("still works");
+      expect(await problemOf(next.stopCopy!("home", "copy", folder))) //
+        .toContain("still works");
+      const second = run("copy", next);
+      await second;
+      await first;
+      expect(await listing(folder)).toBe(wanted);
+      expect(await shell(`cat ${folder}/.snakeden`)).toBe(mark);
+      expect(await next.stopCopy!("home", "copy", folder)).toBe("replaced");
+
+      await shell(`echo used > ${folder}/db/data`);
+      await run("copy");
+      expect(await shell(`cat ${folder}/db/data`)).toBe("used");
+      expect(await helpersLeft(komodo)).toEqual({ stacks: [], containers: "" });
+    }, 240_000);
+
+    test("the den takes away what an earlier one left, and hides it until then", async () => {
+      const left = nameOf("home", `${testData}/left/over`);
+      await komodo.client.write("CreateStack", {
+        name: left,
+        config: {
+          server_id: "home",
+          file_contents: `services: { job: { image: "python:3-alpine", command: ["true"], network_mode: none } }`,
+        },
+      });
+      await komodo.client.execute_and_poll("DeployStack", { stack: left });
+      expect((await installs.site("home")).takenNames).not.toContain(left);
+      const stopping = new AbortController();
+      const shown: string[] = [];
+      const running = komodoDriver({
+        ...komodo,
+        machines,
+        repo: { name: "home/folders", provider: "git" },
+      }).run((update) => {
+        for (const one of update.apps ?? []) shown.push(one.id);
+        for (const one of update.configSources ?? []) {
+          shown.push(...one.changes.map((change) => change.id));
+        }
+      }, stopping.signal);
+      await until("the helper to be gone", async () => {
+        const { stacks, containers } = await helpersLeft(komodo);
+        return stacks.length === 0 && containers === "";
+      });
+      expect(shown.join()).toContain("home/jellyfin");
+      expect(shown.join()).not.toContain(helperPrefix);
+      stopping.abort();
+      await running;
+    }, 60_000);
+
+    test("images are downloaded only when they are missing", async () => {
+      const image = "127.0.0.1:25055/dentest-diary:2.0";
+      await $`docker rmi -f ${image}`.quiet().nothrow();
+      await installs.fetchImages("home", [image, "python:3-alpine"]);
+      expect(await inspect(image, "{{.Id}}")).not.toBe("");
+      await installs.fetchImages("home", [image]);
+      const missing = installs.fetchImages("home", [
+        "127.0.0.1:25055/dentest-nothing:1",
+      ]);
+      expect(await problemOf(missing)).toMatch(/not found/);
+      expect(await helpersLeft(komodo)).toEqual({ stacks: [], containers: "" });
+    }, 60_000);
+  });
+
+  test("without what an install needs, the den says what is missing", async () => {
+    const { client } = komodo;
+    const site = async (repo: string, keys = komodo) =>
+      (
+        await komodoDriver({
+          ...keys,
+          machines,
+          repo: { name: repo, provider: "git" },
+        }).installs!.site("home")
+      ).problem;
+    expect(await site("home/nothing")).toContain("Add a first app by hand");
+    await client.write("UpdateResourceSync", {
+      id: "folders",
+      config: { resource_path: [] },
+    });
+    expect(await site("home/folders")).toContain('Open "Syncs" in Komodo');
+    const user = await client.write("CreateServiceUser", {
+      username: "limited",
+      description: "",
+    });
+    const keys = await client.write("CreateApiKeyForServiceUser", {
+      user_id: user._id!.$oid,
+      name: "den",
+    });
+    expect(await site("home/folders", { ...komodo, ...keys })).toContain(
+      "make the user of SnakeDen's key an admin",
+    );
+  }, 60_000);
+});

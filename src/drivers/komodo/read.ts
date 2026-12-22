@@ -14,6 +14,7 @@ import { translateAutomations } from "./automations.ts";
 import { lastFailure } from "./changes.ts";
 import { type ConfigNames, translateSync } from "./config.ts";
 import { composeFiles, type ConfigRepo, findUndeployed } from "./files.ts";
+import { helperPrefix } from "./jobs.ts";
 import type { Labels } from "./labels.ts";
 
 export type MachineEntry = { id: string; name: string; komodoServer: string };
@@ -60,10 +61,10 @@ export function createReader(
   async function readApps(): Promise<DriverUpdate> {
     const [
       serverList,
-      stacks,
-      services,
+      allStacks,
+      allServices,
       deployments,
-      containers,
+      allContainers,
       { alerts },
       fullStacks,
       gitRepos,
@@ -78,6 +79,12 @@ export function createReader(
       repo ? client.read("ListFullRepos", all) : [],
     ]);
     servers = serverList;
+    const isHelper = (name = "") => name.startsWith(helperPrefix);
+    const stacks = allStacks.filter(({ name }) => !isHelper(name));
+    const services = allServices.filter(({ stack_id }) =>
+      stacks.some(({ id }) => id === stack_id),
+    );
+    const containers = allContainers.filter(({ name }) => !isHelper(name));
     const usesSwarm = [...stacks, ...deployments].some(
       ({ info }) => info.swarm_id !== "",
     );
@@ -368,7 +375,7 @@ export function createReader(
       const { disks, startedAt } = stats.get(id) ?? {};
       return {
         id: machine.id,
-        capabilities: ["apps"],
+        capabilities: repo ? ["apps", "installs"] : ["apps"],
         online,
         cpuUse: now ? now.cpu_perc / 100 : undefined,
         memory: now ? usage(now.mem_used_gb, now.mem_total_gb) : undefined,
@@ -568,7 +575,7 @@ export function labelsInConfig(
 }
 
 /** Runs a few at a time, because each one makes a small server ask a machine. */
-async function inTurns<T>(items: T[], run: (item: T) => Promise<void>) {
+export async function inTurns<T>(items: T[], run: (item: T) => Promise<void>) {
   const queue = items.values();
   await Promise.all(
     Array.from({ length: 4 }, async () => {

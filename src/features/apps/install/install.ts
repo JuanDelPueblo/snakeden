@@ -3,7 +3,7 @@ import {
   Problem,
   type Progress,
 } from "../../../core/drivers.ts";
-import { hideInLog } from "../../../core/log.ts";
+import { hideInLog, logError } from "../../../core/log.ts";
 import type { Operation } from "../../../core/types.ts";
 import {
   type Context,
@@ -54,6 +54,8 @@ export async function startInstall(
   }
   // Choosing the app again also means the version that comes with it.
   records.allow(id);
+  // What came before was about another start of this app, and its data moves on now.
+  records.endNotes(id);
   records.save({
     id,
     machineId: request.machine,
@@ -64,6 +66,8 @@ export async function startInstall(
     stage: "installing",
     has: before?.has.filter((one) => one === "data" || one === "secrets") ?? [],
     made,
+    // Until the app runs, the data is still what these have written.
+    images: before?.images,
     dataBytes: before?.dataBytes,
   });
   return begin(context, id, title, passwords, false);
@@ -106,9 +110,23 @@ export async function continueInstall(
   return begin(context, id, title, passwords, true);
 }
 
-const hide = (passwords: Passwords) =>
-  // Hiding a very short one would hide half of the log.
-  hideInLog(Object.values(passwords).filter((value) => value.length > 3));
+/** Hiding a very short one would hide half of the log. */
+const shortestHidden = 4;
+
+/** A system can write a password in its error as it would be in JSON, even twice, or in an address. */
+function hide(passwords: Passwords): void {
+  const escape = (text: string) => JSON.stringify(text).slice(1, -1);
+  hideInLog(
+    Object.values(passwords)
+      .filter((value) => value.length >= shortestHidden)
+      .flatMap((value) => [
+        escape(escape(value)),
+        escape(value),
+        encodeURIComponent(value),
+        value,
+      ]),
+  );
+}
 
 function needInstall(context: Context, id: string): AppRecord & { made: Made } {
   const record = needRecord(context, id);
@@ -169,8 +187,20 @@ async function install(
 
   if (made.data) {
     progress.step("Making the folder for its data");
+    const isFirst = !needInstall(context, id).has.includes("data");
     change("data");
-    await makeData(made.data);
+    try {
+      await makeData(made.data);
+    } catch (error) {
+      const isRefused = error instanceof Problem && error.status === 409;
+      // Something else is there, and a removal must not take that for the data of this app.
+      if (isFirst && isRefused && !made.data.apart) {
+        const record = needInstall(context, id);
+        const has = record.has.filter((one) => one !== "data");
+        records.save({ ...record, has });
+      }
+      throw error;
+    }
   }
 
   progress.step("Saving it to Git");
@@ -230,7 +260,17 @@ async function install(
     try {
       await installs.addSecrets(values, mark);
     } catch (error) {
-      throw withoutSecrets(error, Object.values(values));
+      // What a system says about a refused password can repeat it, in any spelling.
+      const canLog = Object.values(values).every(
+        (value) => value.length >= shortestHidden,
+      );
+      logError(
+        `Couldn't save the passwords of ${title}`,
+        canLog ? error : "The reason may contain a short password.",
+      );
+      throw new Problem(
+        "The passwords couldn't be saved. The server log has the details.",
+      );
     }
   }
 
@@ -273,6 +313,11 @@ async function install(
       // The files came in one commit, so the others are there too. Someone may have changed them since.
       return [{ file, seen: own.version, text: compose }];
     }
+    if (own && made.commit) {
+      // Someone has corrected the settings since the den put them there.
+      change("files", { compose: own.text });
+      return [{ file, seen: own.version, text: own.text }];
+    }
     if (own) {
       throw new Problem(
         `Git has another file ${pathOf(file)} by now. Look at it, or remove this install.`,
@@ -301,13 +346,6 @@ function randomText(length: number): string {
     }
   }
   return text;
-}
-
-/** What a system says about a refused password can repeat it. */
-function withoutSecrets(error: unknown, values: string[]): unknown {
-  const text = error instanceof Error ? error.message : String(error);
-  if (!values.some((value) => text.includes(value))) return error;
-  return new Problem("The passwords couldn't be saved. Try again.");
 }
 
 /** The install is done by now. A missing name or certificate is something that only a person can solve. */

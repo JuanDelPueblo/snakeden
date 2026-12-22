@@ -1,259 +1,210 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import type { App, AppUndo, Operation } from "../src/core/types.ts";
-import type { Removal } from "../src/features/apps/install/shared.ts";
-import { expect, logIn, speakForDen, test, title } from "./app.ts";
+import type { App, AppUndo } from "../src/core/types.ts";
+import type { SettingsFile } from "../src/features/apps/settings-api.ts";
+import { expect, logIn, speakForDen, test as shared, title } from "./app.ts";
 
-const undo: AppUndo = {
-  id: "undo-1",
-  version: "1.9",
-  from: "2.0",
-  at: new Date().toISOString(),
-  restoresData: true,
-  leaves: ["/mnt/tank/photos"],
-};
-const wiki: App = {
-  id: "home-server/wiki",
-  machineId: "home-server",
-  name: "Wiki",
-  description: "Notes for the whole family",
-  state: "unhealthy",
-  services: [{ name: "app", image: "wiki:2.0", state: "unhealthy" }],
-  links: [{ label: "Open", url: "https://wiki.example.com" }],
-  updateAvailable: false,
-  actions: ["restart", "stop"],
-  dataBytes: 12e9,
-  removable: true,
-  undo,
-};
-const operation = (more: Partial<Operation>): Operation => ({
-  id: "0199-remove",
-  action: "remove",
-  title: "Remove Wiki",
-  target: { kind: "app", id: wiki.id, name: wiki.name },
-  status: "running",
-  steps: [{ title: "Stopping", status: "running" }],
-  startedAt: new Date().toISOString(),
-  ...more,
-});
-
-/** Opens the page of an app that only the test knows, and collects what is sent to an address. */
-async function openWiki(page: Page, app: Partial<App> = {}) {
-  const say = await speakForDen(page);
-  await logIn(page, "/apps/home-server/wiki");
-  const show = (next: Partial<App> = {}, operations: Operation[] = []) =>
-    say("/api/events", "state", {
-      apps: [{ ...wiki, ...app, ...next }],
-      installs: [],
-      operations,
+/** A new den for each test, because these take apps away that others count on. */
+const test = shared.extend<{ den: string }>({
+  den: async ({ browserName: _ }, use, { parallelIndex, project }) => {
+    const { port } = new URL(project.use.baseURL!);
+    const url = `http://localhost:${Number(port) + 20 + parallelIndex}`;
+    const folder = await mkdtemp(join(tmpdir(), "snakeden-"));
+    const server = spawn("bun", ["dist/main.js"], {
+      env: {
+        ...process.env,
+        NODE_ENV: "production",
+        SAMPLE: "homelab",
+        PORT: new URL(url).port,
+        DEN_URL: url,
+        DEN_PASSWORD: "snakeden-sample",
+        DEN_SESSION_KEY: "only for tests, never for a real homelab",
+        DEN_DATA: folder,
+        HTTPS_PROXY: "http://127.0.0.1:9",
+        https_proxy: "http://127.0.0.1:9",
+      },
     });
-  await show();
-  await expect(title(page, "Wiki")).toBeVisible();
-  return { say, show };
-}
+    try {
+      await expect
+        .poll(() => {
+          if (server.exitCode !== null) throw new Error("The den stopped.");
+          return fetch(`${url}/api/health`)
+            .then(({ ok }) => ok)
+            .catch(() => false);
+        })
+        .toBe(true);
+      await use(url);
+    } finally {
+      if (server.exitCode === null) {
+        const stopped = once(server, "exit");
+        server.kill();
+        await stopped;
+      }
+      await rm(folder, { recursive: true, force: true });
+    }
+  },
+});
+test.setTimeout(60_000);
 
-async function answer(page: Page, path: string, status: number, json: unknown) {
-  const bodies: unknown[] = [];
-  await page.route(`**${path}`, (route) => {
-    bodies.push(route.request().postDataJSON());
-    return route.fulfill({ status, json });
-  });
-  return bodies;
-}
+/** Long enough for a change with all of its steps. */
+const change = { timeout: 30_000 };
+const button = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true });
 
-test("after a bad update, going back comes first and says what is lost", async ({
+test("a bad update is taken back, and its version stays out until it's allowed", async ({
   page,
+  den,
 }) => {
-  const bodies = await answer(page, "/api/apps/undo", 409, {
-    problem: "Not now.",
-  });
-  const { show } = await openWiki(page);
-  const card = page.getByRole("region", { name: "Go back to 1.9" });
-  await expect(card).toContainText(/goes back to .+ today too\. What was/);
-  await expect(card).toContainText(
-    "The files in /mnt/tank/photos stay as they are.",
-  );
+  await logIn(page, `${den}/apps/home-server/paperless-ngx`);
+  const card = page.getByRole("region", { name: "Go back to 2.20.2" });
+  await expect(card).toContainText(/goes back to .+\. What was added since/);
+  // It comes before everything else that could be done.
   await expect(page.getByRole("heading", { level: 2 }).nth(1)).toHaveText(
-    "Go back to 1.9",
+    "Go back to 2.20.2",
   );
-
-  await card.getByRole("button", { name: "Go back" }).click();
-  const question = page.getByRole("alertdialog", { name: "Go back to 1.9?" });
-  await expect(question).toContainText("Wiki goes from 2.0 to 1.9");
+  await button(page, "Go back").click();
+  const question = page.getByRole("alertdialog", {
+    name: "Go back to 2.20.2?",
+  });
+  await expect(question).toContainText(
+    "Paperless-ngx goes from 2.20.3 to 2.20.2",
+  );
   await expect(question).toContainText("What was added since is lost.");
   await question.getByRole("button", { name: "Go back" }).click();
-  await expect(question.getByRole("alert")).toContainText("Not now.");
-  expect(bodies).toEqual([{ id: wiki.id, undo: "undo-1" }]);
-  await question.getByRole("button", { name: "Cancel" }).click();
 
-  await show({ undo: { ...undo, restoresData: false } });
-  await expect(card).toContainText("The app's data stays as it is.");
-  await expect(card).not.toContainText("lost");
+  await expect(page.getByText("Putting its data back")).toBeVisible(change);
+  await expect(card).toBeHidden();
+  await expect(button(page, "Start app")).toBeHidden();
+  await expect(page.getByText("Paperless-ngx went back to 2.20.2")).toBeVisible(
+    change,
+  );
+
+  const blocked = page.getByText("You went back from this version.");
+  await expect(blocked).toBeVisible();
+  await button(page, "Allow this version").click();
+  await expect(blocked).toBeHidden();
+  await expect(page.getByText("Update ready")).toBeVisible();
 });
 
-test("going back that stopped in the middle can only go on", async ({
+test("an update that breaks its app offers the way back, and names what stays", async ({
   page,
+  den,
 }) => {
-  const bodies = await answer(page, "/api/apps/undo", 409, {
-    problem: "Not now.",
-  });
-  await openWiki(page, {
-    state: "stopped",
-    services: [],
-    actions: ["start"],
-    undo: { ...undo, unfinished: true },
-  });
-  await expect(
-    page.getByText("Wiki hasn't gone back to 1.9 yet"),
-  ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Start app" })).toBeHidden();
-  await page.getByRole("button", { name: "Continue going back" }).click();
-  await expect(page.getByText("Not now.")).toBeVisible();
-  expect(bodies).toEqual([{ id: wiki.id, undo: "undo-1" }]);
-});
-
-test("a version that someone went back from can be allowed again", async ({
-  page,
-}) => {
-  const bodies = await answer(page, "/api/apps/allow", 200, {});
-  await openWiki(page, {
-    state: "running",
-    undo: undefined,
-    updates: [
-      {
-        id: "example/homelab#7",
-        commit: "abc",
-        url: "https://github.com/example/homelab/pull/7",
-        changes: [{ service: "app", from: "1.9", to: "2.0" }],
-        major: true,
-        hasNotes: false,
-        blocked: true,
-        problem: "You went back from this version.",
-      },
-    ],
-  });
-  await expect(page.getByText("You went back from this version.")) //
-    .toBeVisible();
-  await page.getByRole("button", { name: "Allow this version" }).click();
-  await expect
-    .poll(() => bodies)
-    .toEqual([{ id: wiki.id, update: "example/homelab#7" }]);
-});
-
-test("a bad update of the real den is taken back, and its version stays out", async ({
-  page,
-  isMobile,
-}) => {
-  test.skip(isMobile, "Both sizes share one den.");
-  test.setTimeout(90_000);
-  await logIn(page, "/apps/home-server/immich");
-  await page.getByRole("button", { name: "Update app" }).click();
+  await logIn(page, `${den}/apps/home-server/immich`);
+  await button(page, "Update app").click();
   await page
     .getByRole("alertdialog", { name: "Update Immich?" })
     .getByRole("button", { name: "Update app" })
     .click();
   const card = page.getByRole("region", { name: "Go back to v2.4.1" });
-  await expect(card.getByRole("button", { name: "Go back" })).toBeEnabled({
-    timeout: 30_000,
-  });
+  await expect(card.getByRole("button", { name: "Go back" })).toBeEnabled(
+    change,
+  );
   await expect(page.getByText("Unhealthy").first()).toBeVisible();
-  await expect(card).toContainText("/mnt/tank/photos stay as they are.");
-
-  await card.getByRole("button", { name: "Go back" }).click();
-  await page
-    .getByRole("alertdialog", { name: "Go back to v2.4.1?" })
-    .getByRole("button", { name: "Go back" })
-    .click();
-  await expect(page.getByText("Taking Immich back to v2.4.1")).toBeVisible();
-  await expect(card).toBeHidden();
-  await expect(page.getByText("Putting its data back")).toBeVisible({
-    timeout: 20_000,
-  });
-  await expect(page.getByRole("button", { name: "Start app" })).toBeHidden();
-  await expect(page.getByText("Immich went back to v2.4.1")).toBeVisible({
-    timeout: 45_000,
-  });
-  await expect(card).toBeHidden();
-  await expect(page.getByText("You went back from this version.")) //
-    .toBeVisible();
-  await page.getByRole("button", { name: "Allow this version" }).click();
-  await expect(page.getByText("You went back from this version.")) //
-    .toBeHidden();
+  await expect(card).toContainText(
+    "The files in /mnt/tank/photos stay as they are.",
+  );
 });
 
-const removal: Removal = {
-  id: "seen-1",
-  files: ["home-server/wiki/compose.yaml"],
-  data: { bytes: 12e9 },
-  secrets: 1,
-};
+test("without a whole copy of the data, only the version goes back", async ({
+  page,
+  den,
+}) => {
+  await logIn(page, `${den}/apps/home-server/nextcloud`);
+  await button(page, "Update app").click();
+  await page
+    .getByRole("alertdialog", { name: "Update Nextcloud?" })
+    .getByRole("button", { name: "Update app" })
+    .click();
+  await expect(page.getByText("Nextcloud updated")).toBeVisible(change);
+  const card = page.getByRole("region", { name: "Go back to 32-apache" });
+  await expect(card).toContainText("The app's data stays as it is.");
+  await expect(card).not.toContainText("lost");
+});
+
+/** Finishes the install that the den starts with, so that there is an app of its own. */
+async function openLinkding(page: Page, den: string) {
+  await logIn(page, `${den}/apps/cloud-server/linkding`);
+  await button(page, "Try again").click();
+  await expect(button(page, "Remove app")).toBeEnabled(change);
+  await button(page, "Remove app").click();
+  const question = page.getByRole("alertdialog", { name: "Remove Linkding?" });
+  const keep = question.getByRole("radio", { name: "Keep its data" });
+  await expect(keep).toBeChecked();
+  return question;
+}
 
 test("removing keeps the data unless someone chooses otherwise", async ({
   page,
+  den,
 }) => {
-  const bodies = await answer(page, "/api/apps/remove", 200, operation({}));
-  await answer(page, "/api/apps/removal?*", 200, removal);
-  const { say, show } = await openWiki(page);
-  const remove = page.getByRole("button", { name: "Remove app" });
-  const question = page.getByRole("alertdialog", { name: "Remove Wiki?" });
-
-  await remove.click();
-  await expect(question.getByRole("radio", { name: "Keep its data" })) //
-    .toBeChecked();
+  const question = await openLinkding(page, den);
   await question.getByRole("button", { name: "Remove app" }).click();
   await expect(question).toBeHidden();
+  await expect(page.getByText("Removed, data kept")).toBeVisible(change);
+  await page.getByRole("main").getByRole("link", { name: "Apps" }).click();
+  await expect(page.getByText("16 apps")).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Kept data" }).getByText("Linkding"),
+  ).toBeVisible();
+});
 
-  await remove.click();
+test("an app that is removed with its data says so and leads to the others", async ({
+  page,
+  den,
+}) => {
+  const question = await openLinkding(page, den);
   await question
-    .getByRole("radio", { name: "Delete its data too (12 GB)" })
+    .getByRole("radio", { name: /^Delete its data too \(/ })
     .check();
   await question.getByRole("button", { name: "Remove app and data" }).click();
-  await expect(question).toBeHidden();
-  expect(bodies).toEqual([
-    { id: wiki.id, seen: "seen-1", deleteData: false },
-    { id: wiki.id, seen: "seen-1", deleteData: true },
-  ]);
-
-  await show({ state: "stopped" }, [operation({})]);
-  await expect(page.getByText("Stopping")).toBeVisible();
-  await expect(remove).toBeDisabled();
-  await say("/api/events", "state", {
-    apps: [],
-    operations: [
-      operation({
-        status: "succeeded",
-        steps: [{ title: "Stopping", status: "succeeded" }],
-        finishedAt: new Date().toISOString(),
-      }),
-    ],
-  });
-  await expect(page.getByText("Wiki was removed")).toBeVisible();
+  await expect(page.getByText("Linkding was removed")).toBeVisible(change);
   await page.getByRole("link", { name: "Go to Apps" }).click();
   await expect(title(page, "Apps")).toBeVisible();
+  await expect(page.getByText("16 apps")).toBeVisible();
+  await expect(page.getByText("Linkding")).toHaveCount(0);
 });
 
 test("a removal that isn't what the person saw is asked about again", async ({
   page,
+  den,
   isMobile,
 }) => {
-  let bytes = 12e9;
-  await page.route("**/api/apps/removal?*", (route) =>
-    route.fulfill({
-      json: { ...removal, id: `seen-${bytes}`, data: { bytes } },
-    }),
-  );
-  await answer(page, "/api/apps/remove", 409, { problem: "It has changed." });
-  await openWiki(page);
-  await page.getByRole("button", { name: "Remove app" }).click();
-  const question = page.getByRole("alertdialog", { name: "Remove Wiki?" });
+  const question = await openLinkding(page, den);
   await question.getByRole("radio", { name: /^Delete its data/ }).check();
-  bytes = 20e9;
+
+  // Somebody saves other settings while the question is open.
+  const id = "cloud-server/linkding";
+  const settings = `${den}/api/apps/settings`;
+  const found = await page.request.get(`${settings}?id=${id}`);
+  const { files } = (await found.json()) as { files: SettingsFile[] };
+  const saved = await page.request.post(settings, {
+    headers: { origin: den },
+    data: {
+      id,
+      files: files.map(({ file, version, text }) => ({
+        file,
+        seen: version,
+        text: `${text}# Changed\n`,
+      })),
+    },
+  });
+  expect(saved.status()).toBe(200);
+  await expect(
+    page.getByText("Changed the settings of Linkding").first(),
+  ).toBeAttached(change);
+
   await question.getByRole("button", { name: "Remove app and data" }).click();
   await expect(question.getByRole("alert")).toContainText(
     "Something has changed.",
   );
   await expect(
-    question.getByRole("radio", { name: "Delete its data too (20 GB)" }),
-  ).not.toBeChecked();
+    question.getByRole("radio", { name: "Keep its data" }),
+  ).toBeChecked();
   if (!isMobile) return;
   // The question lies over the page, so Back closes it.
   await page.evaluate(() => dispatchEvent(new PopStateEvent("popstate")));
@@ -262,16 +213,121 @@ test("a removal that isn't what the person saw is asked about again", async ({
 
 test("data that can't be deleted says why, and offers no choice", async ({
   page,
+  den,
 }) => {
-  await answer(page, "/api/apps/removal?*", 200, {
-    ...removal,
-    data: { bytes: 12e9, keptBecause: "SnakeDen didn't install this app." },
-  });
-  await openWiki(page);
-  await page.getByRole("button", { name: "Remove app" }).click();
-  const question = page.getByRole("alertdialog", { name: "Remove Wiki?" });
+  await logIn(page, `${den}/apps/home-server/grafana`);
+  await button(page, "Remove app").click();
+  const question = page.getByRole("alertdialog", { name: "Remove Grafana?" });
   await expect(question).toContainText(
-    "Its data stays. SnakeDen didn't install this app.",
+    "Its data stays. SnakeDen didn't install this app",
   );
   await expect(question.getByRole("radio")).toHaveCount(0);
+  await question.getByRole("button", { name: "Remove app" }).click();
+  await expect(page.getByText("Grafana was removed")).toBeVisible(change);
 });
+
+// The pretend homelab can't stop in the middle of going back, and nobody else merges anything there.
+
+const undo: AppUndo = {
+  id: "undo-1",
+  version: "1.9",
+  from: "2.0",
+  at: new Date().toISOString(),
+  restoresData: true,
+};
+const wiki: App = {
+  id: "home-server/wiki",
+  machineId: "home-server",
+  name: "Wiki",
+  state: "running",
+  services: [{ name: "app", image: "wiki:1.9", state: "running" }],
+  links: [],
+  updateAvailable: false,
+  actions: ["restart", "stop"],
+  removable: true,
+};
+
+/** Shows an app that only the test knows, and collects what is sent to an address. */
+async function openWiki(page: Page, app: Partial<App>, path: string) {
+  const bodies: unknown[] = [];
+  await page.route(`**${path}`, (route) => {
+    bodies.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, json: { problem: "Not now." } });
+  });
+  const say = await speakForDen(page);
+  await logIn(page, "/apps/home-server/wiki");
+  await say("/api/events", "state", {
+    apps: [{ ...wiki, ...app }],
+    installs: [],
+    operations: [],
+  });
+  await expect(title(page, "Wiki")).toBeVisible();
+  return bodies;
+}
+
+shared(
+  "going back that stopped in the middle can only go on",
+  async ({ page }) => {
+    const bodies = await openWiki(
+      page,
+      {
+        state: "stopped",
+        services: [],
+        actions: ["start"],
+        undo: { ...undo, unfinished: true },
+      },
+      "/api/apps/undo",
+    );
+    await expect(
+      page.getByText("Wiki hasn't gone back to 1.9 yet"),
+    ).toBeVisible();
+    await expect(button(page, "Start app")).toBeHidden();
+    await button(page, "Continue going back").click();
+    await expect(page.getByText("Not now.")).toBeVisible();
+    expect(bodies).toEqual([{ id: wiki.id, undo: "undo-1" }]);
+  },
+);
+
+shared(
+  "going back can be given up, and the page says what is left",
+  async ({ page }) => {
+    const bodies = await openWiki(
+      page,
+      { state: "stopped", services: [], undo: { ...undo, unfinished: true } },
+      "/api/apps/undo/stop",
+    );
+    await button(page, "Stop going back").click();
+    const question = page.getByRole("alertdialog", {
+      name: "Stop going back?",
+    });
+    await expect(question).toContainText("Wiki stays on 2.0");
+    await question.getByRole("button", { name: "Stop going back" }).click();
+    await expect(question.getByRole("alert")).toContainText("Not now.");
+    expect(bodies).toEqual([{ id: wiki.id, undo: "undo-1" }]);
+
+    const text = "The data of Wiki wasn't changed. Git has version 2.0.";
+    await page.route("**/api/apps/undo/stop", (route) =>
+      route.fulfill({ json: { text } }),
+    );
+    await question.getByRole("button", { name: "Stop going back" }).click();
+    await expect(question).toBeHidden();
+    await expect(page.getByText(text)).toBeVisible();
+  },
+);
+
+shared(
+  "a blocked version that came into Git without a proposal can be allowed",
+  async ({ page }) => {
+    const blocked = [
+      { service: "app", version: "2.0" },
+      { service: "worker", version: "2.0" },
+    ];
+    const bodies = await openWiki(page, { blocked }, "/api/apps/allow");
+    const card = page.getByRole("region", { name: "Version on hold" });
+    await expect(card.getByText("2.0", { exact: true })).toBeVisible();
+    await expect(card).toContainText("You went back from this version.");
+    await button(page, "Allow this version").click();
+    await expect(page.getByText("Not now.")).toBeVisible();
+    expect(bodies).toEqual([{ id: wiki.id, blocked }]);
+  },
+);

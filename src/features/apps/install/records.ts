@@ -21,6 +21,8 @@ export type AppRecord = {
   /** Missing for an app that the den didn't install and only removes. */
   made?: Made;
   removal?: RemovalRecord;
+  /** What its parts ran last, by service. Data that stays was written by these. */
+  images?: Record<string, string>;
   /** When it was last measured. */
   dataBytes?: number;
 };
@@ -67,6 +69,8 @@ export type RemovalRecord = {
   job: string;
   /** The deletion was begun, so nobody can say how much there was. */
   isDeleting?: true;
+  /** The data was refused to be deleted at least once. */
+  hasFailed?: true;
 };
 
 /** One update that the den made, with what is needed to take it back. */
@@ -90,6 +94,8 @@ export type UndoNote = {
   bytes?: number;
   /** Git has the new version for sure. */
   isInGit?: true;
+  /** A part of the app ran the new version, healthy or not, so the data may have changed for it. */
+  hasRun?: true;
   /** The app ran the new version and was healthy. */
   worked?: true;
   /** It can't be taken back anymore. Its copies may still be there. */
@@ -99,9 +105,9 @@ export type UndoNote = {
     phase: "blocked" | "saved" | "restored" | "committed";
     /** From here until the data is back, nothing may start the app. */
     isDown?: true;
-    /** Names the copy of the data from before it is replaced. */
-    saved: string;
     job: string;
+    /** The job that puts the data back was begun, so it may have replaced the files. */
+    isCopying?: true;
     /** The copy is shown as a folder that has to be closed again. */
     isOpen?: true;
     commit?: string;
@@ -212,18 +218,37 @@ export class Records {
     this.publish();
   }
 
+  /** Ends every offer to go back to an older version of this app. */
+  endNotes(appId: string): void {
+    for (const note of this.notes(appId)) {
+      if (!note.isOver) this.saveNote({ ...note, isOver: true });
+    }
+  }
+
+  /** The storage of this machine has let the den take a copy, so it has the rights for that. */
+  tookCopy(machineId: string): void {
+    this.database
+      .query(
+        "INSERT OR REPLACE INTO preferences (key, value) VALUES (?, 'yes')",
+      )
+      .run(`copies ${machineId}`);
+  }
+
+  hasTakenCopy(machineId: string): boolean {
+    return (
+      this.database
+        .query("SELECT value FROM preferences WHERE key = ?")
+        .get(`copies ${machineId}`) !== null
+    );
+  }
+
   /** Only its data and passwords are left, because the app was removed here or somewhere else. */
   isLeft({ id, stage, since }: AppRecord): boolean {
     if (stage === "kept") return true;
     // A new app takes a moment to show up.
     const isNew = Date.now() - Date.parse(since) < 10 * 60_000;
     if (stage !== "installed" || isNew || this.working.has(id)) return false;
-    try {
-      return this.state.find("apps", id) === undefined;
-    } catch {
-      // The system that would know hasn't answered yet.
-      return false;
-    }
+    return this.isGone(id);
   }
 
   /** Marks the app as being worked on while `work` runs. */
@@ -277,22 +302,28 @@ export class Records {
     const records = this.all();
     const undo = new Map<string, AppUndo>();
     const held = new Map<string, string>();
+    const goingBack = new Set<string>();
     for (const app of this.state.read().apps) {
-      const notes = this.notes(app.id);
-      this.endReplaced(app, notes);
+      this.watch(app);
       const note = this.offered(app);
-      if (note?.images) undo.set(app.id, this.describeUndo(note));
+      if (note?.images) undo.set(app.id, this.describeUndo(app, note));
+      if (note?.undo) goingBack.add(app.id);
     }
     for (const { content } of this.database
       .query<Row, []>("SELECT content FROM app_undo")
       .all()) {
-      const { appId, isOver, undo: started } = JSON.parse(content) as UndoNote;
-      if (!isOver && started?.isDown) {
-        held.set(
-          appId,
-          "This app is going back to an older version. Finish that first.",
-        );
+      const note = JSON.parse(content) as UndoNote;
+      const { appId, isOver, undo: started } = note;
+      if (isOver || !started?.isDown) continue;
+      if (!this.working.has(appId) && this.isGone(appId)) {
+        this.write({ ...note, isOver: true });
+        continue;
       }
+      goingBack.add(appId);
+      held.set(
+        appId,
+        "This app is going back to an older version. Finish or stop that first.",
+      );
     }
     for (const { id, title, stage, has } of records) {
       const isThere = has.includes("app") || has.includes("files");
@@ -310,9 +341,11 @@ export class Records {
         ),
       ),
       held,
+      goingBack,
     };
     const json = JSON.stringify([
       next.installs,
+      [...goingBack],
       ...[next.undo, next.blocked, next.dataBytes, next.held].map((map) => [
         ...map,
       ]),
@@ -322,24 +355,55 @@ export class Records {
     this.state.setRecords(next);
   }
 
-  /** An update that somebody made elsewhere ends every offer for good. */
-  private endReplaced(app: App, notes: UndoNote[]): void {
-    if (this.working.has(app.id)) return;
-    for (const note of notes) {
-      if (note.isOver || note.undo?.isDown) continue;
-      if (compareImages(app, note) !== "other") continue;
-      // One that never got into Git says nothing about what runs now.
-      if (!note.isInGit) continue;
+  /** Without publishing it. */
+  private write(note: UndoNote): void {
+    this.database
+      .query("UPDATE app_undo SET content = ? WHERE id = ?")
+      .run(JSON.stringify(note), note.id);
+  }
+
+  /** Notes what an app runs now, whoever started it. */
+  private watch(app: App): void {
+    const record = this.get(app.id);
+    const images = runningImages(app);
+    if (
+      record?.made &&
+      images &&
+      ["installing", "installed"].includes(record.stage) &&
+      !Bun.deepEquals(images, record.images)
+    ) {
       this.database
-        .query("UPDATE app_undo SET content = ? WHERE id = ?")
-        .run(JSON.stringify({ ...note, isOver: true }), note.id);
+        .query("UPDATE app_records SET content = ? WHERE app_id = ?")
+        .run(JSON.stringify({ ...record, images }), app.id);
+    }
+    for (const note of this.notes(app.id)) {
+      if (note.isOver || note.undo?.isDown) continue;
+      const runs = compareImages(app, note);
+      if (runs === "new" && !note.hasRun) this.write({ ...note, hasRun: true });
+      // An update that somebody made elsewhere ends every offer for good. One that never got into Git
+      // says nothing about what runs now.
+      if (runs === "other" && note.isInGit && !this.working.has(app.id)) {
+        this.write({ ...note, isOver: true });
+      }
     }
   }
 
-  private describeUndo(note: UndoNote): AppUndo {
-    const { id, at, images = {}, restoresData, leaves, undo } = note;
+  private isGone(appId: string): boolean {
+    try {
+      return this.state.find("apps", appId) === undefined;
+    } catch {
+      // The system that would know hasn't answered yet.
+      return false;
+    }
+  }
+
+  /** What going back would do now. Its id is another one as soon as it does something else. */
+  describeUndo(app: App, note: UndoNote): AppUndo {
+    const { id, at, images = {}, leaves, undo } = note;
+    const restoresData = note.restoresData && !neverRan(app, note);
+    const isLess = restoresData !== note.restoresData;
     return {
-      id,
+      id: isLess ? `${id} version` : id,
       version: versionWords(images, "from"),
       from: versionWords(images, "to"),
       at,
@@ -381,6 +445,30 @@ export class Records {
       },
     ];
   }
+}
+
+/** Every part is there and still runs the old version, so its data is what people work with. */
+export function neverRan(app: App, note: UndoNote): boolean {
+  if (note.hasRun || note.worked || note.undo || !note.images) return false;
+  const areThere = Object.keys(note.images).every((service) =>
+    app.services.some(
+      ({ name, image }) =>
+        name === service && image && !image.startsWith("sha256:"),
+    ),
+  );
+  return areThere && compareImages(app, note) === "old";
+}
+
+/** Undefined when nobody can tell the version of every part. */
+export function runningImages({
+  services,
+}: App): Record<string, string> | undefined {
+  const isKnown = services.every(
+    ({ image }) => image && !image.startsWith("sha256:"),
+  );
+  return services.length > 0 && isKnown
+    ? Object.fromEntries(services.map(({ name, image }) => [name, image]))
+    : undefined;
 }
 
 /** Whether the parts of an app run the old images of an update, at least one new one, or others. */

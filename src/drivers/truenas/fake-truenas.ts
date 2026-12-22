@@ -21,7 +21,11 @@ export { FakeError };
 
 type Row = Record<string, unknown>;
 type Method = (...params: never[]) => unknown;
-type Client = { authenticated: boolean; subscriptions: Set<string> };
+type Client = {
+  authenticated: boolean;
+  roles: string[];
+  subscriptions: Set<string>;
+};
 
 const date = (iso: string) => ({ $date: Date.parse(iso) });
 
@@ -81,6 +85,8 @@ export function startFakeTrueNas(certificate: Certificate) {
         ? { response_type, user_info: null, authenticator: "LEVEL_1" }
         : { response_type };
     },
+    // plugins/auth.py, `me`. The roles are those of the connection, so `answer` adds them.
+    "auth.me": () => ({ pw_name: state.username }),
     // service/core_service.py
     "core.ping": () => "pong",
     "core.subscribe": () => crypto.randomUUID(),
@@ -188,14 +194,22 @@ export function startFakeTrueNas(certificate: Certificate) {
         socket.send(JSON.stringify({ jsonrpc: "2.0", error, id }));
         return;
       }
-      checkRole(state, method);
+      checkRole(socket.data.roles, method);
       let result = await run(...(params as never[]));
+      if (method === "auth.me") {
+        // Python's sets look like this (ejson.py in truenas/api_client).
+        const roles = { $set: ["READONLY_ADMIN", ...socket.data.roles] };
+        result = { ...(result as Row), privilege: { roles } };
+      }
       if (method.endsWith(".query") || method === "core.get_jobs") {
         result = query(result as Row[], params);
       }
       if (method === "auth.login_ex") {
         const { response_type } = result as { response_type: string };
-        socket.data.authenticated = response_type === "SUCCESS";
+        if (response_type === "SUCCESS") {
+          socket.data.authenticated = true;
+          socket.data.roles = [...state.roles];
+        }
       }
       if (method === "core.subscribe") {
         socket.data.subscriptions.add(String(params[0]));
@@ -233,7 +247,11 @@ export function startFakeTrueNas(certificate: Certificate) {
         return new Response("Not found", { status: 404 });
       }
       connections++;
-      const data = { authenticated: false, subscriptions: new Set<string>() };
+      const data: Client = {
+        authenticated: false,
+        roles: [],
+        subscriptions: new Set(),
+      };
       return server.upgrade(request, { data })
         ? undefined
         : new Response("Upgrade required", { status: 426 });

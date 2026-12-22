@@ -2,6 +2,7 @@ import type { Types } from "komodo_client";
 import type { ConfigChange, ConfigSource } from "../../core/types.ts";
 import { usefulPart } from "./changes.ts";
 import { unifiedDiff } from "../../core/unified-diff.ts";
+import { helperPrefix } from "./jobs.ts";
 import { readableName } from "./labels.ts";
 
 export type ConfigNames = {
@@ -46,7 +47,9 @@ function changes(
 ): ConfigChange[] {
   const found: ConfigChange[] = [];
   for (const { target, data } of info.resource_updates ?? []) {
-    found.push(change(target.type, target.id, data, names));
+    const one = change(target.type, target.id, data, names);
+    // Komodo would remove whatever isn't in Git, but nobody has to know about the den's own helpers.
+    if (!one.id.startsWith(`Stack/${helperPrefix}`)) found.push(one);
   }
   for (const data of info.variable_updates ?? []) {
     found.push(change("Variable", "", data, names));

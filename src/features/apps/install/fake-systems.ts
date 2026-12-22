@@ -69,6 +69,12 @@ export class Systems {
   usedBytes = 1000;
   freeBytes = 1e12;
   otherUsers: string[] = [];
+  /** The storage system lets the den take copies. */
+  canCopy = true;
+  /** The storage system never answers, so it knows nothing about the rights either. */
+  isStorageAway = false;
+  /** The copy is complete, and the job ended before it was in place. */
+  isHalfSwapped = false;
   /** Other changes in Git that the app doesn't run. */
   undeployed?: { id: string; images?: Record<string, string> };
   /** A problem that a call always has, by its name. */
@@ -273,6 +279,13 @@ export class Systems {
         })),
       usersOf: (_, path) => this.call("usersOf", () => this.usersOf(path)),
       fetchImages: () => this.call("fetchImages", () => {}),
+      stopCopy: (_, id) =>
+        this.call("stopCopy", () => {
+          if (this.isHalfSwapped) {
+            throw new Problem("Its data is only half back. Go on.", 409);
+          }
+          return this.jobs.has(id) ? "replaced" : "untouched";
+        }),
       runFolderJob: (_, id, job) =>
         this.call(job.kind, () => {
           const known = this.jobs.get(id);
@@ -471,7 +484,12 @@ export class Systems {
       id: "fake-storage",
       name: "Storage",
       dataOf: machine.id,
-      run: (report, signal) => this.follow(report, signal, () => ({})),
+      run: (report, signal) =>
+        this.isStorageAway
+          ? new Promise((resolve) =>
+              signal.addEventListener("abort", () => resolve()),
+            )
+          : this.follow(report, signal, () => ({})),
       dataPlaces: () =>
         this.call("dataPlaces", () => [
           { id: "tank/apps", path: "/mnt/tank/apps", freeBytes: 1e12 },
@@ -498,7 +516,10 @@ export class Systems {
       findData: (name, folders) =>
         this.call("findData", () => {
           const data = datasets.get(`tank/apps/${name}`);
-          return data && folders.some((one) => one.startsWith(`${data.path}/`))
+          return this.canCopy &&
+            !this.isStorageAway &&
+            data &&
+            folders.some((one) => one.startsWith(`${data.path}/`))
             ? plain(data)
             : undefined;
         }),

@@ -11,7 +11,7 @@ import { type LiveState, sameImage } from "../../../core/state.ts";
 import type { App } from "../../../core/types.ts";
 import type { Context } from "./context.ts";
 import { type ImageSteps, imagesIn } from "./images.ts";
-import { isBelow } from "./own-compose.ts";
+import { isBelow } from "./folders.ts";
 import { compareImages, type UndoNote } from "./records.ts";
 
 /** What the den does around an update, so that it can be taken back. */
@@ -20,6 +20,8 @@ export type Tracked = {
   before: (progress: Progress) => Promise<void>;
   /** Git has the new version. */
   accepted: () => void;
+  /** The app runs it, healthy or not, so its data may have changed for it. */
+  arrived: () => void;
   /** The app runs it and is healthy. */
   worked: () => Promise<void>;
 };
@@ -46,6 +48,12 @@ export function trackUpdate(
 
   return {
     async before(progress) {
+      const place = storage
+        ? await findData(installs, storage, app.id)
+        : undefined;
+      if (storage && !place?.data) refuseWithoutStorage(context, app, storage);
+      // Nothing can be kept, so this update is none of the den's business. Git may even be away.
+      if (!version && !place?.data) return;
       const found = await findImages(state, app, version);
       const now = findNow(state, app);
       const [last] = records.notes(app.id);
@@ -68,9 +76,6 @@ export function trackUpdate(
             !note.undo &&
             isSameGoal(note, found, version),
         );
-      const place = storage
-        ? await findData(installs, storage, app.id)
-        : undefined;
       const note: UndoNote = same ?? {
         id: Bun.randomUUIDv7(),
         appId: app.id,
@@ -100,6 +105,7 @@ export function trackUpdate(
       records.saveNote({ ...note, snapshots: [...note.snapshots, snapshot] });
       const facts = await storage.measureData(data);
       await storage.takeSnapshot(data, snapshot);
+      records.tookCopy(app.machineId);
       change({
         at,
         data,
@@ -112,11 +118,32 @@ export function trackUpdate(
 
     accepted: () => void change({ isInGit: true }),
 
+    arrived: () => void change({ isInGit: true, hasRun: true }),
+
     async worked() {
       const note = change({ isInGit: true, worked: true });
       if (note) await cleanUp(context, app, note);
     },
   };
+}
+
+/**
+ * A storage system that hasn't answered since the den started can't say whether copies are allowed there.
+ * Where the den has taken one before, they are.
+ */
+function refuseWithoutStorage(
+  { records, den }: Context,
+  app: App,
+  storage: DataDriver,
+): void {
+  const { connections, machines } = den.state.read();
+  const connection = connections.find(({ id }) => id === storage.id);
+  if (connection?.answeredAt || !records.hasTakenCopy(app.machineId)) return;
+  const machine = machines.find(({ id }) => id === app.machineId);
+  throw new Problem(
+    `No copy of the data of ${app.name} can be made, because the storage of ${machine?.name ?? "its machine"} doesn't answer. Try again when it does.`,
+    503,
+  );
 }
 
 /** The app as it runs right now. The one from the start of the request may be older. */
@@ -210,10 +237,9 @@ async function cleanUp(
   for (const { id } of notes) {
     const note = records.notes(app.id).find((one) => one.id === id)!;
     const isLast = id === last.id;
-    const old = [
-      ...note.snapshots,
-      ...(note.undo ? [note.undo.saved] : []),
-    ].filter((name) => !isLast || name !== note.snapshot);
+    const old = note.snapshots.filter(
+      (name) => !isLast || name !== note.snapshot,
+    );
     try {
       // The first copy of an update that was tried again has no data with it when it failed.
       const data =
@@ -245,8 +271,18 @@ export function refuseBlocked(
   images: Record<string, string>,
 ): void {
   if (state.blockedIn(app.id, images).length === 0) return;
+  if (state.isGoingBack(app.id)) {
+    throw new Problem(
+      `${app.name} is going back to an older version. Finish that first.`,
+      409,
+    );
+  }
   throw new Problem(
-    `This would install a version of ${app.name} that you went back from. Allow that version on the page of the app first, or choose another one.`,
+    `This would install a version of ${app.name} that you went back from. ${
+      state.offersToAllow(app, images)
+        ? "Allow that version on the page of the app first, or choose another one."
+        : "Choose another one."
+    }`,
     409,
   );
 }
@@ -261,5 +297,6 @@ export async function refuseBlockedInGit(
   const git = state.findFiles(app);
   const files = await git?.driver.readFiles(git.files.map(({ file }) => file));
   const inGit = imagesIn((files ?? []).map(({ text }) => text));
+  state.sawInGit(app.id, inGit);
   refuseBlocked(state, app, { ...inGit, ...images });
 }

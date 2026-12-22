@@ -180,7 +180,13 @@ export function trueNasDriver(
     name: `Storage on ${machine.name}`,
     run,
     dataOf: machine.id,
-    ...createData({ link, machine: machine.name, username, pace }),
+    ...createData({
+      link,
+      machine: machine.name,
+      username,
+      renewLogin: (call) => login(call, machine.name, username, key),
+      pace,
+    }),
     async changeVm(vmId: string, action: VmAction, progress: Progress) {
       if (!vmId.startsWith(`${machine.id}/`)) {
         throw new Problem(`${machine.name} has no such VM.`, 404);

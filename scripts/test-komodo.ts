@@ -249,8 +249,9 @@ export async function startKomodo(): Promise<TestKomodo> {
 export async function stopKomodo(): Promise<void> {
   // Komodo first, so that it doesn't watch its apps disappear.
   await dockerCompose(infrastructure, "down", "--volumes", "--timeout", "2");
+  // The second kind are the den's own helpers, which a test can leave when it fails.
   const containers = (
-    await $`docker ps -aq --filter name=^dentest-`.text()
+    await $`docker ps -aq --filter name=^dentest- --filter name=^snakeden-job-`.text()
   ).split("\n");
   for (const id of containers.filter(Boolean)) {
     await $`docker rm -f -v ${id}`.quiet().nothrow();
@@ -264,7 +265,7 @@ export async function stopKomodo(): Promise<void> {
   const shelves = (
     await $`docker images --filter reference=${shelfImage} --format ${"{{.Repository}}:{{.Tag}}"}`.text()
   ).split("\n");
-  await $`docker rmi ${clockImage} dentest/traefik:latest ${shelves.filter(Boolean)}`
+  await $`docker rmi ${clockImage} dentest/traefik:latest ${shelves.filter(Boolean)} ${diaryImage}:1.0 ${diaryImage}:2.0`
     .quiet()
     .nothrow();
 }
@@ -325,6 +326,129 @@ export const shelfFile = (version: string) =>
 
 export const pushShelfImage = (version: string, instruction = "") =>
   pushImage(`${shelfImage}:${version}`, instruction);
+
+/** The network that Traefik would share with the apps in the repositories of `houseFiles`. */
+const sharedNetwork = "dentest-shared";
+
+/** Tests put the data of apps there. Docker makes it, so it belongs to root. */
+export const testData = "/tmp/dentest-data";
+
+/**
+ * A repository with one folder for each machine and app, as people lay it out for Komodo. The reader is
+ * the only app in it. Its declaration is in its own folder, or in one file for all apps.
+ */
+export function houseFiles(
+  name: string,
+  declares: "each app" | "all apps",
+): Record<string, string> {
+  const reader = `dentest-${name}-reader`;
+  const declaration = `[[stack]]
+name = "${reader}"
+tags = ["${name}"]
+[stack.config]
+server = "home"
+linked_repo = "${name}"
+run_directory = "home/${reader}"
+auto_pull = false
+`;
+  const router = `traefik.http.routers.${reader}`;
+  return {
+    [`home/${reader}/compose.yaml`]: `services:
+  reader:
+    image: ${image}
+    ${web}
+    volumes: ["${testData}/apps/${reader}/pages:/pages"]
+    networks: [${sharedNetwork}]
+    labels:
+      traefik.enable: "true"
+      ${router}.rule: Host(\`${name}.example.com\`)
+      ${router}.entrypoints: websecure
+      ${router}.tls.certresolver: letsencrypt
+      ${router}.middlewares: login@docker
+networks: { ${sharedNetwork}: { external: true } }
+`,
+    ...(declares === "each app"
+      ? { [`home/${reader}/stack.toml`]: declaration }
+      : {
+          "komodo/apps.toml": `# Every app of this house\n\n${declaration}\n# The end\n`,
+        }),
+  };
+}
+
+/** Lets Komodo read such a repository, which is served as "home/<name>" already, and starts the reader. */
+export async function addHouse(
+  { client }: TestKomodo,
+  name: string,
+  declares: "each app" | "all apps",
+): Promise<void> {
+  await $`docker network create ${sharedNetwork}`.quiet().nothrow();
+  await client.write("CreateTag", { name });
+  await client.write("CreateRepo", {
+    name,
+    config: {
+      git_provider: "git",
+      git_https: false,
+      repo: `home/${name}`,
+      branch: "main",
+    },
+  });
+  await client.write("CreateResourceSync", {
+    name,
+    config: {
+      linked_repo: name,
+      resource_path: [declares === "each app" ? "home" : "komodo/apps.toml"],
+      match_tags: [name],
+      // The strictest way to use it: whatever isn't in Git goes away.
+      delete: true,
+    },
+  });
+  for (const update of [
+    await client.execute_and_poll("RunSync", { sync: name }),
+    await client.execute_and_poll("DeployStack", {
+      stack: `dentest-${name}-reader`,
+    }),
+  ] as Types.Update[]) {
+    if (!update.success) {
+      throw new Error(update.logs.map((log) => log.stderr).join("\n"));
+    }
+  }
+}
+
+const diaryImage = `${registry}/dentest-diary`;
+
+/**
+ * An app that keeps something. It writes its version into its data, refuses data from a newer version,
+ * and prints its password, as some programs do at their first start.
+ */
+export const diaryFile = (version: string) => `services:
+  diary:
+    image: ${diaryImage}:${version}
+    init: true
+    environment:
+      PASSWORD: \${PASSWORD}
+    volumes: ["pages:/data"]
+    healthcheck: { test: "test ! -e /broken", interval: 1s, retries: 2 }
+volumes: { pages: }
+`;
+
+export const pushDiaryImage = (version: string, instruction = "") =>
+  pushImage(
+    `${diaryImage}:${version}`,
+    `ENV VERSION=${version}
+${instruction}
+COPY <<"END" /diary.py
+import os, sys, time
+version, pages = os.environ["VERSION"], "/data/pages"
+text = open(pages).read() if os.path.exists(pages) else ""
+print("The password is", os.environ["PASSWORD"], flush=True)
+if any(float(line) > float(version) for line in text.split()):
+    sys.exit("These pages are from a newer version")
+with open(pages, "a") as file:
+    file.write(version + "\\n")
+time.sleep(1e6)
+END
+CMD ["python", "-u", "/diary.py"]`,
+  );
 
 /** Commits what Git says the homelab should be, and serves it over plain HTTP. */
 export async function pushConfig(extra = "") {

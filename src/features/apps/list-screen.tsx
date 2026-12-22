@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { BoxesIcon, PlusIcon } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 import { Link, useSearchParams } from "wouter";
@@ -72,7 +73,7 @@ export default function AppsScreen() {
 }
 
 const InstallLink = ({ look }: { look: "default" | "outline" }) => (
-  <Link href={installPath()} className={buttonVariants({ variant: look })}>
+  <Link href={installPath()} className={cn(buttonVariants({ variant: look }))}>
     <PlusIcon />
     Install app
   </Link>
@@ -133,7 +134,7 @@ function AppList({ apps }: { apps: App[] }) {
   const total = `${apps.length} ${apps.length === 1 ? "app" : "apps"}`;
 
   return (
-    <>
+    <div className="relative">
       <PageHeader
         title="Apps"
         description={
@@ -141,7 +142,6 @@ function AppList({ apps }: { apps: App[] }) {
             {isFiltered ? `${shown.length} of ${total}` : total}
           </span>
         }
-        actions={machines.some(canInstall) && <InstallLink look="outline" />}
       />
       <AppsOutdatedNote className="mb-3" />
       {(apps.length > 1 || isFiltered) && (
@@ -182,6 +182,12 @@ function AppList({ apps }: { apps: App[] }) {
           </div>
         </div>
       )}
+      {machines.some(canInstall) && (
+        // At the top where there is room, but the keyboard still gets to the filter first.
+        <div className="mb-3 grid sm:absolute sm:top-0 sm:right-0 sm:mb-0">
+          <InstallLink look="outline" />
+        </div>
+      )}
       <Card>
         {shown.length > 0 ? (
           <List label="Apps">
@@ -210,6 +216,6 @@ function AppList({ apps }: { apps: App[] }) {
           />
         )}
       </Card>
-    </>
+    </div>
   );
 }

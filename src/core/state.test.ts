@@ -447,12 +447,97 @@ test("a blocked version is told by its content when both sides name it", () => {
     blocked: new Map([["a", [{ service: "web", image: "web:2@sha256:b" }]]]),
     dataBytes: new Map(),
     held: new Map(),
+    goingBack: new Set(),
   });
   expect(state.blockedIn("a", { web: "web:2" })).toEqual(["web"]);
   expect(state.blockedIn("a", { web: "web:2@sha256:b" })).toEqual(["web"]);
   expect(state.blockedIn("a", { web: "web:2@sha256:a" })).toEqual([]);
   expect(state.blockedIn("a", { db: "web:2" })).toEqual([]);
   expect(state.blockedIn("b", { web: "web:2" })).toEqual([]);
+});
+
+test("a blocked version that Git has shows at its app, also when the app runs it", () => {
+  const github = { ...driver("github"), saveSettings: async () => "" };
+  const state = new LiveState([machine], [driver("one"), github]);
+  const id = "home-server/films";
+  const image = "films:2";
+  const setRecords = (goingBack: string[] = []) =>
+    state.setRecords({
+      installs: [],
+      undo: new Map(),
+      blocked: new Map([[id, [{ service: "web", image }]]]),
+      dataBytes: new Map(),
+      held: new Map(),
+      goingBack: new Set(goingBack),
+    });
+  setRecords();
+  let commit = "a";
+  const show = (runs: string, inGit?: Record<string, string> | "mixed") => {
+    const undeployed = inGit && {
+      id: "1",
+      files: [],
+      contents: {},
+      ...(inGit !== "mixed" && { images: inGit }),
+    };
+    state.report("one", {
+      connection: connected,
+      apps: [
+        {
+          ...app("films"),
+          services: [{ name: "web", image: runs, state: "running" }],
+        },
+      ],
+      appFiles: [{ appId: id, files: ["films"], undeployed, runs: commit }],
+    });
+    return state.read().apps[0]!.blocked;
+  };
+  const blocked = [{ service: "web", version: "2" }];
+  expect(show("films:1")).toBeUndefined();
+  expect(show("films:1", { web: "films:3" })).toBeUndefined();
+  expect(show("films:1", { web: image })).toEqual(blocked);
+  // Somebody changed a setting too, so the driver can't name the versions.
+  expect(show("films:1", "mixed")).toEqual(blocked);
+  expect(show(image)).toEqual(blocked);
+  expect(show(image, { db: "db:2" })).toEqual(blocked);
+  expect(show(image, { web: "films:1" })).toBeUndefined();
+
+  // On the way back the app still runs it for a while, and a moment longer in what the driver says.
+  setRecords([id]);
+  expect(show(image)).toBeUndefined();
+  state.sawInGit(id, { web: "films:1" });
+  setRecords();
+  expect(show(image)).toBeUndefined();
+  // Started again from another commit, it runs what Git has now.
+  commit = "b";
+  expect(show("films:1")).toBeUndefined();
+  expect(show(image)).toEqual(blocked);
+
+  // The den read it in Git before the driver did.
+  expect(show("films:1")).toBeUndefined();
+  const films = () => state.read().apps[0]!;
+  expect(state.offersToAllow(films(), { web: image })).toBe(false);
+  state.sawInGit(id, { web: image });
+  expect(films().blocked).toEqual(blocked);
+  expect(state.offersToAllow(films(), { web: image })).toBe(true);
+
+  // A proposal has its own place for it.
+  show("films:1", { web: image });
+  state.report("github", {
+    updates: [
+      {
+        id: "7",
+        commit: "a",
+        url: "",
+        changes: [],
+        major: false,
+        hasNotes: false,
+        files: ["films"],
+        images: { web: image },
+      },
+    ],
+  });
+  expect(state.read().apps[0]!.updates).toMatchObject([{ blocked: true }]);
+  expect(show("films:1", { web: image })).toBeUndefined();
 });
 
 test("settings can be changed only where Git and the app allow it", () => {

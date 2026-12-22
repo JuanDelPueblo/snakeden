@@ -99,4 +99,9 @@ export type Removal = {
   };
   /** How many stored passwords go with the data. */
   secrets: number;
+  /**
+   * Set when only data is left that can't be deleted here. The entry can then be forgotten with
+   * `POST /api/install/forget`, and this says what stays behind.
+   */
+  forget?: string;
 };

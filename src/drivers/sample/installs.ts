@@ -1,5 +1,10 @@
 import { parse } from "yaml";
-import { type AppInstalls, Problem } from "../../core/drivers.ts";
+import { contentId } from "../../core/content-id.ts";
+import {
+  type AppInstalls,
+  Problem,
+  type Undeployed,
+} from "../../core/drivers.ts";
 import type { App } from "../../core/types.ts";
 import { type Labels, present } from "../komodo/labels.ts";
 import { dataFolderOf, folderJobs, writeData } from "./data.ts";
@@ -34,6 +39,37 @@ export const imagesInGit = (
   Object.fromEntries(
     servicesOf(homelab, appId).map(([name, { image = "" }]) => [name, image]),
   );
+
+/** The versions that Git has and an app doesn't run. */
+export function newImages(
+  homelab: Homelab,
+  appId: string,
+): Undeployed | undefined {
+  const app = homelab.apps.find(({ id }) => id === appId);
+  const inGit = imagesInGit(homelab, appId);
+  const images = Object.fromEntries(
+    (app?.services ?? []).flatMap(({ name, image }) =>
+      inGit[name] && inGit[name] !== image ? [[name, inGit[name]]] : [],
+    ),
+  );
+  if (Object.keys(images).length === 0) return undefined;
+  const files = homelab.files.get(appId) ?? [];
+  const contents = Object.fromEntries(
+    files.map((file) => [file, contentId(homelab.git.get(file) ?? "")]),
+  );
+  return {
+    id: contentId(JSON.stringify(contents)),
+    files: files.map((file) => {
+      const path = file.split(":")[1]!;
+      return {
+        path,
+        url: `https://github.com/example/homelab/blob/main/${path}`,
+      };
+    }),
+    images,
+    contents,
+  };
+}
 
 /** Folders of the machine, and the names of places that Docker manages. */
 export function writableBy(homelab: Homelab, appId: string) {
@@ -122,7 +158,7 @@ export function appInstalls(
           ),
       )
       .map(({ name }) => name);
-  const runJob = folderJobs(homelab, wait, usersOf);
+  const jobs = folderJobs(homelab, wait, usersOf);
 
   return {
     async site(machineId) {
@@ -286,7 +322,13 @@ export function appInstalls(
 
     async runFolderJob(machineId, id, job) {
       reach(machineId);
-      return runJob(machineId, id, job);
+      return jobs.start(machineId, id, job);
+    },
+
+    async stopCopy(machineId, id, path) {
+      reach(machineId);
+      await wait(400);
+      return jobs.stopCopy(machineId, id, path);
     },
   };
 }

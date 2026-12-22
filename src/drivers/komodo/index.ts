@@ -19,6 +19,7 @@ import type { KnownApp } from "./apps.ts";
 import { changeApp, finish, installVersion, runAutomation } from "./changes.ts";
 import { translateSync } from "./config.ts";
 import type { ConfigRepo } from "./files.ts";
+import { appInstalls } from "./installs.ts";
 import { readableName } from "./labels.ts";
 import { followLogs } from "./logs.ts";
 import { createReader, type MachineEntry } from "./read.ts";
@@ -81,6 +82,11 @@ export function komodoDriver(
     const connectedAt = performance.now();
     const isReturning = hasShownApps;
     checkVersion((await client.read("GetVersion", {})).version);
+    if (!isTidy) {
+      isTidy = true;
+      // Nobody waits for it, and the next start of the den tries again.
+      installer?.tidy().catch(() => {});
+    }
     for (const part of parts) due[part] = 0;
     const socket = openSocket(client, {
       // A change can be missed between two sockets.
@@ -145,6 +151,15 @@ export function komodoDriver(
     }
   }
 
+  const installer =
+    repo &&
+    appInstalls(client, repo, machines, reader.knownApps, () => {
+      readSoon("apps");
+      readSoon("config");
+    });
+  /** What an earlier den has left is looked for once, by the first connection that works. */
+  let isTidy = !installer;
+
   function findApp(id: string): KnownApp {
     const app = reader.knownApps().find((app) => app.id === id);
     if (!app) throw new Problem("This app doesn't exist anymore.", 404);
@@ -166,6 +181,7 @@ export function komodoDriver(
   return {
     id: "komodo",
     name: "Apps",
+    installs: installer,
 
     async run(report, signal) {
       let wait = 1000;

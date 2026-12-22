@@ -66,6 +66,8 @@ export type AppRecords = {
   dataBytes: Map<string, number>;
   /** Why an app must not start or change now, by its id, because its files are being put back or removed. */
   held: Map<string, string>;
+  /** The apps that are on their way back to an older version, also when that stopped in the middle. */
+  goingBack: Set<string>;
 };
 
 /** Receives a `Partial<DenState>` as JSON. */
@@ -90,7 +92,13 @@ export class LiveState {
     blocked: new Map(),
     dataBytes: new Map(),
     held: new Map(),
+    goingBack: new Set(),
   };
+  /** The images that the den itself saw in Git, and the commit that the app ran then. */
+  private readonly seenInGit = new Map<
+    string,
+    { images: Record<string, string>; runs?: string }
+  >();
 
   constructor(
     private readonly machines: Pick<Machine, "id" | "name">[],
@@ -393,8 +401,13 @@ export class LiveState {
   private withRecords(app: App): App {
     const undo = this.records.undo.get(app.id);
     const dataBytes = app.dataBytes ?? this.records.dataBytes.get(app.id);
+    const blocked = this.blockedInGit(app).map(({ service, image }) => ({
+      service,
+      version: tagOf(image),
+    }));
     return {
       ...app,
+      ...(blocked.length > 0 && { blocked }),
       ...(undo && { undo }),
       ...(dataBytes !== undefined && { dataBytes }),
     };
@@ -444,10 +457,12 @@ export class LiveState {
 
   /** Throws while the files of this app, or of any app, are being put back or removed. */
   refuseHeld(appId?: string): void {
-    const { held } = this.records;
-    const reason =
-      appId === undefined ? [...held.values()][0] : held.get(appId);
-    if (reason) throw new Problem(reason, 409);
+    for (const [id, reason] of this.records.held) {
+      if (appId !== undefined && id !== appId) continue;
+      // Nothing can bring back an app that is on its way back and was deleted somewhere else meanwhile.
+      if (this.isGoingBack(id) && !this.find("apps", id)) continue;
+      throw new Problem(reason, 409);
+    }
   }
 
   /** The services that would get a version again from which somebody went back. */
@@ -456,6 +471,58 @@ export class LiveState {
       ({ service, image }) =>
         sameImage(images[service] ?? "", image) ? [service] : [],
     );
+  }
+
+  /** The images behind `App.blocked`. */
+  blockedInGit(app: App): { service: string; image: string }[] {
+    const files = this.filesOf(app.id);
+    if (!files || this.isGoingBack(app.id)) return [];
+    const { undeployed, runs } = files;
+    const seen = this.seenInGit.get(app.id);
+    return (this.records.blocked.get(app.id) ?? []).filter((blocked) => {
+      const { service, image } = blocked;
+      const known =
+        undeployed?.images?.[service] ??
+        // Once the app was started from another commit, this says nothing anymore.
+        (seen && seen.runs === runs ? seen.images[service] : undefined);
+      // With changes besides the versions, nobody can tell here which ones Git has.
+      const isUnclear = !known && undeployed && !undeployed.images;
+      // Otherwise the app runs what Git has.
+      const running = app.services.find(({ name }) => name === service)?.image;
+      const isInGit = isUnclear || sameImage(known ?? running ?? "", image);
+      return isInGit && !this.isProposed(app, blocked);
+    });
+  }
+
+  /** Whether the page of the app shows a proposal with this blocked image. */
+  private isProposed(
+    app: App,
+    { service, image }: { service: string; image: string },
+  ): boolean {
+    return [...this.sources.values()]
+      .flatMap(({ known }) => this.updatesFor(app, known))
+      .some(
+        (update) =>
+          update.blocked && sameImage(update.images[service] ?? "", image),
+      );
+  }
+
+  /** Notes what the den itself has just read in Git or put there, because a driver may not know it yet. */
+  sawInGit(appId: string, images: Record<string, string>): void {
+    this.seenInGit.set(appId, { images, runs: this.filesOf(appId)?.runs });
+    this.set("apps", this.joinEntries("apps"));
+  }
+
+  /** Whether the page of the app offers to allow every blocked version among these images. */
+  offersToAllow(app: App, images: Record<string, string>): boolean {
+    const inGit = this.blockedInGit(app);
+    return (this.records.blocked.get(app.id) ?? [])
+      .filter(({ service, image }) => sameImage(images[service] ?? "", image))
+      .every((one) => inGit.includes(one) || this.isProposed(app, one));
+  }
+
+  isGoingBack(appId: string): boolean {
+    return this.records.goingBack.has(appId);
   }
 
   hasBlocked(appId: string): boolean {
@@ -602,6 +669,10 @@ export function sameImage(a: string, b: string): boolean {
     (!content || !otherContent || content === otherContent)
   );
 }
+
+/** The version in the name of an image, for example "10.11.5". */
+const tagOf = (image: string) =>
+  /:([^:/]+)$/.exec(image.split("@")[0]!)?.[1] ?? "latest";
 
 function savesFiles(
   source: Source,

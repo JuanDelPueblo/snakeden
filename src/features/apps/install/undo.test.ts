@@ -353,14 +353,23 @@ test("a version that was taken back doesn't return on any way", async () => {
     });
   };
   const blocked = text.replace(oldImage, newImage);
-  expect((await save(blocked)).problem).toContain(says);
-  systems.files.set(composeFile, blocked);
-  expect((await save(`${blocked}# More\n`)).problem).toContain(says);
-
-  // An update without a version, after someone merged it elsewhere.
+  // Whoever is told to allow it must find it on the page of the app.
+  const button = "Allow that version on the page";
+  expect((await save(blocked)).problem).toContain(button);
+  expect(session.app(id)?.updates).toMatchObject([{ blocked: true }]);
   systems.updates.clear();
   systems.changed();
-  expect((await update(session)).problem).toContain(says);
+  const nowhere = (await save(blocked)).problem;
+  expect(nowhere).toContain(says);
+  expect(nowhere).not.toContain("Allow");
+  expect(session.app(id)?.blocked).toBeUndefined();
+
+  systems.files.set(composeFile, blocked);
+  expect((await save(`${blocked}# More\n`)).problem).toContain(button);
+  expect(session.app(id)?.blocked).toMatchObject([{ version: "2.4.0" }]);
+
+  // An update without a version, after someone merged it elsewhere.
+  expect((await update(session)).problem).toContain(button);
   expect(systems.apps.get(id)?.images.miniflux).toBe(oldImage);
 
   systems.files.set(composeFile, text);

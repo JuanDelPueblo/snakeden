@@ -1,4 +1,5 @@
 import {
+  type AppData,
   type AppInstalls,
   type GitChange,
   Problem,
@@ -15,8 +16,9 @@ import {
   refuseDuringConfig,
   startFor,
 } from "./context.ts";
+import { refuseOverlap } from "./folders.ts";
 import { needInstaller, readOnce } from "./plan.ts";
-import { type AppRecord, type Made, pathOf } from "./records.ts";
+import { type AppRecord, type Made, pathOf, runningImages } from "./records.ts";
 import type { Removal } from "./shared.ts";
 
 const MB = 1e6;
@@ -105,7 +107,61 @@ export async function describeRemoval(
     // Nobody is asked again about data that stays.
     ...(!staysFor(record) && data && { data }),
     secrets,
+    ...(record &&
+      canForget(context, record, data) && {
+        forget: whatStays(record, secrets),
+      }),
   };
+}
+
+/** Whether only data is left that the den can't delete, so that nothing else would end the entry. */
+function canForget(
+  { records }: Context,
+  record: AppRecord,
+  data: Removal["data"],
+): boolean {
+  const { has, stage, removal } = record;
+  const isOnlyData =
+    records.isLeft(record) ||
+    (stage === "removing" && !has.includes("app") && !has.includes("files"));
+  return (
+    isOnlyData &&
+    has.includes("data") &&
+    (data?.keptBecause !== undefined || removal?.hasFailed === true)
+  );
+}
+
+const whatStays = ({ title, made }: AppRecord, secrets: number) =>
+  `The folder ${made!.data!.path} stays on the machine with everything in it${secrets > 0 ? ", and so do the stored passwords" : ""}. SnakeDen only forgets that they belong to ${title}.`;
+
+/** Ends an entry without touching anything. Resolves to a sentence about what stays behind. */
+export async function forgetLeft(
+  context: Context,
+  id: string,
+): Promise<string> {
+  const { records } = context;
+  refuseBusy(context, id);
+  needRecord(context, id);
+  const { data, secrets, record } = await findFacts(context, id);
+  refuseBusy(context, id);
+  if (!record || !canForget(context, record, data)) {
+    throw new Problem(
+      `${record?.title ?? "This app"} can't be forgotten, because it can still be removed here.`,
+      409,
+    );
+  }
+  if (records.get(id)?.since !== record.since) {
+    throw new Problem(
+      `${record.title} is being changed. Look at it again.`,
+      409,
+    );
+  }
+  records.together(() => {
+    records.allow(id);
+    for (const note of records.notes(id)) records.removeNote(note.id);
+    records.remove(id);
+  });
+  return whatStays(record, secrets);
 }
 
 const staysFor = (record: AppRecord | undefined) =>
@@ -150,7 +206,15 @@ async function findDataFacts(
   try {
     bytes = await measure(context, installs, record);
     if (bytes === undefined) return undefined;
+    await refuseOverlap(
+      { state: context.den.state, records: context.records },
+      installs,
+      { machineId, path: made.data.path, id },
+    );
   } catch (error) {
+    if (error instanceof Problem && bytes !== undefined) {
+      return { bytes, keptBecause: error.message };
+    }
     if (!(error instanceof Problem)) throw error;
     // A deletion that was cut off has moved the folder away already.
     if (removal?.isDeleting) return undefined;
@@ -176,22 +240,39 @@ async function measure(
   installs: AppInstalls,
   { machineId, made }: AppRecord,
 ): Promise<number | undefined> {
-  const { path, place, apart, isMade } = made!.data!;
-  // The app never started, so there can't be anything in it, and maybe there is no folder.
-  if (!isMade) return 0;
+  const { path, place, apart } = made!.data!;
   try {
     const facts =
-      place === undefined
-        ? await installs.runFolderJob(machineId, crypto.randomUUID(), {
+      place !== undefined && apart
+        ? await needStorage(den, machineId).measureData(apart)
+        : await installs.runFolderJob(machineId, crypto.randomUUID(), {
             kind: "measure",
             path,
-          })
-        : await needStorage(den, machineId).measureData(apart!);
+          });
     return facts?.usedBytes;
   } catch (error) {
     if (error instanceof Problem && error.status === 404) return undefined;
     throw error;
   }
+}
+
+/**
+ * What the storage system made for an app when the answer got lost. This only looks, because a removal
+ * must not make anything.
+ */
+async function findApart(
+  { den }: Context,
+  { machineId, name, title, made }: AppRecord,
+): Promise<AppData> {
+  const { path, apart } = made!.data!;
+  const found =
+    apart ??
+    (await needStorage(den, machineId).findData(name, [`${path}/data`]));
+  if (found?.path === path) return found;
+  throw new Problem(
+    `SnakeDen can't tell whether ${path} is the data that it made for ${title}, so it wasn't deleted.`,
+    409,
+  );
 }
 
 function needStorage({ state }: Context["den"], machineId: string) {
@@ -231,6 +312,10 @@ export async function startRemoval(
       409,
     );
   }
+  if (!deleteData) {
+    refuseBusy(context, id);
+    await refuseHalfSwapped(context, { id, machineId, title });
+  }
   // Nothing waits from here on, so what was looked at is still what the den has.
   refuseBusy(context, id);
   refuseDuringConfig(context);
@@ -241,11 +326,11 @@ export async function startRemoval(
   if (record && records.isLeft(record) && !deleteData) {
     throw new Problem(`Only the data of ${title} is left.`, 409);
   }
+  const app = findApp(context, id);
+  const images = app && runningImages(app);
   records.together(() => {
     // The app can't go back to an older version anymore.
-    for (const note of records.notes(id)) {
-      if (!note.isOver) records.saveNote({ ...note, isOver: true });
-    }
+    records.endNotes(id);
     records.save({
       id,
       machineId,
@@ -255,6 +340,10 @@ export async function startRemoval(
       // Without an entry of its own, the den didn't make any of it.
       has: ["files", "app"],
       ...record,
+      // The install stopped before it made any.
+      ...(record?.made &&
+        !record.made.data?.isMade &&
+        !data && { has: record.has.filter((one) => one !== "data") }),
       since: new Date().toISOString(),
       stage: "removing",
       removal: {
@@ -267,9 +356,46 @@ export async function startRemoval(
       ...(record?.made && data?.bytes !== undefined
         ? { dataBytes: data.bytes }
         : {}),
+      // Whoever installs the app on this data again needs a version that can read it.
+      ...(images && { images }),
     });
   });
   return begin(context, id, title);
+}
+
+/** Data that stays must not be a mix of the old and the new files, as an undo can leave it for a while. */
+async function refuseHalfSwapped(
+  { records, den }: Context,
+  app: { id: string; machineId: string; title: string },
+): Promise<void> {
+  const { installs } = needInstaller(den, app.machineId);
+  for (const { id, data, undo, isOver } of records.notes(app.id)) {
+    const isBack = undo?.phase === "restored" || undo?.phase === "committed";
+    if (!undo?.isCopying || isBack || !data) continue;
+    const mixed = new Problem(
+      `The data of ${app.title} is only half back from before its update, so it can't be kept like this. ${
+        isOver ? "Delete it too." : "Finish going back first."
+      }`,
+      409,
+    );
+    if (!installs.stopCopy) throw mixed;
+    const result = await installs
+      .stopCopy(app.machineId, undo.job, data.path)
+      .catch((error: unknown) => {
+        throw error instanceof Problem && error.status === 409 ? mixed : error;
+      });
+    const note = records.notes(app.id).find((one) => one.id === id);
+    if (!note?.undo) continue;
+    // That job has ended for good. If the removal is refused after this, going back needs another one.
+    const { isCopying: _, isDown, ...rest } = note.undo;
+    records.saveNote({
+      ...note,
+      undo:
+        result === "replaced"
+          ? { ...rest, phase: "restored" }
+          : { ...rest, isDown, job: crypto.randomUUID() },
+    });
+  }
 }
 
 /** Goes on with a removal that stopped. Data that is still to be deleted has to be confirmed again. */
@@ -371,7 +497,16 @@ async function remove(
 
   if (made && removal.deleteData && has("data")) {
     progress.step("Deleting its data");
-    await deleteData(context, installs, id);
+    try {
+      await deleteData(context, installs, id);
+    } catch (error) {
+      const record = needRemoval(context, id);
+      records.save({
+        ...record,
+        removal: { ...record.removal, hasFailed: true },
+      });
+      throw error;
+    }
     isGone("data");
   }
 
@@ -405,9 +540,10 @@ async function deleteData(
   const { machineId, title, made, removal } = record;
   const { mark, data } = made!;
   const { path, place } = data!;
+  let bytes: number | undefined;
   // Nobody can measure what was deleted halfway.
   if (!removal.isDeleting) {
-    const bytes = await measure(context, installs, record);
+    bytes = await measure(context, installs, record);
     if (bytes !== undefined && hasGrown(bytes, removal.bytes ?? 0)) {
       throw new Problem(
         `${title} has clearly more data by now than you saw, so it wasn't deleted. Look at it again.`,
@@ -422,18 +558,24 @@ async function deleteData(
       409,
     );
   }
-  records.save({ ...record, removal: { ...removal, isDeleting: true } });
+  await refuseOverlap({ state: den.state, records }, installs, {
+    machineId,
+    path,
+    id,
+  });
   if (place === undefined) {
     const { job } = removal;
+    records.save({ ...record, removal: { ...removal, isDeleting: true } });
     await installs.runFolderJob(machineId, job, { kind: "delete", path, mark });
     return;
   }
   const storage = needStorage(den, machineId);
-  // Without an answer the den doesn't know what was made. This finds it by its mark.
-  const apart =
-    data!.apart ?? (await storage.makeData(place, record.name, mark));
+  // The first look found nothing, so nothing was ever made.
+  if (bytes === undefined && !data!.apart) return;
+  const apart = await findApart(context, record);
   const now = needRemoval(context, id);
   now.made!.data!.apart = apart;
+  now.removal.isDeleting = true;
   records.save(now);
   // A copy that is still shown as a folder belongs to the data and keeps it from being deleted.
   for (const note of records.notes(id)) {

@@ -74,6 +74,11 @@ export type App = {
   dataBytes?: number;
   /** The last update that can be taken back. */
   undo?: AppUndo;
+  /**
+   * Versions that Git has although someone went back from them, whether or not the app runs them by now.
+   * Only those that `updates` doesn't show, for example because somebody merged one on GitHub.
+   */
+  blocked?: { service: string; version: string }[];
   /** It is made from files in Git that belong to nothing else, so it can be removed here. */
   removable?: true;
 };

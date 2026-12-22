@@ -5,17 +5,40 @@ import {
   readBody,
   textField,
 } from "../../../core/http.ts";
+import type { App } from "../../../core/types.ts";
 import type { Context } from "./context.ts";
 import { continueInstall, startInstall } from "./install.ts";
 import { catalogEntries, installForm, makePlan, WrongAnswers } from "./plan.ts";
-import { continueRemoval, describeRemoval, startRemoval } from "./removal.ts";
+import {
+  continueRemoval,
+  describeRemoval,
+  forgetLeft,
+  startRemoval,
+} from "./removal.ts";
 import type { InstallRequest } from "./shared.ts";
-import { startUndo } from "./undo.ts";
+import { startUndo, stopUndo } from "./undo.ts";
 
 const longestText = 200_000;
 
 export function installApi(context: Context): Api {
   const { den, records } = context;
+
+  /** What the person wants to allow: a proposed version, or exactly what `App.blocked` said. */
+  function blockedImages(
+    app: App,
+    body: Record<string, unknown>,
+  ): Record<string, string>[] {
+    if (body.blocked === undefined) {
+      const found = den.state.findUpdate(app, textField(body, "update"));
+      return found?.update.blocked ? [found.update.images] : [];
+    }
+    return Bun.deepEquals(body.blocked, app.blocked)
+      ? den.state
+          .blockedInGit(app)
+          .map(({ service, image }) => ({ [service]: image }))
+      : [];
+  }
+
   return {
     "/api/install/catalog": {
       GET: () => Response.json({ templates: catalogEntries() }),
@@ -96,19 +119,39 @@ export function installApi(context: Context): Api {
       },
     },
 
+    "/api/apps/undo/stop": {
+      async POST(request) {
+        const body = await readBody(request);
+        const text = await stopUndo(
+          context,
+          textField(body, "id"),
+          textField(body, "undo"),
+        );
+        return Response.json({ text });
+      },
+    },
+
+    "/api/install/forget": {
+      async POST(request) {
+        const body = await readBody(request);
+        const text = await forgetLeft(context, textField(body, "id"));
+        return Response.json({ text });
+      },
+    },
+
     "/api/apps/allow": {
       async POST(request) {
         const body = await readBody(request);
         const app = den.state.find("apps", textField(body, "id"))?.entry;
         if (!app) throw new Problem("This app doesn't exist anymore.", 404);
-        const found = den.state.findUpdate(app, textField(body, "update"));
-        if (!found?.update.blocked) {
+        const images = blockedImages(app, body);
+        if (images.length === 0) {
           throw new Problem(
             `This version of ${app.name} isn't there anymore, or it's allowed already.`,
             409,
           );
         }
-        records.allow(app.id, found.update.images);
+        for (const one of images) records.allow(app.id, one);
         return new Response(null, { status: 204 });
       },
     },

@@ -6,7 +6,12 @@ import { parseArgs } from "node:util";
 import type { DriverUpdate } from "../src/core/drivers.ts";
 import { createData } from "../src/drivers/truenas/data.ts";
 import { createReader, statistics } from "../src/drivers/truenas/reader.ts";
-import { type Call, connect, login } from "../src/drivers/truenas/rpc.ts";
+import {
+  type Call,
+  connect,
+  login,
+  type Rpc,
+} from "../src/drivers/truenas/rpc.ts";
 import { socketUrl } from "../src/drivers/truenas/socket.ts";
 
 const readingMethods = new Set([
@@ -178,21 +183,32 @@ async function main() {
     await connection.subscribe(statistics, live.resolve);
     const call = recordReads(connection.call, replies);
     await reader.readAll(call);
-    const rpc = { ...connection, call };
+    const rpc: Rpc = {
+      ...connection,
+      // The reply about the user isn't saved.
+      call: (method, params) =>
+        method === "auth.me"
+          ? connection.call(method, params)
+          : call(method, params),
+    };
     const places = await createData({
       link: { current: () => rpc, wait: () => Promise.resolve(rpc) },
       machine: machine.name,
       username: values.username,
+      renewLogin: () => Promise.resolve(),
       pace: { lookEveryMs: 1000, reconnectMs: 0, startMs: 0, answerMs: 60_000 },
-    }).dataPlaces();
+    })
+      .dataPlaces()
+      .then(
+        (found) => found.map(({ path }) => path).join(", ") || "nowhere",
+        (error: Error) => `nowhere. ${error.message}`,
+      );
     const patience = setTimeout(live.resolve, 20_000);
     const fields = await live.promise;
     clearTimeout(patience);
     if (fields) reader.readStatistics(fields);
     console.log(describe(seen));
-    console.log(
-      `\nThe data of new apps can go to: ${places.map(({ path }) => path).join(", ") || "nowhere"}`,
-    );
+    console.log(`\nThe data of new apps can go to: ${places}`);
 
     const redact = createRedactor();
     const { cpu, memory } = (fields ?? {}) as Record<string, unknown>;

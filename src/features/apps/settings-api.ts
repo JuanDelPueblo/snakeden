@@ -116,6 +116,7 @@ export function settingsApi({ state, operations }: Den): Api {
         }
 
         // The start takes the whole file, also what it had before.
+        state.sawInGit(app.id, imagesIn(before.map(({ text }) => text)));
         refuseBlocked(state, app, imagesIn(after.map(({ text }) => text)));
         // Going back or a removal can have begun while Git was asked.
         state.refuseHeld(app.id);

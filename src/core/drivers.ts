@@ -180,8 +180,15 @@ export interface AppInstalls {
    * manages, which nobody can copy or delete here.
    */
   foldersOf(appId: string): Promise<{ folders: string[]; managed: string[] }>;
-  /** The names of everything on the machine that has this folder or one below it open, also if it's stopped. */
-  usersOf(machineId: string, path: string): Promise<string[]>;
+  /**
+   * The names of everything on the machine that has this folder or one below it open, also if it's stopped.
+   * The parts of the app `exceptAppId` don't count.
+   */
+  usersOf(
+    machineId: string,
+    path: string,
+    exceptAppId?: string,
+  ): Promise<string[]>;
   /** Downloads images that the machine doesn't have, so that a later start can't fail because of them. */
   fetchImages(machineId: string, images: string[]): Promise<void>;
   /**
@@ -195,6 +202,17 @@ export interface AppInstalls {
     id: string,
     job: FolderJob,
   ): Promise<FolderFacts>;
+  /**
+   * Ends the "copy-back" with this `id` for good and removes its unfinished copy. "untouched" when the
+   * folder still holds what it held before, and "replaced" when the job was done already. Refuses with
+   * status 409 while the job runs and once its copy is complete but not in place yet, because then only
+   * going on helps. Without this method, a copy that was begun can't be given up.
+   */
+  stopCopy?(
+    machineId: string,
+    id: string,
+    path: string,
+  ): Promise<"untouched" | "replaced">;
 }
 
 export type NewApp = {
@@ -226,6 +244,8 @@ export type InstallSite = {
   };
   /** The folder in which most other apps have theirs. */
   dataFolder?: string;
+  /** What the person should know before, in whole sentences. */
+  notes?: string[];
 };
 
 /** Resolves to undefined for a file that Git doesn't have. */

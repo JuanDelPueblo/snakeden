@@ -84,9 +84,11 @@ export function fillIn(
   const compose = typed.compose ?? "";
   const services = template ? [] : servicesOf(compose);
   const main = services.find(({ port }) => port) ?? services[0];
-  const service = services.some(({ name }) => name === typed.service)
-    ? typed.service!
-    : (main?.name ?? "");
+  // An empty one means that nobody opens the app.
+  const service =
+    typed.service === "" || services.some(({ name }) => name === typed.service)
+      ? typed.service!
+      : (main?.name ?? "");
   const listens = services.find(({ name }) => name === service)?.port;
   const name =
     typed.name ??
@@ -152,8 +154,9 @@ export function nameMistake(
 /** Everything that is wrong without asking the den, in the order of the fields. */
 export function checkFields(
   fields: Fields,
-  { template, site, questions }: Subject,
+  { template, wantedName, site, questions }: Subject,
 ): Mistakes {
+  const isOpened = template !== undefined || fields.service !== "";
   const mistakes: Mistakes = {};
   const check = (field: string, isRight: boolean, text: string) => {
     if (!isRight) mistakes[field] ??= text;
@@ -168,7 +171,9 @@ export function checkFields(
   if (taken) check("name", false, taken);
   check("name", /^[a-z0-9]+(-[a-z0-9]+)*$/.test(fields.name), wrongName);
   const address = fields.address.trim();
-  if (site.address === "name") {
+  if (!isOpened) {
+    // Nobody needs its address.
+  } else if (site.address === "name") {
     check(
       "address",
       /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(address),
@@ -182,13 +187,15 @@ export function checkFields(
     );
     check("number", isNumber(fields.number), "Enter a number up to 65535.");
   }
-  if (!template) {
+  if (!template && isOpened) {
     check("opens", isNumber(fields.opens), "Enter a number up to 65535.");
   }
   for (const { id, kind, optional } of questions) {
     const answer = fields.answers[id]!.trim();
     if (answer === "") {
-      check(id, optional === true, "This can't be empty.");
+      // The den may still have the password of an app whose data was kept, and asks if it doesn't.
+      const isKept = kind === "password" && fields.name === wantedName;
+      check(id, optional === true || isKept, "This can't be empty.");
     } else if (kind === "folder") {
       check(id, answer.startsWith("/"), "Start the folder with a slash.");
     }
@@ -209,11 +216,9 @@ const isNumber = (text: string) =>
 export const composeMistakes = (text: string): AnswerMistake[] =>
   text.trim() === ""
     ? []
-    : findMistakes([{ file: "compose.yaml", text }], []).map((mistake) => ({
-        field: "compose",
-        line: mistake.line,
-        text: mistake.text,
-      }));
+    : findMistakes([{ file: "compose.yaml", text }], [])
+        .map(({ line, text: what }) => ({ field: "compose", line, text: what }))
+        .sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
 
 const inLine = ({ line, text }: AnswerMistake) =>
   line ? `Line ${line}: ${text}` : text;
@@ -244,18 +249,20 @@ export function requestOf(
   fields: Fields,
   { template, site }: Subject,
 ): InstallRequest {
+  const isOpened = template !== undefined || fields.service !== "";
   return {
     machine,
     name: fields.name,
-    ...(template
-      ? { template: template.id }
-      : {
-          compose: fields.compose,
-          opens: { service: fields.service, port: Number(fields.opens) },
-        }),
+    ...(template ? { template: template.id } : { compose: fields.compose }),
+    ...(!template &&
+      isOpened && {
+        opens: { service: fields.service, port: Number(fields.opens) },
+      }),
     answers: fields.answers,
-    address: fields.address.trim(),
-    ...(site.address === "number" && { number: Number(fields.number) }),
+    address: isOpened ? fields.address.trim() : "",
+    ...(isOpened &&
+      site.address === "number" && { number: Number(fields.number) }),
     place: fields.place.trim(),
+    timeZone: browserTimeZone(),
   };
 }

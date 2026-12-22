@@ -78,6 +78,30 @@ export function UpdatesCard({ app }: { app: App }) {
   );
 }
 
+/** Versions that came into Git in another way after someone went back from them, so no proposal shows them. */
+export function BlockedCard({ app }: { app: App }) {
+  const { blocked = [] } = app;
+  if (blocked.length === 0) return null;
+  const versions = new Set(blocked.map(({ version }) => version));
+  return (
+    <SectionCard title="Version on hold">
+      <div className="flex flex-col items-start gap-3">
+        <p className="[overflow-wrap:anywhere]">
+          {versions.size === 1
+            ? [...versions]
+            : blocked
+                .map(({ service, version }) => `${service} ${version}`)
+                .join(", ")}
+        </p>
+        <ProblemNote level="info" className="w-full">
+          You went back from this version.
+        </ProblemNote>
+        <AllowButton app={app} version={{ blocked }} />
+      </div>
+    </SectionCard>
+  );
+}
+
 /** Settings that Git has and the app doesn't use, because its start failed or was cut off. */
 export function UnfinishedSettings({ app }: { app: App }) {
   const { change, operation, disabled } = useAppChange(app);
@@ -204,7 +228,7 @@ function UpdateItem({
         )
       )}
       <div className="flex flex-wrap gap-2">
-        {blocked && <AllowButton app={app} update={update} />}
+        {blocked && <AllowButton app={app} version={{ update: update.id }} />}
         {hasButton && !blocked && app.actions.includes("update") && (
           <Button
             size="sm"

@@ -12,9 +12,10 @@ import {
 import { unifiedDiff } from "../../../core/unified-diff.ts";
 import { findExposed, findMistakes } from "../compose-check.ts";
 import { catalog } from "./catalog.ts";
+import { cleanPath, findAppIn, findRecordedIn, isBelow } from "./folders.ts";
+import { keepImages, versionWords } from "./images.ts";
 import {
   asData,
-  isBelow,
   servicesIn,
   takeOwnCompose,
   warningsFor,
@@ -92,6 +93,7 @@ function machineAddress({ state }: Den, machineId: string): string | undefined {
   for (const { machineId: own, links } of state.read().apps) {
     if (own !== machineId) continue;
     for (const { url } of links) {
+      if (!URL.canParse(url)) continue;
       const { hostname, port } = new URL(url);
       if (port) counts.set(hostname, (counts.get(hostname) ?? 0) + 1);
     }
@@ -99,7 +101,10 @@ function machineAddress({ state }: Den, machineId: string): string | undefined {
   return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
-type Place = InstallForm["places"][number] & { isApart: boolean };
+type Place = InstallForm["places"][number] & {
+  isApart: boolean;
+  isTyped?: true;
+};
 
 async function placesOn(
   { state }: Den,
@@ -217,7 +222,19 @@ export async function makePlan(
   const place = await findPlace(den, machine.id, site, request.place, kept);
   if ("text" in place) wrong("place", place.text);
   const dataPath =
-    "text" in place ? "/data" : (kept?.data?.path ?? `${place.path}/${name}`);
+    "text" in place
+      ? "/data"
+      : (kept?.data?.path ?? cleanPath(`${place.path}/${name}`));
+  if (!("text" in place) && !kept?.data) {
+    const other =
+      findRecordedIn(records, machine.id, dataPath, id) ??
+      // Someone who types a folder can hit that of an app that the den didn't install.
+      (place.isTyped &&
+        (await findAppIn(den.state, installs, machine.id, dataPath, id)));
+    if (other) {
+      wrong("place", `${other} has its files there. Choose another folder.`);
+    }
+  }
 
   const address = checkAddress(den, machine, site, request, wrong);
   const source = template
@@ -270,7 +287,8 @@ export async function makePlan(
 
   const title =
     template && template.id === name ? template.name : readable(name);
-  const compose = open(source.compose, {
+  const older = kept && keepImages(source.compose, record?.images ?? {});
+  const compose = open(older?.compose ?? source.compose, {
     template,
     title,
     request,
@@ -294,6 +312,7 @@ export async function makePlan(
     kept?.data && !("text" in place) && !isBelow(kept.data.path, place.path);
   const isApart = !("text" in place) && place.isApart;
   const notes = [
+    ...(site.notes ?? []),
     ...source.notes,
     ...warningsFor(compose, hasData ? dataPath : undefined),
     ...(template
@@ -311,6 +330,11 @@ export async function makePlan(
       ? ["The passwords from before still count, not the ones you typed now."]
       : []),
     ...(isElsewhere ? [`The kept data stays in ${kept.data!.path}.`] : []),
+    ...(older
+      ? [
+          `The kept data belongs to version ${versionWords(older.images, "from")}, so that one is installed and not ${versionWords(older.images, "to")} from the catalog.`,
+        ]
+      : []),
   ];
   const plan: Omit<InstallPlan, "id"> = {
     files: files.map(({ file, text, seen: version, before }) => ({
@@ -434,8 +458,10 @@ async function findPlace(
   kept?: Made,
 ): Promise<Place | { text: string }> {
   const places = await placesOn(den, machineId, site);
-  const folder = wanted.replace(/(?<=.)\/+$/, "");
-  const known = places.find(({ id, path }) => id === wanted || path === folder);
+  const folder = wanted.startsWith("/") ? cleanPath(wanted) : wanted;
+  const known = places.find(
+    ({ id, path }) => id === wanted || cleanPath(path) === folder,
+  );
   if (known) return known;
   // The data has its place already.
   if (kept?.data && places[0]) return places[0];
@@ -444,9 +470,9 @@ async function findPlace(
   }
   const [problem] = checkAnswers(
     { questions: [{ id: "place", kind: "folder", label: "" }] },
-    { place: folder },
+    { place: wanted },
   );
-  return problem ?? { id: folder, path: folder, isApart: false };
+  return problem ?? { id: folder, path: folder, isApart: false, isTyped: true };
 }
 
 function checkAddress(
@@ -461,10 +487,17 @@ function checkAddress(
   if (compose !== undefined && !opens) return { host, notes: [] };
   const { apps } = state.read();
   const addresses = apps.flatMap((app) =>
-    app.links.map(({ url }) => ({ app, url: new URL(url) })),
+    app.links.flatMap(({ url }) =>
+      URL.canParse(url) ? [{ app, url: new URL(url) }] : [],
+    ),
   );
+  // Something like 10.0.0.256 looks like a name, and 10.1 would become another address.
+  const isHost =
+    hostName.test(host) &&
+    URL.canParse(`http://${host}`) &&
+    new URL(`http://${host}`).hostname === host;
   if (number === undefined && site.address) {
-    if (!hostName.test(host) || !host.includes(".")) {
+    if (!isHost || !host.includes(".")) {
       wrong(
         "address",
         `Enter an address such as films.${site.address.domain ?? "example.com"}.`,
@@ -484,7 +517,7 @@ function checkAddress(
         : [],
     };
   }
-  if (!hostName.test(host)) {
+  if (!isHost) {
     wrong("address", "Enter the machine's address, without http.");
   }
   if (number === undefined || !isPort(number)) {

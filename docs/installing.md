@@ -39,7 +39,9 @@ The secrets come first because a password that a person chose is only in that on
 
 An install that stopped is an `Install` in the live state. The page at the address of the app shows it with "Try again" and "Remove". A den that restarts in the middle shows the same.
 
-A new app from the same template that takes the name of one whose data was kept continues with that data and its secrets. The plan says so. For any other app, that name is taken.
+Once Git had the files of an install, "Try again" takes them as Git has them by then. Someone may have corrected the settings because the app wasn't healthy.
+
+A new app from the same template that takes the name of one whose data was kept continues with that data and its secrets. The plan says so. For any other app, that name is taken. The den notes which images an app runs. If the kept data was written by a newer version than the one in the catalog, or if nobody can compare the two, the kept images are installed, because an older version can damage newer data. The plan names both versions.
 
 The entry holds the finished Compose file with all answers in it, but no password. If the den restarts before a password that someone chose was stored, continuing asks for it again. Secrets carry the mark of the app in their description, and the den neither uses nor removes one that has another mark.
 
@@ -52,6 +54,8 @@ The den looks at how the other apps on the machine are laid out. If their Compos
 ## Data
 
 Each app that the den installs has one folder, and everything that it writes is below it. On a machine with TrueNAS that folder is a dataset, so it has its own snapshots and its own size. Elsewhere it's a folder.
+
+No two apps share such a folder. The den refuses a place that is inside, around or the same as the data of another entry, or as a folder that another app writes to. A folder that holds those of several apps, as a tool for backups opens it, doesn't count as the folder of that tool. The den checks this again right before it deletes or replaces anything. It also doesn't count data as made by an install when something else was there first.
 
 Work with files is done by a job: a container that Komodo starts, that has no network and sees only the folders it needs, and that ends after one piece of work. There are four kinds, `make`, `measure`, `copy-back` and `delete`. The den writes the whole job. Nothing in it comes from Git or a browser except a checked folder name. A folder has one job at a time. A den that restarts in the middle finds the job that still runs and waits for it. A job that copies back or deletes is refused while a container uses the folder.
 
@@ -71,23 +75,29 @@ When the data of an app is a dataset of its own, an update takes a snapshot of i
 
 The den also notes the images that Git had before. An update that continues after a failure keeps this note. It takes a new snapshot if all containers still run the old images, because people used the app since the first one, and keeps the first snapshot otherwise. Once an update has worked, the den deletes its own snapshots from the updates before it.
 
-Without a dataset there is no snapshot. The update runs as before, and going back changes only the version.
+Without a dataset, or without the right to take snapshots, there is no snapshot. The update runs as before, and going back changes only the version. A TrueNAS that hasn't answered since the den started can't say whether that right is there. If the den has taken a snapshot on that machine before, it refuses the update until TrueNAS answers.
 
 ## Taking an update back
 
-The page of the app offers to go back while the note still describes the app: Git has exactly the new images of the note, and the containers run its new or its old ones. After any other update, wherever it was made, the note is void. The den writes down which of these steps is done:
+The page of the app offers to go back while the note still describes the app: Git has exactly the new images of the note, and the containers run its new or its old ones. After any other update, wherever it was made, the note is void. A new install of the app ends it too.
 
-1. **Checked.** The snapshot exists and belongs to the same dataset, there is room for a whole copy of it, no accepted version still waits for an answer from GitHub, Git has no other changes that the person didn't see, and the machine has the old images or can download them. Nothing has been changed until here.
+If every container still runs the old images, the new version never touched the data. Going back then changes only the version, and the page says so.
+
+The den writes down which of these steps is done:
+
+1. **Checked.** The snapshot exists and belongs to the same dataset, nothing else uses that dataset, there is room for a whole copy of the snapshot, no accepted version still waits for an answer from GitHub, Git has no other changes that the person didn't see, and the machine has the old images or can download them. Nothing has been changed until here.
 2. **Blocked.** The failed version can't be accepted anymore, and an update that would bring it is refused.
-3. **Taken down.** The containers of the app are removed. Stopping them isn't enough, because anything could start them again. From here to step 5, the den refuses to start the app or to apply config.
-4. **Saved.** The den takes another snapshot, of the data as it is now, so that nothing is lost for good.
+3. **Taken down.** The containers of the app are removed. Stopping them isn't enough, because anything could start them again. From here to step 5, the den refuses to start the app or to apply config. It doesn't begin this step while config is being applied.
+4. **Saved.** The den takes another snapshot, of the data as it is now, so that nothing is lost for good. Each try takes a new one, because something else may have started the app since the last one.
 5. **Restored.** The old snapshot is opened as a read-only dataset of its own. A job copies all of it into a hidden folder next to the present files, and notes that the copy is complete. Then it swaps the two. A job that was cut off before the note starts over, and one that was cut off after it finishes the swap. Then the opened copy is removed.
 6. **Committed.** Git gets the old images in one commit. Only the images change, so settings that were changed since then stay. The den forgets the accepted version.
 7. **Done.** Komodo starts the app from that commit, and the den checks its health.
 
 The files come before Git. If the copy fails, the app still has its new files and Git still has the new version, so the two fit together. If Git refuses after the copy, the new version would find old files, as it did at the update.
 
-A second try starts after the last step that is done. It never copies the files again once they are restored, because people may have used the app since then.
+A second try starts after the last step that is done. Until the files are restored, it takes the app down and takes a snapshot again. It never copies the files again once they are restored, because people may have used the app since then.
+
+Whoever doesn't want to go on can stop going back. The den ends the note, removes the opened copy, allows the app to start and says which data and which version are there now. If Git still has the new version, that one is allowed again. This is refused only between the note that the copy is complete and the end of the swap, because then only going on helps. If the app doesn't exist anymore, nothing is held, and the note ends by itself.
 
 The data comes back only when it is complete: one dataset holds everything that the app writes, except for folders outside of it, such as photos, which the page names. If a part of the app keeps its files in a place that Docker manages, going back changes only the version, because an old configuration with a new database is worse than either.
 
@@ -104,16 +114,22 @@ The browser first asks what a removal would take away. The answer has an id, and
 3. Komodo forgets the app.
 4. If the data goes too, it's deleted, and after that the secrets. If the data stays, so do the secrets, because a database can't be opened without its password. Both stay in the list on the Apps page.
 
+A removal that keeps the data is refused while an undo has swapped only half of the files, because the data would stay as a mix. A removal that deletes the data may go on.
+
+A removal never makes anything. If an install stopped before the den learned what TrueNAS had made, the removal only looks for it. Data that can't be deleted here, for example because something else uses it, can be forgotten instead. That ends the entry and touches neither the folder nor the secrets, and the den says where the folder is.
+
 ## Requests
 
-| Request                          | What it does                                                                                                       |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `GET /api/install/catalog`       | `{ templates }`, each a `CatalogEntry`                                                                             |
-| `GET /api/install/site?machine=` | An `InstallForm`: the proposed answers for this machine, or why nothing can be installed there                     |
-| `POST /api/install/plan`         | An `InstallRequest`, answers with an `InstallPlan`. Wrong answers give `{ mistakes }` with status 422              |
-| `POST /api/install/start`        | An `InstallRequest` with `plan`, the id of the plan. Answers with the `Operation`                                  |
-| `POST /api/install/continue`     | `{ id }` of an unfinished install. Answers with the `Operation`                                                    |
-| `GET /api/apps/removal?id=`      | A `Removal`: what would be removed. It also works for an `Install`                                                 |
-| `POST /api/apps/remove`          | `{ id, seen, deleteData }`. `seen` is the id of the `Removal`. Answers with the `Operation`                        |
-| `POST /api/apps/undo`            | `{ id, undo, otherChanges? }`. `undo` is the id of the `AppUndo` that the person saw. Answers with the `Operation` |
-| `POST /api/apps/allow`           | `{ id, update }`. Lets a version that was taken back be installed again                                            |
+| Request                          | What it does                                                                                                                                                  |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/install/catalog`       | `{ templates }`, each a `CatalogEntry`                                                                                                                        |
+| `GET /api/install/site?machine=` | An `InstallForm`: the proposed answers for this machine, or why nothing can be installed there                                                                |
+| `POST /api/install/plan`         | An `InstallRequest`, answers with an `InstallPlan`. Wrong answers give `{ mistakes }` with status 422                                                         |
+| `POST /api/install/start`        | An `InstallRequest` with `plan`, the id of the plan. Answers with the `Operation`                                                                             |
+| `POST /api/install/continue`     | `{ id }` of an unfinished install. Answers with the `Operation`                                                                                               |
+| `GET /api/apps/removal?id=`      | A `Removal`: what would be removed. It also works for an `Install`                                                                                            |
+| `POST /api/apps/remove`          | `{ id, seen, deleteData }`. `seen` is the id of the `Removal`. Answers with the `Operation`                                                                   |
+| `POST /api/apps/undo`            | `{ id, undo, otherChanges? }`. `undo` is the id of the `AppUndo` that the person saw. Answers with the `Operation`                                            |
+| `POST /api/apps/undo/stop`       | `{ id, undo }`. Stops going back. Answers with `{ text }`, a sentence about the state of the app                                                              |
+| `POST /api/install/forget`       | `{ id }`. Ends an entry whose data can't be deleted here, which `Removal.forget` says. Answers with `{ text }` about what stays                               |
+| `POST /api/apps/allow`           | `{ id, update }`, or `{ id, blocked }` with what `App.blocked` said when no proposal shows the version. Lets a version that was taken back be installed again |

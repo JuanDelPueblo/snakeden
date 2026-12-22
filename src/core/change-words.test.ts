@@ -37,6 +37,15 @@ test("going back names the version that comes back", () => {
   ]);
 });
 
+test("giving up going back says so", () => {
+  const stop = {
+    ...operation("Stop taking Wiki back", "Wiki", "succeeded"),
+    action: "stop-undo",
+  };
+  expect(describeChange(stop)).toBe("Stopped going back for Wiki");
+  expect(describeChangeHere(stop)).toBe("Stopped going back");
+});
+
 test("every kind of change ends in a sentence that names it as it is spelled", () => {
   const all = [
     operation("Restart Jellyfin", "Jellyfin", "running"),

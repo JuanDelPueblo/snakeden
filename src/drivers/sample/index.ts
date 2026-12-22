@@ -24,7 +24,7 @@ import {
   withActions,
   withVmActions,
 } from "./homelab.ts";
-import { appInstalls, imagesInGit, writableBy } from "./installs.ts";
+import { appInstalls, imagesInGit, newImages, writableBy } from "./installs.ts";
 import { logLine, newestLine, untilLine } from "./logs.ts";
 import { messagesDriver, sampleTopics } from "./messages.ts";
 import { updatesDriver } from "./updates.ts";
@@ -73,7 +73,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
       appFiles: homelab.apps.map(({ id }) => ({
         appId: id,
         files: homelab.files.get(id)!,
-        undeployed: homelab.undeployed.get(id),
+        undeployed: homelab.undeployed.get(id) ?? newImages(homelab, id),
         runs: homelab.runs.get(id),
       })),
       alerts: homelab.alerts,
@@ -119,7 +119,10 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
       }
     },
 
-    async checkFiles() {},
+    async checkFiles() {
+      await wait(300);
+      reportApps();
+    },
 
     async changeApp(appId, action, progress, version) {
       const app = findApp(appId);

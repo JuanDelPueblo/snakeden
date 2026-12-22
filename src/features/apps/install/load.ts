@@ -31,11 +31,27 @@ function useLoaded<T>(path: string | undefined) {
   return { value, problem, reload };
 }
 
-export function useCatalog() {
+export function useCatalog(isWanted = true) {
   const { value, ...rest } = useLoaded<{ templates: CatalogEntry[] }>(
-    "/api/install/catalog",
+    isWanted ? "/api/install/catalog" : undefined,
   );
   return { templates: value?.templates, ...rest };
+}
+
+/**
+ * The entry that an app was made from. The live state doesn't name it, but nothing else in the catalog has
+ * the same picture. The picture can come in several kinds of files.
+ */
+export function useEntryOf(icon: string | undefined, isWanted: boolean) {
+  const { templates } = useCatalog(isWanted && icon !== undefined);
+  const nameOf = (address = "") =>
+    address
+      .split("/")
+      .at(-1)
+      ?.replace(/\.\w+$/, "");
+  return templates?.find(
+    (one) => one.icon && nameOf(one.icon) === nameOf(icon),
+  );
 }
 
 export function useSite(machineId: string | undefined) {

@@ -30,7 +30,7 @@ import {
 /** Core needs a few seconds to restart, and longer after an update of its own. */
 const longestSilence = 3 * 60_000;
 /** How long a new commit may take to arrive, and an app to pass its own health check. */
-const longestArrival = 3 * 60_000;
+export const longestArrival = 3 * 60_000;
 const longestRecovery = 10 * 60_000;
 /**
  * Komodo doesn't fetch from Git again within five seconds. Core and each Periphery count for
@@ -40,7 +40,27 @@ const longestRecovery = 10 * 60_000;
 const copyReuse = 6000;
 
 /** The app was started, but from a commit without what is being installed. */
-class StartedOlder extends Problem {}
+export class StartedOlder extends Problem {}
+
+/** What a look at a started app needs to know. */
+export type StartedApp = Pick<
+  KnownApp,
+  "name" | "source" | "komodoName" | "server"
+> & {
+  /** Its log can hold a password that it made up, so no problem may repeat any of it. */
+  isSecretive?: true;
+};
+
+/** Starts an app, and once more when the machine still had an older copy of the files. */
+export async function startWithNews(start: () => Promise<void>): Promise<void> {
+  try {
+    await start();
+  } catch (error) {
+    if (!(error instanceof StartedOlder)) throw error;
+    await Bun.sleep(copyReuse);
+    await start();
+  }
+}
 
 export async function changeApp(
   client: Client,
@@ -184,12 +204,8 @@ export async function installVersion(
     await checkRunsVersion(client, app, version);
   };
   try {
-    await startNews().catch(async (error: unknown) => {
-      if (!(error instanceof StartedOlder)) throw error;
-      await Bun.sleep(copyReuse);
-      // Git can have changed meanwhile, so this looks at it again too.
-      await startNews();
-    });
+    // Git can have changed before the second try, so that looks at it again too.
+    await startWithNews(startNews);
   } catch (error) {
     if (!(error instanceof Problem)) throw error;
     throw new Problem(
@@ -269,7 +285,13 @@ async function checkRunsVersion(
 }
 
 /** Only parts with a health check of their own can say whether they are healthy. */
-async function waitUntilHealthy(client: Client, app: KnownApp, news: string) {
+export async function waitUntilHealthy(
+  client: Client,
+  app: StartedApp,
+  /** What it runs now, for example "the new version". */
+  news = "",
+) {
+  const runs = news ? `runs ${news}` : "started";
   const names = await containerNames(client, app).catch(unknown);
   const end = Date.now() + longestRecovery;
   for (const name of names ?? []) {
@@ -277,15 +299,17 @@ async function waitUntilHealthy(client: Client, app: KnownApp, news: string) {
       const container = await inspect(client, app.server, name);
       const { Status, Log = [] } = container?.State?.Health ?? {};
       if (Status === "unhealthy") {
-        const said = usefulPart(Log.at(-1)?.Output ?? "");
+        const said = app.isSecretive
+          ? ""
+          : usefulPart(Log.at(-1)?.Output ?? "");
         throw new Problem(
-          `${app.name} runs ${news}, but isn't healthy. ${said ? `It says: ${said}` : "Look at its logs."}`,
+          `${app.name} ${runs}, but isn't healthy. ${said ? `It says: ${said}` : "Look at its logs."}`,
         );
       }
       if (Status !== "starting") break;
       if (Date.now() > end) {
         throw new Problem(
-          `${app.name} runs ${news}, but still isn't ready after 10 minutes. Look at its logs.`,
+          `${app.name} ${runs}, but still isn't ready after 10 minutes. Look at its logs.`,
         );
       }
       await Bun.sleep(2000);
@@ -547,7 +571,7 @@ export function usefulPart(log: string): string {
  * this looks again for a few seconds. It asks the machine itself, because Komodo's own lists are up
  * to 15 seconds old.
  */
-async function checkKeepsRunning(client: Client, app: KnownApp) {
+export async function checkKeepsRunning(client: Client, app: StartedApp) {
   const names = await containerNames(client, app).catch(unknown);
   if (!names) return;
   const restarts = new Map<string, number>();
@@ -575,7 +599,7 @@ async function checkKeepsRunning(client: Client, app: KnownApp) {
 /** Asks again, because a deploy can add containers that the app didn't have before. */
 async function containerNames(
   client: Client,
-  app: KnownApp,
+  app: StartedApp,
 ): Promise<string[]> {
   if (app.source === "deployment") {
     const { name } = await client
@@ -607,12 +631,14 @@ function unknown(error: unknown): undefined {
 
 async function crashProblem(
   client: Client,
-  app: KnownApp,
+  app: StartedApp,
   container: string,
 ): Promise<Problem> {
-  const log = await client
-    .read("GetContainerLog", { server: app.server, container, tail: 20 })
-    .catch(() => undefined);
+  const log = app.isSecretive
+    ? undefined
+    : await client
+        .read("GetContainerLog", { server: app.server, container, tail: 20 })
+        .catch(() => undefined);
   const said = usefulPart(log?.stderr.trim() || log?.stdout || "");
   return new Problem(
     `${app.name} started, but keeps stopping again. ${said ? `It says: ${said}` : "Look at its logs."}`,

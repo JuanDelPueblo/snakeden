@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import {
   CircleSlashIcon,
   DatabaseIcon,
@@ -29,9 +30,9 @@ import { useAppsOutdated } from "@/web/problems.ts";
 import { LogPanel } from "../log-panel.tsx";
 import { RemovalDialog } from "../removal.tsx";
 import { PasswordField } from "./fields.tsx";
-import { mistakesIn } from "./load.ts";
+import { mistakesIn, useEntryOf } from "./load.ts";
 import type { ContinueRequest } from "./shared.ts";
-import { useRemoval } from "./use-removal.ts";
+import { useRemoval } from "./use-removal.tsx";
 
 const words: Record<Install["state"], string> = {
   installing: "Installing",
@@ -69,6 +70,8 @@ export function InstallPage({
   const goOn = useContinue(id);
   const isDisabled = isBlocked || removal.pending || goOn.pending;
   const needs = state === "unfinished" && !isBusy ? install.needs : undefined;
+  // Only the same app can use the data again.
+  const entry = useEntryOf(install.icon, state === "kept");
   const [isRemoving, setRemoving] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const logsButton = useRef<HTMLButtonElement>(null);
@@ -133,9 +136,9 @@ export function InstallPage({
                         variant="outline"
                         disabled={isDisabled}
                         focusableWhenDisabled
-                        onClick={() => setRemoving(true)}
+                        onClick={() => removal.remove(() => setRemoving(true))}
                       >
-                        <Trash2Icon />
+                        {removal.pending ? <Spinner /> : <Trash2Icon />}
                         Remove
                       </Button>
                     </>
@@ -152,18 +155,20 @@ export function InstallPage({
                   )}
                   {state === "kept" && (
                     <>
-                      <Link
-                        href={installPath(
-                          undefined,
-                          new URLSearchParams({
-                            name: id.slice(id.indexOf("/") + 1),
-                            machine: install.machineId,
-                          }).toString(),
-                        )}
-                        className={buttonVariants({ variant: "outline" })}
-                      >
-                        Install again
-                      </Link>
+                      {entry && (
+                        <Link
+                          href={installPath(
+                            entry.id,
+                            new URLSearchParams({
+                              name: id.slice(id.indexOf("/") + 1),
+                              machine: install.machineId,
+                            }).toString(),
+                          )}
+                          className={cn(buttonVariants({ variant: "outline" }))}
+                        >
+                          Install again
+                        </Link>
+                      )}
                       <Button
                         variant="outline"
                         disabled={isDisabled}

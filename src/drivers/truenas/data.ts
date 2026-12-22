@@ -10,6 +10,7 @@ import { appFoldersIn, appName, lastPart, undoSuffix } from "./contents.ts";
 import { copyTargets } from "./reader.ts";
 import {
   AnswerLate,
+  type Call,
   ConnectionLost,
   type Rpc,
   RpcError,
@@ -78,6 +79,14 @@ const roles: Record<string, string> = {
   "pool.snapshot.delete": "Snapshot Delete",
 };
 
+/** What looking after data takes. With only some of them, the den couldn't finish what it begins. */
+const neededRoles = {
+  DATASET_WRITE: "Dataset Write",
+  DATASET_DELETE: "Dataset Delete",
+  SNAPSHOT_WRITE: "Snapshot Write",
+  SNAPSHOT_DELETE: "Snapshot Delete",
+};
+
 /** A connection that is lost again this many times in one read won't get better by waiting. */
 const mostTries = 5;
 
@@ -89,9 +98,11 @@ export function createData(options: {
   link: Link;
   machine: string;
   username: string;
+  /** Logs in again on the same connection, because TrueNAS gives new roles only to a new login. */
+  renewLogin: (call: Call) => Promise<void>;
   pace: Pick<VmPace, "lookEveryMs" | "reconnectMs" | "startMs" | "answerMs">;
 }): Omit<DataDriver, keyof Driver | "dataOf"> {
-  const { link, machine, username, pace } = options;
+  const { link, machine, username, renewLogin, pace } = options;
 
   function explain(error: unknown, method: string): unknown {
     if (error instanceof AnswerLate) {
@@ -187,6 +198,46 @@ export function createData(options: {
       }
       await Bun.sleep(pace.lookEveryMs);
     }
+  }
+
+  // What the user may do
+
+  let checked: Rpc | undefined;
+  /** The names of the roles that were missing when it was last possible to look. */
+  let lastMissing: string[] | undefined;
+
+  /** Asks once per connection, because the roles of a login never change. */
+  async function missingRoles(rpc: Rpc): Promise<string[]> {
+    if (checked === rpc && lastMissing) return lastMissing;
+    try {
+      // `me` in plugins/auth.py. It has the inherited roles too, and Python's sets arrive as `$set`.
+      const { privilege } = await rpc.call<{
+        privilege: { roles: { $set: string[] } };
+      }>("auth.me", [], Math.min(pace.answerMs, 10_000));
+      const has = new Set(privilege.roles.$set);
+      lastMissing = has.has("FULL_ADMIN")
+        ? []
+        : Object.entries(neededRoles)
+            .filter(([role]) => !has.has(role))
+            .map(([, name]) => name);
+      checked = rpc;
+      return lastMissing;
+    } catch {
+      return lastMissing ?? Object.values(neededRoles);
+    }
+  }
+
+  async function checkRoles(rpc: Rpc) {
+    if ((await missingRoles(rpc)).length === 0) return;
+    // The person may just have added them.
+    checked = undefined;
+    await renewLogin(rpc.call).catch(() => {});
+    const missing = await missingRoles(rpc);
+    if (missing.length === 0) return;
+    throw new Problem(
+      `The user "${username}" isn't allowed to look after app data on ${machine}. Add ${missing.length === 1 ? "this role" : "these roles"} to it in TrueNAS, then try again: ${missing.join(", ")}.`,
+      409,
+    );
   }
 
   // What TrueNAS has now
@@ -468,7 +519,7 @@ export function createData(options: {
 
   return {
     async dataPlaces() {
-      await reachable();
+      await checkRoles(await reachable());
       const places = await readPlaces();
       return places.map(({ id, path, freeBytes }) => ({ id, path, freeBytes }));
     },
@@ -487,6 +538,7 @@ export function createData(options: {
           422,
         );
       }
+      await checkRoles(await connection());
       const chosen = (await readPlaces()).find((entry) => entry.id === place);
       if (!chosen) {
         throw new Problem(
@@ -543,6 +595,11 @@ export function createData(options: {
     },
 
     async findData(name, folders) {
+      // Updates ask this, and they must work without the rights as if there was no TrueNAS. Until the
+      // first connection nobody knows the rights, so it gets a moment and then counts as without.
+      const rpc = await link.wait(lastMissing ? 0 : pace.startMs);
+      const missing = rpc ? await missingRoles(rpc) : lastMissing;
+      if (!missing || missing.length > 0) return;
       await reachable();
       const tree = await readTree();
       const candidates = appFoldersIn(tree, await readCopies())

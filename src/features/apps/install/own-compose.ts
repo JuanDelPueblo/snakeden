@@ -12,6 +12,7 @@ import {
   type YAMLMap,
 } from "yaml";
 import { findMistakes } from "../compose-check.ts";
+import { cleanPath, isBelow } from "./folders.ts";
 import type { AnswerMistake } from "./shared.ts";
 import { expose } from "./template.ts";
 
@@ -39,15 +40,25 @@ const read = (text: string, lineCounter?: LineCounter) =>
     lineCounter,
   });
 
-/** The services of a Compose file, with every value as text. */
-export function servicesIn(compose: string): [string, Data][] {
-  const file = parseDocument(compose, {
-    schema: "failsafe",
-    merge: true,
-  }).toJS() as unknown;
-  return Object.entries(asData(asData(file).services)).map(
-    ([name, service]) => [name, asData(service)],
-  );
+/** A Compose file with every value as text. */
+const dataIn = (compose: string): Data =>
+  asData(parseDocument(compose, { schema: "failsafe", merge: true }).toJS());
+
+export const servicesIn = (compose: string): [string, Data][] =>
+  Object.entries(asData(dataIn(compose).services)).map(([name, service]) => [
+    name,
+    asData(service),
+  ]);
+
+/** Compose also takes the other spellings of YAML. */
+const isTrue = (value: unknown): boolean =>
+  /^(true|yes|on|y|1)$/i.test(String(value));
+
+/** The folder of the machine that hides behind the name of a place. */
+function deviceOf(options: unknown): string | undefined {
+  const { device, o } = asData(options);
+  const isFolder = /(^|,)r?bind(,|$)/.test(String(o)) && device !== undefined;
+  return isFolder ? String(device) : undefined;
 }
 
 /** What needs a second file next to this one, which nothing would bring to Git. */
@@ -97,6 +108,7 @@ export function takeOwnCompose(
   const folders = new Folders();
   const users = new Set<string | undefined>();
   const declared = root.get("volumes", true) as unknown;
+  const places = dataIn(plain).volumes;
   const outside: string[] = [];
   checkFiles(root, report);
 
@@ -122,7 +134,18 @@ export function takeOwnCompose(
       const folder = folderFor(parts, declared, (sentence) =>
         report(entry, sentence),
       );
-      if (folder === "outside") outside.push(parts.source!);
+      if (folder === "outside") {
+        const options = asData(asData(places)[parts.source!]).driver_opts;
+        const device = deviceOf(options);
+        // A folder of the machine is named with its path, among those that stay where they are.
+        if (device === undefined) outside.push(parts.source!);
+        else if (!device.startsWith("/") || device.includes("$")) {
+          report(
+            entry,
+            `Write the full path of the folder of "${parts.source!}".`,
+          );
+        }
+      }
       if (!folder || folder === "outside") continue;
       usesData = true;
       const path = `${dataPath}/${folders.add(folder)}`.replaceAll("$", "$$$$");
@@ -296,7 +319,7 @@ function isManagedOutside(declared: unknown, name: string): boolean {
   const driver = entry.get("driver") as unknown;
   return (
     isMap(external) ||
-    /^(true|yes|on)$/i.test(String(external)) ||
+    isTrue(external) ||
     entry.has("driver_opts") ||
     (driver !== undefined && driver !== "local")
   );
@@ -352,29 +375,77 @@ function dropUnused(root: YAMLMap, services: YAMLMap) {
 export function warningsFor(compose: string, dataPath?: string): string[] {
   const notes = new Set<string>();
   const stays = new Set<string>();
+  const file = dataIn(compose);
+  const hostNetworks = Object.entries(asData(file.networks)).flatMap(
+    ([key, network]) => {
+      const { name, external } = asData(network);
+      const real = name ?? asData(external).name ?? key;
+      return external !== undefined && real === "host" ? [key] : [];
+    },
+  );
   for (const [name, service] of servicesIn(compose)) {
-    if (service.privileged === "true") {
+    const hooks = [
+      ...asList(service.post_start),
+      ...asList(service.pre_stop),
+    ].map(asData);
+    if ([service, ...hooks].some(({ privileged }) => isTrue(privileged))) {
       notes.add(`${name} gets full control of the machine.`);
     }
-    if (service.network_mode === "host") {
+    if (isTrue(service.use_api_socket)) {
+      notes.add(`${name} can control every app on the machine.`);
+    }
+    if (service.provider !== undefined) {
+      notes.add(
+        `${name} starts another program on the machine, which can do anything there.`,
+      );
+    }
+    const networks = Array.isArray(service.networks)
+      ? service.networks.map(String)
+      : Object.keys(asData(service.networks));
+    if (
+      service.network_mode === "host" ||
+      networks.some((one) => hostNetworks.includes(one))
+    ) {
       notes.add(
         `${name} uses the network of the machine directly, so it can reach everything that the machine can.`,
       );
     }
-    const rights = asList(service.cap_add).map(String);
+    const sharesWithMachine = [
+      "pid",
+      "ipc",
+      "uts",
+      "userns_mode",
+      "cgroup",
+    ].some((key) => service[key] === "host");
+    const isLoosened = asList(service.security_opt).some(
+      // This one takes rights away.
+      (option) => !/^no-new-privileges([:=]true)?$/i.test(String(option)),
+    );
     if (
-      service.pid === "host" ||
-      rights.some((right) => /^(CAP_)?(ALL|SYS_ADMIN|SYS_MODULE)$/i.test(right))
+      sharesWithMachine ||
+      isLoosened ||
+      asList(service.cap_add).length > 0 ||
+      asList(service.device_cgroup_rules).length > 0
     ) {
       notes.add(`${name} gets more rights on the machine than most apps need.`);
     }
-    for (const entry of asList(service.volumes)) {
-      const source =
+    for (const entry of asList(service.devices)) {
+      const device =
         typeof entry === "string"
           ? entry.split(":")[0]!
           : String(asData(entry).source ?? "");
+      notes.add(`${name} uses ${device} of the machine directly.`);
+    }
+    for (const entry of asList(service.volumes)) {
+      const data = asData(entry);
+      const named =
+        typeof entry === "string"
+          ? entry.split(":")[0]!
+          : String(data.source ?? data.src ?? "");
+      const source =
+        deviceOf(asData(asData(file.volumes)[named]).driver_opts) ?? named;
       if (!source.startsWith("/")) continue;
-      const path = source.replace(/(?<=.)\/+$/, "").replaceAll("$$", "$");
+      const path = cleanPath(source.replaceAll("$$", "$"));
       // Whoever has one of these folders has the way to Docker that is in it.
       if (
         /\/(docker|podman)\.sock$/.test(path) ||
@@ -399,6 +470,3 @@ export function warningsFor(compose: string, dataPath?: string): string[] {
     ),
   ];
 }
-
-export const isBelow = (path: string, folder: string): boolean =>
-  `${path}/`.startsWith(`${folder}/`);

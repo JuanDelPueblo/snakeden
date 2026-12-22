@@ -27,6 +27,9 @@ export function describeChange(operation: Operation): string {
   if (action === "settings") {
     return ofSettings(status, `the settings of ${target.name}`);
   }
+  if (action === "stop-undo") {
+    return `${describeChangeHere(operation)} for ${target.name}`;
+  }
   if (action === "undo" && status !== "failed") {
     // The title is "Take Jellyfin back to 10.11.4".
     if (status === "succeeded") {
@@ -54,6 +57,14 @@ export function describeChange(operation: Operation): string {
 export function describeChangeHere(operation: Operation): string {
   if (operation.action === "settings") {
     return ofSettings(operation.status, "the settings");
+  }
+  if (operation.action === "stop-undo") {
+    return {
+      running: "Stopping going back",
+      succeeded: "Stopped going back",
+      failed: "Couldn't stop going back",
+      interrupted: "Stopping going back didn't finish",
+    }[operation.status];
   }
   switch (operation.status) {
     case "running":

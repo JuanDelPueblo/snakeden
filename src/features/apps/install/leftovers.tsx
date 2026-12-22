@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { Link } from "wouter";
 import type { Install, Machine } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
@@ -9,7 +10,7 @@ import { formatBytes } from "@/web/format.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { appPath } from "@/web/paths.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
-import { useRemoval } from "./use-removal.ts";
+import { useRemoval } from "./use-removal.tsx";
 
 /** What isn't an app yet or not anymore, below the list of all apps. */
 export function Leftovers() {
@@ -96,7 +97,7 @@ function Leftover({
             <Link
               href={appPath(id)}
               aria-label={`${state === "removing" ? "Continue removing" : "Continue install of"} ${name}`}
-              className={buttonVariants({ size: "sm", variant: "outline" })}
+              className={cn(buttonVariants({ size: "sm", variant: "outline" }))}
             >
               {state === "removing" ? "Continue removing" : "Continue install"}
             </Link>

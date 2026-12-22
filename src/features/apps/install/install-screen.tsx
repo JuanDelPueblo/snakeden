@@ -18,7 +18,7 @@ import { PageHeader } from "@/web/components/page-header.tsx";
 import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
-import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
+import { Button } from "@/web/components/ui/button.tsx";
 import { formatBytes } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { leaveFor, useLeaveQuestion } from "@/web/navigation.ts";
@@ -319,22 +319,27 @@ function InstallPage({
             </span>
           )
         }
-        description={template?.description}
-        back={back}
-        actions={
+        description={
           template && (
-            <a
-              href={template.website}
-              target="_blank"
-              rel="noreferrer"
-              className={buttonVariants({ variant: "outline" })}
-            >
-              Open website
-              <ArrowUpRightIcon aria-hidden />
-              <span className="sr-only"> (opens in a new tab)</span>
-            </a>
+            <>
+              {template.description} ·{" "}
+              <a
+                href={template.website}
+                target="_blank"
+                rel="noreferrer"
+                className="whitespace-nowrap underline decoration-foreground/35 underline-offset-3 hover:decoration-current pointer-coarse:relative pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5"
+              >
+                Website
+                <ArrowUpRightIcon
+                  aria-hidden
+                  className="ml-0.5 inline size-3.5"
+                />
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            </>
           )
         }
+        back={back}
       />
       <div className="max-w-3xl">
         {review ? (
@@ -360,7 +365,15 @@ function InstallPage({
                   onChange={(compose) => change({ compose })}
                 />
               )}
+              {!template && fields && servicesOf(fields.compose).length > 0 && (
+                <OpensCard
+                  fields={fields}
+                  mistake={mistakes.opens}
+                  onChange={change}
+                />
+              )}
               <PlaceCard
+                hasAddress={template !== undefined || fields?.service !== ""}
                 hosts={hosts}
                 machineId={machineId}
                 onMachine={changeMachine}
@@ -376,13 +389,6 @@ function InstallPage({
               {site?.problem && <ProblemNote>{site.problem}</ProblemNote>}
               {fields && subject && !site?.problem && (
                 <>
-                  {!template && fields.service !== "" && (
-                    <OpensCard
-                      fields={fields}
-                      mistake={mistakes.opens}
-                      onChange={change}
-                    />
-                  )}
                   {subject.questions.length > 0 && (
                     <SectionCard
                       title={template ? "Settings" : "Missing values"}
@@ -442,6 +448,7 @@ type Part = {
 
 /** The machine, the name and the address. Without the answer of the machine, only the machine. */
 function PlaceCard({
+  hasAddress,
   hosts,
   machineId,
   onMachine,
@@ -450,6 +457,8 @@ function PlaceCard({
   mistakes,
   onChange,
 }: Omit<Part, "fields"> & {
+  /** Not for an app that nobody opens. */
+  hasAddress: boolean;
   hosts: Machine[];
   machineId: string;
   onMachine: (id: string) => void;
@@ -460,7 +469,7 @@ function PlaceCard({
   const isReady = site && fields && !site.problem;
   if (!isReady && hosts.length === 1) return null;
   return (
-    <SectionCard title="Name and address">
+    <SectionCard title={hasAddress ? "Name and address" : "Name"}>
       <div className="flex flex-col gap-4">
         {hosts.length > 1 && (
           <SelectField
@@ -476,10 +485,10 @@ function PlaceCard({
               label="Name"
               value={fields.name}
               mistake={nameMistake(fields.name, site) ?? mistakes.name}
-              maxLength={60}
+              maxLength={40}
               onChange={(name) => onChange({ name })}
             />
-            {site.address === "name" ? (
+            {!hasAddress ? null : site.address === "name" ? (
               <TextField
                 label="Address"
                 inputMode="url"
@@ -525,23 +534,26 @@ function OpensCard({ fields, mistake, onChange }: Part & { mistake?: string }) {
   return (
     <SectionCard title="Opening the app">
       <div className="flex flex-col gap-4">
-        {services.length > 1 && (
-          <SelectField
-            label="Service to open"
-            value={fields.service}
-            onChange={(service) => onChange({ service, opens: undefined })}
-            options={services.map(({ name }) => ({ value: name, label: name }))}
+        <SelectField
+          label="Service to open"
+          value={fields.service}
+          onChange={(service) => onChange({ service, opens: undefined })}
+          options={[
+            ...services.map(({ name }) => ({ value: name, label: name })),
+            { value: "", label: "None, it runs in the background" },
+          ]}
+        />
+        {fields.service !== "" && (
+          <TextField
+            label="Listens on"
+            hint="The number inside the app, for example 3000"
+            inputMode="numeric"
+            maxLength={5}
+            value={fields.opens}
+            mistake={mistake}
+            onChange={(opens) => onChange({ opens })}
           />
         )}
-        <TextField
-          label="Listens on"
-          hint="The number inside the app, for example 3000"
-          inputMode="numeric"
-          maxLength={5}
-          value={fields.opens}
-          mistake={mistake}
-          onChange={(opens) => onChange({ opens })}
-        />
       </div>
     </SectionCard>
   );

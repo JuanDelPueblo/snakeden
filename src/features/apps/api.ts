@@ -211,7 +211,10 @@ function toInstall(
       await driver.acceptUpdate(update, progress);
       tracked?.accepted();
     },
-    arrived: () => driver.updateArrived(update.id),
+    arrived: () => {
+      tracked?.arrived();
+      driver.updateArrived(update.id);
+    },
     ...(update.settings && {
       settings: {
         contents: update.contents ?? {},

@@ -101,11 +101,26 @@ export function folderJobs(
     { id: string; isRunning: boolean; facts: Promise<FolderFacts> }
   >();
 
-  return (
+  return { start, stopCopy };
+
+  /** A copy takes the place of the present files at its very end, so one that failed changed nothing. */
+  function stopCopy(machineId: string, id: string, path: string) {
+    const last = jobs.get(`${machineId}:${path}`);
+    if (last?.id !== id) return "untouched";
+    if (last.isRunning) {
+      throw new Problem(
+        "Its data is still being put back. Try again when that's done.",
+        409,
+      );
+    }
+    return "replaced";
+  }
+
+  function start(
     machineId: string,
     id: string,
     job: FolderJob,
-  ): Promise<FolderFacts> => {
+  ): Promise<FolderFacts> {
     const key = `${machineId}:${job.path}`;
     const last = jobs.get(key);
     if (last?.id === id) return last.facts;
@@ -122,7 +137,7 @@ export function folderJobs(
       () => jobs.delete(key),
     );
     return started.facts;
-  };
+  }
 
   async function run(machineId: string, job: FolderJob): Promise<FolderFacts> {
     const { kind, path } = job;

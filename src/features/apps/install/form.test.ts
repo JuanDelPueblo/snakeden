@@ -84,7 +84,12 @@ test("a Compose file brings its own name, part and number", () => {
     answers: {},
     address: "my-wiki.example.com",
     place: "tank",
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
+
+  const quiet = fillIn({ compose, service: "", answers: {} }, own);
+  expect(checkFields({ ...quiet, address: "" }, own)).toEqual({});
+  expect(requestOf("home", quiet, own)).not.toHaveProperty("opens");
 });
 
 test("wrong fields are found before the den is asked", () => {

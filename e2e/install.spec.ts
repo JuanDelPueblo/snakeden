@@ -16,7 +16,7 @@ import type {
 } from "../src/features/apps/install/shared.ts";
 import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
-// The den is made up here, so that a test decides what fails and when, and both sizes can run at once.
+// Most tests use the sample den. This one is made up, for what the sample can't play.
 
 const machine = (id: string, name: string): Machine => ({
   id,
@@ -55,6 +55,7 @@ const templates: CatalogEntry[] = [
     name: "Vaultwarden",
     description: "Passwords for the whole family",
     group: "Security",
+    icon: "https://icons.example.com/png/vaultwarden.png",
     website: "https://github.com/dani-garcia/vaultwarden",
     questions: [],
   },
@@ -202,106 +203,76 @@ async function fillJellyfin(page: Page) {
   await text(page, "Password for the admin").fill("correct horse");
 }
 
-test("an app is found, set up, looked at and installed", async ({ page }) => {
-  const plans = await answer<InstallRequest>(page, "/api/install/plan", {
-    body: plan,
-  });
-  const starts = await answer<InstallRequest & { plan: string }>(
-    page,
-    "/api/install/start",
-    { body: operation() },
-  );
-  const tell = await open(page, "/apps");
+/** The desktop and the phone run at the same time and share one den, so each has names of its own. */
+const nameFor = (start: string, isMobile: boolean) =>
+  `${start}-${isMobile ? "phone" : "desktop"}`;
+
+test("an app is found, set up, looked at and installed", async ({
+  page,
+  isMobile,
+}) => {
+  test.setTimeout(60_000);
+  const name = nameFor("news", isMobile);
+  await logIn(page, "/apps");
   await page.getByRole("link", { name: "Install app" }).click();
   await expect(title(page, "Install app")).toBeFocused();
-  await text(page, "Search apps").fill("films");
+  await text(page, "Search apps").fill("websites you follow");
   await expect(page.getByRole("link", { name: "Vaultwarden" })).toBeHidden();
-  await page.getByRole("link", { name: "Jellyfin" }).click();
+  await page.getByRole("link", { name: "Miniflux" }).click();
 
-  await expect(title(page, "Install Jellyfin")).toBeVisible();
-  await expect(text(page, "Name")).toHaveValue("jellyfin");
-  await expect(text(page, "Address")).toHaveValue("jellyfin.example.com");
-  // There is one machine and one place, so there is nothing to choose.
-  await expect(page.getByLabel("Machine")).toHaveCount(0);
+  await expect(title(page, "Install Miniflux")).toBeVisible();
+  await expect(text(page, "Name")).toHaveValue("miniflux");
+  await text(page, "Name").fill(name);
+  await expect(text(page, "Address")).toHaveValue(`${name}.example.com`);
+  // There is one place for data, so there is nothing to choose.
   await expect(page.getByLabel("Folder for its data")).toHaveCount(0);
-  await expect(page.getByLabel("Time zone")).toHaveValue(
-    await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
-  );
-  await fillJellyfin(page);
+  await expect(text(page, "Your user name")).toHaveValue("admin");
+  await text(page, "Your password").fill("correct horse");
   await button(page, "Review install").click();
 
   const review = page.getByRole("group", { name: "Review install" });
   await expect(review).toBeFocused();
-  await expect(card(page, "Review")).toContainText("/mnt/tank/apps/jellyfin");
-  await expect(card(page, "Review")).toContainText("JELLYFIN_ADMIN_PASSWORD");
-  await expect(review).toContainText("The films aren't part of the app's data");
-  await expect(review.getByText("jellyfin/jellyfin:10.11.5")).toBeHidden();
-  await button(page, "Show file home/jellyfin/compose.yaml").click();
-  await expect(review.getByText("jellyfin/jellyfin:10.11.5")).toBeVisible();
-  await button(page, "Show file komodo/stacks.toml").click();
-  await expect(review).toContainText('Added: name = "jellyfin"');
+  await expect(card(page, "Review")).toContainText(`/apps/${name}`);
+  await expect(card(page, "Review")).toContainText("_ADMIN_PASSWORD");
+  await expect(review.getByText(/image: .*miniflux/)).toHaveCount(0);
+  await page
+    .getByRole("button", { name: /^Show file .*compose\.yaml$/ })
+    .click();
+  await expect(review.getByText(/image: .*miniflux/)).toBeVisible();
 
   // Both ways back keep what was typed.
   await button(page, "Back").click();
   await expect(button(page, "Review install")).toBeFocused();
-  await expect(text(page, "Password for the admin")).toHaveValue(
-    "correct horse",
-  );
+  await expect(text(page, "Your password")).toHaveValue("correct horse");
   await button(page, "Review install").click();
   await expect(review).toBeVisible();
   await page.goBack().catch(() => {});
-  await expect(text(page, "Folder with films")).toHaveValue("/mnt/tank/films");
+  await expect(text(page, "Name")).toHaveValue(name);
   await button(page, "Review install").click();
 
   const kept = await page.evaluate(() => JSON.stringify(localStorage));
   expect(kept + page.url()).not.toContain("correct horse");
 
-  await button(page, "Install Jellyfin").click();
-  await tell({ installs: [install()], operations: [operation()] });
-  await expect(page).toHaveURL(/\/apps\/home-server\/jellyfin$/);
-  await expect(title(page, "Jellyfin")).toBeVisible();
-  await expect(card(page, "State")).toContainText("Making the folders");
-  expect(plans[0]).toMatchObject({
-    machine: "home-server",
-    name: "jellyfin",
-    template: "jellyfin",
-    address: "jellyfin.example.com",
-    place: "tank",
-    answers: { films: "/mnt/tank/films", admin_password: "correct horse" },
-  });
-  expect(starts).toEqual([{ ...plans.at(-1), plan: "plan-1" }]);
+  await button(page, "Install Miniflux").click();
+  await expect(page).toHaveURL(new RegExp(`/apps/home-server/${name}$`));
+  await expect(card(page, "State")).toContainText("Saving the passwords");
 
-  // The page of the app takes over, and still says how it went.
-  const done = operation({
-    status: "succeeded",
-    finishedAt: new Date().toISOString(),
-    steps: [{ title: "Starting the app", status: "succeeded" }],
-  });
-  await tell({ installs: [], apps: [app], operations: [done] });
-  await expect(button(page, "Stop app")).toBeVisible();
-  await expect(card(page, "State").getByRole("status")).toContainText(" in ");
+  // The page of the app takes over, and still says how it went and what to do first.
+  await expect(button(page, "Stop app")).toBeVisible({ timeout: 30_000 });
+  await expect(card(page, "State").getByRole("status")).toContainText(
+    /installed in/,
+    { timeout: 15_000 },
+  );
+  await expect(page.getByText("add your first feed")).toBeVisible();
   // Back doesn't lead to the form again.
   await page.goBack().catch(() => {});
   await expect(title(page, "Install app")).toBeVisible();
 });
 
 test("wrong answers stand next to their fields", async ({ page }) => {
-  await answer(
-    page,
-    "/api/install/plan",
-    {
-      status: 422,
-      body: {
-        mistakes: [
-          { field: "address", text: "Nextcloud has this address." },
-          { field: "films", text: "This folder doesn't exist." },
-        ],
-      },
-    },
-    { body: plan },
-  );
-  await open(page, "/apps/install/jellyfin");
+  await logIn(page, "/apps/install/miniflux");
   const name = text(page, "Name");
+  const password = text(page, "Your password");
   await name.fill("nextcloud");
   // At once, without leaving the field.
   await expect(name).toHaveAccessibleDescription("This name is taken.");
@@ -309,53 +280,53 @@ test("wrong answers stand next to their fields", async ({ page }) => {
   await button(page, "Review install").click();
   await expect(name).toBeFocused();
   await expect(name).toHaveAccessibleDescription(/only lower-case letters/);
-  await expect(text(page, "Folder with films")).toHaveAccessibleDescription(
-    /This can't be empty\./,
-  );
-  await name.fill("films");
-  await expect(text(page, "Address")).toHaveValue("films.example.com");
-  await fillJellyfin(page);
+  await expect(password).toHaveAccessibleDescription(/This can't be empty\./);
+  await name.fill("wrong");
+  await expect(text(page, "Address")).toHaveValue("wrong.example.com");
+  await text(page, "Address").fill("nextcloud.example.com");
+  await password.fill("short");
   await button(page, "Review install").click();
 
+  // These come from the den.
   await expect(text(page, "Address")).toBeFocused();
   await expect(text(page, "Address")).toHaveAccessibleDescription(
-    "Nextcloud has this address.",
+    "Nextcloud has this address already.",
   );
-  await expect(text(page, "Folder with films")).toHaveAccessibleDescription(
-    /This folder doesn't exist\./,
+  await expect(password).toHaveAccessibleDescription(
+    /Use at least 8 characters\./,
   );
-  await text(page, "Address").fill("tv.example.com");
-  await expect(page.getByText("Nextcloud has this address.")).toBeHidden();
+  await password.fill("correct horse");
+  await text(page, "Address").fill("wrong.example.com");
+  await expect(page.getByText("has this address already")).toBeHidden();
   await button(page, "Review install").click();
   await expect(card(page, "Review")).toBeVisible();
 });
 
-test("a plan that has changed is looked at again", async ({ page }) => {
-  await answer(
-    page,
-    "/api/install/plan",
-    { body: plan },
-    { body: { ...plan, id: "plan-2", dataPath: "/mnt/tank/apps/jellyfin-b" } },
-  );
-  const starts = await answer<{ plan: string }>(
-    page,
-    "/api/install/start",
-    {
-      status: 409,
-      body: { problem: "Something has changed since you looked." },
+test("a plan that has changed is looked at again", async ({
+  page,
+  isMobile,
+}) => {
+  const name = nameFor("vault", isMobile);
+  await logIn(page, "/apps/install/vaultwarden");
+  // The first plan that the person sees isn't the one that the den would make.
+  await page.route(
+    "**/api/install/plan",
+    async (route) => {
+      const response = await route.fetch();
+      const real = (await response.json()) as InstallPlan;
+      await route.fulfill({ json: { ...real, id: "old", dataPath: "/old" } });
     },
-    { body: operation() },
+    { times: 1 },
   );
-  const tell = await open(page, "/apps/install/jellyfin");
-  await fillJellyfin(page);
+  await text(page, "Name").fill(name);
   await button(page, "Review install").click();
-  await button(page, "Install Jellyfin").click();
+  await expect(card(page, "Review")).toContainText("/old");
+  await button(page, "Install Vaultwarden").click();
   await expect(page.getByRole("alert")).toContainText("Something has changed");
-  await expect(card(page, "Review")).toContainText("jellyfin-b");
-  await button(page, "Install Jellyfin").click();
-  await tell({ installs: [install()], operations: [operation()] });
-  await expect(title(page, "Jellyfin")).toBeVisible();
-  expect(starts.map(({ plan }) => plan)).toEqual(["plan-1", "plan-2"]);
+  await expect(card(page, "Review")).toContainText(`/apps/${name}`);
+  await button(page, "Install Vaultwarden").click();
+  await expect(page).toHaveURL(new RegExp(`/apps/home-server/${name}$`));
+  await expect(card(page, "State")).toContainText("Installing");
 });
 
 test("leaving a half filled form asks", async ({ page }) => {
@@ -416,18 +387,7 @@ test("the machine, a number and a place are asked for only where they matter", a
 test("a Compose file of one's own is checked and completed", async ({
   page,
 }) => {
-  const plans = await answer<InstallRequest>(
-    page,
-    "/api/install/plan",
-    {
-      status: 422,
-      body: {
-        mistakes: [{ field: "DB_PASSWORD", text: "Enter a value." }],
-      },
-    },
-    { body: { ...plan, secrets: ["WIKI_DB_PASSWORD"] } },
-  );
-  await open(page, "/apps/install");
+  await logIn(page, "/apps/install");
   await page.getByRole("link", { name: "Use your own Compose file" }).click();
   const file = text(page, "Compose file");
   await button(page, "Review install").click();
@@ -455,15 +415,84 @@ test("a Compose file of one's own is checked and completed", async ({
   await password.fill("correct horse");
   await button(page, "Review install").click();
   await expect(button(page, "Install wiki")).toBeVisible();
-  expect(plans[1]).toMatchObject({
-    name: "wiki",
-    opens: { service: "wiki", port: 3000 },
-    answers: { DB_PASSWORD: "correct horse" },
-  });
-  expect(plans[1]).not.toHaveProperty("template");
+  await expect(card(page, "Review")).toContainText("WIKI_DB_PASSWORD");
+  await expect(card(page, "Review")).toContainText("https://wiki.example.com");
+
+  // What only works in the background needs no address.
+  await button(page, "Back").click();
+  await page.getByLabel("Service to open").selectOption("");
+  await expect(text(page, "Listens on")).toHaveCount(0);
+  await expect(text(page, "Address")).toHaveCount(0);
+  await button(page, "Review install").click();
+  await expect(card(page, "Review")).toContainText("WIKI_DB_PASSWORD");
+  await expect(card(page, "Review")).not.toContainText("wiki.example.com");
 });
 
-test("an install that stopped says why and goes on", async ({ page }) => {
+test("an install that fails says why, and the next try works", async ({
+  page,
+  isMobile,
+}) => {
+  test.setTimeout(60_000);
+  // The sample fails once for an app with this name, on each machine.
+  const machineId = isMobile ? "cloud-server" : "home-server";
+  await logIn(page, `/apps/install/uptime-kuma?name=stuck`);
+  await page.getByLabel("Machine").selectOption(machineId);
+  await expect(text(page, "Name")).toHaveValue("stuck");
+  await text(page, "Address").fill(`stuck.${machineId}.example.com`);
+  await button(page, "Review install").click();
+  await button(page, "Install Uptime Kuma").click();
+  const state = card(page, "State");
+  await expect(state).toContainText("couldn't be downloaded", {
+    timeout: 20_000,
+  });
+  await expect(state).toContainText("Install not finished");
+  await page.getByRole("link", { name: "Apps", exact: true }).first().click();
+  const row = card(page, "Unfinished installs")
+    .getByRole("listitem")
+    .filter({ hasText: "Stuck" })
+    .filter({ hasText: isMobile ? "Cloud server" : "Home server" });
+  await row.getByRole("link", { name: "Continue install of Stuck" }).click();
+  await button(page, "Try again").click();
+  await expect(button(page, "Try again")).toBeHidden();
+  await expect(button(page, "Stop app")).toBeVisible({ timeout: 30_000 });
+  await expect(state.getByRole("status")).toContainText(/installed in/, {
+    timeout: 15_000,
+  });
+});
+
+test("the examples of kept and unfinished apps lead on", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "It would meet the one on the desktop.");
+  test.setTimeout(60_000);
+  await logIn(page, "/apps");
+  await card(page, "Kept data").getByRole("link", { name: "Recipes" }).click();
+  await page.getByRole("link", { name: "Install again" }).click();
+  await expect(title(page, "Install Mealie")).toBeVisible();
+  await expect(text(page, "Name")).toHaveValue("recipes");
+  await button(page, "Review install").click();
+  await expect(card(page, "Review")).toContainText("This uses the data");
+  await page.goto("/apps/home-server/recipes");
+  await button(page, "Delete data").click();
+  const question = page.getByRole("alertdialog", { name: /of Recipes\?$/ });
+  await question.getByRole("button", { name: "Delete data" }).click();
+  await expect(question).toBeHidden();
+  await expect(title(page, "Recipes")).toBeVisible();
+  await expect(page.getByText("Recipes was removed")).toBeVisible({
+    timeout: 20_000,
+  });
+  await page.goto("/apps");
+  await page
+    .getByRole("link", { name: "Continue install of Linkding" })
+    .click();
+  await button(page, "Try again").click();
+  await expect(button(page, "Stop app")).toBeVisible({ timeout: 30_000 });
+});
+
+test("an install that stopped shows the steps of the next try", async ({
+  page,
+}) => {
   const continued = await answer<ContinueRequest>(
     page,
     "/api/install/continue",
@@ -588,7 +617,13 @@ test("kept data is deleted or used again", async ({ page }) => {
     body: operation({ action: "remove" }),
   });
   await open(page, "/apps", {
-    installs: [install({ state: "kept", dataBytes: 3.2e9 })],
+    installs: [
+      install({
+        state: "kept",
+        dataBytes: 3.2e9,
+        icon: "https://icons.example.com/svg/vaultwarden.svg",
+      }),
+    ],
   });
   await expect(card(page, "Unfinished installs")).toHaveCount(0);
   await expect(card(page, "Kept data")).toContainText("Home server · 3.2 GB");
@@ -603,9 +638,64 @@ test("kept data is deleted or used again", async ({ page }) => {
   await card(page, "Kept data").getByRole("link", { name: "Jellyfin" }).click();
   await expect(card(page, "State")).toContainText("Removed, data kept");
   await page.getByRole("link", { name: "Install again" }).click();
-  await page.getByRole("link", { name: "Vaultwarden" }).click();
+  await expect(title(page, "Install Vaultwarden")).toBeVisible();
   // The name leads to the data, whatever the app is called in the catalog.
   await expect(text(page, "Name")).toHaveValue("jellyfin");
+});
+
+test("an entry whose data can't be deleted can leave the list", async ({
+  page,
+}) => {
+  const forget = "The folder /srv/apps/jellyfin stays.";
+  const stuck: Removal = {
+    ...removal,
+    files: [],
+    data: { keptBecause: "Wiki uses the same folder." },
+    forget,
+  };
+  await answer(
+    page,
+    "/api/apps/removal",
+    { body: stuck },
+    { body: stuck },
+    // It could be deleted, but the last try failed.
+    { body: { ...stuck, data: removal.data } },
+  );
+  const forgotten = await answer(page, "/api/install/forget", { body: {} });
+  const kept = install({ state: "kept" });
+  const tell = await open(page, "/apps", { installs: [kept] });
+  const question = page.getByRole("alertdialog", {
+    name: "Remove Jellyfin from the list?",
+  });
+  await button(page, "Delete data of Jellyfin").click();
+  await expect(question).toContainText("Wiki uses the same folder.");
+  await expect(question).toContainText("/srv/apps/jellyfin stays.");
+  await question.getByRole("button", { name: "Remove from list" }).click();
+  await expect(question).toBeHidden();
+  await expect(page.getByText("Jellyfin removed from the list")).toBeVisible();
+  expect(forgotten).toEqual([{ id: appId }]);
+
+  // An unfinished install has the same way out on its page, and leads back to the list.
+  await tell({ installs: [install({ state: "unfinished" })] });
+  await page
+    .getByRole("link", { name: "Continue install of Jellyfin" })
+    .click();
+  await button(page, "Remove").click();
+  await question.getByRole("button", { name: "Remove from list" }).click();
+  await expect(title(page, "Apps")).toBeVisible();
+  expect(forgotten).toHaveLength(2);
+
+  await tell({ installs: [install({ state: "removing" })] });
+  await page.getByRole("link", { name: "Continue removing Jellyfin" }).click();
+  await button(page, "Continue removing").click();
+  await page
+    .getByRole("alertdialog", { name: "Delete 3.2 GB of Jellyfin?" })
+    .getByRole("button", { name: "Remove from list instead" })
+    .click();
+  await expect(question).toContainText(forget);
+  await question.getByRole("button", { name: "Remove from list" }).click();
+  await expect(title(page, "Apps")).toBeVisible();
+  expect(forgotten).toHaveLength(3);
 });
 
 test("nothing is offered where nothing can be installed", async ({ page }) => {
@@ -643,9 +733,16 @@ test("everything fits on the narrowest phone", async ({ page }) => {
   await expectNoSidewaysScrolling(page);
   await page.getByRole("link", { name: "Jellyfin" }).click();
   await text(page, "Number").fill("8096");
+  await expect(page.getByLabel("Time zone")).toHaveValue(
+    await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
+  );
   await fillJellyfin(page);
   await expectNoSidewaysScrolling(page);
   await button(page, "Review install").click();
   await button(page, "Show file home/jellyfin/compose.yaml").click();
+  await button(page, "Show file komodo/stacks.toml").click();
+  await expect(card(page, "Files in Git")).toContainText(
+    'Added: name = "jellyfin"',
+  );
   await expectNoSidewaysScrolling(page);
 });

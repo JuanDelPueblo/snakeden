@@ -40,7 +40,7 @@ export type DataState = {
   busy: Record<string, number>;
   /** How many times something asked in a way that makes TrueNAS read every snapshot. */
   slowQueries: number;
-  /** The user's roles besides those for reading. */
+  /** The user's roles besides those for reading. A login keeps those that it got. */
   roles: string[];
 };
 
@@ -53,9 +53,9 @@ const rolesNeeded: Record<string, string[]> = {
 };
 
 /** `authorize_method_call` in main.py */
-export function checkRole(state: DataState, method: string) {
+export function checkRole(roles: string[], method: string) {
   const needed = rolesNeeded[method];
-  if (needed && !needed.some((role) => state.roles.includes(role))) {
+  if (needed && ![...needed, "FULL_ADMIN"].some((one) => roles.includes(one))) {
     throw new FakeError("EACCES", "Not authorized");
   }
 }

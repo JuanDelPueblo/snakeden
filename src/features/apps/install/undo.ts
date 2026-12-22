@@ -17,7 +17,13 @@ import {
   startFor,
   startSteps,
 } from "./context.ts";
-import { imagesIn, versionWords, withOldImages } from "./images.ts";
+import { findOtherUsers, refuseOverlap } from "./folders.ts";
+import {
+  type ImageSteps,
+  imagesIn,
+  versionWords,
+  withOldImages,
+} from "./images.ts";
 import { needInstaller } from "./plan.ts";
 import type { UndoNote } from "./records.ts";
 import { findData } from "./update.ts";
@@ -38,7 +44,8 @@ export function startUndo(
     throw new Problem(`${app.name} is being removed. Finish that first.`, 409);
   }
   const note = records.offered(app);
-  if (!note?.images || note.id !== seen) {
+  const offer = note && records.describeUndo(app, note);
+  if (!note?.images || !offer || offer.id !== seen) {
     throw new Problem(
       `The last update of ${app.name} isn't the one you saw. Look at it and try again.`,
       409,
@@ -50,7 +57,8 @@ export function startUndo(
     context,
     { id: appId, title: app.name },
     { title: `Take ${app.name} back to ${version}`, action: "undo" },
-    (progress) => undo(context, app, note.id, otherChanges, progress),
+    (progress) =>
+      undo(context, app, note.id, offer.restoresData, otherChanges, progress),
   );
 }
 
@@ -67,6 +75,8 @@ async function undo(
   context: Context,
   app: App,
   noteId: string,
+  /** What the person was told. */
+  restoresData: boolean,
   otherChanges: unknown,
   progress: Progress,
 ): Promise<void> {
@@ -86,44 +96,71 @@ async function undo(
     const note = read();
     records.saveNote({ ...note, undo: { ...note.undo!, ...more } });
   };
-  const { images, restoresData, data, snapshot } = read();
+  const { images, data, snapshot } = read();
   const newImages = Object.fromEntries(
     Object.entries(images).map(([service, { to }]) => [service, to]),
   );
 
   if (isBefore("restored") && !read().undo?.isDown) {
     progress.step("Checking that it can go back");
-    await check(context, app, read(), { installs, git, storage });
+    await check(
+      context,
+      app,
+      { ...read(), restoresData },
+      {
+        installs,
+        git,
+        storage,
+      },
+    );
     const now = findApp(context, app.id);
-    if (now) refuseOtherChanges(now, otherChanges);
+    if (now) {
+      refuseOtherChanges(now, otherChanges);
+      if (records.describeUndo(now, read()).restoresData !== restoresData) {
+        throw new Problem(
+          `${app.name} has changed in the meantime. Look at what going back would do now.`,
+          409,
+        );
+      }
+    }
     records.together(() => {
-      records.block(app.id, newImages);
       const started: Undo = {
-        saved: `snakeden-${Bun.randomUUIDv7()}`,
         job: crypto.randomUUID(),
         ...read().undo,
         phase: "blocked",
       };
-      records.saveNote({ ...read(), undo: started });
+      // Before the block, or the page would show the version as blocked for a moment.
+      records.saveNote({ ...read(), restoresData, undo: started });
+      records.block(app.id, newImages);
     });
   }
 
   if (restoresData && isBefore("restored")) {
     if (!storage || !data || !snapshot) throw noCopy();
     progress.step(`Stopping ${app.name}`);
+    // In one go with the hold, because config that began during the check could start the app again.
+    refuseDuringConfig(context);
     change({ isDown: true });
     // Also when it was down before, because something else may have started it since.
     await installs.takeDown(app.id);
 
-    if (isBefore("saved")) {
-      progress.step("Keeping a copy of its data as it is now");
-      await storage.takeSnapshot(data, read().undo!.saved);
-      change({ phase: "saved" });
-    }
+    progress.step("Keeping a copy of its data as it is now");
+    // Each try takes one of its own. People may have used the app since the last one.
+    const saved = `snakeden-${Bun.randomUUIDv7()}`;
+    const note = read();
+    records.saveNote({ ...note, snapshots: [...note.snapshots, saved] });
+    await storage.takeSnapshot(data, saved);
+    change({ phase: "saved" });
 
     progress.step("Putting its data back");
     change({ isOpen: true });
     const from = await storage.openSnapshot(data, snapshot);
+    await refuseOverlap({ state: den.state, records }, installs, {
+      machineId: app.machineId,
+      path: data.path,
+      id: app.id,
+    });
+    change({ isCopying: true });
     await installs.runFolderJob(app.machineId, read().undo!.job, {
       kind: "copy-back",
       path: data.path,
@@ -144,6 +181,13 @@ async function undo(
   if (isBefore("committed")) {
     progress.step("Saving the old version to Git");
     const commit = await putBack(context, app, read(), git, newImages);
+    // The app may look as if it still ran the new version for a while.
+    den.state.sawInGit(
+      app.id,
+      Object.fromEntries(
+        Object.entries(images).map(([service, { from }]) => [service, from]),
+      ),
+    );
     change({ phase: "committed", commit });
   }
 
@@ -153,11 +197,133 @@ async function undo(
     (other) => git.hasCommit(commit!, other),
     startSteps(progress, app.name),
   );
-  records.together(() => {
-    for (const note of records.notes(app.id)) {
-      if (!note.isOver) records.saveNote({ ...note, isOver: true });
+  records.together(() => records.endNotes(app.id));
+}
+
+/**
+ * Gives up going back, wherever that has come to, and lifts the hold. Resolves to a sentence about the
+ * state that the app is in then.
+ */
+export async function stopUndo(
+  context: Context,
+  appId: string,
+  seen: string,
+): Promise<string> {
+  const { records, den } = context;
+  refuseBusy(context, appId);
+  const app = findApp(context, appId);
+  if (!app) throw new Problem("This app doesn't exist anymore.", 404);
+  const note = records
+    .notes(appId)
+    .find(({ id, undo: begun, isOver }) => id === seen && begun && !isOver);
+  if (!note?.undo || !note.images) {
+    throw new Problem(`${app.name} isn't going back to an older version.`, 409);
+  }
+  const { images, data, snapshot, undo: begun } = note;
+  let text = "";
+  const { id } = startFor(
+    context,
+    { id: appId, title: app.name },
+    { title: `Stop taking ${app.name} back`, action: "stop-undo" },
+    async (progress) => {
+      const { installs } = needInstaller(den, app.machineId);
+      const storage = den.state.findStorage(app.machineId);
+      progress.step("Looking at how far it has come");
+      let isReplaced = ["restored", "committed"].includes(begun.phase);
+      if (begun.isCopying && !isReplaced && data) {
+        if (!installs.stopCopy) {
+          throw new Problem(
+            `Nobody can tell how much of the data of ${app.name} is back already. Continue going back.`,
+            409,
+          );
+        }
+        const result = await installs.stopCopy(
+          app.machineId,
+          begun.job,
+          data.path,
+        );
+        isReplaced = result === "replaced";
+      }
+      let isOpen = begun.isOpen;
+      if (isOpen && storage && data && snapshot) {
+        try {
+          await storage.closeSnapshot(data, snapshot);
+          isOpen = undefined;
+        } catch (error) {
+          // It only takes space. The next update or the deletion of the data tries again.
+          logError(`Couldn't close the copy of the data of ${app.name}`, error);
+        }
+      }
+      const version = await findVersionInGit(context, app, images);
+      records.together(() => {
+        records.endNotes(appId);
+        const now = records.notes(appId).find((one) => one.id === seen)!;
+        records.saveNote({
+          ...now,
+          undo: { ...begun, isOpen, isCopying: undefined },
+        });
+        // Whoever stays on the new version has to be able to start it.
+        if (version !== "from") {
+          records.allow(
+            appId,
+            Object.fromEntries(
+              Object.entries(images).map(([service, { to }]) => [service, to]),
+            ),
+          );
+        }
+      });
+      text = describeStopped(app, images, {
+        isDown: begun.isDown === true || begun.phase === "restored",
+        isReplaced,
+        version,
+      });
+    },
+  );
+  for (;;) {
+    const operation = den.state.read().operations.find((one) => one.id === id);
+    if (operation?.status === "succeeded") return text;
+    if (operation && operation.status !== "running") {
+      throw new Problem(operation.problem ?? "This didn't work.", 409);
     }
-  });
+    await Bun.sleep(5);
+  }
+}
+
+/** Which side of an update Git has now. Undefined when nobody can tell. */
+async function findVersionInGit(
+  context: Context,
+  app: App,
+  images: ImageSteps,
+): Promise<"from" | "to" | undefined> {
+  const files = await readFiles(context, app).catch(() => []);
+  const inGit = imagesIn(files.map(({ text }) => text));
+  return (["from", "to"] as const).find((side) =>
+    Object.entries(images).every(
+      ([service, step]) => inGit[service] === step[side],
+    ),
+  );
+}
+
+function describeStopped(
+  { name }: App,
+  images: ImageSteps,
+  now: { isDown: boolean; isReplaced: boolean; version?: "from" | "to" },
+): string {
+  const data = now.isReplaced
+    ? `The data of ${name} is the one from before the update. A copy of the newer one is kept until the next update.`
+    : `The data of ${name} wasn't changed.`;
+  const version = now.version
+    ? `Git has version ${versionWords(images, now.version)}.`
+    : "SnakeDen can't tell which version Git has now.";
+  const isMixed = now.isReplaced && now.version !== "from";
+  return [
+    data,
+    version,
+    isMixed && "A newer version may change this older data when it starts.",
+    now.isDown && `${name} may be stopped. Start it when you want to use it.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 const noCopy = () =>
@@ -212,6 +378,18 @@ async function check(
         409,
       );
     }
+    const users = await findOtherUsers(installs, app, data.path);
+    if (users.length > 0) {
+      throw new Problem(
+        `${users.join(", ")} ${users.length === 1 ? "uses" : "use"} the folder with the data of ${app.name} too, so it can't be put back. Nothing was stopped.`,
+        409,
+      );
+    }
+    await refuseOverlap(
+      { state: context.den.state, records: context.records },
+      installs,
+      { machineId: app.machineId, path: data.path, id: app.id },
+    );
     if (!(await storage.hasSnapshot(data, snapshot))) throw noCopy();
     const facts = await storage.measureData(data);
     if (!facts || facts.freeBytes < bytes) {
