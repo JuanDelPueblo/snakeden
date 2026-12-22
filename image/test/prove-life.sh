@@ -86,6 +86,15 @@ reach || fail "The port of an app stays closed after opening it"
 on 'rm /etc/snakeden/firewall.d/notes.nft; systemctl reload snakeden-firewall'
 result "Firewall closes the port of an app until a file on the machine opens it" yes
 
+say "The place for the helper, and Periphery as the helper starts it"
+on 'printf "#!/bin/bash\nid -Z > /run/helper-ran; exec sleep infinity\n" > /var/lib/snakeden/bin/snakeden-helper && chmod 700 /var/lib/snakeden/bin/snakeden-helper && systemctl start snakeden-helper && sleep 2 && systemctl is-active snakeden-helper && cat /run/helper-ran' ||
+  { on 'ls -laZ /var/lib/snakeden/bin; journalctl -b -u snakeden-helper --no-pager'; fail "The helper cannot start"; }
+on docker run --detach --name periphery --restart unless-stopped --volume /var/run/docker.sock:/var/run/docker.sock \
+  --volume /proc:/proc ghcr.io/moghtech/komodo-periphery:2.4.0@sha256:f7bc1821f469c3e689411467685d210a785e6a76cc51337113dbced26a5ddef3
+sleep 5
+on docker exec periphery docker ps --format '{{.Names}}' | grep -q notes-db-1 || { on docker logs periphery; fail "Periphery cannot use Docker"; }
+result "A helper from /var/lib/snakeden/bin and Periphery in a container run with SELinux" "$(on getenforce)"
+
 say "Update to the second version"
 old_kernel="$(kernel)"; old_digest="$(booted)"
 on 'bootc upgrade --check' | tee "$answers/check-nothing.txt"

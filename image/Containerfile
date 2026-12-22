@@ -60,8 +60,6 @@ RUN --mount=type=secret,id=module_key --mount=type=secret,id=module_cert \
     mkdir --parents /out/usr/share/snakeden; \
     openssl x509 -in "$cert" -outform DER -out /out/usr/share/snakeden/module-signing.der
 
-FROM ghcr.io/moghtech/komodo-periphery:2.4.0@sha256:f7bc1821f469c3e689411467685d210a785e6a76cc51337113dbced26a5ddef3 AS periphery
-
 FROM ${BASE}
 # Docker's packages for version 10 only run on x86-64-v3, so these are the ones
 # for version 9. They hold the same programs, built for older processors too.
@@ -73,11 +71,10 @@ RUN set -eux; \
       echo "$sum  ${url##*/}" | sha256sum --check; \
     done < /tmp/packages.sha256; \
     dnf -y --setopt=install_weak_deps=False install \
-      ./*.rpm git-core greenboot smartmontools; \
+      ./*.rpm greenboot smartmontools; \
     cd /; rm --recursive /tmp/packages /tmp/packages.sha256; \
     dnf clean all
 COPY --from=zfs /out/ /
-COPY --from=periphery /usr/local/bin/periphery /usr/bin/periphery
 COPY image/root/ /
 RUN set -eux; \
     kernel="$(ls /usr/lib/modules)"; \
@@ -87,10 +84,12 @@ RUN set -eux; \
     systemctl mask bootc-fetch-apply-updates.timer rpm-ostreed-automatic.timer; \
     systemctl disable rpm-ostree-countme.timer fwupd-refresh.timer kdump.service bluetooth.service; \
     systemctl enable docker.service containerd.service tailscaled.service smartd.service \
-      snakeden-firewall.service snakeden-hostid.service snakeden-periphery.service \
-      snakeden-helper.service zfs-import-cache.service zfs-import.target \
+      snakeden-firewall.service snakeden-hostid.service snakeden-helper.service \
+      zfs-import-cache.service zfs-import.target \
       zfs-mount.service zfs-zed.service zfs.target \
       greenboot-healthcheck.service greenboot-set-rollback-trigger.service; \
+    echo '/var/lib/snakeden/bin(/.*)? system_u:object_r:bin_t:s0' \
+      >> /etc/selinux/targeted/contexts/files/file_contexts.local; \
     # State belongs to the machine, not to the image.
     rm --recursive --force /var/log/* /var/cache/* /var/lib/dnf /var/lib/rpm-state /run/*; \
     bootc container lint
