@@ -197,7 +197,7 @@ async function follow(
   } catch (error) {
     if (isLost(error) || (sent && isPassing(error))) {
       throw new Problem(
-        "Komodo stopped answering in the middle of this. Check the result before you try again.",
+        "Komodo stopped answering. Check the result before you try again.",
         504,
         { cause: error },
       );

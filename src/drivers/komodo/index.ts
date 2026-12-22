@@ -39,6 +39,8 @@ const parts = Object.keys(intervals) as Part[];
 
 /** For this long after Komodo's own start, it may still wait for its machines to connect. */
 const settlingTime = 60_000;
+/** For this long after Komodo came back, a machine that seems offline may just not be connected yet. */
+const returningTime = 20_000;
 /** One change in Komodo sends several messages within moments. */
 const settleTime = 300;
 const longestWait = 60_000;
@@ -53,6 +55,8 @@ export function komodoDriver(
   /** In the time of `performance.now()`, because the clock of a computer can be set back. */
   const due: Record<Part, number> = { apps: 0, automations: 0, config: 0 };
   let wake = () => {};
+  /** Whether the den has shown the apps at least once. */
+  let hasShownApps = false;
 
   function readSoon(part: Part) {
     due[part] = Math.min(due[part], performance.now() + settleTime);
@@ -62,6 +66,7 @@ export function komodoDriver(
   /** Reads and reports until something fails. */
   async function stayConnected(report: Report, signal: AbortSignal) {
     const connectedAt = performance.now();
+    const isReturning = hasShownApps;
     checkVersion((await client.read("GetVersion", {})).version);
     for (const part of parts) due[part] = 0;
     const socket = openSocket(client, {
@@ -78,7 +83,14 @@ export function komodoDriver(
             due[part] = performance.now() + intervals[part];
           // Alerts and config use the names of apps, so apps go first.
           const update: DriverUpdate = { connection: { state: "connected" } };
-          if (now.includes("apps")) Object.assign(update, await reader.apps());
+          const age = performance.now() - connectedAt;
+          const apps = now.includes("apps") ? await reader.apps() : {};
+          const isMissing = apps.machines?.some(({ online }) => !online);
+          // What was known before is closer to the truth than "offline" in these seconds.
+          if (!(isMissing && isReturning && age < returningTime)) {
+            Object.assign(update, apps);
+            hasShownApps ||= now.includes("apps");
+          }
           await Promise.all([
             now.includes("automations") &&
               reader.automations().then((automations) => {
@@ -92,9 +104,8 @@ export function komodoDriver(
           if (signal.aborted) return;
           report(update);
           if (
-            update.apps?.some(({ state }) => state === "starting") ||
-            (performance.now() - connectedAt < settlingTime &&
-              update.machines?.some(({ online }) => !online))
+            apps.apps?.some(({ state }) => state === "starting") ||
+            (isMissing && age < settlingTime)
           ) {
             due.apps = Math.min(due.apps, performance.now() + startingInterval);
           }

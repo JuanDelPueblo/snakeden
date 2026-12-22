@@ -207,6 +207,54 @@ test("the end of an automation shows even when Komodo sends no news about it", a
   await server.stop(true);
 });
 
+test("a machine doesn't seem offline while it connects to a Komodo that has just restarted", async () => {
+  let state = "Ok";
+  let isDown = false;
+  const { server } = fakeKomodo({
+    ...emptyKomodo,
+    GetVersion: () => {
+      isDown = false;
+      return { version: "2.4.0" };
+    },
+    ListServers: () => {
+      if (isDown) throw new Error("Restarting");
+      return [{ id: "1", name: "home", info: { state } }];
+    },
+  });
+  const stop = new AbortController();
+  const connections: unknown[] = [];
+  const online: unknown[] = [];
+  const run = komodoDriver(
+    {
+      url: server.url.href,
+      key: "K_1",
+      secret: "S_1",
+      machines: [{ id: "home", name: "Home", komodoServer: "home" }],
+    },
+    50,
+  ).run(({ connection, machines }) => {
+    connections.push(connection?.state);
+    if (machines) online.push(machines[0]?.online);
+  }, stop.signal);
+  const until = async (check: () => boolean) => {
+    while (!check()) await Bun.sleep(10);
+  };
+
+  await until(() => online.length > 0);
+  isDown = true;
+  state = "NotOk";
+  await until(() => connections.includes("failed"));
+  const before = online.length;
+  await until(() => connections.at(-1) === "connected");
+  expect(online).toHaveLength(before);
+  state = "Ok";
+  await until(() => online.length > before);
+  expect(online).not.toContain(false);
+  stop.abort();
+  await run;
+  await server.stop(true);
+});
+
 test("a clock that is set back doesn't stop the reading", async () => {
   let reads = 0;
   const { server } = fakeKomodo({
