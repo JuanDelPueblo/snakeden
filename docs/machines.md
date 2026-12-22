@@ -21,10 +21,16 @@ Nothing here is active until somebody adds a machine. Machines in `machines.toml
 2. The command downloads `install.sh` from the den and runs it with the key. The script asks before it installs Docker, installs `smartmontools`, downloads the helper for the processor, and runs `snakeden-helper join`.
 3. The helper makes an Ed25519 key pair in `/var/lib/snakeden` and opens a WebSocket to the den. It sends the one-time key, its public key, and a signature that proves that it has the private half.
 4. The den compares the hash, marks the key as used, stores the public key, and answers with a signature of its own. The helper checks it with the public key from the command, and never accepts another den from then on.
-5. The den prepares the machine in Komodo and hands the helper what Periphery needs to connect. The helper starts Periphery, which connects out to Komodo's Core. No port is opened on the machine.
+5. The den creates the server in Komodo. The helper has also made a key pair for Periphery and sent only the public half, so the den registers that one and answers with the public key of Komodo's Core. No secret of Komodo travels. The helper starts Periphery in a container, which connects out to Core and listens on no port.
 6. systemd starts the helper, now and after every start of the machine.
 
 If the answer in step 4 gets lost, the same command works again on the same machine: a used key still counts for the public key that used it, until its 30 minutes are over. It never works for another one.
+
+### What Komodo needs for this
+
+It works the same in Komodo 2.3 and 2.4. The den's user in Komodo needs one more right: open Settings, then Users, then `snakeden`, and turn on "Create Server Permission". Komodo must not have `KOMODO_DISABLE_NON_ADMIN_CREATE` set. The machine must reach Komodo's Core at the address in Komodo's own setting `KOMODO_HOST`. If something of this is missing, the page says so before the command is run, and the machine can still join. It then has everything except apps.
+
+Komodo gives whoever creates a server every right on it, including a shell. So the den's key for Komodo controls each machine that joined.
 
 ## The connection
 
@@ -145,6 +151,7 @@ The den refuses to remove a machine while apps run on it. Otherwise it asks the 
 
 ## Rejected alternatives
 
+- **Onboarding keys of Komodo.** Only an administrator of Komodo can make them. They are secrets that can be used many times, and a Periphery that still has one brings its server back after it was removed.
 - **SSH from the den.** It needs an open port and a key in the den that can do everything.
 - **Commands through Komodo.** Komodo can run a shell on a machine with Periphery, so the den could do everything here without a program of its own. But the key in the den would then need the right to run any command on every machine.
 - **Client certificates.** The reverse proxy would have to pass them on, and every proxy does that differently.
