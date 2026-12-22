@@ -330,19 +330,22 @@ function RowFields({
           </div>
         ) : row.isFixed ? (
           <div className={pair}>
-            <Closed icon={<LockIcon />}>
-              {row.left || "No folder of its own"}
-            </Closed>
-            <Arrow />
-            <Closed>{row.right}</Closed>
+            {[row.left || "No folder of its own", row.right].map((text, i) => (
+              <div key={sides[i]} className="contents">
+                {i === 1 && <Arrow />}
+                <div className="flex min-w-0 flex-col gap-1">
+                  <span className="text-[0.8125rem] text-muted-foreground @lg:sr-only">
+                    {sides[i]}
+                  </span>
+                  <Closed icon={i === 0 && <LockIcon />}>{text}</Closed>
+                </div>
+              </div>
+            ))}
           </div>
         ) : (
           <div className={pair}>
             {(["left", "right"] as const).map((side, i) => (
-              <div
-                key={side}
-                className={cn("contents", i === 1 && "@lg:contents")}
-              >
+              <div key={side} className="contents">
                 {i === 1 && <Arrow />}
                 <div className="flex min-w-0 flex-col gap-1">
                   <label
@@ -366,19 +369,19 @@ function RowFields({
             ))}
           </div>
         )}
-        <Button
-          variant="ghost"
-          size="icon"
-          disabled={!canRemove}
-          aria-label={`Remove ${name}`}
-          className={cn(
-            "shrink-0 text-muted-foreground",
-            !canRemove && "invisible",
-          )}
-          onClick={onRemove}
-        >
-          <XIcon />
-        </Button>
+        {canRemove ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Remove ${name}`}
+            className="shrink-0 text-muted-foreground"
+            onClick={onRemove}
+          >
+            <XIcon />
+          </Button>
+        ) : (
+          <span className="w-8 shrink-0 pointer-coarse:w-11" />
+        )}
       </div>
       {row.isFixed && (
         <p className="text-[0.8125rem] text-muted-foreground">

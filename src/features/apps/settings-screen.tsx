@@ -88,20 +88,32 @@ function SettingsPage({ app }: { app: App }) {
       {files.drafts ? (
         <Editor app={app} {...files} drafts={files.drafts} />
       ) : files.problem ? (
-        <ProblemNote
-          title="Couldn't load the settings"
-          action={
-            <Button size="sm" variant="outline" onClick={files.reload}>
-              Try again
-            </Button>
-          }
-        >
-          {files.problem}
-        </ProblemNote>
+        <LoadProblem problem={files.problem} onTryAgain={files.reload} />
       ) : (
         <CardSkeleton />
       )}
     </>
+  );
+}
+
+function LoadProblem({
+  problem,
+  onTryAgain,
+}: {
+  problem: string;
+  onTryAgain: () => void;
+}) {
+  return (
+    <ProblemNote
+      title="Couldn't load the settings"
+      action={
+        <Button size="sm" variant="outline" onClick={onTryAgain}>
+          Try again
+        </Button>
+      }
+    >
+      {problem}
+    </ProblemNote>
   );
 }
 
@@ -111,11 +123,14 @@ function useDrafts(appId: string) {
   /** Files that somebody else has changed since, by their name. */
   const [newer, setNewer] = useState<Record<string, SettingsFile>>({});
   const [problem, setProblem] = useState<string>();
+  /** Until then nobody knows whether what was typed is in Git by now. */
+  const [isLoading, setLoading] = useState(true);
   const latest = useRef(drafts);
   latest.current = drafts;
 
   const reload = useCallback(async () => {
     setProblem(undefined);
+    setLoading(true);
     try {
       const { files } = await load<{ files: SettingsFile[] }>(
         `/api/apps/settings?${new URLSearchParams({ id: appId })}`,
@@ -140,6 +155,8 @@ function useDrafts(appId: string) {
     } catch (error) {
       if (!(error instanceof Problem)) throw error;
       setProblem(error.message);
+    } finally {
+      setLoading(false);
     }
   }, [appId]);
   useEffect(() => void reload(), [reload]);
@@ -154,13 +171,15 @@ function useDrafts(appId: string) {
         : others,
     );
   };
-  return { drafts, newer, problem, reload, change };
+  return { drafts, newer, problem, isLoading, reload, change };
 }
 
 function Editor({
   app,
   drafts,
   newer,
+  problem: loadProblem,
+  isLoading,
   reload,
   change,
 }: Omit<ReturnType<typeof useDrafts>, "drafts"> & {
@@ -181,7 +200,7 @@ function Editor({
     reload,
   });
   const fields = useRef(new Map<string, HTMLTextAreaElement>());
-  const isBusy = running !== undefined || isSaving;
+  const isBusy = running !== undefined || isSaving || isLoading;
   const above = appPath(app.id);
 
   useLeaveQuestion(isDirty && !isBusy, above, (leave) =>
@@ -200,8 +219,8 @@ function Editor({
       ? `${machine?.online === false ? `${machine.name} is offline` : `The state of ${app.name} isn't known`}, so nothing can be saved now.`
       : hasConflict
         ? "Decide first what happens with your changes."
-        : isSaving
-          ? "Saving"
+        : isSaving || isLoading
+          ? "One moment"
           : undefined;
 
   function trySave() {
@@ -229,6 +248,7 @@ function Editor({
   return (
     <div className="flex flex-col gap-4">
       <UnfinishedSettings app={app} />
+      {loadProblem && <LoadProblem problem={loadProblem} onTryAgain={reload} />}
       <fieldset disabled={isBusy} className="contents">
         {drafts.map((draft) => {
           const { git } = draft;

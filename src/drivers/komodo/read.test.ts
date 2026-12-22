@@ -250,6 +250,8 @@ test("a file that an app on an unlisted machine uses too has two owners", async 
     { name: "example/homelab" },
   );
   const files = ["example/homelab@main:films/compose.yaml"];
+  // Komodo says this about one that never started, and it must not look like a commit.
+  Object.assign(stacks[0]!.info, { deployed_hash: null });
   expect((await reader.apps()).appFiles).toEqual([
     { appId: "home-server/films", files },
     { appId: "films-attic-id", files },

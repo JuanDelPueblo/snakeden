@@ -162,7 +162,8 @@ export function createReader(
               appId,
               files,
               undeployed: findUndeployed(repo, stack.info, config, info),
-              runs: stack.info.deployed_hash,
+              // Komodo sends null for one that never started, whatever its types say.
+              runs: stack.info.deployed_hash ?? undefined,
               ...(isLocked && { locked: true }),
             },
           ];

@@ -2,6 +2,7 @@
 // KOMODO_TEST=1. scripts/test-komodo.ts describes the homelab that these tests expect.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { $ } from "bun";
+import { KomodoClient, Types } from "komodo_client";
 import {
   pushConfig,
   pushShelfImage,
@@ -18,8 +19,14 @@ import {
   type NewVersion,
   type ProposedUpdate,
 } from "../../core/drivers.ts";
+import { startDen } from "../../core/den.ts";
 import { openTestDatabase } from "../../core/test-database.ts";
-import type { LogLine } from "../../core/types.ts";
+import type { LogLine, Operation } from "../../core/types.ts";
+import { appsApi } from "../../features/apps/api.ts";
+import {
+  settingsApi,
+  type SettingsFile,
+} from "../../features/apps/settings-api.ts";
 import { fakeGithub, token } from "../github/fake-github.ts";
 import { githubDriver } from "../github/index.ts";
 import { komodoDriver } from "./index.ts";
@@ -74,6 +81,45 @@ async function problemOf(change: Promise<void>): Promise<string> {
     return (error as Error).message;
   }
   throw new Error("The change should have failed.");
+}
+
+/** A key with the rights that docs/architecture.md asks for, and no more. */
+async function limitedKey({ client }: TestKomodo) {
+  const user = await client.write("CreateServiceUser", {
+    username: "snakeden",
+    description: "",
+  });
+  const user_id = user._id!.$oid;
+  const { Inspect, Logs, Processes } = Types.SpecificPermission;
+  const specific: Record<string, Types.SpecificPermission[]> = {
+    Server: [Inspect, Logs, Processes],
+    Stack: [Inspect, Logs],
+    Deployment: [Inspect, Logs],
+  };
+  for (const resource_type of [
+    "Server",
+    "Stack",
+    "Deployment",
+    "Swarm",
+    "Procedure",
+    "Action",
+    "Repo",
+    "ResourceSync",
+  ] as const) {
+    await client.write("UpdatePermissionOnResourceType", {
+      user_target: { type: "User", id: user_id },
+      resource_type,
+      permission: {
+        level: Types.PermissionLevel.Execute,
+        specific: specific[resource_type] ?? [],
+      },
+    });
+  }
+  const { key, secret } = await client.write("CreateApiKeyForServiceUser", {
+    user_id,
+    name: "den",
+  });
+  return { key, secret };
 }
 
 describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
@@ -409,7 +455,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       await own.appIs("shelf", "running", 30);
       expect(
         own.state.appFiles?.toSorted((a, b) => a.appId.localeCompare(b.appId)),
-      ).toEqual([
+      ).toMatchObject([
         {
           appId: "home-server/linked",
           files: ["home/apps@main:other/compose.yaml"],
@@ -483,6 +529,210 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       stop.abort();
       await done;
       await own.stop();
+      await github.stop();
+    }
+  }, 300_000);
+
+  test("new settings go to Git and into the app, also by way of a den that starts in between", async () => {
+    const path = "desk/compose.yaml";
+    const repo = { name: "home/settings", provider: "git" };
+    const compose = (more = "", version = "1.0") =>
+      shelfFile(version).replace("name: dentest-shelf", "name: dentest-desk") +
+      more;
+    const settings = (value: string) => `    environment:\n      A: ${value}\n`;
+    const github = await fakeGithub(
+      repo.name,
+      { [path]: compose(settings("one")), "other.txt": "" },
+      (folder) => serveRepo(folder, "settings"),
+    );
+    await pushShelfImage("1.0");
+    await komodo.client.write("CreateStack", {
+      name: "desk",
+      config: {
+        git_provider: "git",
+        git_https: false,
+        repo: repo.name,
+        server_id: "home",
+        run_directory: "desk",
+        project_name: "dentest-desk",
+      },
+    });
+    await komodo.client.execute_and_poll("DeployStack", { stack: "desk" });
+    // SnakeDen's own user can't write, and Komodo hides secrets from such a user.
+    const key = await limitedKey(komodo);
+    await komodo.client.write("CreateVariable", {
+      name: "DESK_PIN",
+      value: "pin-4711",
+      is_secret: true,
+    });
+
+    const database = openTestDatabase();
+    const id = "home-server/desk";
+    /** A whole den, as `start` makes it, without its web server. */
+    function startOwnDen() {
+      const stop = new AbortController();
+      const den = startDen(
+        {
+          machines,
+          database,
+          drivers: [
+            komodoDriver({ ...komodo, ...key, machines, repo }),
+            githubDriver(
+              {
+                repo: repo.name,
+                token,
+                bot: "renovate[bot]",
+                database,
+                api: github.api,
+              },
+              50,
+            ),
+          ],
+        },
+        stop.signal,
+      );
+      const routes = { ...settingsApi(den), ...appsApi(den) };
+      const post = async (path: keyof typeof routes, body: object) => {
+        const request = new Request("http://den", {
+          method: "POST",
+          body: JSON.stringify({ id, ...body }),
+        });
+        const answer = await routes[path]!.POST!(request, undefined as never);
+        const operation = (await answer.json()) as Operation;
+        const find = () =>
+          den.state.read().operations.find((one) => one.id === operation.id)!;
+        await until(
+          "the change to end",
+          async () => find().status !== "running",
+          120,
+        );
+        return find();
+      };
+      return {
+        app: () => den.state.read().apps.find((one) => one.id === id),
+        post,
+        stop: () => stop.abort(),
+        save: async (text: string, otherChanges?: string) => {
+          const request = new Request(`http://den?id=${id}`);
+          const answer = await routes["/api/apps/settings"]!.GET!(
+            request,
+            undefined as never,
+          );
+          const { files } = (await answer.json()) as { files: SettingsFile[] };
+          const [{ file, version: seen }] = files as [SettingsFile];
+          return post("/api/apps/settings", {
+            files: [{ file, seen, text }],
+            otherChanges,
+          });
+        },
+      };
+    }
+    const environment = async () =>
+      (
+        await $`docker inspect dentest-desk-shelf-1 --format ${"{{.Config.Env}}"}`.text()
+      ).trim();
+    const count = async () => (await github.log()).length;
+
+    let own = startOwnDen();
+    try {
+      await until("the app", async () => Boolean(own.app()?.settingsInGit), 40);
+      const first = await own.save(compose(settings("pin-4711")));
+      expect(first).toMatchObject({
+        status: "succeeded",
+        title: "Change the settings of Desk",
+      });
+      expect(first.steps.map((step) => step.title)).toEqual([
+        "Saving the new settings",
+        "Waiting until the new settings arrive",
+        "Starting it with the new settings",
+        "Checking that it's healthy",
+      ]);
+      expect(await environment()).toContain("A=pin-4711");
+      expect((await github.log())[0]).toBe("Change the settings of Desk");
+      const limited = KomodoClient(komodo.url, {
+        type: "api-key",
+        params: key,
+      });
+      const { info } = await limited.read("GetStack", { stack: "desk" });
+      // So the files alone couldn't have told that the settings arrived.
+      expect(info?.remote_contents?.[0]?.contents).toContain("A: <DESK_PIN>");
+      expect(own.app()?.updates).toBeUndefined();
+
+      // Another commit for something else comes at the same moment.
+      let isPushed = false;
+      github.intercept((name, go) => {
+        if (!name.startsWith("PUT") || isPushed) return undefined;
+        isPushed = true;
+        return go().then(async (answer) => {
+          await github.push("main", { "other.txt": "changed" });
+          return answer;
+        });
+      });
+      expect(await own.save(compose(settings("three")))).toMatchObject({
+        status: "succeeded",
+      });
+      github.intercept(() => undefined);
+      expect(await environment()).toContain("A=three");
+
+      // Someone else changes the same file, which nobody has seen here yet.
+      const theirs = compose(`${settings("three")}    stop_grace_period: 1s\n`);
+      await github.push("main", { [path]: theirs });
+      const mine = theirs.replace("three", "four");
+      const commits = await count();
+      const refused = await own.save(mine).catch((error: Error) => error);
+      expect(
+        refused instanceof Error ? refused.message : refused.problem,
+      ).toContain("Git has other changes for Desk by now");
+      expect(await count()).toBe(commits);
+      const others = () => own.app()?.settingsInGit?.otherChanges;
+      await until("the other changes", async () => others() !== undefined);
+      expect(await own.save(mine, others()?.id)).toMatchObject({
+        status: "succeeded",
+      });
+      expect(await environment()).toContain("A=four");
+      await until("a clean state", async () => others() === undefined);
+
+      // Nobody has published this image, so Git has something that can't start.
+      const next = mine.replace("four", "five").replace(":1.0", ":3.0");
+      expect(await own.save(next)).toMatchObject({
+        status: "failed",
+        problem: expect.stringMatching(
+          /^Git has the new settings, but Desk doesn't run with them yet\. .*not found/s,
+        ),
+      });
+      expect(await environment()).toContain("A=four");
+      own.stop();
+      own = startOwnDen();
+      const waiting = () => own.app()?.updates?.find((one) => one.settings);
+      await until("the new den", async () => waiting() !== undefined, 40);
+      // Its own settings aren't something else that Git has.
+      await Bun.sleep(3000);
+      expect(own.app()?.otherChanges).toBeUndefined();
+      expect(others()).toBeUndefined();
+
+      await pushShelfImage("3.0");
+      const before = await count();
+      const { id: update, commit } = waiting()!;
+      expect(
+        await own.post("/api/apps/action", {
+          action: "update",
+          update: { id: update, commit },
+        }),
+      ).toMatchObject({
+        status: "succeeded",
+        title: "Change the settings of Desk",
+      });
+      expect(await environment()).toContain("A=five");
+      expect(await count()).toBe(before);
+      await until("the end of it", async () => waiting() === undefined);
+
+      github.protect("Changes must be made through a pull request.");
+      expect(await own.save(compose(settings("six")))).toMatchObject({
+        status: "failed",
+        problem: expect.stringContaining("The rules of the repository"),
+      });
+    } finally {
+      own.stop();
       await github.stop();
     }
   }, 300_000);

@@ -68,12 +68,22 @@ test("settings that Git has and the app doesn't use say so, and need no second s
   });
   await logIn(page, "/apps/cloud-server/uptime-kuma/settings");
   await field(page, "TZ").fill("Etc/UTC");
+  // Reading the files again takes a while, and the page can't know yet that Git has them all.
+  await page.route("**/api/apps/settings?*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
   await save(page).click();
   await expect(changes(page).getByRole("alert")).toContainText(
     "Git has the new settings, but Uptime Kuma doesn't run with them yet.",
     { timeout: 15_000 },
   );
   // Git has them, so there is nothing left to save or to lose.
+  await expect(save(page)).toBeDisabled();
+  await page.getByRole("link", { name: "Uptime Kuma" }).click();
+  await expect(title(page, "Uptime Kuma")).toBeVisible();
+  await page.getByRole("link", { name: "Change settings" }).click();
+  await expect(field(page, "TZ")).toHaveValue("Etc/UTC");
   await expect(save(page)).toBeHidden();
   const note = page.getByText("Git has new settings, but Uptime Kuma");
   await expect(note).toBeVisible();

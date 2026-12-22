@@ -56,7 +56,8 @@ function words(text: string): Set<string> {
 const yamlMistakes: Record<string, string> = {
   BAD_ALIAS: "This refers to an anchor that doesn't exist.",
   BAD_INDENT: "The spaces at the start of this line don't fit the lines above.",
-  BLOCK_AS_IMPLICIT_KEY: "The spaces or colons here don't fit the lines above.",
+  BLOCK_AS_IMPLICIT_KEY:
+    "The spaces here and in the next line don't fit together.",
   DUPLICATE_KEY: "This name is there twice.",
   MISSING_CHAR: "A quote, a bracket or a colon is missing here.",
   TAB_AS_INDENT: "This line starts with a tab. Use spaces.",

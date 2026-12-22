@@ -81,7 +81,7 @@ export async function installVersion(
       undeployed: config && findUndeployed(repo, item.info, config, info),
       contents: info?.remote_contents,
       commit: info?.latest_hash ?? "",
-      runs: info?.deployed_hash,
+      runs: info?.deployed_hash ?? undefined,
       nameOf: (path: string) =>
         gitFile(repo.name, item.info.branch, pathInRepo(config ?? {}, path)),
     };
