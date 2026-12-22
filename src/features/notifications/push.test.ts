@@ -1,4 +1,12 @@
-import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import type { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +26,9 @@ const service = fakePushService();
 let database: Database;
 let den: Notifications;
 let stopping: AbortController;
+let state: LiveState;
+/** What the den does every few seconds. */
+let look: () => void;
 
 beforeEach(() => {
   database = openTestDatabase();
@@ -39,9 +50,12 @@ function startDen() {
     url: new URL("https://den.example.com"),
     isPushService: service.isPushService,
   });
-  const state = new LiveState([], []);
+  state = new LiveState([], []);
   const operations = new Operations(database, state);
+  const interval = spyOn(globalThis, "setInterval");
   den.start({ state, operations }, ["backups"], stopping.signal);
+  look = interval.mock.calls[0]![0] as () => void;
+  interval.mockRestore();
 }
 
 function entry(more: Partial<NewEntry> = {}): NewEntry {
@@ -154,6 +168,71 @@ test("a full disk doesn't send a message again and again", async () => {
   den.inbox.save(entry({ title: "The pool has failed" }), "loud");
   await until(() => waiting().length === 0);
   expect(titles()).toEqual(["A pool needs you", "The pool has failed"]);
+});
+
+test("devices and screens hear about a full disk, although nothing can be saved", async () => {
+  await den.push.register(service.subscribe("phone"), "Phone");
+  await den.push.register(service.subscribe("laptop"), "Laptop");
+  service.answers.set("laptop", () => new Response(null, { status: 503 }));
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const full = () => {
+    throw Object.assign(new Error("full"), { code: "SQLITE_FULL" });
+  };
+  const checkSaving = spyOn(den.inbox, "checkSaving").mockImplementation(full);
+  const openProblems = spyOn(den.inbox, "openProblems").mockImplementation(
+    full,
+  );
+  const shown = () => state.read().notifications.diskIsFull;
+  look();
+  expect(shown()).toBe(true);
+  await until(() => titles().length === 1);
+  await Bun.sleep(20);
+
+  // One device had no internet. Nobody hears it twice, also when there is no other news anymore.
+  service.answers.clear();
+  openProblems.mockRestore();
+  look();
+  await until(() => titles().length === 2);
+  await Bun.sleep(20);
+  look();
+  await Bun.sleep(20);
+  expect(titles()).toEqual(Array(2).fill("SnakeDen's disk is full"));
+  expect(shown()).toBe(true);
+
+  checkSaving.mockRestore();
+  look();
+  // A disk that is almost full goes back and forth.
+  expect(shown()).toBe(true);
+  setSystemTime(Date.now() + 31_000);
+  look();
+  setSystemTime();
+  expect(shown()).toBeUndefined();
+  await until(() => titles().length === 4);
+  expect(titles().slice(2)).toEqual(
+    Array(2).fill("Resolved: SnakeDen's disk is full"),
+  );
+  log.mockRestore();
+});
+
+test("a database that another program holds for long doesn't end the queue", async () => {
+  await den.push.register(service.subscribe("phone"), "Phone");
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const { setTimeout } = globalThis;
+  const timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+    run: () => void,
+  ) => setTimeout(run, 1)) as typeof globalThis.setTimeout);
+  den.inbox.save(entry(), "loud");
+  const locked = spyOn(database, "query").mockImplementation(() => {
+    throw new Error("database is locked");
+  });
+  const { sleep } = Bun;
+  const pause = spyOn(Bun, "sleep").mockImplementation(() => sleep(1));
+  await until(() => log.mock.calls.length >= 3);
+  locked.mockRestore();
+  pause.mockRestore();
+  await until(() => titles().length === 1);
+  timers.mockRestore();
+  log.mockRestore();
 });
 
 test("news that couldn't be queued for the devices is still news later", async () => {

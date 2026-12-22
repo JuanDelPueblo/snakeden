@@ -210,3 +210,11 @@ test("the title of an app with trouble names the part that causes it", () => {
     "Media is only partly running",
   );
 });
+
+test("a full disk of the den is a problem", () => {
+  const notifications = { unread: 0, revision: 1 };
+  expect(titles({ notifications })).toEqual([]);
+  expect(
+    titles({ notifications: { ...notifications, diskIsFull: true } }),
+  ).toEqual(["SnakeDen's disk is full"]);
+});

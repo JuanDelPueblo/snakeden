@@ -131,6 +131,15 @@ export class Inbox {
     })();
   }
 
+  /** Throws when nothing can be saved now. */
+  checkSaving(): void {
+    this.database.transaction(() => {
+      // SQLite writes what was touched, also when nothing has changed in the end.
+      this.database.run("INSERT INTO muted_sources (id) VALUES ('')");
+      this.database.run("DELETE FROM muted_sources WHERE id = ''");
+    })();
+  }
+
   remove(key: string): void {
     this.write("DELETE FROM notifications WHERE key = ?", key);
   }
@@ -233,9 +242,10 @@ export class Inbox {
   }
 
   private pushAndTell(id: number, push: Push): void {
-    // An entry that is older than all others in a full inbox is already gone.
-    const entry = push === "none" ? undefined : this.read(id);
-    if (entry) this.listener.push(entry, push === "quiet");
+    const entry = this.read(id);
+    // One that is older than all others in a full inbox is already gone, so nothing has changed.
+    if (!entry) return;
+    if (push !== "none") this.listener.push(entry, push === "quiet");
     this.changed();
   }
 

@@ -475,3 +475,16 @@ test("a clock that gets set neither invents an outage nor hides one", () => {
   pass(minutes(4));
   expect(heard).toEqual(["Home server is offline"]);
 });
+
+test("a change that failed while the clock was ahead explains no later alert", () => {
+  const app = "home-server/wiki";
+  now += minutes(60 * 24) * 1000;
+  const failed = operation(app, "failed", 10);
+  now = start;
+  state.operations = [failed, operation(app, "succeeded", 10)];
+  state.alerts = [
+    alert({ source: "komodo", appId: app, title: "Wiki isn't healthy" }),
+  ];
+  pass(minutes(10));
+  expect(heard).toEqual(["Wiki isn't healthy"]);
+});

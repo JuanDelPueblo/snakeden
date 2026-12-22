@@ -8,6 +8,7 @@ import type {
   Level,
   Pool,
 } from "@/core/types.ts";
+import { fullDisk } from "@/features/notifications/shared.ts";
 import { serviceLabel } from "@/web/apps.ts";
 import { lastResult } from "@/web/last-result.ts";
 import { useDen } from "@/web/live.ts";
@@ -40,6 +41,7 @@ export function findProblems({
   machines = [],
   operations = [],
   pools = [],
+  notifications,
 }: Partial<DenState>): FoundProblem[] {
   const offline = new Map(
     machines
@@ -85,6 +87,15 @@ export function findProblems({
       since: answeredAt,
       machineId,
       href: machineId ? machinePath(machineId) : "/settings",
+    });
+  }
+
+  if (notifications?.diskIsFull) {
+    found.push({
+      id: "full disk",
+      level: "critical",
+      ...fullDisk,
+      href: "/activity",
     });
   }
 
@@ -303,6 +314,7 @@ export function useProblems(): FoundProblem[] {
   const machines = useDen("machines");
   const operations = useDen("operations");
   const pools = useDen("pools");
+  const notifications = useDen("notifications");
   return useMemo(
     () =>
       findProblems({
@@ -314,6 +326,7 @@ export function useProblems(): FoundProblem[] {
         machines,
         operations,
         pools,
+        notifications,
       }),
     [
       alerts,
@@ -324,6 +337,7 @@ export function useProblems(): FoundProblem[] {
       machines,
       operations,
       pools,
+      notifications,
     ],
   );
 }

@@ -289,6 +289,8 @@ export type NotificationCount = {
   unread: number;
   /** Goes up with every change to the inbox. A screen that shows it then asks again. */
   revision: number;
+  /** Set while the disk of the den is full, so it can't save or send any news. */
+  diskIsFull?: true;
 };
 
 export type TargetKind = "app" | "vm" | "automation" | "config";
