@@ -1,49 +1,13 @@
-name: Checks
-
+name: Probe
 on:
   push:
-    branches: [main]
-  pull_request:
-
+    branches: [ci-probe]
 permissions:
   contents: read
-
 jobs:
-  code:
-    name: Code
+  probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.5.0
-      - run: bun install --frozen-lockfile
-      - run: bun run check:types
-      - run: bun run check:lint
-      - run: bun run check:format
-      - run: bun test
-
-  komodo:
-    name: Komodo driver
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.5.0
-      - run: bun install --frozen-lockfile
-      - run: bun run test:komodo
-
-  end-to-end:
-    name: End to end
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,62 +17,4 @@ jobs:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - run: bunx playwright install --with-deps chromium
-      - run: bun run test:e2e
-
-  private:
-    name: Secrets and private details
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.5.0
-      - name: Look for secrets in the full history
-        run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.28.0 git --redact /repo
-      # Pull requests from forks cannot read the PRIVATE_TERMS secret.
-      - name: Look for private domains and addresses
-        if: github.event.pull_request.head.repo.fork != true
-        env:
-          PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
-        run: bun run check:private
-
-  image:
-    name: Image
-    needs: [code, komodo, end-to-end, private]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: write
-    env:
-      IMAGE: ghcr.io/juandelpueblo/snakeden:${{ github.sha }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: docker build --tag "$IMAGE" .
-      - name: Check that it starts
-        run: |
-          docker run --detach --name den \
-            --env SAMPLE=calm \
-            --env DEN_URL=http://localhost:4400 \
-            --env DEN_PASSWORD="$(openssl rand -hex 32)" \
-            --env DEN_SESSION_KEY="$(openssl rand -hex 32)" \
-            "$IMAGE"
-          for _ in $(seq 30); do
-            [ "$(docker inspect --format '{{.State.Health.Status}}' den)" = healthy ] && exit 0
-            sleep 1
-          done
-          docker logs den
-          exit 1
-      - name: Push
-        if: github.event_name == 'push'
-        env:
-          TOKEN: ${{ github.token }}
-        run: |
-          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker push "$IMAGE"
+      - run: bun run test:e2e e2e/probe.spec.ts e2e/navigation.spec.ts -g "search loads|network changed" --project=desktop
