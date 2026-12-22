@@ -40,8 +40,11 @@ test("a page opens although the network changed while it loaded", async ({
   page,
 }) => {
   await logIn(page);
-  await page.route(/\/assets\/.*\.js$/, (route) =>
-    route.abort("connectionaborted"),
+  // Only once, because the app reloads right after that.
+  await page.route(
+    /\/assets\/.*\.js$/,
+    (route) => route.abort("connectionaborted"),
+    { times: 1 },
   );
   const failed = page.waitForEvent("requestfailed");
   await page
@@ -49,7 +52,6 @@ test("a page opens although the network changed while it loaded", async ({
     .getByRole("link", { name: "Storage" })
     .click();
   await failed;
-  await page.unrouteAll();
   await expect(title(page, "Storage")).toBeVisible();
 });
 

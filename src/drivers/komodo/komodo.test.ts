@@ -170,7 +170,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     });
     expect(den.app("komodo")?.actions).toEqual(["restart"]);
     expect(den.app("traefik")?.actions).toEqual(["restart", "update"]);
-  });
+  }, 20_000);
 
   test("a change by someone else shows within seconds", async () => {
     await komodo.client.execute("StopStack", { stack: "media" });
