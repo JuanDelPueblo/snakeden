@@ -126,7 +126,9 @@ export class Store {
 
   /** Deletes the keys and the jobs, and the folder when nobody else has something in it. */
   forget(): void {
-    for (const path of [this.statePath, this.copyPath, this.pendingPath]) {
+    const looks = join(this.folder, "updates.json");
+    const { statePath, copyPath, pendingPath } = this;
+    for (const path of [statePath, copyPath, pendingPath, looks]) {
       rmSync(path, { force: true });
     }
     rmSync(join(this.folder, "jobs"), { recursive: true, force: true });

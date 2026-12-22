@@ -1,1 +1,53 @@
-{"apiVersion":"org.containers.bootc/v1","kind":"BootcHost","metadata":{"name":"host"},"spec":{"bootOrder":"default","image":{"image":"10.0.2.2:5000/snakeden-os:stable","transport":"registry"}},"status":{"booted":{"cachedUpdate":{"architecture":"amd64","image":{"image":"10.0.2.2:5000/snakeden-os:stable","transport":"registry"},"imageDigest":"sha256:def4491028c5c9651c57deed43e40626160977a7602624c5a00ae9eb8bb0cf5f","timestamp":"2026-12-22T03:13:22Z","version":"10.3.20261222.0"},"composefs":null,"downloadOnly":false,"image":{"architecture":"amd64","image":{"image":"10.0.2.2:5000/snakeden-os:stable","transport":"registry"},"imageDigest":"sha256:48e5297b480d182ddc906148c0caff1d0e6efcf8750f57310ff3c86380f62e2c","timestamp":"2026-12-15T03:17:26Z","version":"10.3.20261215.0"},"incompatible":false,"ostree":{"checksum":"f5c1d896284c32673b8157ca840ea9e455a09aaab47c455c3bd6af564431e2ec","deploySerial":0,"stateroot":"default"},"pinned":false,"softRebootCapable":true,"store":"ostreeContainer"},"readOnly":false,"rollback":null,"rollbackQueued":false,"staged":null,"type":"bootcHost","usrOverlay":null}}
+{
+  "apiVersion": "org.containers.bootc/v1",
+  "kind": "BootcHost",
+  "metadata": { "name": "host" },
+  "spec": {
+    "bootOrder": "default",
+    "image": {
+      "image": "10.0.2.2:5000/snakeden-os:stable",
+      "transport": "registry"
+    }
+  },
+  "status": {
+    "booted": {
+      "cachedUpdate": {
+        "architecture": "amd64",
+        "image": {
+          "image": "10.0.2.2:5000/snakeden-os:stable",
+          "transport": "registry"
+        },
+        "imageDigest": "sha256:def4491028c5c9651c57deed43e40626160977a7602624c5a00ae9eb8bb0cf5f",
+        "timestamp": "2026-12-22T03:13:22Z",
+        "version": "10.3.20261222.0"
+      },
+      "composefs": null,
+      "downloadOnly": false,
+      "image": {
+        "architecture": "amd64",
+        "image": {
+          "image": "10.0.2.2:5000/snakeden-os:stable",
+          "transport": "registry"
+        },
+        "imageDigest": "sha256:48e5297b480d182ddc906148c0caff1d0e6efcf8750f57310ff3c86380f62e2c",
+        "timestamp": "2026-12-15T03:17:26Z",
+        "version": "10.3.20261215.0"
+      },
+      "incompatible": false,
+      "ostree": {
+        "checksum": "f5c1d896284c32673b8157ca840ea9e455a09aaab47c455c3bd6af564431e2ec",
+        "deploySerial": 0,
+        "stateroot": "default"
+      },
+      "pinned": false,
+      "softRebootCapable": true,
+      "store": "ostreeContainer"
+    },
+    "readOnly": false,
+    "rollback": null,
+    "rollbackQueued": false,
+    "staged": null,
+    "type": "bootcHost",
+    "usrOverlay": null
+  }
+}
