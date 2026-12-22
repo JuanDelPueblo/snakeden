@@ -1,0 +1,6 @@
+.data
+.env
+.git
+.private-terms
+dist
+node_modules
