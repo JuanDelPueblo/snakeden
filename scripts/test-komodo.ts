@@ -261,7 +261,12 @@ export async function stopKomodo(): Promise<void> {
   for (const id of networks.filter(Boolean)) {
     await $`docker network rm ${id}`.quiet().nothrow();
   }
-  await $`docker rmi ${clockImage} dentest/traefik:latest`.quiet().nothrow();
+  const shelves = (
+    await $`docker images --filter reference=${shelfImage} --format ${"{{.Repository}}:{{.Tag}}"}`.text()
+  ).split("\n");
+  await $`docker rmi ${clockImage} dentest/traefik:latest ${shelves.filter(Boolean)}`
+    .quiet()
+    .nothrow();
 }
 
 async function dockerCompose(file: string, ...args: string[]) {
@@ -291,9 +296,12 @@ async function createKey(url: string) {
  * before, and a real update doesn't touch the local images either. So this
  * pushes under another name of the same registry.
  */
-export async function pushClockImage(version: number) {
-  const name = clockImage.replace("127.0.0.1", "localhost");
-  const dockerfile = Buffer.from(`FROM ${image}\nLABEL version=${version}\n`);
+export const pushClockImage = (version: number) =>
+  pushImage(clockImage, `LABEL version=${version}`);
+
+async function pushImage(address: string, instruction: string) {
+  const name = address.replace("127.0.0.1", "localhost");
+  const dockerfile = Buffer.from(`FROM ${image}\n${instruction}\n`);
   await $`docker build -q -t ${name} - < ${dockerfile}`.quiet();
   await until("the registry", async () => {
     const push = await $`docker push -q ${name}`.quiet().nothrow();
@@ -301,6 +309,22 @@ export async function pushClockImage(version: number) {
   });
   await $`docker rmi ${name}`.quiet();
 }
+
+const shelfImage = `${registry}/dentest-shelf`;
+
+/** The shelf is an app whose Compose file is in Git and names an exact version. */
+export const shelfFile = (version: string) =>
+  compose(
+    "shelf",
+    `  shelf:
+    image: ${shelfImage}:${version}
+    ${web}
+    healthcheck: { test: "test ! -e /broken", interval: 1s, retries: 2 }
+`,
+  );
+
+export const pushShelfImage = (version: string, instruction = "") =>
+  pushImage(`${shelfImage}:${version}`, instruction);
 
 /** Commits what Git says the homelab should be, and serves it over plain HTTP. */
 export async function pushConfig(extra = "") {
@@ -332,15 +356,26 @@ ${extra}`,
     );
     await git("add", ".");
     await git("commit", "-m", "Rename Paperless and add bookmarks");
-    // Git can serve a bare repo as ordinary files once this index exists.
-    await git("clone", "--bare", ".", "config");
-    await $`git -C ${join(folder, "config")} update-server-info`.quiet();
-    const container = `${project}-git-1`;
-    await $`docker exec ${container} rm -rf /git/home`.quiet();
-    await $`docker exec ${container} mkdir -p /git/home`.quiet();
-    await $`docker cp ${join(folder, "config")} ${container}:/git/home/config`.quiet();
+    await serveRepo(folder, "config");
   } finally {
     await rm(folder, { recursive: true, force: true });
+  }
+}
+
+/** Puts a repository where Komodo finds it as "home/<name>" on the Git provider "git". */
+export async function serveRepo(folder: string, name: string) {
+  const parent = await mkdtemp(join(tmpdir(), "dentest-"));
+  const bare = join(parent, name);
+  const container = `${project}-git-1`;
+  try {
+    // Git can serve a bare repo as ordinary files once this index exists.
+    await $`git clone --bare ${folder} ${bare}`.quiet();
+    await $`git -C ${bare} update-server-info`.quiet();
+    await $`docker exec ${container} rm -rf /git/home/${name}`.quiet();
+    await $`docker exec ${container} mkdir -p /git/home`.quiet();
+    await $`docker cp ${bare} ${container}:/git/home/${name}`.quiet();
+  } finally {
+    await rm(parent, { recursive: true, force: true });
   }
 }
 

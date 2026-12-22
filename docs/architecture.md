@@ -1,6 +1,6 @@
 # Architecture
 
-The SnakeDen server is called the den. It is one Bun process that reads from Komodo, TrueNAS and ntfy, keeps what it read in memory, and serves the PWA. This page explains how the pieces fit together and why.
+The SnakeDen server is called the den. It is one Bun process that reads from Komodo, TrueNAS, ntfy and GitHub, keeps what it read in memory, and serves the PWA. This page explains how the pieces fit together and why.
 
 ## The path of a change on screen
 
@@ -47,7 +47,8 @@ Every path except the login and the app shell needs a session. A failed request 
 | `POST /api/login`                                  | `{ password }`, starts a session                                                                                                                                                                                                                |
 | `POST /api/logout`                                 | Ends the session                                                                                                                                                                                                                                |
 | `GET /api/events`                                  | Streams `state` events with a `Partial<DenState>`                                                                                                                                                                                               |
-| `POST /api/apps/action`                            | `{ id, action }`, answers with the `Operation`                                                                                                                                                                                                  |
+| `POST /api/apps/action`                            | `{ id, action, update? }`, answers with the `Operation`. `update` is `{ id, commit }` of the new version that the person saw. The den refuses if it is another one by now.                                                                      |
+| `GET /api/apps/notes?id=&update=`                  | The release notes of a new version, as `{ notes }` in plain text                                                                                                                                                                                |
 | `GET /api/apps/logs?id=&lines=`                    | Streams `lines` events with `LogLine[]`                                                                                                                                                                                                         |
 | `POST /api/vms/action`                             | `{ id, action }`, answers with the `Operation`                                                                                                                                                                                                  |
 | `POST /api/automations/run`                        | `{ id }`, answers with the `Operation`                                                                                                                                                                                                          |
@@ -75,6 +76,7 @@ The den reads its settings from environment variables. The machine list is a TOM
 | `KOMODO_URL`, `KOMODO_KEY`, `KOMODO_SECRET` | Komodo's address and an API key. With `http://`, anyone on the network between the den and Komodo can read the key, so use that only inside one machine. |
 | `TRUENAS_KEY`                               | The API key for TrueNAS. With several TrueNAS machines, `TRUENAS_KEY_<MACHINE>` wins, for example `TRUENAS_KEY_HOME_SERVER`.                             |
 | `NTFY_URL`, `NTFY_TOKEN`, `NTFY_TOPICS`     | The ntfy server, a read-only token and the topics to follow, separated by commas                                                                         |
+| `GITHUB_TOKEN`                              | A fine-grained token for the repository under `[github]` in the machine list. See [New versions from Git](#new-versions-from-git).                       |
 
 `bun dev` needs none of them. It uses the sample system and the password `snakeden`, and listens only on `localhost`. `SAMPLE` chooses the pretend homelab: `homelab`, `calm` (no problems) or `empty` (a machine with nothing on it).
 
@@ -132,6 +134,69 @@ Behind a reverse proxy, every connection comes from the proxy. The den then take
 
 - Let only the reverse proxy reach the den's port. Anyone else in the private network could make up the header and guess without waiting.
 - If a second proxy stands in front of the first, all of its visitors count as one client, unless the first proxy is set up to pass their addresses on as the last entry.
+
+## New versions from Git
+
+This part is optional. It needs a repository on GitHub that holds the Compose files of the apps with exact image versions, stacks in Komodo that read those files, and [Renovate](https://docs.renovatebot.com) or a similar bot. The bot opens one pull request for each new version. The den shows it at the app, and "Update app" accepts it. Without `[github]` in the machine list, "Update app" does what Komodo's own update does.
+
+### Setup
+
+1. Install the [Renovate app](https://github.com/apps/renovate) for the repository. Its defaults fit: one pull request per image, and major versions apart from the others. Leave `automerge` off. Do not group updates of several apps, because the den accepts only what changes a single app.
+2. On GitHub, open Settings, Developer settings, Fine-grained tokens, and create a token for this one repository with these permissions:
+
+   | Repository permission | Access         | What it is for                           |
+   | --------------------- | -------------- | ---------------------------------------- |
+   | Contents              | Read and write | Reading the Compose files, and the merge |
+   | Pull requests         | Read           | Finding new versions                     |
+   | Commit statuses       | Read           | Checks of Renovate and other services    |
+   | Actions               | Read           | Checks that run as workflows in GitHub   |
+
+   GitHub adds Metadata (read) by itself. This is `GITHUB_TOKEN`. A token ends on the date that you choose, and Connections in Settings then says so.
+
+3. Add `[github]` to the machine list, as in [`machines.example.toml`](../machines.example.toml). If Renovate runs under another account than `renovate[bot]`, set `bot` to its name.
+4. In Komodo, each stack must take its files from this repository, either directly or through a linked repo, and must not be fixed to a commit. `poll_for_updates` and webhooks are not needed. The user from "First start" has all the rights that this needs.
+
+### Which app a version belongs to
+
+A pull request is text from outside, so its title and its description decide nothing. The Komodo driver reports the Compose files of each app, made from `run_directory` and `file_paths`. The GitHub driver reports the files that a pull request changes. `LiveState` joins the two, so neither driver knows the other. The versions on screen come from the files too. Only the release notes come from the description, and they are shown as text.
+
+A pull request can be accepted when all of this is true. Otherwise the den says what is in the way, or ignores it if it isn't from the bot or changes no image.
+
+- The configured bot opened it, from a branch in the repository itself.
+- Every file that it changes belongs to one app, and to no other.
+- It changes only the versions of images in them. The den compares the lines and also the parsed YAML, because each can be fooled alone.
+- No commit status and no workflow run has failed or is still running, and GitHub calls its `mergeable_state` clean. A fine-grained token can't read check runs, so `mergeable_state` stands in for the checks of GitHub Apps.
+- It has no conflict and is not a draft.
+
+A version counts as major when the first number in its tag changes.
+
+### What an update does
+
+1. The browser sends the id and the head commit of the version that the person saw.
+2. The Komodo driver makes sure that Komodo answers and that the app may be updated and still uses these files. Nothing has been changed until here. An app that offers no update, such as Komodo itself, stops here.
+3. The GitHub driver reads the pull request again, checks everything above, and merges it. It passes the head commit to GitHub, which refuses if the branch has moved.
+4. The Komodo driver asks Komodo to look at Git until it sees the new images. It compares images and not the id of the commit, because another commit can follow at once.
+5. Komodo downloads and starts the new version. The driver then compares the image of the containers, and waits until every health check passes.
+
+### When it stops in the middle
+
+After step 3, Git has the version and the app doesn't run it. The den writes the version to the table `accepted_updates` before it asks for the merge, so it knows this also after a lost answer or a restart. The app then says that Git has the version, and "Update app" continues with step 4 without a second merge. The entry ends when the update is done. It also ends when the app turns out to run the version, or when Git has another one by then.
+
+If the new version runs but isn't healthy, the update fails and says so. The entry is gone then, because the version did arrive.
+
+An update of SnakeDen itself ends the den in step 5. The next den sees its own image and knows that the update worked.
+
+### Limits
+
+- The den looks at GitHub every five minutes, and every two minutes while a check is running.
+- A pull request that someone merges on GitHub disappears from the den. "Update app" then fetches the new version as before, but nothing says that it is waiting.
+- Komodo always deploys the newest commit. If the file of the app has other changes in Git that nobody has deployed yet, an update brings them too.
+
+### Rejected alternatives
+
+- **Letting Komodo deploy on every push.** It needs a webhook, which GitHub can't deliver to a private network. Nobody would see the steps, or a failure.
+- **Writing the new version to Git without a bot.** The den would have to compare the tags of every registry. Renovate does that well, and finds the release notes.
+- **Reading the checks from the check runs.** Only GitHub Apps and classic tokens can read them, and a classic token has access to every repository.
 
 ## Notifications
 

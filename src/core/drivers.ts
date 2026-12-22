@@ -2,6 +2,7 @@ import type {
   Alert,
   App,
   AppAction,
+  AppUpdate,
   Automation,
   Bookmark,
   ConfigSource,
@@ -31,7 +32,24 @@ export type DriverUpdate = {
   alerts?: Alert[];
   automations?: Automation[];
   configSources?: ConfigSource[];
+  /** The files in Git that each app is made from, as `gitFile` writes them. Only for apps that have some. */
+  appFiles?: { appId: string; files: string[] }[];
+  /** Versions that wait in Git. The den finds the app of each one through the files that it changes. */
+  updates?: ProposedUpdate[];
 };
+
+/** What a driver knows about a new version. The last two entries stay in the den. */
+export type ProposedUpdate = AppUpdate & {
+  /** Every file that it changes, as `gitFile` writes them. */
+  files: string[];
+  /** The full image of each service that it changes, as it is afterwards. */
+  images: Record<string, string>;
+};
+
+/** One spelling for a file in Git, so that two drivers can mean the same one. */
+export function gitFile(repo: string, branch: string, path: string): string {
+  return `${repo.toLowerCase()}@${branch}:${path}`;
+}
 
 export type Report = (update: DriverUpdate) => void;
 
@@ -54,10 +72,12 @@ export interface Driver {
  * end some day, because nobody can change the same thing again before that.
  */
 export interface AppsDriver extends Driver {
+  /** With a `version`, "update" first puts that into Git, and ends when the app runs it and is healthy. */
   changeApp(
     appId: string,
     action: AppAction,
     progress: Progress,
+    version?: NewVersion,
   ): Promise<void>;
   /** The last `lines` lines, then new ones until `signal` aborts. */
   appLogs(
@@ -77,6 +97,33 @@ export interface AppsDriver extends Driver {
     commit: string | undefined,
     progress: Progress,
   ): Promise<void>;
+}
+
+/** What an update needs to know about a version that waits in Git. */
+export type NewVersion = Pick<ProposedUpdate, "files" | "images"> & {
+  /**
+   * Puts it into Git, unless it is there already. The driver calls this only when nothing on its own
+   * side stands in the way anymore, because it can't be called back.
+   */
+  accept: () => Promise<void>;
+  /** Called when the app runs it. */
+  arrived: () => void;
+};
+
+/** Finds new versions that were proposed in Git, and accepts them. */
+export interface UpdatesDriver extends Driver {
+  /**
+   * Looks at the version again first, and refuses when it isn't exactly the one that is given or when
+   * anything speaks against it. It resolves at once when a try before this one already accepted it.
+   */
+  acceptUpdate(
+    update: Pick<ProposedUpdate, "id" | "commit" | "files">,
+    progress: Progress,
+  ): Promise<void>;
+  /** The app runs it, so there is nothing left to try again. */
+  updateArrived(id: string): void;
+  /** Plain text. */
+  updateNotes(id: string): string | undefined;
 }
 
 export interface VmsDriver extends Driver {

@@ -1,4 +1,4 @@
-import type { App, AppAction, AppService } from "@/core/types.ts";
+import type { App, AppAction, AppService, AppUpdate } from "@/core/types.ts";
 import { joinNames, type Part, partsOf } from "@/web/apps.ts";
 
 /**
@@ -22,6 +22,33 @@ export function alsoAffected(app: App, action: AppAction): string | undefined {
 /** Whether an action takes something away from people who use the app right now. */
 export function interrupts(app: App, action: AppAction): boolean {
   return action !== "start" && app.state !== "stopped";
+}
+
+/** The version that a plain "Update app" installs. */
+export const nextUpdate = (app: App): AppUpdate | undefined => app.updates?.[0];
+
+/** Whether an update would be refused, because every version that waits has a problem. */
+export const isOnHold = (app: App): boolean =>
+  nextUpdate(app)?.problem !== undefined;
+
+/** Next to the name of an app: whether an update is there, and whether it can be made. */
+export function updateLabel(app: App): string {
+  const update = nextUpdate(app);
+  if (update?.accepted) return "Update unfinished";
+  return update?.problem ? "Update on hold" : "Update ready";
+}
+
+/** What someone agrees to with an update, for the question before it. */
+export function describeUpdate({ changes, major }: AppUpdate): string {
+  const [change, ...others] = changes;
+  const step =
+    change &&
+    others.every(({ from, to }) => change.from === from && change.to === to)
+      ? `From ${change.from} to ${change.to}.`
+      : `${changes.map(({ service, to }) => `${service} to ${to}`).join(", ")}.`;
+  return major
+    ? `${step} This is a major version, so it can change how the app works.`
+    : step;
 }
 
 /** An app that someone stopped on purpose is fine. */

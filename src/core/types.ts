@@ -50,6 +50,11 @@ export type App = {
   /** The first link is the one that the app's tile opens. */
   links: AppLink[];
   updateAvailable: boolean;
+  /**
+   * New versions that were proposed in Git, the next one to accept first. "update" accepts one of them,
+   * and does what it always did for an app that has none.
+   */
+  updates?: AppUpdate[];
   /** The actions that make sense for this app. SnakeDen never offers to stop what it depends on. */
   actions: AppAction[];
   /** How much space the app's data takes, where the machine can tell. */
@@ -80,6 +85,26 @@ export type AppTile = {
   group?: string;
 };
 export type AppAction = "start" | "stop" | "restart" | "update";
+
+/** A new version of an app that waits in Git until someone accepts it. */
+export type AppUpdate = {
+  id: string;
+  /** The commit that was looked at. Another one could hold something else. */
+  commit: string;
+  /** Where to look at it on the site that proposed it. */
+  url: string;
+  /** Usually one. Images that belong together can move together. */
+  changes: { service: string; from: string; to: string }[];
+  /** The first number of a version goes up, so the app may work differently afterwards. */
+  major: boolean;
+  hasNotes: boolean;
+  /** Git has it already, but the app doesn't run it. Updating then only does the rest. */
+  accepted?: true;
+  /** Why it can't be accepted now, in words for people. */
+  problem?: string;
+  /** Set when the problem is only that something hasn't finished. */
+  waiting?: true;
+};
 
 /** A link to something that is not an app, such as a router's own web page. */
 export type Bookmark = {

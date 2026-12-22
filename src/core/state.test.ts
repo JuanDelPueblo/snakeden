@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { Driver } from "./drivers.ts";
+import type { Driver, ProposedUpdate } from "./drivers.ts";
 import { LiveState } from "./state.ts";
 import type { App, DenState, Pool, Vm } from "./types.ts";
 
@@ -208,4 +208,83 @@ test("an app isn't called gone while the system that knows it hasn't answered", 
   state.report("apps", { connection: connected, apps: [app("jellyfin")] });
   expect(state.find("apps", "home-server/jellyfin")).toBeDefined();
   expect(state.find("apps", "home-server/gone")).toBeUndefined();
+});
+
+test("a new version belongs to the app whose files it changes, and to no other", () => {
+  const { state } = setUp();
+  const service = (name: string, image: string) => ({
+    name,
+    image,
+    state: "running" as const,
+  });
+  const films = app("films", { services: [service("films", "films:1.0")] });
+  state.report("one", {
+    connection: connected,
+    apps: [films, app("photos"), app("music"), app("radio")],
+    appFiles: [
+      { appId: "home-server/films", files: ["films", "films-extra"] },
+      { appId: "home-server/photos", files: ["photos"] },
+      // One file for two apps.
+      { appId: "home-server/music", files: ["sound"] },
+      { appId: "home-server/radio", files: ["sound"] },
+    ],
+  });
+  const update = (
+    id: string,
+    files: string[],
+    more: Partial<ProposedUpdate> = {},
+  ): ProposedUpdate => ({
+    id,
+    commit: "c",
+    url: "https://example.com",
+    changes: [{ service: "films", from: "1.0", to: "1.1" }],
+    major: false,
+    hasNotes: false,
+    files,
+    images: { films: "films:1.1" },
+    ...more,
+  });
+  const report = (...updates: ProposedUpdate[]) =>
+    state.report("two", { connection: connected, updates });
+  const updatesOf = (name: string) =>
+    state.read().apps.find((one) => one.name === name)?.updates;
+
+  report(
+    update("major", ["films"], { major: true }),
+    update("failed", ["films-extra"], { problem: "A check failed." }),
+    update("small", ["films"]),
+    update("stranger", ["somewhere/else"]),
+  );
+  expect(updatesOf("films")?.map(({ id }) => id)).toEqual([
+    "small",
+    "major",
+    "failed",
+  ]);
+  expect(updatesOf("films")?.[0]).not.toHaveProperty("files");
+  expect(state.read().apps[0]?.updateAvailable).toBe(true);
+  expect(updatesOf("photos")).toBeUndefined();
+
+  const tooMuch = expect.stringContaining("changes more than this app");
+  report(
+    update("both", ["films", "photos"]),
+    update("shared", ["sound"]),
+    update("script", ["photos", "photos/run.sh"]),
+  );
+  expect(updatesOf("films")).toMatchObject([{ id: "both", problem: tooMuch }]);
+  expect(updatesOf("photos")).toMatchObject([
+    { id: "both", problem: tooMuch },
+    { id: "script", problem: tooMuch },
+  ]);
+  expect(updatesOf("music")).toMatchObject([{ problem: tooMuch }]);
+  expect(state.findUpdate(films, "both")?.update.problem).toEqual(tooMuch);
+  // Nobody can name a version of another app.
+  expect(state.findUpdate(films, "script")).toBeUndefined();
+
+  // Git has it, so it waits for the app and not for a person.
+  report(update("done", ["films"], { accepted: true }));
+  expect(updatesOf("films")).toMatchObject([{ id: "done", accepted: true }]);
+  state.report("one", {
+    apps: [app("films", { services: [service("films", "films:1.1")] })],
+  });
+  expect(updatesOf("films")).toBeUndefined();
 });
