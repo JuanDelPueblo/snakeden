@@ -20,7 +20,9 @@ export function MachineUsage({
   const { id, online, cpuUse, memory, disks = [] } = machine;
   const pools = useDen("pools")?.filter((pool) => pool.machineId === id) ?? [];
   const isBusyKnown = online !== false;
-  const storage = pools.length === 0 ? disks : withPools ? pools : [];
+  // A pool that could not be opened since the den started has no size.
+  const sized = pools.filter(({ usage }) => usage.totalBytes > 0);
+  const storage = pools.length === 0 ? disks : withPools ? sized : [];
   if (
     storage.length === 0 &&
     !(isBusyKnown && (cpuUse !== undefined || memory))

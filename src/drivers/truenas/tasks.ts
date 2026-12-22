@@ -134,6 +134,8 @@ export async function readTasks(call: Call): Promise<TaskReplies> {
 export type TaskAlert = Omit<Alert, "machineId" | "source"> & {
   /** Matches `truenasKey` in alerts.ts. */
   sameAs?: string;
+  /** When the run ended that failed, in milliseconds. */
+  failedAt?: number;
 };
 
 type Condition = {
@@ -150,7 +152,9 @@ type Condition = {
   /** Null when the task runs only by hand, or its last run says nothing about its schedule. */
   schedule: Schedule | null;
   lastRun?: number;
+  /** The key of the alert that TrueNAS has for each of these. */
   failureKey: string;
+  lockedKey?: string;
 };
 
 const hour = 3_600_000;
@@ -167,6 +171,9 @@ const criticalAfter = 3 * day;
 export function createTaskWatch() {
   /** What each task looked like, and since when. TrueNAS doesn't keep when the progress last moved. */
   const seen = new Map<string, { looks: string; since: number }>();
+  /** The schedule of each task, and since when it applies if the den saw it begin. */
+  const plans = new Map<string, { schedule: string; since?: number }>();
+  let isFirst = true;
 
   return function check(
     replies: TaskReplies,
@@ -175,23 +182,34 @@ export function createTaskWatch() {
   ): TaskAlert[] {
     const tasks = conditions(replies);
     const keys = new Set(tasks.map((task) => task.key));
-    for (const key of seen.keys()) if (!keys.has(key)) seen.delete(key);
+    for (const known of [seen, plans]) {
+      for (const key of known.keys()) if (!keys.has(key)) known.delete(key);
+    }
 
-    return tasks.flatMap((task) => {
+    const alerts = tasks.flatMap((task) => {
       const looks = JSON.stringify([task.state, task.progress, task.lastRun]);
       let unchanged = seen.get(task.key);
       if (unchanged?.looks !== looks) {
         unchanged = { looks, since: now };
         seen.set(task.key, unchanged);
       }
-      return judge(task, unchanged.since, timeZone, now) ?? [];
+      const schedule = JSON.stringify(task.schedule);
+      let plan = plans.get(task.key);
+      if (plan?.schedule !== schedule) {
+        plan = { schedule, since: isFirst ? undefined : now };
+        plans.set(task.key, plan);
+      }
+      return judge(task, unchanged.since, plan.since, timeZone, now) ?? [];
     });
+    isFirst = false;
+    return alerts;
   };
 }
 
 function judge(
   task: Condition,
   unchangedSince: number,
+  plannedSince: number | undefined,
   timeZone: string,
   now: number,
 ): TaskAlert | null {
@@ -223,14 +241,18 @@ function judge(
           "critical",
         ),
         sameAs: task.failureKey,
+        failedAt: since,
       };
     case "locked":
-      return alert(
-        "locked",
-        "can't run because its folder is locked",
-        "Unlock the folder in TrueNAS.",
-        "critical",
-      );
+      return {
+        ...alert(
+          "locked",
+          "can't run because its folder is locked",
+          "Unlock the folder in TrueNAS.",
+          "critical",
+        ),
+        sameAs: task.lockedKey,
+      };
     case "held":
       return alert(
         "held",
@@ -267,7 +289,9 @@ function judge(
     case "idle": {
       // For a task that never ran, count from when it was first seen.
       const last = task.lastRun ?? unchangedSince;
-      if (!task.schedule || !missedTwice(task.schedule, last, timeZone, now)) {
+      // A task that was off, or had another schedule, missed nothing during that time.
+      const from = Math.max(last, plannedSince ?? 0);
+      if (!task.schedule || !missedTwice(task.schedule, from, timeZone, now)) {
         return null;
       }
       const text = "Check its schedule in TrueNAS.";
@@ -284,10 +308,10 @@ function judge(
   }
 }
 
-/** Whether two scheduled times passed since the last run. One alone may just be about to start. */
+/** Whether two scheduled times passed since then. One alone may just be about to start. */
 function missedTwice(
   schedule: Schedule,
-  lastRun: number,
+  from: number,
   timeZone: string,
   now: number,
 ): boolean {
@@ -297,14 +321,14 @@ function missedTwice(
     hour: "2-digit",
     minute: "2-digit",
   });
-  let time = new Date(lastRun);
+  let time = new Date(from);
   let missed = 0;
   // The limit ends the search for a window that no scheduled time falls into.
   for (let i = 0; i < 3000 && missed < 2; i++) {
-    const next = Bun.cron.parse(
+    const next = nextTime(
       `${minute} ${hours} ${dom} ${month} ${dow}`,
       time,
-      { tz: timeZone },
+      timeZone,
     );
     if (!next || next.getTime() > now) return false;
     time = next;
@@ -312,6 +336,18 @@ function missedTwice(
     if (clock >= (begin ?? "00:00") && clock <= (end ?? "23:59")) missed++;
   }
   return missed === 2 && now - time.getTime() > hour;
+}
+
+/**
+ * TrueNAS accepts more than Bun does, such as "L" for the last day of the month. Such a task counts as
+ * never due, because an error here would end the watch on every other task.
+ */
+function nextTime(cron: string, after: Date, timeZone: string): Date | null {
+  try {
+    return Bun.cron.parse(cron, after, { tz: timeZone }) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function conditions(replies: TaskReplies): Condition[] {
@@ -373,7 +409,7 @@ function fromTaskState(
 function fromCloudTask(
   task: CloudTask,
   service: string,
-  alertClass: string,
+  kind: string,
 ): Condition {
   const { job } = task;
   const state = task.locked ? "locked" : (states[job?.state ?? ""] ?? "idle");
@@ -393,6 +429,7 @@ function fromCloudTask(
     progress: job?.progress,
     schedule: task.schedule,
     lastRun: started,
-    failureKey: `${alertClass}TaskFailed/${task.id}`,
+    failureKey: `${kind}TaskFailed/${task.id}`,
+    lockedKey: `TaskLocked/${kind}/${task.id}`,
   };
 }

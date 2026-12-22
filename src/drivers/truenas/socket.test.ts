@@ -106,6 +106,24 @@ test("a server that isn't there gives a plain message", async () => {
   );
 });
 
+test("a TrueNAS that restarts its service isn't taken for a wrong address", async () => {
+  const [, certificate] = servers[0]!;
+  for (const [status, message] of [
+    [502, "is on, but TrueNAS doesn't answer"],
+    [404, "Check the TrueNAS url"],
+  ] as const) {
+    const web = Bun.serve({
+      port: 0,
+      tls: { cert: certificate.cert, key: certificate.key },
+      fetch: () => new Response(null, { status }),
+    });
+    await expect(
+      open(`https://localhost:${web.port}`, certificate.sha256),
+    ).rejects.toThrow(message);
+    await web.stop(true);
+  }
+});
+
 test("the variable that turns verification off for everything doesn't count here", async () => {
   const [, , server] = servers[0]!;
   const script = `

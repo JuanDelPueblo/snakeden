@@ -158,6 +158,12 @@ function refusal(message: string, target: Target): Problem {
       `The certificate of ${target.name} couldn't be verified. Put its SHA-256 fingerprint in the machine list as certificate_sha256.`,
     );
   }
+  // The web server of TrueNAS answers like this while the service behind it is down or restarting.
+  if (/Expected 101 status code: 50[234]/.test(message)) {
+    return new Problem(
+      `${target.name} is on, but TrueNAS doesn't answer. Restart the machine if this lasts.`,
+    );
+  }
   if (message.includes("Expected 101")) {
     return new Problem(
       `The address of ${target.name} answers, but not as TrueNAS 25.10 or later. Check the TrueNAS url in the machine list.`,

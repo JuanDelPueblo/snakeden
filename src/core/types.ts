@@ -166,8 +166,8 @@ export type Pool = {
   /** How many more disks can fail from now on without losing data. */
   toleratesFailures: number;
   disks: Disk[];
-  /** The last full check for damaged data, as an ISO date. */
-  checkedAt?: string;
+  /** The last full check for damaged data, as an ISO date. Null when there was none, missing when unknown. */
+  checkedAt?: string | null;
   /**
    * What takes the space, largest first. Nothing counts twice. A storage driver doesn't know which apps
    * exist, so it makes `appId` from the machine and the folder name. The den removes an `appId` that no
