@@ -107,7 +107,7 @@ result "In TrueNAS, the list of permissions lets alice read and nobody else, and
 features "$answers/truenas-pool-properties.txt"
 result "Features not enabled by TrueNAS" "$(features "$answers/truenas-pool-properties.txt" | awk '$1 == "disabled" {printf "%s ", $2} END {if (!NR) print "none"}')"
 for feature in raidz_expansion fast_dedup longname large_microzap block_cloning blake3 encryption; do
-  features "$answers/truenas-pool-properties.txt" | grep -qx "active $feature" || result "NOT in use in TrueNAS" "$feature"
+  grep -qx "active $feature" <<< "$(features "$answers/truenas-pool-properties.txt")" || result "NOT in use in TrueNAS" "$feature"
 done
 result "Features in use in TrueNAS" "$(features "$answers/truenas-pool-properties.txt" | awk '$1 == "active" {printf "%s ", $2}')"
 tn "$tn_export"
