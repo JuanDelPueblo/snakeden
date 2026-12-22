@@ -3,7 +3,8 @@
 # which the machines reach as 10.0.2.2:5000.
 set -euo pipefail
 
-export WORK="${WORK:-/tmp/snakeden-os}"
+# Not in /tmp: "bootc install" hides that from the disk that it writes to.
+export WORK="${WORK:-$HOME/snakeden-os}"
 export REGISTRY=localhost:5000
 export NAME=snakeden-os
 mkdir -p "$WORK"

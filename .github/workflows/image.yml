@@ -74,11 +74,11 @@ jobs:
           PROOF: ${{ matrix.proof }}
         run: image/test/prove-$PROOF.sh
       - if: failure()
-        run: sudo tail -n 300 /tmp/snakeden-os/*.log
+        run: sudo tail -n 300 /home/runner/snakeden-os/*.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.wanted.outputs.yes
         with:
           name: answers-${{ matrix.proof }}
-          path: /tmp/snakeden-os/answers
+          path: /home/runner/snakeden-os/answers
           if-no-files-found: ignore
           retention-days: 14
