@@ -17,10 +17,10 @@ Nothing here is active until somebody adds a machine. Machines in `machines.toml
 
 ## Joining
 
-1. The person gives the machine a name. The den makes a one-time key of 32 random bytes, stores its SHA-256 hash with the name and an end 30 minutes later, and shows the command. The key itself is only in the reply.
+1. The person gives the machine a name. The den makes a one-time key of 32 random bytes, stores its SHA-256 hash with the name and an end 30 minutes later, and shows the command. The key itself is only in the reply. The command also has the den's public key.
 2. The command downloads `install.sh` from the den and runs it with the key. The script asks before it installs Docker, installs `smartmontools`, downloads the helper for the processor, and runs `snakeden-helper join`.
 3. The helper makes an Ed25519 key pair in `/var/lib/snakeden` and opens a WebSocket to the den. It sends the one-time key, its public key, and a signature that proves that it has the private half.
-4. The den compares the hash, marks the key as used, stores the public key, and answers with its own public key. From now on, the helper accepts only a den that has the private half of it.
+4. The den compares the hash, marks the key as used, stores the public key, and answers with a signature of its own. The helper checks it with the public key from the command, and never accepts another den from then on.
 5. The den prepares the machine in Komodo and hands the helper what Periphery needs to connect. The helper starts Periphery, which connects out to Komodo's Core. No port is opened on the machine.
 6. systemd starts the helper, now and after every start of the machine.
 
@@ -30,19 +30,21 @@ If the answer in step 4 gets lost, the same command works again on the same mach
 
 The helper connects to `wss://<den>/helper/connect`. Nothing connects to the machine. Every message is JSON.
 
-| Order | From   | Message   | Content                                                                        |
-| ----- | ------ | --------- | ------------------------------------------------------------------------------ |
-| 1     | Den    | `hello`   | A random number of the den (32 bytes)                                          |
-| 2     | Helper | `join`    | The one-time key, the public key, a random number of the helper, a signature   |
-| 2     | Helper | `connect` | The id of the machine, a random number of the helper, the boot id, a signature |
-| 3     | Den    | `welcome` | The id of the machine, the den's public key, its address, a signature          |
-| 3     | Den    | `refused` | A sentence that says why. The connection ends.                                 |
+| Order | From   | Message   | Content                                                                                      |
+| ----- | ------ | --------- | -------------------------------------------------------------------------------------------- |
+| 1     | Den    | `hello`   | A random number of the den (32 bytes)                                                        |
+| 2     | Helper | `join`    | The one-time key, the public key, a random number of the helper, a signature                 |
+| 2     | Helper | `connect` | The id of the machine, a random number of the helper, the number of its process, a signature |
+| 3     | Den    | `welcome` | The id of the machine, the den's public key, its address, a signature                        |
+| 3     | Den    | `refused` | A sentence that says why. The connection ends.                                               |
 
 The signatures cover a transcript: a fixed label with the version of the protocol, the kind of message, both random numbers, and the public keys of both sides. A signature of one connection is therefore worth nothing in another one, on another den, or as another kind of message.
 
 After that, both sides send sealed messages: `[number, text, signature]`. The signature covers the hash of the transcript, the direction, the number and the text. The number starts at 1 and grows by one. Whoever receives anything else closes the connection.
 
-TLS already protects the way to the den, but it often ends at a reverse proxy, or at a company that offers a tunnel. Because the messages are signed end to end, neither can give the helper an order. They can still read the reports.
+TLS already protects the way to the den, but it often ends at a reverse proxy, or at a company that offers a tunnel. Because the messages are signed end to end, neither can add an order here. They can still read the reports.
+
+A signature alone doesn't say when a request was sent. So the helper sends something at least every 20 seconds, and each request names the last message that the den had received. The helper refuses a request when it sent the next one more than a minute ago. Nobody can hold a restart back and deliver it at night.
 
 ### Requests
 
@@ -64,23 +66,27 @@ A request that takes longer is a job. The helper writes each job to the disk bef
 
 ## What an attacker could do
 
-| Attack                                           | What happens                                                                                                                                                                                                                                                                                 |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Record a connection and send it again            | Both random numbers are new in every connection, so no old signature fits. Inside a connection, the number of each message must be the next one.                                                                                                                                             |
-| Read a pasted command later                      | The key has worked once or its 30 minutes are over.                                                                                                                                                                                                                                          |
-| Use a pasted command first                       | The attacker's own machine joins, and the owner's command fails and says that the key was used. The owner sees a machine that isn't theirs and removes it. It can report nonsense about itself, but nothing about other machines. Komodo could start apps on it only if somebody chooses it. |
-| Guess a one-time key                             | It has 256 random bits.                                                                                                                                                                                                                                                                      |
-| Steal the den's database                         | It holds public keys and hashes. Neither opens a connection. The den's private key is in a file of its own, `helper-key.json`.                                                                                                                                                               |
-| Steal the whole data folder                      | The thief can prove to be the den, but every helper connects only to the den's address. The thief would also need that name and a certificate for it.                                                                                                                                        |
-| Take over the den's address or its reverse proxy | Without the den's private key, the helper hangs up. A proxy that passes messages on can read the reports and break the connection, but not change anything. During the 30 minutes in which a machine joins, it could replace the program, because the command trusts the address.            |
-| Take over the den                                | The attacker can do what the list of requests allows: install updates, restart, start self-tests. The program of the helper needs a signature that the den can't make. With the den's key for Komodo, the attacker can do whatever that key allows, on every machine with Periphery.         |
-| Take over one machine                            | Its helper can only speak for itself: the den takes the id of the machine from its key and never from a report. The den checks the size and shape of every report.                                                                                                                           |
-| Copy a machine with its disk                     | See below.                                                                                                                                                                                                                                                                                   |
-| Open many connections                            | An unknown connection has ten seconds for its first message, which can have 4 kB at most. Only 32 of them can wait at the same time.                                                                                                                                                         |
+| Attack                                                 | What happens                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Record a connection and send it again                  | Both random numbers are new in every connection, so no old signature fits. Inside a connection, the number of each message must be the next one.                                                                                                                                                                                                      |
+| Hold a request back                                    | The helper refuses it after a minute.                                                                                                                                                                                                                                                                                                                 |
+| Read a pasted command later                            | The key has worked once or its 30 minutes are over.                                                                                                                                                                                                                                                                                                   |
+| Use a pasted command first                             | The attacker's own machine joins, and the owner's command fails and says that the key was used. The owner removes the machine that isn't theirs.                                                                                                                                                                                                      |
+| Guess a one-time key                                   | It has 256 random bits.                                                                                                                                                                                                                                                                                                                               |
+| Steal the den's database                               | It holds public keys and hashes. Neither opens a connection. The den's private key is in a file of its own, `helper-key.json`.                                                                                                                                                                                                                        |
+| Steal the whole data folder                            | The thief can prove to be the den, but every helper connects only to the den's address. If the thief also controls the address or the proxy in front of it, the machines obey the thief. Every machine then has to join again.                                                                                                                        |
+| Control the reverse proxy, or the tunnel that ends TLS | On this connection, the proxy can read the reports and cut the line, but not give orders. The web app passes through the same proxy, though. It could read the password there and use the den like its owner. While a machine joins, it could also change the script that the command downloads. Use only a proxy that you trust like the den itself. |
+| Take over the den                                      | The attacker can send every request from the list, on every machine, and can offer another address. The program of the helper needs a signature that the den can't make. With the den's key for Komodo, the attacker can do whatever that key allows, on every machine with Periphery.                                                                |
+| Take over one machine                                  | Its helper can only speak for itself: the den takes the id of the machine from its key and never from a report. The den checks the size and shape of every report, removes characters that steer a terminal, and limits how many reports and alerts one machine can cause.                                                                            |
+| Copy a machine with its disk                           | See below.                                                                                                                                                                                                                                                                                                                                            |
+| Open many connections                                  | An unknown connection has ten seconds for its first message. One address can have four waiting at the same time, and all together 256.                                                                                                                                                                                                                |
+| Restore an old backup of the den                       | Machines that were removed after the backup are back in the list, and their keys work again. Remove them once more.                                                                                                                                                                                                                                   |
 
 ### A machine that was copied
 
-A copy of a disk or a VM has the same key. The boot id tells them apart: Linux makes a new one with each start, and an old one never returns. If the den hears from a machine with boot id A, then B, and then A again, two machines are running. The den then refuses every request that changes something, and reports a problem. On the copy, run the command from "Add machine" with a new name. A new one-time key always makes a new key pair.
+A copy of a disk or a VM has the same key. Each process of the helper makes a random number when it starts, and names it in every connection. If the den hears from a process, then from another one, and then from the first again, two machines are running. The den then refuses every request that changes something, and reports a problem until only one of them has been heard for ten minutes. On the copy, run the command from "Add machine" with a new name. A new one-time key always makes a new key pair.
+
+A copy that runs only while the original is off can't be told from it.
 
 ### A clock that is wrong
 
@@ -88,7 +94,7 @@ The handshake uses random numbers and never the time. Only the den's own clock d
 
 ### A den that moves to another address
 
-The helper trusts the den's key and not its address. While the old address still works, the den tells its new one in `welcome`. The helper tries that one at the next connection, and keeps the old one until the den has proved itself there. If the old address is already gone, run this on each machine:
+The helper trusts the den's key and not its address. While the old address still works, the den tells its new one in `welcome`. From then on, the helper tries that one first. It also keeps the address that somebody last gave it on the machine itself, so a wrong one can't cut it off. If the old address is already gone, run this on each machine:
 
 ```bash
 sudo snakeden-helper address https://new.example.com
@@ -102,7 +108,13 @@ The image of the den holds the helper for both kinds of processors. A new den ca
 
 The new program replaces the old one with a rename, and the old one stays next to it. If the new one can't connect to the den within five minutes after its first start, it puts the old one back.
 
-Without a release key, the den offers no update, and running the command again with `--update` replaces the program. [Making the release key](#making-the-release-key) explains how to turn it on.
+Without a release key, the den offers no update. This command on the machine then replaces the program. It trusts the address of the den, like the command that joined the machine:
+
+```bash
+curl -fsSL https://den.example.com/helper/install.sh | sudo sh -s -- https://den.example.com --update
+```
+
+[Making the release key](#making-the-release-key) explains how to turn it on.
 
 ### Making the release key
 
@@ -129,7 +141,7 @@ The helper chooses by asking the machine and not by a setting.
 
 ## Removing a machine
 
-The den refuses to remove a machine while apps run on it. Otherwise it asks the helper to leave, takes the server out of Komodo, and forgets the key. Docker and the data of apps stay on the machine. An offline machine can be removed too. Its helper is refused from then on, and `sudo snakeden-helper leave` cleans it up.
+The den refuses to remove a machine while apps run on it. Otherwise it asks the helper to leave and waits until it has confirmed that, takes the server out of Komodo, and forgets the key. Docker and the data of apps stay on the machine. An offline machine can be removed too. Its helper is refused from then on, and `sudo snakeden-helper leave` cleans it up.
 
 ## Rejected alternatives
 

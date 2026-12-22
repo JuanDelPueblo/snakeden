@@ -16,6 +16,8 @@ export const protocolVersion = 1;
 /** Raise it with every change to the helper. Otherwise no machine gets the change. */
 export const helperVersion = 1;
 
+export const longestDelayMs = 60_000;
+
 export const architectures = ["x64", "arm64"] as const;
 export type Architecture = (typeof architectures)[number];
 
@@ -30,7 +32,7 @@ const signature = text(86, /^[\w-]{86}$/);
 const machineId = text(100, /^[a-z0-9]+(-[a-z0-9]+)*$/);
 /** Linux makes a new one with each start. */
 const bootId = text(36, /^[0-9a-f-]{36}$/);
-const id = text(64, /^[\w-]+$/);
+const id = text(64, /^[A-Za-z0-9][\w-]*$/);
 const words = text(500);
 const bytes = whole();
 
@@ -54,7 +56,8 @@ const connect = object({
   protocol: whole(1),
   machineId,
   nonce: bytes32,
-  bootId,
+  /** Made anew by each process of the helper, so one that returns belongs to a copy of the machine. */
+  run: bytes32,
   signature,
 });
 const welcome = object({
@@ -62,7 +65,7 @@ const welcome = object({
   machineId,
   denKey: bytes32,
   /** Where the den can be reached now. */
-  url: text(300, /^https?:\/\/[^/\s]+$/),
+  url: text(300, /^https?:\/\/[a-z0-9.:[\]-]+$/i),
   signature,
 });
 const refused = object({ type: oneOf("refused"), problem: words });
@@ -252,14 +255,16 @@ export type Report = ReturnType<typeof parseReport>;
 const helperMessages = {
   report: object({ type: oneOf("report"), report: parseReport }),
   job: object({ type: oneOf("job"), job }),
+  /** Every 20 seconds, so that a request can be told from one that was held back on the way. */
+  alive: object({ type: oneOf("alive") }),
 };
 export type HelperMessage = ReturnType<
   (typeof helperMessages)[keyof typeof helperMessages]
 >;
-export const parseHelperMessage = (value: unknown): HelperMessage =>
-  typeOf(value) === "job"
-    ? helperMessages.job(value)
-    : helperMessages.report(value);
+export function parseHelperMessage(value: unknown): HelperMessage {
+  const type = oneOf("report", "job", "alive")(typeOf(value));
+  return helperMessages[type](value);
+}
 
 /**
  * What Periphery needs to connect to Komodo. The den sends it once, right after a machine has joined.
@@ -287,6 +292,11 @@ const denMessages = {
   request: object({
     type: oneOf("request"),
     id,
+    /**
+     * The number of the last sealed message that the den had received. The helper refuses the request when
+     * it sent the one after that more than `longestDelayMs` ago.
+     */
+    after: whole(),
     request: parseRequest as Shape<Request>,
   }),
   /** The den has read everything until here, so the line works. */

@@ -17,8 +17,10 @@ export const text =
   (value) =>
     typeof value === "string" &&
     value.length <= longest &&
+    value.isWellFormed() &&
     (!pattern || pattern.test(value))
-      ? value
+      ? // Characters that steer a terminal or turn the direction of writing have no business here.
+        value.replace(/[\p{Cc}\p{Cf}]/gu, "")
       : fail(`a text of ${longest} characters or fewer`);
 
 export const number =

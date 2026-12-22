@@ -8,7 +8,7 @@ import {
   sign,
   verify,
 } from "node:crypto";
-import { protocolVersion } from "./protocol.ts";
+import { protocolVersion, type Release } from "./protocol.ts";
 
 /** Keys travel and rest as the 32 raw bytes in base64url. */
 export type KeyPair = { publicKey: string; privateKey: string };
@@ -86,12 +86,12 @@ export function transcript(
     denNonce: string;
     helperNonce: string;
     helperKey: string;
-    /** In "join", the helper doesn't know it yet and signs an empty one. */
+    /** The helper knows it from the pasted command, or from joining. */
     denKey: string;
     /** The machine, or the hash of the one-time key. */
     subject: string;
-    /** The boot id, or empty in "join". */
-    boot: string;
+    /** The `run` of "connect", or empty in "join". */
+    run: string;
   },
   signer: "helper" | "den",
 ): string {
@@ -104,9 +104,13 @@ export function transcript(
     parts.helperKey,
     parts.denKey,
     parts.subject,
-    parts.boot,
+    parts.run,
   ].join("\n");
 }
+
+/** What the release key signs. */
+export const releaseText = ({ version, architecture, sha256 }: Release) =>
+  `snakeden-helper release\n${version}\n${architecture}\n${sha256}`;
 
 /** What the den signs: the transcript, and what it tells in its answer. */
 export function welcomeText(
@@ -120,11 +124,12 @@ type Side = "helper" | "den";
 
 /**
  * Signs and checks every message after the greeting, so that whoever ends the TLS connection on the
- * way can't add, change, repeat or drop one without being noticed.
+ * way can't add, change, repeat or reorder one. A missing last message can't be noticed here.
  */
 export class Seal {
   private sent = 0;
-  private received = 0;
+  /** How many messages of the other side were opened. */
+  received = 0;
   private readonly session: string;
   private readonly signKey: KeyObject;
   private readonly otherKey: string;
