@@ -32,7 +32,7 @@ test("a phone finds machines and app details by touch", async ({
   await logIn(page);
   await page.getByRole("button", { name: "Search" }).tap();
   await page.getByPlaceholder("Search apps").fill("jelly");
-  await page.getByLabel("Details of Jellyfin").tap();
+  await page.getByRole("dialog").getByLabel("Details of Jellyfin").tap();
   await expect(title(page, "Jellyfin")).toBeVisible();
 
   await page.getByRole("button", { name: "Search" }).tap();
