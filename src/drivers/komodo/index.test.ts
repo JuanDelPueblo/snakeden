@@ -49,15 +49,20 @@ test("a login page in front of Komodo isn't taken for a wrong key", async () => 
 });
 
 test("a certificate that isn't trusted isn't called silence", async () => {
-  const { cert, key } = makeCertificate();
-  using server = Bun.serve({
-    port: 0,
-    tls: { cert, key },
-    fetch: () => Response.json({}),
-  });
-  expect(await firstReport(server)).toEqual(
-    failed("The certificate of Komodo isn't trusted."),
-  );
+  const authority = makeCertificate({ authority: true });
+  for (const { cert, key } of [
+    makeCertificate(),
+    makeCertificate({ signedBy: authority }),
+  ]) {
+    using server = Bun.serve({
+      port: 0,
+      tls: { cert, key },
+      fetch: () => Response.json({}),
+    });
+    expect(await firstReport(server)).toEqual(
+      failed("The certificate of Komodo isn't trusted."),
+    );
+  }
 });
 
 /** A Komodo that answers with what `replies` says about a request, and with "no such thing" otherwise. */
