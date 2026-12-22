@@ -162,12 +162,35 @@ export function createReader(
     },
   };
 
+  const running = new Map<Part, Promise<void>>();
+  const waiting = new Map<Part, Promise<void>>();
+
+  /**
+   * Reads a part when the last read of it is over. Two at once could finish in the wrong order and
+   * bring an old state back, and a slow TrueNAS would get more of them with every event.
+   */
+  function readInTurn(part: Part, call: Call): Promise<void> {
+    // One that hasn't started yet will see the newest state too.
+    const next = waiting.get(part);
+    if (next) return next;
+    const last = running.get(part) ?? Promise.resolve();
+    const turn = last
+      .catch(() => {})
+      .then(() => {
+        waiting.delete(part);
+        running.set(part, turn);
+        return read[part](call);
+      });
+    waiting.set(part, turn);
+    return turn;
+  }
+
   /** Reads some parts and reports the alerts, which depend on all of them. */
   async function refresh(call: Call, names: Part[]) {
     await Promise.all(
       names.map(async (name) => {
         try {
-          await read[name](call);
+          await readInTurn(name, call);
           failed.delete(name);
         } catch (error) {
           if (error instanceof ConnectionLost) throw error;

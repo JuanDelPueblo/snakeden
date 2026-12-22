@@ -469,3 +469,33 @@ test("an action ends with a clear message when the connection stays away", async
   );
   await expect(change("start")).rejects.toThrow("can't be reached right now");
 });
+
+test("a slow answer can't bring an old state back, and events don't pile up requests", async () => {
+  const server = startServer();
+  const { seen, connected } = startDriver(server);
+  await connected();
+
+  let open = 0;
+  let mostOpen = 0;
+  let delay = 200;
+  server.methods["alert.list"] = async () => {
+    const answer = structuredClone(server.state.alerts);
+    open++;
+    mostOpen = Math.max(mostOpen, open);
+    await Bun.sleep(delay);
+    open--;
+    return answer;
+  };
+  server.state.alerts = [alert("Old", "WARNING", "Old problem")];
+  server.emit("alert.list", {});
+  await until(() => open === 1);
+  delay = 10;
+  server.state.alerts = [];
+  for (let i = 0; i < 5; i++) {
+    server.emit("alert.list", {});
+    await Bun.sleep(20);
+  }
+  await Bun.sleep(300);
+  expect(seen.alerts).toEqual([]);
+  expect(mostOpen).toBe(1);
+});
