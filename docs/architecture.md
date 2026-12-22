@@ -99,6 +99,7 @@ You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that b
 
 Keep these things in mind:
 
+- Komodo 2.3 has no alert for an app that fails its own health check. SnakeDen then shows the app as unhealthy, but sends no notification. Komodo 2.4 has one.
 - SnakeDen reads the machine list only when it starts. A deploy does not restart it when only `machines.toml` has changed, so restart the app after a change.
 - The image runs as user 1000. If you choose another one with `user`, the volume at `/data` must belong to that user.
 - "Apply changes" does what a resource sync does. It writes new config into Komodo, but Komodo starts an app again with it only if the app has `deploy = true` in the sync file. Without that, the app keeps its old config until someone updates it.
