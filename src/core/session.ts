@@ -15,7 +15,6 @@ export type Session = {
 export class Sessions {
   private readonly key: Buffer;
   private readonly password: Buffer;
-  private readonly host: string;
   private readonly attributes: string;
 
   constructor({
@@ -26,7 +25,7 @@ export class Sessions {
     // With the password in the key, a new password ends every session.
     this.key = hmac(sessionKey, `session v1\0${password}`);
     this.password = hmac(this.key, password);
-    this.host = url.hostname;
+    // Without a Domain, the browser sends the cookie to this one host and not to the names below it.
     this.attributes = `Path=/; HttpOnly; SameSite=Lax${url.protocol === "https:" ? "; Secure" : ""}`;
   }
 
@@ -37,11 +36,11 @@ export class Sessions {
   /** The `Set-Cookie` value for a browser that just gave the right password. */
   create(now = Date.now()): string {
     const token = this.sign(now + lifetime);
-    return `${cookieName}=${token}; Max-Age=${lifetime / 1000}${domain(this.host)}; ${this.attributes}`;
+    return `${cookieName}=${token}; Max-Age=${lifetime / 1000}; ${this.attributes}`;
   }
 
   read(request: Request, now = Date.now()): Session | undefined {
-    // A second den and other apps on the domain can add cookies with the same name.
+    // Other apps on the domain can add cookies with the same name.
     const expiresAt = Math.max(
       ...cookies(request, cookieName).map((token) => this.expiry(token)),
       0,
@@ -51,21 +50,9 @@ export class Sessions {
     return isFresh ? { expiresAt } : { expiresAt, renewal: this.create(now) };
   }
 
-  /**
-   * The `Set-Cookie` values that end a session. The cookie may come from a den one name up, so this
-   * clears it there too.
-   */
-  clear(): string[] {
-    const expired = `${cookieName}=; Max-Age=0`;
-    const domains = [""];
-    for (
-      let name = this.host;
-      domain(name) !== "";
-      name = name.slice(name.indexOf(".") + 1)
-    ) {
-      domains.push(domain(name));
-    }
-    return domains.map((part) => `${expired}${part}; ${this.attributes}`);
+  /** The `Set-Cookie` value that ends a session in one browser. */
+  clear(): string {
+    return `${cookieName}=; Max-Age=0; ${this.attributes}`;
   }
 
   private sign(expiresAt: number): string {
@@ -84,12 +71,6 @@ export class Sessions {
       ? expiresAt
       : 0;
   }
-}
-
-/** Browsers refuse a Domain that is an IP address or a single name such as localhost. */
-function domain(host: string): string {
-  const isAddress = /^[\d.]+$/.test(host) || host.startsWith("[");
-  return isAddress || !host.includes(".") ? "" : `; Domain=${host}`;
 }
 
 function cookies(request: Request, name: string): string[] {

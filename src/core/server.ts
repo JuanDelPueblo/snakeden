@@ -62,13 +62,11 @@ export function serveDen(
       },
     },
     "/api/logout": {
-      POST() {
-        const headers = new Headers();
-        for (const cookie of sessions.clear()) {
-          headers.append("Set-Cookie", cookie);
-        }
-        return Response.json({ loggedIn: false }, { headers });
-      },
+      POST: () =>
+        Response.json(
+          { loggedIn: false },
+          { headers: { "Set-Cookie": sessions.clear() } },
+        ),
     },
     "/api/events": {
       GET: (request) =>

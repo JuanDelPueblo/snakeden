@@ -65,7 +65,7 @@ test("a new password or a new key ends every session", () => {
   }
 });
 
-test("a second den below the first accepts its session, also next to a stranger's cookie", () => {
+test("a second den with the same key accepts the session, also next to a stranger's cookie", () => {
   const second = new Sessions({
     ...settings,
     url: new URL("https://home.den.example.com"),
@@ -75,33 +75,20 @@ test("a second den below the first accepts its session, also next to a stranger'
   expect(second.read(withCookie(cookies))).toBeDefined();
 });
 
-test("the cookie covers the den's host and nothing above it", () => {
-  const cookie = (url: string) =>
-    new Sessions({ ...settings, url: new URL(url) }).create().toLowerCase();
-
-  const secure = cookie("https://den.example.com");
-  expect(secure).toContain("; domain=den.example.com;");
-  expect(secure).toContain("; httponly");
-  expect(secure).toContain("; samesite=lax");
-  expect(secure).toContain("; secure");
-
-  for (const url of [
-    "http://localhost:4400",
-    "http://192.0.2.7:4400",
-    "http://[::1]:4400",
-  ]) {
-    expect(cookie(url)).not.toContain("domain=");
-    expect(cookie(url)).not.toContain("secure");
+test("the cookie goes back to the den's own host and to no other", () => {
+  const attributes = (setCookie: string) =>
+    setCookie.toLowerCase().split("; ").slice(1);
+  // At the top of a domain, a cookie for the whole domain would reach every app on it.
+  for (const url of ["https://example.com", "https://den.example.com"]) {
+    const dens = new Sessions({ ...settings, url: new URL(url) });
+    for (const cookie of [dens.create(), dens.clear()]) {
+      expect(attributes(cookie).join()).not.toContain("domain");
+      expect(attributes(cookie)).toContain("httponly");
+      expect(attributes(cookie)).toContain("samesite=lax");
+      expect(attributes(cookie)).toContain("secure");
+    }
   }
-});
-
-test("logging out also clears the cookie of a den one name up", () => {
-  const second = new Sessions({
-    ...settings,
-    url: new URL("https://home.den.example.com"),
-  });
-  const cleared = second.clear().join("\n");
-  expect(cleared).toContain("Domain=home.den.example.com");
-  expect(cleared).toContain("Domain=den.example.com");
-  expect(cleared).not.toContain("Domain=com");
+  const local = new URL("http://localhost:4400");
+  const cookie = new Sessions({ ...settings, url: local }).create();
+  expect(attributes(cookie)).not.toContain("secure");
 });
