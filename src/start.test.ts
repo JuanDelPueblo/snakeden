@@ -259,11 +259,31 @@ test("actions that a target doesn't offer are refused", async () => {
   }
 });
 
+test("config changes from another commit than the person saw aren't applied", async () => {
+  const response = await post("/api/config/apply", {
+    id: "homelab-config",
+    commit: "0000000",
+  });
+  const { id } = (await response.json()) as Operation;
+  const state = await until(({ operations = [] }) =>
+    operations.some((one) => one.id === id && one.status !== "running"),
+  );
+  expect(state.operations.find((one) => one.id === id)).toMatchObject({
+    status: "failed",
+    problem: "Git has newer changes. Look at them and apply again.",
+  });
+  expect(state.configSources[0]?.changes).not.toEqual([]);
+});
+
 test("virtual machines, automations and config changes reach their driver", async () => {
+  const { configSources } = await until((state) =>
+    Boolean(state.configSources?.length),
+  );
+  const commit = configSources[0]?.commit?.id;
   const requests = [
     post("/api/vms/action", { id: "home-server/debian-test", action: "start" }),
     post("/api/automations/run", { id: "clean-up-images" }),
-    post("/api/config/apply", { id: "homelab-config" }),
+    post("/api/config/apply", { id: "homelab-config", commit }),
   ];
   const ids = await Promise.all(
     requests.map(async (request) => {

@@ -1,6 +1,7 @@
 import {
   type AppsDriver,
   type Driver,
+  newerChanges,
   Problem,
   type Report,
   type VmsDriver,
@@ -182,11 +183,12 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
       reportConfig();
     },
 
-    async applyConfig(sourceId, progress) {
+    async applyConfig(sourceId, commit, progress) {
       const source = homelab.configSources.find((one) => one.id === sourceId);
       if (!source) throw new Problem("This config doesn't exist anymore.", 404);
-      progress.step("Reading the newest config");
+      progress.step("Looking for newer changes");
       await wait(1000);
+      if (source.commit?.id !== commit) throw newerChanges();
       for (const change of [...source.changes]) {
         const verb = { add: "Adding", change: "Changing", remove: "Removing" };
         progress.step(`${verb[change.kind]} ${change.title}`);

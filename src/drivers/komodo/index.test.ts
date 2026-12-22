@@ -122,6 +122,39 @@ test("a change that worked stays one when Komodo has a problem right after it", 
   await restarting.server.stop(true);
 });
 
+test("config is applied only as the person saw it", async () => {
+  let newest: string | undefined;
+  let applied = 0;
+  const { server } = fakeKomodo({
+    RefreshResourceSyncPending: () => ({ info: { pending_hash: newest } }),
+    RunSync: () => {
+      applied++;
+      return done;
+    },
+  });
+  const driver = komodoDriver({
+    url: server.url.href,
+    key: "K_1",
+    secret: "S_1",
+    machines: [],
+  });
+  const apply = (commit?: string) =>
+    driver.applyConfig("home-config", commit, progress);
+
+  newest = "bbbbbbb";
+  for (const seen of ["aaaaaaa", undefined]) {
+    await expect(apply(seen)).rejects.toThrow("Git has newer changes.");
+  }
+  expect(applied).toBe(0);
+  await apply("bbbbbbb");
+  expect(applied).toBe(1);
+  // A config that isn't in Git has no commit.
+  newest = undefined;
+  await apply();
+  expect(applied).toBe(2);
+  await server.stop(true);
+});
+
 test("a clock that is set back doesn't stop the reading", async () => {
   let reads = 0;
   const { server } = fakeKomodo({

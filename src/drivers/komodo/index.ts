@@ -2,6 +2,7 @@ import type { Types } from "komodo_client";
 import {
   type AppsDriver,
   type DriverUpdate,
+  newerChanges,
   Problem,
   type Report,
 } from "../../core/drivers.ts";
@@ -116,6 +117,18 @@ export function komodoDriver(options: Options): AppsDriver {
     return app;
   }
 
+  /** Komodo answers from its last look at Git when that is less than five seconds old. */
+  async function refreshSync(sync: string) {
+    try {
+      return await client.write("RefreshResourceSyncPending", { sync });
+    } catch (error) {
+      throw requestProblem(
+        error,
+        `Couldn't check ${readableName(sync)} for changes.`,
+      );
+    }
+  }
+
   return {
     id: "komodo",
     name: "Apps",
@@ -163,23 +176,22 @@ export function komodoDriver(options: Options): AppsDriver {
       }
     },
 
-    // Komodo answers from its last look at Git when that is less than five seconds old.
     async checkConfig(sync) {
       try {
-        await client.write("RefreshResourceSyncPending", { sync });
-      } catch (error) {
-        throw requestProblem(
-          error,
-          `Couldn't check ${readableName(sync)} for changes.`,
-        );
+        await refreshSync(sync);
       } finally {
         readSoon("config");
       }
     },
 
-    async applyConfig(sync, progress) {
-      progress.step("Applying the changes");
+    async applyConfig(sync, commit, progress) {
       try {
+        progress.step("Looking for newer changes");
+        const { info } = await refreshSync(sync);
+        if (info?.pending_hash && info.pending_hash !== commit) {
+          throw newerChanges();
+        }
+        progress.step("Applying the changes");
         await finish(
           client,
           () => client.execute("RunSync", { sync }),

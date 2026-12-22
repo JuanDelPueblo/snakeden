@@ -66,11 +66,27 @@ export interface AppsDriver extends Driver {
   runAutomation(automationId: string, progress: Progress): Promise<void>;
   /** Asks Git for news. The result arrives through `Report`. */
   checkConfig(sourceId: string): Promise<void>;
-  applyConfig(sourceId: string, progress: Progress): Promise<void>;
+  /**
+   * Looks at Git again first, and refuses when it finds another commit than `commit`, the one that the
+   * person saw. A source without commits is applied as it is.
+   */
+  applyConfig(
+    sourceId: string,
+    commit: string | undefined,
+    progress: Progress,
+  ): Promise<void>;
 }
 
 export interface VmsDriver extends Driver {
   changeVm(vmId: string, action: VmAction, progress: Progress): Promise<void>;
+}
+
+/** What `applyConfig` answers when Git has moved on since the person looked. */
+export function newerChanges(): Problem {
+  return new Problem(
+    "Git has newer changes. Look at them and apply again.",
+    409,
+  );
 }
 
 /** An error whose message is written for the person who uses SnakeDen. */
