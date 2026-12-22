@@ -65,6 +65,20 @@ test("logging out forgets what the browser knew", async ({ page }) => {
   await expect(title(page, "Log in to SnakeDen")).toBeVisible();
 });
 
+test("a login and a log-out count for every tab", async ({ page, context }) => {
+  await logIn(page, "/settings");
+  const other = await context.newPage();
+  await other.goto("/apps");
+  await expect(title(other, "Apps")).toBeVisible();
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(title(other, "Log in to SnakeDen")).toBeVisible();
+
+  await page.getByLabel("Password", { exact: true }).fill("snakeden-sample");
+  await page.keyboard.press("Enter");
+  await expect(title(page, "Settings")).toBeVisible();
+  await expect(title(other, "Apps")).toBeVisible({ timeout: 10_000 });
+});
+
 test("a lost connection is mentioned and heals by itself", async ({
   page,
   context,

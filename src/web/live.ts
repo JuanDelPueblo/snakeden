@@ -95,6 +95,8 @@ export function endSession() {
   stream = undefined;
   sent = {};
   shown = sent;
+  // Other tabs only hear of a change, and there may be nothing stored yet.
+  localStorage.setItem(storageKey, "");
   localStorage.removeItem(storageKey);
   toast.close();
   update({ session: "out", connected: false, heardAt: undefined });
@@ -192,8 +194,10 @@ export function startLive() {
     if (stream && Date.now() - aliveAt > silenceMs) void lose();
   }, 5000);
   window.addEventListener("storage", (event) => {
-    // Another tab logged out.
-    if (event.key === storageKey && event.newValue === null) endSession();
+    if (event.key !== storageKey) return;
+    // Another tab logged out or in.
+    if (event.newValue === null && live.session !== "out") endSession();
+    if (event.newValue && live.session === "out") connect();
   });
 }
 
