@@ -28,6 +28,7 @@ import { formatDate, formatSchedule, formatUpcoming } from "@/web/format.ts";
 import { lastResult } from "@/web/last-result.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
+import { useAppsOutdated } from "@/web/problems.ts";
 
 const path = "/api/automations/run";
 /** Fewer than this fit on a screen or two, so a search would only be in the way. */
@@ -113,6 +114,7 @@ function AutomationRow({
   const { id, name, description, disruptive } = automation;
   const operation = useRunningOperation(id);
   const start = useAction(path);
+  const isUnreachable = useAppsOutdated() !== undefined;
   const running = automation.running || operation !== undefined;
   const last = lastResult(automation, operations);
   const failed = !running && last?.succeeded === false;
@@ -161,7 +163,7 @@ function AutomationRow({
             size="sm"
             variant="outline"
             focusableWhenDisabled
-            disabled={running || start.pending}
+            disabled={running || start.pending || isUnreachable}
             aria-label={`Run ${name}`}
             onClick={run}
             className="@3xl:order-last"

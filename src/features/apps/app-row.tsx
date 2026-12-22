@@ -36,7 +36,7 @@ export function AppRow({
   /** What to highlight. */
   pattern?: RegExp;
 }) {
-  const { change, operation, busy } = useAppChange(app);
+  const { change, operation, busy, disabled } = useAppChange(app);
   const parts = partsOf(app);
   const links = parts.length > 0 ? parts : app.links.slice(0, 1);
   const description = describeApp(app);
@@ -104,7 +104,7 @@ export function AppRow({
               <Button
                 variant="outline"
                 size="sm"
-                disabled={busy}
+                disabled={disabled}
                 focusableWhenDisabled
                 aria-label={`Update ${app.name}`}
                 onClick={() => change("update")}
@@ -148,7 +148,7 @@ export function AppRow({
                 return (
                   <DropdownMenuItem
                     key={action}
-                    disabled={busy}
+                    disabled={disabled}
                     onClick={() => change(action)}
                   >
                     <Icon />

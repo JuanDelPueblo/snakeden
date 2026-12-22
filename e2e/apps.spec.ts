@@ -211,4 +211,16 @@ test("the last known state of apps isn't passed off as new", async ({
   await page.getByRole("link", { name: "Grafana" }).click();
   await expect(page.getByText("Was running").first()).toBeVisible();
   await expect(page.getByText(/^Komodo doesn't answer.+This is/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Restart app" }),
+  ).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Show logs" })).toBeEnabled();
+  for (const [path, action] of [
+    ["/apps", "Update Nextcloud"],
+    ["/automations", "Run Test the backup"],
+    ["/config", "Check for changes"],
+  ] as const) {
+    await page.evaluate((to) => history.pushState(null, "", to), path);
+    await expect(page.getByRole("button", { name: action })).toBeDisabled();
+  }
 });
