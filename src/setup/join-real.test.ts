@@ -29,7 +29,9 @@ const inCore = (...command: string[]) =>
   $`docker exec jointest-core ${command}`.quiet().nothrow();
 
 /** Periphery remembers here which Komodo it belongs to. */
-const remembered = "/etc/komodo/keys/core.pub";
+const remembered = ["core.pub", "core.pq"].map(
+  (name) => `/etc/komodo/keys/${name}`,
+);
 
 async function removeAll() {
   if (!folder) return;
@@ -40,14 +42,14 @@ async function removeAll() {
   await $`docker rm -f -v jointest-core jointest-mongo`.quiet().nothrow();
   await $`docker network rm jointest`.quiet().nothrow();
   await rm(folder, { recursive: true, force: true });
-  await rm(remembered, { force: true });
+  for (const file of remembered) await rm(file, { force: true });
 }
 
 describe.skipIf(!process.env.SETUP_TEST)(`joining Komodo ${version}`, () => {
   beforeAll(async () => {
     const there =
       await $`docker ps -aq --filter label=com.docker.compose.project=komodo`.text();
-    if (there.trim() || (await Bun.file(remembered).exists()))
+    if (there.trim() || (await Bun.file(remembered[0]!).exists()))
       throw new Error("A Komodo is on this machine already.");
     folder = await mkdtemp(join(tmpdir(), "jointest-"));
     await emptyRepository(join(folder, "git/home/config"));

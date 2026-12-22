@@ -252,7 +252,7 @@ export async function peripheryProblem({
 
 function refusal(complaint: string, komodoUrl: string): string {
   if (/validate Core public key/i.test(complaint)) {
-    return "This machine belonged to another Komodo before. Remove /etc/komodo/keys/core.pub to let it join a new one.";
+    return "This machine belonged to another Komodo before. To let it join a new one, remove the files in /etc/komodo/keys whose names start with core.";
   }
   return /websocket/i.test(complaint)
     ? `Periphery can't connect to the Komodo at ${komodoUrl}. Check that containers on this machine can reach it.`
