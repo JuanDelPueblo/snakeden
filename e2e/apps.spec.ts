@@ -215,8 +215,13 @@ test("the last known state of apps isn't passed off as new", async ({
     page.getByRole("button", { name: "Restart app" }),
   ).toBeDisabled();
   await expect(page.getByRole("button", { name: "Show logs" })).toBeEnabled();
+  await page.goBack();
+  await page.getByRole("button", { name: "More for Grafana" }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Restart app" }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
   for (const [path, action] of [
-    ["/apps", "Update Nextcloud"],
     ["/automations", "Run Test the backup"],
     ["/config", "Check for changes"],
   ] as const) {
