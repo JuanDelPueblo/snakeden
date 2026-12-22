@@ -181,14 +181,23 @@ export function answersFit(
 /** Only Periphery, which connects to the Komodo on another machine. */
 export function joinSteps(setup: Setup<JoinAnswers>): Step[] {
   const { answers } = setup;
-  const file = `${machineFolder(answers.machine)}/komodo/compose.yaml`;
+  const machine = machineFolder(answers.machine);
+  const file = `${machine}/komodo/compose.yaml`;
   const start = startPart(setup, "komodo", file, "Start Komodo's Periphery");
   return [
     repoStep(
       setup,
-      async () => ({
-        [file]: peripheryFile(setup, await versionOf(answers.komodoUrl)),
-      }),
+      async (there) => {
+        // The files that are there win, so this machine would start the Komodo of the other one.
+        if (there.has(`${machine}/snakeden/compose.yaml`)) {
+          throw new Problem(
+            `The folder ${machine} in the config repo belongs to the machine with SnakeDen. Set SNAKEDEN_MACHINE to another name for this machine.`,
+          );
+        }
+        return {
+          [file]: peripheryFile(setup, await versionOf(answers.komodoUrl)),
+        };
+      },
       `Add ${answers.machine}`,
     ),
     {
