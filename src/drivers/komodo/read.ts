@@ -13,6 +13,7 @@ import {
 import { translateAutomations } from "./automations.ts";
 import { lastFailure } from "./changes.ts";
 import { type ConfigNames, translateSync } from "./config.ts";
+import { composeFiles, type ConfigRepo } from "./files.ts";
 import type { Labels } from "./labels.ts";
 
 export type MachineEntry = { id: string; name: string; komodoServer: string };
@@ -30,6 +31,7 @@ export function createReader(
   onNews: () => void,
   /** Details that arrive within this time are in the first report, so that no name changes on screen. */
   patienceMs = 3000,
+  repo?: ConfigRepo,
 ) {
   let apps: KnownApp[] = [];
   let automations: Automation[] = [];
@@ -56,15 +58,23 @@ export function createReader(
   const missingSince = new Map<string, string>();
 
   async function readApps(): Promise<DriverUpdate> {
-    const [serverList, stacks, services, deployments, containers, { alerts }] =
-      await Promise.all([
-        client.read("ListServers", all),
-        client.read("ListStacks", all),
-        client.read("ListAllStackServices", all),
-        client.read("ListDeployments", all),
-        client.read("ListAllContainers", all),
-        client.read("ListAlerts", { query: { resolved: false } }),
-      ]);
+    const [
+      serverList,
+      stacks,
+      services,
+      deployments,
+      containers,
+      { alerts },
+      fullStacks,
+    ] = await Promise.all([
+      client.read("ListServers", all),
+      client.read("ListStacks", all),
+      client.read("ListAllStackServices", all),
+      client.read("ListDeployments", all),
+      client.read("ListAllContainers", all),
+      client.read("ListAlerts", { query: { resolved: false } }),
+      repo ? client.read("ListFullStacks", all) : [],
+    ]);
     servers = serverList;
     const usesSwarm = [...stacks, ...deployments].some(
       ({ info }) => info.swarm_id !== "",
@@ -121,6 +131,14 @@ export function createReader(
           apps: appsByKomodoId,
         }),
       ],
+      ...(repo && {
+        appFiles: stacks.flatMap((stack) => {
+          const app = appsByKomodoId.get(stack.id);
+          const config = fullStacks.find(({ name }) => name === stack.name);
+          const files = composeFiles(repo, stack.info, config?.config);
+          return app && files.length > 0 ? [{ appId: app.id, files }] : [];
+        }),
+      }),
     };
   }
 

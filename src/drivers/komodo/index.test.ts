@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { makeCertificate } from "../truenas/fake-certificates.ts";
 import { connect } from "./api.ts";
 import type { KnownApp } from "./apps.ts";
-import { changeApp } from "./changes.ts";
+import { changeApp, installVersion } from "./changes.ts";
 import { komodoDriver } from "./index.ts";
 
 /** What the driver reports first when the server at KOMODO_URL answers everything like this. */
@@ -136,6 +136,56 @@ test("a change that Komodo doesn't answer is called back, so that it can't run l
   await gone.promise;
   limit.mockRestore();
   await server.stop(true);
+});
+
+test("nothing gets into Git while Komodo couldn't do the rest", async () => {
+  let accepted = 0;
+  const version = {
+    files: ["example/homelab@main:films/compose.yaml"],
+    images: { jellyfin: "jellyfin/jellyfin:10.11.5" },
+    accept: async () => void accepted++,
+    arrived: () => {},
+  };
+  const config = { run_directory: "films" };
+  const info = { repo: "example/homelab", branch: "main" };
+  const stack = {
+    name: "jellyfin",
+    info: { ...info, git_provider: "github.com" },
+  };
+  const { server, client } = fakeKomodo({
+    ListStacks: () => [stack],
+    GetStack: () => ({ name: "jellyfin", config }),
+  });
+  const install = (more: Partial<KnownApp> = {}) =>
+    installVersion(
+      client,
+      { name: "Example/Homelab" },
+      app({ actions: ["restart", "update"], ...more }),
+      version,
+      progress,
+    );
+  // Komodo itself, for example, whose update would leave it down.
+  await expect(install({ actions: ["restart"] })).rejects.toThrow(
+    "can't be updated right now",
+  );
+  await expect(install({ komodoName: "other" })).rejects.toThrow(
+    "isn't made from this file",
+  );
+  for (const change of [
+    () => Object.assign(config, { run_directory: "series" }),
+    () => Object.assign(config, { run_directory: "films", commit: "abc" }),
+    () => Object.assign(config, { commit: "", file_paths: ["other.yaml"] }),
+    () => {
+      Object.assign(config, { file_paths: [] });
+      Object.assign(stack.info, { branch: "test" });
+    },
+  ]) {
+    change();
+    await expect(install()).rejects.toThrow("isn't made from this file");
+  }
+  await server.stop(true);
+  await expect(install()).rejects.toThrow("Komodo doesn't answer.");
+  expect(accepted).toBe(0);
 });
 
 test("a change that worked stays one when Komodo has a problem right after it", async () => {

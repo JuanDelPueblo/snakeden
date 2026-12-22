@@ -4,13 +4,24 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { $ } from "bun";
 import {
   pushConfig,
+  pushShelfImage,
+  serveRepo,
+  shelfFile,
   startKomodo,
   stopKomodo,
   type TestKomodo,
   until,
 } from "../../../scripts/test-komodo.ts";
-import type { AppsDriver, DriverUpdate } from "../../core/drivers.ts";
+import {
+  type AppsDriver,
+  type DriverUpdate,
+  type NewVersion,
+  type ProposedUpdate,
+} from "../../core/drivers.ts";
+import { openTestDatabase } from "../../core/test-database.ts";
 import type { LogLine } from "../../core/types.ts";
+import { fakeGithub, token } from "../github/fake-github.ts";
+import { githubDriver } from "../github/index.ts";
 import { komodoDriver } from "./index.ts";
 
 const machines = [
@@ -307,6 +318,147 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       ),
     );
   }, 30_000);
+
+  test("a version that waits in Git is merged, fetched, started and checked", async () => {
+    const path = "shelf/compose.yaml";
+    const repo = { name: "home/apps", provider: "git" };
+    const github = await fakeGithub(
+      repo.name,
+      { [path]: shelfFile("1.0") },
+      (folder) => serveRepo(folder, "apps"),
+    );
+    await pushShelfImage("1.0");
+    const source = { git_provider: "git", git_https: false, repo: repo.name };
+    await komodo.client.write("CreateStack", {
+      name: "shelf",
+      config: {
+        ...source,
+        server_id: "home",
+        run_directory: "shelf",
+        project_name: "dentest-shelf",
+      },
+    });
+    await komodo.client.execute_and_poll("DeployStack", { stack: "shelf" });
+    // The same file by way of a linked repository, and without a folder to run in.
+    await komodo.client.write("CreateRepo", { name: "apps", config: source });
+    await komodo.client.write("CreateStack", {
+      name: "linked",
+      config: {
+        server_id: "home",
+        linked_repo: "apps",
+        file_paths: ["./other/compose.yaml"],
+      },
+    });
+
+    const own = watch(komodoDriver({ ...komodo, machines, repo }));
+    const updates = githubDriver(
+      {
+        repo: repo.name,
+        token,
+        bot: "renovate[bot]",
+        database: openTestDatabase(),
+        api: github.api,
+      },
+      50,
+    );
+    let proposed: ProposedUpdate[] = [];
+    const stop = new AbortController();
+    const done = updates.run((update) => {
+      proposed = update.updates ?? proposed;
+    }, stop.signal);
+
+    const image = async () =>
+      (
+        await $`docker inspect dentest-shelf-shelf-1 --format ${"{{.Config.Image}}"}`.text()
+      ).trim();
+    /** Proposes a version and returns what installs it, as the den does. */
+    const propose = async (number: number, version: string) => {
+      await github.propose(number, { files: { [path]: shelfFile(version) } });
+      const id = `${repo.name}#${number}`;
+      const install = async (progress: ReturnType<typeof steps>) => {
+        const update = proposed.find((one) => one.id === id)!;
+        const next: NewVersion = {
+          files: update.files,
+          images: update.images,
+          accept: () => updates.acceptUpdate(update, progress),
+          arrived: () => updates.updateArrived(id),
+        };
+        await own.driver.changeApp(
+          "home-server/shelf",
+          "update",
+          progress,
+          next,
+        );
+      };
+      return { id, install };
+    };
+    const isKnown = async (id: string) => {
+      // The driver looks at GitHub again after each try to accept something.
+      const nothing = { id: `${repo.name}#0`, commit: "", files: [] };
+      await updates.acceptUpdate(nothing, steps()).catch(() => {});
+      await until(id, async () => proposed.some((one) => one.id === id));
+    };
+
+    try {
+      await own.appIs("shelf", "running", 30);
+      expect(
+        own.state.appFiles?.toSorted((a, b) => a.appId.localeCompare(b.appId)),
+      ).toEqual([
+        {
+          appId: "home-server/linked",
+          files: ["home/apps@main:other/compose.yaml"],
+        },
+        { appId: "home-server/shelf", files: [`home/apps@main:${path}`] },
+      ]);
+
+      // Nobody has published this image yet, so the update fails after the merge.
+      const second = await propose(1, "2.0");
+      await isKnown(second.id);
+      expect(await problemOf(second.install(steps()))).toMatch(
+        /^Git has the new version, but Shelf doesn't run it yet\. .*not found/s,
+      );
+      expect(await image()).toEndWith("dentest-shelf:1.0");
+      expect(proposed).toMatchObject([{ id: second.id, accepted: true }]);
+
+      await pushShelfImage("2.0");
+      const again = steps();
+      await second.install(again);
+      expect(again.titles).toEqual([
+        "Waiting until the new version arrives",
+        "Downloading the new version",
+        "Starting the new version",
+        "Checking that it's healthy",
+      ]);
+      expect(github.mergeBodies).toHaveLength(1);
+      expect(await image()).toEndWith("dentest-shelf:2.0");
+      expect(proposed).toEqual([]);
+
+      await pushShelfImage("2.1", "RUN touch /broken");
+      const broken = await propose(2, "2.1");
+      await isKnown(broken.id);
+      expect(await problemOf(broken.install(steps()))).toStartWith(
+        "Shelf runs the new version, but isn't healthy.",
+      );
+      expect(proposed).toEqual([]);
+
+      // The app gets its files from somewhere else by now, so nothing may be merged.
+      const moved = await propose(3, "2.2");
+      await isKnown(moved.id);
+      await komodo.client.write("UpdateStack", {
+        id: "shelf",
+        config: { run_directory: "elsewhere" },
+      });
+      expect(await problemOf(moved.install(steps()))).toContain(
+        "isn't made from this file",
+      );
+      expect(github.mergeBodies).toHaveLength(2);
+    } finally {
+      stop.abort();
+      await done;
+      await own.stop();
+      await github.stop();
+    }
+  }, 300_000);
 
   test("an app without containers keeps its name in a new den", async () => {
     await komodo.client.execute_and_poll("DestroyStack", {
