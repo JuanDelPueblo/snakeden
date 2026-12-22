@@ -41,7 +41,7 @@ An install that stopped is an `Install` in the live state. The page at the addre
 
 A new app from the same template that takes the name of one whose data was kept continues with that data and its secrets. The plan says so. For any other app, that name is taken.
 
-The entry holds the answers and the finished Compose file, but no password. If the den restarts before a password that someone chose was stored, continuing asks for it again. Secrets carry the mark of the app in their description, and the den neither uses nor removes one that has another mark.
+The entry holds the finished Compose file with all answers in it, but no password. If the den restarts before a password that someone chose was stored, continuing asks for it again. Secrets carry the mark of the app in their description, and the den neither uses nor removes one that has another mark.
 
 Komodo 2.3 writes the value of a new variable into its own history, which only administrators can read. Komodo 2.4 hides it there.
 

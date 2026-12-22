@@ -29,11 +29,16 @@ export const actionWords: Record<
   update: { verb: "Update", icon: CircleArrowUpIcon },
 };
 
-/** The actions that an app offers now, always in the same order. */
+/**
+ * The actions that an app offers now, always in the same order. While its version and its data may not fit
+ * together, there is nothing to do but to finish going back.
+ */
 export const actionsOf = (app: App): AppAction[] =>
-  (Object.keys(actionWords) as AppAction[]).filter((action) =>
-    app.actions.includes(action),
-  );
+  app.undo?.unfinished
+    ? []
+    : (Object.keys(actionWords) as AppAction[]).filter((action) =>
+        app.actions.includes(action),
+      );
 
 /**
  * Changes an app. It asks first when the action interrupts an app that runs: stopping, restarting and

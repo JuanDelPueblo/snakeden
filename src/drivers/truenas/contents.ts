@@ -40,6 +40,9 @@ export type Meanings = {
 const appFolders =
   /^(apps?|app-?data|docker|compose|containers?|services|stacks?)$/i;
 
+/** What the name of a dataset ends with that shows an older copy of an app's data for a while. */
+export const undoSuffix = "-snakeden-undo";
+
 const labels: [RegExp, string][] = [
   [/^(home|homes|home-?dirs?|users)$/i, "Home folders"],
   [/^backups?$/i, "Backups"],
@@ -120,7 +123,8 @@ export function poolContents(
       const reserved = Math.max(0, (child.reservation.parsed ?? 0) - used);
       children += used + reserved;
       add("Reserved space", reserved);
-      const app = lastPart(child.id);
+      // An opened copy takes only what differs from the original, and it belongs to the same app.
+      const app = appName(child.id);
       visit(
         child,
         holdsApps && child.type !== "VOLUME"
@@ -157,6 +161,21 @@ function isAppFolder(dataset: Dataset): boolean {
   );
 }
 
+/**
+ * The datasets that hold one folder per app by the same rules, also those without an app yet. What
+ * is inside of one, of a copy or of something else that is known isn't one.
+ */
+export function appFoldersIn<
+  Entry extends { id: string; type: string; children: Entry[] },
+>(tree: Entry[], copies: Meanings["copies"]): Entry[] {
+  return tree.flatMap((dataset) => {
+    const name = lastPart(dataset.id);
+    if (dataset.type === "VOLUME" || copies.has(dataset.id)) return [];
+    if (appFolders.test(name)) return [dataset];
+    return knownLabel(name) ? [] : appFoldersIn(dataset.children, copies);
+  });
+}
+
 /** Whether this dataset or one below it means something, so that its parents are only a wrapper. */
 function leadsToKnown(dataset: Dataset): boolean {
   if (dataset.type === "VOLUME") return false;
@@ -172,8 +191,14 @@ function knownLabel(name: string): string | undefined {
   return label ?? (plainNames.test(name) ? readable(name) : undefined);
 }
 
-function lastPart(path: string): string {
+export function lastPart(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
+}
+
+/** The name of the app that a dataset in an app folder belongs to. */
+export function appName(id: string): string {
+  const name = lastPart(id);
+  return name.endsWith(undoSuffix) ? name.slice(0, -undoSuffix.length) : name;
 }
 
 /** "family-photos" becomes "Family photos". */

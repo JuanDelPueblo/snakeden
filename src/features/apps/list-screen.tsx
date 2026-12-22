@@ -1,6 +1,6 @@
-import { BoxesIcon } from "lucide-react";
+import { BoxesIcon, PlusIcon } from "lucide-react";
 import { useDeferredValue, useState } from "react";
-import { useSearchParams } from "wouter";
+import { Link, useSearchParams } from "wouter";
 import type { App } from "@/core/types.ts";
 import { partsOf } from "@/web/apps.ts";
 import { Choice } from "@/web/components/choice.tsx";
@@ -15,11 +15,14 @@ import { PageHeader } from "@/web/components/page-header.tsx";
 import { SearchField } from "@/web/components/search-field.tsx";
 import { Card } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
-import { Button } from "@/web/components/ui/button.tsx";
+import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { useDen } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
+import { installPath } from "@/web/paths.ts";
 import { AppRow } from "./app-row.tsx";
 import { needsAttention } from "./describe.ts";
+import { Leftovers } from "./install/leftovers.tsx";
+import { canInstall } from "./install/load.ts";
 import { searchPattern } from "./log-text.ts";
 
 const views = {
@@ -38,6 +41,7 @@ type View = keyof typeof views;
 
 export default function AppsScreen() {
   const apps = useDen("apps");
+  const isPossible = useDen("machines")?.some(canInstall);
   return (
     <>
       {apps && apps.length > 0 ? (
@@ -48,7 +52,11 @@ export default function AppsScreen() {
           {apps ? (
             <NoneLoaded what="apps">
               <Card>
-                <EmptyState icon={<BoxesIcon />} title="No apps yet" />
+                <EmptyState
+                  icon={<BoxesIcon />}
+                  title="No apps yet"
+                  action={isPossible && <InstallLink look="default" />}
+                />
               </Card>
             </NoneLoaded>
           ) : (
@@ -58,9 +66,17 @@ export default function AppsScreen() {
           )}
         </>
       )}
+      <Leftovers />
     </>
   );
 }
+
+const InstallLink = ({ look }: { look: "default" | "outline" }) => (
+  <Link href={installPath()} className={buttonVariants({ variant: look })}>
+    <PlusIcon />
+    Install app
+  </Link>
+);
 
 function AppList({ apps }: { apps: App[] }) {
   const machines = useDen("machines") ?? [];
@@ -125,6 +141,7 @@ function AppList({ apps }: { apps: App[] }) {
             {isFiltered ? `${shown.length} of ${total}` : total}
           </span>
         }
+        actions={machines.some(canInstall) && <InstallLink look="outline" />}
       />
       <AppsOutdatedNote className="mb-3" />
       {(apps.length > 1 || isFiltered) && (

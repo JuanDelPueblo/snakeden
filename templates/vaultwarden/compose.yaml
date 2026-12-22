@@ -1,0 +1,18 @@
+services:
+  vaultwarden:
+    image: vaultwarden/server:1.38.0
+    restart: unless-stopped
+    environment:
+      TZ: "{{time_zone}}"
+      DOMAIN: "{{url}}"
+      # Change this to "false" when everyone has an account.
+      SIGNUPS_ALLOWED: "true"
+    volumes:
+      - "{{data}}/data:/data"
+    healthcheck:
+      test: ["CMD", "/healthcheck.sh"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 1m
+      start_interval: 2s

@@ -1,4 +1,5 @@
 import {
+  type DataDriver,
   Problem,
   type Progress,
   type Report,
@@ -6,6 +7,7 @@ import {
 } from "../../core/drivers.ts";
 import { logError } from "../../core/log.ts";
 import type { VmAction } from "../../core/types.ts";
+import { createData } from "./data.ts";
 import { createReader, statistics } from "./reader.ts";
 import {
   AnswerLate,
@@ -16,7 +18,7 @@ import {
   type Rpc,
 } from "./rpc.ts";
 import { socketUrl } from "./socket.ts";
-import { changeVm, type VmPace } from "./vms.ts";
+import { changeVm, type Link, type VmPace } from "./vms.ts";
 
 export type TrueNasOptions = {
   machine: { id: string; name: string };
@@ -59,7 +61,7 @@ const steadyMs = 60_000;
 export function trueNasDriver(
   options: TrueNasOptions,
   pace: Pace = realPace,
-): VmsDriver {
+): VmsDriver & DataDriver {
   const { machine, key, username = "snakeden" } = options;
   const id = `truenas:${machine.id}`;
   const target = {
@@ -165,26 +167,27 @@ export function trueNasDriver(
     }
   }
 
+  const link: Link = {
+    current: () => rpc,
+    wait: (ms) =>
+      rpc
+        ? Promise.resolve(rpc)
+        : Promise.race([nextRpc.promise, Bun.sleep(ms).then(() => null)]),
+  };
+
   return {
     id,
     name: `Storage on ${machine.name}`,
     run,
+    dataOf: machine.id,
+    ...createData({ link, machine: machine.name, username, pace }),
     async changeVm(vmId: string, action: VmAction, progress: Progress) {
       if (!vmId.startsWith(`${machine.id}/`)) {
         throw new Problem(`${machine.name} has no such VM.`, 404);
       }
       try {
         await changeVm({
-          link: {
-            current: () => rpc,
-            wait: (ms) =>
-              rpc
-                ? Promise.resolve(rpc)
-                : Promise.race([
-                    nextRpc.promise,
-                    Bun.sleep(ms).then(() => null),
-                  ]),
-          },
+          link,
           machine: machine.name,
           name: vmId.slice(machine.id.length + 1),
           action,

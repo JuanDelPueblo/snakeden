@@ -25,6 +25,10 @@ const screens: Record<string, Screen> = {
   "/machines": () => import("@/features/machines/list-screen.tsx"),
   "/machines/:machine": () => import("@/features/machines/screen.tsx"),
   "/apps": () => import("@/features/apps/list-screen.tsx"),
+  "/apps/install": () => import("@/features/apps/install/catalog-screen.tsx"),
+  // Before the page of an app, whose address looks the same.
+  "/apps/install/:template": () =>
+    import("@/features/apps/install/install-screen.tsx"),
   "/apps/:machine/:name": () => import("@/features/apps/app-screen.tsx"),
   "/apps/:machine/:name/settings": () =>
     import("@/features/apps/settings-screen.tsx"),

@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "wouter";
-import type { App, Machine } from "@/core/types.ts";
+import type { App, Machine, Operation } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { Fact } from "@/web/components/facts.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
@@ -25,13 +25,16 @@ import { StateCard, useSteadyActions } from "@/web/components/state-card.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { formatBytes } from "@/web/format.ts";
-import { useDen } from "@/web/live.ts";
+import { useDen, useRunningOperation } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, appSettingsPath, machinePath } from "@/web/paths.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
 import { actionsOf, actionWords, useAppChange } from "./actions.ts";
 import { readImage, serviceRows, updateLabel } from "./describe.ts";
+import { InstallPage } from "./install/install-page.tsx";
 import { LogPanel } from "./log-panel.tsx";
+import { RemoveApp, RemovedScreen } from "./removal.tsx";
+import { isUndoNext, UndoCard } from "./undo.tsx";
 import { UnfinishedSettings, UpdatesCard } from "./updates.tsx";
 
 const back = { href: "/apps", label: "Apps" };
@@ -43,11 +46,22 @@ export default function AppScreen() {
   const known = useDen("apps") !== undefined;
   const outdated = useAppsOutdated();
   const [lastName, setLastName] = useState({ id, name: "" });
-  if (app && (lastName.id !== id || lastName.name !== app.name)) {
-    setLastName({ id, name: app.name });
+  const install = useDen("installs")?.find((one) => one.id === id);
+  // Here, because an install can end just when the page of the app takes over.
+  const result = useResult(id);
+  const removal = useDen("operations")?.find(
+    ({ action, target }) =>
+      action === "remove" && target.kind === "app" && target.id === id,
+  );
+  const { name: nameNow } = app ?? install ?? {};
+  if (nameNow && (lastName.id !== id || lastName.name !== nameNow)) {
+    setLastName({ id, name: nameNow });
   }
 
-  if (app) return <AppPage key={id} app={app} />;
+  if (install) {
+    return <InstallPage key={id} install={install} app={app} result={result} />;
+  }
+  if (app) return <AppPage key={id} app={app} result={result} />;
   if (!known) {
     return (
       <>
@@ -64,6 +78,9 @@ export default function AppScreen() {
       </>
     );
   }
+  if (removal && ["running", "succeeded"].includes(removal.status)) {
+    return <RemovedScreen operation={removal} />;
+  }
   return (
     <NotFoundScreen
       title={
@@ -76,7 +93,26 @@ export default function AppScreen() {
   );
 }
 
-function AppPage({ app }: { app: App }) {
+/**
+ * An app that is taken down has no services for a while. They stay on the page until the change is over, or
+ * everything below them would jump twice.
+ */
+function useSteadyServices(app: App): App {
+  const [last, setLast] = useState(app.services);
+  const isChanging = useRunningOperation(app.id) !== undefined;
+  if (app.services.length > 0 || !isChanging) {
+    if (last !== app.services) setLast(app.services);
+    return app;
+  }
+  const services = last.map((one) => ({ ...one, state: app.state }));
+  return { ...app, services };
+}
+
+function AppPage({ app: now, result }: { app: App; result?: Operation }) {
+  const app = useSteadyServices(now);
+  const isOld = useAppsOutdated() !== undefined;
+  const isChanging = useRunningOperation(app.id) !== undefined;
+  const undo = app.undo && <UndoCard app={app} undo={app.undo} />;
   const machine = useDen("machines")?.find(({ id }) => id === app.machineId);
   const logs = useLogsInAddress(app.id);
   const logsButton = useRef<HTMLButtonElement>(null);
@@ -105,7 +141,9 @@ function AppPage({ app }: { app: App }) {
                   href={main.url}
                   // Nobody can open it then, so it isn't what to do next.
                   look={
-                    isOffline || app.state === "stopped" ? "outline" : "default"
+                    isOffline || app.state === "stopped" || isUndoNext(app)
+                      ? "outline"
+                      : "default"
                   }
                 >
                   Open app
@@ -143,6 +181,7 @@ function AppPage({ app }: { app: App }) {
           <div className="grid min-w-0 gap-4">
             <AppState
               app={app}
+              result={result}
               machine={machine}
               isOffline={isOffline}
               version={
@@ -151,14 +190,19 @@ function AppPage({ app }: { app: App }) {
                   : readImage(app.services[0]?.image ?? "").version
               }
             />
+            {isUndoNext(app) && !isOffline && undo}
             <UnfinishedSettings app={app} />
             <UpdatesCard app={app} />
             {showsServices && (
               <ServicesCard rows={rows} isOffline={isOffline} />
             )}
+            {!isUndoNext(app) && !isOffline && undo}
           </div>
           <RecentChanges kind="app" id={app.id} />
         </div>
+        {app.removable && !isOffline && (
+          <RemoveApp app={app} disabled={isOld || isChanging} />
+        )}
       </div>
       <LogPanel
         app={app}
@@ -214,11 +258,14 @@ function OutsideLink({
 
 function AppState({
   app,
+  result,
   machine,
   isOffline,
   version,
 }: {
   app: App;
+  /** How a change ended that this page saw running. */
+  result?: Operation;
   machine?: Machine;
   isOffline: boolean;
   version?: string;
@@ -228,7 +275,6 @@ function AppState({
     actionsOf(app),
     busy || app.state === "starting",
   );
-  const result = useResult(app.id);
   const isOld = useAppsOutdated() !== undefined;
 
   return (
@@ -254,6 +300,8 @@ function AppState({
       }
       actions={
         actions.length > 0 &&
+        // The app is down on purpose then, and "Start app" would look like the next step.
+        !["undo", "remove"].includes(operation?.action ?? "") &&
         actions.map((action) => {
           const { verb, icon: Icon } = actionWords[action];
           const isNext = action === "start" && app.state === "stopped";
@@ -279,6 +327,7 @@ function AppState({
         ) : (
           actions.length === 0 &&
           !busy &&
+          !app.undo?.unfinished &&
           app.state !== "starting" && (
             <p className="text-muted-foreground">
               This app can't be changed from here.

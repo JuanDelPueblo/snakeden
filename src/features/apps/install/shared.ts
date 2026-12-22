@@ -9,6 +9,8 @@ export type CatalogEntry = {
   /** A full address of an image. */
   icon?: string;
   website: string;
+  /** What to do first after the install. */
+  after?: string;
   questions: Question[];
 };
 
@@ -58,6 +60,8 @@ export type InstallRequest = {
   opens?: { service: string; port: number };
   /** The id of one of the `places`, or a folder that someone typed. */
   place: string;
+  /** That of the browser. Without it, the app gets the one of the den. */
+  timeZone?: string;
 };
 
 export type InstallPlan = {

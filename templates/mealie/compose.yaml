@@ -1,0 +1,24 @@
+services:
+  mealie:
+    image: ghcr.io/mealie-recipes/mealie:v3.33.0
+    restart: unless-stopped
+    environment:
+      TZ: "{{time_zone}}"
+      BASE_URL: "{{url}}"
+      ALLOW_SIGNUP: "false"
+      PUID: "1000"
+      PGID: "1000"
+    volumes:
+      - "{{data}}/data:/app/data"
+    # Without a limit, Mealie keeps much more memory than it needs.
+    deploy:
+      resources:
+        limits:
+          memory: 1000M
+    healthcheck:
+      test: ["CMD", "/app/healthcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 2m
+      start_interval: 2s

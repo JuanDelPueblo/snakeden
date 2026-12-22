@@ -1,0 +1,11 @@
+name = "Vaultwarden"
+description = "Keeps your passwords and works with the Bitwarden apps"
+group = "Security"
+icon = "vaultwarden.png"
+website = "https://github.com/dani-garcia/vaultwarden"
+service = "vaultwarden"
+port = 80
+after = "Create your account at once, then change SIGNUPS_ALLOWED to false in the settings of the app, so that nobody else can create one."
+
+[data]
+folders = ["data"]

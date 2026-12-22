@@ -1,0 +1,17 @@
+name = "Jellyfin"
+description = "Your films, series and music on every screen"
+group = "Media"
+icon = "jellyfin.png"
+website = "https://jellyfin.org"
+service = "jellyfin"
+port = 8096
+after = "Open Jellyfin, create your account and add a library from the folder /media."
+
+[data]
+folders = ["config", "cache"]
+
+[[question]]
+id = "media"
+kind = "folder"
+label = "Where are your films and series?"
+hint = "Jellyfin can also save subtitles there and delete files."

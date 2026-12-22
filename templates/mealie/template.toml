@@ -1,0 +1,12 @@
+name = "Mealie"
+description = "Your recipes, meal plans and shopping lists"
+group = "Food"
+icon = "mealie.png"
+website = "https://mealie.io"
+service = "mealie"
+port = 9000
+after = "Log in at once as changeme@example.com with the password MyPassword, then follow the steps to change both."
+
+[data]
+folders = ["data"]
+owner = "1000:1000"

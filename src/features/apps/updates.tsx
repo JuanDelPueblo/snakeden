@@ -12,6 +12,7 @@ import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { parseDiff } from "@/web/diff.ts";
 import { useAppChange } from "./actions.ts";
 import { otherChangesText } from "./describe.ts";
+import { AllowButton } from "./undo.tsx";
 
 /** The old and the new version, for example "10.11.4 → 10.11.5". */
 export function Versions({ update }: { update: AppUpdate }) {
@@ -180,7 +181,8 @@ function UpdateItem({
 }) {
   const { change, disabled } = useAppChange(app);
   const [open, setOpen] = useState(false);
-  const { changes, major, accepted, problem, waiting, hasNotes, url } = update;
+  const { changes, major, accepted, problem, waiting, blocked, hasNotes, url } =
+    update;
   const to = changes.map((one) => one.to).join(", ");
   return (
     <li className="flex flex-col gap-3 px-4 py-3">
@@ -190,7 +192,7 @@ function UpdateItem({
           Git has this version, but {app.name} doesn't run it yet.
         </ProblemNote>
       ) : problem ? (
-        <ProblemNote level={waiting ? "info" : "warning"}>
+        <ProblemNote level={waiting || blocked ? "info" : "warning"}>
           {problem}
         </ProblemNote>
       ) : (
@@ -202,7 +204,8 @@ function UpdateItem({
         )
       )}
       <div className="flex flex-wrap gap-2">
-        {hasButton && app.actions.includes("update") && (
+        {blocked && <AllowButton app={app} update={update} />}
+        {hasButton && !blocked && app.actions.includes("update") && (
           <Button
             size="sm"
             variant="outline"

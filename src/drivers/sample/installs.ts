@@ -3,8 +3,8 @@ import { type AppInstalls, Problem } from "../../core/drivers.ts";
 import type { App } from "../../core/types.ts";
 import { type Labels, present } from "../komodo/labels.ts";
 import { dataFolderOf, folderJobs, writeData } from "./data.ts";
-import { declarationOf, fileOf, folderOf } from "./files.ts";
-import { type Homelab, setAppState } from "./homelab.ts";
+import { declarationFor, declarationOf, fileOf, folderOf } from "./files.ts";
+import { type Homelab, setAppState, startsBadly } from "./homelab.ts";
 import type { Wait } from "./index.ts";
 
 type ComposeService = {
@@ -155,21 +155,7 @@ export function appInstalls(
 
     async plan({ machineId, name, secrets: names }) {
       const id = `${machineId}/${name}`;
-      const values = Object.entries(names).map(
-        ([key, stored]) => `${key} = [[${stored}]]`,
-      );
-      const lines = [
-        "[[stack]]",
-        `name = "${name}"`,
-        "deploy = true",
-        "",
-        "[stack.config]",
-        `server = "${machineId}"`,
-        'repo = "example/homelab"',
-        `run_directory = "${id}"`,
-        ...(values.length > 0 ? ['environment = """', ...values, '"""'] : []),
-      ];
-      return [{ file: declarationOf(id), text: `${lines.join("\n")}\n` }];
+      return [{ file: declarationOf(id), text: declarationFor(id, names) }];
     },
 
     async findSecrets(names, mark) {
@@ -219,17 +205,29 @@ export function appInstalls(
         );
       }
 
-      const app = appFrom(machineId, name, compose);
-      homelab.apps = [...homelab.apps.filter((one) => one.id !== id), app];
-      homelab.files.set(id, [fileOf(id)]);
+      const made = appFrom(machineId, name, compose);
+      const known = homelab.apps.find((one) => one.id === id);
+      if (!known) homelab.files.set(id, [fileOf(id)]);
+      const app = known ?? made;
+      if (known) {
+        // The apps from the start have no labels in their files that would say how people know them.
+        const images = imagesInGit(homelab, id);
+        for (const service of known.services) {
+          service.image = images[service.name] ?? service.image;
+        }
+        setAppState(known, "starting");
+      } else homelab.apps.push(made);
       homelab.runs.set(id, commit);
       homelab.down.delete(id);
       reportApps();
       progress.step("Checking its health");
       await wait(2500);
       writeData(homelab, machineId, writableBy(homelab, id).folders);
-      const isSick = failsNow(id, "sick");
+      const isSick = failsNow(id, "sick") || startsBadly(app, "update");
       setAppState(app, isSick ? "unhealthy" : "running");
+      if (!isSick) {
+        homelab.alerts = homelab.alerts.filter((one) => one.appId !== id);
+      }
       reportApps();
       if (isSick) {
         throw new Problem(

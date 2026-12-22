@@ -13,6 +13,8 @@ export class RpcError extends Error {
     message: string,
     /** For example "ENOMEM". Empty when TrueNAS gave none. */
     readonly errname = "",
+    /** The mistakes in the request: the field, the message and the real error number. */
+    readonly extra: [string | null, string, number][] = [],
   ) {
     super(message);
   }
@@ -47,7 +49,10 @@ export type Rpc = {
 type Message = {
   id?: number;
   result?: unknown;
-  error?: { message: string; data?: { errname?: string; reason?: string } };
+  error?: {
+    message: string;
+    data?: { errname?: string; reason?: string; extra?: unknown };
+  };
   method?: string;
   params?: { collection?: string; fields?: unknown };
 };
@@ -104,7 +109,9 @@ export async function connect(
         if (!message) return reject(new ConnectionLost());
         if (!message.error) return resolve(message.result as Result);
         const { data, message: summary } = message.error;
-        reject(new RpcError(data?.reason ?? summary, data?.errname));
+        // Some errors have an object there instead (`CallError` in middlewared/service_exception.py).
+        const extra = Array.isArray(data?.extra) ? data.extra : [];
+        reject(new RpcError(data?.reason ?? summary, data?.errname, extra));
       });
       socket.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
     });

@@ -92,6 +92,7 @@ export function useLeaveQuestion(
     // Back can't be stopped, so it finds a second entry for the same page on top of the first.
     const onBack = () => {
       if (location.pathname !== here || history.state?.guard) return;
+      if (isLeavingFor) return;
       if (!needsAnswer()) return history.back();
       addGuard();
       latest.current.ask(() => {
@@ -126,6 +127,24 @@ export function leaveTo(page: string) {
   if (cameFrom === page) history.go(-steps);
   else navigate(page, { replace: true });
 }
+
+/** Leaves a page that is done for one that isn't above it, so that Back doesn't lead to it again. */
+export function leaveFor(page: string) {
+  const go = () => navigate(page, { replace: true });
+  if (!history.state?.guard) return go();
+  // Below the second entry for the same page is the first one, and that has to go too.
+  isLeavingFor = true;
+  addEventListener(
+    "popstate",
+    () => {
+      isLeavingFor = false;
+      go();
+    },
+    { once: true },
+  );
+  history.back();
+}
+let isLeavingFor = false;
 
 /** Opens a page of the app, or another site in a new tab. */
 export function open(address: string) {

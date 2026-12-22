@@ -5,6 +5,17 @@ import { toast } from "@/web/components/ui/toast.tsx";
 import { endSession } from "@/web/live.ts";
 import { followOperation } from "@/web/operations.ts";
 
+/** A no from the den, with everything that it said, such as which answers were wrong. */
+export class Refusal extends Problem {
+  constructor(
+    message: string,
+    status: number,
+    readonly reply: unknown,
+  ) {
+    super(message, status);
+  }
+}
+
 /**
  * Asks the den to do something. Throws a `Problem` with a sentence for people when that fails. When
  * the reply is an operation, a toast tells how it ended, whatever screen the person is on by then.
@@ -64,9 +75,10 @@ async function ask<T>(path: string, options: RequestInit): Promise<T> {
     throw new Problem("Your login has ended. Log in again.", 401);
   }
   if (!response.ok) {
-    throw new Problem(
+    throw new Refusal(
       reply?.problem ?? "The server had a problem. Try again in a moment.",
       response.status,
+      reply,
     );
   }
   return reply as T;

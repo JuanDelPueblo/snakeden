@@ -6,8 +6,13 @@ export function WholeFile({
   text,
   onChange,
   field,
+  describedBy,
+  isWrong = false,
 }: {
   label: string;
+  /** The id of what says more about it, such as a mistake. */
+  describedBy?: string;
+  isWrong?: boolean;
   text: string;
   onChange: (text: string) => void;
   /** To jump to a line of it. */
@@ -25,6 +30,8 @@ export function WholeFile({
       <textarea
         ref={field}
         aria-label={label}
+        aria-describedby={describedBy}
+        aria-invalid={isWrong || undefined}
         wrap="off"
         rows={count + 1}
         autoComplete="off"

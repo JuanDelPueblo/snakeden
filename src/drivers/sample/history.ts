@@ -149,6 +149,32 @@ export function writeHistory(database: Database, kind: SampleKind): void {
     `INSERT INTO operations (id, target_kind, target_id, status, operation)
     VALUES ($id, $kind, $targetId, $status, $operation)`,
   );
+  if (kind === "homelab") {
+    const at = Date.now() - 25 * minute;
+    const operation: Operation = {
+      id: Bun.randomUUIDv7("hex", at),
+      action: "install",
+      title: "Install Linkding",
+      target: { kind: "app", id: "cloud-server/linkding", name: "Linkding" },
+      status: "failed",
+      steps: [
+        { title: "Making the folder for its data", status: "succeeded" },
+        { title: "Saving it to Git", status: "succeeded" },
+        { title: "Starting Linkding", status: "failed" },
+      ],
+      startedAt: new Date(at).toISOString(),
+      finishedAt: new Date(at + 21_000).toISOString(),
+      problem:
+        "The app couldn't be downloaded. Check the internet connection of Cloud server and try again.",
+    };
+    insert.run({
+      id: operation.id,
+      kind: "app",
+      targetId: operation.target.id,
+      status: operation.status,
+      operation: JSON.stringify(operation),
+    });
+  }
   let at = Date.now() - 50 * minute;
   for (let i = 0; i < count; i++) {
     const one = events[i % events.length]!;

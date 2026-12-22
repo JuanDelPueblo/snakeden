@@ -1,0 +1,26 @@
+name = "Miniflux"
+description = "A quiet place to read the news of the websites you follow"
+group = "News"
+icon = "miniflux.png"
+website = "https://miniflux.app"
+service = "miniflux"
+port = 8080
+after = "Open Miniflux, log in and add your first feed."
+
+[data]
+folders = ["database"]
+
+[[question]]
+id = "admin_user"
+kind = "text"
+label = "Your user name"
+default = "admin"
+
+[[question]]
+id = "admin_password"
+kind = "password"
+label = "Your password"
+hint = "Only for the first start. Change it in Miniflux later."
+
+[[secret]]
+name = "DB_PASSWORD"

@@ -4,6 +4,7 @@
 //   TRUENAS_KEY=... bun scripts/check-truenas.ts https://nas.example.com
 import { parseArgs } from "node:util";
 import type { DriverUpdate } from "../src/core/drivers.ts";
+import { createData } from "../src/drivers/truenas/data.ts";
 import { createReader, statistics } from "../src/drivers/truenas/reader.ts";
 import { type Call, connect, login } from "../src/drivers/truenas/rpc.ts";
 import { socketUrl } from "../src/drivers/truenas/socket.ts";
@@ -15,6 +16,7 @@ const readingMethods = new Set([
   "cloudsync.query",
   "disk.query",
   "disk.temperatures",
+  "filesystem.stat",
   "pool.dataset.query",
   "pool.query",
   "pool.snapshottask.query",
@@ -174,12 +176,23 @@ async function main() {
     );
     const live = Promise.withResolvers<unknown>();
     await connection.subscribe(statistics, live.resolve);
-    await reader.readAll(recordReads(connection.call, replies));
+    const call = recordReads(connection.call, replies);
+    await reader.readAll(call);
+    const rpc = { ...connection, call };
+    const places = await createData({
+      link: { current: () => rpc, wait: () => Promise.resolve(rpc) },
+      machine: machine.name,
+      username: values.username,
+      pace: { lookEveryMs: 1000, reconnectMs: 0, startMs: 0, answerMs: 60_000 },
+    }).dataPlaces();
     const patience = setTimeout(live.resolve, 20_000);
     const fields = await live.promise;
     clearTimeout(patience);
     if (fields) reader.readStatistics(fields);
     console.log(describe(seen));
+    console.log(
+      `\nThe data of new apps can go to: ${places.map(({ path }) => path).join(", ") || "nowhere"}`,
+    );
 
     const redact = createRedactor();
     const { cpu, memory } = (fields ?? {}) as Record<string, unknown>;

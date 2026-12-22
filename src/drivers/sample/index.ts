@@ -1,7 +1,6 @@
 import {
   type AppsDriver,
   type DataDriver,
-  type Driver,
   moreChanges,
   newerChanges,
   Problem,
@@ -11,7 +10,9 @@ import {
 } from "../../core/drivers.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type { AppAction, Machine } from "../../core/types.ts";
+import type { Systems } from "../index.ts";
 import { dataMethods, poolsWithData, writeData } from "./data.ts";
+import { addExamples } from "./examples.ts";
 import {
   buildHomelab,
   cleanUpProblem,
@@ -28,6 +29,9 @@ import { logLine, newestLine, untilLine } from "./logs.ts";
 import { messagesDriver, sampleTopics } from "./messages.ts";
 import { updatesDriver } from "./updates.ts";
 
+/** An app with this address runs, but its address never answers. */
+const silentHost = "nowhere.example.com";
+
 /**
  * A pretend homelab for development and tests. `pace` stretches or shortens every wait, so that
  * tests don't have to sit through them.
@@ -36,12 +40,9 @@ export function sampleHomelab(
   kind: SampleKind,
   pace = 1,
   receive: (event: TopicEvent) => void = () => {},
-): {
-  machines: Pick<Machine, "id" | "name">[];
-  drivers: Driver[];
-  topics: string[];
-} {
+): Required<Systems> {
   const homelab = buildHomelab(kind);
+  if (kind === "homelab") addExamples(homelab);
   const wait = (ms: number) => Bun.sleep(ms * pace);
   return {
     machines: homelab.machines.map(({ id, name }) => ({ id, name })),
@@ -52,6 +53,13 @@ export function sampleHomelab(
       ...(kind === "empty" ? [] : [messagesDriver(kind, receive, wait)]),
     ],
     topics: kind === "empty" ? [] : sampleTopics,
+    addresses: {
+      async ask(url) {
+        await wait(700);
+        return new URL(url).hostname === silentHost ? undefined : 200;
+      },
+      patience: { forMs: 5000 * pace, everyMs: 1000 * pace },
+    },
   };
 }
 
@@ -68,6 +76,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
         undeployed: homelab.undeployed.get(id),
         runs: homelab.runs.get(id),
       })),
+      alerts: homelab.alerts,
     });
   /** The apps whose next start with new settings works, because the last one didn't. */
   const willWork = new Set<string>();

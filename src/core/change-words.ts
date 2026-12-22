@@ -7,6 +7,9 @@ const words: Record<string, { doing: string; done: string }> = {
   update: { doing: "Updating", done: "updated" },
   run: { doing: "Running", done: "finished" },
   apply: { doing: "Applying", done: "applied" },
+  install: { doing: "Installing", done: "installed" },
+  remove: { doing: "Removing", done: "removed" },
+  undo: { doing: "Going back", done: "went back" },
 };
 const other = { doing: "Changing", done: "changed" };
 
@@ -23,6 +26,14 @@ export function describeChange(operation: Operation): string {
   const isRun = action === "run";
   if (action === "settings") {
     return ofSettings(status, `the settings of ${target.name}`);
+  }
+  if (action === "undo" && status !== "failed") {
+    // The title is "Take Jellyfin back to 10.11.4".
+    if (status === "succeeded") {
+      return title.replace(/^Take /, "").replace(/ back to /, " went back to ");
+    }
+    const running = title.replace(/^Take/, "Taking");
+    return status === "running" ? running : `${running} didn't finish`;
   }
   const from = action === "apply" ? "changes from " : "";
   switch (status) {
@@ -50,7 +61,9 @@ export function describeChangeHere(operation: Operation): string {
     case "succeeded":
       return upperFirst(doneWord(operation));
     case "failed":
-      return `Couldn't ${operation.action}`;
+      return operation.action === "undo"
+        ? "Couldn't go back"
+        : `Couldn't ${operation.action}`;
     case "interrupted":
       return `${doing(operation)} didn't finish`;
   }

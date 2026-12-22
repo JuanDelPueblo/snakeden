@@ -1,0 +1,67 @@
+services:
+  server:
+    image: ghcr.io/paperless-ngx/paperless-ngx:3.6.3
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+      broker:
+        condition: service_healthy
+    environment:
+      PAPERLESS_URL: "{{url}}"
+      PAPERLESS_TIME_ZONE: "{{time_zone}}"
+      PAPERLESS_OCR_LANGUAGE: "{{language}}"
+      PAPERLESS_SECRET_KEY: ${SECRET_KEY}
+      # These two only count until the account exists.
+      PAPERLESS_ADMIN_USER: "{{admin_user}}"
+      PAPERLESS_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      PAPERLESS_REDIS: redis://broker:6379
+      PAPERLESS_DBENGINE: postgresql
+      PAPERLESS_DBHOST: database
+      PAPERLESS_DBNAME: paperless
+      PAPERLESS_DBUSER: paperless
+      PAPERLESS_DBPASS: ${DB_PASSWORD}
+    volumes:
+      - "{{data}}/data:/usr/src/paperless/data"
+      - "{{data}}/documents:/usr/src/paperless/media"
+      - "{{data}}/export:/usr/src/paperless/export"
+      - "{{consume}}:/usr/src/paperless/consume"
+    healthcheck:
+      test: ["CMD", "curl", "-fsSL", "--max-time", "5", "http://localhost:8000"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 5m
+      start_interval: 5s
+
+  # Holds the list of documents that wait for their import.
+  broker:
+    image: valkey/valkey:9.2.2-alpine
+    restart: unless-stopped
+    volumes:
+      - "{{data}}/broker:/data"
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+
+  database:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: paperless
+      POSTGRES_USER: paperless
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - "{{data}}/database:/var/lib/postgresql"
+    healthcheck:
+      # During its first start the database answers only without an address, before it is ready.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "paperless"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 1m
+      start_interval: 1s

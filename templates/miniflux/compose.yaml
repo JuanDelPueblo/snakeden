@@ -1,0 +1,41 @@
+services:
+  miniflux:
+    image: miniflux/miniflux:2.3.6
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      TZ: "{{time_zone}}"
+      BASE_URL: "{{url}}"
+      DATABASE_URL: postgres://miniflux:${DB_PASSWORD}@database/miniflux?sslmode=disable
+      RUN_MIGRATIONS: "1"
+      # These three only count until the account exists.
+      CREATE_ADMIN: "1"
+      ADMIN_USERNAME: "{{admin_user}}"
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    healthcheck:
+      test: ["CMD", "/usr/bin/miniflux", "-healthcheck", "auto"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 1m
+      start_interval: 1s
+
+  database:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: miniflux
+      POSTGRES_USER: miniflux
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - "{{data}}/database:/var/lib/postgresql"
+    healthcheck:
+      # During its first start the database answers only without an address, before it is ready.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "miniflux"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 1m
+      start_interval: 1s

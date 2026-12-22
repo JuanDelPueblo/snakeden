@@ -8,6 +8,29 @@ export const fileOf = (appId: string) => fileNamed(appId, "compose.yaml");
 /** What makes an app from its Compose file. */
 export const declarationOf = (appId: string) => fileNamed(appId, "app.toml");
 
+/** `secrets` has the names of the stored values, by the names that the Compose file uses for them. */
+export function declarationFor(
+  appId: string,
+  secrets: Record<string, string>,
+): string {
+  const [machineId, name] = appId.split("/");
+  const values = Object.entries(secrets).map(
+    ([key, stored]) => `${key} = [[${stored}]]`,
+  );
+  const lines = [
+    "[[stack]]",
+    `name = "${name}"`,
+    "deploy = true",
+    "",
+    "[stack.config]",
+    `server = "${machineId}"`,
+    'repo = "example/homelab"',
+    `run_directory = "${appId}"`,
+    ...(values.length > 0 ? ['environment = """', ...values, '"""'] : []),
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
 /** What all files of an app begin with. */
 export const folderOf = (appId: string) => fileNamed(appId, "");
 

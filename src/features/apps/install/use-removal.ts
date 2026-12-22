@@ -1,0 +1,62 @@
+import { useState } from "react";
+import { Problem } from "@/core/drivers.ts";
+import type { Install } from "@/core/types.ts";
+import { load, send } from "@/web/api.ts";
+import { confirm } from "@/web/components/confirm.tsx";
+import { toast } from "@/web/components/ui/toast.tsx";
+import { formatBytes } from "@/web/format.ts";
+import type { ContinueRequest, Removal } from "./shared.ts";
+
+/** Deletes what an install left behind. Both ways first ask the den what that would be. */
+export function useRemoval({ id, name }: Pick<Install, "id" | "name">) {
+  const [pending, setPending] = useState(false);
+
+  async function look(next: (removal: Removal) => unknown) {
+    setPending(true);
+    try {
+      await next(
+        await load<Removal>(`/api/apps/removal?${new URLSearchParams({ id })}`),
+      );
+    } catch (error) {
+      if (!(error instanceof Problem)) throw error;
+      if (error.status !== 401) {
+        toast.add({ type: "error", title: error.message });
+      }
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function askDelete({ id: seen, data, secrets }: Removal) {
+    if (data?.keptBecause) {
+      toast.add({
+        type: "error",
+        title: `Couldn't delete the data of ${name}`,
+        description: data.keptBecause,
+      });
+      return;
+    }
+    confirm({
+      title:
+        data?.bytes === undefined
+          ? `Delete what is left of ${name}?`
+          : `Delete ${formatBytes(data.bytes)} of ${name}?`,
+      description: `${secrets > 0 ? "Its passwords go too. " : ""}This can't be undone.`,
+      action: "Delete data",
+      destructive: true,
+      run: () => send("/api/apps/remove", { id, seen, deleteData: true }),
+    });
+  }
+
+  return {
+    pending,
+    deleteData: () => look(askDelete),
+    /** Goes on with a removal that stopped. Only data that is still to be deleted needs another yes. */
+    goOn: () =>
+      look((removal) =>
+        removal.data?.bytes !== undefined && !removal.data.keptBecause
+          ? askDelete(removal)
+          : send("/api/install/continue", { id } satisfies ContinueRequest),
+      ),
+  };
+}

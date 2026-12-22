@@ -1,0 +1,11 @@
+name = "Uptime Kuma"
+description = "Checks your websites and apps and tells you when one is down"
+group = "Monitoring"
+icon = "uptime-kuma.png"
+website = "https://uptimekuma.org"
+service = "uptime-kuma"
+port = 3001
+after = "Open Uptime Kuma and create your account."
+
+[data]
+folders = ["data"]

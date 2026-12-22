@@ -81,6 +81,16 @@ test("app data is found below a wrapper, whatever the wrapper is called", () => 
   });
 });
 
+test("an older copy that is open belongs to its app and isn't one of its own", () => {
+  const root = dataset("tank", {}, [
+    dataset("tank/apps", {}, [
+      dataset("tank/apps/forgejo", { own: 9 * mb }),
+      dataset("tank/apps/forgejo-snakeden-undo", { own: 2 * mb }),
+    ]),
+  ]);
+  expect(contents(root)).toEqual({ "home-server/forgejo": 11 });
+});
+
 test("a folder that nobody knows keeps its name and holds all below it", () => {
   const root = dataset("tank", {}, [
     dataset("tank/family-archive", { own: mb }, [

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { describeChange } from "./change-words.ts";
+import { describeChange, describeChangeHere } from "./change-words.ts";
 import type { Operation } from "./types.ts";
 
 const operation = (
@@ -14,6 +14,27 @@ const operation = (
   status,
   steps: [],
   startedAt: "",
+});
+
+test("going back names the version that comes back", () => {
+  const all = (["running", "succeeded", "failed", "interrupted"] as const).map(
+    (status) => ({
+      ...operation("Take Wiki back to 1.9", "Wiki", status),
+      action: "undo",
+    }),
+  );
+  expect(all.map(describeChange)).toEqual([
+    "Taking Wiki back to 1.9",
+    "Wiki went back to 1.9",
+    "Couldn't take Wiki back to 1.9",
+    "Taking Wiki back to 1.9 didn't finish",
+  ]);
+  expect(all.map(describeChangeHere)).toEqual([
+    "Going back",
+    "Went back",
+    "Couldn't go back",
+    "Going back didn't finish",
+  ]);
 });
 
 test("every kind of change ends in a sentence that names it as it is spelled", () => {

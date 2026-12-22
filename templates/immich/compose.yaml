@@ -1,0 +1,80 @@
+# The versions of the database and the cache are the ones that this version of Immich asks for.
+services:
+  server:
+    image: ghcr.io/immich-app/immich-server:v4.0.1
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      TZ: "{{time_zone}}"
+      DB_HOSTNAME: database
+      DB_USERNAME: postgres
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_DATABASE_NAME: immich
+      REDIS_HOSTNAME: redis
+      IMMICH_CONFIG_MACHINE_LEARNING_URLS: http://machine-learning:3003
+    volumes:
+      - "{{photos}}:/data"
+      - "{{data}}/cache:/cache"
+      - "{{library}}:/library:ro"
+    healthcheck:
+      test: ["CMD", "immich-healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5m
+      start_interval: 5s
+
+  # Finds faces and what is in a photo.
+  machine-learning:
+    image: ghcr.io/immich-app/immich-machine-learning:v4.0.1
+    restart: unless-stopped
+    environment:
+      # Otherwise it doesn't start on a machine without IPv6.
+      IMMICH_HOST: 0.0.0.0
+    volumes:
+      - "{{data}}/models:/cache"
+    healthcheck:
+      test: ["CMD", "python3", "healthcheck.py"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 2m
+      start_interval: 5s
+
+  redis:
+    image: valkey/valkey:9.2.2
+    restart: unless-stopped
+    # Only holds the list of jobs, which Immich can make again.
+    command: ["valkey-server", "--save", ""]
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping | grep -q PONG"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+
+  database:
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0
+    restart: unless-stopped
+    shm_size: 128mb
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: immich
+      POSTGRES_INITDB_ARGS: --data-checksums
+    volumes:
+      - "{{data}}/database:/var/lib/postgresql/data"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck.sh"]
+      interval: 1m
+      timeout: 30s
+      retries: 3
+      start_period: 5m
+      start_interval: 2s

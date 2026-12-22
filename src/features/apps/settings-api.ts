@@ -9,6 +9,8 @@ import {
 } from "../../core/drivers.ts";
 import { type Api, readBody, textField } from "../../core/http.ts";
 import { changedImages, findMistakes } from "./compose-check.ts";
+import { imagesIn } from "./install/images.ts";
+import { refuseBlocked } from "./install/update.ts";
 
 /** One file behind an app, as the page of its settings gets it. */
 export type SettingsFile = {
@@ -71,6 +73,7 @@ export function settingsApi({ state, operations }: Den): Api {
       async POST(request) {
         const body = await readBody(request);
         const { app, driver, git } = findApp(textField(body, "id"));
+        state.refuseHeld(app.id);
         const changes = readChanges(body.files);
         for (const { file } of changes) {
           const own = git.files.find((one) => one.file === file);
@@ -111,6 +114,11 @@ export function settingsApi({ state, operations }: Den): Api {
         if (files.length === 0) {
           throw new Problem("Git has exactly these settings already.", 409);
         }
+
+        // The start takes the whole file, also what it had before.
+        refuseBlocked(state, app, imagesIn(after.map(({ text }) => text)));
+        // Going back or a removal can have begun while Git was asked.
+        state.refuseHeld(app.id);
 
         const words = settingsWords(app.name);
         const images = changedImages(after, before);

@@ -137,7 +137,8 @@ export function folderJobs(
       (one) => one.machineId === machineId && one.path === path,
     );
     const facts = (usedBytes: number) => ({ usedBytes, freeBytes });
-    const gone = () => new Problem(`The folder ${path} isn't there anymore.`);
+    const gone = () =>
+      new Problem(`The folder ${path} isn't there anymore.`, 404);
 
     switch (kind) {
       case "make": {

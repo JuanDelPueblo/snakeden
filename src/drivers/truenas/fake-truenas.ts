@@ -1,7 +1,14 @@
 import type { ServerWebSocket } from "bun";
 import type { AlertReply } from "./alerts.ts";
-import type { Dataset } from "./contents.ts";
 import type { Certificate } from "./fake-certificates.ts";
+import {
+  checkRole,
+  dataMethods,
+  type DataState,
+  type Extras,
+  type FakeDataset,
+} from "./fake-data.ts";
+import { FakeError, FakeMistake } from "./fake-errors.ts";
 import type { PoolReply, Vdev } from "./pools.ts";
 import type { VmReply } from "./vms.ts";
 
@@ -10,15 +17,7 @@ import type { VmReply } from "./vms.ts";
  * TS-25.10.8. Each reply below names the source file that its shape comes from.
  */
 
-/** An error as `format_truenas_error` in rpc.py writes it. The reason repeats the code in brackets. */
-export class FakeError extends Error {
-  constructor(
-    readonly errname: string,
-    reason: string,
-  ) {
-    super(`[${errname}] ${reason}`);
-  }
-}
+export { FakeError };
 
 type Row = Record<string, unknown>;
 type Method = (...params: never[]) => unknown;
@@ -33,13 +32,26 @@ export function startFakeTrueNas(certificate: Certificate) {
   const calls: { method: string; params: unknown[] }[] = [];
   let connections = 0;
 
-  const state = {
+  const data: DataState = {
+    datasets: [dataset("fast", { own: 0, available: 1000 })],
+    copies: [],
+    attachments: [],
+    folders: [],
+    busy: {},
+    slowQueries: 0,
+    roles: [
+      "DATASET_WRITE",
+      "DATASET_DELETE",
+      "SNAPSHOT_WRITE",
+      "SNAPSHOT_DELETE",
+    ],
+  };
+  const state = Object.assign(data, {
     username: "snakeden",
     key: "1-correct-key",
     /** What `auth.login_ex` answers to the right key. */
     loginAnswer: "SUCCESS",
     pools: [pool("fast", [mirror("sda", "sdb")])],
-    datasets: [dataset("fast", { own: 0, available: 1000 })],
     disks: ["sda", "sdb"].map(disk),
     vms: [vm(7, "debian")],
     vmDevices: [] as Row[],
@@ -51,7 +63,7 @@ export function startFakeTrueNas(certificate: Certificate) {
     jobs: [] as Row[],
     /** How long a guest takes to shut down. Infinity when it ignores the request. */
     shutdownMs: 0,
-  };
+  });
 
   const methods: Record<string, Method> = {
     // plugins/auth.py, `login_ex`
@@ -89,8 +101,7 @@ export function startFakeTrueNas(certificate: Certificate) {
     // plugins/disk_/temperature.py
     "disk.temperatures": () =>
       Object.fromEntries(state.disks.map(({ name }) => [name, 34.6])),
-    // plugins/pool_/dataset_query_utils.py
-    "pool.dataset.query": () => state.datasets,
+    ...dataMethods(state),
     // plugins/vm/vms.py and plugins/vm/vm_devices.py
     "vm.query": () =>
       state.vms.map((entry) => ({
@@ -177,6 +188,7 @@ export function startFakeTrueNas(certificate: Certificate) {
         socket.send(JSON.stringify({ jsonrpc: "2.0", error, id }));
         return;
       }
+      checkRole(state, method);
       let result = await run(...(params as never[]));
       if (method.endsWith(".query") || method === "core.get_jobs") {
         result = query(result as Row[], params);
@@ -190,12 +202,23 @@ export function startFakeTrueNas(certificate: Certificate) {
       }
       socket.send(JSON.stringify({ jsonrpc: "2.0", result, id }));
     } catch (error) {
-      const { errname, message } = error as FakeError;
-      const data = { error: 1, errname, reason: message, trace: null };
+      const { errname, message: reason } = error as FakeError;
+      const [code, message, data] =
+        error instanceof FakeMistake
+          ? [
+              -32602,
+              "Invalid params",
+              { error: 22, errname: "EINVAL", reason, extra: error.extra },
+            ]
+          : [
+              -32001,
+              "Method call error",
+              { error: 1, errname, reason, extra: null },
+            ];
       socket.send(
         JSON.stringify({
           jsonrpc: "2.0",
-          error: { code: -32001, message: "Method call error", data },
+          error: { code, message, data: { ...data, trace: null } },
           id,
         }),
       );
@@ -393,9 +416,10 @@ export function dataset(
     reservation = null as number | null,
     available = 0,
     type = "FILESYSTEM",
+    extras = undefined as Extras | undefined,
   } = {},
-  children: Dataset[] = [],
-): Dataset {
+  children: FakeDataset[] = [],
+): FakeDataset {
   const size = (parsed: number | null) => ({ parsed });
   const below = children.reduce(
     (sum, child) =>
@@ -412,6 +436,7 @@ export function dataset(
     usedbyrefreservation: size(reserved),
     usedbychildren: size(below),
     reservation: size(reservation),
+    ...(extras && { extras }),
     children,
   };
 }

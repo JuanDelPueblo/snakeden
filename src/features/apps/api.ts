@@ -8,6 +8,13 @@ import {
 import { type Api, eventStream, readBody, textField } from "../../core/http.ts";
 import { logError } from "../../core/log.ts";
 import type { App, AppAction } from "../../core/types.ts";
+import type { Context } from "./install/context.ts";
+import {
+  refuseBlocked,
+  refuseBlockedInGit,
+  type Tracked,
+  trackUpdate,
+} from "./install/update.ts";
 import { settingsWords } from "./settings-api.ts";
 
 const minute = 60_000;
@@ -20,7 +27,9 @@ const actions: Record<AppAction, { verb: string; timeoutMs: number }> = {
   update: { verb: "Update", timeoutMs: 60 * minute },
 };
 
-export function appsApi({ state, operations }: Den): Api {
+/** `installs` remembers what an update changes, so that it can be taken back. */
+export function appsApi(den: Den, installs?: Context): Api {
+  const { state, operations } = den;
   function findApp(id: string) {
     const found = state.find("apps", id);
     if (!found) {
@@ -45,7 +54,8 @@ export function appsApi({ state, operations }: Den): Api {
         409,
       );
     }
-    const { problem } = found.update;
+    const { problem, blocked } = found.update;
+    if (blocked) refuseBlocked(state, app, found.update.images);
     if (problem) {
       throw new Problem(`${app.name} can't be updated yet. ${problem}`, 409);
     }
@@ -57,6 +67,7 @@ export function appsApi({ state, operations }: Den): Api {
       async POST(request) {
         const body = await readBody(request);
         const { entry: app, driver } = findApp(textField(body, "id"));
+        state.refuseHeld(app.id);
         // New settings may be just what brings an app back that can't be updated now.
         const waits = app.updates?.some(({ settings }) => settings);
         const action = [
@@ -82,6 +93,15 @@ export function appsApi({ state, operations }: Den): Api {
         ) {
           throw moreChanges(app.name);
         }
+        if (action === "update") {
+          await refuseBlockedInGit(state, app, version?.update.images);
+          // Going back or a removal can have begun while Git was asked.
+          state.refuseHeld(app.id);
+        }
+        const tracked =
+          action === "update" && installs
+            ? trackUpdate(installs, app, version?.update)
+            : undefined;
         const { verb, timeoutMs } = actions[action];
         const operation = operations.start(
           {
@@ -100,13 +120,16 @@ export function appsApi({ state, operations }: Den): Api {
             target: { kind: "app", id: app.id, name: app.name },
             timeoutMs,
           },
-          (progress) =>
-            driver.changeApp(
+          async (progress) => {
+            if (!version) await tracked?.before(progress);
+            await driver.changeApp(
               app.id,
               action,
               progress,
-              version && toInstall(version, progress),
-            ),
+              version && toInstall(version, progress, tracked),
+            );
+            await tracked?.worked();
+          },
         );
         return Response.json(operation);
       },
@@ -177,12 +200,17 @@ function newVersionOf({ changes }: Found["update"]): string | undefined {
 function toInstall(
   { update, driver, undeployed }: Found,
   progress: Progress,
+  tracked?: Tracked,
 ): NewVersion {
   return {
     undeployed,
     files: update.files,
     images: update.images,
-    accept: () => driver.acceptUpdate(update, progress),
+    accept: async () => {
+      await tracked?.before(progress);
+      await driver.acceptUpdate(update, progress);
+      tracked?.accepted();
+    },
     arrived: () => driver.updateArrived(update.id),
     ...(update.settings && {
       settings: {

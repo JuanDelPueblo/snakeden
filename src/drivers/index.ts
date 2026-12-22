@@ -5,6 +5,7 @@ import type { Machine } from "../core/types.ts";
 import { githubDriver } from "./github/index.ts";
 import { komodoDriver } from "./komodo/index.ts";
 import { ntfyDriver } from "./ntfy/index.ts";
+import { writeExamples } from "./sample/examples.ts";
 import { writeDevices, writeHistory, writeName } from "./sample/history.ts";
 import { sampleHomelab } from "./sample/index.ts";
 import { trueNasDriver } from "./truenas/index.ts";
@@ -14,6 +15,12 @@ export type Systems = {
   drivers: Driver[];
   /** The topics whose messages arrive through `receive`. */
   topics?: string[];
+  /** Set when the apps are only pretend, so that nothing answers at their addresses. */
+  addresses?: {
+    /** Resolves to a status of HTTP, or to undefined when nothing answers. */
+    ask: (url: string) => Promise<number | undefined>;
+    patience: { forMs: number; everyMs: number };
+  };
 };
 
 /** The machines to show and the drivers that read them. This is the only place that knows them all. */
@@ -23,6 +30,7 @@ export function connectSystems(
   receive: (event: TopicEvent) => void,
 ): Systems {
   if (settings.sample) {
+    writeExamples(database, settings.sample);
     if (settings.sample !== "empty") {
       writeHistory(database, settings.sample);
       writeDevices(database);

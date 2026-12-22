@@ -1,5 +1,12 @@
-import type { App, AppAction, AppService, AppUpdate } from "@/core/types.ts";
+import type {
+  App,
+  AppAction,
+  AppService,
+  AppUndo,
+  AppUpdate,
+} from "@/core/types.ts";
 import { joinNames, type Part, partsOf } from "@/web/apps.ts";
+import { formatDay, formatTime } from "@/web/format.ts";
 
 /**
  * What an action does to the parts that people know by other names, for the question before it. A part
@@ -71,6 +78,29 @@ function describeUpdate(update: AppUpdate): string | undefined {
   return major
     ? `${step} This is a major version, so it can change how the app works.`
     : step;
+}
+
+/** For example "14:05 today" or "14:05 on Sunday 20 December". */
+export function formatMoment(at: string, now: number): string {
+  const day = formatDay(Date.parse(at), now);
+  return `${formatTime(at)} ${/^(Today|Yesterday)$/.test(day) ? day.toLowerCase() : `on ${day}`}`;
+}
+
+/** What going back to the version before does to the data. `subject` is "Its" or "The app's". */
+export function aboutUndo(
+  { restoresData, at, leaves = [] }: AppUndo,
+  subject: string,
+  now: number,
+): string {
+  if (!restoresData) return `${subject} data stays as it is.`;
+  const others =
+    leaves.length > 0 && `The files in ${joinNames(leaves)} stay as they are.`;
+  return [
+    `${subject} data goes back to ${formatMoment(at, now)} too. What was added since is lost.`,
+    others,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** An app that someone stopped on purpose is fine. */

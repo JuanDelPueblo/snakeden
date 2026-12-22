@@ -1,6 +1,8 @@
 import {
   type AppFiles,
+  type AppInstalls,
   type AppsDriver,
+  type DataDriver,
   type Driver,
   type DriverUpdate,
   Problem,
@@ -368,7 +370,7 @@ export class LiveState {
     );
     const seen = new Set<string>();
     const joined: unknown[] = [];
-    for (const { known } of this.sources.values()) {
+    for (const { driver, known } of this.sources.values()) {
       for (const entry of known[key] ?? []) {
         // The first driver keeps an id that two of them report.
         if ("id" in entry) {
@@ -376,7 +378,9 @@ export class LiveState {
           seen.add(entry.id);
         }
         if (key === "apps") {
-          const app = this.withRecords(this.withDataSize(entry as App));
+          const app = this.withRecords(
+            this.withRemovable(this.withDataSize(entry as App), driver),
+          );
           joined.push(this.withSettings(this.withUpdates(app)));
         } else if ("contents" in entry)
           joined.push(withRealApps(entry, appIds));
@@ -396,6 +400,48 @@ export class LiveState {
     };
   }
 
+  private withRemovable(app: App, driver: Driver): App {
+    if (!("installs" in driver) || !driver.installs) return app;
+    const git = this.findFiles(app);
+    // Nobody offers to stop what the den itself needs, and removing it would be worse.
+    const isNeeded = app.state === "running" && !app.actions.includes("stop");
+    if (!git || isNeeded || git.files.length === 0) return app;
+    return git.files.every(({ others }) => others.length === 0)
+      ? { ...app, removable: true }
+      : app;
+  }
+
+  /** What makes apps on this machine from files in Git, or undefined when nothing does. */
+  findInstaller(
+    machineId: string,
+  ): { installs: AppInstalls; git: UpdatesDriver } | undefined {
+    const git = this.sources.values().find(savesFiles)?.driver;
+    if (!git) return undefined;
+    for (const { driver, known, connection } of this.sources.values()) {
+      const { installs } = driver as Partial<AppsDriver>;
+      if (!installs) continue;
+      if (known.machines?.some(({ id }) => id === machineId)) {
+        return { installs, git };
+      }
+      if (!connection.answeredAt) {
+        throw new Problem(connection.problem ?? stillConnecting, 503);
+      }
+    }
+    return undefined;
+  }
+
+  /** The storage system that keeps the data of each app on this machine apart. */
+  findStorage(machineId: string): DataDriver | undefined {
+    return [...this.sources.values()]
+      .map(({ driver }) => driver as Partial<DataDriver>)
+      .find(({ dataOf }) => dataOf === machineId) as DataDriver | undefined;
+  }
+
+  /** The images that Git has for an app and that it wasn't started with, where a driver can tell. */
+  undeployedImages(appId: string): Record<string, string> {
+    return this.filesOf(appId)?.undeployed?.images ?? {};
+  }
+
   /** Throws while the files of this app, or of any app, are being put back or removed. */
   refuseHeld(appId?: string): void {
     const { held } = this.records;
@@ -406,12 +452,14 @@ export class LiveState {
 
   /** The services that would get a version again from which somebody went back. */
   blockedIn(appId: string, images: Record<string, string>): string[] {
-    // The same version can be written with and without the id of its content.
-    const nameOf = (image = "") => image.split("@")[0];
     return (this.records.blocked.get(appId) ?? []).flatMap(
       ({ service, image }) =>
-        nameOf(images[service]) === nameOf(image) ? [service] : [],
+        sameImage(images[service] ?? "", image) ? [service] : [],
     );
+  }
+
+  hasBlocked(appId: string): boolean {
+    return (this.records.blocked.get(appId) ?? []).length > 0;
   }
 
   private filesOf(appId: string): AppFiles | undefined {
@@ -540,6 +588,19 @@ export class LiveState {
     }
     return dataBytes === undefined ? app : { ...app, dataBytes };
   }
+}
+
+/**
+ * The same version can be written with and without the id of its content. When both have one, it decides,
+ * because a tag can move.
+ */
+export function sameImage(a: string, b: string): boolean {
+  const [name, content] = a.split("@");
+  const [otherName, otherContent] = b.split("@");
+  return (
+    name === otherName &&
+    (!content || !otherContent || content === otherContent)
+  );
 }
 
 function savesFiles(

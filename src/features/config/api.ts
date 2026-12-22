@@ -26,6 +26,8 @@ export function configApi({ state, operations }: Den): Api {
       async POST(request) {
         const body = await readBody(request);
         const { entry: source, driver } = findSource(body);
+        // Any config can start any app, also one whose data is being put back.
+        state.refuseHeld();
         const commit = "commit" in body ? textField(body, "commit") : undefined;
         if (source.changes.length === 0) {
           throw new Problem(

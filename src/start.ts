@@ -9,6 +9,9 @@ import type { Settings } from "./core/settings.ts";
 import type { Systems } from "./drivers/index.ts";
 import { activityApi } from "./features/activity/api.ts";
 import { appsApi } from "./features/apps/api.ts";
+import { installApi } from "./features/apps/install/api.ts";
+import { askAddress } from "./features/apps/install/install.ts";
+import { Records } from "./features/apps/install/records.ts";
 import { settingsApi } from "./features/apps/settings-api.ts";
 import { automationsApi } from "./features/automations/api.ts";
 import { configApi } from "./features/config/api.ts";
@@ -45,13 +48,19 @@ export function start(
     folder: settings.dataFolder,
     url: settings.url,
   });
-  const { topics = [], ...systems } = connect(database, (event) =>
-    notifications.receive(event),
-  );
+  const {
+    topics = [],
+    addresses = { ask: askAddress, patience: { forMs: 90_000, everyMs: 2000 } },
+    ...systems
+  } = connect(database, (event) => notifications.receive(event));
   const den = startDen({ ...systems, database }, stopping.signal);
   notifications.start(den, topics, stopping.signal);
+  const records = new Records(database, den.state);
+  records.follow(stopping.signal);
+  const installs = { den, records, ...addresses };
   const features = [
-    appsApi,
+    () => appsApi(den, installs),
+    () => installApi(installs),
     settingsApi,
     vmsApi,
     automationsApi,

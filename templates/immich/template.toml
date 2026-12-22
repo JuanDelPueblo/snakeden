@@ -1,0 +1,27 @@
+name = "Immich"
+description = "Backs up the photos and videos of your phone and finds them again"
+group = "Media"
+icon = "immich.png"
+website = "https://immich.app"
+service = "server"
+port = 2283
+after = "Open Immich and create the first account, which is the one of the administrator."
+
+[data]
+folders = ["database", "models", "cache"]
+
+[[question]]
+id = "photos"
+kind = "folder"
+label = "Where should Immich keep your photos?"
+hint = "Choose an empty folder. Immich arranges the files in it itself."
+
+[[question]]
+id = "library"
+kind = "folder"
+label = "A folder with photos that you already have"
+hint = "Immich only reads it. Add /library as an external library in Immich afterwards."
+optional = true
+
+[[secret]]
+name = "DB_PASSWORD"

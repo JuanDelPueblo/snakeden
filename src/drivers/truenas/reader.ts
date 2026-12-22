@@ -299,8 +299,11 @@ async function readVmDisks(call: Call): Promise<Map<string, string>> {
   );
 }
 
-function copyTargets(
-  replications: Replication[],
+export function copyTargets(
+  replications: Pick<
+    Replication,
+    "transport" | "direction" | "target_dataset"
+  >[],
 ): Map<string, "local" | "remote"> {
   return new Map(
     replications

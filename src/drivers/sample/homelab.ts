@@ -16,7 +16,12 @@ import type {
   Vm,
 } from "../../core/types.ts";
 import { type Folder, makeFolder } from "./data.ts";
-import { composeFilesOf, declarationOf, fileOf } from "./files.ts";
+import {
+  composeFilesOf,
+  declarationFor,
+  declarationOf,
+  fileOf,
+} from "./files.ts";
 
 /** Everything that the pretend homelab holds. The drivers change it in place. */
 export type Homelab = {
@@ -68,7 +73,8 @@ const workshop = "workshop-server";
 /** This one ignores every request to shut down. */
 export const stubbornVm = "Old accounting";
 
-const paperless = "ghcr.io/paperless-ngx/paperless-ngx:2.20.3";
+/** It came with an update that went wrong. */
+export const paperless = "ghcr.io/paperless-ngx/paperless-ngx:2.20.3";
 
 /** What the folders of the apps hold, in GB. Films, photos and the like are somewhere else. */
 const dataSizes: Record<string, number> = {
@@ -85,7 +91,7 @@ const dataSizes: Record<string, number> = {
 
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
-const firstCommit = contentId("The first commit");
+export const firstCommit = contentId("The first commit");
 
 export function buildHomelab(kind: SampleKind): Homelab {
   const allApps = kind === "empty" ? [] : apps();
@@ -95,7 +101,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
   const git = new Map(
     composeFiles.flatMap(([id, files]) => [
       ...files,
-      [declarationOf(id), `[[stack]]\nname = "${id.split("/")[1]}"\n`],
+      [declarationOf(id), declarationFor(id, {})],
     ]),
   );
   const install = {

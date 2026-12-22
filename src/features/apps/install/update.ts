@@ -1,0 +1,265 @@
+import {
+  type AppData,
+  type AppInstalls,
+  type DataDriver,
+  Problem,
+  type Progress,
+  type ProposedUpdate,
+} from "../../../core/drivers.ts";
+import { logError } from "../../../core/log.ts";
+import { type LiveState, sameImage } from "../../../core/state.ts";
+import type { App } from "../../../core/types.ts";
+import type { Context } from "./context.ts";
+import { type ImageSteps, imagesIn } from "./images.ts";
+import { isBelow } from "./own-compose.ts";
+import { compareImages, type UndoNote } from "./records.ts";
+
+/** What the den does around an update, so that it can be taken back. */
+export type Tracked = {
+  /** Right before the update can't be called back anymore. When it fails, the update must not happen. */
+  before: (progress: Progress) => Promise<void>;
+  /** Git has the new version. */
+  accepted: () => void;
+  /** The app runs it and is healthy. */
+  worked: () => Promise<void>;
+};
+
+/** Undefined when nothing has to be remembered. An update without `version` installs what Git has. */
+export function trackUpdate(
+  context: Context,
+  app: App,
+  version?: ProposedUpdate,
+): Tracked | undefined {
+  const { records, den } = context;
+  const { state } = den;
+  const installer = state.findInstaller(app.machineId);
+  if (!installer || version?.settings) return undefined;
+  const { installs } = installer;
+  const storage = state.findStorage(app.machineId);
+  if (!version && !storage) return undefined;
+  let id = "";
+  const change = (more: Partial<UndoNote>) => {
+    const note = records.notes(app.id).find((one) => one.id === id);
+    if (note) records.saveNote({ ...note, ...more });
+    return note;
+  };
+
+  return {
+    async before(progress) {
+      const found = await findImages(state, app, version);
+      const now = findNow(state, app);
+      const [last] = records.notes(app.id);
+      // An update of the den itself ends before anyone can say that it worked.
+      const hasWorked =
+        last?.isInGit &&
+        !last.worked &&
+        now.state === "running" &&
+        now.services.every(({ name, image }) => {
+          const step = last.images?.[name];
+          return !step || sameImage(image, step.to);
+        });
+      if (hasWorked) await cleanUp(context, app, last);
+      const same = records
+        .notes(app.id)
+        .find(
+          (note) =>
+            !note.isOver &&
+            !note.worked &&
+            !note.undo &&
+            isSameGoal(note, found, version),
+        );
+      const place = storage
+        ? await findData(installs, storage, app.id)
+        : undefined;
+      const note: UndoNote = same ?? {
+        id: Bun.randomUUIDv7(),
+        appId: app.id,
+        at: new Date().toISOString(),
+        updateId: version?.id,
+        images: found.images,
+        restoresData: false,
+        leaves: [],
+        snapshots: [],
+        // An update without a version of its own takes what is in Git already.
+        ...(!version && { isInGit: true as const }),
+      };
+      id = note.id;
+
+      // With a part that runs the new version already, the first copy is the one that fits the old one.
+      const isUsed =
+        !same || !note.snapshot || compareImages(now, note) === "old";
+      if (!storage || !place?.data || !isUsed) {
+        records.saveNote(note);
+        return;
+      }
+      progress.step("Keeping a copy of its data");
+      const { data, managed, leaves } = place;
+      const at = new Date().toISOString();
+      const snapshot = `snakeden-${Bun.randomUUIDv7()}`;
+      // The names of all copies are kept, or nobody would ever delete them.
+      records.saveNote({ ...note, snapshots: [...note.snapshots, snapshot] });
+      const facts = await storage.measureData(data);
+      await storage.takeSnapshot(data, snapshot);
+      change({
+        at,
+        data,
+        leaves,
+        snapshot,
+        bytes: facts?.usedBytes,
+        restoresData: managed.length === 0,
+      });
+    },
+
+    accepted: () => void change({ isInGit: true }),
+
+    async worked() {
+      const note = change({ isInGit: true, worked: true });
+      if (note) await cleanUp(context, app, note);
+    },
+  };
+}
+
+/** The app as it runs right now. The one from the start of the request may be older. */
+const findNow = (state: LiveState, app: App): App =>
+  state.read().apps.find(({ id }) => id === app.id) ?? app;
+
+function isSameGoal(
+  note: UndoNote,
+  { images = {}, inGit }: Found,
+  version: ProposedUpdate | undefined,
+): boolean {
+  if (!note.images) return !!version && note.updateId === version.id;
+  const goal = Object.fromEntries(
+    Object.entries(note.images).map(([service, { to }]) => [service, to]),
+  );
+  if (version) return Bun.deepEquals(goal, version.images);
+  // Without a version it installs what Git has, and some parts may run that already.
+  return (
+    Object.entries(goal).every(([service, to]) => inGit[service] === to) &&
+    Object.keys(images).every((service) => service in goal)
+  );
+}
+
+type Found = {
+  /** Undefined when nobody can tell what ran before, or when no version changes. */
+  images?: ImageSteps;
+  inGit: Record<string, string>;
+};
+
+async function findImages(
+  state: LiveState,
+  app: App,
+  version: ProposedUpdate | undefined,
+): Promise<Found> {
+  const git = state.findFiles(app);
+  if (!git) return { inGit: {} };
+  const files = await git.driver.readFiles(git.files.map(({ file }) => file));
+  const inGit = imagesIn(files.map(({ text }) => text));
+  const running = Object.fromEntries(
+    findNow(state, app).services.map(({ name, image }) => [name, image]),
+  );
+  const steps: ImageSteps = {};
+  for (const [service, to] of Object.entries(version?.images ?? inGit)) {
+    // Git may have the new one already, and then only the app itself tells what was there before.
+    const from =
+      version && inGit[service] !== to ? inGit[service] : running[service];
+    const isStep =
+      from &&
+      !(from + to).includes("$") &&
+      !(version ? from === to : sameImage(from, to));
+    if (isStep) steps[service] = { from, to };
+    // Going back halfway would leave parts that don't fit together.
+    else if (version) return { inGit };
+  }
+  return Object.keys(steps).length > 0 ? { images: steps, inGit } : { inGit };
+}
+
+/** Sockets and places of the system aren't files that belong to anyone. */
+const isSystem = (path: string) =>
+  /\.sock$|^\/(dev|etc|proc|run|sys|var\/run)(\/|$)/.test(path);
+
+/** The data of an app that is kept apart, and what it writes to besides that. */
+export async function findData(
+  installs: AppInstalls,
+  storage: DataDriver,
+  appId: string,
+): Promise<{ data?: AppData; managed: string[]; leaves: string[] }> {
+  const { folders, managed } = await installs.foldersOf(appId);
+  const name = appId.slice(appId.indexOf("/") + 1);
+  const data = await storage.findData(name, folders);
+  return {
+    data,
+    managed,
+    leaves: folders.filter(
+      (path) => !isSystem(path) && !(data && isBelow(path, data.path)),
+    ),
+  };
+}
+
+/** Deletes the den's own copies from before the last update. That update worked, so a failure here waits. */
+async function cleanUp(
+  { records, den }: Context,
+  app: App,
+  last: UndoNote,
+): Promise<void> {
+  const storage = den.state.findStorage(app.machineId);
+  const notes = records.notes(app.id);
+  for (const note of notes) {
+    if (note.id !== last.id) records.saveNote({ ...note, isOver: true });
+  }
+  for (const { id } of notes) {
+    const note = records.notes(app.id).find((one) => one.id === id)!;
+    const isLast = id === last.id;
+    const old = [
+      ...note.snapshots,
+      ...(note.undo ? [note.undo.saved] : []),
+    ].filter((name) => !isLast || name !== note.snapshot);
+    try {
+      // The first copy of an update that was tried again has no data with it when it failed.
+      const data =
+        note.data ?? last.data ?? notes.find((one) => one.data)?.data;
+      if (old.length > 0 && storage && data) {
+        if (note.undo?.isOpen && note.snapshot) {
+          await storage.closeSnapshot(data, note.snapshot);
+        }
+        for (const name of old) await storage.deleteSnapshot(data, name);
+      }
+    } catch (error) {
+      logError(`Couldn't delete an old copy of the data of ${app.name}`, error);
+      continue;
+    }
+    if (!isLast) records.removeNote(id);
+    else if (old.length > 0) {
+      records.saveNote({
+        ...note,
+        snapshots: note.snapshot ? [note.snapshot] : [],
+      });
+    }
+  }
+}
+
+/** Throws when these images would bring back a version from which the person went back. */
+export function refuseBlocked(
+  state: LiveState,
+  app: App,
+  images: Record<string, string>,
+): void {
+  if (state.blockedIn(app.id, images).length === 0) return;
+  throw new Problem(
+    `This would install a version of ${app.name} that you went back from. Allow that version on the page of the app first, or choose another one.`,
+    409,
+  );
+}
+
+/** The same for what Git has now, because every start takes all of it. */
+export async function refuseBlockedInGit(
+  state: LiveState,
+  app: App,
+  images: Record<string, string> = {},
+): Promise<void> {
+  if (!state.hasBlocked(app.id)) return;
+  const git = state.findFiles(app);
+  const files = await git?.driver.readFiles(git.files.map(({ file }) => file));
+  const inGit = imagesIn((files ?? []).map(({ text }) => text));
+  refuseBlocked(state, app, { ...inGit, ...images });
+}

@@ -90,7 +90,7 @@ You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that b
 1. In Komodo, open Settings, then Users, and create a service user named `snakeden`. It does not need to be an admin.
 2. On the page of that user, set "Base Permissions on Resource Types" to Execute for Server, Stack, Deployment, Swarm, Procedure, Action, Repo and ResourceSync. Also give it the specific permissions Inspect and Logs for Server, Stack and Deployment, and Processes for Server. Without Inspect, apps have only their names from Komodo, no icons or links, and SnakeDen does not offer to stop them.
 3. Create an API key on the same page. Komodo shows the secret once. These are `KOMODO_KEY` and `KOMODO_SECRET`.
-4. For each TrueNAS machine, create a user named `snakeden` in TrueNAS and an API key for it. The roles Readonly Admin and VM Write are enough. This is `TRUENAS_KEY`.
+4. For each TrueNAS machine, create a user named `snakeden` in TrueNAS and an API key for it. The roles Readonly Admin and VM Write are enough to show everything and to control VMs. To install, undo and remove apps there, also add Dataset Write, Dataset Delete, Snapshot Write and Snapshot Delete. TrueNAS can't limit these four to the folder of the apps: whoever has the key can delete any dataset or snapshot on the machine and export the keys of encrypted ones. This is `TRUENAS_KEY`.
 5. If TrueNAS uses its own certificate, read the fingerprint for `certificate_sha256` on a computer in the same network:
 
    ```bash

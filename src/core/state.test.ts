@@ -405,6 +405,56 @@ test("saved settings wait until the app starts again, and aren't called other ch
   expect(films().updates).toBeUndefined();
 });
 
+test("an app can be removed only when its files belong to it alone", () => {
+  const github = { ...driver("github"), saveSettings: async () => "" };
+  const installer = { ...driver("one"), installs: {} };
+  const actions = ["stop" as const];
+  const apps = [
+    app("films", { actions }),
+    app("photos", { actions }),
+    app("music", { actions }),
+    app("komodo", { actions }),
+    app("den"),
+    app("old", { state: "stopped" }),
+    app("by-hand", { actions }),
+  ];
+  const appFiles = [
+    { appId: "home-server/films", files: ["films"] },
+    { appId: "home-server/photos", files: ["shared"] },
+    { appId: "home-server/music", files: ["music", "shared"] },
+    { appId: "home-server/komodo", files: ["komodo"], locked: true as const },
+    { appId: "home-server/den", files: ["den"] },
+    { appId: "home-server/old", files: ["old"] },
+  ];
+  const removable = (...drivers: Driver[]) => {
+    const state = new LiveState([machine], drivers);
+    state.report("one", { connection: connected, apps, appFiles });
+    return state
+      .read()
+      .apps.filter((one) => one.removable)
+      .map(({ name }) => name);
+  };
+  expect(removable(installer, github)).toEqual(["films", "old"]);
+  expect(removable(driver("one"), github)).toEqual([]);
+  expect(removable(installer)).toEqual([]);
+});
+
+test("a blocked version is told by its content when both sides name it", () => {
+  const { state } = setUp();
+  state.setRecords({
+    installs: [],
+    undo: new Map(),
+    blocked: new Map([["a", [{ service: "web", image: "web:2@sha256:b" }]]]),
+    dataBytes: new Map(),
+    held: new Map(),
+  });
+  expect(state.blockedIn("a", { web: "web:2" })).toEqual(["web"]);
+  expect(state.blockedIn("a", { web: "web:2@sha256:b" })).toEqual(["web"]);
+  expect(state.blockedIn("a", { web: "web:2@sha256:a" })).toEqual([]);
+  expect(state.blockedIn("a", { db: "web:2" })).toEqual([]);
+  expect(state.blockedIn("b", { web: "web:2" })).toEqual([]);
+});
+
 test("settings can be changed only where Git and the app allow it", () => {
   const github = { ...driver("github"), saveSettings: async () => "" };
   const appFiles = [
