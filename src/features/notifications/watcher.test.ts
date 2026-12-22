@@ -324,7 +324,7 @@ test("a run that was started here isn't told a second time as an automation", ()
   const lastRun = { at: state.operations[0]!.startedAt, succeeded: false };
   state.automations = [{ ...backup, lastRun }];
   pass(minutes(5));
-  expect(heard).toEqual(["Failed: Update backup"]);
+  expect(heard).toEqual(["Couldn't update backup"]);
 
   // The next one failed on its schedule.
   lastRun.at = new Date(now).toISOString();
