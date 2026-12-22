@@ -132,6 +132,27 @@ test("a message survives a failure and a restart, and then tells the newest", as
   expect(service.deliveries[0]!.message.quiet).toBe(false);
 });
 
+test("a full disk doesn't send a message again and again", async () => {
+  await den.push.register(service.subscribe("phone"), "Phone");
+  database.run(
+    `CREATE TEMP TRIGGER full BEFORE DELETE ON push_queue
+    BEGIN SELECT RAISE(ABORT, 'full'); END`,
+  );
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const { sleep } = Bun;
+  const pause = spyOn(Bun, "sleep").mockImplementation(() => sleep(1));
+  den.inbox.save(entry(), "loud");
+  await until(() => log.mock.calls.length >= 3);
+  log.mockRestore();
+  pause.mockRestore();
+  expect(titles()).toEqual(["A pool needs you"]);
+
+  database.run("DROP TRIGGER full");
+  den.inbox.save(entry({ title: "The pool has failed" }), "loud");
+  await until(() => waiting().length === 0);
+  expect(titles()).toEqual(["A pool needs you", "The pool has failed"]);
+});
+
 test("a clock that was wrong for a while doesn't keep the den busy", async () => {
   await den.push.register(service.subscribe("phone"), "Phone");
   service.answers.set("phone", () => new Response(null, { status: 503 }));
