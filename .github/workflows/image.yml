@@ -49,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        proof: [life, truenas, iso, takeover]
+        proof: [life, truenas, iso, takeover, secureboot]
     steps:
       # While working: a line "Proofs: life, iso" in the message of a commit runs only those.
       - id: wanted
