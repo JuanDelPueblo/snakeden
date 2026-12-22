@@ -157,6 +157,13 @@ export default function MachineScreen() {
               )}
             </div>
           </div>
+          {machine.canGetApps && !machine.canGetHelper && !isOffline && (
+            <SetUpRow
+              id={id}
+              title="Set up apps"
+              detail="Takes one command on the machine"
+            />
+          )}
           {/* Nobody can type a command on a machine that is off. */}
           {!system && machine.canGetHelper && !isOffline && (
             <SetUpRow

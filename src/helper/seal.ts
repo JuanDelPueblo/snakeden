@@ -88,7 +88,7 @@ export function transcript(
     helperKey: string;
     /** The helper knows it from the pasted command, or from joining. */
     denKey: string;
-    /** The machine. In "join", the hash of the one-time key, a space and the key of Periphery. */
+    /** The machine. In "join", the hash of the one-time key, a space and the key of Periphery, if any. */
     subject: string;
     /** The `run` of "connect", or empty in "join". */
     run: string;

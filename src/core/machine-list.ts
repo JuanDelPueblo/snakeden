@@ -9,6 +9,7 @@ export type MachineConfig = {
   joined?: true;
   /** As in `Machine`. */
   canGetHelper?: true;
+  canGetApps?: true;
 };
 
 /**
@@ -34,7 +35,9 @@ export class MachineList {
 
   update(
     id: string,
-    change: Pick<MachineConfig, "canGetHelper" | "name">,
+    change: Partial<
+      Pick<MachineConfig, "canGetHelper" | "canGetApps" | "name">
+    >,
   ): void {
     const machine = this.find(id);
     if (!machine) return;

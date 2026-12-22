@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { Connection, denAddress } from "./connection.ts";
 import { join, Usage } from "./join.ts";
 import {
+  appsProblem,
   offeredPeripheryKey,
   removePeriphery,
   startPeriphery,
@@ -109,13 +110,12 @@ async function runService(): Promise<number> {
 
   /** What the den may name. Only the ids that come from here go on to the disks. */
   let disks = new Map<string, DiskReport>();
-  let made: ReturnType<typeof createReporter> | undefined;
   /** One for all reports, because it remembers what the disks said. */
-  const reporter = async () => (made ??= createReporter(await updater()));
+  const reporter = createReporter(updater);
   const connection = new Connection({
     store,
     async readReport(findUpdates) {
-      const found = await (await reporter()).read({ findUpdates });
+      const found = await reporter.read({ findUpdates });
       disks = new Map(found.disks.map((disk) => [disk.id, disk]));
       return parseReport({
         ...found,
@@ -146,7 +146,7 @@ async function runService(): Promise<number> {
         if (!disk) {
           throw new HelperProblem("This disk isn't in the machine anymore.");
         }
-        await (await reporter()).startDiskTest(disk.id, length);
+        await reporter.startDiskTest(disk.id, length);
       },
     },
     tell: (job) => connection.sendJob(job),
@@ -202,6 +202,7 @@ async function joinHere(address: string, secret: string): Promise<number> {
       isConnected: async () => (await waitForConnection(30_000)) !== undefined,
     },
     periphery: {
+      problem: appsProblem,
       offerKey: offeredPeripheryKey,
       useKey: usePeripheryKey,
       start: startPeriphery,
@@ -309,14 +310,9 @@ async function main([
     case "status":
       return await showStatus();
     default: {
-      let complete = true;
-      try {
-        await removePeriphery();
-      } catch (error) {
-        complete = false;
-        console.error("Couldn't remove Periphery:", error);
-      }
-      complete = (await leave(store)) && complete;
+      // When this fails, everything stays, so that the same command can be run again.
+      await removePeriphery();
+      const complete = await leave(store);
       console.log(
         complete
           ? "This machine has left the den. If it's still in SnakeDen, remove it there as well."

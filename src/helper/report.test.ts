@@ -53,7 +53,7 @@ function reporter(answers: Answers = {}, options: ReporterOptions = {}) {
       error: "",
     };
   };
-  return createReporter(updater, {
+  return createReporter(async () => updater, {
     run,
     now: () => Date.parse("2026-05-01T12:00:00.250Z"),
     readText: async (path) => files[path]!,
@@ -105,7 +105,7 @@ test.each(["lsblk", "smartctl", "zpool", "zfs", "stat"])(
 
 test("an updater that fails doesn't take the report with it", async () => {
   const broken = createReporter(
-    {
+    async () => ({
       kind: "image",
       findUpdates: () => Promise.reject(new Error("no")),
       install: async () => {},
@@ -113,7 +113,7 @@ test("an updater that fails doesn't take the report with it", async () => {
       previous: () => {
         throw new Error("no");
       },
-    },
+    }),
     {
       patienceMs: 10,
       run: async () => ({ code: 0, out: "", error: "" }),
@@ -124,6 +124,48 @@ test("an updater that fails doesn't take the report with it", async () => {
   const report = await broken.read({ findUpdates: true });
   expect(accept(report).systemKind).toBe("image");
   expect(report.updates).toBeUndefined();
+});
+
+test("the disks arrive while nobody knows how the system is updated", async () => {
+  let answers = false;
+  const run: Run = async ([program = ""]) => ({
+    code: 0,
+    out: String(recorded[program]),
+    error: "",
+  });
+  const machine = createReporter(
+    async () => {
+      if (!answers) throw new Error("busy");
+      return updater;
+    },
+    { run, readText: async (path) => files[path]!, readMounts: async () => "" },
+  );
+  const without = await machine.read({ findUpdates: false });
+  expect(accept(without).disks).toHaveLength(18);
+  expect(without.updates).toBeUndefined();
+  answers = true;
+  const report = await machine.read({ findUpdates: false });
+  expect(report.updates?.id).toBe("list-1");
+});
+
+test("the disks stay when lsblk fails once", async () => {
+  const answers: Answers = {};
+  const run: Run = async ([program = ""]) => ({
+    code: 0,
+    out: String(answers[program] ?? recorded[program]),
+    error: "",
+  });
+  const machine = createReporter(async () => updater, {
+    run,
+    readText: async (path) => files[path]!,
+    readMounts: async () => "",
+  });
+  const before = await machine.read({ findUpdates: false });
+  for (const answer of ["", "null", "{}"]) {
+    answers.lsblk = answer;
+    const after = await machine.read({ findUpdates: false });
+    expect(after.disks).toEqual(before.disks);
+  }
 });
 
 test("every recorded answer makes a report that the den takes", async () => {

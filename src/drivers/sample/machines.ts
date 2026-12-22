@@ -131,9 +131,13 @@ export function sampleCare(
           409,
         );
       }
-      const key = Buffer.from(
-        crypto.getRandomValues(new Uint8Array(32)),
-      ).toString("base64url");
+      const random = () =>
+        Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+          "base64url",
+        );
+      const key = `${random()}.${random()}`;
+      const den = "https://den.example.com";
+      const script = `${den}/helper/install.sh`;
       invited.set(id, key);
       void wait(6000).then(() => {
         if (invited.get(id) !== key || isStopping()) return;
@@ -143,7 +147,7 @@ export function sampleCare(
       return {
         machineId: id,
         name,
-        command: `curl -fsSL https://den.example.com/helper/install.sh | sudo bash -s -- ${key}`,
+        command: `(curl -fsSL ${script} || wget -qO- ${script}) | sh -s -- ${den} ${key}`,
         expiresAt: new Date(Date.now() + 30 * minute).toISOString(),
       };
     },

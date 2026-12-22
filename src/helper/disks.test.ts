@@ -187,6 +187,7 @@ function oneDisk() {
     disks,
     id: blocks[0]!.id,
     devices,
+    blocks,
     read: async () => (await disks.read(blocks))[0]!,
     pass: (minutes: number) => void (time += minutes * 60_000),
   };
@@ -233,6 +234,50 @@ test("a disk that hangs or talks nonsense doesn't stop the report", async () => 
     condition: "unknown",
     canTest: false,
   });
+});
+
+test("a failing disk that stops to answer is still failing", async () => {
+  const { read, pass, state } = oneDisk();
+  state.full = "ata-broken.out";
+  const before = await read();
+  state.full = "vm-scsi.out";
+  pass(120);
+  expect(await read()).toEqual({ ...before, temperatureC: undefined });
+  state.full = "vm-sata.out";
+  pass(5);
+  expect((await read()).condition).toBe("healthy");
+});
+
+test("a failing disk that is gone stays until another one takes its place", async () => {
+  const { read, disks, blocks, pass, state } = oneDisk();
+  state.full = "ata-broken.out";
+  const { id } = await read();
+  const stick = { ...blocks[0]!, id: "stick", sizeBytes: 1e9 };
+  for (const found of [[], [stick]]) {
+    pass(60);
+    expect((await disks.read(found)).at(-1)).toMatchObject({
+      id,
+      condition: "failing",
+      problem: `${soon} The machine doesn't find it anymore.`,
+      canTest: false,
+    });
+  }
+  const another = { ...blocks[0]!, id: "another" };
+  expect((await disks.read([another])).map((disk) => disk.id)).toEqual([
+    "another",
+  ]);
+});
+
+test("a healthy disk that was taken out is gone, and a failing one after a week", async () => {
+  const healthy = oneDisk();
+  await healthy.read();
+  expect(await healthy.disks.read([])).toEqual([]);
+  const failing = oneDisk();
+  failing.state.full = "ata-broken.out";
+  await failing.read();
+  expect(await failing.disks.read([])).toHaveLength(1);
+  failing.pass(7 * 24 * 60);
+  expect(await failing.disks.read([])).toEqual([]);
 });
 
 test("the date of a test stays the same from one report to the next", async () => {

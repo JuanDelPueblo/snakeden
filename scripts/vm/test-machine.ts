@@ -476,7 +476,7 @@ async function test(): Promise<void> {
   });
   await step("It is locked out and can't come back", async () => {
     await den.post("/api/machines/expel", { id: "attic" });
-    check((await attic()) === undefined, "the den has forgotten it");
+    await until("the den to forget it", 1, async () => !(await attic()));
     check((await inKomodo()) === undefined, "Komodo has forgotten it");
     await until("the helper to notice", 2, async () =>
       (await inVm("snakeden-helper status 2>&1; true")).includes(

@@ -257,6 +257,14 @@ test("the machine decides how it's updated", async () => {
   await expect(choose(broken)).rejects.toThrow("busy");
   put("dpkg", new Date());
   expect(await choose(broken, join(root, "dpkg"))).toBe("packages");
+  // An image has that file too. Taking it for packages would last until the next start.
+  put("ostree-booted", new Date());
+  const mark = join(root, "ostree-booted");
+  for (const run of [broken, missing, says(recorded("not-booted.json"))]) {
+    await expect(
+      chooseUpdater(run, join(root, "dpkg"), mark),
+    ).rejects.toThrow();
+  }
 });
 
 function put(path: string, at: Date) {

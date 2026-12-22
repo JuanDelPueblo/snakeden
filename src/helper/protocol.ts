@@ -48,8 +48,11 @@ const join = object({
   protocol: whole(1),
   key: bytes32,
   publicKey: bytes32,
-  /** The public half of the key that the machine made for Periphery: X25519, SPKI, base64. */
-  peripheryKey: text(100, /^[A-Za-z0-9+/]+=*$/),
+  /**
+   * The public half of the key that the machine made for Periphery: X25519, SPKI, base64. Missing when the
+   * machine can't run apps.
+   */
+  peripheryKey: optional(text(100, /^[A-Za-z0-9+/]+=*$/)),
   nonce: bytes32,
   signature,
 });

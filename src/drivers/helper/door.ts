@@ -47,8 +47,11 @@ export type Doorman = {
   /** Someone has proved to be this machine. */
   arrived: (machineId: string, line: Line, how: Arrival) => Guest;
 };
-/** The process that connects, or what a machine has for the program that runs apps when it joins. */
-export type Arrival = { run: string } | { peripheryKey: string };
+/**
+ * The process that connects, or what a machine that joins has for the program that runs apps. Without a
+ * key, it can't run any.
+ */
+export type Arrival = { run: string } | { peripheryKey?: string };
 export type Guest = {
   /** Throws when the message makes no sense. */
   hear: (message: HelperMessage) => void;
@@ -151,7 +154,7 @@ export function machineDoor(
       helperKey,
       denKey,
       subject: isJoin
-        ? `${hashOf(greeting.key)} ${greeting.peripheryKey}`
+        ? `${hashOf(greeting.key)} ${greeting.peripheryKey ?? ""}`
         : greeting.machineId,
       run: isJoin ? "" : greeting.run,
     };

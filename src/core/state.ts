@@ -20,7 +20,10 @@ import type {
   Pool,
 } from "./types.ts";
 
-type ListedMachine = Pick<Machine, "id" | "name" | "joined" | "canGetHelper">;
+type ListedMachine = Pick<
+  Machine,
+  "id" | "name" | "joined" | "canGetHelper" | "canGetApps"
+>;
 
 const ownedKeys = [
   "apps",
@@ -315,42 +318,45 @@ export class LiveState {
     const sources = [...this.sources.values()].sort(
       (a, b) => answers(a) - answers(b),
     );
-    return this.machines.map(({ id, name, joined, canGetHelper }) => {
-      const machine: Machine = { id, name, online: null, capabilities: [] };
-      const capabilities = new Set<Machine["capabilities"][number]>();
-      const online: boolean[] = [];
-      const onlineBefore: boolean[] = [];
+    return this.machines.map(
+      ({ id, name, joined, canGetHelper, canGetApps }) => {
+        const machine: Machine = { id, name, online: null, capabilities: [] };
+        const capabilities = new Set<Machine["capabilities"][number]>();
+        const online: boolean[] = [];
+        const onlineBefore: boolean[] = [];
 
-      for (const { connection, known } of sources) {
-        const part = known.machines?.find((entry) => entry.id === id);
-        if (!part) continue;
-        for (const [key, value] of Object.entries(part)) {
-          if (value !== undefined) Object.assign(machine, { [key]: value });
+        for (const { connection, known } of sources) {
+          const part = known.machines?.find((entry) => entry.id === id);
+          if (!part) continue;
+          for (const [key, value] of Object.entries(part)) {
+            if (value !== undefined) Object.assign(machine, { [key]: value });
+          }
+          for (const one of part.capabilities ?? []) capabilities.add(one);
+          if (typeof part.online === "boolean") {
+            const answers = connection.state === "connected";
+            (answers ? online : onlineBefore).push(part.online);
+          }
         }
-        for (const one of part.capabilities ?? []) capabilities.add(one);
-        if (typeof part.online === "boolean") {
-          const answers = connection.state === "connected";
-          (answers ? online : onlineBefore).push(part.online);
-        }
-      }
 
-      // A system that no longer answers can't outvote one that does.
-      const votes = online.length > 0 ? online : onlineBefore;
-      const isOnline = votes.length > 0 ? votes.includes(true) : null;
-      // Drivers stop measuring a machine that is off, but how full it was is still worth knowing.
-      const before = isOnline
-        ? undefined
-        : this.current?.machines.find((entry) => entry.id === id);
-      return {
-        ...before,
-        ...machine,
-        name,
-        online: isOnline,
-        capabilities: [...capabilities],
-        joined,
-        canGetHelper,
-      };
-    });
+        // A system that no longer answers can't outvote one that does.
+        const votes = online.length > 0 ? online : onlineBefore;
+        const isOnline = votes.length > 0 ? votes.includes(true) : null;
+        // Drivers stop measuring a machine that is off, but how full it was is still worth knowing.
+        const before = isOnline
+          ? undefined
+          : this.current?.machines.find((entry) => entry.id === id);
+        return {
+          ...before,
+          ...machine,
+          name,
+          online: isOnline,
+          capabilities: [...capabilities],
+          joined,
+          canGetHelper,
+          canGetApps,
+        };
+      },
+    );
   }
 
   private joinEntries<K extends (typeof ownedKeys)[number]>(

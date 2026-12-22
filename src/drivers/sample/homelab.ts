@@ -390,7 +390,7 @@ function garageSystem(): SampleSystem {
       ),
     ],
     system: {
-      name: "Debian GNU/Linux 13 (trixie)",
+      name: "AlmaLinux 10.3",
       isImage: true,
       bootId: "2f7f0a57-5c0a-4d0e-8d0a-6f5b1f0a9e22",
       disks: [

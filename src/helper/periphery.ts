@@ -107,6 +107,24 @@ function readPublicKey(path: string): string | undefined {
 const inBase64 = (key: KeyObject) =>
   key.export({ format: "der", type: "spki" }).toString("base64");
 
+/** Why Periphery can't run on this machine. */
+export async function appsProblem(
+  place = machine,
+): Promise<string | undefined> {
+  const again = "and run a new command from SnakeDen here.";
+  if (!find("docker")) {
+    return `Docker isn't installed. Install it, ${again}`;
+  }
+  if (/podman/i.test((await docker("--version")).out)) {
+    return `The command docker belongs to Podman. Install Docker instead, ${again}`;
+  }
+  // Without an answer from the service itself, this fails.
+  if (!(await docker("version", "--format={{.Server.Version}}")).ok) {
+    return `Docker isn't running. Start it, ${again}`;
+  }
+  return place.besideOthers ? undefined : await findAnother(place);
+}
+
 /**
  * Starts Periphery, which connects to Komodo and listens on no port. It replaces the one from before, so
  * whoever updates Komodo can call it again with the same access and another `version`. It isn't part of a
@@ -116,10 +134,8 @@ export async function startPeriphery(
   { coreUrl, version, server, corePublicKey }: KomodoAccess,
   place = machine,
 ): Promise<void> {
-  if (!Bun.which("docker") || !existsSync(socket)) {
-    throw new HelperProblem("Docker isn't installed or isn't running.");
-  }
-  if (!place.besideOthers) await refuseAnother(place);
+  const problem = await appsProblem(place);
+  if (problem) throw new HelperProblem(problem);
 
   const { key, core } = filesIn(place);
   writeSafely(
@@ -174,16 +190,31 @@ export async function startPeriphery(
   await waitUntilConnected(coreUrl, place);
 }
 
-/** Docker, the apps and their files stay. */
+/** Docker, the apps and their files stay, and so does a Periphery that this program didn't start. */
 export async function removePeriphery(place = machine): Promise<void> {
-  if (Bun.which("docker")) {
-    const used = await removeContainer(place);
-    // It takes much space, and nothing else needs it. It stays when that isn't true.
-    if (used) await docker("image", "rm", used);
+  const { folder, core } = filesIn(place);
+  if (find("docker")) {
+    const answers = (await docker("version", "--format={{.Server.Version}}"))
+      .ok;
+    // It gets this file when it starts, so without it there is nothing to remove.
+    if (!answers && existsSync(core)) {
+      throw new HelperProblem(
+        "Periphery can't be removed while Docker is stopped, so start Docker and try again.",
+      );
+    }
+    const used = answers ? await removeContainer(place) : undefined;
+    if (used) {
+      // It takes much space, and nothing else needs it. It stays when that isn't true.
+      await docker("image", "rm", used);
+      removeNotes(place);
+    }
   }
-  rmSync(filesIn(place).folder, { recursive: true, force: true });
-  const keys = join(place.root, "keys");
-  // Periphery notes there what it knows about the key of Komodo.
+  rmSync(folder, { recursive: true, force: true });
+}
+
+/** Periphery notes there what it knows about the key of Komodo. */
+function removeNotes({ root }: Place): void {
+  const keys = join(root, "keys");
   rmSync(join(keys, "core.pq"), { force: true });
   try {
     rmdirSync(keys);
@@ -212,7 +243,7 @@ async function removeContainer({
 }
 
 /** Two would fight over the same files, and only its owner knows what the other one is for. */
-async function refuseAnother({ container }: Place): Promise<void> {
+async function findAnother({ container }: Place): Promise<string | undefined> {
   const list = needed(
     await docker(
       "ps",
@@ -229,19 +260,13 @@ async function refuseAnother({ container }: Place): Promise<void> {
         !mark && (name === container || used?.includes("komodo-periphery")),
     );
   if (other) {
-    throw new HelperProblem(
-      `This machine already has a Periphery in the container ${other[0]}. Remove it first if you don't need it.`,
-    );
+    return `This machine already has a Periphery in the container ${other[0]}. Remove it first if you don't need it.`;
   }
   const unit = "periphery.service";
-  if (
-    Bun.which("systemctl") &&
-    (await run("systemctl", "is-active", unit)).ok
-  ) {
-    throw new HelperProblem(
-      `This machine already has a Periphery that runs as ${unit}. Remove it first if you don't need it.`,
-    );
+  if (find("systemctl") && (await run("systemctl", "is-active", unit)).ok) {
+    return `This machine already has a Periphery that runs as ${unit}. Remove it first if you don't need it.`;
   }
+  return undefined;
 }
 
 /** Without this, a wrong address or certificate would only show as a machine without apps. */
@@ -271,10 +296,12 @@ async function waitUntilConnected(
 
 type Result = { ok: boolean; out: string; error: string };
 
+const find = (program: string) =>
+  Bun.which(program, { PATH: process.env.PATH ?? "" });
 const docker = (...options: string[]) => run("docker", ...options);
 
-async function run(...command: string[]): Promise<Result> {
-  const child = Bun.spawn(command, {
+async function run(program: string, ...rest: string[]): Promise<Result> {
+  const child = Bun.spawn([find(program) ?? program, ...rest], {
     stdin: "ignore",
     stderr: "pipe",
     env: { ...process.env, LC_ALL: "C" },

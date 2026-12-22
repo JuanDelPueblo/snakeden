@@ -4,7 +4,7 @@ import {
   type KomodoAccess,
   parseDenMessage,
 } from "./protocol.ts";
-import type { Store } from "./store.ts";
+import type { State, Store } from "./store.ts";
 import { HelperProblem } from "./system.ts";
 
 /** The command was wrong. */
@@ -20,6 +20,8 @@ export type JoinOptions = {
     isConnected(): Promise<boolean>;
   };
   periphery: {
+    /** Why apps can't run on this machine. */
+    problem(): Promise<string | undefined>;
     /** The public half of its key, a new one with `renew`. */
     offerKey(options: { renew: boolean }): Promise<string>;
     useKey(): void;
@@ -57,7 +59,10 @@ export async function join(
   // This machine can be a copy of another one, so nothing of an earlier joining is used again. The key of
   // Periphery comes first: when it's missing, the one-time key still counts as new.
   const renew = !store.isKnown(key);
-  const peripheryKey = await periphery.offerKey({ renew });
+  const offered = await periphery.offerKey({ renew });
+  // The den has to know before it makes a place for the apps, or it would wait for them.
+  const appsProblem = await periphery.problem();
+  const peripheryKey = appsProblem === undefined ? offered : undefined;
   const keys = store.keysFor(key);
   type Joined = Extract<DenMessage, { type: "joined" }>;
   const joined = Promise.withResolvers<Joined>();
@@ -80,6 +85,7 @@ export async function join(
   }
 
   const told = denAddress(line.url);
+  const before = readBefore(store);
   // One from an earlier time would otherwise go on with its old keys.
   await service.stop();
   try {
@@ -93,7 +99,7 @@ export async function join(
   } catch (error) {
     // For example a full disk. What was here before goes on.
     line.close("Couldn't save the keys.");
-    if (store.read()) await service.restart();
+    if (before) await service.restart();
     throw error;
   }
   console.log("Joined. Waiting for the den to prepare this machine.");
@@ -128,9 +134,9 @@ export async function join(
       );
     }
   } else if (answer.problem) {
-    console.log(`Apps can't run here. ${answer.problem}`);
-    // One from an earlier joining would go on as the machine that this one was.
-    if (renew) {
+    console.log(`Apps can't run here. ${appsProblem ?? answer.problem}`);
+    // On a copy, the Periphery of the original would go on under the name of that one.
+    if (before && before.machineId !== line.machineId) {
       await periphery
         .remove()
         .catch((error) => console.error("Couldn't remove Periphery:", error));
@@ -145,4 +151,13 @@ export async function join(
     );
   }
   return complete ? 0 : 3;
+}
+
+/** The installation from before. Damaged keys are none, because they get replaced anyway. */
+function readBefore(store: Store): State | undefined {
+  try {
+    return store.read();
+  } catch {
+    return undefined;
+  }
 }

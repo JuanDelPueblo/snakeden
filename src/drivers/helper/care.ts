@@ -118,6 +118,24 @@ export function helperCare(options: CareOptions): {
       helperDriver(link, findRelease, pace, onAnswer),
     );
     kept.set(id, { link, takeOut });
+    let reportsWithoutApps = 0;
+    link.listen((event) => {
+      const machine = machines.find(id);
+      const { machines: shown, connections } = den.state.read();
+      // While the system that runs the apps is silent, nobody can tell.
+      const isKnown = connections.every(
+        (one) => one.id.startsWith("helper:") || one.state === "connected",
+      );
+      if (event !== "report" || !machine?.joined || !isKnown) return;
+      const hasApps = shown
+        .find((one) => one.id === id)
+        ?.capabilities.includes("apps");
+      // Right after it has joined, they take a moment.
+      reportsWithoutApps = hasApps ? 0 : reportsWithoutApps + 1;
+      const canGetApps = reportsWithoutApps > 3 ? true : undefined;
+      if (machine.canGetApps !== canGetApps)
+        machines.update(id, { canGetApps });
+    });
     // Only a den that has just started can meet a job that it doesn't know.
     const stop = link.listen((event) => {
       if (event !== "report") return;
@@ -282,7 +300,7 @@ export function helperCare(options: CareOptions): {
   async function welcome(
     machine: MachineConfig,
     line: Line,
-    peripheryKey: string,
+    peripheryKey: string | undefined,
   ): Promise<void> {
     const { id, name, joined } = machine;
     const message: Extract<DenMessage, { type: "joined" }> = {
@@ -292,7 +310,10 @@ export function helperCare(options: CareOptions): {
     // It may have been taken out while it waited.
     if (machines.find(id) !== machine) return;
     // One from the machine list runs its apps already.
-    if (joined) {
+    if (joined && !peripheryKey) {
+      // Komodo would wait for it, and then call it offline.
+      message.problem = "The machine said that it can't run apps.";
+    } else if (joined && peripheryKey) {
       try {
         if (!appsHost) throw new Problem(noAppsHost);
         message.access = parseKomodoAccess(
@@ -327,7 +348,7 @@ export function helperCare(options: CareOptions): {
       const machine = machines.find(id)!;
       const link = keep(machine);
       link.attach(line, "run" in how ? how.run : undefined);
-      if ("peripheryKey" in how) welcomeNext(machine, line, how.peripheryKey);
+      if (!("run" in how)) welcomeNext(machine, line, how.peripheryKey);
       return {
         hear: (message) => link.hear(line, message),
         left: () => link.detach(line),

@@ -204,13 +204,21 @@ export function readCommand(command: string) {
 }
 
 type Wanted =
-  | { kind: "join"; key: string; keys: KeyPair; denKey: string }
+  | {
+      kind: "join";
+      key: string;
+      keys: KeyPair;
+      denKey: string;
+      /** False for a machine that can't. */
+      runsApps?: boolean;
+    }
   | ({ kind: "connect" } & Identity);
 
 /** Makes the first message, and what the den has to sign for it. */
 export function greetingFor(denNonce: string, wanted: Wanted) {
   const nonce = newNonce();
   const isJoin = wanted.kind === "join";
+  const ownKey = isJoin && wanted.runsApps !== false ? peripheryKey : undefined;
   const parts = {
     kind: wanted.kind,
     denNonce,
@@ -218,7 +226,7 @@ export function greetingFor(denNonce: string, wanted: Wanted) {
     helperKey: wanted.keys.publicKey,
     denKey: wanted.denKey,
     subject: isJoin
-      ? `${hashOf(wanted.key)} ${peripheryKey}`
+      ? `${hashOf(wanted.key)} ${ownKey ?? ""}`
       : wanted.machineId,
     run: isJoin ? "" : wanted.run,
   };
@@ -234,7 +242,7 @@ export function greetingFor(denNonce: string, wanted: Wanted) {
     nonce,
     signature,
     ...(isJoin
-      ? { key: wanted.key, publicKey, peripheryKey }
+      ? { key: wanted.key, publicKey, peripheryKey: ownKey }
       : { machineId: wanted.machineId, run: wanted.run }),
   };
   return { parts, message };
@@ -282,11 +290,18 @@ export type HelperLine = Awaited<ReturnType<typeof greet>>;
 export async function joinDen(
   den: TestDen,
   machine: { name: string } | { id: string } = { name: "Cloud server" },
+  runsApps = true,
 ): Promise<Identity & { joined: DenMessage }> {
   const { command } = await den.care.invite(machine);
   const { key, denKey } = readCommand(command);
   const keys = newKeyPair();
-  const line = await greet(den.url, { kind: "join", key, keys, denKey });
+  const line = await greet(den.url, {
+    kind: "join",
+    key,
+    keys,
+    denKey,
+    runsApps,
+  });
   const joined = await line.hear();
   line.socket.close();
   return { keys, denKey, machineId: line.machineId, run: newNonce(), joined };

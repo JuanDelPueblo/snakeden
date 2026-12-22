@@ -137,6 +137,10 @@ function SetUpMachine({ id }: { id: string }) {
   const machines = useDen("machines");
   const machine = machines?.find((one) => one.id === id);
   const { invitation, problem, pending, invite } = useInvitation();
+  const isForApps = machine?.canGetApps && !machine.canGetHelper;
+  // Once the apps are there, the reason for this page is gone.
+  const [wasForApps, setWasForApps] = useState(false);
+  if (isForApps && !wasForApps) setWasForApps(true);
   if (machines && !machine) {
     return (
       <NotFoundScreen
@@ -148,12 +152,16 @@ function SetUpMachine({ id }: { id: string }) {
   return (
     <Page
       title={machine ? `Set up ${machine.name}` : "Set up machine"}
-      description="You can then see its disks, install updates and restart it."
+      description={
+        wasForApps
+          ? "You can then run apps on it."
+          : "You can then see its disks, install updates and restart it."
+      }
       back={{ href: machinePath(id), label: machine?.name ?? "Machine" }}
     >
       {!machine ? (
         <CardSkeleton cards={1} />
-      ) : machine.system && !machine.canGetHelper ? (
+      ) : machine.system && !machine.canGetHelper && !isForApps ? (
         <Done machine={machine} title={`${machine.name} is set up`} />
       ) : invitation ? (
         <Command
@@ -164,7 +172,7 @@ function SetUpMachine({ id }: { id: string }) {
         />
       ) : (
         <Card className="flex flex-col items-start gap-3 p-4">
-          {machine.canGetHelper ? (
+          {machine.canGetHelper || isForApps ? (
             <>
               <p>It takes one command on the machine.</p>
               <Button

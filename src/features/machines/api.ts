@@ -93,8 +93,8 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
           if (body.id === undefined) {
             return Response.json(await care.invite({ name: nameField(body) }));
           }
-          const { id, name, canGetHelper } = findMachine(body);
-          if (!canGetHelper) {
+          const { id, name, canGetHelper, canGetApps } = findMachine(body);
+          if (!canGetHelper && !canGetApps) {
             throw new Problem(`${name} can't be set up here.`, 409);
           }
           return Response.json(await care.invite({ id }));

@@ -1,9 +1,15 @@
 import { readFile } from "node:fs/promises";
-import { createDisks, type DisksOptions, readBlocks } from "./disks.ts";
+import {
+  type Block,
+  createDisks,
+  type DisksOptions,
+  readBlocks,
+} from "./disks.ts";
 import { type FileSystemsOptions, readFileSystems } from "./file-systems.ts";
 import { parseReport, type Report } from "./protocol.ts";
 import { type Run, run as runProgram } from "./run.ts";
 import type { SystemUpdater } from "./system.ts";
+import { isImage } from "./updater.ts";
 import { createPools, type PoolsOptions } from "./zfs.ts";
 
 export type MachineReport = Omit<
@@ -29,7 +35,8 @@ const largestReport = 400 * 1024;
  * Keep one for as long as the process runs, because it remembers what the disks said.
  */
 export function createReporter(
-  updater: SystemUpdater,
+  /** Asked for each report, because it may fail now and not the next time. */
+  findUpdater: () => Promise<SystemUpdater>,
   options: ReporterOptions = {},
 ) {
   const {
@@ -45,6 +52,7 @@ export function createReporter(
     patienceMs: Math.min(patienceMs, 25_000),
   });
   const pools = createPools({ run, resolve: options.resolve });
+  let blocks: Block[] = [];
 
   /** The part, or nothing when it failed or took too long. */
   async function part<T>(
@@ -72,8 +80,8 @@ export function createReporter(
   }
 
   async function readStorage() {
-    const blocks =
-      (await part("the list of disks", () => readBlocks(run))) ?? [];
+    // Without a new list, the disks are still there.
+    blocks = (await part("the list of disks", () => readBlocks(run))) ?? blocks;
     const found = (await part("the disks", () => disks.read(blocks))) ?? [];
     const foundPools =
       (await part("the pools", () => pools.read(blocks, found))) ?? [];
@@ -87,29 +95,36 @@ export function createReporter(
     return { disks: found, pools: foundPools, fileSystems };
   }
 
+  async function readSystem(findUpdates: boolean) {
+    const updater = await part("how the system is updated", findUpdater);
+    if (!updater)
+      return { systemKind: isImage() ? "image" : "packages" } as const;
+    const [updates, restartNeededSince, previous] = await Promise.all([
+      part(
+        "the updates",
+        () => updater.findUpdates(findUpdates),
+        // Asking the servers for updates takes as long as they need.
+        findUpdates ? 15 * 60_000 : patienceMs,
+      ),
+      part("whether a restart is needed", () => updater.restartNeededSince()),
+      part("the system before", async () => updater.previous?.()),
+    ]);
+    return { systemKind: updater.kind, updates, restartNeededSince, previous };
+  }
+
   return {
     async read({
       findUpdates,
     }: {
       findUpdates: boolean;
     }): Promise<MachineReport> {
-      const [bootId, uptime, release, storage, updates, restart, previous] =
-        await Promise.all([
-          readText("/proc/sys/kernel/random/boot_id"),
-          readText("/proc/uptime"),
-          part("the name of the system", () => readText("/etc/os-release")),
-          readStorage(),
-          part(
-            "the updates",
-            () => updater.findUpdates(findUpdates),
-            // Asking the servers for updates takes as long as they need.
-            findUpdates ? 15 * 60_000 : patienceMs,
-          ),
-          part("whether a restart is needed", () =>
-            updater.restartNeededSince(),
-          ),
-          part("the system before", async () => updater.previous?.()),
-        ]);
+      const [bootId, uptime, release, storage, system] = await Promise.all([
+        readText("/proc/sys/kernel/random/boot_id"),
+        readText("/proc/uptime"),
+        part("the name of the system", () => readText("/etc/os-release")),
+        readStorage(),
+        readSystem(findUpdates),
+      ]);
       const time = now();
       const seconds = Number.parseFloat(uptime);
       return fit({
@@ -120,11 +135,8 @@ export function createReporter(
           Math.round((time - seconds * 1000) / 1000) * 1000,
         ).toISOString(),
         system: systemName(release ?? ""),
-        systemKind: updater.kind,
         ...storage,
-        updates,
-        restartNeededSince: restart,
-        previous,
+        ...system,
       });
     },
 

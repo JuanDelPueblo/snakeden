@@ -1007,6 +1007,28 @@ test("a silent machine is offline unless the system with its apps sees it", asyn
   expect(den.machine(id)?.online).toBe(false);
 });
 
+test("a machine that joined without apps can get them, once it's clear that they aren't on their way", async () => {
+  const den = start({ pace: { reportEveryMs: 1 } });
+  den.tellApps({ connection: { state: "failed" } });
+  const line = await helperOf(den, await joinDen(den));
+  const report = async (count: number) => {
+    for (let i = 0; i < count; i++) {
+      line.tell({ system: `Debian ${i}` });
+      await until(() => den.machine(id)?.system?.name === `Debian ${i}`);
+    }
+  };
+  await report(6);
+  expect(den.machine(id)?.canGetApps).toBeUndefined();
+  den.tellApps({ connection: { state: "connected" } });
+  await report(2);
+  expect(den.machine(id)?.canGetApps).toBeUndefined();
+  await report(3);
+  expect(den.machine(id)?.canGetApps).toBe(true);
+  den.tellApps({ machines: [{ id, online: true, capabilities: ["apps"] }] });
+  await report(1);
+  expect(den.machine(id)?.canGetApps).toBeUndefined();
+});
+
 test("an outage of a machine is told once, and so is its end", async () => {
   const den = start({ pace: { graceMs: 20 } });
   const identity = await joinDen(den);

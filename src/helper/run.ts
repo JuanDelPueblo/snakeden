@@ -3,7 +3,8 @@ import { constants } from "node:os";
 
 /**
  * Runs a program without a shell and gives back what it said, whatever its exit code. Throws only when it
- * couldn't start (the error then has the code "ENOENT" when it isn't installed) or took too long.
+ * couldn't start (the error then has the code "ENOENT" when it isn't installed), took too long, or is
+ * still stuck from an earlier time.
  */
 export type Run = (
   command: string[],
@@ -13,6 +14,8 @@ export type Run = (
     environment?: Record<string, string>;
     /** Gets each line of both outputs, as soon as it's complete. */
     onLine?: (line: string) => void;
+    /** What it asks, for example one disk. Unless something else is said, the whole command. */
+    about?: string;
   },
 ) => Promise<{ code: number; out: string; error: string }>;
 
@@ -22,10 +25,30 @@ const longestLine = 64 * 1024;
 /** What a program gets to end by itself, and what its children get to let go of the output. */
 const graceMs = 3_000;
 
-export const run: Run = (command, options = {}) =>
+export const run = createRun();
+
+export function createRun(grace = graceMs): Run {
+  /**
+   * What programs were asked that not even SIGKILL could end, because Linux waits for broken hardware in
+   * their name. Another one would only get stuck next to them, until no program can start at all.
+   */
+  const stuck = new Set<string>();
+  return (command, options = {}) => runOnce(command, options, grace, stuck);
+}
+
+const runOnce = (
+  command: string[],
+  options: NonNullable<Parameters<Run>[1]>,
+  grace: number,
+  stuck: Set<string>,
+): ReturnType<Run> =>
   new Promise((resolve, reject) => {
     const { timeoutMs = 60_000, environment, onLine } = options;
     const [program = "", ...rest] = command;
+    const about = options.about ?? command.join("\0");
+    if (stuck.has(about)) {
+      throw new Error(`An earlier ${program} is still stuck.`);
+    }
     const child = spawn(program, rest, {
       env: { ...process.env, LC_ALL: "C", ...environment },
       stdio: ["ignore", "pipe", "pipe"],
@@ -68,10 +91,11 @@ export const run: Run = (command, options = {}) =>
         timers.push(
           setTimeout(() => {
             end("SIGKILL");
-            // One that waits for broken hardware can't be ended at all, so nobody waits for it.
+            // Most end in this moment. Nobody waits for the others.
+            stuck.add(about);
             child.unref();
             settle(null, null);
-          }, graceMs),
+          }, grace),
         );
       }, timeoutMs),
     );
@@ -82,7 +106,8 @@ export const run: Run = (command, options = {}) =>
     child.once("close", settle);
     // A service that the program has started can keep the output open for good.
     child.once("exit", (code, signal) => {
-      timers.push(setTimeout(() => settle(code, signal), graceMs));
+      stuck.delete(about);
+      timers.push(setTimeout(() => settle(code, signal), grace));
     });
   });
 

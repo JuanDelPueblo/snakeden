@@ -43,6 +43,7 @@ beforeEach(() => {
       isConnected: async () => running !== undefined,
     },
     periphery: {
+      problem: async () => undefined,
       async offerKey({ renew }) {
         if (renew) keysMade++;
         return `PeripheryKey${keysMade}`;
@@ -128,15 +129,39 @@ test("what was here before goes on when joining fails", async () => {
   expect(running).toEqual(before);
 });
 
-test("without access, only a Periphery of an earlier joining goes", async () => {
+test("tells the den before it joins that apps can't run, and gets them later", async () => {
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const problem = "Docker isn't installed.";
+  options.periphery.problem = async () => problem;
+  const name = "Home server";
+  const without = newDen({
+    joined: { type: "joined", name, problem: "It said that it can't." },
+  });
+  expect(await join(without.url, newCommand(without), options)).toBe(0);
+  expect(without.greetings[0]).not.toHaveProperty("peripheryKey");
+  const said = log.mock.calls.flat().filter((line) => /apps/i.test(line));
+  expect(said).toEqual([`Apps can't run here. ${problem}`]);
+  expect(events).toEqual([]);
+
+  options.periphery.problem = async () => undefined;
+  const den = newDen();
+  expect(await join(den.url, newCommand(den), options)).toBe(0);
+  expect(offeredTo(den)).toEqual(["PeripheryKey2"]);
+  expect(events).toEqual(["use key", "start home-server"]);
+});
+
+test("without access, only the Periphery of another machine goes", async () => {
   const name = "Home server";
   const den = newDen({
     joined: { type: "joined", name, problem: "Komodo doesn't answer." },
   });
-  const command = newCommand(den);
-  expect(await join(den.url, command, options)).toBe(0);
-  expect(events).toEqual(["remove"]);
-  await join(den.url, command, options);
+  expect(await join(den.url, newCommand(den), options)).toBe(0);
+  await join(den.url, newCommand(den), options);
+  expect(events).toEqual([]);
+
+  // This one is a copy of another machine.
+  store.save({ ...store.read()!, machineId: "original" });
+  await join(den.url, newCommand(den), options);
   expect(events).toEqual(["remove"]);
 
   // The den says nothing about apps when they run there without its help.

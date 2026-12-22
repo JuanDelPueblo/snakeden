@@ -95,7 +95,7 @@ export function startTestDen(options: {
       helperKey,
       denKey: keys.publicKey,
       subject: isJoin
-        ? `${hashOf(greeting.key)} ${greeting.peripheryKey}`
+        ? `${hashOf(greeting.key)} ${greeting.peripheryKey ?? ""}`
         : machineId,
       run: isJoin ? "" : greeting.run,
     };

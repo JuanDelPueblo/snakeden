@@ -49,8 +49,10 @@ export async function readBlocks(run: Run): Promise<Block[]> {
 }
 
 export function translateBlocks(reply: unknown): Block[] {
-  const entries =
-    (reply as { blockdevices?: LsblkEntry[] } | null)?.blockdevices ?? [];
+  const entries = (reply as { blockdevices?: LsblkEntry[] } | null)
+    ?.blockdevices;
+  // Otherwise all disks would seem to be gone.
+  if (!Array.isArray(entries)) throw new Error("lsblk gave no list of disks.");
   const ids = new Set<string>();
   return entries.flatMap((entry) => {
     const name = String(entry.kname);
@@ -403,6 +405,8 @@ const minute = 60_000;
 const everythingMs = 60 * minute;
 const temperatureMs = 5 * minute;
 const testMs = minute;
+/** How long a failing disk is still reported after it's gone, unless it was replaced. */
+const goneMs = 7 * 24 * 60 * minute;
 /** How long a report waits for slow disks. After that, it uses what they said before. */
 const patienceMs = 25_000;
 const atOnce = 4;
@@ -426,6 +430,10 @@ type Known = {
   everythingAt: number;
   temperatureAt: number;
   reading?: Promise<void>;
+  /** The disk as it was last in the machine. */
+  block?: Block;
+  /** Since when Linux doesn't find it anymore. */
+  goneAt?: number;
 };
 
 export type DisksOptions = {
@@ -441,9 +449,12 @@ export function createDisks(options: DisksOptions) {
   const { run, now = Date.now, readLimit = readNvmeLimit } = options;
   const disks = new Map<string, Known>();
 
-  async function ask(name: string, flags: string[]): Promise<SmartReply> {
+  async function ask(
+    { id, name }: Block,
+    flags: string[],
+  ): Promise<SmartReply> {
     const command = ["smartctl", "--json=c", ...flags, `/dev/${name}`];
-    const { out } = await run(command, { timeoutMs: 45_000 });
+    const { out } = await run(command, { timeoutMs: 45_000, about: id });
     // The exit code is a set of flags. What matters of them is in the answer.
     return JSON.parse(out) as SmartReply;
   }
@@ -454,7 +465,7 @@ export function createDisks(options: DisksOptions) {
     // Should it hang or fail, the next try has to wait as well.
     if (all) known.everythingAt = now() + everythingMs;
     try {
-      const reply = await ask(block.name, [
+      const reply = await ask(block, [
         "-n",
         "standby",
         ...(all ? everything : ["-A"]),
@@ -468,6 +479,13 @@ export function createDisks(options: DisksOptions) {
         if (!known.facts) return;
         known.facts.temperatureC = facts.temperatureC;
         known.facts.hoursOn = facts.hoursOn ?? known.facts.hoursOn;
+        return;
+      }
+      if (facts.condition === "unknown" && known.facts) {
+        // A disk often stops to answer when it dies. What it said before that still counts.
+        known.facts.temperatureC = undefined;
+        if (isRunning(known.facts.selfTest)) known.facts.selfTest = undefined;
+        known.everythingAt = now() + temperatureMs;
         return;
       }
       if (isRunning(facts.selfTest)) {
@@ -523,8 +541,48 @@ export function createDisks(options: DisksOptions) {
     };
   }
 
+  /**
+   * The failing disks that Linux lost. That is how many of them die, so they stay in the report. One that
+   * somebody replaced doesn't: a new disk that is as large has come since then.
+   */
+  function reportGone(blocks: Block[]): DiskReport[] {
+    const present = new Set(blocks.map(({ id }) => id));
+    const added = blocks.filter(({ id }) => !disks.has(id));
+    const gone: DiskReport[] = [];
+    for (const [id, known] of disks) {
+      if (present.has(id)) {
+        known.goneAt = undefined;
+        continue;
+      }
+      const { block, facts } = known;
+      known.goneAt ??= now();
+      const isReplaced = added.some(
+        ({ sizeBytes }) => sizeBytes >= (block?.sizeBytes ?? 0) * 0.95,
+      );
+      if (
+        !block ||
+        facts?.condition !== "failing" ||
+        isReplaced ||
+        now() - known.goneAt >= goneMs
+      ) {
+        disks.delete(id);
+        continue;
+      }
+      gone.push({
+        ...reportOf(block),
+        problem: `${facts.problem} The machine doesn't find it anymore.`,
+        temperatureC: undefined,
+        canTest: false,
+        selfTest: undefined,
+      });
+    }
+    return gone;
+  }
+
   return {
     async read(blocks: Block[]): Promise<DiskReport[]> {
+      const gone = reportGone(blocks);
+      for (const block of blocks) knownOf(block.id).block = block;
       const waiting = blocks.filter(({ id }) => {
         const known = knownOf(id);
         const due = Math.min(known.everythingAt, known.temperatureAt);
@@ -548,7 +606,7 @@ export function createDisks(options: DisksOptions) {
         }),
       ]);
       clearTimeout(timer);
-      return blocks.map(reportOf);
+      return [...blocks.map(reportOf), ...gone];
     },
 
     /** Throws a `HelperProblem` when the disk can't do it now. `id` is one that `read` gave. */
@@ -560,7 +618,7 @@ export function createDisks(options: DisksOptions) {
         throw new HelperProblem("This disk isn't in the machine anymore.");
       }
       const facts = translateSmart(
-        await ask(block.name, everything).catch((error: unknown) => {
+        await ask(block, everything).catch((error: unknown) => {
           if (isMissing(error)) {
             throw new HelperProblem(
               "Install the package smartmontools on this machine first.",
@@ -575,7 +633,7 @@ export function createDisks(options: DisksOptions) {
       if (isRunning(facts.selfTest)) {
         throw new HelperProblem("This disk is already testing itself.");
       }
-      const { smartctl } = await ask(block.name, ["-t", length]);
+      const { smartctl } = await ask(block, ["-t", length]);
       // Only these flags say that the order wasn't given. The others are about the health.
       if ((smartctl?.exit_status ?? 1) & 7) {
         console.error("The self-test didn't start:", smartctl?.messages);

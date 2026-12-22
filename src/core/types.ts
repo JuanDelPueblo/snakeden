@@ -27,6 +27,8 @@ export type Machine = {
   system?: MachineSystem;
   /** It has no helper but can get one. */
   canGetHelper?: true;
+  /** It was added here and runs without a place for apps, but another command can give it one. */
+  canGetApps?: true;
 };
 
 /** What only a program on the machine itself can know. It stays as it was while that is silent. */

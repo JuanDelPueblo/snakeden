@@ -48,7 +48,7 @@ export class LineProblem extends HelperProblem {
 }
 
 export type Greeting = { keys: KeyPair; denKey: string } & (
-  | { kind: "join"; key: string; peripheryKey: string }
+  | { kind: "join"; key: string; peripheryKey?: string }
   | { kind: "connect"; machineId: string; run: string }
 );
 
@@ -111,7 +111,7 @@ export function openLine(options: {
       denKey,
       subject:
         greeting.kind === "join"
-          ? `${hashOf(greeting.key)} ${greeting.peripheryKey}`
+          ? `${hashOf(greeting.key)} ${greeting.peripheryKey ?? ""}`
           : greeting.machineId,
       run: greeting.kind === "join" ? "" : greeting.run,
     };

@@ -330,6 +330,19 @@ test("the page that sets up a machine notices when it's done", async ({
   await expect(card(page, "System updates")).toBeVisible();
 });
 
+test("a machine without apps can get them with another command", async ({
+  page,
+}) => {
+  const show = await openShed(page, {
+    machines: [{ ...shed, canGetApps: true }],
+  });
+  await page.getByRole("link", { name: "Set up apps" }).click();
+  await expect(page.getByText("You can then run apps on it.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Get command" })).toBeVisible();
+  await show({ machines: [{ ...shed }] });
+  await expect(page.getByRole("link", { name: "Open Shed" })).toBeVisible();
+});
+
 test("requests carry what the person saw, and a refusal stays in the question", async ({
   page,
 }) => {

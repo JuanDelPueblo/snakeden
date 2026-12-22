@@ -62,10 +62,10 @@ function setUp(
     isKnown = true,
   }: { apps?: App[]; refusal?: Problem; isKnown?: boolean } = {},
 ) {
-  const { joined, canGetHelper, ...rest } = machine;
+  const { joined, canGetHelper, canGetApps, ...rest } = machine;
   const driver = { id: "apps", name: "Apps", changeApp() {} };
   const state = new LiveState(
-    [{ id: "garage", name: "Garage", joined, canGetHelper }],
+    [{ id: "garage", name: "Garage", joined, canGetHelper, canGetApps }],
     [driver as unknown as Driver],
   );
   if (isKnown) {
@@ -320,4 +320,7 @@ test("an invitation needs a name that people and addresses can use", async () =>
   const listed = setUp({ canGetHelper: true, system: undefined });
   await listed.post("invite", { id: "garage" });
   expect(listed.asked).toEqual([["invite", { id: "garage" }]]);
+  const withoutApps = setUp({ canGetApps: true, joined: true });
+  await withoutApps.post("invite", { id: "garage" });
+  expect(withoutApps.asked).toEqual([["invite", { id: "garage" }]]);
 });

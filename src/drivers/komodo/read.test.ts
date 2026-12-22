@@ -344,6 +344,23 @@ test("a machine comes and goes with its apps and alerts", async () => {
   }
 });
 
+test("doesn't wait for a machine that joined without apps", async () => {
+  const attic = { id: "attic", name: "Attic", komodoServer: "attic" };
+  machines.push({ ...attic, joined: true });
+  try {
+    // Each den that starts has a new reader.
+    for (let i = 0; i < 2; i++) {
+      const { reader } = setUp(async () => ({}));
+      const { machines: seen, alerts } = await reader.apps();
+      expect(seen?.map(({ id }) => id)).toEqual(["home-server"]);
+      expect(alerts).toEqual([]);
+      expect(reader.awaitsMachine()).toBe(false);
+    }
+  } finally {
+    machines.pop();
+  }
+});
+
 test("a full disk is reported once when something else watches the disks", async () => {
   let watched = false;
   const { reader } = setUp(

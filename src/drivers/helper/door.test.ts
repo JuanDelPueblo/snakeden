@@ -115,6 +115,38 @@ test("a machine joins, connects and shows its state", async () => {
   );
 });
 
+test("a machine that can't run apps gets no place for them until it can", async () => {
+  const prepared: string[] = [];
+  const den = start({
+    appsHost: {
+      problem: async () => undefined,
+      prepare: async (server, publicKey) => {
+        prepared.push(publicKey);
+        return {
+          coreUrl: "https://komodo.example.com",
+          version: "2.4.0",
+          server,
+          corePublicKey: "Y29yZQ==",
+        };
+      },
+      remove: async () => "gone",
+    },
+  });
+  const identity = await joinDen(den, { name: "Cloud server" }, false);
+  expect(identity.joined).not.toHaveProperty("access");
+  expect(prepared).toEqual([]);
+  await helperOf(den, identity);
+  expect(den.machine("cloud-server")).toMatchObject({
+    online: true,
+    capabilities: [],
+  });
+
+  // Docker is there now.
+  const { joined } = await joinDen(den, { id: "cloud-server" });
+  expect(joined).toHaveProperty("access");
+  expect(prepared).toEqual([peripheryKey]);
+});
+
 test("a machine still joins when nothing can run its apps", async () => {
   const den = start({
     appsHost: {
