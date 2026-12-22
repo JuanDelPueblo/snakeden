@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { Driver, TopicEvent } from "../core/drivers.ts";
 import type { Settings } from "../core/settings.ts";
 import type { Machine } from "../core/types.ts";
+import { githubDriver } from "./github/index.ts";
 import { komodoDriver } from "./komodo/index.ts";
 import { ntfyDriver } from "./ntfy/index.ts";
 import { writeDevices, writeHistory } from "./sample/history.ts";
@@ -29,13 +30,17 @@ export function connectSystems(
     return sampleHomelab(settings.sample, 1, receive);
   }
 
-  const { machines, komodo, trueNasKeys, ntfy } = settings;
+  const { machines, komodo, trueNasKeys, ntfy, github } = settings;
   return {
     machines: machines.map(({ id, name }) => ({ id, name })),
     // When two drivers know the same thing about a machine, the later one wins. TrueNAS leaves the
     // file cache out of the memory in use and Komodo doesn't, so TrueNAS comes last.
     drivers: [
-      komodoDriver({ ...komodo!, machines }),
+      komodoDriver({
+        ...komodo!,
+        machines,
+        repo: github && { name: github.repo },
+      }),
       ...machines.flatMap(({ id, name, truenas }) =>
         truenas
           ? trueNasDriver({
@@ -45,6 +50,7 @@ export function connectSystems(
             })
           : [],
       ),
+      ...(github ? [githubDriver({ ...github, database })] : []),
       ...(ntfy ? [ntfyDriver({ ...ntfy, database, deliver: receive })] : []),
     ],
     topics: ntfy?.topics,

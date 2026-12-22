@@ -3,14 +3,19 @@ import {
   type Driver,
   type DriverUpdate,
   Problem,
+  type ProposedUpdate,
+  type Undeployed,
+  type UpdatesDriver,
   type VmsDriver,
 } from "./drivers.ts";
 import type {
+  App,
   Connection,
   DenState,
   Machine,
   NotificationCount,
   Operation,
+  OtherChanges,
   Pool,
 } from "./types.ts";
 
@@ -49,6 +54,8 @@ type Source = {
 export type Listener = (json: string) => void;
 
 const burstMs = 100;
+const stillConnecting =
+  "SnakeDen has just started and is still connecting. Try again in a moment.";
 
 /** What every browser shows: the reports of all drivers, joined. */
 export class LiveState {
@@ -122,7 +129,8 @@ export class LiveState {
       if (entries[key]) this.set(key, this.joinEntries(key));
     }
     // Pools fill in how much space an app uses, and apps decide which of those links are real.
-    if (entries.pools && !entries.apps) {
+    const addsToApps = entries.pools || entries.updates || entries.appFiles;
+    if (addsToApps && !entries.apps) {
       this.set("apps", this.joinEntries("apps"));
     }
     if (entries.apps && !entries.pools) {
@@ -160,11 +168,31 @@ export class LiveState {
     }
     for (const { driver, connection } of this.sources.values()) {
       if (abilities[key] in driver && !connection.answeredAt) {
-        throw new Problem(
-          connection.problem ??
-            "SnakeDen has just started and is still connecting. Try again in a moment.",
-          503,
-        );
+        throw new Problem(connection.problem ?? stillConnecting, 503);
+      }
+    }
+    return undefined;
+  }
+
+  /** Finds a version that waits for an app, as `App.updates` shows it. */
+  findUpdate(
+    app: App,
+    id: string,
+  ):
+    | { update: ProposedUpdate; driver: UpdatesDriver; undeployed?: string }
+    | undefined {
+    for (const { driver, known, connection } of this.sources.values()) {
+      const update = this.updatesFor(app, known).find((one) => one.id === id);
+      // Only a driver of this kind reports updates.
+      if (update) {
+        return {
+          update,
+          driver: driver as UpdatesDriver,
+          undeployed: this.undeployedFor(app)?.id,
+        };
+      }
+      if ("acceptUpdate" in driver && !connection.answeredAt) {
+        throw new Problem(connection.problem ?? stillConnecting, 503);
       }
     }
     return undefined;
@@ -267,12 +295,81 @@ export class LiveState {
           if (seen.has(entry.id)) continue;
           seen.add(entry.id);
         }
-        if (key === "apps") joined.push(this.withDataSize(entry));
-        else if ("contents" in entry) joined.push(withRealApps(entry, appIds));
+        if (key === "apps") {
+          joined.push(this.withUpdates(this.withDataSize(entry as App)));
+        } else if ("contents" in entry)
+          joined.push(withRealApps(entry, appIds));
         else joined.push(entry);
       }
     }
     return joined as DenState[K];
+  }
+
+  private withUpdates(app: App): App {
+    const updates = [...this.sources.values()]
+      .flatMap(({ known }) => this.updatesFor(app, known))
+      .map(({ files: _files, images: _images, ...update }) => update);
+    if (updates.length === 0) return app;
+    // The first is the one that a single button accepts. A small step comes before a big one.
+    const rank = ({ accepted, problem, major }: (typeof updates)[number]) =>
+      accepted ? 0 : problem ? 3 : major ? 2 : 1;
+    updates.sort((a, b) => rank(a) - rank(b));
+    const isReady = updates.some(({ problem }) => problem === undefined);
+    return {
+      ...app,
+      updateAvailable: app.updateAvailable || isReady,
+      updates,
+      otherChanges: this.otherChangesFor(app),
+    };
+  }
+
+  private undeployedFor(app: App): Undeployed | undefined {
+    return [...this.sources.values()]
+      .flatMap(({ known }) => known.appFiles ?? [])
+      .find(({ appId }) => appId === app.id)?.undeployed;
+  }
+
+  /** Leaves out the versions that were accepted here, because the page shows those as unfinished. */
+  private otherChangesFor(app: App): OtherChanges | undefined {
+    const undeployed = this.undeployedFor(app);
+    if (!undeployed) return undefined;
+    const { images, ...changes } = undeployed;
+    const accepted = [...this.sources.values()]
+      .flatMap(({ known }) => this.updatesFor(app, known))
+      .filter((update) => update.accepted);
+    const isKnown =
+      images &&
+      Object.entries(images).every(
+        ([service, image]) =>
+          runs(app, { images: { [service]: image } }) ||
+          accepted.some((update) => update.images[service] === image),
+      );
+    return isKnown ? undefined : changes;
+  }
+
+  /**
+   * The versions that change a file of this app. What one says about itself doesn't count: it belongs to
+   * an app only because of its files, and it can be accepted only if it changes nothing else.
+   */
+  private updatesFor(app: App, known: Source["known"]): ProposedUpdate[] {
+    const owners = new Map<string, Set<string>>();
+    for (const source of this.sources.values()) {
+      for (const { appId, files } of source.known.appFiles ?? []) {
+        for (const file of files) {
+          owners.set(file, (owners.get(file) ?? new Set()).add(appId));
+        }
+      }
+    }
+    return (known.updates ?? []).flatMap((update) => {
+      const owned = update.files.map((file) => owners.get(file) ?? new Set());
+      if (!owned.some((apps) => apps.has(app.id))) return [];
+      if (update.accepted) return runs(app, update) ? [] : [update];
+      const problem = owned.some((apps) => apps.size > 1 || !apps.has(app.id))
+        ? "It changes more than this app, so it can't be accepted here."
+        : update.problem;
+      if (problem === update.problem) return [update];
+      return [{ ...update, problem, waiting: undefined }];
+    });
   }
 
   /** The driver that knows an app often can't see the storage below it, so the pools fill that in. */
@@ -288,6 +385,12 @@ export class LiveState {
     }
     return dataBytes === undefined ? app : { ...app, dataBytes };
   }
+}
+
+function runs(app: App, { images }: Pick<ProposedUpdate, "images">): boolean {
+  return Object.entries(images).every(([service, image]) =>
+    app.services.some((one) => one.name === service && one.image === image),
+  );
 }
 
 /** A storage driver guesses the app from a folder's name, and only the den knows whether it exists. */

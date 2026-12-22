@@ -10,7 +10,12 @@ import { send, useAction } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
 import { useRunningOperation } from "@/web/live.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
-import { alsoAffected, interrupts } from "./describe.ts";
+import {
+  aboutUpdate,
+  alsoAffected,
+  interrupts,
+  nextUpdate,
+} from "./describe.ts";
 
 const path = "/api/apps/action";
 
@@ -32,22 +37,36 @@ export const actionsOf = (app: App): AppAction[] =>
 
 /**
  * Changes an app. It asks first when the action interrupts an app that runs: stopping, restarting and
- * updating do. Starting never does, and neither does updating an app that is stopped.
+ * updating do. Starting never does, and neither does updating an app that is stopped, unless the new
+ * version is a major one or stays on hold, or Git has more than that.
  */
 export function useAppChange(app: App) {
   const plain = useAction(path);
   const operation = useRunningOperation(app.id);
 
-  function change(action: AppAction) {
-    const body = { id: app.id, action };
-    if (!interrupts(app, action)) {
+  function change(action: AppAction, version = nextUpdate(app)) {
+    const update = action === "update" ? version : undefined;
+    const body = {
+      id: app.id,
+      action,
+      // The den refuses when it has something else by now.
+      ...(update && { update: { id: update.id, commit: update.commit } }),
+      ...(action === "update" && { otherChanges: app.otherChanges?.id }),
+    };
+    const about = action === "update" ? aboutUpdate(app, update) : undefined;
+    const isPlain = update
+      ? !update.major && !app.otherChanges
+      : about === undefined;
+    if (!interrupts(app, action) && isPlain) {
       void plain.run(body);
       return;
     }
     const { verb } = actionWords[action];
     confirm({
       title: `${verb} ${app.name}?`,
-      description: alsoAffected(app, action),
+      description:
+        [about, alsoAffected(app, action)].filter(Boolean).join(" ") ||
+        undefined,
       action: `${verb} app`,
       destructive: action === "stop",
       run: () => send(path, body),

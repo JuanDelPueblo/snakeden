@@ -1,0 +1,232 @@
+import { ArrowRightIcon, ArrowUpRightIcon } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { Problem } from "@/core/drivers.ts";
+import type { App, AppUpdate, OtherChanges } from "@/core/types.ts";
+import { load } from "@/web/api.ts";
+import { ProblemNote } from "@/web/components/notes.tsx";
+import { SectionCard } from "@/web/components/section-card.tsx";
+import { Spinner } from "@/web/components/spinner.tsx";
+import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
+import { parseDiff } from "../config/diff.ts";
+import { DiffView } from "../config/diff-view.tsx";
+import { useAppChange } from "./actions.ts";
+import { otherChangesText } from "./describe.ts";
+
+/** The old and the new version, for example "10.11.4 → 10.11.5". */
+export function Versions({ update }: { update: AppUpdate }) {
+  // Services that share an image move together, and one line says it for all of them.
+  const steps = Map.groupBy(update.changes, ({ from, to }) => `${from} ${to}`);
+  return (
+    <span className="flex flex-wrap items-center gap-x-3 [overflow-wrap:anywhere]">
+      {[...steps].map(([key, same]) => (
+        <span key={key} className="inline-flex min-w-0 items-center gap-1.5">
+          {steps.size > 1 && (
+            <span>{same.map(({ service }) => service).join(", ")}</span>
+          )}
+          <span className="min-w-0">{same[0]!.from}</span>
+          <ArrowRightIcon
+            role="img"
+            aria-label="to"
+            aria-hidden={undefined}
+            className="size-3.5 shrink-0"
+          />
+          <span className="min-w-0">{same[0]!.to}</span>
+        </span>
+      ))}
+      {update.major && <span className="font-medium">Major version</span>}
+    </span>
+  );
+}
+
+/** Everything about the versions that wait for an app. */
+export function UpdatesCard({ app }: { app: App }) {
+  const { updates = [] } = app;
+  if (updates.length === 0) return null;
+  return (
+    <SectionCard
+      title={updates.length === 1 ? "New version" : "New versions"}
+      padded={false}
+    >
+      {app.otherChanges && <OtherChangesNote changes={app.otherChanges} />}
+      <ul className="divide-y divide-border/70">
+        {updates.map((update) => (
+          <UpdateItem
+            key={update.id}
+            app={app}
+            update={update}
+            // With a single one, the button at the top of the page is enough.
+            hasButton={updates.length > 1}
+          />
+        ))}
+      </ul>
+    </SectionCard>
+  );
+}
+
+/** An update always installs the newest state of the files, so this is part of what a person agrees to. */
+function OtherChangesNote({ changes: { files } }: { changes: OtherChanges }) {
+  const [open, setOpen] = useState(false);
+  const lines = files.flatMap(({ path, diff }) =>
+    diff === undefined
+      ? []
+      : [{ kind: "file" as const, text: path }, ...parseDiff(diff)],
+  );
+  return (
+    <div className="flex flex-col items-start gap-3 px-4 pt-1 pb-3">
+      <ProblemNote level="info" className="w-full">
+        {otherChangesText}
+      </ProblemNote>
+      {files
+        .filter(({ diff }) => diff === undefined)
+        .map(({ path, url }) => (
+          <OutsideLink key={path} href={url}>
+            Open {path.split("/").at(-1)} on {hostOf(url)}
+          </OutsideLink>
+        ))}
+      {lines.length > 0 && (
+        <Button
+          size="sm"
+          variant="outline"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Hide other changes" : "Show other changes"}
+        </Button>
+      )}
+      {open && (
+        <div className="w-full">
+          <DiffView lines={lines} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+const hostOf = (url: string) => URL.parse(url)?.hostname ?? "the web";
+
+function OutsideLink({
+  href,
+  children,
+}: {
+  href: string;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className={buttonVariants({ variant: "ghost", size: "sm" })}
+    >
+      {children}
+      <ArrowUpRightIcon aria-hidden />
+      <span className="sr-only"> (opens in a new tab)</span>
+    </a>
+  );
+}
+
+function UpdateItem({
+  app,
+  update,
+  hasButton,
+}: {
+  app: App;
+  update: AppUpdate;
+  hasButton: boolean;
+}) {
+  const { change, disabled } = useAppChange(app);
+  const [open, setOpen] = useState(false);
+  const { changes, major, accepted, problem, waiting, hasNotes, url } = update;
+  const to = changes.map((one) => one.to).join(", ");
+  return (
+    <li className="flex flex-col gap-3 px-4 py-3">
+      <Versions update={update} />
+      {accepted ? (
+        <ProblemNote>
+          Git has this version, but {app.name} doesn't run it yet.
+        </ProblemNote>
+      ) : problem ? (
+        <ProblemNote level={waiting ? "info" : "warning"}>
+          {problem}
+        </ProblemNote>
+      ) : (
+        major && (
+          <p className="text-muted-foreground">
+            It can change how {app.name} works.
+            {hasNotes && " Read the release notes first."}
+          </p>
+        )
+      )}
+      <div className="flex flex-wrap gap-2">
+        {hasButton && app.actions.includes("update") && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={disabled || problem !== undefined}
+            focusableWhenDisabled
+            aria-label={`Update to ${to}`}
+            onClick={() => change("update", update)}
+          >
+            Update
+          </Button>
+        )}
+        {hasNotes && (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? "Hide release notes" : "Show release notes"}
+          </Button>
+        )}
+        <OutsideLink href={url}>Open on {hostOf(url)}</OutsideLink>
+      </div>
+      {open && <ReleaseNotes key={update.commit} app={app} update={update} />}
+    </li>
+  );
+}
+
+/** They come from outside, so they are only ever shown as text. */
+export function ReleaseNotes({
+  app,
+  update,
+}: {
+  app: Pick<App, "id">;
+  update: Pick<AppUpdate, "id">;
+}) {
+  const [notes, setNotes] = useState<string>();
+  const [problem, setProblem] = useState<string>();
+  useEffect(() => {
+    const leaving = new AbortController();
+    load<{ notes: string }>(
+      `/api/apps/notes?${new URLSearchParams({ id: app.id, update: update.id })}`,
+      leaving.signal,
+    )
+      .then((reply) => setNotes(reply.notes))
+      .catch((error: unknown) => {
+        if (leaving.signal.aborted) return;
+        if (!(error instanceof Problem)) throw error;
+        setProblem(error.message);
+      });
+    return () => leaving.abort();
+  }, [app.id, update.id]);
+
+  if (problem) return <ProblemNote>{problem}</ProblemNote>;
+  if (notes === undefined) {
+    return (
+      <p
+        role="status"
+        className="flex items-center gap-2 text-muted-foreground"
+      >
+        <Spinner />
+        Loading
+      </p>
+    );
+  }
+  return (
+    <p className="leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">
+      {notes}
+    </p>
+  );
+}

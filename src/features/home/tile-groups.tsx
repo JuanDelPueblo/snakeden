@@ -13,9 +13,12 @@ import { isOff, type Tile } from "@/web/tiles.ts";
 /**
  * As many columns as fit. Small groups share a row, and `dense` fills the gaps, so a homelab with many
  * small groups still fits on one screen. The keyboard follows what is seen where the browser can.
+ * Each group is a card, and the tiles in it have no border, so that only the groups have edges.
  */
 const gridLook =
-  "grid grid-cols-(--grid) grid-flow-row-dense gap-x-2 gap-y-5 [--columns:2] [--grid:repeat(var(--columns),minmax(0,1fr))] [reading-flow:grid-rows] @xs:[--columns:3] @lg:[--columns:4] @xl:[--columns:5] @2xl:gap-x-3 @2xl:[--columns:3] @5xl:[--columns:4]";
+  "grid grid-cols-(--grid) grid-flow-row-dense gap-2 [--columns:2] [--grid:repeat(var(--columns),minmax(0,1fr))] [reading-flow:grid-rows] @xs:[--columns:3] @lg:[--columns:4] @xl:[--columns:5] @2xl:gap-3 @2xl:[--columns:3] @5xl:[--columns:4]";
+
+const groupLook = "min-w-0 rounded-2xl border bg-card p-1.5";
 
 const span = (count: number): CSSProperties => ({
   gridColumn: `span min(${count}, var(--columns))`,
@@ -31,7 +34,7 @@ export function TileGroups({
 }) {
   const machines = useDen("machines");
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-2 @2xl:gap-3">
       <div className={gridLook}>
         {groups.map(({ name, tiles }) => (
           <Group
@@ -39,7 +42,7 @@ export function TileGroups({
             name={name ?? (groups.length === 1 ? "Apps" : "Other")}
             style={span(tiles.length)}
           >
-            <ul className="grid grid-cols-subgrid gap-y-2 [grid-column:1/-1] @2xl:gap-y-3">
+            <ul className="grid grid-cols-subgrid gap-y-1 [grid-column:1/-1]">
               {tiles.map((tile) => (
                 <TileItem
                   key={tile.key}
@@ -52,14 +55,14 @@ export function TileGroups({
         ))}
       </div>
       {hidden.length > 0 && (
-        <section aria-labelledby="hidden-apps">
+        <section aria-labelledby="hidden-apps" className={groupLook}>
           <GroupName id="hidden-apps">In the background</GroupName>
-          <ul className="flex flex-wrap gap-2">
+          <ul className="flex flex-wrap gap-x-1">
             {hidden.map((app) => (
               <li key={app.id} className="max-w-full">
                 <Link
                   href={appPath(app.id)}
-                  className="flex min-h-8 items-center gap-2 rounded-lg border px-2 py-1 text-muted-foreground transition-colors hover:border-input hover:text-foreground pointer-coarse:min-h-11"
+                  className="flex min-h-8 items-center gap-2 rounded-lg px-2 py-1 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground pointer-coarse:min-h-11"
                 >
                   <AppIcon
                     name={app.name}
@@ -101,7 +104,7 @@ function Group({
     <section
       aria-labelledby={id}
       style={style}
-      className="grid min-w-0 grid-cols-subgrid content-start"
+      className={cn(groupLook, "grid grid-cols-subgrid content-start")}
     >
       <GroupName id={id}>{name}</GroupName>
       {children}
@@ -113,7 +116,7 @@ function GroupName({ id, children }: { id: string; children: ReactNode }) {
   return (
     <h2
       id={id}
-      className="mb-2 truncate text-[0.8125rem] font-medium text-muted-foreground [grid-column:1/-1]"
+      className="truncate px-1.5 pt-1 pb-1.5 text-sm font-semibold [grid-column:1/-1] @2xl:px-2.5"
     >
       {children}
     </h2>
@@ -132,7 +135,7 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
   const linkLook =
     "line-clamp-2 text-xs leading-tight font-medium [overflow-wrap:anywhere] outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring @2xl:line-clamp-1 @2xl:text-sm @2xl:leading-5";
   return (
-    <li className="group/tile relative flex min-w-0 flex-col gap-1.5 rounded-xl border bg-card px-1.5 py-2 transition-colors has-[[data-opens]:hover]:border-input @2xl:flex-row @2xl:items-center @2xl:min-h-[3.875rem] @2xl:gap-3 @2xl:p-2.5">
+    <li className="group/tile relative flex min-w-0 flex-col gap-1.5 rounded-xl px-1.5 py-2 transition-colors has-[[data-opens]:hover]:bg-muted/60 @2xl:flex-row @2xl:items-center @2xl:min-h-[3.875rem] @2xl:gap-3 @2xl:p-2.5">
       <div className="relative shrink-0 self-start @2xl:self-center">
         <AppIcon
           name={name}

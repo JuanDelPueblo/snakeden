@@ -65,8 +65,8 @@ test("a cloud backup that waits behind another one for two weeks is reported", (
     {
       id: "cloud_backup/3/waiting",
       level: "critical",
-      title: 'Cloud backup "Photos" is stuck',
-      text: "It has been waiting to start for 14 days. Stop the task that blocks it on the TrueNAS page, then run it again.",
+      title: 'Cloud backup "Photos" has been waiting to start for 14 days',
+      text: "Stop the task that blocks it in TrueNAS, then run it again.",
       since: "2026-06-01T12:00:00.000Z",
     },
   ]);
@@ -93,16 +93,16 @@ test("a running backup is stuck only when its progress stops", () => {
   expect(check(at(2), watch, now + 10 * hours)).toEqual([]);
   const [alert] = check(at(2), watch, now + 12 * hours);
   expect(alert).toMatchObject({
-    title: 'Cloud backup "Photos" seems stuck',
+    title: 'Cloud backup "Photos" has made no progress for 7 hours',
     level: "warning",
   });
-  expect(alert?.text).toContain("no progress for 7 hours");
+  expect(alert?.text).toBe("Stop it in TrueNAS, then run it again.");
 });
 
 test("a backup that has run for two weeks is reported even right after a restart", () => {
   const running = cloud({ state: "RUNNING", time_started: ago(14 * days) });
   const [alert] = check({ cloudSyncs: [running] });
-  expect(alert?.text).toContain("running for 14 days");
+  expect(alert?.title).toContain("running for 14 days");
 });
 
 test("a failed backup says why, without the code", () => {
@@ -127,7 +127,9 @@ test("a failed backup says why, without the code", () => {
 test("a backup of a locked folder can't run", () => {
   const done = { state: "SUCCESS", time_started: ago(9 * hours) };
   const [alert] = check({ cloudBackups: [cloud(done, { locked: true })] });
-  expect(alert?.title).toBe('Cloud backup "Photos" can\'t run');
+  expect(alert?.title).toBe(
+    'Cloud backup "Photos" can\'t run because its folder is locked',
+  );
 });
 
 test("a task that missed two scheduled runs is reported", () => {
@@ -183,7 +185,7 @@ test("a replication that is on hold or waits is reported", () => {
       at,
     );
   expect(waiting(now)).toEqual([]);
-  expect(waiting(now + 7 * hours)[0]?.title).toContain("is stuck");
+  expect(waiting(now + 7 * hours)[0]?.title).toContain("has been waiting");
 });
 
 test("snapshots outside their time window are not missing", () => {

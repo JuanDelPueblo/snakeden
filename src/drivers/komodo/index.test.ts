@@ -2,7 +2,8 @@ import { expect, spyOn, test } from "bun:test";
 import { makeCertificate } from "../truenas/fake-certificates.ts";
 import { connect } from "./api.ts";
 import type { KnownApp } from "./apps.ts";
-import { changeApp } from "./changes.ts";
+import { changeApp, installVersion } from "./changes.ts";
+import { findUndeployed } from "./files.ts";
 import { komodoDriver } from "./index.ts";
 
 /** What the driver reports first when the server at KOMODO_URL answers everything like this. */
@@ -140,6 +141,141 @@ test("a change that Komodo doesn't answer is called back, so that it can't run l
   );
   await gone.promise;
   limit.mockRestore();
+  await server.stop(true);
+});
+
+test("nothing gets into Git while Komodo couldn't do the rest", async () => {
+  let accepted = 0;
+  const version = {
+    files: ["example/homelab@main:films/compose.yaml"],
+    images: { jellyfin: "jellyfin/jellyfin:10.11.5" },
+    accept: async () => void accepted++,
+    arrived: () => {},
+  };
+  const config = { run_directory: "films" };
+  const info = { repo: "example/homelab", branch: "main" };
+  const stack = {
+    name: "jellyfin",
+    info: { ...info, git_provider: "github.com" },
+  };
+  const { server, client } = fakeKomodo({
+    ListStacks: () => [stack],
+    GetStack: () => ({ name: "jellyfin", config }),
+    GetRepo: () => ({ name: "apps", config: { commit: "abc" } }),
+    RefreshStackCache: () => ({}),
+  });
+  const install = (more: Partial<KnownApp> = {}) =>
+    installVersion(
+      client,
+      { name: "Example/Homelab" },
+      app({ actions: ["restart", "update"], ...more }),
+      version,
+      progress,
+    );
+  // Komodo itself, for example, whose update would leave it down.
+  await expect(install({ actions: ["restart"] })).rejects.toThrow(
+    "can't be updated right now",
+  );
+  await expect(install({ komodoName: "other" })).rejects.toThrow(
+    "isn't made from this file",
+  );
+  for (const change of [
+    () => Object.assign(config, { run_directory: "series" }),
+    () => Object.assign(config, { run_directory: "films", commit: "abc" }),
+    () => Object.assign(config, { commit: "", file_paths: ["other.yaml"] }),
+    () => {
+      Object.assign(config, { file_paths: [] });
+      Object.assign(stack.info, { branch: "test" });
+    },
+    () => {
+      Object.assign(config, { linked_repo: "r1" });
+      Object.assign(stack.info, { branch: "main" });
+    },
+  ]) {
+    change();
+    await expect(install()).rejects.toThrow("isn't made from this file");
+  }
+  await server.stop(true);
+  await expect(install()).rejects.toThrow("Komodo doesn't answer.");
+  expect(accepted).toBe(0);
+});
+
+test("an update stops when Git has more for the app than the person saw", async () => {
+  const repo = { name: "example/homelab" };
+  const compose = (version: string, more = "") =>
+    `services:\n  jellyfin:\n    image: jellyfin:${version}\n${more}`;
+  const change = "    privileged: true\n";
+  const inGit = { path: "compose.yaml", contents: "" };
+  const info = {
+    deployed_contents: [{ path: "compose.yaml", contents: compose("1.0") }],
+    remote_contents: [inGit],
+    latest_services: [{ service_name: "jellyfin", image: "jellyfin:1.1" }],
+  };
+  const stack = {
+    name: "jellyfin",
+    info: {
+      repo: repo.name,
+      branch: "main",
+      git_provider: "github.com",
+    },
+  };
+  let refreshed = 0;
+  const { server, client } = fakeKomodo({
+    ListStacks: () => [stack],
+    RefreshStackCache: () => ({ refreshed: ++refreshed }),
+    GetStack: () => ({ name: "jellyfin", config: {}, info }),
+    PullStack: () => ({
+      ...done,
+      success: false,
+      logs: [{ success: false, stderr: "Downloading", stdout: "" }],
+    }),
+  });
+  /** What Git has before and after the merge, and what the person knew of. */
+  async function install(before: string, after: string, undeployed?: string) {
+    inGit.contents = before;
+    let accepted = false;
+    const problem = await installVersion(
+      client,
+      repo,
+      app({ actions: ["update"] }),
+      {
+        files: ["example/homelab@main:compose.yaml"],
+        images: { jellyfin: "jellyfin:1.1" },
+        undeployed,
+        accept: async () => {
+          expect(refreshed).toBeGreaterThan(0);
+          accepted = true;
+          inGit.contents = after;
+        },
+        arrived: () => {},
+      },
+      progress,
+    ).catch((error: Error) => error.message);
+    return { accepted, problem };
+  }
+  const more = expect.stringContaining("Git has other changes for Jellyfin");
+  const goesOn = {
+    accepted: true,
+    problem: expect.stringContaining("Downloading"),
+  };
+
+  expect(await install(compose("1.0"), compose("1.1"))).toEqual(goesOn);
+  expect(await install(compose("1.0", change), "")).toEqual({
+    accepted: false,
+    problem: more,
+  });
+  inGit.contents = compose("1.0", change);
+  const { id } = findUndeployed(repo, stack.info, {}, info as object)!;
+  expect(
+    await install(compose("1.0", change), compose("1.1", change), id),
+  ).toEqual(goesOn);
+  // It came between the look and the merge.
+  expect(await install(compose("1.0"), compose("1.1", change))).toEqual({
+    accepted: true,
+    problem: more,
+  });
+  // A try before this one has merged it already.
+  expect(await install(compose("1.1"), compose("1.1"))).toEqual(goesOn);
   await server.stop(true);
 });
 

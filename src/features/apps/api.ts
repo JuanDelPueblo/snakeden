@@ -1,8 +1,13 @@
 import type { Den } from "../../core/den.ts";
-import { Problem } from "../../core/drivers.ts";
+import {
+  moreChanges,
+  type NewVersion,
+  Problem,
+  type Progress,
+} from "../../core/drivers.ts";
 import { type Api, eventStream, readBody, textField } from "../../core/http.ts";
 import { logError } from "../../core/log.ts";
-import type { AppAction } from "../../core/types.ts";
+import type { App, AppAction } from "../../core/types.ts";
 
 const minute = 60_000;
 
@@ -23,6 +28,29 @@ export function appsApi({ state, operations }: Den): Api {
     return found;
   }
 
+  /**
+   * The proposed version that the person agreed to. While an app has one that can be installed, a plain
+   * update is refused: whoever asked for it can't have seen which version they would get.
+   */
+  function findVersion(app: App, seen: unknown) {
+    const isReady = app.updates?.some(({ problem }) => problem === undefined);
+    if (seen === undefined && !isReady) return undefined;
+    const { id, commit } = (seen ?? {}) as { id?: unknown; commit?: unknown };
+    const found =
+      typeof id === "string" ? state.findUpdate(app, id) : undefined;
+    if (!found || found.update.commit !== commit) {
+      throw new Problem(
+        `The new version of ${app.name} isn't the one you saw. Look at it and update again.`,
+        409,
+      );
+    }
+    const { problem } = found.update;
+    if (problem) {
+      throw new Problem(`${app.name} can't be updated yet. ${problem}`, 409);
+    }
+    return found;
+  }
+
   return {
     "/api/apps/action": {
       async POST(request) {
@@ -35,17 +63,48 @@ export function appsApi({ state, operations }: Den): Api {
             409,
           );
         }
+        const version =
+          action === "update" ? findVersion(app, body.update) : undefined;
+        const { otherChanges } = app;
+        if (
+          action === "update" &&
+          otherChanges &&
+          otherChanges.id !== body.otherChanges
+        ) {
+          throw moreChanges(app.name);
+        }
         const { verb, timeoutMs } = actions[action];
         const operation = operations.start(
           {
-            title: `${verb} ${app.name}`,
+            title: [verb, app.name, version && newVersionOf(version.update)]
+              .filter(Boolean)
+              .join(" "),
             action,
             target: { kind: "app", id: app.id, name: app.name },
             timeoutMs,
           },
-          (progress) => driver.changeApp(app.id, action, progress),
+          (progress) =>
+            driver.changeApp(
+              app.id,
+              action,
+              progress,
+              version && toInstall(version, progress),
+            ),
         );
         return Response.json(operation);
+      },
+    },
+
+    "/api/apps/notes": {
+      GET(request) {
+        const query = new URL(request.url).searchParams;
+        const { entry: app } = findApp(query.get("id") ?? "");
+        const update = query.get("update") ?? "";
+        const notes = state.findUpdate(app, update)?.driver.updateNotes(update);
+        if (notes === undefined) {
+          throw new Problem("These release notes aren't there anymore.", 404);
+        }
+        return Response.json({ notes });
       },
     },
 
@@ -88,5 +147,25 @@ export function appsApi({ state, operations }: Den): Api {
         });
       },
     },
+  };
+}
+
+type Found = NonNullable<ReturnType<Den["state"]["findUpdate"]>>;
+
+function newVersionOf({ changes }: Found["update"]): string | undefined {
+  const [change, ...others] = changes;
+  return change && others.length === 0 ? `to ${change.to}` : undefined;
+}
+
+function toInstall(
+  { update, driver, undeployed }: Found,
+  progress: Progress,
+): NewVersion {
+  return {
+    undeployed,
+    files: update.files,
+    images: update.images,
+    accept: () => driver.acceptUpdate(update, progress),
+    arrived: () => driver.updateArrived(update.id),
   };
 }

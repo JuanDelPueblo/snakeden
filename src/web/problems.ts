@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { describeChange, lowerFirst } from "@/core/change-words.ts";
+import { describeChange, lowerFirst, upperFirst } from "@/core/change-words.ts";
 import type {
   Alert,
   App,
@@ -17,7 +17,9 @@ import { appPath, machinePath, poolPath, targetPath } from "@/web/paths.ts";
 export type FoundProblem = {
   id: string;
   level: Level;
+  /** Enough to know what is wrong, because most lists show nothing else. */
   title: string;
+  /** What the title leaves out, such as the reason or what to do. */
   text?: string;
   /** ISO date */
   since?: string;
@@ -64,7 +66,7 @@ export function findProblems({
       id: `offline ${id}`,
       level: alert?.level ?? "critical",
       title: alert?.title ?? `${name} is offline`,
-      text: alert?.text ?? "Check its power and network.",
+      text: alert?.text,
       since: alert?.since,
       machineId: id,
       href: machinePath(id),
@@ -121,30 +123,26 @@ export function findProblems({
     });
   }
   for (const app of apps) {
-    const { id, machineId, name, state } = app;
+    const { id, machineId, state } = app;
     if (state !== "unhealthy" && state !== "partial") continue;
     if (covered.has(id) || offline.has(machineId)) continue;
     others.push({
       id: `app ${id}`,
       level: "warning",
-      title:
-        state === "partial"
-          ? `${name} is only partly running`
-          : `${name} isn't healthy`,
-      text: describeTrouble(app),
+      title: titleOfTrouble(app),
       machineId,
       href: appPath(id),
     });
   }
   for (const pool of pools) {
-    const { id, machineId, name, problem } = pool;
+    const { id, machineId, name, problem, advice } = pool;
     const level = poolLevel(pool);
     if (!level || covered.has(id) || offline.has(machineId)) continue;
     others.push({
       id: `pool ${id}`,
       level,
-      title: `Pool ${name} has a problem`,
-      text: problem,
+      title: problem ?? `Pool ${name} has a problem`,
+      text: advice,
       machineId,
       href: poolPath(id),
     });
@@ -156,7 +154,7 @@ export function findProblems({
     others.push({
       id: `automation ${id}`,
       level: "warning",
-      title: `${name} failed`,
+      title: `Automation "${name}" failed`,
       text: result.problem,
       since: result.at,
       href: "/automations",
@@ -178,8 +176,7 @@ export function findProblems({
     others.push({
       id: `operation ${operation.id}`,
       level: "warning",
-      title: `${describeChange(operation)} is taking long`,
-      text: operation.problem,
+      title: `${describeChange(operation)} is taking longer than usual`,
       since: operation.startedAt,
       href: targetPath(operation.target),
     });
@@ -194,17 +191,47 @@ export function countProblems(count: number): string {
     : `${count} problems need attention`;
 }
 
-/** What is wrong with an app that has trouble, where nothing below it says more. */
-export function describeTrouble(app: App): string | undefined {
-  if (app.state === "unhealthy") {
-    return "It runs, but not as it should. Its logs may say why.";
-  }
-  if (app.state !== "partial") return undefined;
-  const stopped = app.services
-    .filter(({ state }) => state === "stopped")
+/** The parts of an app that cause its trouble. Empty when it has only one, or when nobody can tell. */
+function partsInTrouble(app: App): string[] {
+  const bad = app.state === "partial" ? "stopped" : "unhealthy";
+  if (app.services.length < 2) return [];
+  return app.services
+    .filter(({ state }) => state === bad)
     .map(({ name }) => serviceLabel(app, name));
-  if (stopped.length === 0) return undefined;
-  return `${joinNames(stopped)} ${stopped.length === 1 ? "is" : "are"} stopped.`;
+}
+
+/** For example "Prowlarr in Media is stopped" or "Paperless-ngx isn't healthy". */
+function titleOfTrouble(app: App): string {
+  const parts = partsInTrouble(app);
+  const { name } = app;
+  // The part that an app is named after says no more than the app.
+  const [only] = parts.length === 1 ? parts : [];
+  if (app.state === "partial") {
+    if (parts.length === 0) return `${name} is only partly running`;
+    return only
+      ? `${upperFirst(only)} in ${name} is stopped`
+      : `${parts.length} parts of ${name} are stopped`;
+  }
+  return only && only.toLowerCase() !== name.toLowerCase()
+    ? `${upperFirst(only)} in ${name} isn't healthy`
+    : `${name} isn't healthy`;
+}
+
+/** Which parts of an app have trouble. Its state says the rest. */
+export function describeTrouble(app: App): string | undefined {
+  if (app.state !== "unhealthy" && app.state !== "partial") return undefined;
+  const parts = partsInTrouble(app);
+  if (parts.length === 0) return undefined;
+  const isOne = parts.length === 1;
+  const what =
+    app.state === "partial"
+      ? isOne
+        ? "is stopped"
+        : "are stopped"
+      : isOne
+        ? "isn't healthy"
+        : "aren't healthy";
+  return `${joinNames(parts)} ${what}.`;
 }
 
 /** How serious the condition of a pool is. Undefined when all is well. */

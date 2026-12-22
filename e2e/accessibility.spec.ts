@@ -5,7 +5,10 @@ import { expect, logIn, test } from "./app.ts";
 const paths = [
   "/",
   "/apps",
+  "/apps?show=updates",
   "/apps/home-server/media",
+  "/apps/home-server/nextcloud",
+  "/apps/cloud-server/miniflux",
   "/apps/workshop-server/octoprint",
   "/storage",
   "/vms",
@@ -123,6 +126,8 @@ test("a finger hits everything that can be tapped", async ({
       for (const one of document.querySelectorAll<HTMLElement>(
         "a[href], button, input, [role=switch]",
       )) {
+        // A finger can't do anything with a button that is turned off.
+        if (one.ariaDisabled === "true") continue;
         const box = one.getBoundingClientRect();
         if (one.closest("[aria-hidden=true]") || box.width < 2) continue;
         if (one.textContent === "Skip to content") continue;

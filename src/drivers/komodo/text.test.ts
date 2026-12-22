@@ -126,7 +126,7 @@ test("an alert says which app it is about and whether its machine is off", () =>
     ] as never,
     {
       machines: new Map([["s1", { id: "home", name: "Home server" }]]),
-      apps: new Map([["a1", { id: "home/jellyfin", name: "Jellyfin" }]]),
+      apps: new Map([["a1", appWith("Jellyfin", ["server"])]]),
     },
   );
   expect(found.map(({ offline, appId }) => [offline, appId])).toEqual([
@@ -136,28 +136,72 @@ test("an alert says which app it is about and whether its machine is off", () =>
   ]);
 });
 
-test("a disk has the same size in an alert as on the page of its machine", () => {
-  const alert = (type: string, total_gb: number) => ({
+test("an alert names the part that isn't healthy, if the app has others", () => {
+  const titleOf = (app: string, parts: string[], unhealthy: string[]) =>
+    translateAlerts(
+      [
+        {
+          ts: 0,
+          level: "WARNING",
+          target: { type: "Stack", id: "a1" },
+          data: {
+            type: "StackUnhealthy",
+            data: { name: "x", services: unhealthy },
+          },
+        },
+      ] as never,
+      {
+        machines: new Map(),
+        apps: new Map([["a1", appWith(app, parts)]]),
+      },
+    )[0]?.title;
+  expect(titleOf("Photos", ["web"], ["web"])).toBe("Photos isn't healthy");
+  expect(titleOf("Photos", ["photos", "db"], ["photos"])).toBe(
+    "Photos isn't healthy",
+  );
+  expect(titleOf("Photos", ["web", "db"], ["db"])).toBe(
+    "Db in Photos isn't healthy",
+  );
+  expect(titleOf("Photos", ["web", "db"], ["web", "db"])).toBe(
+    "Photos isn't healthy",
+  );
+});
+
+function appWith(name: string, parts: string[]) {
+  return {
+    id: `home/${name.toLowerCase()}`,
+    name,
+    links: [],
+    services: parts.map((part) => ({
+      name: part,
+      image: "example",
+      state: "running" as const,
+    })),
+  };
+}
+
+test("an alert about a machine says in its title how full or busy it is", () => {
+  const alert = (type: string, data: object) => ({
     ts: 0,
     level: "WARNING",
     target: { type: "Server", id: "s1" },
-    data: { type, data: { used_gb: total_gb / 2, total_gb } },
+    data: { type, data },
   });
   const found = translateAlerts(
     [
-      alert("ServerDisk", 252),
-      alert("ServerDisk", 3725),
-      alert("ServerMem", 32),
+      alert("ServerDisk", { used_gb: 900, total_gb: 1000 }),
+      alert("ServerMem", { used_gb: 30, total_gb: 32 }),
+      alert("ServerCpu", { percentage: 97.4 }),
     ] as never,
     {
       machines: new Map([["s1", { id: "home", name: "Home server" }]]),
       apps: new Map(),
     },
   );
-  expect(found.map(({ text }) => text)).toEqual([
-    "50% of 271 GB is used.",
-    "50% of 4 TB is used.",
-    "50% of 32 GB is used.",
+  expect(found.map(({ title }) => title)).toEqual([
+    "The disk in Home server is 90% full",
+    "Home server is using 94% of its memory",
+    "Home server is using 97% of its processor",
   ]);
 });
 

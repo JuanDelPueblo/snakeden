@@ -28,6 +28,8 @@ A screen does not deal with lost connections. The shell says that the connection
 
 `useProblems()` lists what is wrong now, most serious first. One cause gives one entry: an offline machine takes the place of everything that follows from it, and an alert takes the place of the state it is about. Use it wherever problems are shown or counted, so that Home, Activity and the badge in the navigation always agree. It has more than the alerts, for example failed automations. Unread messages alone only give the badge a dot.
 
+The title of a problem must be enough on its own, because `ProblemList` shows nothing else for an entry that leads to another page. Name the thing and what is wrong with it, for example "Prowlarr in Media is stopped" and not "Media has a problem". `text` is for a reason or a next step that the title has no room for. Leave it out when it would only repeat the title. The page behind the link shows it.
+
 ## Change something
 
 - `useAction(path)` is for a plain button. It gives `run(body)` and `pending`, and shows a toast when the den refuses.

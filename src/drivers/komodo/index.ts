@@ -16,8 +16,9 @@ import {
   requestProblem,
 } from "./api.ts";
 import type { KnownApp } from "./apps.ts";
-import { changeApp, finish, runAutomation } from "./changes.ts";
+import { changeApp, finish, installVersion, runAutomation } from "./changes.ts";
 import { translateSync } from "./config.ts";
+import type { ConfigRepo } from "./files.ts";
 import { readableName } from "./labels.ts";
 import { followLogs } from "./logs.ts";
 import { createReader, type MachineEntry } from "./read.ts";
@@ -28,6 +29,8 @@ type Options = {
   key: string;
   secret: string;
   machines: MachineEntry[];
+  /** Set when new versions are proposed there. Without it, nothing asks for the files of apps. */
+  repo?: ConfigRepo;
 };
 
 /**
@@ -54,11 +57,13 @@ export function komodoDriver(
   startingInterval = 5000,
 ): AppsDriver {
   const client = connect(options.url, options.key, options.secret);
-  const reader = createReader(client, options.machines, () => {
+  const { machines, repo } = options;
+  const onNews = () => {
     readSoon("apps");
     // Its changes carry the names of apps, which may have been missing.
     readSoon("config");
-  });
+  };
+  const reader = createReader(client, machines, onNews, undefined, repo);
   /** In the time of `performance.now()`, because the clock of a computer can be set back. */
   const due: Record<Part, number> = { apps: 0, automations: 0, config: 0 };
   let wake = () => {};
@@ -189,11 +194,25 @@ export function komodoDriver(
       }
     },
 
-    async changeApp(appId, action, progress) {
+    async changeApp(appId, action, progress, version) {
+      const app = findApp(appId);
       try {
-        await changeApp(client, findApp(appId), action, progress);
+        await (version && repo
+          ? installVersion(client, repo, app, version, progress)
+          : changeApp(client, app, action, progress));
       } finally {
         readSoon("apps");
+      }
+    },
+
+    async checkFiles(appId) {
+      const app = reader.knownApps().find(({ id }) => id === appId);
+      if (!app) return;
+      try {
+        await client.write("RefreshStackCache", { stack: app.komodoName });
+        readSoon("apps");
+      } catch {
+        // The last answer stays, and an update asks again before it changes anything.
       }
     },
 

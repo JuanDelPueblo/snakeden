@@ -12,6 +12,7 @@ import type { AppAction, Machine } from "../../core/types.ts";
 import {
   buildHomelab,
   cleanUpProblem,
+  fileOf,
   home,
   type Homelab,
   setAppState,
@@ -21,6 +22,7 @@ import {
 } from "./homelab.ts";
 import { logLine, newestLine, untilLine } from "./logs.ts";
 import { messagesDriver, sampleTopics } from "./messages.ts";
+import { updatesDriver } from "./updates.ts";
 
 /**
  * A pretend homelab for development and tests. `pace` stretches or shortens every wait, so that
@@ -42,17 +44,26 @@ export function sampleHomelab(
     drivers: [
       appsDriver(homelab, wait),
       storageDriver(homelab, wait),
+      ...(kind === "empty" ? [] : [updatesDriver(homelab, wait)]),
       ...(kind === "empty" ? [] : [messagesDriver(kind, receive, wait)]),
     ],
     topics: kind === "empty" ? [] : sampleTopics,
   };
 }
 
-type Wait = (ms: number) => Promise<void>;
+export type Wait = (ms: number) => Promise<void>;
 
 function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
   let report: Report = () => {};
-  const reportApps = () => report({ apps: homelab.apps.map(withActions) });
+  const reportApps = () =>
+    report({
+      apps: homelab.apps.map((app) => withActions(app, homelab.proposals)),
+      appFiles: homelab.apps.map(({ id }) => ({
+        appId: id,
+        files: [fileOf(id)],
+        undeployed: homelab.undeployed.get(id),
+      })),
+    });
   const reportAutomations = () =>
     report({ automations: homelab.automations.map((one) => ({ ...one })) });
   const reportConfig = () =>
@@ -99,7 +110,9 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
       }
     },
 
-    async changeApp(appId, action, progress) {
+    async checkFiles() {},
+
+    async changeApp(appId, action, progress, version) {
       const app = findApp(appId);
       const stop = async () => {
         progress.step("Stopping");
@@ -138,14 +151,25 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
         },
         update: async () => {
           const wasStopped = app.state === "stopped";
+          if (version) {
+            await version.accept();
+            progress.step("Waiting until the new version arrives");
+            await wait(1500);
+          }
           progress.step("Downloading the new version");
           await wait(3000);
           app.updateAvailable = false;
+          homelab.undeployed.delete(app.id);
+          for (const service of app.services) {
+            service.image = version?.images[service.name] ?? service.image;
+          }
           if (wasStopped) reportApps();
           else {
             await stop();
             await start();
           }
+          version?.arrived();
+          reportApps();
         },
       };
       await run[action]();

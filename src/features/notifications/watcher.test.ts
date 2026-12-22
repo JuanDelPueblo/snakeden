@@ -314,9 +314,7 @@ test("a change that is stuck is news once, and so is its end", () => {
   expect(heard).toEqual([
     "Updating home-server/wiki is taking longer than usual",
   ]);
-  expect(page()).toMatchObject([
-    { appId: app, text: "Check home-server/wiki.", read: false },
-  ]);
+  expect(page()).toMatchObject([{ appId: app, read: false }]);
   expect(page()[0]).not.toHaveProperty("isOngoing");
 
   // Its end takes the place of that, however old the change is.
@@ -350,7 +348,7 @@ test("an automation that fails on its schedule is news, once per failure", () =>
   pass(20);
   watcher = newWatcher();
   pass(minutes(10));
-  expect(heard).toEqual(["Backup failed"]);
+  expect(heard).toEqual(['Automation "Backup" failed']);
   expect(page()).toMatchObject([
     { source: "automations", level: "warning", text: "The disk is full." },
   ]);
@@ -363,7 +361,10 @@ test("an automation that fails on its schedule is news, once per failure", () =>
   pass(5);
   state.automations = [{ ...backup, lastRun: started }];
   pass(minutes(5));
-  expect(heard).toEqual(["Backup failed", "Backup failed"]);
+  expect(heard).toEqual([
+    'Automation "Backup" failed',
+    'Automation "Backup" failed',
+  ]);
   // Like any news about the same thing, it takes the place of the last one.
   expect(page()).toMatchObject([{ at: started.at, read: false }]);
 
@@ -390,7 +391,7 @@ test("a run that was started here isn't told a second time as an automation", ()
   // The next one failed on its schedule.
   lastRun.at = new Date(now).toISOString();
   pass(5);
-  expect(heard.slice(1)).toEqual(["Backup failed"]);
+  expect(heard.slice(1)).toEqual(['Automation "Backup" failed']);
 });
 
 test("a run that goes on after the den restarted is news when it fails", () => {
@@ -405,7 +406,7 @@ test("a run that goes on after the den restarted is news when it fails", () => {
   const lastRun = { at: interrupted.startedAt, succeeded: false };
   state.automations = [{ ...backup, running: false, lastRun }];
   pass(minutes(10));
-  expect(heard.slice(1)).toEqual(["Backup failed"]);
+  expect(heard.slice(1)).toEqual(['Automation "Backup" failed']);
 });
 
 test("an app that doesn't get well after a failed change is one cause", () => {

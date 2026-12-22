@@ -30,7 +30,7 @@ const views = {
   },
   updates: {
     label: "Updates",
-    shows: (app: App) => app.updateAvailable,
+    shows: (app: App) => app.updateAvailable || app.updates !== undefined,
     none: "Every app is up to date",
   },
 };
@@ -174,6 +174,7 @@ function AppList({ apps }: { apps: App[] }) {
                 app={app}
                 machine={machines.find(({ id }) => id === app.machineId)}
                 pattern={searchPattern(wanted)}
+                explainsUpdate={show === "updates"}
               />
             ))}
           </List>

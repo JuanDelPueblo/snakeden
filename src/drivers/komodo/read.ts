@@ -13,6 +13,7 @@ import {
 import { translateAutomations } from "./automations.ts";
 import { lastFailure } from "./changes.ts";
 import { type ConfigNames, translateSync } from "./config.ts";
+import { composeFiles, type ConfigRepo, findUndeployed } from "./files.ts";
 import type { Labels } from "./labels.ts";
 
 export type MachineEntry = { id: string; name: string; komodoServer: string };
@@ -30,11 +31,12 @@ export function createReader(
   onNews: () => void,
   /** Details that arrive within this time are in the first report, so that no name changes on screen. */
   patienceMs = 3000,
+  repo?: ConfigRepo,
 ) {
   let apps: KnownApp[] = [];
   let automations: Automation[] = [];
   let servers: Types.ServerListItem[] = [];
-  const appsByKomodoId = new Map<string, { id: string; name: string }>();
+  const appsByKomodoId = new Map<string, (typeof apps)[number]>();
   /** Why the last run of an automation failed, by its id and the time of that run. */
   const failures = new Map<string, string | undefined>();
   const checkedAt = new Map<string, string>();
@@ -56,15 +58,25 @@ export function createReader(
   const missingSince = new Map<string, string>();
 
   async function readApps(): Promise<DriverUpdate> {
-    const [serverList, stacks, services, deployments, containers, { alerts }] =
-      await Promise.all([
-        client.read("ListServers", all),
-        client.read("ListStacks", all),
-        client.read("ListAllStackServices", all),
-        client.read("ListDeployments", all),
-        client.read("ListAllContainers", all),
-        client.read("ListAlerts", { query: { resolved: false } }),
-      ]);
+    const [
+      serverList,
+      stacks,
+      services,
+      deployments,
+      containers,
+      { alerts },
+      fullStacks,
+      gitRepos,
+    ] = await Promise.all([
+      client.read("ListServers", all),
+      client.read("ListStacks", all),
+      client.read("ListAllStackServices", all),
+      client.read("ListDeployments", all),
+      client.read("ListAllContainers", all),
+      client.read("ListAlerts", { query: { resolved: false } }),
+      repo ? client.read("ListFullStacks", all) : [],
+      repo ? client.read("ListFullRepos", all) : [],
+    ]);
     servers = serverList;
     const usesSwarm = [...stacks, ...deployments].some(
       ({ info }) => info.swarm_id !== "",
@@ -128,6 +140,21 @@ export function createReader(
           apps: appsByKomodoId,
         }),
       ],
+      ...(repo && {
+        appFiles: stacks.flatMap((stack) => {
+          const app = appsByKomodoId.get(stack.id);
+          const { config = {}, info } =
+            fullStacks.find(({ name }) => name === stack.name) ?? {};
+          const linked = gitRepos.find(
+            ({ _id }) => _id?.$oid === stack.info.linked_repo,
+          );
+          const files = composeFiles(repo, stack.info, config, linked);
+          if (files.length === 0 || stack.template) return [];
+          // An app that the den doesn't show still uses its files.
+          const undeployed = findUndeployed(repo, stack.info, config, info);
+          return [{ appId: app?.id ?? stack.id, files, undeployed }];
+        }),
+      }),
     };
   }
 

@@ -267,6 +267,102 @@ test("actions that a target doesn't offer are refused", async () => {
   }
 });
 
+test("an update accepts exactly the version that the person saw", async () => {
+  const id = "home-server/jellyfin";
+  const find = ({ apps = [] }: Partial<DenState>, name = id) =>
+    apps.find((app) => app.id === name);
+  const before = await until((state) => Boolean(find(state)?.updates));
+  const { id: update, commit } = find(before)!.updates![0]!;
+  const notes = await get(
+    `/api/apps/notes?${new URLSearchParams({ id, update })}`,
+  );
+  expect(await notes.json()).toEqual({
+    notes: expect.stringContaining("10.11.5"),
+  });
+
+  const action = { id, action: "update" };
+  const other = find(before, "home-server/nextcloud")!.updates![0]!;
+  for (const body of [
+    action,
+    { ...action, update: { id: update } },
+    { ...action, update: { id: update, commit: "0000000" } },
+    { ...action, update: { id: other.id, commit: other.commit } },
+  ]) {
+    const response = await post("/api/apps/action", body);
+    expect([body, response.status]).toEqual([body, 409]);
+  }
+  const failing = find(before, "cloud-server/miniflux")!.updates![0]!;
+  const refused = await post("/api/apps/action", {
+    id: "cloud-server/miniflux",
+    action: "update",
+    update: { id: failing.id, commit: failing.commit },
+  });
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toEqual({
+    problem: expect.stringContaining("One of its checks failed."),
+  });
+
+  const response = await post("/api/apps/action", {
+    ...action,
+    update: { id: update, commit },
+  });
+  const operation = (await response.json()) as Operation;
+  expect(operation.title).toBe("Update Jellyfin to 10.11.5");
+  const after = await until(
+    (state) =>
+      find(state)?.updates === undefined &&
+      state.operations?.find((one) => one.id === operation.id)?.status !==
+        "running",
+  );
+  expect(find(after)).toMatchObject({
+    updateAvailable: false,
+    services: [{ image: "jellyfin/jellyfin:10.11.5" }],
+  });
+  expect(after.operations.find((one) => one.id === operation.id)).toMatchObject(
+    { status: "succeeded" },
+  );
+});
+
+test("a version on hold leaves an app its own update", async () => {
+  const id = "cloud-server/miniflux";
+  const find = ({ apps = [] }: Partial<DenState>) =>
+    apps.find((app) => app.id === id);
+  const before = find(await until((state) => Boolean(find(state)?.updates)))!;
+  expect(before.updateAvailable).toBe(false);
+  const response = await post("/api/apps/action", { id, action: "update" });
+  const operation = (await response.json()) as Operation;
+  expect(operation.title).toBe("Update Miniflux");
+  const after = await until(({ operations = [] }) =>
+    operations.some(
+      (one) => one.id === operation.id && one.status === "succeeded",
+    ),
+  );
+  expect(find(after)).toMatchObject({
+    services: before.services.map(({ image }) => ({ image })),
+    updates: before.updates!,
+  });
+});
+
+test("nobody installs other changes in Git without having seen them", async () => {
+  const id = "home-server/nextcloud";
+  const find = ({ apps = [] }: Partial<DenState>) =>
+    apps.find((app) => app.id === id);
+  const app = find(await until((state) => Boolean(find(state)?.otherChanges)))!;
+  const { id: update, commit } = app.updates![0]!;
+  const action = { id, action: "update", update: { id: update, commit } };
+  for (const body of [action, { ...action, otherChanges: "older" }]) {
+    const response = await post("/api/apps/action", body);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      problem:
+        "Git has other changes for Nextcloud by now. Look at them and update again.",
+    });
+  }
+  const seen = { ...action, otherChanges: app.otherChanges!.id };
+  expect((await post("/api/apps/action", seen)).status).toBe(200);
+  await until((state) => find(state)?.updates === undefined);
+});
+
 test("config changes from another commit than the person saw aren't applied", async () => {
   const response = await post("/api/config/apply", {
     id: "homelab-config",

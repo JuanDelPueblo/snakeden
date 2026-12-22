@@ -1,0 +1,148 @@
+import { Problem } from "../../core/drivers.ts";
+import { certificateProblem } from "../certificates.ts";
+
+export type Pull = {
+  number: number;
+  html_url: string;
+  state: "open" | "closed";
+  draft?: boolean;
+  body: string | null;
+  user: { login: string } | null;
+  head: { sha: string; repo: { full_name: string } | null };
+  base: { ref: string; repo: { full_name: string } };
+};
+
+/** Only the answer about a single pull request has these. */
+export type PullDetails = Pull & {
+  merged: boolean;
+  /** Null while GitHub is still working it out. */
+  mergeable: boolean | null;
+  /** The REST documentation doesn't list the values. GraphQL has them as `MergeStateStatus`. */
+  mergeable_state: string;
+};
+
+export type Comparison = {
+  merge_base_commit: { sha: string };
+  commits: { sha: string; commit: { committer: { date?: string } | null } }[];
+  files?: { filename: string; status: string }[];
+};
+
+export type Client = ReturnType<typeof connect>;
+
+const requestTimeout = 30_000;
+const rights =
+  "It needs Contents (read and write), Pull requests, Commit statuses and Actions (read) for this repository.";
+
+/** A request that GitHub refused, or that never got an answer. */
+export class RequestError extends Error {
+  override name = "RequestError";
+  constructor(
+    message: string,
+    /** Undefined when no answer came. */
+    readonly status?: number,
+    readonly isRateLimit = false,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+  }
+
+  /** Nobody knows whether GitHub did what it was asked to. */
+  get isLost(): boolean {
+    return this.status === undefined || this.status >= 500;
+  }
+}
+
+/** An answer that breaks off says no more than none. */
+const whole = <T>(reading: Promise<T>): Promise<T> =>
+  reading.catch((error: unknown) => {
+    throw new RequestError("No answer", undefined, false, { cause: error });
+  });
+
+/** Asks GitHub about one repository. */
+export function connect(api: string, repo: string, token: string) {
+  async function request(
+    path: string,
+    { accept = "application/vnd.github+json", ...options }: Options = {},
+  ): Promise<Response> {
+    let response: Response;
+    try {
+      response = await fetch(`${api}/repos/${repo}${path}`, {
+        ...options,
+        headers: {
+          Accept: accept,
+          Authorization: `Bearer ${token}`,
+          "User-Agent": "SnakeDen",
+          "X-GitHub-Api-Version": "2026-03-10",
+        },
+        signal: AbortSignal.timeout(requestTimeout),
+      });
+    } catch (error) {
+      throw new RequestError("No answer", undefined, false, { cause: error });
+    }
+    if (response.ok) return response;
+    // Something between the den and GitHub may answer without any JSON.
+    const reply = (await response.json().catch(() => undefined)) as
+      { message?: string } | undefined | null;
+    const { headers, status } = response;
+    throw new RequestError(
+      reply?.message ?? "",
+      status,
+      status === 429 ||
+        (status === 403 &&
+          (headers.has("retry-after") ||
+            headers.get("x-ratelimit-remaining") === "0" ||
+            // The second limit may have only this text.
+            /rate limit/i.test(reply?.message ?? ""))),
+    );
+  }
+  type Options = { accept?: string; method?: string; body?: string };
+
+  return {
+    get: async <T>(path: string) =>
+      (await whole((await request(path)).json())) as T,
+    file: async (path: string, ref: string) => {
+      const address = path.split("/").map(encodeURIComponent).join("/");
+      const response = await request(
+        `/contents/${address}?${new URLSearchParams({ ref })}`,
+        { accept: "application/vnd.github.raw+json" },
+      );
+      return whole(response.text());
+    },
+    put: async <T>(path: string, body: unknown) =>
+      (await whole(
+        (
+          await request(path, { method: "PUT", body: JSON.stringify(body) })
+        ).json(),
+      )) as T,
+  };
+}
+
+/** Says why GitHub can't be read, or why it refused one request. */
+export function requestProblem(error: unknown, repo: string): Problem {
+  if (error instanceof Problem) return error;
+  if (!(error instanceof RequestError)) throw error;
+  const { status, message, cause, isRateLimit } = error;
+  const text = () => {
+    if (isRateLimit) {
+      return "GitHub wants fewer requests. SnakeDen asks again in a few minutes.";
+    }
+    switch (status) {
+      case undefined:
+        return (
+          certificateProblem("GitHub", (cause as { code?: unknown })?.code) ??
+          "GitHub doesn't answer. Check that this machine can reach the internet."
+        );
+      case 401:
+        return "GitHub doesn't accept the token. It may have expired. Create a new one and put it in GITHUB_TOKEN.";
+      case 403:
+        return `The GitHub token isn't allowed to do this. ${rights}`;
+      case 404:
+        return `The GitHub token can't see ${repo}. Check the name in the machine list and the repositories that the token is for.`;
+      default:
+        return status >= 500
+          ? "GitHub has a problem of its own. Try again in a moment."
+          : `GitHub refused this. It says: ${message}`;
+    }
+  };
+  return new Problem(text(), 502, { cause: error });
+}

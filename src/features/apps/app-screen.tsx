@@ -29,8 +29,9 @@ import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, machinePath } from "@/web/paths.ts";
 import { describeTrouble, useAppsOutdated } from "@/web/problems.ts";
 import { actionsOf, actionWords, useAppChange } from "./actions.ts";
-import { readImage, serviceRows } from "./describe.ts";
+import { readImage, serviceRows, updateLabel } from "./describe.ts";
 import { LogPanel } from "./log-panel.tsx";
+import { UpdatesCard } from "./updates.tsx";
 
 const back = { href: "/apps", label: "Apps" };
 
@@ -139,6 +140,7 @@ function AppPage({ app }: { app: App }) {
                   : readImage(app.services[0]?.image ?? "").version
               }
             />
+            <UpdatesCard app={app} />
             {showsServices && (
               <ServicesCard rows={rows} isOffline={isOffline} />
             )}
@@ -223,10 +225,18 @@ function AppState({
       state={
         <>
           <StateBadge state={app.state} isOffline={isOffline} isOld={isOld} />
-          {app.updateAvailable && (
+          {(app.updateAvailable || app.updates) && (
             <span className="inline-flex items-center gap-1.5">
-              <CircleArrowUpIcon aria-hidden className="size-4 text-primary" />
-              Update ready
+              <CircleArrowUpIcon
+                aria-hidden
+                className={cn(
+                  "size-4",
+                  app.updateAvailable
+                    ? "text-primary"
+                    : "text-muted-foreground",
+                )}
+              />
+              {updateLabel(app)}
             </span>
           )}
         </>

@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { Driver } from "./drivers.ts";
+import type { Driver, DriverUpdate } from "./drivers.ts";
 import { logError } from "./log.ts";
 import { Operations } from "./operations.ts";
 import { LiveState } from "./state.ts";
@@ -18,7 +18,20 @@ export function startDen(
 ): Den {
   const state = new LiveState(options.machines, options.drivers);
   const operations = new Operations(options.database, state);
-  for (const driver of options.drivers) void keepRunning(driver, state, signal);
+  /** The apps that were asked about since the last look at the proposed versions. */
+  const checked = new Set<string>();
+  /** An update installs whatever else Git has for the app, so that has to be known before it. */
+  function checkFiles({ updates }: DriverUpdate) {
+    if (updates) checked.clear();
+    for (const { id, updates } of state.read().apps) {
+      if (!updates || checked.has(id)) continue;
+      checked.add(id);
+      void state.find("apps", id)?.driver.checkFiles(id);
+    }
+  }
+  for (const driver of options.drivers) {
+    void keepRunning(driver, state, checkFiles, signal);
+  }
   return { state, operations };
 }
 
@@ -28,12 +41,15 @@ const restartMs = 10_000;
 async function keepRunning(
   driver: Driver,
   state: LiveState,
+  checkFiles: (update: DriverUpdate) => void,
   signal: AbortSignal,
 ): Promise<void> {
   while (!signal.aborted) {
     try {
       await driver.run((update) => {
-        if (!signal.aborted) state.report(driver.id, update);
+        if (signal.aborted) return;
+        state.report(driver.id, update);
+        checkFiles(update);
       }, signal);
       if (signal.aborted) return;
       throw new Error("The driver stopped by itself.");

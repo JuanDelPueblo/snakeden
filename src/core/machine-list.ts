@@ -7,6 +7,14 @@ export type MachineConfig = {
   truenas?: { url: string; username: string; certificateSha256?: string };
 };
 
+/** The repository that holds the config of all apps, where a bot proposes new versions. */
+export type GithubConfig = {
+  /** "owner/name" */
+  repo: string;
+  /** The account of the bot. */
+  bot: string;
+};
+
 type Table = Record<string, unknown>;
 
 const fingerprint = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/i;
@@ -27,6 +35,22 @@ export function parseMachines(toml: string): MachineConfig[] {
     if (repeated) throw new Error(`Two machines use "${repeated}".`);
   }
   return machines;
+}
+
+/** Reads the optional `[github]` table of the same file. */
+export function parseGithub(toml: string): GithubConfig | undefined {
+  const { github } = Bun.TOML.parse(toml) as Table;
+  if (github === undefined) return undefined;
+  const settings = github as Table;
+  const repo = text(settings, "repo", "[github]");
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+    throw new Error('[github]: write repo like "owner/name".');
+  }
+  const bot =
+    settings.bot === undefined
+      ? "renovate[bot]"
+      : text(settings, "bot", "[github]");
+  return { repo, bot };
 }
 
 function parseMachine(entry: Table, position: number): MachineConfig {

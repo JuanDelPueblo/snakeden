@@ -23,18 +23,23 @@ import {
 import { open } from "@/web/navigation.ts";
 import { appPath } from "@/web/paths.ts";
 import { actionsOf, actionWords, useAppChange } from "./actions.ts";
+import { nextUpdate, updateLabel } from "./describe.ts";
 import { Marked } from "./marked.tsx";
+import { Versions } from "./updates.tsx";
 
 /** One app in the list of all apps. */
 export function AppRow({
   app,
   machine,
   pattern,
+  explainsUpdate = false,
 }: {
   app: App;
   machine?: Machine;
   /** What to highlight. */
   pattern?: RegExp;
+  /** Also say why an update is on hold. */
+  explainsUpdate?: boolean;
 }) {
   const { change, operation, busy, disabled } = useAppChange(app);
   const parts = partsOf(app);
@@ -44,6 +49,7 @@ export function AppRow({
   const isOffline = machine?.online === false;
   const actions = actionsOf(app);
   const { icon: UpdateIcon } = actionWords.update;
+  const update = nextUpdate(app) ?? app.updates?.[0];
 
   const isQuiet = app.state === "running" && !operation && !isOffline;
   const state = operation ? (
@@ -87,6 +93,8 @@ export function AppRow({
             )}
             <span className="min-w-0">{machineName}</span>
           </div>
+          {update && <Versions update={update} />}
+          {explainsUpdate && update?.problem && <div>{update.problem}</div>}
         </>
       }
       trailing={
@@ -99,8 +107,8 @@ export function AppRow({
       }
       actions={
         <div className="flex items-center justify-end gap-2 @3xl:w-34">
-          {app.updateAvailable &&
-            (actions.includes("update") || busy ? (
+          {(app.updateAvailable || app.updates) &&
+            ((app.updateAvailable && actions.includes("update")) || busy ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -113,7 +121,7 @@ export function AppRow({
                 <span className="max-[25rem]:hidden">Update</span>
               </Button>
             ) : (
-              <span className="text-muted-foreground">Update ready</span>
+              <span className="text-muted-foreground">{updateLabel(app)}</span>
             ))}
           <DropdownMenu>
             <DropdownMenuTrigger

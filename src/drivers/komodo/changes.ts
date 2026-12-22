@@ -1,6 +1,13 @@
 import type { Types } from "komodo_client";
-import { Problem, type Progress } from "../../core/drivers.ts";
+import {
+  moreChanges,
+  type NewVersion,
+  Problem,
+  type Progress,
+  type Undeployed,
+} from "../../core/drivers.ts";
 import type { AppAction } from "../../core/types.ts";
+import { imageChanges } from "../github/versions.ts";
 import {
   type Client,
   isLost,
@@ -10,9 +17,18 @@ import {
   statusOf,
 } from "./api.ts";
 import type { KnownApp } from "./apps.ts";
+import {
+  changedFiles,
+  composeFiles,
+  type ConfigRepo,
+  findUndeployed,
+} from "./files.ts";
 
 /** Core needs a few seconds to restart, and longer after an update of its own. */
 const longestSilence = 3 * 60_000;
+/** How long a new commit may take to arrive, and an app to pass its own health check. */
+const longestArrival = 3 * 60_000;
+const longestRecovery = 10 * 60_000;
 
 export async function changeApp(
   client: Client,
@@ -23,6 +39,182 @@ export async function changeApp(
   if (!app.actions.includes(action)) {
     throw new Problem(`${app.name} can't do that right now.`, 409);
   }
+  await runAction(client, app, action, progress);
+  if (
+    action === "stop" ||
+    app.swarm ||
+    (action === "restart" && app.runsKomodo)
+  )
+    return;
+  progress.step("Checking that it keeps running");
+  await checkKeepsRunning(client, app);
+}
+
+/** Puts a new version into Git, lets Komodo fetch it from there, and starts it. */
+export async function installVersion(
+  client: Client,
+  repo: ConfigRepo,
+  app: KnownApp,
+  version: NewVersion,
+  progress: Progress,
+): Promise<void> {
+  // The last look at the app can be older than a change in Komodo, and a merge can't be called back.
+  if (!app.actions.includes("update")) {
+    throw new Problem(`${app.name} can't be updated right now.`, 409);
+  }
+  const stack = app.komodoName;
+  const readFiles = async () => {
+    const stacks = await client.read("ListStacks", { limit: 0 });
+    const item = stacks.find(({ name }) => name === stack);
+    if (!item) return undefined;
+    await client.write("RefreshStackCache", { stack });
+    const { config, info } = await client.read("GetStack", { stack });
+    const linked = config?.linked_repo
+      ? await client.read("GetRepo", { repo: config.linked_repo })
+      : undefined;
+    return {
+      files: composeFiles(repo, item.info, config, linked),
+      undeployed: config && findUndeployed(repo, item.info, config, info),
+      contents: info?.remote_contents,
+    };
+  };
+  const own = await readFiles().catch((error: unknown) => {
+    throw requestProblem(error);
+  });
+  if (!version.files.every((file) => own?.files.includes(file))) {
+    throw new Problem(
+      `${app.name} isn't made from this file in Git anymore, so this version isn't for it.`,
+      409,
+    );
+  }
+
+  const undeployed = own?.undeployed;
+  if (
+    undeployed &&
+    undeployed.id !== version.undeployed &&
+    !isOnly(version, undeployed.images)
+  ) {
+    throw moreChanges(app.name);
+  }
+
+  await version.accept();
+  try {
+    progress.step("Waiting until the new version arrives");
+    const contents = await waitForVersion(client, stack, version);
+    // Komodo's look before the merge can be a few seconds old, and the merge takes some too.
+    const isMore = changedFiles(own?.contents, contents).some(
+      ({ before, after }) => {
+        const changes = imageChanges(before, after);
+        return !changes?.every(
+          ({ service, image }) => version.images[service] === image,
+        );
+      },
+    );
+    if (isMore) throw moreChanges(app.name);
+    await runAction(client, app, "update", progress);
+    await checkRunsVersion(client, app, version);
+  } catch (error) {
+    if (!(error instanceof Problem)) throw error;
+    throw new Problem(
+      `Git has the new version, but ${app.name} doesn't run it yet. ${error.message}`,
+      error.status,
+      { cause: error },
+    );
+  }
+  version.arrived();
+  if (app.swarm) return;
+  progress.step("Checking that it's healthy");
+  await checkKeepsRunning(client, app);
+  await waitUntilHealthy(client, app);
+}
+
+/** Whether these versions are nothing but the one that is being installed. */
+const isOnly = ({ images }: NewVersion, found: Undeployed["images"]) =>
+  found !== undefined &&
+  Object.entries(found).every(([service, image]) => images[service] === image);
+
+/** Komodo looks at Git only now and then, unless it is asked to. Resolves to the files that it found. */
+async function waitForVersion(
+  client: Client,
+  stack: string,
+  { images }: NewVersion,
+) {
+  const end = Date.now() + longestArrival;
+  let problem = "";
+  while (Date.now() < end) {
+    try {
+      await client.write("RefreshStackCache", { stack });
+      const { info } = await client.read("GetStack", { stack });
+      // The files say more than the id of the commit, because others may have come after it.
+      const services = info?.latest_services ?? [];
+      const has = Object.entries(images).every(([service, image]) =>
+        services.some(
+          (one) => one.service_name === service && one.image === image,
+        ),
+      );
+      if (has) return info?.remote_contents;
+      problem = usefulPart(info?.remote_errors?.[0]?.contents ?? "");
+    } catch (error) {
+      if (!isPassing(error)) throw requestProblem(error);
+    }
+    await Bun.sleep(3000);
+  }
+  throw new Problem(
+    `Komodo doesn't see it in Git. ${problem ? `It says: ${problem}` : "Check the Git account in Komodo."}`,
+  );
+}
+
+/** The files can be right and the app still be the old one, for example when Komodo has its own copy. */
+async function checkRunsVersion(
+  client: Client,
+  app: KnownApp,
+  { images }: NewVersion,
+) {
+  if (app.swarm) return;
+  const services = await client
+    .read("ListStackServices", { stack: app.komodoName })
+    .catch(unknown);
+  for (const { service, container } of services ?? []) {
+    const image = images[service];
+    if (!image || !container) continue;
+    const now = await inspect(client, app.server, container.name);
+    if (now?.Config?.Image && now.Config.Image !== image) {
+      throw new Problem(`${service} still runs ${now.Config.Image}.`);
+    }
+  }
+}
+
+/** Only parts with a health check of their own can say whether they are healthy. */
+async function waitUntilHealthy(client: Client, app: KnownApp) {
+  const names = await containerNames(client, app).catch(unknown);
+  const end = Date.now() + longestRecovery;
+  for (const name of names ?? []) {
+    for (;;) {
+      const container = await inspect(client, app.server, name);
+      const { Status, Log = [] } = container?.State?.Health ?? {};
+      if (Status === "unhealthy") {
+        const said = usefulPart(Log.at(-1)?.Output ?? "");
+        throw new Problem(
+          `${app.name} runs the new version, but isn't healthy. ${said ? `It says: ${said}` : "Look at its logs."}`,
+        );
+      }
+      if (Status !== "starting") break;
+      if (Date.now() > end) {
+        throw new Problem(
+          `${app.name} runs the new version, but still isn't ready after 10 minutes. Look at its logs.`,
+        );
+      }
+      await Bun.sleep(2000);
+    }
+  }
+}
+
+async function runAction(
+  client: Client,
+  app: KnownApp,
+  action: AppAction,
+  progress: Progress,
+): Promise<void> {
   const run = (start: () => Promise<Types.Update>) => finish(client, start);
   const isStack = app.source === "stack";
   const stack = app.komodoName;
@@ -103,10 +295,6 @@ export async function changeApp(
       );
       break;
   }
-
-  if (app.swarm) return;
-  progress.step("Checking that it keeps running");
-  await checkKeepsRunning(client, app);
 }
 
 /**

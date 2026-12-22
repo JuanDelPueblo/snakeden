@@ -1,4 +1,4 @@
-import type { App, AppAction, AppService } from "@/core/types.ts";
+import type { App, AppAction, AppService, AppUpdate } from "@/core/types.ts";
 import { joinNames, type Part, partsOf } from "@/web/apps.ts";
 
 /**
@@ -22,6 +22,50 @@ export function alsoAffected(app: App, action: AppAction): string | undefined {
 /** Whether an action takes something away from people who use the app right now. */
 export function interrupts(app: App, action: AppAction): boolean {
   return action !== "start" && app.state !== "stopped";
+}
+
+/** The proposed version that "Update app" installs, if there is one without a problem. */
+export const nextUpdate = (app: App): AppUpdate | undefined =>
+  app.updates?.find(({ problem }) => problem === undefined);
+
+/** Next to the name of an app: whether an update is there, and whether it can be made. */
+export function updateLabel(app: App): string {
+  if (nextUpdate(app)?.accepted) return "Update unfinished";
+  return app.updateAvailable ? "Update ready" : "Update on hold";
+}
+
+/** What someone agrees to with an update, for the question before it. */
+export function aboutUpdate(
+  app: App,
+  update: AppUpdate | undefined,
+): string | undefined {
+  const about = update ? describeUpdate(update) : describeHeld(app);
+  const others = app.otherChanges && otherChangesText;
+  return [about, others].filter(Boolean).join(" ") || undefined;
+}
+
+export const otherChangesText =
+  "Git also has other changes for this app. They'll be installed too.";
+
+function describeHeld(app: App): string | undefined {
+  const held = app.updates?.flatMap(({ changes }) =>
+    changes.map(({ to }) => to),
+  );
+  if (!held) return undefined;
+  const names = [...new Set(held)];
+  return `This installs the version that Git has now. ${joinNames(names)} ${names.length === 1 ? "stays" : "stay"} on hold.`;
+}
+
+function describeUpdate({ changes, major }: AppUpdate): string {
+  const [change, ...others] = changes;
+  const step =
+    change &&
+    others.every(({ from, to }) => change.from === from && change.to === to)
+      ? `From ${change.from} to ${change.to}.`
+      : `${changes.map(({ service, to }) => `${service} to ${to}`).join(", ")}.`;
+  return major
+    ? `${step} This is a major version, so it can change how the app works.`
+    : step;
 }
 
 /** An app that someone stopped on purpose is fine. */

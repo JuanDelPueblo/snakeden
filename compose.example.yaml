@@ -30,6 +30,8 @@ services:
       NTFY_URL: https://ntfy.example.com
       NTFY_TOKEN: $NTFY_TOKEN
       NTFY_TOPICS: homelab,backups
+      # Only with [github] in machines.toml.
+      # GITHUB_TOKEN: $GITHUB_TOKEN
       # Only if Komodo or ntfy have a certificate from an authority of your own. Mount its file too.
       # NODE_EXTRA_CA_CERTS: /config/ca.crt
     volumes:
