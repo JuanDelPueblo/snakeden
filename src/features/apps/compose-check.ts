@@ -55,10 +55,11 @@ function words(text: string): Set<string> {
 
 const yamlMistakes: Record<string, string> = {
   BAD_ALIAS: "This refers to an anchor that doesn't exist.",
-  BAD_INDENT: "The spaces at the start of this line don't fit the lines above.",
+  BAD_INDENT:
+    "This line isn't indented like the ones above, or a bracket is still open.",
   BLOCK_AS_IMPLICIT_KEY:
-    "The spaces here and in the next line don't fit together.",
-  DUPLICATE_KEY: "This name is there twice.",
+    "This value needs quotes, or the next line isn't indented correctly.",
+  DUPLICATE_KEY: "This name is used twice.",
   MISSING_CHAR: "A quote, a bracket or a colon is missing here.",
   TAB_AS_INDENT: "This line starts with a tab. Use spaces.",
 };
@@ -86,12 +87,12 @@ function check(files: File[]): Mistake[] {
       // For example an alias without an anchor, or one that would grow without an end.
       mistakes.push({
         file,
-        text: "Its anchors and aliases can't be resolved.",
+        text: "The aliases in this file can't be resolved.",
       });
       continue;
     }
     if (!isData(data)) {
-      mistakes.push({ file, text: "It needs a list of services." });
+      mistakes.push({ file, text: "The file needs a list of services." });
       continue;
     }
     const report: Report = (path, sentence) =>
@@ -123,7 +124,10 @@ function check(files: File[]): Mistake[] {
     isWhole &&
     all.every((data) => !data.services && !data.include)
   ) {
-    mistakes.push({ file: first.file, text: "It needs a list of services." });
+    mistakes.push({
+      file: first.file,
+      text: "The file needs a list of services.",
+    });
   }
   return mistakes;
 }
@@ -137,7 +141,7 @@ type Known = Record<
 function checkFile(data: Data, known: Known, report: Report) {
   for (const key of Object.keys(data)) {
     if (!topKeys.has(key) && !key.startsWith("x-")) {
-      report([key], `Compose doesn't know "${key}".`);
+      report([key], `"${key}" isn't allowed here.`);
     }
   }
   checkDollars(data, [], report);
@@ -173,7 +177,7 @@ function checkService(
 ) {
   for (const key of Object.keys(service)) {
     if (!serviceKeys.has(key) && !key.startsWith("x-")) {
-      report([key], `Compose doesn't know "${key}".`);
+      report([key], `"${key}" isn't allowed here.`);
     }
   }
   const hasSource = ["image", "build", "extends", "provider"].some(
@@ -186,7 +190,7 @@ function checkService(
     report(["image"], "This has to be the name of an image.");
   }
   if (isText(service.image) && /\s/.test(service.image)) {
-    report(["image"], "The name of an image has no spaces.");
+    report(["image"], "The name of an image can't have spaces.");
   }
   checkEnvironment(service.environment, report);
   checkVolumes(service.volumes, known, report);
@@ -207,7 +211,7 @@ function checkService(
       if (typeof one !== "string" || one.includes("$")) continue;
       if (known[kind].has(one)) continue;
       const place = Array.isArray(value) ? index : one;
-      report([key, place], `This file has no ${word} "${one}".`);
+      report([key, place], `There's no ${word} "${one}".`);
     }
   }
 }
@@ -236,7 +240,7 @@ function checkEnvironment(value: unknown, report: Report) {
   for (const [name, one] of Object.entries(value)) {
     if (name === "") report([at, name], "This setting needs a name.");
     else if (typeof one === "object" && one !== null) {
-      report([at, name], `The value of ${name} has to be a single text.`);
+      report([at, name], `The value of ${name} has to be text or a number.`);
     }
   }
 }
@@ -284,7 +288,7 @@ function checkVolumes(value: unknown, known: Known, report: Report) {
       }
       const clean = target.replace(/\/+$/, "");
       if (targets.has(clean)) {
-        report(path, `Two entries lead to ${target} in the app.`);
+        report(path, `Two folders lead to ${target} in the app.`);
       }
       targets.add(clean);
     }
@@ -315,6 +319,8 @@ function checkPorts(value: unknown, report: Report) {
     if (isData(entry)) {
       if (!("target" in entry)) {
         report(path, "This address needs a target.");
+      } else if (!/^\d+$|\$/.test(String(entry.target))) {
+        report(path, "The target of an address has to be a number.");
       }
       continue;
     }
@@ -334,7 +340,7 @@ function checkDollars(value: unknown, path: Path, report: Report) {
     if (rest.includes("${")) {
       report(
         path,
-        'After "${" there has to be the name of a value that is kept elsewhere. Write "$${" for the two characters.',
+        '"${" needs a name after it, as in "${NAME}". Write "$${" for the characters themselves.',
       );
     }
   } else if (Array.isArray(value)) {
@@ -415,24 +421,25 @@ function servicesIn(text: string): Data {
 }
 
 const secretName =
-  /(^|_)pass(_|$)|passw(or)?d|passphrase|pwd|secret|token|credential|(^|_|api|private|access|encryption)keys?(_|$)/i;
-const isPointer = /_(file|path|dir|url|id|length|expir\w*|ttl|enabled?)$/i;
+  /(^|_)pass(_|$)|passw(or)?d|passphrase|pwd|secret|token|credential|(^|_|api|private|access|encryption|license|master|signing)keys?(_|$)/i;
+const isHarmless =
+  /(^|_)(public|min|max)_|_(file|path|dir|url|id|length|expir\w*|ttl|enabled?)$/i;
 
 /**
  * The settings whose value would be readable in Git and wasn't before, by name. A value that is a name
- * of something kept elsewhere is fine.
+ * of something stored outside of Git is fine.
  */
 export function findExposed(files: File[], before: File[]): string[] {
   const old = new Set(valuesOf(before).map((one) => JSON.stringify(one)));
   const names = valuesOf(files)
     .filter((one) => !old.has(JSON.stringify(one)))
     .filter(({ name, value }) => {
-      const plain = value.replaceAll("$$", "").replace(nameBehindDollar, "");
-      if (plain === "" || /^(true|false|yes|no|on|off|null|\d)$/i.test(value)) {
+      const plain = plainPartOf(value);
+      if (plain === "" || /^(true|false|yes|no|on|off|null|\d)$/i.test(plain)) {
         return false;
       }
       return (
-        (secretName.test(name) && !isPointer.test(name)) ||
+        (secretName.test(name) && !isHarmless.test(name)) ||
         // An address with a password in it, such as postgres://user:password@database.
         /:\/\/[^\s/@:]*:[^\s/@]+@/.test(plain)
       );
@@ -441,9 +448,18 @@ export function findExposed(files: File[], before: File[]): string[] {
   return [...new Set(names)];
 }
 
+/** What the file itself says of a value. In `${NAME:-value}`, that is what stands in for a missing one. */
+function plainPartOf(value: string): string {
+  return value.replaceAll("$$", "").replace(nameBehindDollar, (whole) => {
+    const instead = /^\$\{\w+:?[-+](.*)\}$/s.exec(whole)?.[1];
+    return instead ? plainPartOf(instead) : "";
+  });
+}
+
+/** Without the service, because a value that moves to another one was readable before. */
 function valuesOf(files: File[]) {
-  return files.flatMap(({ file, text }) => {
-    return Object.entries(servicesIn(text)).flatMap(([service, data]) => {
+  return files.flatMap(({ text }) => {
+    return Object.values(servicesIn(text)).flatMap((data) => {
       const { environment } = asData(data);
       return (
         Array.isArray(environment)
@@ -452,12 +468,7 @@ function valuesOf(files: File[]) {
               return [name, rest.join("=")] as const;
             })
           : Object.entries(asData(environment))
-      ).map(([name, value]) => ({
-        file,
-        service,
-        name,
-        value: String(value ?? ""),
-      }));
+      ).map(([name, value]) => ({ name, value: String(value ?? "") }));
     });
   });
 }

@@ -9,8 +9,8 @@ import {
 import {
   type ComponentProps,
   type ReactNode,
-  useEffect,
   useId,
+  useLayoutEffect,
   useRef,
 } from "react";
 import type { App } from "@/core/types.ts";
@@ -74,15 +74,14 @@ export function SettingsForm({
         ))}
       {shut.length > 0 && (
         <SectionCard title={joinNames(shut.map(nameOf))}>
-          <OnlyInFile onShowText={onShowText}>
-            The settings here are shared or written in an unusual way.
-          </OnlyInFile>
+          <OnlyInFile onShowText={onShowText}>These settings</OnlyInFile>
         </SectionCard>
       )}
     </>
   );
 }
 
+/** Names what the form can't change, and leads to where that works. */
 function OnlyInFile({
   children,
   onShowText,
@@ -93,7 +92,7 @@ function OnlyInFile({
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
       <p className="min-w-0 text-muted-foreground">
-        {children} Change them in the whole file.
+        {children} can only be changed in the whole file.
       </p>
       <Button variant="outline" size="sm" onClick={onShowText}>
         Show whole file
@@ -123,14 +122,14 @@ function PartForm({
   onShowText: () => void;
 }) {
   const form = useRef<HTMLDivElement>(null);
-  /** The row that was just added. Its first field takes the focus. */
-  const added = useRef("");
-  useEffect(() => {
-    if (!added.current) return;
-    form.current
-      ?.querySelector<HTMLElement>(`[data-row="${added.current}"] input`)
-      ?.focus();
-    added.current = "";
+  /** What takes the focus next, because the button that was pressed goes away. The first that exists. */
+  const focusNext = useRef<string[]>([]);
+  // Not a plain effect: one of an earlier render could still be waiting, and would find the old rows.
+  useLayoutEffect(() => {
+    for (const selector of focusNext.current.splice(0)) {
+      const next = form.current?.querySelector<HTMLElement>(selector);
+      if (next) return next.focus();
+    }
   });
 
   const shown = kinds.filter(
@@ -143,11 +142,12 @@ function PartForm({
   const addButton = (kind: Kind) => (
     <Button
       key={kind}
+      data-add={kind}
       variant="outline"
       size="sm"
       onClick={() => {
         const id = `new-${crypto.randomUUID()}`;
-        added.current = id;
+        focusNext.current = [`[data-row="${id}"] input`];
         onChange(kind, [...rows[kind], { id, left: "", right: "" }]);
       }}
     >
@@ -169,7 +169,7 @@ function PartForm({
               kind === "settings" ? "gap-3" : "gap-5",
             )}
           >
-            {rows[kind].map((row) => (
+            {rows[kind].map((row, i) => (
               <RowFields
                 key={row.id}
                 kind={kind}
@@ -182,12 +182,15 @@ function PartForm({
                     rows[kind].map((one) => (one === row ? next : one)),
                   )
                 }
-                onRemove={() =>
-                  onChange(
-                    kind,
-                    rows[kind].filter((one) => one !== row),
-                  )
-                }
+                onRemove={() => {
+                  const rest = rows[kind].filter((one) => one !== row);
+                  const near = rest[Math.min(i, rest.length - 1)];
+                  focusNext.current = [
+                    `[data-row="${near?.id}"] button`,
+                    `[data-add="${kind}"]`,
+                  ];
+                  onChange(kind, rest);
+                }}
               />
             ))}
           </ul>
@@ -206,7 +209,7 @@ function PartForm({
       {closed.length > 0 && (
         <OnlyInFile onShowText={onShowText}>
           The {joinNames(closed.map((kind) => words[kind].title.toLowerCase()))}{" "}
-          of {app} are shared or written in an unusual way.
+          of {app}
         </OnlyInFile>
       )}
     </>
@@ -316,7 +319,7 @@ function RowFields({
             )}
             {row.keptAs !== undefined ? (
               <Closed icon={<KeyRoundIcon />}>
-                Kept elsewhere
+                Stored outside Git
                 {row.keptAs !== row.left && ` as ${row.keptAs}`}
               </Closed>
             ) : row.isFixed ? (
@@ -330,7 +333,11 @@ function RowFields({
           </div>
         ) : row.isFixed ? (
           <div className={pair}>
-            {[row.left || "No folder of its own", row.right].map((text, i) => (
+            {[
+              row.left ||
+                (kind === "folders" ? "No fixed folder" : "No fixed address"),
+              row.right,
+            ].map((text, i) => (
               <div key={sides[i]} className="contents">
                 {i === 1 && <Arrow />}
                 <div className="flex min-w-0 flex-col gap-1">
@@ -385,7 +392,7 @@ function RowFields({
       </div>
       {row.isFixed && (
         <p className="text-[0.8125rem] text-muted-foreground">
-          Only the whole file can change this
+          Can only be changed in the whole file
         </p>
       )}
       {row.isReadOnly && (

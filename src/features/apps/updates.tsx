@@ -84,7 +84,7 @@ export function UnfinishedSettings({ app }: { app: App }) {
         </Button>
       }
     >
-      Git has new settings, but {app.name} doesn't run with them yet.
+      {app.name} isn't using its new settings yet.
     </ProblemNote>
   );
 }

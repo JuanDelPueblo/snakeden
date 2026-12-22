@@ -7,7 +7,7 @@ const field = (page: Page, name: string) =>
 const changes = (page: Page) =>
   page.getByRole("region", { name: "Changes", exact: true });
 const save = (page: Page) =>
-  changes(page).getByRole("button", { name: "Save and update app" });
+  changes(page).getByRole("button", { name: "Save changes" });
 
 test("new settings are shown, saved and used, from the page of the app and back", async ({
   page,
@@ -19,7 +19,7 @@ test("new settings are shown, saved and used, from the page of the app and back"
     : ["Syncthing", "/apps/home-server/syncthing"];
   await logIn(page, path);
   await page.getByRole("link", { name: "Change settings" }).click();
-  await expect(title(page, `Settings of ${name}`)).toBeVisible();
+  await expect(title(page, `${name} settings`)).toBeVisible();
   await expect(changes(page)).toContainText("No changes yet");
   await expect(save(page)).toBeHidden();
 
@@ -31,7 +31,7 @@ test("new settings are shown, saved and used, from the page of the app and back"
   const review = page.getByRole("button", { name: "Review changes" });
   await review.click();
   await expect(review).toBeHidden();
-  await expect(changes(page).getByText("Afterwards")) //
+  await expect(changes(page).getByText("After", { exact: true })) //
     .toBeVisible({ visible: !isMobile });
   // One of the two ways to show it is hidden.
   const shown = changes(page).getByText('LOG_LEVEL: "yes"');
@@ -85,23 +85,26 @@ test("settings that Git has and the app doesn't use say so, and need no second s
   await page.getByRole("link", { name: "Change settings" }).click();
   await expect(field(page, "TZ")).toHaveValue("Etc/UTC");
   await expect(save(page)).toBeHidden();
-  const note = page.getByText("Git has new settings, but Uptime Kuma");
+  const note = page.getByText("Uptime Kuma isn't using its new settings yet");
   await expect(note).toBeVisible();
   await page.reload();
   await expect(field(page, "TZ")).toHaveValue("Etc/UTC");
 
   await page.getByRole("link", { name: "Uptime Kuma" }).click();
-  await expect(page.getByText("Change unfinished")).toBeVisible();
+  const label = page.getByText("New settings not in use");
+  await expect(label).toBeVisible();
   await expect(note).toBeVisible();
   await page.getByRole("button", { name: "Use new settings" }).click();
   await page
-    .getByRole("alertdialog", { name: "Update Uptime Kuma?" })
-    .getByRole("button", { name: "Update app" })
+    .getByRole("alertdialog", {
+      name: "Restart Uptime Kuma with its new settings?",
+    })
+    .getByRole("button", { name: "Restart app" })
     .click();
   await expect(page.getByText(/^Changed the settings of Uptime Kuma in/)) //
     .toBeVisible({ timeout: 15_000 });
   await expect(note).toBeHidden();
-  await expect(page.getByText("Change unfinished")).toBeHidden();
+  await expect(label).toBeHidden();
   expect(saves).toBe(1);
 });
 
@@ -118,7 +121,11 @@ test("a file that somebody else has changed keeps both changes", async ({
   ).toBeVisible({ timeout: 15_000 });
   await expect(field(page, "TZ")).toHaveValue("Etc/UTC");
   await expect(save(page)).toBeDisabled();
+  const refusal = changes(page).getByRole("alert");
+  await expect(refusal).toBeVisible();
   await page.getByRole("button", { name: "Keep my changes" }).click();
+  // What it says is taken care of.
+  await expect(refusal).toBeHidden();
   await expect(field(page, "TZ")).toHaveValue("Etc/UTC");
   // The comparison is with the new file, and takes nothing back.
   await expect(changes(page)).not.toContainText("# Looked at");
@@ -180,7 +187,9 @@ test("an open form survives whatever the den says or doesn't say", async ({
     problem: "Komodo doesn't answer. Check that it's running.",
   };
   await say("/api/events", "state", { connections: [down] });
-  await expect(changes(page)).toContainText("Nothing can be saved");
+  await expect(changes(page)).toContainText(
+    "You can save once the apps load again.",
+  );
   await expect(save(page)).toBeDisabled();
   await say("/api/events", "state", { connections: [], apps: [] });
   await expect(zone).toHaveValue("Etc/UTC");
@@ -203,9 +212,7 @@ test("a mistake in the text leads to its line and can't be saved", async ({
   const before = await text.inputValue();
   await text.fill(before.replace("environment:", "enviroment:"));
   await expect(changes(page)).toContainText("Line 7");
-  await expect(changes(page)).toContainText(
-    `Compose doesn't know "enviroment".`,
-  );
+  await expect(changes(page)).toContainText(`"enviroment" isn't allowed here.`);
   await expect(save(page)).toBeDisabled();
   await changes(page).getByRole("button", { name: "Go to line" }).click();
   await expect(text).toBeFocused();
@@ -223,7 +230,7 @@ test("a mistake in the text leads to its line and can't be saved", async ({
   await expect(field(page, "TZ")).toHaveValue("Etc/UTC");
 });
 
-test("a secret is kept elsewhere, or saved only after a question", async ({
+test("a secret is stored outside Git, or saved only after a question", async ({
   page,
 }) => {
   const bodies: { files: { text: string }[] }[] = [];
@@ -232,14 +239,14 @@ test("a secret is kept elsewhere, or saved only after a question", async ({
     return route.fulfill({ status: 502, json: { problem: "Not now." } });
   });
   await logIn(page, "/apps/home-server/jellyfin/settings");
-  await expect(page.getByText("Kept elsewhere")).toBeVisible();
+  await expect(page.getByText("Stored outside Git")).toBeVisible();
   await expect(field(page, "OPENSUBTITLES_PASSWORD")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Add setting" }).click();
   await field(page, "Name").fill("API_TOKEN");
   await field(page, "Value").fill("hunter$2");
   await expect(changes(page)).toContainText(
-    "API_TOKEN would be readable in Git",
+    "Anyone with access to Git could read API_TOKEN.",
   );
   await save(page).click();
   const question = page.getByRole("alertdialog", { name: /^Save API_TOKEN/ });
@@ -248,13 +255,89 @@ test("a secret is kept elsewhere, or saved only after a question", async ({
   expect(bodies).toEqual([]);
 
   await save(page).click();
-  await question.getByRole("button", { name: "Save and update app" }).click();
+  await question.getByRole("button", { name: "Save changes" }).click();
   await expect(question.getByRole("alert")).toContainText("Not now.");
   const [body] = bodies;
   expect(body!.files).toHaveLength(1);
   expect(body!.files[0]!.text).toContain(
     "      OPENSUBTITLES_PASSWORD: ${OPENSUBTITLES_PASSWORD}\n      API_TOKEN: hunter$$2\n",
   );
+});
+
+test("a secret typed right before saving is asked about too", async ({
+  page,
+}) => {
+  let saves = 0;
+  await page.route("**/api/apps/settings", (route) => {
+    saves += 1;
+    return route.fulfill({ status: 502, json: { problem: "Not now." } });
+  });
+  await logIn(page, "/apps/home-server/jellyfin/settings");
+  await field(page, "TZ").fill("Etc/UTC");
+  await page.getByRole("button", { name: "Add setting" }).click();
+  await field(page, "Name").fill("API_TOKEN");
+  await expect(save(page)).toBeEnabled();
+  // On a slow phone, the comparison is still the old one when the button gets pressed.
+  await field(page, "Value").evaluate((input: HTMLInputElement) => {
+    const { set } = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!;
+    set!.call(input, "hunter2");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    [...document.querySelectorAll("button")]
+      .find(({ textContent }) => textContent === "Save changes")!
+      .click();
+  });
+  await expect(
+    page.getByRole("alertdialog", { name: "Save API_TOKEN to Git?" }),
+  ).toBeVisible();
+  expect(saves).toBe(0);
+});
+
+test("saving is followed to its end even if the answer gets lost", async ({
+  page,
+  isMobile,
+}) => {
+  const name = isMobile ? "Navidrome" : "Audiobookshelf";
+  const path = `/apps/home-server/${name.toLowerCase()}`;
+  await logIn(page, path);
+  await page.getByRole("link", { name: "Change settings" }).click();
+  await field(page, "TZ").fill("Etc/UTC");
+  await page.route("**/api/apps/settings", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await save(page).click();
+  await expect(changes(page)).toContainText("Saving the new settings");
+  await expect(title(page, name)).toBeVisible({ timeout: 15_000 });
+});
+
+test("the keyboard keeps its place when a button goes away", async ({
+  page,
+}) => {
+  await logIn(page, "/apps/home-server/jellyfin/settings");
+  const remove = (name: string) =>
+    page.getByRole("button", { name: `Remove ${name}`, exact: true });
+  await remove("8096").press("Enter");
+  await expect(remove("7359")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Add address" })).toBeFocused();
+});
+
+test("the note about what to fix first goes away with the problem", async ({
+  page,
+}) => {
+  await logIn(page, "/apps/home-server/jellyfin/settings");
+  await page.getByRole("button", { name: "Add setting" }).click();
+  await field(page, "Name").fill("TZ");
+  await page.getByRole("button", { name: "Show whole file" }).click();
+  const note = page.getByText("Fix the settings below to see the whole file.");
+  await expect(note).toBeVisible();
+  await field(page, "Name").fill("LANG");
+  await expect(note).toBeHidden();
+  await page.getByRole("button", { name: "Show whole file" }).click();
+  await expect(field(page, "Text of compose.yaml")).toHaveValue(/LANG:/);
 });
 
 test("only apps whose files can be changed offer it", async ({ page }) => {

@@ -24,7 +24,7 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { leaveTo, useLeaveQuestion } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
-import { appPath } from "@/web/paths.ts";
+import { appPath, appSettingsPath } from "@/web/paths.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
 import type { Mistake } from "./compose-check.ts";
 import {
@@ -81,7 +81,7 @@ function SettingsPage({ app }: { app: App }) {
   return (
     <>
       <PageHeader
-        title={`Settings of ${app.name}`}
+        title={`${app.name} settings`}
         back={{ href: appPath(app.id), label: app.name }}
       />
       <AppsOutdatedNote className="mb-4" />
@@ -128,6 +128,7 @@ function useDrafts(appId: string) {
   const latest = useRef(drafts);
   latest.current = drafts;
 
+  /** Answers whether Git has everything that the person has changed. */
   const reload = useCallback(async () => {
     setProblem(undefined);
     setLoading(true);
@@ -136,25 +137,24 @@ function useDrafts(appId: string) {
         `/api/apps/settings?${new URLSearchParams({ id: appId })}`,
       );
       const conflicts: Record<string, SettingsFile> = {};
-      setDrafts(
-        files.map((file) => {
-          const mine = latest.current?.find(
-            ({ git }) => git.file === file.file,
-          );
-          if (!mine) return openDraft(file);
-          const isMineGone = !isChanged(mine) || textOf(mine) === file.text;
-          if (isMineGone) {
-            const next = openDraft(file);
-            return (mine.edit.by === "text" && toText(next)) || next;
-          }
-          if (file.version !== mine.git.version) conflicts[file.file] = file;
-          return mine;
-        }),
-      );
+      const next = files.map((file) => {
+        const mine = latest.current?.find(({ git }) => git.file === file.file);
+        if (!mine) return openDraft(file);
+        const isMineGone = !isChanged(mine) || textOf(mine) === file.text;
+        if (isMineGone) {
+          const fresh = openDraft(file);
+          return (mine.edit.by === "text" && toText(fresh)) || fresh;
+        }
+        if (file.version !== mine.git.version) conflicts[file.file] = file;
+        return mine;
+      });
+      setDrafts(next);
       setNewer(conflicts);
+      return !next.some(isChanged);
     } catch (error) {
       if (!(error instanceof Problem)) throw error;
       setProblem(error.message);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -181,7 +181,7 @@ function Editor({
   problem: loadProblem,
   isLoading,
   reload,
-  change,
+  change: changeDraft,
 }: Omit<ReturnType<typeof useDrafts>, "drafts"> & {
   app: App;
   drafts: Draft[];
@@ -192,13 +192,18 @@ function Editor({
   const review = useMemo(() => reviewOf(settled), [settled]);
   const isDirty = drafts.some(isChanged);
   const running = useRunningOperation(app.id);
-  const { problem, isSaving, save } = useSaving({
+  const { problem, isSaving, save, forgetRefusal } = useSaving({
     app,
     drafts,
     running,
     isDirty,
     reload,
   });
+  /** Why something else was refused doesn't matter anymore. */
+  const change = (draft: Draft) => {
+    forgetRefusal();
+    changeDraft(draft);
+  };
   const fields = useRef(new Map<string, HTMLTextAreaElement>());
   const isBusy = running !== undefined || isSaving || isLoading;
   const above = appPath(app.id);
@@ -214,22 +219,26 @@ function Editor({
 
   const hasConflict = Object.keys(newer).length > 0;
   const blocked = isOutdated
-    ? "Nothing can be saved until the apps can be loaded again."
+    ? "You can save once the apps load again."
     : app.state === "unknown"
-      ? `${machine?.online === false ? `${machine.name} is offline` : `The state of ${app.name} isn't known`}, so nothing can be saved now.`
+      ? `You can save once ${machine?.online === false ? `${machine.name} is online` : `the state of ${app.name} is known`}.`
       : hasConflict
-        ? "Decide first what happens with your changes."
-        : isSaving || isLoading
-          ? "One moment"
-          : undefined;
+        ? "Keep or discard your changes first."
+        : isSaving
+          ? "Saving"
+          : isLoading
+            ? "Loading"
+            : undefined;
 
   function trySave() {
-    const { exposed } = review;
+    // What is on screen can be a moment older than what was typed.
+    const { exposed, missing, mistakes } = reviewOf(drafts);
+    if (missing.length > 0 || mistakes.length > 0) return;
     if (exposed.length === 0) return void save().catch(() => {});
     confirm({
-      title: `Save ${joinNames(exposed)} where everyone with access to Git can read ${exposed.length === 1 ? "it" : "them"}?`,
-      description: "It stays in the history of Git, also after a later change.",
-      action: "Save and update app",
+      title: `Save ${joinNames(exposed)} to Git?`,
+      description: `Anyone with access to Git can read ${exposed.length === 1 ? "it" : "them"}, even after you change ${exposed.length === 1 ? "it" : "them"} later.`,
+      action: "Save changes",
       run: save,
     });
   }
@@ -292,7 +301,7 @@ function useSaving({
   drafts: Draft[];
   running?: Operation;
   isDirty: boolean;
-  reload: () => Promise<void>;
+  reload: () => Promise<boolean>;
 }) {
   const [refusal, setRefusal] = useState<string>();
   const [isSending, setSending] = useState(false);
@@ -300,20 +309,26 @@ function useSaving({
   const [watched, setWatched] = useState<{ id: string; isMine: boolean }>();
   if (running?.action === "settings" && running.id !== watched?.id) {
     setWatched({ id: running.id, isMine: false });
+    // The answer to this very change can be what got lost.
+    setRefusal(undefined);
   }
   const operation = useDen("operations")?.find(({ id }) => id === watched?.id);
   const status = operation?.status;
 
-  const onEnd = useRef(() => {});
-  onEnd.current = () => {
-    if (status === "succeeded" && (watched?.isMine || !isDirty)) {
+  const onEnd = useRef(async () => {});
+  onEnd.current = async () => {
+    const isDone =
+      status === "succeeded" &&
+      (watched?.isMine || !isDirty || (await reload()));
+    // Reading the files takes a while, and the person may have left by now.
+    if (isDone && location.pathname === appSettingsPath(app.id)) {
       leaveTo(appPath(app.id));
-    } else void reload();
+    } else if (status !== "succeeded") void reload();
   };
   const isOver = status !== undefined && status !== "running";
   // Only the end itself counts, not what is typed after it.
   useEffect(() => {
-    if (isOver) onEnd.current();
+    if (isOver) void onEnd.current();
   }, [isOver, watched?.id]);
 
   async function save() {
@@ -349,6 +364,10 @@ function useSaving({
       (watched !== undefined && !isOver) ||
       (watched?.isMine === true && status === "succeeded"),
     save,
+    forgetRefusal() {
+      setRefusal(undefined);
+      if (isOver) setWatched(undefined);
+    },
   };
 }
 
@@ -372,6 +391,7 @@ function FileEditor({
   const { git, edit } = draft;
   const name = fileName(git.path);
   const [isUnreadable, setUnreadable] = useState(false);
+  const section = useRef<HTMLElement>(null);
   const canBeForm = useMemo(() => openDraft(git).edit.by === "form", [git]);
 
   if (git.others.length > 0) {
@@ -382,6 +402,12 @@ function FileEditor({
       </ProblemNote>
     );
   }
+  /** For a button that goes away, so that the keyboard keeps its place. */
+  function change(next: Draft) {
+    setUnreadable(false);
+    onChange(next);
+    section.current?.focus({ preventScroll: true });
+  }
   function toggle() {
     const next = edit.by === "form" ? toText(draft) : toForm(draft);
     // Fields that are marked as wrong can't become text, and would get lost.
@@ -389,17 +415,16 @@ function FileEditor({
     if (next) onChange(next);
   }
   return (
-    <section aria-label={name} className="flex flex-col gap-4">
+    <section
+      ref={section}
+      aria-label={name}
+      tabIndex={-1}
+      className="flex flex-col gap-4 outline-none"
+    >
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        {isSingle && edit.by === "form" ? (
-          <p className="min-w-0 text-muted-foreground">
-            What people usually change. Everything else is in the whole file.
-          </p>
-        ) : (
-          <h2 className="min-w-0 font-medium [overflow-wrap:anywhere]">
-            {git.path}
-          </h2>
-        )}
+        <h2 className="min-w-0 font-medium [overflow-wrap:anywhere]">
+          {git.path}
+        </h2>
         {(canBeForm || edit.by === "form") && (
           <Button
             size="sm"
@@ -423,30 +448,28 @@ function FileEditor({
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => onChange(rebase(draft, newer))}
+                onClick={() => change(rebase(draft, newer))}
               >
                 Keep my changes
               </Button>
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => onChange(openDraft(newer))}
+                onClick={() => change(openDraft(newer))}
               >
                 Discard my changes
               </Button>
             </div>
           }
         >
-          {edit.by === "form"
-            ? "Your changes can be put on top of the new file."
-            : "Your text takes back what changed there. Look at the comparison below before you save."}
+          {edit.by === "text" && "Keeping your changes undoes the ones in Git."}
         </ProblemNote>
       )}
       {isUnreadable && (
         <ProblemNote>
           {edit.by === "form"
-            ? "The whole file can't show these settings yet. Correct them first."
-            : "This text can't be shown as a form. Correct it first."}
+            ? "Fix the settings below to see the whole file."
+            : "This text can't be shown as a form."}
         </ProblemNote>
       )}
       {edit.by === "form" ? (
@@ -455,15 +478,24 @@ function FileEditor({
           isOnlyFile={isSingle}
           machine={machine}
           draft={draft}
-          onChange={onChange}
-          onShowText={toggle}
+          onChange={(next) => {
+            setUnreadable(false);
+            onChange(next);
+          }}
+          onShowText={() => {
+            toggle();
+            // The text is much shorter than the form, and has to be on the page first.
+            setTimeout(() => {
+              section.current?.focus({ preventScroll: true });
+              section.current?.scrollIntoView();
+            });
+          }}
         />
       ) : (
         <>
           {!canBeForm && (
             <p className="text-muted-foreground">
-              This file is written in a way that the form can't change, so here
-              is all of it.
+              This file can't be shown as a form.
             </p>
           )}
           <WholeFile

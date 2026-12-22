@@ -96,9 +96,13 @@ const keys: Record<Kind, string> = {
 const parse = (text: string) => parseDocument(text, { merge: true });
 
 /** Undefined when the file has no parts that can be read. */
-export function readForm(text: string): ComposeForm | undefined {
+export function readForm(file: string): ComposeForm | undefined {
+  // With a line break at the end, the last line is like all others. It goes away again after writing.
+  const hasEnd = file.endsWith("\n");
+  const text = hasEnd ? file : file + lineBreakOf(file);
   const document = parse(text);
   if (document.errors.length > 0 || !isMap(document.contents)) return undefined;
+  if (!canResolve(document)) return undefined;
   const services = document.contents.get("services", true);
   if (!isMap(services) || isShared(services)) return undefined;
 
@@ -115,10 +119,21 @@ export function readForm(text: string): ComposeForm | undefined {
     })),
     write(rows) {
       const splices = parts.flatMap((part) => writePart(text, part, rows));
-      const result = apply(text, splices);
-      return isAsWanted(text, result, rows) ? result : undefined;
+      const written = apply(text, splices);
+      const result = hasEnd ? written : written.replace(/\r?\n$/, "");
+      return isAsWanted(file, result, rows) ? result : undefined;
     },
   };
+}
+
+/** An alias can lack its anchor, or stand for more than the parser is willing to repeat. */
+function canResolve(document: ReturnType<typeof parse>): boolean {
+  try {
+    document.toJS();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function readPart(text: string, key: Scalar, value: Node | null): OpenPart {
@@ -258,7 +273,7 @@ function readEntry(
   const row = isLong(node)
     ? ({ id, left: whole, right: "", isFixed: true } satisfies Row)
     : readShortEntry(whole, kind, id);
-  const [, ...options] = kind === "folders" ? split(whole).slice(1) : [];
+  const options = kind === "folders" ? split(whole).slice(2) : [];
   return {
     row,
     range,
@@ -266,7 +281,7 @@ function readEntry(
       {
         from: node.range![0],
         to: contentEnd(text, node),
-        text: quote(joinEntry(kind, next, options[0]), quotesOf(node), isFlow),
+        text: quote(joinEntry(kind, next, options), quotesOf(node), isFlow),
       },
     ],
   };
@@ -282,19 +297,17 @@ function readShortEntry(whole: string, kind: Kind, id: string): Row {
       ...describeValue(whole.slice(at + 1)),
     };
   }
-  const pieces = split(whole);
   if (kind === "addresses") {
-    const right = pieces.pop() ?? "";
-    return { id, left: pieces.join(":"), right };
+    const sides = lastColon.exec(whole);
+    if (!sides) return { id, left: whole, right: "", isFixed: true };
+    return { id, left: sides[1] ?? "", right: sides[2]! };
   }
-  const [left = "", right, options = ""] = pieces;
+  const [left = "", right, options = ""] = split(whole);
   // Without a place on the machine, Docker makes one of its own.
   if (right === undefined) return { id, left: "", right: left, isFixed: true };
   return {
     id,
-    left,
-    right,
-    ...(!isFolder(left) && { isFixed: true }),
+    ...describeFolder(left, right),
     ...(options.split(",").includes("ro") && { isReadOnly: true }),
   };
 }
@@ -315,39 +328,67 @@ function readLongEntry(
     isScalar(right) &&
     (kind === "addresses" || node.get("type") === "bind");
   const word = (side: unknown) => (isScalar(side) ? written(side) : "");
+  const [from, to] = [word(left), word(right)];
+  const row = {
+    ...(kind === "folders"
+      ? describeFolder(from, to)
+      : { left: from, right: to }),
+    ...(!isPlain && { isFixed: true as const }),
+  };
   return {
     row: {
       id,
-      left: word(left),
-      right: word(right),
-      ...(!isPlain && { isFixed: true }),
+      ...row,
       ...(node.get("read_only") === true && { isReadOnly: true }),
     },
     range,
-    write: (row) =>
+    write: (wanted) =>
       (
         [
-          [left, row.left],
-          [right, row.right],
+          [left, row.left, wanted.left],
+          [right, row.right, wanted.right],
         ] as const
-      ).flatMap(([side, next]) =>
-        isScalar(side) && written(side) !== next
+      ).flatMap(([side, old, next]) =>
+        isScalar(side) && old !== next
           ? {
               from: side.range![0],
               to: contentEnd(text, side),
-              text: quote(next, quotesOf(side), Boolean(node.flow)),
+              text: quote(
+                kind === "folders" ? escape(next) : next,
+                quotesOf(side),
+                Boolean(node.flow),
+              ),
             }
           : [],
       ),
   };
 }
 
-const isFolder = (left: string) => /^([/.~]|\$\{)/.test(left);
+/** Whether it is a place on the machine, and not the name of one that Docker manages. */
+export const isFolder = (left: string) => /^([/.~]|\$\{)/.test(left);
 
-function joinEntry(kind: Kind, { left, right }: Row, options?: string): string {
-  if (kind === "settings") return `${left}=${escape(right)}`;
-  return [left, right, options].filter(Boolean).join(":");
+function describeFolder(
+  left: string,
+  right: string,
+): Pick<Row, "left" | "right" | "isFixed"> {
+  const [from, to] = [readable(left), readable(right)];
+  return isFolder(left) && from !== undefined && to !== undefined
+    ? { left: from, right: to }
+    : { left, right, isFixed: true };
 }
+
+function joinEntry(
+  kind: Kind,
+  { left, right }: Row,
+  options: string[] = [],
+): string {
+  if (kind === "settings") return `${left}=${escape(right)}`;
+  if (kind === "addresses") return left === "" ? right : `${left}:${right}`;
+  return [escape(left), escape(right), ...options].join(":");
+}
+
+/** The last colon separates the side of the app, which has none itself outside of `${NAME:-80}`. */
+const lastColon = /^(?:(.*):)?((?:\$\{[^}]*\}|[^:{}])+)$/s;
 
 /** Splits at colons, but not inside `${NAME:-value}` or an address such as [::1]. */
 function split(entry: string): string[] {
@@ -355,7 +396,8 @@ function split(entry: string): string[] {
   return pieces ?? [entry];
 }
 
-const reference = /^\$(?:\{([A-Za-z_]\w*)[^{}]*\}|([A-Za-z_]\w*))$/;
+/** A value that comes from outside as a whole. With `${NAME:-value}` some of it is in the file. */
+const reference = /^\$(?:\{([A-Za-z_]\w*)(?::?\?[^{}]*)?\}|([A-Za-z_]\w*))$/;
 const wellFormed = /\$\{[A-Za-z_]\w*[^{}]*\}/;
 
 /** How Compose writes a value, where a dollar sign starts a name and two of them are one. */
@@ -369,10 +411,16 @@ function escape(value: string): string {
 function describeValue(value: string): Omit<Row, "id" | "left"> {
   const kept = reference.exec(value);
   if (kept) return { right: value, keptAs: kept[1] ?? kept[2]! };
-  const right = value.replaceAll("$$", "$");
+  const right = readable(value);
+  return right === undefined ? { right: value, isFixed: true } : { right };
+}
+
+/** The value with plain dollar signs, or undefined when it couldn't be written back like that. */
+function readable(value: string): string | undefined {
+  const plain = value.replaceAll("$$", "$");
   // A dollar sign that no name can follow stands for itself.
   const same = value.replace(/\$\$|\$(?![A-Za-z_{])/g, "$$$$");
-  return escape(right) === same ? { right } : { right: value, isFixed: true };
+  return escape(plain) === same ? plain : undefined;
 }
 
 /** The value as the file has it. For example 1.10 stays that, and doesn't become 1.1. */
@@ -510,7 +558,7 @@ function writeSection(
     const row = kept.get(item.row.id);
     if (row) {
       const isSame = row.left === item.row.left && row.right === item.row.right;
-      return isSame ? [] : item.write(row);
+      return isSame ? [] : item.write(clean(row, kind));
     }
     if (!isFlow) return [removeLines(text, item.range)];
     // One comma goes with it: the next one, or at the end the one before it.
@@ -560,20 +608,26 @@ function writeEntry(
   row: Row,
   kind: Kind,
 ): string {
-  const clean = { ...row, left: row.left.trim() };
-  if (kind === "addresses") {
-    const entry = joinEntry(kind, { ...clean, right: row.right.trim() });
-    // Without quotes, some readers of YAML take 22:22 for a time.
-    const written = quote(entry, quotes || '"', isFlow);
-    return isFlow ? written : `- ${written}`;
-  }
-  if (kind === "folders") clean.right = clean.right.trim();
+  const { left, right } = clean(row, kind);
   if (isList) {
-    const written = quote(joinEntry(kind, clean), quotes, isFlow);
+    // Without quotes, some readers of YAML take 22:22 for a time.
+    const style = quotes || (kind === "addresses" ? '"' : "");
+    const written = quote(
+      joinEntry(kind, { ...row, left, right }),
+      style,
+      isFlow,
+    );
     return isFlow ? written : `- ${written}`;
   }
-  return `${quote(clean.left, "", isFlow)}: ${quote(escape(clean.right), quotes, isFlow)}`;
+  return `${quote(left, "", isFlow)}: ${quote(escape(right), quotes, isFlow)}`;
 }
+
+/** The keyboard of a phone likes to add a space, which would name another folder. */
+const clean = (row: Row, kind: Kind): Row => ({
+  ...row,
+  left: row.left.trim(),
+  right: kind === "settings" ? row.right : row.right.trim(),
+});
 
 function removeLines(text: string, [start, end]: [number, number]): Splice {
   const from = lineStart(text, start);
@@ -582,16 +636,12 @@ function removeLines(text: string, [start, end]: [number, number]): Splice {
 
 /** Adds lines below the line that ends here. */
 function insertLines(text: string, end: number, lines: string[]): Splice {
-  const lineBreak = text.includes("\r\n") ? "\r\n" : "\n";
   const at = nextLine(text, end);
-  const block = lines.join(lineBreak);
-  const isLastLine = at === text.length && !text.endsWith("\n");
-  return {
-    from: at,
-    to: at,
-    text: isLastLine ? lineBreak + block : block + lineBreak,
-  };
+  const lineBreak = lineBreakOf(text);
+  return { from: at, to: at, text: lines.join(lineBreak) + lineBreak };
 }
+
+const lineBreakOf = (text: string) => (text.includes("\r\n") ? "\r\n" : "\n");
 
 function apply(text: string, splices: Splice[]): string {
   let result = "";
@@ -609,21 +659,18 @@ function apply(text: string, splices: Splice[]): string {
 function isAsWanted(before: string, after: string, rows: Rows): boolean {
   const form = readForm(after);
   if (!form) return false;
-  const words = (list: Row[]) =>
-    JSON.stringify(list.map(({ left, right }) => [left.trim(), right]));
+  const words = (list: Row[], kind: Kind) =>
+    JSON.stringify(
+      list
+        .map((row) => clean(row, kind))
+        .map(({ left, right }) => [left, right]),
+    );
   const isRight = Object.entries(rows).every(([name, sections]) => {
     const part = form.parts.find((one) => one.name === name);
     return kinds.every((kind) => {
       const section = part?.sections[kind];
       if (!section || section.isClosed) return sections[kind].length === 0;
-      return (
-        words(section.rows) ===
-        words(
-          sections[kind].map((row) =>
-            kind === "settings" ? row : { ...row, right: row.right.trim() },
-          ),
-        )
-      );
+      return words(section.rows, kind) === words(sections[kind], kind);
     });
   });
   return isRight && rest(before) === rest(after);

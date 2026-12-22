@@ -85,7 +85,7 @@ test("what can't work is refused before anything is saved", async () => {
   expect(await save(change(file!, `${text}\t- x`))).toMatch(/^Line \d+: /);
   expect(
     await save(change(file!, text.replace("environment", "enviroment"))),
-  ).toBe(`Line 5: Compose doesn't know "enviroment".`);
+  ).toBe(`Line 5: "enviroment" isn't allowed here.`);
   expect(await save(change(file!))).toContain("exactly these settings");
   expect(await save({ ...change(file!, `${text}#`), seen: "old" })).toContain(
     "has changed since you opened it",

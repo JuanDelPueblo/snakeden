@@ -31,7 +31,7 @@ export const nextUpdate = (app: App): AppUpdate | undefined =>
 /** Next to the name of an app: whether an update is there, and whether it can be made. */
 export function updateLabel(app: App): string {
   const next = nextUpdate(app);
-  if (next?.settings) return "Change unfinished";
+  if (next?.settings) return "New settings not in use";
   if (next?.accepted) return "Update unfinished";
   return app.updateAvailable ? "Update ready" : "Update on hold";
 }
@@ -58,8 +58,10 @@ function describeHeld(app: App): string | undefined {
   return `This installs the version that Git has now. ${joinNames(names)} ${names.length === 1 ? "stays" : "stay"} on hold.`;
 }
 
-function describeUpdate({ changes, major, settings }: AppUpdate): string {
-  if (settings) return "This starts it with the settings that Git has.";
+function describeUpdate(update: AppUpdate): string | undefined {
+  const { changes, major, settings } = update;
+  // The title of the question says it all.
+  if (settings) return undefined;
   const [change, ...others] = changes;
   const step =
     change &&

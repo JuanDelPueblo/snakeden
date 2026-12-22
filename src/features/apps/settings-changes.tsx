@@ -92,18 +92,17 @@ export function ChangesCard({
         {lines.length === 0 ? (
           !isWrong && <p className="text-muted-foreground">No changes yet</p>
         ) : (
-          <DiffView lines={lines} columns={["Now", "Afterwards"]} />
+          <DiffView lines={lines} columns={["Before", "After"]} />
         )}
         {exposed.length > 0 && (
-          <ProblemNote title={`${joinNames(exposed)} would be readable in Git`}>
-            Everyone who can open the files there can read{" "}
-            {exposed.length === 1 ? "it" : "them"}.
+          <ProblemNote>
+            Anyone with access to Git could read {joinNames(exposed)}.
           </ProblemNote>
         )}
         {left.length > 0 && (
           <ProblemNote>
-            What is in {joinNames(left)} stays there. {app.name} only sees the
-            new {left.length === 1 ? "folder" : "folders"}.
+            The files in {joinNames(left)} won't be moved to the new{" "}
+            {left.length === 1 ? "folder" : "folders"}.
           </ProblemNote>
         )}
         {lines.length > 0 && otherChanges && (
@@ -114,7 +113,7 @@ export function ChangesCard({
             <p className="min-w-0 grow basis-48 text-muted-foreground">
               {blocked ??
                 (isWrong
-                  ? "Correct this first."
+                  ? "Fix the problems above first."
                   : app.state === "stopped"
                     ? `${app.name} is stopped. Saving starts it.`
                     : `Saving restarts ${app.name}.`)}
@@ -125,7 +124,7 @@ export function ChangesCard({
               focusableWhenDisabled
               onClick={onSave}
             >
-              Save and update app
+              Save changes
             </Button>
           </div>
         )}

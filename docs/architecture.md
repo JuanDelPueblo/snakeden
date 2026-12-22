@@ -222,7 +222,7 @@ The commits go to the branch that the app is deployed from. They carry the name 
 
 The form leaves alone what it can't change safely: anchors, aliases, merge keys, `extends`, tags, texts of several lines, and volumes that Docker manages. The page says so and offers the whole file as text. The form and the text are two views of the same draft.
 
-A value such as `${NAME}` is kept elsewhere, and the form shows only its name. A dollar sign that someone types becomes `$$`, as Compose wants it. Someone who types a value into a setting with a name like `DB_PASSWORD` or `API_KEY` learns before saving that everyone with access to Git could read it.
+A value such as `${NAME}` is stored outside Git, and the form shows only its name. The form shows `${NAME:-value}` as text, because that value is in the file. A dollar sign that someone types becomes `$$`, as Compose wants it. Someone who types a value into a setting with a name like `DB_PASSWORD` or `API_KEY` learns before saving that anyone with access to Git could read it.
 
 `compose-check.ts` finds what Compose or Docker would refuse, with its line. The browser runs it while someone types, and the den runs it again before it saves. A mistake that the file in Git has already doesn't count, because the app runs with it. `COMPOSE_TEST=1 bun test src/features/apps/compose-check.test.ts` compares the check with the installed Docker Compose.
 
@@ -240,7 +240,7 @@ An app that is stopped can get new settings too, and starts with them. They may 
 
 ### Settings that Git has and the app doesn't use
 
-If step 3 or 4 fails, or if Komodo started the app from an older commit, the settings stay in the table `accepted_updates` as an `AppUpdate` with `settings`. The app then says that Git has new settings that it doesn't run with yet, and "Use new settings" continues without another commit. This also works after a restart of the den. The entry ends when the app was started from another commit than before the change, whoever did that, because Komodo always deploys the newest one. An app that starts with the settings and isn't healthy has them, so the operation fails but nothing waits. Correct the settings and save again.
+If step 3 or 4 fails, or if Komodo started the app from an older commit, the settings stay in the table `accepted_updates` as an `AppUpdate` with `settings`. The page of the app then says that it isn't using its new settings yet, and "Use new settings" continues without another commit. This also works after a restart of the den. The entry ends when the app was started from another commit than before the change, whoever did that, because Komodo always deploys the newest one. An app that starts with the settings and isn't healthy has them, so the operation fails but nothing waits. Correct the settings and save again.
 
 The table holds only Git's ids of the files and never their content. Neither the history nor the log says what was changed.
 
@@ -250,7 +250,7 @@ Saved settings aren't ["other changes"](#other-changes-in-git). The den recognis
 
 - The list of keys that a service can have is from Docker Compose 5. The check refuses a newer one, unless the file has it already.
 - The form shows only the environment, volumes and ports. It names an `env_file` but can't open it.
-- Whoever takes a folder out or names another one has to move the files. The page says that they stay behind.
+- Whoever takes a folder out or names another one has to move the files. The page says that they aren't moved.
 - When a service is removed in the text, whether its container goes away depends on Komodo.
 
 ### Rejected alternatives
