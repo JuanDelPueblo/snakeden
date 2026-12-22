@@ -125,6 +125,25 @@ test("a new connection repeats no line", async ({ page }) => {
   await expect(box(page).locator("[data-key]")).toHaveCount(40);
 });
 
+test("the logs notice that the device is offline and go on afterwards", async ({
+  page,
+  context,
+}) => {
+  await logIn(page, path);
+  await page.getByRole("button", { name: "Show logs" }).click();
+  await expect(page.getByText("Live")).toBeVisible();
+  await context.setOffline(true);
+  await expect(page.getByText("Not connected. Trying again.")).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByText("Live")).toBeVisible();
+  // Every line of the sample has its own time, so a repeated one would show.
+  const times = await box(page)
+    .locator("time")
+    .evaluateAll((all) => all.map((one) => (one as HTMLTimeElement).dateTime));
+  expect(times.length).toBeGreaterThan(999);
+  expect(new Set(times).size).toBe(times.length);
+});
+
 test("a search walks through the matches or hides everything else", async ({
   page,
 }) => {

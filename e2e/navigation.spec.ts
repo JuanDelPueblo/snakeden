@@ -49,7 +49,9 @@ test("the keyboard reaches the content without passing the navigation", async ({
   ).toBeFocused();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("link", { name: "Jellyfin" })).toBeFocused();
+  await expect(
+    page.getByRole("textbox", { name: "Filter apps" }),
+  ).toBeFocused();
 });
 
 test("the sidebar stays narrow after a reload", async ({ page, isMobile }) => {
