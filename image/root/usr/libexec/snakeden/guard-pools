@@ -3,7 +3,7 @@
 # begin anew. Nothing can be written into a folder that is immutable, so that app
 # doesn't start, and the others do. A pool can still be mounted over the folder.
 set -eu
-/usr/lib/snakeden/pools | while read -r pool; do
+/usr/libexec/snakeden/pools | while read -r pool; do
   folder="/var/mnt/$pool"
   if ! mountpoint --quiet "$folder"; then
     mkdir --parents "$folder"

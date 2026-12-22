@@ -155,7 +155,7 @@ on systemctl reboot || true
 sleep 20
 until [ "$(on bootc status --json 2> /dev/null | jq -r .status.booted.image.imageDigest)" = "$good" ] && on systemctl is-active --quiet greenboot-healthcheck.service; do
   [ $((SECONDS - start)) -lt 600 ] || { cat "$answers/secureboot-other-key.txt"; fail "It does not go back"; }
-  on 'cat /proc/sys/kernel/random/boot_id; /usr/lib/snakeden/version; journalctl -b -u greenboot-healthcheck -o cat --no-pager; grub2-editenv - list' >> "$answers/secureboot-other-key.txt" 2> /dev/null || true
+  on 'cat /proc/sys/kernel/random/boot_id; /usr/libexec/snakeden/version; journalctl -b -u greenboot-healthcheck -o cat --no-pager; grub2-editenv - list' >> "$answers/secureboot-other-key.txt" 2> /dev/null || true
   sleep 5
 done
 on zfs version | grep zfs-kmod

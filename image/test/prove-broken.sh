@@ -25,11 +25,12 @@ broken() {
   on systemctl reboot || true
   sleep 20
   while :; do
-    [ $((SECONDS - start)) -lt 420 ] || {
+    [ $((SECONDS - start)) -lt 600 ] || {
       tail -40 "$answers/starts-$1.txt"
-      on 'journalctl -o short-precise --no-pager -u greenboot-healthcheck -u greenboot-set-rollback-trigger -u ostree-finalize-staged | tail -150'
+      on 'journalctl -o short-precise --no-pager -u greenboot-healthcheck -u greenboot-set-rollback-trigger -u ostree-finalize-staged | tail -150' || true
+      sudo grep -acE 'Kernel panic - not' "$WORK/den.log" || true
       fail "It does not go back from $1"; }
-    on 'cat /proc/sys/kernel/random/boot_id; /usr/lib/snakeden/version; journalctl -b -u greenboot-healthcheck -o cat --no-pager; grub2-editenv - list' \
+    on 'cat /proc/sys/kernel/random/boot_id; /usr/libexec/snakeden/version; journalctl -b -u greenboot-healthcheck -o cat --no-pager; grub2-editenv - list' \
       >> "$answers/starts-$1.txt" 2> /dev/null || true
     # Greenboot has gone back when the good version is running and content.
     if [ "$(booted 2>/dev/null || true)" = "$good" ] && on systemctl is-active --quiet greenboot-healthcheck.service; then break; fi

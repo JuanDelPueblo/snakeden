@@ -8,7 +8,7 @@ set -eu
 # broken disk, and a restart or an older version doesn't help. The same goes for
 # a machine that was just installed, which has no version to go back to.
 healthy=/var/lib/snakeden/healthy-version
-if [ ! -s "$healthy" ] || [ "$(cat "$healthy")" = "$(/usr/lib/snakeden/version)" ]; then
+if [ ! -s "$healthy" ] || [ "$(cat "$healthy")" = "$(/usr/libexec/snakeden/version)" ]; then
   echo "Nothing to check: this is not the first start after an update"
   exit 0
 fi
@@ -18,7 +18,7 @@ systemctl is-active sshd.service snakeden-firewall.service docker.service
 docker version --format '{{.Server.Version}}'
 
 # Every pool that this machine had when it shut down has to be there again.
-/usr/lib/snakeden/pools | while read -r pool; do
+/usr/libexec/snakeden/pools | while read -r pool; do
   zpool list -H -o name,health "$pool"
   mountpoint "/var/mnt/$pool"
 done

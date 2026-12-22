@@ -41,13 +41,18 @@ RUN set -eux; \
       /out/usr/share/zfs/test-runner /out/usr/share/zfs/runfiles; \
     find /out/usr/lib64 -name '*.la' -delete; \
     find /out/usr/lib/modules -name 'modules.*' -delete
-# Secure Boot loads only signed modules. Without the two secrets, a key is made
-# that nobody keeps: the module then works on machines without Secure Boot.
+# Secure Boot loads only signed modules. With MODULE_KEY=lasting, the key comes
+# from the two secrets. Otherwise a key is made that nobody keeps: the module then
+# works on machines without Secure Boot. The argument is needed because a secret
+# alone doesn't make a build tool repeat a step that it has done before.
+ARG MODULE_KEY=throwaway
 RUN --mount=type=secret,id=module_key --mount=type=secret,id=module_cert \
     set -eu; \
     kernel="$(ls /usr/lib/modules)"; \
-    key=/run/secrets/module_key; cert=/run/secrets/module_cert; \
-    if [ ! -s "$key" ]; then \
+    if [ "$MODULE_KEY" = lasting ]; then \
+      key=/run/secrets/module_key; cert=/run/secrets/module_cert; \
+      if [ ! -s "$key" ] || [ ! -s "$cert" ]; then echo "The secrets with the key are missing" >&2; exit 1; fi; \
+    else \
       key=/tmp/key.pem; cert=/tmp/cert.pem; \
       openssl req -new -x509 -newkey rsa:3072 -noenc -days 2 -subj '/CN=SnakeDen throwaway/' \
         -keyout "$key" -out "$cert"; \
