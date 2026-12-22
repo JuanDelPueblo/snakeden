@@ -259,14 +259,20 @@ export function settingsFiles(
       const { update, savedAt = 0, before } = proposal;
       const { branch } = placeOf(update.files[0]!);
       const query = new URLSearchParams({ sha: branch, per_page: "1" });
-      const [head] = await client.get<{ sha: string }[]>(`/commits?${query}`);
+      const [head] = await client
+        .get<{ sha: string }[]>(`/commits?${query}`)
+        .catch((error: unknown) => {
+          // The branch is gone. The app may still get the settings from another one.
+          if (error instanceof RequestError && error.status === 404) return [];
+          throw error;
+        });
       if (!head) return;
       if (!(await buildsOn(update.commit, head.sha))) {
         // Someone has replaced the history, or GitHub still shows the branch as it was before the save.
         if (Date.now() - savedAt > longestDelay) await check(proposal);
         return;
       }
-      const images: Record<string, string> = {};
+      const images: Record<string, string>[] = [];
       let isTakenBack = true;
       for (const file of update.files) {
         const now = await client
@@ -277,10 +283,14 @@ export function settingsFiles(
           });
         if (now?.sha !== before?.[file]) isTakenBack = false;
         const text = Buffer.from(now?.content ?? "", "base64").toString();
-        Object.assign(images, imagesIn(text));
+        images.push(imagesIn(text));
       }
+      // The image can also be in a file of the app that wasn't changed, and then none is named here.
       const hasOtherVersion = Object.entries(update.images).some(
-        ([service, image]) => images[service] !== image,
+        ([service, image]) => {
+          const named = images.flatMap((one) => one[service] ?? []);
+          return named.length > 0 && !named.includes(image);
+        },
       );
       if (isTakenBack || hasOtherVersion) accepted.remove(update.id);
     },
