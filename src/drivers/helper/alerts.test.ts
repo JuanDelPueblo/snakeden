@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { openTestDatabase } from "../../core/test-database.ts";
+import type { DenState } from "../../core/types.ts";
+import { Inbox } from "../../features/notifications/inbox.ts";
+import { Watcher } from "../../features/notifications/watcher.ts";
 import type { DiskReport } from "../../helper/protocol.ts";
 import { alertsOf, withLevels } from "./alerts.ts";
 import { reportOf } from "./fake-helper.ts";
@@ -166,4 +170,60 @@ test("one machine has 20 alerts at most, the worst first", () => {
   const alerts = finder()({ disks });
   expect(alerts).toHaveLength(20);
   expect(alerts[0]?.level).toBe("critical");
+});
+
+test("a machine that makes up new alerts all the time rings only so often", () => {
+  const source = "helper:home-server";
+  let now = Date.now();
+  const find = alertsOf(source, machine, () => now);
+  let rings = 0;
+  const inbox = new Inbox(openTestDatabase(), {
+    changed: () => {},
+    push: (_, quiet) => void (quiet || rings++),
+  });
+  const watcher = new Watcher(inbox, () => []);
+  const tell = (change: Parameters<typeof reportOf>[0], looks: number) => {
+    const report = reportOf(change);
+    const alerts = find(report, poolsOf(machine.id, report), false);
+    const state = {
+      connections: [{ id: source, name: "Disks", state: "connected" }],
+      machines: [],
+      operations: [],
+      automations: [],
+      alerts,
+    } as unknown as DenState;
+    for (let i = 0; i < looks; i++) watcher.look(state, (now += 5000));
+    return alerts;
+  };
+  const failing = (name: string) =>
+    Array.from({ length: 20 }, (_, index) =>
+      disk({ id: `${name}-${index}`, condition: "failing" }),
+    );
+  const poolThatIs = (condition: "degraded" | "failed") => ({
+    name: "tank",
+    condition,
+    usage: { usedBytes: 0, totalBytes: 1 },
+    toleratesFailures: 1,
+    disks: [],
+    checkedAt: null,
+    contents: [],
+  });
+
+  // Almost an hour in which one disk after the other fails, and then one of a pool that can't decide.
+  for (let i = 0; i < 100; i++) tell({ disks: failing(`disk-${i}`) }, 7);
+  expect(rings).toBeLessThanOrEqual(41);
+  now += 60 * 60_000;
+  rings = 0;
+  for (let i = 0; i < 340; i++) {
+    tell({ pools: [poolThatIs("degraded")] }, i === 0 ? 7 : 1);
+    tell({ pools: [poolThatIs("failed")] }, 1);
+  }
+  expect(rings).toBeLessThanOrEqual(41);
+  expect(tell({}, 1).map(({ title }) => title)).toEqual([
+    "Home server has new problems all the time",
+  ]);
+
+  // Afterwards, a real problem counts again.
+  now += 60 * 60_000;
+  expect(tell({ disks: failing("real") }, 1)).toHaveLength(20);
 });

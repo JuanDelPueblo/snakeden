@@ -15,6 +15,9 @@ type Found = Omit<Alert, "id" | "source" | "machineId" | "since"> & {
 const gigabyte = 1e9;
 const restartWaitsMs = 7 * 24 * 60 * 60 * 1000;
 const mostAlerts = 20;
+/** Each alert that is new or gets worse can ring a phone. A machine in wrong hands could make them up. */
+const mostNews = 40;
+const newsMs = 60 * 60 * 1000;
 const order: Record<Level, number> = { critical: 0, warning: 1, info: 2 };
 
 /**
@@ -24,8 +27,47 @@ const order: Record<Level, number> = { critical: 0, warning: 1, info: 2 };
 export function alertsOf(
   source: string,
   machine: { id: string; name: string },
+  /** In milliseconds. Unlike a clock, nobody can set it back. */
+  uptime = () => performance.now(),
 ): (report: Report, pools: Pool[], isCopied: boolean) => Alert[] {
   let before = new Map<string, { level: Level; since: string }>();
+  /** The alerts that the den shows, by key. */
+  let shown = new Map<string, Level>();
+  /** When there was news in the last hour. */
+  let news: number[] = [];
+  let tooManySince: string | undefined;
+
+  /** Holds back what is new or worse when there was too much of that. */
+  function limited(found: Found[]): Found[] {
+    const now = uptime();
+    news = news.filter((at) => now - at < newsMs);
+    const kept = found.flatMap((one) => {
+      const level = shown.get(one.key);
+      if (level && order[one.level] >= order[level]) return one;
+      if (news.length < mostNews) {
+        news.push(now);
+        return one;
+      }
+      return level ? { ...one, level } : [];
+    });
+    shown = new Map(kept.map(({ key, level }) => [key, level]));
+    if (news.length < mostNews) {
+      tooManySince = undefined;
+      return kept;
+    }
+    tooManySince ??= new Date().toISOString();
+    const { name } = machine;
+    return [
+      ...kept,
+      {
+        key: "many",
+        level: "warning",
+        title: `${name} has new problems all the time`,
+        text: "Not all of them are shown. Check the machine.",
+        since: tooManySince,
+      },
+    ];
+  }
 
   return (report, pools, isCopied) => {
     const now = new Date();
@@ -113,16 +155,16 @@ export function alertsOf(
     before = new Map(
       found.map((one) => [one.key, { level: one.level, since: sinceOf(one) }]),
     );
-    return found
+    const worst = found
       .toSorted((a, b) => order[a.level] - order[b.level])
-      .slice(0, mostAlerts)
-      .map(({ key, ...alert }) => ({
-        ...alert,
-        id: `${source}/${key}`,
-        source,
-        machineId: machine.id,
-        since: before.get(key)!.since,
-      }));
+      .slice(0, mostAlerts);
+    return limited(worst).map(({ key, ...alert }) => ({
+      ...alert,
+      id: `${source}/${key}`,
+      source,
+      machineId: machine.id,
+      since: alert.since ?? before.get(key)!.since,
+    }));
   };
 }
 
