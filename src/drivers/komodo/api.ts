@@ -62,6 +62,8 @@ export function isPassing(error: unknown): boolean {
   const { status, server } = requestError(error);
   return (
     status === 1 ||
+    // The answer was cut off, or something in front of Komodo sent a page of its own.
+    status === 200 ||
     // Traefik says this for a Komodo that restarts.
     (status === 404 && !server) ||
     // Komodo 2.4 says this while it can't reach the machine.

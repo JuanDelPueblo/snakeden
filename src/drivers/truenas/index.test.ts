@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type { DriverUpdate } from "../../core/drivers.ts";
+import { openTestDatabase } from "../../core/test-database.ts";
 import { hideInLog } from "../../core/log.ts";
 import { makeCertificate } from "./fake-certificates.ts";
 import {
@@ -54,6 +55,7 @@ function startDriver(
       url: server.url,
       key: "1-correct-key",
       certificateSha256: certificate.sha256,
+      database: openTestDatabase(),
       ...changes,
     },
     pace,
@@ -251,9 +253,162 @@ test("a failed backup shows up once, and not at all after it was dismissed", asy
   await connected();
   expect(seen.alerts?.map((entry) => entry.text)).toEqual(["No space left."]);
 
+  // TrueNAS keeps its alert until a run succeeds, so it is still the same failure.
+  const [failure] = seen.alerts!;
+  const job = (server.state.cloudBackups as { job: { state: string } }[])[0]!
+    .job;
+  job.state = "RUNNING";
+  server.dropConnections();
+  await until(() => seen.alerts?.[0]?.title === "Failed");
+  expect(seen.alerts).toMatchObject([{ id: failure!.id, level: "critical" }]);
+  job.state = "FAILED";
+  server.dropConnections();
+  await until(() => seen.alerts?.[0]?.title !== "Failed");
+  expect(seen.alerts).toEqual([failure!]);
+
   own.dismissed = true;
   server.emit("alert.list", {});
   await until(() => seen.alerts?.length === 0);
+});
+
+test("a backup that fails again after its alert was dismissed is reported again", async () => {
+  const day = 24 * 3_600_000;
+  const ago = (ms: number) => ({ $date: Date.now() - ms });
+  const failed = (id: number, ended: number) => ({
+    id,
+    description: `Backup ${id}`,
+    enabled: true,
+    locked: false,
+    schedule: { minute: "0", hour: "3", dom: "*", month: "*", dow: "*" },
+    job: { state: "FAILED", time_finished: ago(ended), error: "No space" },
+  });
+  // TrueNAS keeps one alert for all failures of a task, with the date of the first one.
+  const dismissed = (id: number, first: number) => ({
+    ...alert("CloudBackupTaskFailed", "ERROR", "Failed.", { id }),
+    uuid: `uuid-${id}`,
+    datetime: ago(first),
+    dismissed: true,
+  });
+  const server = startServer();
+  const again = failed(1, 1000);
+  server.state.cloudBackups = [again, failed(2, 21 * day)];
+  server.state.alerts = [dismissed(1, 21 * day), dismissed(2, 21 * day)];
+  const { seen, connected } = startDriver(server);
+  await connected();
+  expect(seen.alerts?.map(({ title }) => title)).toEqual([
+    'Cloud backup "Backup 1" failed',
+  ]);
+
+  // The next run hasn't worked yet, so the failure isn't over.
+  const { id } = seen.alerts![0]!;
+  again.job.state = "RUNNING";
+  server.dropConnections();
+  await until(
+    () => seen.alerts?.[0]?.title !== 'Cloud backup "Backup 1" failed',
+  );
+  expect(seen.alerts).toMatchObject([{ id, title: "Failed" }]);
+});
+
+test("a backup of a locked folder shows up once", async () => {
+  const server = startServer();
+  server.state.cloudBackups = [
+    {
+      id: 3,
+      description: "Photos",
+      enabled: true,
+      locked: true,
+      schedule: { minute: "0", hour: "3", dom: "*", month: "*", dow: "*" },
+      job: null,
+    },
+  ];
+  server.state.alerts = [
+    alert("TaskLocked", "WARNING", 'CloudBackup task "/mnt/x" is locked.', {
+      id: 3,
+      type: "CloudBackup",
+    }),
+  ];
+  const { seen, connected } = startDriver(server);
+  await connected();
+  expect(seen.alerts?.map(({ title }) => title)).toEqual([
+    'Cloud backup "Photos" can\'t run because its folder is locked',
+  ]);
+});
+
+test("a failed disk shows up while the sizes of the folders take long", async () => {
+  const server = startServer();
+  server.state.datasets = [dataset("fast", { own: 300, available: 700 })];
+  const { seen, connected } = startDriver(server);
+  await connected();
+
+  server.methods["pool.dataset.query"] = () => new Promise(() => {});
+  server.methods["disk.temperatures"] = () => new Promise(() => {});
+  server.state.pools = [
+    pool("fast", [group("MIRROR", [leaf("sda"), leaf("sdb", "FAULTED")])], {
+      status: "DEGRADED",
+      healthy: false,
+    }),
+  ];
+  server.state.alerts = [
+    alert("VolumeStatus", "CRITICAL", "Pool fast is DEGRADED", {
+      volume: "fast",
+    }),
+  ];
+  server.emit("alert.list", {});
+  server.emit("pool.query", {});
+  await until(() => seen.pools?.[0]?.condition === "degraded");
+  expect(seen.pools?.[0]).toMatchObject({
+    toleratesFailures: 0,
+    usage: { usedBytes: 300, totalBytes: 1000 },
+  });
+  await until(
+    () => seen.alerts?.[0]?.title === "Disk sdb in pool fast has failed",
+  );
+});
+
+test("a pool shows its state even when the list of folders fails from the start", async () => {
+  const server = startServer();
+  server.methods["pool.dataset.query"] = () => {
+    throw new FakeError("EFAULT", "Busy");
+  };
+  const { seen, connected } = startDriver(server);
+  await connected();
+  expect(seen.pools?.[0]?.condition).toBe("healthy");
+  expect(seen.alerts?.[0]?.title).toBe("Couldn't load storage on Home server");
+});
+
+test("a pool that can't be opened, or is being checked, keeps what was known about it", async () => {
+  const server = startServer();
+  server.state.datasets = [
+    dataset("fast", { available: 700 }, [
+      dataset("fast/apps", {}, [dataset("fast/apps/jellyfin", { own: 300 })]),
+    ]),
+  ];
+  const { seen, connected } = startDriver(server);
+  await connected();
+  const { usage, contents, checkedAt } = seen.pools![0]!;
+  expect(contents).toHaveLength(1);
+  expect(checkedAt).toBeString();
+
+  const { scan } = server.state.pools[0]!;
+  const running = { ...scan!, state: "SCANNING", end_time: null };
+  server.state.pools = [pool("fast", [leaf("sda")], { scan: running })];
+  server.emit("pool.query", {});
+  await until(() => seen.pools?.[0]?.disks.length === 1);
+  expect(seen.pools?.[0]?.checkedAt).toBe(checkedAt);
+
+  server.state.pools = [
+    pool("fast", [], {
+      status: "OFFLINE",
+      healthy: false,
+      status_code: null,
+      scan: null,
+      topology: null,
+    }),
+  ];
+  server.state.datasets = [];
+  server.emit("pool.query", {});
+  await until(() => seen.pools?.[0]?.condition === "failed");
+  expect(seen.pools?.[0]).toMatchObject({ usage, contents, checkedAt });
 });
 
 test("one part that can't be read becomes an alert and leaves the rest alone", async () => {
@@ -268,8 +423,26 @@ test("one part that can't be read becomes an alert and leaves the rest alone", a
     {
       title: "Couldn't load backup tasks on Home server",
       text: "What is shown may be old. Database is locked.",
+      hidesOthers: true,
     },
   ]);
+});
+
+test("alerts that were read before are still known when reading them fails", async () => {
+  const server = startServer();
+  server.state.alerts = [alert("Disk", "CRITICAL", "Disk sda is failing.")];
+  const { seen, connected } = startDriver(server);
+  await connected();
+  server.methods["alert.list"] = () => {
+    throw new FakeError("EFAULT", "Not ready");
+  };
+  server.emit("alert.list", {});
+  await until(() => seen.alerts?.length === 2);
+  expect(seen.alerts?.map(({ title }) => title)).toEqual([
+    "Disk sda is failing",
+    "Couldn't load alerts on Home server",
+  ]);
+  expect(seen.alerts?.some(({ hidesOthers }) => hidesOthers)).toBe(false);
 });
 
 test("the replies never contain a password that isn't needed", async () => {
@@ -334,14 +507,16 @@ test("an expired key and a login limit have their own messages", async () => {
   expect(limited.seen.connection?.problem).toContain("too many");
 });
 
-test("a user without enough rights is told so", async () => {
+test("a user without enough rights is told which ones it needs, and no more", async () => {
   const server = startServer();
   server.methods["pool.query"] = () => {
     throw new FakeError("EACCES", "Not authorized");
   };
   const { seen, failed } = startDriver(server);
   await failed();
-  expect(seen.connection?.problem).toContain("full admin rights");
+  expect(seen.connection?.problem).toContain(
+    "Give it the roles Readonly Admin and VM Write",
+  );
 });
 
 test("a changed certificate stops the driver before it sends the key", async () => {

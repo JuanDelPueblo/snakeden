@@ -10,7 +10,7 @@ import { SectionCard } from "@/web/components/section-card.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { parseDiff } from "@/web/diff.ts";
-import { useAppChange } from "./actions.ts";
+import { settingsWords, useAppChange } from "./actions.ts";
 import { otherChangesText } from "./describe.ts";
 
 /** The old and the new version, for example "10.11.4 → 10.11.5". */
@@ -92,7 +92,7 @@ export function UnfinishedSettings({ app }: { app: App }) {
           focusableWhenDisabled
           onClick={() => change("update", update)}
         >
-          Use new settings
+          {settingsWords.label}
         </Button>
       }
     >

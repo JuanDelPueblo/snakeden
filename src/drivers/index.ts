@@ -75,6 +75,7 @@ export function connectSystems(
               ...truenas,
               machine: { id, name },
               key: trueNasKeys.get(id)!,
+              database,
             })
           : [],
       ),

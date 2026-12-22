@@ -613,7 +613,7 @@ function writeEntry(
     // Without quotes, some readers of YAML take 22:22 for a time.
     const style = quotes || (kind === "addresses" ? '"' : "");
     const written = quote(
-      joinEntry(kind, { ...row, left, right }),
+      joinEntry(kind, { ...row, left, right }, row.isReadOnly && ["ro"]),
       style,
       isFlow,
     );

@@ -21,7 +21,7 @@ import { PageHeader } from "@/web/components/page-header.tsx";
 import { Card } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
-import { useDen, useRunningOperation } from "@/web/live.ts";
+import { readLive, useDen, useRunningOperation } from "@/web/live.ts";
 import { leaveTo, useLeaveQuestion } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, appSettingsPath } from "@/web/paths.ts";
@@ -32,6 +32,7 @@ import {
   isChanged,
   openDraft,
   rebase,
+  takesBack,
   textOf,
   toForm,
   toText,
@@ -117,9 +118,14 @@ function LoadProblem({
   );
 }
 
+/** What someone was typing when the session ended, until they have logged in again. */
+let kept: { appId: string; drafts: Draft[] } | undefined;
+
 /** The files as Git has them, and what the person has made of them. */
 function useDrafts(appId: string) {
-  const [drafts, setDrafts] = useState<Draft[]>();
+  const [drafts, setDrafts] = useState(() =>
+    kept?.appId === appId ? kept.drafts : undefined,
+  );
   /** Files that somebody else has changed since, by their name. */
   const [newer, setNewer] = useState<Record<string, SettingsFile>>({});
   const [problem, setProblem] = useState<string>();
@@ -160,6 +166,15 @@ function useDrafts(appId: string) {
     }
   }, [appId]);
   useEffect(() => void reload(), [reload]);
+  useEffect(() => {
+    kept = undefined;
+    return () => {
+      const { current } = latest;
+      if (readLive().session === "out" && current?.some(isChanged)) {
+        kept = { appId, drafts: current };
+      }
+    };
+  }, [appId]);
 
   const change = (draft: Draft) => {
     setDrafts((all) =>
@@ -393,6 +408,10 @@ function FileEditor({
   const [isUnreadable, setUnreadable] = useState(false);
   const section = useRef<HTMLElement>(null);
   const canBeForm = useMemo(() => openDraft(git).edit.by === "form", [git]);
+  const isUndoing = useMemo(
+    () => newer !== undefined && takesBack(draft, newer),
+    [draft, newer],
+  );
 
   if (git.others.length > 0) {
     return (
@@ -462,7 +481,7 @@ function FileEditor({
             </div>
           }
         >
-          {edit.by === "text" && "Keeping your changes undoes the ones in Git."}
+          {isUndoing && "Keeping your changes undoes the ones in Git."}
         </ProblemNote>
       )}
       {isUnreadable && (

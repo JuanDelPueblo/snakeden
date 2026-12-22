@@ -32,6 +32,21 @@ test("only the address that a nearby proxy added counts", () => {
 test("changing the address inside an IPv6 network doesn't make a new client", () => {
   const one = clientOf("2001:db8:1:2::1", null);
   expect(clientOf("2001:db8:1:2:aaaa:bbbb:cccc:dddd", null)).toBe(one);
-  expect(clientOf("2001:db8:1:3::1", null)).not.toBe(one);
+  expect(clientOf("2001:db8:1:3::1", null)).toBe(one);
+  expect(clientOf("2001:db8:1::", null)).toBe(one);
+  expect(clientOf("2001:db8:2:2::1", null)).not.toBe(one);
   expect(clientOf("::1", "2001:db8:1:2::9")).toBe(one);
+});
+
+test("going through all the networks that one person can get doesn't reset the count", () => {
+  const limit = new LoginLimit();
+  let guesses = 0;
+  for (let i = 0; i < 6 * 10_050; i++) {
+    const network = (i % 10_050).toString(16);
+    const client = clientOf("::1", `2001:db8:1:${network}::1`);
+    if (limit.waitMs(client, 0) > 0) continue;
+    limit.failed(client, 0);
+    guesses += 1;
+  }
+  expect(guesses).toBe(5);
 });

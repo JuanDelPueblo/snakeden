@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { databaseProblem } from "./database.ts";
 import { Problem, type Progress } from "./drivers.ts";
 import { logError } from "./log.ts";
 import type { LiveState } from "./state.ts";
@@ -21,13 +22,22 @@ export class Operations {
   private readonly running = new Map<string, Operation>();
   /** Finished ones, newest first. */
   private recent: Operation[];
+  /** Those whose newest state isn't in the database yet. */
+  private readonly unsaved = new Set<Operation>();
+  private saveTimer: Timer | undefined;
 
   constructor(
     private readonly database: Database,
     private readonly state: LiveState,
+    /** How long to wait before saving again after a failure. Only tests change this. */
+    private readonly retryMs = 10_000,
   ) {
-    this.markInterrupted();
-    this.recent = this.page({}).operations.slice(0, recentCount);
+    const ended = new Map(this.markInterrupted().map((one) => [one.id, one]));
+    const newest = this.page({})
+      .operations.slice(0, recentCount)
+      .map((one) => ended.get(one.id) ?? one);
+    // The end of a change is news, however many newer ones there are.
+    this.recent = [...new Set([...newest, ...ended.values()])];
     this.publish();
   }
 
@@ -140,6 +150,7 @@ export class Operations {
         operation.problem = error.message;
       } else {
         operation.problem =
+          databaseProblem(error) ??
           "Something unexpected went wrong. The server log has the details.";
         logError(`${operation.title} failed`, error);
       }
@@ -149,13 +160,15 @@ export class Operations {
     this.save(operation);
   }
 
-  private markInterrupted(): void {
+  /** Returns those that the end of the last den has ended. */
+  private markInterrupted(): Operation[] {
     const rows = this.database
       .query<Row, []>(
         "SELECT operation FROM operations WHERE status = 'running'",
       )
-      .all();
-    for (const operation of rows.map(parse)) {
+      .all()
+      .map(parse);
+    for (const operation of rows) {
       if (operation.steps.at(-1)?.restartsDen) {
         // It may say that it takes too long.
         delete operation.problem;
@@ -170,9 +183,13 @@ export class Operations {
       operation.problem = `SnakeDen restarted in the middle of this. Check ${operation.target.name} before you try again.`;
       this.save(operation);
     }
+    return rows;
   }
 
-  /** A full disk must not keep anyone from restarting an app, so this only logs a failure. */
+  /**
+   * A full disk must not keep anyone from restarting an app, so this only logs a failure and tries
+   * again later. Otherwise the next den would take a change that has ended for an interrupted one.
+   */
   private save(operation: Operation): void {
     try {
       this.database
@@ -187,8 +204,16 @@ export class Operations {
           status: operation.status,
           operation: JSON.stringify(operation),
         });
+      this.unsaved.delete(operation);
     } catch (error) {
-      logError(`Couldn't save the operation "${operation.title}"`, error);
+      if (!this.unsaved.has(operation)) {
+        logError(`Couldn't save the operation "${operation.title}"`, error);
+      }
+      this.unsaved.add(operation);
+      this.saveTimer ??= setTimeout(() => {
+        this.saveTimer = undefined;
+        for (const one of this.unsaved) this.save(one);
+      }, this.retryMs).unref();
     }
   }
 

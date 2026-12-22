@@ -62,6 +62,11 @@ export const optional =
   (value) =>
     value === undefined || value === null ? undefined : shape(value);
 
+export const nullable =
+  <T>(shape: Shape<T>): Shape<T | null> =>
+  (value) =>
+    value === null ? null : shape(value);
+
 type Fields = Record<string, Shape<unknown>>;
 type OptionalKeys<F extends Fields> = {
   [K in keyof F]: undefined extends ReturnType<F[K]> ? K : never;

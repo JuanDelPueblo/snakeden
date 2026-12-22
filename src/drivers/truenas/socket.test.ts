@@ -58,7 +58,11 @@ for (const [name, certificate, server] of servers) {
 
   test(`${name} is refused without a fingerprint`, async () => {
     const before = server.connections;
-    await expect(open(server.url)).rejects.toThrow("couldn't be verified");
+    await expect(open(server.url)).rejects.toThrow(
+      name === "an expired certificate"
+        ? "The certificate of Home server has expired."
+        : "couldn't be verified",
+    );
     await Bun.sleep(50);
     expect(server.connections).toBe(before);
   });
@@ -104,6 +108,24 @@ test("a server that isn't there gives a plain message", async () => {
   await expect(open("https://localhost:1", other.sha256)).rejects.toThrow(
     "doesn't answer",
   );
+});
+
+test("a TrueNAS that restarts its service isn't taken for a wrong address", async () => {
+  const [, certificate] = servers[0]!;
+  for (const [status, message] of [
+    [502, "is on, but TrueNAS doesn't answer"],
+    [404, "Check the TrueNAS url"],
+  ] as const) {
+    const web = Bun.serve({
+      port: 0,
+      tls: { cert: certificate.cert, key: certificate.key },
+      fetch: () => new Response(null, { status }),
+    });
+    await expect(
+      open(`https://localhost:${web.port}`, certificate.sha256),
+    ).rejects.toThrow(message);
+    await web.stop(true);
+  }
 });
 
 test("the variable that turns verification off for everything doesn't count here", async () => {

@@ -16,6 +16,8 @@ export type ContainerView = {
   state: RunState;
   /** Somebody paused it with Docker or Komodo. It counts as stopped, but "start" alone fails. */
   paused: boolean;
+  /** It has never run, for example because Docker couldn't start it. */
+  isNew: boolean;
   /** The container did its job and isn't meant to run on, such as a database migration. */
   finished: boolean;
   /** Komodo has told the labels. */
@@ -58,7 +60,11 @@ export type AppsWorld = {
   crashing: Set<string>;
 };
 
-export function buildApps(world: AppsWorld): KnownApp[] {
+/** `before` are the apps of the last look, which keep their ids. */
+export function buildApps(
+  world: AppsWorld,
+  before: KnownApp[] = [],
+): KnownApp[] {
   const machineOf = new Map<string, string>();
   for (const server of world.servers) {
     const machine = world.machines.find(
@@ -202,7 +208,7 @@ export function buildApps(world: AppsWorld): KnownApp[] {
     );
   }
 
-  return withUniqueIds(apps);
+  return withUniqueIds(apps, before);
 }
 
 type Service = AppService & { labels: Labels };
@@ -258,9 +264,27 @@ function describe(found: {
   const runsPeriphery = images.some((image) =>
     isImage(image, "komodo-periphery"),
   );
+  const actions = actionsFor({
+    source,
+    state,
+    swarm: found.swarm,
+    runsKomodo,
+    runsPeriphery,
+    mustKeepRunning:
+      images.some((image) => isImage(image, "traefik", "snakeden")) ||
+      services.some(({ labels }) => "komodo.skip" in labels) ||
+      containers.some(({ labelsKnown }) => !labelsKnown),
+  });
 
   return {
     id: `${found.machineId}/${found.komodoName}`,
+    // A container that has never run can be left from a deploy that failed, with settings that Git
+    // doesn't have anymore.
+    ...(source === "stack" &&
+      actions.includes("start") &&
+      (containers.length === 0 || containers.some(({ isNew }) => isNew)) && {
+        startInstalls: true,
+      }),
     machineId: found.machineId,
     ...present(found.komodoName, services),
     state,
@@ -270,17 +294,7 @@ function describe(found: {
       state,
     })),
     updateAvailable: found.updateAvailable,
-    actions: actionsFor({
-      source,
-      state,
-      swarm: found.swarm,
-      runsKomodo,
-      runsPeriphery,
-      mustKeepRunning:
-        images.some((image) => isImage(image, "traefik", "snakeden")) ||
-        services.some(({ labels }) => "komodo.skip" in labels) ||
-        containers.some(({ labelsKnown }) => !labelsKnown),
-    }),
+    actions,
     source,
     komodoName: found.komodoName,
     server: found.server,
@@ -349,6 +363,7 @@ function viewContainer(
     image: imageOf(item),
     state: containerState(item.state, status, crashing.has(id)),
     paused: item.state === "paused",
+    isNew: item.state === "created",
     finished:
       status.startsWith("Exited (0)") &&
       !["always", "unless-stopped"].includes(restartPolicy),
@@ -427,12 +442,26 @@ function combine(parts: { state: RunState }[]): RunState {
   return "running";
 }
 
-/** A stack, a deployment and a project outside Komodo can share a name on one machine. */
-function withUniqueIds(apps: KnownApp[]): KnownApp[] {
+/**
+ * A stack, a deployment and a project outside Komodo can share a name on one machine. When one of them
+ * goes away, the others keep their ids: a browser may still ask whether to stop the one that is gone.
+ */
+function withUniqueIds(apps: KnownApp[], before: KnownApp[]): KnownApp[] {
   const ids = new Set(apps.map(({ id }) => id));
-  const taken = new Set<string>();
-  return apps.map((app) => {
-    let { id } = app;
+  const last = apps.map(
+    (app) =>
+      before.find(
+        ({ source, komodoName, machineId }) =>
+          source === app.source &&
+          komodoName === app.komodoName &&
+          machineId === app.machineId,
+      )?.id,
+  );
+  const taken = new Set(last);
+  return apps.map((app, index) => {
+    let id = last[index];
+    if (id) return { ...app, id };
+    id = app.id;
     // Another app can really be called "media-2".
     for (let i = 2; taken.has(id); i++) {
       const next = `${app.id}-${i}`;

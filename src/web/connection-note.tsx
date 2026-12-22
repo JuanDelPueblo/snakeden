@@ -8,7 +8,7 @@ const patienceMs = 2000;
 
 /** Whether there has been no connection for longer than a page needs to open. */
 export function useIsLost(): boolean {
-  const { connected } = useLive();
+  const connected = useLive("connected");
   const [lost, setLost] = useState(false);
 
   useEffect(() => {
@@ -25,7 +25,7 @@ export function useIsLost(): boolean {
 
 /** Says that the connection is lost and how old everything on screen is. */
 export function ConnectionNote() {
-  const { heardAt } = useLive();
+  const heardAt = useLive("heardAt");
   const isLost = useIsLost();
   return (
     <div role="status">

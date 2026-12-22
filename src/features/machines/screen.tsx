@@ -12,11 +12,10 @@ import { AppIcon } from "@/web/components/app-icon.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { MachineUsage } from "@/web/components/machine-usage.tsx";
 import { EmptyState, LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
-import { NoneLoaded } from "@/web/components/outdated-note.tsx";
+import { LastSeen, NoneLoaded } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { ProblemList } from "@/web/components/problem-list.tsx";
 import { RecentChanges } from "@/web/components/recent-changes.tsx";
-import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
@@ -93,7 +92,7 @@ export default function MachineScreen() {
   // Storage and VMs come from a system of their own, which can fail while the machine runs.
   // Whoever restarts it knows that it's away for a moment.
   const isRestarting = running?.action === "restart";
-  const seen = outdated && !isRestarting && lastSeen(outdated);
+  const seen = outdated && !isRestarting && <LastSeen outdated={outdated} />;
 
   const inUse = machine && (
     <InUse
@@ -207,10 +206,6 @@ function SetUpRow({
   );
 }
 
-const lastSeen = ({ seenAt }: Outdated) => (
-  <>Last seen {seenAt ? <RelativeTime at={seenAt} /> : "a while ago"}</>
-);
-
 function InUse({
   machine,
   hasPools,
@@ -261,7 +256,14 @@ function Pools({ pools, seen }: { pools: Pool[]; seen: ReactNode }) {
                   />
                 )
               }
-              title={<UsageBar label={pool.name} usage={pool.usage} />}
+              title={
+                // A pool that could not be opened since the den started has no size.
+                pool.usage.totalBytes > 0 ? (
+                  <UsageBar label={pool.name} usage={pool.usage} />
+                ) : (
+                  pool.name
+                )
+              }
             />
           );
         })}
@@ -326,7 +328,9 @@ function Apps({
   return (
     <SectionCard
       title="Apps"
-      description={apps.length > 0 && outdated && lastSeen(outdated)}
+      description={
+        apps.length > 0 && outdated && <LastSeen outdated={outdated} />
+      }
       padded={false}
     >
       {apps.length === 0 && (

@@ -31,7 +31,8 @@ function StatusLine({
   level: FoundProblem["level"];
   count: number;
 }) {
-  const { connected, heardAt } = useLive();
+  const connected = useLive("connected");
+  const heardAt = useLive("heardAt");
   const now = useNow();
   const isOld = !connected && heardAt !== undefined && now - heardAt > freshMs;
   return (

@@ -22,13 +22,15 @@ export function MachineUsage({
   const { id, online, cpuUse, memory, disks = [], system } = machine;
   const pools = useDen("pools")?.filter((pool) => pool.machineId === id) ?? [];
   const isBusyKnown = online !== false;
+  // A pool that could not be opened since the den started has no size.
+  const sized = pools.filter(({ usage }) => usage.totalBytes > 0);
   const storage: { name: string; usage: Usage; readOnly?: boolean }[] =
     !withPools && system
       ? system.fileSystems.map(({ path, ...rest }) => ({ name: path, ...rest }))
       : pools.length === 0
         ? disks
         : withPools
-          ? pools
+          ? sized
           : [];
   if (
     storage.length === 0 &&

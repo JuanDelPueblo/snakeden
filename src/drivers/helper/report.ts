@@ -33,7 +33,7 @@ export function tidy(report: Report, clockMs: number): Report {
     pools: unique(report.pools, ({ name }) => name).map((pool) => ({
       ...pool,
       usage: possible(pool.usage),
-      checkedAt: maybe(pool.checkedAt),
+      checkedAt: pool.checkedAt === null ? null : maybe(pool.checkedAt),
     })),
     updates: report.updates && {
       ...report.updates,
