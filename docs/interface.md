@@ -90,6 +90,10 @@ The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `s
 
 The service worker keeps the app's files on the device, one cache per version. A page always gets its files from the version it came from, so an update never mixes two versions. The new version waits until the person chooses "Reload" or closes every window of the app.
 
+"Reload" moves every open window. It must not depend on the new service worker taking over, because Chromium can leave it waiting for half a minute or longer while the old one is busy. So the new worker first puts its page into a cache that the old one looks at too, and then asks the windows to reload. The files of the old version stay until a page of the new one runs. If a window misses all that and later needs a file that is gone, `loadPart` in `src/web/pwa.ts` reloads it.
+
+The den answers 404 for a missing file in `/assets`. With the page as the answer, a service worker could keep it in place of a script, and the app would stay broken until the next version.
+
 The service worker never touches `/api`. The last known state is in the browser's local storage. Logging out and an ended session both remove it.
 
 While developing, the service worker runs but keeps nothing. Use `bun run build` and `bun start` to try the app offline.

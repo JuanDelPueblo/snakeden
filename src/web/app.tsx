@@ -9,13 +9,15 @@ import { useLive } from "@/web/live.ts";
 import { LoginScreen } from "@/web/login.tsx";
 import { BottomBar, Sidebar } from "@/web/navigation-bars.tsx";
 import { NotFoundScreen } from "@/web/not-found.tsx";
+import { loadPart, startServiceWorker } from "@/web/pwa.ts";
 import { routes } from "@/web/routes.tsx";
 
-const loadPalette = () => import("@/web/palette.tsx");
+const loadPalette = () => loadPart(() => import("@/web/palette.tsx"));
 const Palette = lazy(loadPalette);
 
 export function App() {
   const { session } = useLive();
+  useEffect(startServiceWorker, []);
   return (
     <Toaster limit={3}>
       {/* The login takes the place of the page and leaves the address alone, so the person ends up

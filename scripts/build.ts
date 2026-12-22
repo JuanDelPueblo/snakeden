@@ -27,13 +27,17 @@ const app = await Bun.build({
 if (await exists("src/web/public")) {
   await cp("src/web/public", "dist/web", { recursive: true });
 }
+const pageFile = Bun.file("dist/web/index.html");
+const page = await pageFile.text();
+// The page names its scripts by their hashes, so it changes with every version of the app.
+const version = Bun.hash(page).toString(36);
+await pageFile.write(page.replace("<html", `<html data-version="${version}"`));
+
 const worker = `src/web/${serviceWorker.source}`;
 if (await exists(worker)) {
   const names = app.outputs.map(({ path }) => `/${relative("dist/web", path)}`);
-  const page = await Bun.file("dist/web/index.html").text();
-  // The page names its scripts by their hashes, so it changes with every version of the app.
   const APP = {
-    version: Bun.hash(page).toString(36),
+    version,
     files: ["/", ...names.filter((name) => name.startsWith("/assets/"))],
   };
   await Bun.build({

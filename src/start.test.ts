@@ -203,8 +203,11 @@ test("every address shows the app, except unknown requests and old scripts", asy
 
   const script = await get("/assets/a-1.js", {});
   expect(script.headers.get("cache-control")).toContain("immutable");
-  const old = await get("/assets/a-0.js", { "sec-fetch-dest": "script" });
-  expect(old.status).toBe(404);
+  // A service worker asks with "empty".
+  for (const wants of ["script", "empty"]) {
+    const old = await get("/assets/a-0.js", { "sec-fetch-dest": wants });
+    expect(old.status).toBe(404);
+  }
 
   const unknown = await get("/api/unknown");
   expect(unknown.status).toBe(404);
