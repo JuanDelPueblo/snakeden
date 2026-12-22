@@ -220,7 +220,7 @@ test("a machine that makes up new alerts all the time rings only so often", () =
   }
   expect(rings).toBeLessThanOrEqual(41);
   expect(tell({}, 1).map(({ title }) => title)).toEqual([
-    "Home server has new problems all the time",
+    "Home server keeps reporting new problems",
   ]);
 
   // Afterwards, a real problem counts again.

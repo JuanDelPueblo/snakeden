@@ -62,8 +62,8 @@ export function alertsOf(
       {
         key: "many",
         level: "warning",
-        title: `${name} has new problems all the time`,
-        text: "Not all of them are shown. Check the machine.",
+        title: `${name} keeps reporting new problems`,
+        text: "Check the machine. Not all of them are shown.",
         since: tooManySince,
       },
     ];
