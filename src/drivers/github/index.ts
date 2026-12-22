@@ -213,6 +213,7 @@ export function githubDriver(
       if (!id.startsWith(`${repo}#`)) continue;
       if (update.settings) {
         if (mergedAt === null) await settings.check(proposal);
+        else await settings.checkSaved(proposal);
         continue;
       }
       if (mergedAt === null) {
@@ -226,6 +227,16 @@ export function githubDriver(
         if (!(await isInGit(update))) accepted.remove(id);
       }
     }
+  }
+
+  /** Without an answer from GitHub, the app is started with whatever Git has. */
+  async function checkTakenBack(proposal: Proposal) {
+    await settings.checkSaved(proposal).catch((error: unknown) => {
+      if (!(error instanceof RequestError)) throw error;
+    });
+    if (accepted.get(proposal.update.id)) return;
+    reportUpdates();
+    throw new Problem("Git doesn't have these settings anymore.", 409);
   }
 
   /** A version that never ran can't come anymore when another one has taken its place in Git. */
@@ -399,7 +410,10 @@ export function githubDriver(
     async acceptUpdate(update, progress) {
       const { id, commit } = update;
       const before = accepted.get(id);
-      if (before?.mergedAt && before.update.commit === commit) return;
+      if (before?.mergedAt && before.update.commit === commit) {
+        if (before.update.settings) await checkTakenBack(before);
+        return;
+      }
       try {
         await merge(update, progress);
         forgetOlder(id);
@@ -415,7 +429,12 @@ export function githubDriver(
     },
 
     updateArrived(id) {
-      accepted.remove(id);
+      try {
+        accepted.remove(id);
+      } catch (error) {
+        // The update did work. The den no longer shows an entry whose app runs it.
+        logError("Couldn't forget a version that has arrived", error);
+      }
       reportUpdates();
     },
 
@@ -443,15 +462,23 @@ export function githubDriver(
       if (!(await settings.isBefore(id, runs))) return;
       const found = accepted.get(id);
       if (!found) return;
-      const { update, savedAt } = found;
-      accepted.begin({ update: { ...update, replaces: runs }, savedAt });
+      const { update, savedAt, before } = found;
+      accepted.begin({
+        update: { ...update, replaces: runs },
+        savedAt,
+        before,
+      });
       accepted.merged(id);
       reportUpdates();
     },
   };
 }
 
+/** For the regular look at GitHub, which nobody has to repeat by hand. */
 function readProblem(error: unknown, repo: string): string {
+  if (error instanceof RequestError && error.isRateLimit) {
+    return "GitHub wants fewer requests. SnakeDen asks again in a few minutes.";
+  }
   try {
     return requestProblem(error, repo).message;
   } catch {

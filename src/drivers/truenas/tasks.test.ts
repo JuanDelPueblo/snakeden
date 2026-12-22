@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { openTestDatabase } from "../../core/test-database.ts";
 import { createTaskWatch, type TaskReplies } from "./tasks.ts";
 
 const now = Date.parse("2026-06-15T12:00:00Z");
@@ -44,11 +45,10 @@ const snapshot = (
   ...changes,
 });
 
-function check(
-  tasks: Partial<TaskReplies>,
-  watch = createTaskWatch(),
-  at = now,
-) {
+const newWatch = (database = openTestDatabase()) =>
+  createTaskWatch(database, "truenas:home-server");
+
+function check(tasks: Partial<TaskReplies>, watch = newWatch(), at = now) {
   const replies = {
     snapshots: [],
     replications: [],
@@ -78,7 +78,7 @@ test("a short wait is normal", () => {
 });
 
 test("a running backup is stuck only when its progress stops", () => {
-  const watch = createTaskWatch();
+  const watch = newWatch();
   const at = (percent: number) => ({
     cloudBackups: [
       cloud({
@@ -120,6 +120,7 @@ test("a failed backup says why, without the code", () => {
       text: "Wrong password for the repository.",
       since: "2026-06-15T04:00:00.000Z",
       sameAs: "CloudBackupTaskFailed/3",
+      failedAt: now - 8 * hours,
     },
   ]);
 });
@@ -147,12 +148,35 @@ test("a task that missed two scheduled runs is reported", () => {
 });
 
 test("a task that never runs is reported once two runs should have happened", () => {
-  const watch = createTaskWatch();
+  const watch = newWatch();
   const never = { cloudBackups: [cloud(null)] };
   expect(check(never, watch)).toEqual([]);
   expect(check(never, watch, now + 20 * hours)).toEqual([]);
   expect(check(never, watch, now + 41 * hours)[0]?.title).toBe(
     'Cloud backup "Photos" never ran',
+  );
+});
+
+test("a task that was off, or had another schedule, missed nothing during that time", () => {
+  const job = { state: "SUCCESS", time_started: ago(40 * days) };
+  const monthly = { ...nightly, dom: "1", month: "1" };
+  for (const changes of [{ enabled: false }, { schedule: monthly }]) {
+    const watch = newWatch();
+    expect(check({ cloudBackups: [cloud(job, changes)] }, watch)).toEqual([]);
+    const on = { cloudBackups: [cloud(job)] };
+    expect(check(on, watch)).toEqual([]);
+    expect(check(on, watch, now + 20 * hours)).toEqual([]);
+    expect(check(on, watch, now + 41 * hours)[0]?.title).toBe(
+      'Cloud backup "Photos" hasn\'t run for 41 days',
+    );
+  }
+});
+
+test("a schedule that Bun can't read doesn't end the watch on the other tasks", () => {
+  const lastDay = snapshot({ schedule: { ...nightly, dom: "L" } });
+  const running = cloud({ state: "RUNNING", time_started: ago(14 * days) });
+  expect(check({ snapshots: [lastDay], cloudBackups: [running] })).toHaveLength(
+    1,
   );
 });
 
@@ -173,7 +197,7 @@ test("a replication that is on hold or waits is reported", () => {
   });
 
   // TrueNAS renews the date of a waiting replication each time its schedule comes around.
-  const watch = createTaskWatch();
+  const watch = newWatch();
   const waiting = (at: number) =>
     check(
       {
@@ -210,4 +234,27 @@ test("snapshots outside their time window are not missing", () => {
   );
   // Without empty snapshots, an old date only means that nothing changed.
   expect(check({ snapshots: [{ ...late, allow_empty: false }] })).toEqual([]);
+});
+
+test("a restart of the den doesn't forget since when a backup is stuck", () => {
+  const database = openTestDatabase();
+  const at = (time: number) => ({
+    cloudBackups: [
+      cloud({
+        state: "RUNNING",
+        time_started: ago(0),
+        progress: { percent: 2 },
+      }),
+    ],
+    replications: [
+      replication({ state: "WAITING", datetime: { $date: time } }),
+    ],
+  });
+  expect(check(at(now), newWatch(database))).toEqual([]);
+  const later = now + 7 * hours;
+  const found = check(at(later), newWatch(database), later);
+  expect(found.map(({ title }) => title)).toEqual([
+    'Backup copy "To the cellar" has been waiting to start for 7 hours',
+    'Cloud backup "Photos" has made no progress for 7 hours',
+  ]);
 });

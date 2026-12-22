@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Dataset, poolContents, poolUsage } from "./contents.ts";
+import { type Dataset, poolContents, poolUsage } from "../../zfs/contents.ts";
 import { dataset } from "./fake-truenas.ts";
 
 const mb = 1024 ** 2;

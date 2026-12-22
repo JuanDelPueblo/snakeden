@@ -51,7 +51,7 @@ test("an offline machine is one problem, whatever follows from it", () => {
     pools: [pool({})],
     alerts: [
       alert("one is down", { machineId: "home", appId: "home/one" }),
-      alert("home doesn't answer", {
+      alert("couldn't load the apps", {
         machineId: "home",
         offline: true,
         level: "critical",
@@ -62,7 +62,7 @@ test("an offline machine is one problem, whatever follows from it", () => {
     ],
   };
   expect(titles(state)).toEqual([
-    "home doesn't answer",
+    "home is offline",
     "three is only partly running",
   ]);
   expect(titles({ ...state, alerts: [] })[0]).toBe("home is offline");
@@ -82,7 +82,7 @@ test("a disk that failed before its machine went offline isn't forgotten", () =>
         alert("app down", { ...home, since: at(4) }),
       ],
     }),
-  ).toEqual(["offline", "disk failed"]);
+  ).toEqual(["home is offline", "disk failed"]);
 });
 
 test("an alert and the state it is about are one problem, and lead to its page", () => {
@@ -209,4 +209,54 @@ test("the title of an app with trouble names the part that causes it", () => {
   expect(titleOf(app("home", "Media", "partial"))).toBe(
     "Media is only partly running",
   );
+});
+
+test("a machine that someone restarts isn't a problem, and neither is what follows", () => {
+  const restart: Operation = {
+    id: "1",
+    action: "restart",
+    title: "Restart home",
+    target: { kind: "machine", id: "home", name: "home" },
+    status: "running",
+    steps: [],
+    startedAt: "2026-05-02T00:00:00.000Z",
+  };
+  const state = {
+    machines: [machine("home", false)],
+    apps: [app("home", "one", "unhealthy")],
+  };
+  expect(titles({ ...state, operations: [restart] })).toEqual([]);
+  expect(
+    titles({ ...state, operations: [{ ...restart, status: "failed" }] }),
+  ).toEqual(["home is offline"]);
+
+  // It's back, and its apps follow.
+  const back = {
+    ...state,
+    machines: [machine("home", true)],
+    alerts: [alert("no apps", { machineId: "home", offline: true })],
+  };
+  expect(titles({ ...back, operations: [restart] })).toEqual([]);
+  expect(titles(back)).toHaveLength(2);
+});
+
+test("a disk problem leads to the page that shows the disk", () => {
+  const alerts = [
+    alert("failing", { machineId: "home", isAboutStorage: true }),
+  ];
+  const system = { name: "", bootId: "", disks: [], fileSystems: [] };
+  const hrefs = (one: Machine) =>
+    findProblems({ alerts, machines: [one] }).map(({ href }) => href);
+  expect(hrefs(machine("home", true))).toEqual(["/storage"]);
+  expect(hrefs({ ...machine("home", true), system })).toEqual([
+    "/machines/home",
+  ]);
+});
+
+test("a full disk of the den is a problem", () => {
+  const notifications = { unread: 0, revision: 1 };
+  expect(titles({ notifications })).toEqual([]);
+  expect(
+    titles({ notifications: { ...notifications, diskIsFull: true } }),
+  ).toEqual(["SnakeDen's disk is full"]);
 });

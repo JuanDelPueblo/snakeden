@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkFolders, readSettings, SettingsError } from "./settings.ts";
@@ -151,6 +151,37 @@ test("only development gets the sample system and its simple password by itself"
   expect(mistakes.join()).toContain("DEN_PASSWORD");
 });
 
+test("the keys for `bun run deploy` in .env don't stop development", () => {
+  const { KOMODO_URL, KOMODO_KEY, KOMODO_SECRET } = complete;
+  const keys = { KOMODO_URL, KOMODO_KEY, KOMODO_SECRET };
+  const development = { ...keys, NODE_ENV: "development" };
+  expect(readSettings(development).sample).toBe("homelab");
+  const real = { ...complete, NODE_ENV: "development" };
+  expect(readSettings(real, () => machines).sample).toBeUndefined();
+});
+
+test("the sample system keeps its data apart from a real homelab", () => {
+  const real = readSettings(complete, () => machines);
+  const sample = readSettings({ ...complete, SAMPLE: "homelab" });
+  expect(real.dataFolder).toBe("/data");
+  expect(sample.dataFolder).toBe("/data/sample");
+});
+
+test("a machine list that can't be read says what is in the way", () => {
+  const mistake = (code: string) => {
+    try {
+      readSettings(complete, () => {
+        throw Object.assign(new Error(), { code });
+      });
+    } catch (error) {
+      return (error as SettingsError).mistakes[0];
+    }
+  };
+  expect(mistake("ENOENT")).toContain("Put your machine list there");
+  expect(mistake("EACCES")).toContain("chmod a+r");
+  expect(mistake("EISDIR")).toContain("is a folder");
+});
+
 test("a data folder that can't be used stops the start with a sentence", () => {
   const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
   checkFolders({ dataFolder: join(folder, "new"), machines: [] });
@@ -162,3 +193,24 @@ test("a data folder that can't be used stops the start with a sentence", () => {
   );
   rmSync(folder, { recursive: true });
 });
+
+// Root may write to every file.
+test.skipIf(process.getuid?.() === 0)(
+  "a restored file that the den can't write to stops the start with a sentence",
+  () => {
+    const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
+    const file = (name: string, mode: number) => {
+      writeFileSync(join(folder, name), "");
+      chmodSync(join(folder, name), mode);
+    };
+    const check = () => checkFolders({ dataFolder: folder, machines: [] });
+    file("snakeden.sqlite", 0o600);
+    file("notes.txt", 0o400);
+    expect(check).not.toThrow();
+    file("vapid.json", 0o400);
+    expect(check).toThrow(
+      `chown -R ${process.getuid?.()} ${join(folder, "vapid.json")}`,
+    );
+    rmSync(folder, { recursive: true });
+  },
+);

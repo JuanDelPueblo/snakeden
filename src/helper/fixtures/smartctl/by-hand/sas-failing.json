@@ -1,0 +1,32 @@
+{
+  "smartctl": { "version": [7, 4], "exit_status": 8 },
+  "device": { "name": "/dev/sdc", "type": "scsi", "protocol": "SCSI" },
+  "scsi_vendor": "EXAMPLE",
+  "scsi_product": "SAS4000",
+  "scsi_model_name": "EXAMPLE SAS4000",
+  "rotation_rate": 7200,
+  "serial_number": "SERIAL-2003",
+  "smart_support": { "available": true, "enabled": true },
+  "smart_status": {
+    "passed": false,
+    "scsi": {
+      "asc": 93,
+      "ascq": 16,
+      "ie_string": "HARDWARE IMPENDING FAILURE GENERAL HARD DRIVE FAILURE"
+    }
+  },
+  "temperature": { "current": 38, "drive_trip": 65 },
+  "power_on_time": { "hours": 41120, "minutes": 12 },
+  "scsi_grown_defect_list": 7,
+  "scsi_self_test_0": {
+    "code": { "value": 2, "string": "Background long" },
+    "result": { "value": 15, "string": "Self test in progress ..." },
+    "self_test_in_progress": true
+  },
+  "scsi_self_test_1": {
+    "code": { "value": 1, "string": "Background short" },
+    "result": { "value": 6, "string": "Failed in second segment" },
+    "power_on_time": { "hours": 41000, "aka": "accumulated_power_on_hours" }
+  },
+  "scsi_extended_self_test_seconds": 28800
+}

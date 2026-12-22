@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { databaseProblem } from "../../core/database.ts";
 import type { Den } from "../../core/den.ts";
 import type { TopicEvent } from "../../core/drivers.ts";
 import { hideInLog, logError } from "../../core/log.ts";
@@ -11,6 +12,8 @@ import { type VapidKeys, vapidKeys } from "./vapid.ts";
 import { Watcher } from "./watcher.ts";
 
 const lookMs = 5000;
+/** A disk that is almost full has space at one moment and none at the next. */
+const spaceMs = 30_000;
 
 /** The inbox, the devices, and what fills and empties them. */
 export class Notifications {
@@ -22,6 +25,8 @@ export class Notifications {
   private tell = (count: NotificationCount) => {
     this.count = count;
   };
+  /** When the disk was last found to be full. */
+  private fullAt: number | undefined;
 
   constructor(options: {
     database: Database;
@@ -42,6 +47,7 @@ export class Notifications {
       contact:
         url.protocol === "https:" ? url.origin : "mailto:den@example.com",
       isPushService: options.isPushService ?? isPushService,
+      reachesDevices: (source) => this.sources.reachesDevices(source),
     });
     this.inbox = new Inbox(database, {
       changed: (count) => this.tell(count),
@@ -55,12 +61,18 @@ export class Notifications {
 
   /** Watches the den's state and sends what waits, until `signal` aborts. */
   start(
-    { state, operations }: Den,
+    { state, operations }: Pick<Den, "state" | "operations">,
     topics: string[],
     signal: AbortSignal,
   ): void {
     this.sources.addTopics(topics);
-    this.tell = (count) => state.setNotifications(count);
+    this.tell = (count) => {
+      this.count = count;
+      state.setNotifications({
+        ...count,
+        diskIsFull: this.fullAt === undefined ? undefined : true,
+      });
+    };
     this.tell(this.count);
     this.push.start(signal);
 
@@ -71,12 +83,29 @@ export class Notifications {
     );
     const timer = setInterval(() => {
       try {
+        // Without news, nothing else would find out that there is space again.
+        if (this.fullAt !== undefined) this.inbox.checkSaving();
         watcher.look(state.read(), Date.now());
+        // Someone can set the clock back in the meantime.
+        const sinceFull = Math.abs(Date.now() - (this.fullAt ?? 0));
+        if (sinceFull >= spaceMs) this.setFull(undefined);
       } catch (error) {
         logError("Couldn't look for news", error);
+        if (databaseProblem(error)) this.setFull(Date.now());
       }
     }, lookMs);
     signal.addEventListener("abort", () => clearInterval(timer));
+  }
+
+  /** News can't be saved while the disk is full, so this goes to the screens and devices without it. */
+  private setFull(at: number | undefined): void {
+    const hasChanged = (this.fullAt === undefined) !== (at === undefined);
+    this.fullAt = at;
+    if (hasChanged) this.tell(this.count);
+    if (at !== undefined && !this.sources.reachesDevices("critical")) return;
+    this.push
+      .tellFull(at !== undefined)
+      .catch((error) => logError("Couldn't tell about the full disk", error));
   }
 
   /** Takes in what happened to a message on a topic. */

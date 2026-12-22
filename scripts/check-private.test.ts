@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { noGitConfig } from "../src/drivers/github/fake-github.ts";
 import { findMatches, parseTerms } from "./check-private.ts";
 
 const terms = parseTerms("# comment\n\nSecret.Example\n 10.1.2.3 \n");
@@ -31,11 +32,12 @@ test("clean files pass", () => {
   expect(findMatches([{ name: "a.md", content: "fine" }], terms)).toEqual([]);
 });
 
-test("a term is found in every commit that added it, and never printed", async () => {
+async function makeRepository() {
   const folder = await mkdtemp(join(tmpdir(), "snakeden-history-"));
   const git = (...args: string[]) =>
     $`git -c user.name=Test -c user.email=test@example.com -c init.defaultBranch=main ${args}`
       .cwd(folder)
+      .env({ ...process.env, ...noGitConfig })
       .text();
   const commit = async (name: string, content: string) => {
     await Bun.write(join(folder, name), content);
@@ -48,7 +50,11 @@ test("a term is found in every commit that added it, and never printed", async (
       [process.execPath, `${import.meta.dir}/check-private.ts`],
       {
         cwd: folder,
-        env: { ...process.env, PRIVATE_TERMS: "secret.example" },
+        env: {
+          ...process.env,
+          ...noGitConfig,
+          PRIVATE_TERMS: "secret.example",
+        },
         stdout: "pipe",
         stderr: "pipe",
       },
@@ -58,8 +64,13 @@ test("a term is found in every commit that added it, and never printed", async (
       (await new Response(run.stderr).text());
     return { code: await run.exited, text };
   };
+  await git("init");
+  return { folder, git, commit, check };
+}
+
+test("a term is found in every commit that added it, and never printed", async () => {
+  const { folder, git, commit, check } = await makeRepository();
   try {
-    await git("init");
     await commit("notes with space.md", "first\n");
     expect((await check()).code).toBe(0);
 
@@ -76,7 +87,11 @@ test("a term is found in every commit that added it, and never printed", async (
     await commit("notes with space.md", "side\n");
     await git("checkout", "main");
     await commit("notes with space.md", "main\n");
-    await $`git merge side`.cwd(folder).quiet().nothrow();
+    await $`git merge side`
+      .cwd(folder)
+      .env({ ...process.env, ...noGitConfig })
+      .quiet()
+      .nothrow();
     const merged = await commit("notes with space.md", "secret.example\n");
     await commit("notes with space.md", "clean\n");
 

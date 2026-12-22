@@ -88,13 +88,14 @@ export function describeSchedule(schedule: string, isCron: boolean): string {
   const everyDay = day === "*" && weekday === "*";
   const minuteStep = minute.match(/^(?:\*|0)\/(\d+)$/)?.[1];
   if (minuteStep && hour === "*" && everyDay) {
-    return `Every ${minuteStep} minutes`;
+    return every(minuteStep, "minute");
   }
   if (!/^\d+$/.test(minute)) return other;
   const hourStep = hour.match(/^(?:\*|0)\/(\d+)$/)?.[1];
   if (everyDay && (hour === "*" || hourStep)) {
-    const every = hourStep ? `Every ${hourStep} hours` : "Every hour";
-    return minute === "0" ? every : `${every}, ${minute} minutes past`;
+    const hours = every(hourStep ?? "1", "hour");
+    if (minute === "0") return hours;
+    return `${hours}, ${minute} ${Number(minute) === 1 ? "minute" : "minutes"} past`;
   }
   if (!/^\d+(,\d+)*$/.test(hour)) return other;
 
@@ -114,6 +115,9 @@ export function describeSchedule(schedule: string, isCron: boolean): string {
   }
   return other;
 }
+
+const every = (step: string, unit: string) =>
+  Number(step) === 1 ? `Every ${unit}` : `Every ${step} ${unit}s`;
 
 function weekdays(field: string): string | undefined {
   // Komodo counts Sunday as 0 or 7.

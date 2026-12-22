@@ -1,0 +1,7 @@
+Hit:1 https://deb.debian.org/debian trixie InRelease
+Hit:2 https://deb.debian.org/debian trixie-updates InRelease
+Hit:3 https://deb.debian.org/debian-security trixie-security InRelease
+Ign:4 https://deb.debian.org/debian trixiee InRelease
+Err:5 https://deb.debian.org/debian trixiee Release
+  404  Not Found [IP: 127.0.0.1 39305]
+Reading package lists...

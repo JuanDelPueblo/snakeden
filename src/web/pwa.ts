@@ -86,7 +86,11 @@ export function startServiceWorker() {
     .register("/service-worker.js", { updateViaCache: "none" })
     .then((registration) => {
       container.addEventListener("message", ({ data }) => {
-        if (data === "reload") location.reload();
+        if (data === "reload") {
+          // The service worker did its work. Someone who stays for what isn't saved is asked only once.
+          clearTimeout(nextTry);
+          location.reload();
+        }
         if (data === "offer") offer(registration);
       });
       const check = () => {
@@ -117,6 +121,8 @@ export function startServiceWorker() {
     });
 }
 
+let nextTry: ReturnType<typeof setTimeout> | undefined;
+
 function offer(registration: ServiceWorkerRegistration) {
   function move() {
     // Read again, because an even newer version may have taken the place of the one that was offered.
@@ -125,7 +131,8 @@ function offer(registration: ServiceWorkerRegistration) {
     if (!waiting) return location.reload();
     tell(waiting, "move");
     // The browser can stop the service worker before it has done its work.
-    setTimeout(move, 3000);
+    clearTimeout(nextTry);
+    nextTry = setTimeout(move, 3000);
   }
   toast.add({
     id: "new-version",

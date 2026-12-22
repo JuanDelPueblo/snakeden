@@ -1,6 +1,9 @@
 import { Problem } from "../../core/drivers.ts";
 import { openSocket, type Target } from "./socket.ts";
 
+/** Dates arrive as milliseconds (truenas_api_client/ejson.py). */
+export type DateReply = { $date: number };
+
 /** The connection ended before the answer came. The request may or may not have been carried out. */
 export class ConnectionLost extends Error {
   override name = "ConnectionLost";

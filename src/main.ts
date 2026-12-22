@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { databaseProblem } from "./core/database.ts";
 import { hideInLog, logError } from "./core/log.ts";
 import {
   checkFolders,
@@ -36,6 +37,6 @@ try {
   }
 } catch (error) {
   if (error instanceof SettingsError) console.error(error.message);
-  else logError("SnakeDen couldn't start", error);
+  else logError(databaseProblem(error) ?? "SnakeDen couldn't start", error);
   process.exit(1);
 }

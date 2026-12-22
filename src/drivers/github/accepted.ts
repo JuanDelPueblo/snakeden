@@ -6,6 +6,8 @@ export type Proposal = {
   notes?: string;
   /** For settings that were changed here: when that began. */
   savedAt?: number;
+  /** For those too: the `contentId` that each file had before, which tells when someone takes them back. */
+  before?: Record<string, string>;
 };
 
 /**
@@ -32,11 +34,17 @@ export class Accepted {
   }
 
   begin(proposal: Proposal): void {
-    this.database
-      .query(
-        "INSERT OR REPLACE INTO accepted_updates (id, content) VALUES (?, ?)",
-      )
-      .run(proposal.update.id, JSON.stringify(proposal));
+    // Waits for the disk. A power cut could undo this otherwise, but not what GitHub does next.
+    this.database.run("PRAGMA synchronous = FULL");
+    try {
+      this.database
+        .query(
+          "INSERT OR REPLACE INTO accepted_updates (id, content) VALUES (?, ?)",
+        )
+        .run(proposal.update.id, JSON.stringify(proposal));
+    } finally {
+      this.database.run("PRAGMA synchronous = NORMAL");
+    }
   }
 
   merged(id: string): void {

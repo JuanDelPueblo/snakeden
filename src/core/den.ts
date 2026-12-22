@@ -3,20 +3,25 @@ import type { Driver, DriverUpdate } from "./drivers.ts";
 import { logError } from "./log.ts";
 import { Operations } from "./operations.ts";
 import { LiveState } from "./state.ts";
-import type { Machine } from "./types.ts";
+import type { MachineList } from "./machine-list.ts";
 
 /** What a feature's API works with. */
-export type Den = { state: LiveState; operations: Operations };
+export type Den = {
+  state: LiveState;
+  operations: Operations;
+  /** For a system that appears while the den runs. The answer is the function that takes it out again. */
+  addDriver: (driver: Driver) => () => void;
+};
 
 export function startDen(
   options: {
-    machines: Pick<Machine, "id" | "name">[];
+    machines: MachineList;
     drivers: Driver[];
     database: Database;
   },
   signal: AbortSignal,
 ): Den {
-  const state = new LiveState(options.machines, options.drivers);
+  const state = new LiveState(options.machines.entries, options.drivers);
   const operations = new Operations(options.database, state);
   /** The apps that were asked about since the last look at the proposed versions. */
   const checked = new Set<string>();
@@ -48,7 +53,28 @@ export function startDen(
   for (const driver of options.drivers) {
     void keepRunning(driver, state, onReport, signal);
   }
-  return { state, operations };
+  options.machines.onChange(() => {
+    state.machinesChanged();
+    for (const driver of options.drivers) driver.machinesChanged?.();
+  });
+  return {
+    state,
+    operations,
+    addDriver(driver) {
+      const removed = new AbortController();
+      state.addDriver(driver);
+      void keepRunning(
+        driver,
+        state,
+        onReport,
+        AbortSignal.any([signal, removed.signal]),
+      );
+      return () => {
+        removed.abort();
+        state.removeDriver(driver.id);
+      };
+    },
+  };
 }
 
 const restartMs = 10_000;

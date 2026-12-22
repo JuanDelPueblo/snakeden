@@ -1,5 +1,10 @@
 import { expect, spyOn, test } from "bun:test";
 import { contentId } from "../../core/content-id.ts";
+import {
+  type DriverUpdate,
+  type NewVersion,
+  Problem,
+} from "../../core/drivers.ts";
 import { makeCertificate } from "../truenas/fake-certificates.ts";
 import { connect } from "./api.ts";
 import type { KnownApp } from "./apps.ts";
@@ -76,7 +81,8 @@ function fakeKomodo(replies: Record<string, () => unknown>) {
       const reply = replies[name];
       return reply
         ? Promise.try(reply).then(
-            Response.json,
+            (answer) =>
+              answer instanceof Response ? answer : Response.json(answer),
             () => new Response("Busy", { status: 503 }),
           )
         : Response.json({ error: "No such thing", trace: [] }, { status: 404 });
@@ -316,7 +322,11 @@ test("new settings are started only from a commit that has them, and only as the
   type Side = [hash: string, contents: string];
   async function install(
     [before, after]: [Side, Side],
-    more: { known?: string; app?: Partial<KnownApp> } = {},
+    more: {
+      known?: string;
+      app?: Partial<KnownApp>;
+      findIn?: NonNullable<NewVersion["settings"]>["findIn"];
+    } = {},
   ) {
     [info.latest_hash, inGit.contents] = before;
     info.deployed_hash = "0000000";
@@ -333,12 +343,14 @@ test("new settings are started only from a commit that has them, and only as the
         undeployed: more.known,
         settings: {
           contents: { [file]: contentId(compose("new")) },
-          findIn: async (commit) =>
-            commit === "aaaaaaa"
-              ? "exact"
-              : commit === "bbbbbbb"
-                ? "older"
-                : undefined,
+          findIn:
+            more.findIn ??
+            (async (commit) =>
+              commit === "aaaaaaa"
+                ? "exact"
+                : commit === "bbbbbbb"
+                  ? "older"
+                  : undefined),
         },
         accept: async (runs) => {
           calls.push(`accept ${runs}`);
@@ -394,6 +406,31 @@ test("new settings are started only from a commit that has them, and only as the
   expect(await install([old, ["bbbbbbb", compose("newer")]])).toMatchObject({
     calls: [accepted],
     problem: more,
+  });
+
+  // GitHub is what doesn't answer, so nobody has to look at Komodo.
+  const newest: Side = ["bbbbbbb", compose("new")];
+  const refusal = new Problem("GitHub doesn't accept the token.");
+  expect(
+    await install([old, newest], { findIn: () => Promise.reject(refusal) }),
+  ).toMatchObject({
+    calls: [accepted],
+    problem:
+      "Git has the new settings, but Jellyfin isn't using them yet. GitHub doesn't accept the token.",
+  });
+  // It stops answering only after the start.
+  let questions = 0;
+  expect(
+    await install([old, newest], {
+      findIn: async () => {
+        if (++questions === 1) return "older";
+        throw refusal;
+      },
+    }),
+  ).toMatchObject({
+    calls: [accepted],
+    problem:
+      "Jellyfin has started, but nobody can tell yet if it uses the new settings. GitHub doesn't accept the token.",
   });
 
   deployWorks = false;
@@ -530,10 +567,33 @@ test("a paused app starts again, although Docker refuses to start it", async () 
     UnpauseStack: answer("UnpauseStack"),
     StartStack: answer("StartStack"),
   });
-  const container = { name: "jellyfin", service: "jellyfin", paused: true };
+  const name = "jellyfin";
+  const container = { name, service: name, paused: true };
   const paused = app({ actions: ["start"], containers: [container] });
   await changeApp(client, paused, "start", progress);
   expect(asked).toEqual(["UnpauseStack", "StartStack"]);
+  await server.stop(true);
+});
+
+test("an app whose last start failed starts from Git, and not with what it was given then", async () => {
+  const asked: string[] = [];
+  const answer = (name: string) => () => {
+    asked.push(name);
+    return done;
+  };
+  const { server, client } = fakeKomodo({
+    DeployStack: answer("DeployStack"),
+    StartStack: answer("StartStack"),
+  });
+  const name = "jellyfin";
+  const container = { name, service: name, paused: false };
+  const failed = app({
+    actions: ["start"],
+    containers: [container],
+    startInstalls: true,
+  });
+  await changeApp(client, failed, "start", progress);
+  expect(asked).toEqual(["DeployStack"]);
   await server.stop(true);
 });
 
@@ -925,6 +985,212 @@ test("a clock that is set back doesn't stop the reading", async () => {
   clock.mockRestore();
   // One look was planned before the clock changed.
   expect(reads).toBeGreaterThan(before + 1);
+  stop.abort();
+  await run;
+  await server.stop(true);
+});
+
+/** Makes every pause short, so that a test doesn't wait for a real app. */
+function withoutPauses() {
+  const realSleep = Bun.sleep;
+  return spyOn(Bun, "sleep").mockImplementation(() => realSleep(1));
+}
+const page = () =>
+  new Response("<html>Back soon</html>", {
+    headers: { "Content-Type": "text/html" },
+  });
+
+test("a web page in place of an answer doesn't end a change that goes on", async () => {
+  const sleep = withoutPauses();
+  let asked = 0;
+  const { server, client } = fakeKomodo({
+    RestartStack: () => ({ ...done, status: "InProgress" }),
+    GetUpdate: () => (++asked === 1 ? page() : done),
+    ListStackServices: () => [{ container: { name: "jellyfin" } }],
+    // The restart itself has worked by then.
+    InspectContainer: page,
+  });
+  await changeApp(client, app(), "restart", progress);
+  expect(asked).toBe(2);
+  await server.stop(true);
+  sleep.mockRestore();
+});
+
+test("a change whose answer was cut off isn't called failed", async () => {
+  const listener = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      data(socket) {
+        socket.write(
+          'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{"_id":',
+        );
+        socket.end();
+      },
+    },
+  });
+  const client = connect(`http://127.0.0.1:${listener.port}`, "K_1", "S_1");
+  await expect(changeApp(client, app(), "restart", progress)).rejects.toThrow(
+    "Komodo stopped answering. Check the result",
+  );
+  listener.stop(true);
+});
+
+test("a lost answer doesn't pass for a healthy app", async () => {
+  const sleep = withoutPauses();
+  let looks = 0;
+  let lists = 0;
+  const busy = () => {
+    throw new Error("Busy");
+  };
+  const image = "jellyfin:2";
+  const { server, client } = fakeKomodo({
+    ListStacks: () => [
+      {
+        name: "jellyfin",
+        info: { repo: "e/h", branch: "main", git_provider: "github.com" },
+      },
+    ],
+    RefreshStackCache: () => ({}),
+    GetStack: () => ({
+      name: "jellyfin",
+      config: {},
+      info: { latest_services: [{ service_name: "jellyfin", image }] },
+    }),
+    PullStack: () => done,
+    DeployStack: () => done,
+    ListStackServices: () =>
+      ++lists % 2 === 1
+        ? busy()
+        : [{ service: "jellyfin", container: { name: "jellyfin" } }],
+    InspectContainer: () => {
+      looks++;
+      if (looks === 6 || looks === 8) return busy();
+      const Status = looks > 9 ? "unhealthy" : "starting";
+      return {
+        Config: { Image: image },
+        State: { Status: "running", Health: { Status } },
+      };
+    },
+  });
+  const update = installVersion(
+    client,
+    { name: "e/h" },
+    app({ actions: ["update"] }),
+    {
+      files: ["e/h@main:compose.yaml"],
+      images: { jellyfin: image },
+      accept: async () => {},
+      arrived: () => {},
+    },
+    progress,
+  );
+  await expect(update).rejects.toThrow("but isn't healthy");
+  await server.stop(true);
+  sleep.mockRestore();
+});
+
+test("one list that Komodo can't read doesn't hide the apps", async () => {
+  let isBroken = true;
+  const { server } = fakeKomodo({
+    ...emptyKomodo,
+    ListServers: () => [{ id: "1", name: "home", info: { state: "Ok" } }],
+    ListFullActions: () =>
+      isBroken
+        ? Response.json(
+            { error: "Failed to deserialize", trace: [] },
+            { status: 500 },
+          )
+        : [],
+  });
+  const stop = new AbortController();
+  const state: DriverUpdate = {};
+  const connections = new Set<string | undefined>();
+  const driver = komodoDriver({
+    url: server.url.href,
+    key: "K_1",
+    secret: "S_1",
+    machines: [{ id: "home", name: "Home", komodoServer: "home" }],
+  });
+  const run = driver.run((update) => {
+    Object.assign(state, update);
+    connections.add(update.connection?.state);
+  }, stop.signal);
+  const until = async (check: () => unknown) => {
+    while (!check()) await Bun.sleep(5);
+  };
+  await until(() => state.alerts?.length);
+  expect(state).toMatchObject({
+    machines: [{ id: "home", online: true }],
+    configSources: [],
+    alerts: [
+      {
+        title: "Couldn't load the automations",
+        text: expect.stringContaining("Failed to deserialize"),
+      },
+    ],
+  });
+  isBroken = false;
+  // Whatever happens to an automation asks for the list again.
+  await expect(driver.runAutomation("none", progress)).rejects.toThrow();
+  await until(() => state.automations);
+  expect(state.alerts).toEqual([]);
+  expect([...connections]).toEqual(["connected"]);
+  stop.abort();
+  await run;
+  await server.stop(true);
+});
+
+test("a change isn't applied when it holds something else than the person saw", async () => {
+  let inKomodo = "A=seen";
+  const source = () => ({
+    name: "home",
+    info: {
+      pending_hash: "aaaaaaa",
+      resource_updates: [
+        {
+          target: { type: "Stack", id: "a" },
+          data: {
+            type: "Update",
+            data: {
+              current: `[[stack]]\nname = "media"\nenvironment = "${inKomodo}"`,
+              proposed: `[[stack]]\nname = "media"`,
+            },
+          },
+        },
+      ],
+    },
+  });
+  let applied = 0;
+  const { server } = fakeKomodo({
+    ...emptyKomodo,
+    ListFullResourceSyncs: () => [source()],
+    RefreshResourceSyncPending: source,
+    RunSync: () => {
+      applied++;
+      return done;
+    },
+  });
+  const stop = new AbortController();
+  const shown = Promise.withResolvers<void>();
+  const driver = komodoDriver({
+    url: server.url.href,
+    key: "K_1",
+    secret: "S_1",
+    machines: [],
+  });
+  const run = driver.run(({ configSources }) => {
+    if (configSources?.length) shown.resolve();
+  }, stop.signal);
+  await shown.promise;
+  await driver.applyConfig("home", "aaaaaaa", progress);
+  expect(applied).toBe(1);
+  // Someone edits the same app in Komodo, and Git stays as it was.
+  inKomodo = "A=made in Komodo";
+  await expect(driver.applyConfig("home", "aaaaaaa", progress)).rejects.toThrow(
+    "There are other changes by now.",
+  );
+  expect(applied).toBe(1);
   stop.abort();
   await run;
   await server.stop(true);

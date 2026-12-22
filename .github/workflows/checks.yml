@@ -93,6 +93,10 @@ jobs:
       - run: docker build --tag "$IMAGE" .
       # The same version with the tools that setup.sh needs.
       - run: docker build --target setup --tag "$IMAGE-setup" .
+      - name: Check that it has the licences
+        run: |
+          docker run --rm --entrypoint grep "$IMAGE" -q "GNU GENERAL PUBLIC LICENSE" LICENSE
+          docker run --rm --entrypoint grep "$IMAGE" -q "SIL OPEN FONT LICENSE" dist/licenses.txt
       - name: Check that it starts
         run: |
           docker run --detach --name den \

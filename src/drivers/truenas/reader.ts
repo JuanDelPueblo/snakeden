@@ -1,23 +1,30 @@
+import type { Database } from "bun:sqlite";
 import type { DriverUpdate } from "../../core/drivers.ts";
 import { logError } from "../../core/log.ts";
 import type { Machine, Pool } from "../../core/types.ts";
-import { type AlertCategories, type AlertReply, joinAlerts } from "./alerts.ts";
 import {
   type Dataset,
   datasetProperties,
   poolContents,
   poolUsage,
-} from "./contents.ts";
+} from "../../zfs/contents.ts";
 import {
-  type DateReply,
   type DiskReply,
+  type PoolAdvice,
   type PoolReply,
   type Temperatures,
   translatePool,
-} from "./pools.ts";
+} from "../../zfs/pools.ts";
+import {
+  type AlertCategories,
+  type AlertReply,
+  failedAgain,
+  joinAlerts,
+} from "./alerts.ts";
 import {
   type Call,
   ConnectionLost,
+  type DateReply,
   LoginRefused,
   RpcError,
   sessionEnded,
@@ -52,6 +59,12 @@ const parts = {
 };
 type Part = keyof typeof parts;
 
+export const poolAdvice: PoolAdvice = {
+  look: "Look at it in TrueNAS.",
+  damagedFiles: "Find them in TrueNAS and restore them from a backup.",
+  turnedOff: "Turn it on again in TrueNAS, or replace it.",
+};
+
 /**
  * Reads TrueNAS and reports what it understood. It only calls methods that read. One part that fails
  * leaves the others alone and becomes an alert, so that nothing goes missing silently.
@@ -60,6 +73,7 @@ export function createReader(
   source: string,
   machine: { id: string; name: string },
   username: string,
+  database: Database,
   report: (update: DriverUpdate) => void,
 ) {
   const facts: Pick<Machine, "id"> & Partial<Machine> = {
@@ -72,10 +86,18 @@ export function createReader(
   let titles: Map<string, string> | null = null;
   let copies = new Map<string, "local" | "remote">();
   let pools: Pool[] = [];
+  let disks = new Map<string, DiskReply>();
+  let temperatures: Temperatures = {};
+  let vmDisks = new Map<string, string>();
   let reported: AlertReply[] = [];
+  let dismissals = new Map<string, number>();
+  /** Dismissed alerts that count again, also while their task runs once more, by uuid. */
+  const reopened = new Set<string>();
   let taskAlerts: TaskAlert[] = [];
-  const checkTasks = createTaskWatch();
+  const checkTasks = createTaskWatch(database, source);
   const failed = new Map<Part, { reason: string; since: string }>();
+  /** The parts whose alerts nobody knows, because they were never read. */
+  const unknown = new Set<Part>(["tasks", "alerts"]);
 
   const read: Record<Part, (call: Call) => Promise<void>> = {
     async facts(call) {
@@ -96,58 +118,93 @@ export function createReader(
     },
 
     async storage(call) {
-      const [poolReplies, disks, temperatures, datasets, devices] =
-        await Promise.all([
-          call<PoolReply[]>("pool.query", [
-            [],
-            {
-              select: [
-                "name",
-                "status",
-                "healthy",
-                "status_code",
-                "scan",
-                "topology",
-              ],
+      // One of these can take a minute on a busy machine, or when a disk is dying. That must not hide
+      // what `pool.query` says about the pool.
+      const details = Promise.allSettled([
+        call<Dataset[]>("pool.dataset.query", [
+          [],
+          {
+            extra: {
+              flat: false,
+              properties: datasetProperties,
+              retrieve_user_props: false,
             },
-          ]),
-          call<DiskReply[]>("disk.query", [
-            [],
-            { select: ["name", "model", "size", "type"] },
-          ]),
-          // TrueNAS keeps these for five minutes, so asking doesn't wake sleeping disks more often.
-          call<Temperatures>("disk.temperatures").catch((error: unknown) => {
+          },
+        ]),
+        call<DiskReply[]>("disk.query", [
+          [],
+          { select: ["name", "model", "size", "type"] },
+        ]).then((all) => {
+          disks = new Map(all.map((disk) => [disk.name, disk]));
+        }),
+        // TrueNAS keeps these for five minutes, so asking doesn't wake sleeping disks more often.
+        call<Temperatures>("disk.temperatures")
+          .catch((error: unknown) => {
             if (error instanceof RpcError) return {};
             throw error;
+          })
+          .then((all) => {
+            temperatures = all;
           }),
-          call<Dataset[]>("pool.dataset.query", [
-            [],
-            {
-              extra: {
-                flat: false,
-                properties: datasetProperties,
-                retrieve_user_props: false,
-              },
-            },
-          ]),
-          readVmDisks(call),
-        ]);
+        readVmDisks(call).then((all) => {
+          vmDisks = all;
+        }),
+      ]);
+      const replies = await call<PoolReply[]>("pool.query", [
+        [],
+        {
+          select: [
+            "name",
+            "status",
+            "healthy",
+            "status_code",
+            "scan",
+            "topology",
+          ],
+        },
+      ]);
 
-      const known = new Map(disks.map((disk) => [disk.name, disk]));
-      const roots = new Map(datasets.map((dataset) => [dataset.id, dataset]));
-      pools = poolReplies.map((reply) => {
-        const root = roots.get(reply.name);
-        return {
-          id: `${machine.id}/${reply.name}`,
-          machineId: machine.id,
-          ...translatePool(reply, known, temperatures),
-          usage: root ? poolUsage(root) : { usedBytes: 0, totalBytes: 0 },
-          contents: root
-            ? poolContents(root, machine.id, { vmDisks: devices, copies })
-            : [],
-        };
-      });
-      report({ pools });
+      const show = (datasets: Dataset[]) => {
+        const roots = new Map(datasets.map((dataset) => [dataset.id, dataset]));
+        pools = replies.map((reply) => {
+          const id = `${machine.id}/${reply.name}`;
+          const root = roots.get(reply.name);
+          const translated = translatePool(
+            reply,
+            disks,
+            temperatures,
+            poolAdvice,
+          );
+          // What TrueNAS doesn't say now stays as it was, such as the size of a pool that can't be opened.
+          const before = pools.find((pool) => pool.id === id);
+          return {
+            id,
+            machineId: machine.id,
+            ...translated,
+            checkedAt:
+              translated.checkedAt === undefined
+                ? before?.checkedAt
+                : translated.checkedAt,
+            usage: root
+              ? poolUsage(root)
+              : (before?.usage ?? { usedBytes: 0, totalBytes: 0 }),
+            contents: root
+              ? poolContents(root, machine.id, { vmDisks, copies })
+              : (before?.contents ?? []),
+          };
+        });
+        report({ pools });
+      };
+      // The first time, the sizes are worth waiting for.
+      if (pools.length > 0) {
+        show([]);
+        reportAlerts();
+      }
+      const [datasets, ...others] = await details;
+      show(datasets.status === "fulfilled" ? datasets.value : []);
+      for (const detail of [datasets, ...others]) {
+        if (detail.status === "rejected") throw detail.reason;
+      }
     },
 
     async vms(call) {
@@ -164,7 +221,26 @@ export function createReader(
           ),
         );
       }
+      const before = new Map(reported.map((alert) => [alert.uuid, alert]));
       reported = await call<AlertReply[]>("alert.list");
+      dismissals = new Map(
+        reported.flatMap(({ uuid, dismissed }) => {
+          if (!dismissed) return [];
+          const at =
+            before.get(uuid)?.dismissed === false
+              ? Date.now()
+              : dismissals.get(uuid);
+          return at === undefined ? [] : [[uuid, at] as const];
+        }),
+      );
+      for (const uuid of reopened) {
+        const was = before.get(uuid);
+        const alert = reported.find((one) => one.uuid === uuid);
+        // Its task has worked, or someone has dismissed it once more.
+        if (!alert || (alert.dismissed && !was?.dismissed)) {
+          reopened.delete(uuid);
+        }
+      }
     },
   };
 
@@ -198,12 +274,13 @@ export function createReader(
         try {
           await readInTurn(name, call);
           failed.delete(name);
+          unknown.delete(name);
         } catch (error) {
           if (error instanceof ConnectionLost) throw error;
           if (sessionEnded(error)) throw new ConnectionLost();
           if (error instanceof RpcError && error.errname === "EACCES") {
             throw new LoginRefused(
-              `The user "${username}" isn't allowed to read everything on ${machine.name}. Give it full admin rights on the TrueNAS page.`,
+              `The user "${username}" isn't allowed to read everything on ${machine.name}. Give it the roles Readonly Admin and VM Write in TrueNAS.`,
             );
           }
           const since = failed.get(name)?.since ?? new Date().toISOString();
@@ -215,12 +292,17 @@ export function createReader(
   }
 
   function reportAlerts() {
+    for (const uuid of failedAgain(reported, taskAlerts, dismissals)) {
+      reopened.add(uuid);
+    }
     report({
       alerts: [
         ...joinAlerts(
           source,
           machine.id,
-          reported,
+          reported.map((alert) =>
+            reopened.has(alert.uuid) ? { ...alert, dismissed: false } : alert,
+          ),
           taskAlerts,
           titles ?? new Map(),
           pools,
@@ -232,6 +314,7 @@ export function createReader(
           level: "warning" as const,
           title: `Couldn't load ${parts[name]} on ${machine.name}`,
           text: `What is shown may be old. ${reason}`,
+          ...(unknown.has(name) && { hidesOthers: true as const }),
           since,
         })),
       ],

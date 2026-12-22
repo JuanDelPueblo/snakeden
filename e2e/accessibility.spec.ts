@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import type { NotificationSource } from "../src/features/notifications/shared.ts";
 import { expect, logIn, test } from "./app.ts";
 
 const paths = [
@@ -17,7 +18,11 @@ const paths = [
   "/vms/home-server/home-assistant",
   "/machines",
   "/machines/home-server",
+  "/machines/cloud-server",
+  "/machines/garage-server",
   "/machines/workshop-server",
+  "/machines/add",
+  "/machines/add?machine=backup-server",
   "/automations",
   "/config",
   "/activity",
@@ -30,7 +35,10 @@ const paths = [
 async function check(page: Page, what: string, without: string[] = []) {
   // A colour in the middle of a transition has a contrast that nobody will ever see.
   await page.evaluate(() =>
-    Promise.all(document.getAnimations().map(({ finished }) => finished)),
+    // One that is cancelled is over too.
+    Promise.allSettled(
+      document.getAnimations().map(({ finished }) => finished),
+    ),
   );
   const { violations } = await new AxeBuilder({ page })
     .disableRules(without)
@@ -111,6 +119,23 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Show whole file" }).click();
       await check(page, "the whole file");
 
+      await page.goto("/machines/garage-server");
+      await page.getByRole("button", { name: /^sda/ }).click();
+      await expect(page.getByText("Serial number")).toBeVisible();
+      await check(page, "an open disk");
+      await page.goto("/machines/cloud-server");
+      await page.getByRole("button", { name: "What gets updated" }).click();
+      await check(page, "the list of system updates");
+      await page.getByRole("button", { name: "Restart machine" }).click();
+      await expect(page.getByRole("alertdialog")).toBeVisible();
+      await check(page, "the question before a restart");
+      await page.keyboard.press("Escape");
+      await page.goto("/machines/add");
+      await page.getByLabel("Name").fill("Garage server");
+      await page.getByRole("button", { name: "Get command" }).click();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await check(page, "a name that is taken");
+
       if (isMobile) {
         await page.getByRole("button", { name: "More", exact: true }).click();
         await expect(page.getByRole("dialog", { name: "More" })).toBeVisible();
@@ -175,4 +200,67 @@ test("a finger hits everything that can be tapped", async ({
     });
     expect.soft(small, path).toEqual([]);
   }
+});
+
+test.describe("in a contrast theme of the device", () => {
+  test.use({ colorScheme: "light", reducedMotion: "reduce" });
+  test.beforeEach(({ page }) => page.emulateMedia({ forcedColors: "active" }));
+
+  /** Whether `what` looks different after `change`, with neither the mouse nor the focus on it. */
+  async function shows(page: Page, what: Locator, change: () => unknown) {
+    const before = await what.screenshot();
+    await change();
+    await page.mouse.move(0, 0);
+    return !before.equals(await what.screenshot());
+  }
+
+  test("what is on, chosen or current can be seen", async ({ page }) => {
+    const sources: NotificationSource[] = [
+      { id: "on", name: "Turned on", push: true },
+      { id: "off", name: "Turned off", push: false },
+    ];
+    await page.route("**/api/notifications/sources", (route) =>
+      route.fulfill({ json: sources }),
+    );
+    await logIn(page, "/settings");
+    const [on, off] = await Promise.all(
+      sources.map(({ name }) =>
+        page.getByRole("switch", { name }).screenshot(),
+      ),
+    );
+    expect.soft(on!.equals(off!), "switch").toBe(false);
+    const light = page.locator("label").filter({ hasText: "Light" });
+    const choose = async () => {
+      await light.click();
+      await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    };
+    expect.soft(await shows(page, light, choose), "theme").toBe(true);
+    const main = page.getByRole("navigation", { name: "Main" });
+    const storage = main.getByRole("link", { name: "Storage" });
+    const go = async () => {
+      await storage.click();
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Storage" }),
+      ).toBeVisible();
+    };
+    expect.soft(await shows(page, storage, go), "current page").toBe(true);
+  });
+
+  test("the keyboard's place can be seen", async ({ page }) => {
+    for (const [path, find] of [
+      ["/settings", () => page.getByRole("switch").last()],
+      ["/apps", () => page.getByRole("link", { name: "Grafana" })],
+      ["/machines", () => page.getByRole("link", { name: "Home server" })],
+      ["/", () => page.getByRole("main").getByRole("link", { name: "Router" })],
+    ] as const) {
+      await logIn(page, path);
+      const one = find();
+      await expect(one).toBeVisible();
+      await page.keyboard.press("Tab");
+      const looks = () => one.evaluate((e) => getComputedStyle(e).outlineStyle);
+      expect.soft(await looks(), path).toBe("none");
+      await one.focus();
+      expect.soft(await looks(), path).toBe("solid");
+    }
+  });
 });

@@ -1,0 +1,169 @@
+import { expect, test } from "bun:test";
+import type { DiskReport } from "../../helper/protocol.ts";
+import { alertsOf, withLevels } from "./alerts.ts";
+import { reportOf } from "./fake-helper.ts";
+import { poolsOf } from "./report.ts";
+
+const machine = { id: "home-server", name: "Home server" };
+const finder = () => {
+  const find = alertsOf("helper:home-server", machine);
+  return (change: Parameters<typeof reportOf>[0]) => {
+    const report = reportOf(change);
+    return find(report, poolsOf(machine.id, report), false);
+  };
+};
+const disk = (change: Partial<DiskReport> = {}): DiskReport => ({
+  id: "disk-1",
+  name: "sda",
+  sizeBytes: 4e12,
+  kind: "hdd",
+  condition: "healthy",
+  ...change,
+});
+
+test("a failing disk is critical, and stays the same alert", () => {
+  const find = finder();
+  const report = {
+    disks: [disk({ condition: "failing", problem: "It has 12 bad sectors." })],
+  };
+  const [first] = find(report);
+  expect(first).toMatchObject({
+    id: "helper:home-server/failing/disk-1",
+    source: "helper:home-server",
+    machineId: "home-server",
+    level: "critical",
+    isAboutStorage: true,
+    title: "Disk sda in Home server is failing",
+    text: "It has 12 bad sectors. Copy its data and replace it.",
+  });
+  expect(find(report)).toEqual([first!]);
+  expect(find({ disks: [disk()] })).toEqual([]);
+});
+
+test("a hot disk is judged by its own limit, and doesn't flap", () => {
+  const levels = (change: Partial<DiskReport>, ...temperatures: number[]) => {
+    const find = finder();
+    return temperatures.map(
+      (temperatureC) =>
+        find({ disks: [disk({ ...change, temperatureC })] })[0]?.level,
+    );
+  };
+  expect(levels({}, 55, 56, 51, 50, 55, 66, 61, 60, 50)).toEqual([
+    undefined,
+    "warning",
+    "warning",
+    undefined,
+    undefined,
+    "critical",
+    "critical",
+    "warning",
+    undefined,
+  ]);
+  expect(levels({ kind: "ssd" }, 70, 71)).toEqual([undefined, "warning"]);
+  expect(levels({ hottestC: 85, kind: "ssd" }, 80, 86, 96)).toEqual([
+    undefined,
+    "warning",
+    "critical",
+  ]);
+  expect(levels({ hottestC: 0 }, 40)).toEqual([undefined]);
+});
+
+test("space runs out by share and by size, and doesn't flap", () => {
+  const find = finder();
+  const level = (freeGb: number, totalGb: number, path = "/") =>
+    find({
+      fileSystems: [
+        {
+          path,
+          usage: {
+            totalBytes: totalGb * 1e9,
+            usedBytes: (totalGb - freeGb) * 1e9,
+          },
+        },
+      ],
+    })[0]?.level;
+  // 5% of a large disk is a lot of room.
+  expect(level(200, 4000)).toBeUndefined();
+  expect(level(15, 100)).toBeUndefined();
+  expect(level(9, 100)).toBe("warning");
+  expect(level(11, 100)).toBe("warning");
+  expect(level(12.5, 100)).toBeUndefined();
+  expect(level(11, 100)).toBeUndefined();
+  expect(level(4, 100)).toBe("critical");
+  expect(level(5.5, 100)).toBe("critical");
+  expect(level(6.5, 100)).toBe("warning");
+});
+
+test("folders on the same disk count once, and one that can't be written never", () => {
+  const usage = { totalBytes: 100e9, usedBytes: 99e9 };
+  const fileSystems = [
+    { path: "/home", usage },
+    { path: "/", usage },
+    {
+      path: "/mnt/image",
+      usage: { totalBytes: 5, usedBytes: 5 },
+      readOnly: true,
+    },
+  ];
+  const alerts = finder()({ fileSystems });
+  expect(alerts.map(({ title }) => title)).toEqual([
+    "Home server is almost out of space",
+  ]);
+  // Each bar has the colour of the alert about its space, also where that names another folder.
+  const levels = withLevels({ ...reportOf(), fileSystems }, alerts);
+  expect(levels.map(({ level }) => level)).toEqual([
+    "critical",
+    "critical",
+    undefined,
+  ]);
+});
+
+test("a restart becomes a problem after a week, under one title", () => {
+  const find = finder();
+  const ago = (days: number) =>
+    new Date(Date.now() - days * 24 * 60 * 60_000).toISOString();
+  expect(find({ restartNeededSince: ago(6.9) })).toEqual([]);
+  const since = ago(7);
+  expect(find({ restartNeededSince: since })).toMatchObject([
+    { title: "Home server needs a restart", level: "warning", since },
+  ]);
+  expect(find({ restartNeededSince: ago(30) })[0]?.title).toBe(
+    "Home server needs a restart",
+  );
+});
+
+test("a pool has one alert with the words of the pool", () => {
+  const pool = {
+    name: "tank",
+    condition: "degraded",
+    problem: "Disk sda in pool tank has failed",
+    advice: "Replace the disk.",
+    usage: { usedBytes: 1, totalBytes: 2 },
+    toleratesFailures: 0,
+    disks: [],
+    contents: [],
+  } as const;
+  const alerts = finder()({ pools: [{ ...pool, disks: [], contents: [] }] });
+  expect(alerts).toMatchObject([
+    {
+      poolId: "home-server/tank",
+      level: "critical",
+      isAboutStorage: true,
+      title: "Disk sda in pool tank has failed",
+      text: "Replace the disk.",
+    },
+  ]);
+});
+
+test("one machine has 20 alerts at most, the worst first", () => {
+  const disks = Array.from({ length: 60 }, (_, index) =>
+    disk({
+      id: `disk-${index}`,
+      temperatureC: 60,
+      condition: index === 59 ? "failing" : "healthy",
+    }),
+  );
+  const alerts = finder()({ disks });
+  expect(alerts).toHaveLength(20);
+  expect(alerts[0]?.level).toBe("critical");
+});

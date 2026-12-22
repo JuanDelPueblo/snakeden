@@ -35,14 +35,16 @@ function announceFinished() {
 }
 
 /**
- * The page of an app, a VM or the automations shows how a change ended by itself, unless the logs
+ * The page of an app, a VM, a machine or the automations shows how a change ended by itself, unless the logs
  * cover it. The page of an app's settings shows only what failed, and is left otherwise.
  */
-function isOnScreen({ target, status }: Operation): boolean {
+function isOnScreen({ action, target, status }: Operation): boolean {
   const { pathname, search } = location;
   if (target.kind === "app" && pathname === appSettingsPath(target.id)) {
     return status !== "succeeded";
   }
+  // The page of a machine closes when it is gone.
+  if (action === "remove" && status === "succeeded") return false;
   return (
     target.kind !== "config" && pathname === targetPath(target) && search === ""
   );

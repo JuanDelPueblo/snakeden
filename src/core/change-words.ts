@@ -7,8 +7,52 @@ const words: Record<string, { doing: string; done: string }> = {
   update: { doing: "Updating", done: "updated" },
   run: { doing: "Running", done: "finished" },
   apply: { doing: "Applying", done: "applied" },
+  remove: { doing: "Removing", done: "removed" },
 };
 const other = { doing: "Changing", done: "changed" };
+
+/** Changes of something that belongs to the target, for example its settings. */
+const parts: Record<
+  string,
+  { plain: string; doing: string; done: string; what: string; at: string }
+> = {
+  settings: {
+    plain: "change",
+    doing: "Changing",
+    done: "Changed",
+    what: "the settings",
+    at: "of",
+  },
+  "install-updates": {
+    plain: "install",
+    doing: "Installing",
+    done: "Installed",
+    what: "updates",
+    at: "on",
+  },
+  "go-back": {
+    plain: "go back",
+    doing: "Going back",
+    done: "Went back",
+    what: "to the previous system",
+    at: "on",
+  },
+  /** After a restart that also ended the den. */
+  check: {
+    plain: "check",
+    doing: "Checking",
+    done: "Checked",
+    what: "the apps",
+    at: "on",
+  },
+  "update-helper": {
+    plain: "update",
+    doing: "Updating",
+    done: "Updated",
+    what: "SnakeDen's program",
+    at: "on",
+  },
+};
 
 /** What a running change does, for example "Restarting". */
 export const doing = ({ action }: Pick<Operation, "action">) =>
@@ -19,11 +63,11 @@ export const doing = ({ action }: Pick<Operation, "action">) =>
  * the history, in toasts and in notifications.
  */
 export function describeChange(operation: Operation): string {
-  const { action, status, target, title } = operation;
+  const { action, status, target, title, outcome } = operation;
+  if (outcome) return outcome;
   const isRun = action === "run";
-  if (action === "settings") {
-    return ofSettings(status, `the settings of ${target.name}`);
-  }
+  const part = parts[action];
+  if (part) return ofPart(status, part, ` ${part.at} ${target.name}`);
   const from = action === "apply" ? "changes from " : "";
   switch (status) {
     case "running":
@@ -41,9 +85,9 @@ export function describeChange(operation: Operation): string {
 
 /** The same where the page already names what was changed, for example "Couldn't restart". */
 export function describeChangeHere(operation: Operation): string {
-  if (operation.action === "settings") {
-    return ofSettings(operation.status, "the settings");
-  }
+  if (operation.outcome) return operation.outcome;
+  const part = parts[operation.action];
+  if (part) return ofPart(operation.status, part);
   switch (operation.status) {
     case "running":
       return doing(operation);
@@ -56,18 +100,32 @@ export function describeChangeHere(operation: Operation): string {
   }
 }
 
-const ofSettings = (status: Operation["status"], what: string) =>
-  ({
-    running: `Changing ${what}`,
-    succeeded: `Changed ${what}`,
-    failed: `Couldn't change ${what}`,
-    interrupted: `Changing ${what} didn't finish`,
-  })[status];
+function ofPart(
+  status: Operation["status"],
+  { plain, doing, done, what }: (typeof parts)[string],
+  where = "",
+): string {
+  return {
+    running: `${doing} ${what}${where}`,
+    succeeded: `${done} ${what}${where}`,
+    failed: `Couldn't ${plain} ${what}${where}`,
+    interrupted: `${doing} ${what}${where} didn't finish`,
+  }[status];
+}
 
 const doneWord = ({ action }: Operation) => (words[action] ?? other).done;
 
 /** A name keeps its spelling, so this is only for sentences that start with a plain word. */
 export const lowerFirst = (text: string) =>
   text.charAt(0).toLowerCase() + text.slice(1);
+/** For example "Home server restarted, but Photos didn't start". */
+export function restartedWithout(machine: string, apps: string[]): string {
+  const what =
+    apps.length > 3
+      ? `${apps.length} apps`
+      : new Intl.ListFormat("en-GB").format(apps);
+  return `${machine} restarted, but ${what} didn't start`;
+}
+
 export const upperFirst = (text: string) =>
   text.charAt(0).toUpperCase() + text.slice(1);

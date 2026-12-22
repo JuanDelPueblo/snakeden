@@ -1,0 +1,35 @@
+{
+  "smartctl": { "version": [7, 5], "exit_status": 0 },
+  "device": { "name": "/dev/nvme0n1", "type": "nvme", "protocol": "NVMe" },
+  "model_name": "Example NVMe 1TB",
+  "serial_number": "SERIAL-2001",
+  "nvme_optional_admin_commands": { "value": 23, "self_test": true },
+  "nvme_composite_temperature_threshold": { "warning": 82, "critical": 85 },
+  "smart_support": { "available": true, "enabled": true },
+  "smart_status": { "passed": true, "nvme": { "value": 0 } },
+  "nvme_smart_health_information_log": {
+    "critical_warning": 0,
+    "temperature": 41,
+    "available_spare": 100,
+    "available_spare_threshold": 10,
+    "percentage_used": 3,
+    "media_errors": 0
+  },
+  "temperature": { "current": 41 },
+  "power_on_time": { "hours": 70000 },
+  "nvme_self_test_log": {
+    "nsid": -1,
+    "current_self_test_operation": {
+      "value": 2,
+      "string": "Extended self-test in progress"
+    },
+    "current_self_test_completion_percent": 37,
+    "table": [
+      {
+        "self_test_code": { "value": 1, "string": "Short" },
+        "self_test_result": { "value": 0, "string": "Completed without error" },
+        "power_on_hours": 69000
+      }
+    ]
+  }
+}

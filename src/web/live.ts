@@ -5,10 +5,13 @@
 import { useSyncExternalStore } from "react";
 import type { DenState, Operation } from "@/core/types.ts";
 import { toast } from "@/web/components/ui/toast.tsx";
+import { remember } from "@/web/storage.ts";
 
 export type Live = {
   /** "unknown" until the den has answered for the first time. */
   session: "unknown" | "in" | "out";
+  /** Whether it ended by itself, which the login should explain. */
+  isExpired: boolean;
   /** Whether the stream is open now. */
   connected: boolean;
   /** When the den last said anything. What is on screen is at least as new as this. */
@@ -19,10 +22,13 @@ const storageKey = "den";
 /** The den says something at least every 20 seconds, so a longer silence means that the line is dead. */
 export const silenceMs = 45_000;
 const longestWaitMs = 30_000;
+/** How long the page may stay empty while nobody knows whether to show the login. */
+const emptyMs = 5000;
 
 const stored = readStored();
 let live: Live = {
   session: stored ? "in" : "unknown",
+  isExpired: false,
   connected: false,
   heardAt: stored?.at,
 };
@@ -50,14 +56,21 @@ export function useDen<K extends keyof DenState>(
   return useSyncExternalStore(subscribe, () => shown[key]);
 }
 
-export function useLive(): Live {
-  return useSyncExternalStore(subscribe, () => live);
+/** Ask for `heardAt` only where it is shown, because it changes with every message. */
+export function useLive<K extends keyof Live>(key: K): Live[K] {
+  return useSyncExternalStore(subscribe, () => live[key]);
+}
+
+export function readLive(): Live {
+  return live;
 }
 
 /** The change that is being made to an app, VM, automation or config source right now, if any. */
 export function useRunningOperation(targetId: string): Operation | undefined {
-  return useDen("operations")?.find(
-    ({ status, target }) => status === "running" && target.id === targetId,
+  return useSyncExternalStore(subscribe, () =>
+    shown.operations?.find(
+      ({ status, target }) => status === "running" && target.id === targetId,
+    ),
   );
 }
 
@@ -89,17 +102,19 @@ export function connect() {
 }
 
 /** Forgets everything about the den on this device and shows the login. */
-export function endSession() {
+export function endSession(isExpired = false) {
+  // Several requests can find out, and the first one knows why.
+  if (live.session === "out") return;
   clearTimeout(retry);
   stream?.close();
   stream = undefined;
   sent = {};
   shown = sent;
   // Other tabs only hear of a change, and there may be nothing stored yet.
-  localStorage.setItem(storageKey, "");
-  localStorage.removeItem(storageKey);
+  remember(storageKey, "");
+  remember(storageKey);
   toast.close();
-  update({ session: "out", connected: false, heardAt: undefined });
+  update({ session: "out", isExpired, connected: false, heardAt: undefined });
 }
 
 function heard() {
@@ -108,10 +123,30 @@ function heard() {
 }
 
 function receive(change: Partial<DenState>) {
-  sent = { ...sent, ...change };
+  sent = { ...sent, ...keepSame(change, sent) };
   shown = keepKnown(sent, shown);
   heard();
   storeSoon();
+}
+
+/** Lists come whole. What didn't change in them stays the same object, so that it isn't drawn again. */
+export function keepSame(
+  change: Partial<DenState>,
+  before: Partial<DenState>,
+): Partial<DenState> {
+  const kept: Partial<DenState> = { ...change };
+  for (const key of Object.keys(change) as (keyof DenState)[]) {
+    const next: unknown = change[key];
+    const last: unknown = before[key];
+    if (!Array.isArray(next) || !Array.isArray(last)) continue;
+    const known = new Map(last.map((entry) => [JSON.stringify(entry), entry]));
+    const list = next.map((entry) => known.get(JSON.stringify(entry)) ?? entry);
+    const isSame =
+      list.length === last.length &&
+      list.every((entry, index) => entry === last[index]);
+    Object.assign(kept, { [key]: isSame ? last : list });
+  }
+  return kept;
 }
 
 /**
@@ -159,14 +194,18 @@ async function lose() {
     })
     .catch(() => undefined);
   if (stream) return;
-  if (answer?.loggedIn === false) return endSession();
+  if (answer?.loggedIn === false) return endSession(live.session === "in");
 
-  // Without anything to show, the login is the only useful screen.
-  if (live.session === "unknown") update({ session: "out" });
+  stopWaiting();
   const wait = Math.min(1000 * 2 ** failures, longestWaitMs);
   failures += 1;
   clearTimeout(retry);
   retry = setTimeout(connect, wait * (0.75 + Math.random() / 2));
+}
+
+/** Without anything to show, the login is the only useful screen. */
+function stopWaiting() {
+  if (live.session === "unknown") update({ session: "out" });
 }
 
 function update(change: Partial<Live>) {
@@ -182,6 +221,8 @@ function checkConnection() {
 
 export function startLive() {
   connect();
+  // A den that can't be reached often doesn't refuse, but says nothing.
+  setTimeout(stopWaiting, emptyMs);
   addEventListener("online", checkConnection);
   addEventListener("offline", () => {
     if (live.session === "in") void lose();

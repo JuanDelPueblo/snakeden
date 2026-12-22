@@ -396,7 +396,9 @@ function RowFields({
         </p>
       )}
       {row.isReadOnly && (
-        <p className="text-[0.8125rem] text-muted-foreground">Read only</p>
+        <p className="text-[0.8125rem] text-muted-foreground">
+          The app can read this but not change it
+        </p>
       )}
       {problem && (
         <p id={describedBy} role="alert" className="text-destructive">

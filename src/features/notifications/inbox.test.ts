@@ -86,3 +86,14 @@ test("old entries make room, but not a problem that still exists", () => {
   inbox.save(entry("last", { at: 1e6 }), "none");
   expect(inbox.find("alert")).toBeUndefined();
 });
+
+test("an entry that is too old for a full inbox changes nothing", () => {
+  const { inbox, counts } = setUp();
+  for (let index = 0; index < mostEntries; index++) {
+    inbox.save(entry(`${index}`, { at: 10 + index }), "none");
+  }
+  const before = counts.length;
+  inbox.save(entry("old", { at: 1 }), "loud");
+  expect(inbox.find("old")).toBeUndefined();
+  expect(counts).toHaveLength(before);
+});

@@ -4,37 +4,47 @@ import type { Den } from "./den.ts";
 import { Problem } from "./drivers.ts";
 import {
   type Api,
+  type Handler,
   eventStream,
   problemResponse,
   readBody,
+  sessionEnds,
   textField,
 } from "./http.ts";
 import { logError } from "./log.ts";
 import { clientOf, LoginLimit } from "./login-limit.ts";
-import { type Session, Sessions } from "./session.ts";
+import { Sessions } from "./session.ts";
 import type { Settings } from "./settings.ts";
 import { type appFromSource, securityHeaders } from "./web-files.ts";
 
 const publicPaths = new Set(["/api/health", "/api/session", "/api/login"]);
-const day = 24 * 60 * 60 * 1000;
 
 /** The routes of the web app itself. */
 export type App = Awaited<ReturnType<typeof appFromSource>>;
+
+/**
+ * What machines reach without a login. They prove who they are by themselves, so nothing here may trust a
+ * request only because it arrived.
+ */
+export type MachineDoor = {
+  routes: Record<`/helper/${string}`, Handler>;
+  websocket: Bun.WebSocketHandler<undefined>;
+};
 
 export function serveDen(
   den: Den,
   settings: Settings,
   features: Api[],
   app: App,
+  door?: MachineDoor,
 ): Server<undefined> {
   const sessions = new Sessions(settings);
   const limit = new LoginLimit();
-  const loggedIn = new WeakMap<Request, Session>();
 
   const core: Api = {
     "/api/health": { GET: () => Response.json({ ok: true }) },
     "/api/session": {
-      GET: (request) => Response.json({ loggedIn: loggedIn.has(request) }),
+      GET: (request) => Response.json({ loggedIn: sessionEnds.has(request) }),
     },
     "/api/login": {
       async POST(request, server) {
@@ -71,18 +81,9 @@ export function serveDen(
     },
     "/api/events": {
       GET: (request) =>
-        eventStream(request, (send, close) => {
-          const stop = den.state.subscribe((json) => send("state", json));
-          // The browser reconnects at once, which checks the session again and renews it.
-          const timer = setTimeout(
-            close,
-            Math.min(day, loggedIn.get(request)!.expiresAt - Date.now()),
-          );
-          return () => {
-            clearTimeout(timer);
-            stop();
-          };
-        }),
+        eventStream(request, (send) =>
+          den.state.subscribe((json) => send("state", json)),
+        ),
     },
   };
   const apis: Api = Object.assign({}, core, ...features);
@@ -112,7 +113,7 @@ export function serveDen(
     }
 
     const session = sessions.read(request);
-    if (session) loggedIn.set(request, session);
+    if (session) sessionEnds.set(request, session.expiresAt);
     else if (!publicPaths.has(pathname)) {
       return problemResponse("Log in to continue.", 401);
     }
@@ -124,7 +125,9 @@ export function serveDen(
       return problemResponse("There is nothing at this address.", 404);
     }
     const response = await handler(request, server);
-    if (session?.renewal && !response.headers.has("set-cookie")) {
+    // Every open page has this stream, and it answers at once. A slow answer could arrive after a
+    // log-out and bring the cookie back.
+    if (session?.renewal && pathname === "/api/events") {
       response.headers.append("Set-Cookie", session.renewal);
     }
     return response;
@@ -161,7 +164,9 @@ export function serveDen(
         }
         return response;
       },
+      ...door?.routes,
       ...app,
     },
+    websocket: door?.websocket ?? { message: (socket) => socket.close() },
   });
 }

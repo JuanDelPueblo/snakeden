@@ -110,6 +110,8 @@ export interface Driver {
   readonly name: string;
   /** Connects, keeps reporting and reconnects by itself until `signal` aborts. It never throws. */
   run(report: Report, signal: AbortSignal): Promise<void>;
+  /** A machine has joined or was removed. */
+  machinesChanged?(): void;
 }
 
 /**
@@ -188,7 +190,8 @@ export interface UpdatesDriver extends Driver {
   saveSettings(change: SettingsChange, progress: Progress): Promise<string>;
   /**
    * Whether a commit is the one that brought these settings ("exact"), or builds on it ("older").
-   * Undefined when it doesn't have them. The start of the commit's own id is enough.
+   * Undefined when it doesn't have them. The start of the commit's own id is enough. Rejects with a
+   * `Problem` when nobody can tell now.
    */
   findSettings(
     id: string,
@@ -219,6 +222,17 @@ export function moreChanges(name: string): Problem {
     `Git has other changes for ${name} by now. Look at them and try again.`,
     409,
   );
+}
+
+/** What an action installs besides what the person asked for. */
+export function alsoInstalled(
+  app: App,
+  action: AppAction,
+): OtherChanges | undefined {
+  if (action === "update") return app.otherChanges;
+  return action === "start" && app.startInstalls
+    ? app.settingsInGit?.otherChanges
+    : undefined;
 }
 
 /** What `applyConfig` answers when Git has moved on since the person looked. */
@@ -261,6 +275,19 @@ export type TopicMessage = {
   /** A full address of an image. */
   icon?: string;
 };
+
+/** What a change throws when it did what it's called, but something that belongs to it failed. */
+export class PartlyDone extends Error {
+  override name = "PartlyDone";
+  constructor(
+    /** What became of it, for example "Home server restarted, but Photos didn't start". */
+    readonly outcome: string,
+    /** The next step, as in a `Problem`. */
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 /** An error whose message is written for the person who uses SnakeDen. */
 export class Problem extends Error {

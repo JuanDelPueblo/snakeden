@@ -12,6 +12,7 @@ import { appsApi } from "./features/apps/api.ts";
 import { settingsApi } from "./features/apps/settings-api.ts";
 import { automationsApi } from "./features/automations/api.ts";
 import { configApi } from "./features/config/api.ts";
+import { machinesApi } from "./features/machines/api.ts";
 import { notificationsApi } from "./features/notifications/api.ts";
 import { Notifications } from "./features/notifications/notifications.ts";
 import { profileApi } from "./features/profile/api.ts";
@@ -45,11 +46,15 @@ export function start(
     folder: settings.dataFolder,
     url: settings.url,
   });
-  const { topics = [], ...systems } = connect(database, (event) =>
-    notifications.receive(event),
-  );
+  const {
+    topics = [],
+    care,
+    door,
+    ...systems
+  } = connect(database, (event) => notifications.receive(event));
   const den = startDen({ ...systems, database }, stopping.signal);
   notifications.start(den, topics, stopping.signal);
+  care?.start(den, stopping.signal);
   const features = [
     appsApi,
     settingsApi,
@@ -58,12 +63,14 @@ export function start(
     configApi,
     activityApi,
     profileApi(database),
+    ...(care ? [machinesApi(care)] : []),
   ];
   const server = serveDen(
     den,
     settings,
     [...features.map((api) => api(den)), notificationsApi(notifications)],
     app,
+    door,
   );
 
   return {

@@ -1,8 +1,8 @@
 import type { ServerWebSocket } from "bun";
 import type { AlertReply } from "./alerts.ts";
-import type { Dataset } from "./contents.ts";
+import type { Dataset } from "../../zfs/contents.ts";
 import type { Certificate } from "./fake-certificates.ts";
-import type { PoolReply, Vdev } from "./pools.ts";
+import type { PoolReply, Vdev } from "../../zfs/pools.ts";
 import type { VmReply } from "./vms.ts";
 
 /**
