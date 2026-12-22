@@ -128,6 +128,7 @@ The command waits for the checks, writes the commit into the Komodo variable `SN
 - The page may load code only from the den. Bun's development server cannot send that rule for the page, so test anything that loads from another address with `bun run build` and `bun start`.
 - Text from logs, messages and alerts is always shown as text, never as HTML.
 - Keys for Komodo and TrueNAS stay in the den. No reply to the browser contains them.
+- Config changes hide values that can be a password or key if only Komodo has them: every line of an environment, and settings with a name such as `webhook_secret`. The page shows `[hidden]` in their place. What Git has is shown as it is, except for a variable that is marked as secret in Git or in Komodo. The reason why an update failed leaves out the values that Docker Compose repeats from an environment.
 
 ### Wrong passwords
 

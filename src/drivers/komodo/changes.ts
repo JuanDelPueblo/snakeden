@@ -523,6 +523,11 @@ export function usefulPart(log: string): string {
       line
         .trim()
         .replace(/^(error response from daemon|error|failed):\s*/i, "")
+        // Docker Compose repeats the value behind a mistake in an environment, maybe a password.
+        .replace(
+          /(unterminated quoted value|in variable name|invalid template:) .*/i,
+          "$1 [hidden]",
+        )
         .trim(),
     )
     // The rest of a stack trace, Komodo's banner above it, and what an action loads before it runs.
