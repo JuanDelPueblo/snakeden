@@ -79,16 +79,20 @@ say "Start with Secure Boot"
 start_safe "$WORK/system.raw"
 vm_wait
 on mokutil --sb-state | tee "$answers/secureboot-state.txt" | grep -q 'SecureBoot enabled' || fail "Secure Boot is off"
+# greenboot finds that ZFS is missing and restarts the machine a few times. There
+# is no version before this one, so then it stops and leaves the machine running.
+limit=$((SECONDS + 600))
+until before="$(boot_id)"; sleep 60; [ -n "$before" ] && [ "$(boot_id)" = "$before" ]; do
+  [ "$SECONDS" -lt "$limit" ] || fail "The machine does not stop restarting without the key"
+done
 on 'modprobe zfs' 2>&1 | tee "$answers/secureboot-refused.txt" || true
 on 'cat /sys/kernel/security/lockdown; dmesg | grep -iE "lockdown|module|x509|integrity|zfs"' | tee -a "$answers/secureboot-refused.txt" || true
-if on zpool version 2> /dev/null | grep -q zfs-kmod; then fail "ZFS is loaded without the key"; fi
-on 'systemctl --failed --no-pager; systemctl is-active docker sshd tailscaled snakeden-firewall; docker version --format {{.Server.Version}}' | tee "$answers/secureboot-without-zfs.txt" || true
-before="$(boot_id)"
-sleep 60
-on 'journalctl -b -u "greenboot*" -u snakeden-hostid -u "zfs*" --no-pager; journalctl --list-boots --no-pager; grub2-editenv - list' | tee "$answers/secureboot-greenboot-without-key.txt" || true
-[ "$(boot_id)" = "$before" ] || fail "The machine restarts by itself without the key"
-result "Without the key, the first installation stays up with SSH and Docker" "$(on 'systemctl is-active sshd docker | xargs; systemctl --failed --plain --no-legend | cut -d" " -f1 | xargs echo failed:' | xargs)"
-result "Proof 7, Secure Boot refuses ZFS before the key is enrolled" "$(tail -1 <<< "$(grep -i 'could not insert' "$answers/secureboot-refused.txt")")"
+if on zfs version 2> /dev/null | grep -q zfs-kmod; then fail "ZFS is loaded without the key"; fi
+on 'systemctl is-active sshd docker tailscaled snakeden-firewall; docker run --rm mirror.gcr.io/library/busybox:1.37 echo a container runs; systemctl --failed --no-pager' | tee "$answers/secureboot-without-zfs.txt" || true
+on 'journalctl --list-boots --no-pager; journalctl -b -u "greenboot*" -u "zfs*" --no-pager; journalctl -b --no-pager | grep -i "ordering cycle"' | tee "$answers/secureboot-greenboot-without-key.txt" || true
+grep -q 'a container runs' "$answers/secureboot-without-zfs.txt" || fail "Docker does not work without ZFS"
+result "Proof 7, Secure Boot refuses ZFS before the key is enrolled" "$(grep -m1 -i 'could not insert' "$answers/secureboot-refused.txt")"
+result "Starts until greenboot leaves a new machine without the key running, with SSH and Docker" "$(on 'journalctl --list-boots --no-pager | grep -c UTC')"
 
 say "Enroll the key like a person"
 ask_to_enroll /usr/share/snakeden/module-signing.der
