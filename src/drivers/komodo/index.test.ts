@@ -161,6 +161,31 @@ test("a paused app starts again, although Docker refuses to start it", async () 
   await server.stop(true);
 });
 
+test("config that can't be applied names the reason, not the number of a record", async () => {
+  const id = "6b2a0979a9e3643582f265ba";
+  const failed = (stderr: string) => ({
+    ...done,
+    success: false,
+    logs: [{ stage: "", success: false, stdout: "", stderr }],
+  });
+  const { server } = fakeKomodo({
+    RefreshResourceSyncPending: () => ({ info: {} }),
+    RunSync: () =>
+      failed(`ERROR: failed to deploy Stack 'a' | see update ${id}`),
+    GetUpdate: () => failed("Error: port is already in use"),
+  });
+  const driver = komodoDriver({
+    url: server.url.href,
+    key: "K_1",
+    secret: "S_1",
+    machines: [],
+  });
+  await expect(driver.applyConfig("home", undefined, progress)).rejects.toThrow(
+    "Couldn't apply Home. port is already in use",
+  );
+  await server.stop(true);
+});
+
 test("config is applied only as the person saw it", async () => {
   let newest: string | undefined;
   let applied = 0;

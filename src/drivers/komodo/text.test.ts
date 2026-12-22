@@ -60,6 +60,39 @@ test("a diff has hunks with context and the right line numbers", () => {
   expect(unifiedDiff("", "new\n")).toBe("@@ -0,0 +1,1 @@\n+new");
 });
 
+test("an app that changes and starts again is one config change, under its own name", () => {
+  const toml = (name: string) => `[[stack]]\nname = "${name}"\n`;
+  const { changes } = translateSync(
+    {
+      name: "home",
+      info: {
+        resource_updates: [
+          {
+            target: { type: "Stack", id: "6b2a0083f3da5e93ae3734d2" },
+            data: {
+              type: "Update",
+              data: { current: "", proposed: toml("paperless") },
+            },
+          },
+        ],
+        // Komodo gives names here, not ids.
+        pending_deploys: [
+          { target: { type: "Stack", id: "paperless" } },
+          { target: { type: "Stack", id: "media-1" } },
+        ],
+      },
+    } as never,
+    {
+      machines: new Map(),
+      apps: new Map([["media-1", { name: "Films" }]]),
+    },
+  );
+  expect(changes.map(({ title }) => title)).toEqual([
+    "Paperless",
+    "Films starts again with its newest config",
+  ]);
+});
+
 test("a secret never gets into a config change", () => {
   const proposed = `[[variable]]\nname = "TOKEN"\nvalue = "hunter2"\nis_secret = true\n`;
   const source = translateSync(

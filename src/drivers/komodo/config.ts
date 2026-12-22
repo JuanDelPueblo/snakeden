@@ -7,7 +7,7 @@ import { readableName } from "./labels.ts";
 export type ConfigNames = {
   /** From Komodo's server names to names for people. */
   machines: Map<string, string>;
-  /** By the id of a Komodo stack or deployment. */
+  /** By the id of a Komodo stack or deployment, and by its name, which Komodo uses for deploys. */
   apps: Map<string, { name: string }>;
 };
 
@@ -56,11 +56,9 @@ function changes(
   }
 
   // An app can also be started again without a change of its own, for example after a new commit.
-  const changed = new Set(
-    (info.resource_updates ?? []).map(({ target }) => target.id),
-  );
+  const changed = new Set(found.map(({ id }) => id));
   for (const { target } of info.pending_deploys ?? []) {
-    if (changed.has(target.id)) continue;
+    if (changed.has(`${target.type}/${target.id}`)) continue;
     const app = names.apps.get(target.id)?.name ?? readableName(target.id);
     found.push({
       id: `restart/${target.type}/${target.id}`,

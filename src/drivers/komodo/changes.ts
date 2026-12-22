@@ -150,13 +150,16 @@ export async function finish(
   throw updateProblem(await findCause(client, update), failure);
 }
 
-/** A procedure only says which other change failed. The reason is in that one. */
+/** Procedures and config sources only say which other change failed. The reason is in that one. */
 async function findCause(
   client: Client,
   update: Types.Update,
 ): Promise<Types.Update> {
   const cause = update.logs
-    .map(({ stderr }) => stderr.match(/\/updates\/([0-9a-f]{24})/)?.[1])
+    .map(
+      ({ stderr }) =>
+        stderr.match(/(?:\/updates\/|see update )([0-9a-f]{24})/)?.[1],
+    )
     .find((id) => id !== undefined);
   const inner = cause
     ? await client.read("GetUpdate", { id: cause }).catch(() => undefined)

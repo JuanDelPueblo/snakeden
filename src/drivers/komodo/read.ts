@@ -399,7 +399,10 @@ export function createReader(
   async function readConfigSources() {
     const syncs = await client.read("ListFullResourceSyncs", all);
     const names: ConfigNames = {
-      apps: appsByKomodoId,
+      apps: new Map([
+        ...appsByKomodoId,
+        ...apps.map((app) => [app.komodoName, app] as const),
+      ]),
       machines: new Map(
         machines.map(({ komodoServer, name }) => [komodoServer, name]),
       ),
