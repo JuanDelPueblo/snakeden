@@ -1,5 +1,6 @@
 import type {
   Alert,
+  Automation,
   Connection,
   DenState,
   Machine,
@@ -20,6 +21,8 @@ const longOperationMs = 2 * minute;
 /** Whoever started it has likely seen a failure that came sooner. */
 const noticedMs = 30 * second;
 const newsMs = 24 * 60 * minute;
+/** The clocks of the den and of what it reads from can differ by this much. */
+const clocksMs = minute;
 
 /** Something that is wrong now, and for how long it must be before it counts. */
 type Problem = Omit<NewEntry, "at"> & {
@@ -38,6 +41,8 @@ export class Watcher {
   private readonly since = new Map<string, number>();
   /** Until when nothing on a machine or about an app counts, by the id of either. */
   private readonly settling = new Map<string, number>();
+  /** The automations that ran at the last look. */
+  private readonly ran = new Set<string>();
   private lookedAt = 0;
 
   constructor(private readonly inbox: Inbox) {}
@@ -104,6 +109,9 @@ export class Watcher {
     }
 
     for (const operation of state.operations) this.report(operation, now);
+    for (const automation of state.automations) {
+      this.reportRun(automation, state.operations, now);
+    }
   }
 
   /** The problems that count now, by key. */
@@ -241,6 +249,54 @@ export class Watcher {
       );
     }
   }
+
+  /** Tells about a failed run that nobody started here, once per failure. */
+  private reportRun(
+    { id, name, running, lastRun }: Automation,
+    operations: Operation[],
+    now: number,
+  ): void {
+    if (running) {
+      this.ran.add(id);
+      return;
+    }
+    const hasJustEnded = this.ran.delete(id);
+    if (!lastRun || lastRun.succeeded) return;
+    const at = Date.parse(lastRun.at);
+    // The time can be when the run started, so one that took days is still news when it ends.
+    if (now - at > newsMs && !hasJustEnded) return;
+    const key = `automation:${id}`;
+    const told = this.inbox.find(key);
+    if (told && Date.parse(told.at) === at) return;
+    if (operations.some((operation) => isRunOf(operation, id, at, now))) return;
+    this.inbox.save(
+      {
+        key,
+        source: "automations",
+        level: "warning",
+        title: `${name} failed`,
+        text: lastRun.problem,
+        at,
+      },
+      "loud",
+    );
+  }
+}
+
+/** Whether an operation is the run of an automation that another system dates to `at`. */
+function isRunOf(
+  { target, status, startedAt, finishedAt = startedAt }: Operation,
+  automationId: string,
+  at: number,
+  now: number,
+): boolean {
+  const end = status === "running" ? now : Date.parse(finishedAt);
+  return (
+    target.kind === "automation" &&
+    target.id === automationId &&
+    at >= Date.parse(startedAt) - clocksMs &&
+    at <= end + clocksMs
+  );
 }
 
 /** Whether an app has a problem because the last change to it failed, which is news by itself. */

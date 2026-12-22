@@ -1,6 +1,11 @@
 import { beforeEach, expect, test } from "bun:test";
 import { openTestDatabase } from "../../core/test-database.ts";
-import type { Alert, DenState, Operation } from "../../core/types.ts";
+import type {
+  Alert,
+  Automation,
+  DenState,
+  Operation,
+} from "../../core/types.ts";
 import { Inbox } from "./inbox.ts";
 import { Watcher } from "./watcher.ts";
 
@@ -242,13 +247,14 @@ function operation(
   id: string,
   status: Operation["status"],
   seconds: number,
+  kind: Operation["target"]["kind"] = "app",
 ): Operation {
   return {
     id,
     status,
     action: "update",
     title: `Update ${id}`,
-    target: { kind: "app", id, name: id },
+    target: { kind, id, name: id },
     steps: [],
     startedAt: new Date(now - seconds * 1000).toISOString(),
     finishedAt: ["running", "interrupted"].includes(status)
@@ -276,6 +282,54 @@ test("only changes that took long or failed unseen are news, and only once", () 
     "Failed: Update fails-late",
   ]);
   expect(page()).toHaveLength(4);
+});
+
+test("an automation that fails on its schedule is news, once per failure", () => {
+  const run = (secondsAgo: number, succeeded = false) => ({
+    at: new Date(now - secondsAgo * 1000).toISOString(),
+    succeeded,
+    problem: succeeded ? undefined : "The disk is full.",
+  });
+  const backup: Automation = { id: "backup", name: "Backup", running: false };
+  const old = { ...backup, id: "old", lastRun: run(3 * 24 * 60 * 60) };
+  state.automations = [{ ...backup, lastRun: run(60) }, old];
+  pass(20);
+  watcher = new Watcher(inbox);
+  pass(minutes(10));
+  expect(heard).toEqual(["Backup failed"]);
+  expect(page()).toMatchObject([
+    { source: "automations", level: "warning", text: "The disk is full." },
+  ]);
+
+  // Komodo dates a run by its start, and this one takes longer than a day.
+  const started = run(0);
+  state.automations = [{ ...backup, running: true, lastRun: run(0, true) }];
+  pass(5);
+  now += 30 * 60 * 60 * 1000;
+  pass(5);
+  state.automations = [{ ...backup, lastRun: started }];
+  pass(minutes(5));
+  expect(heard).toEqual(["Backup failed", "Backup failed"]);
+  // Like any news about the same thing, it takes the place of the last one.
+  expect(page()).toMatchObject([{ at: started.at, read: false }]);
+
+  state.automations = [{ ...backup, lastRun: run(0, true) }];
+  pass(minutes(5));
+  expect(heard).toHaveLength(2);
+});
+
+test("a run that was started here isn't told a second time as an automation", () => {
+  const backup: Automation = { id: "backup", name: "Backup", running: false };
+  state.operations = [operation("backup", "failed", 90, "automation")];
+  const lastRun = { at: state.operations[0]!.startedAt, succeeded: false };
+  state.automations = [{ ...backup, lastRun }];
+  pass(minutes(5));
+  expect(heard).toEqual(["Failed: Update backup"]);
+
+  // The next one failed on its schedule.
+  lastRun.at = new Date(now).toISOString();
+  pass(5);
+  expect(heard.slice(1)).toEqual(["Backup failed"]);
 });
 
 test("an app that doesn't get well after a failed change is one cause", () => {

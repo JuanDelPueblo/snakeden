@@ -6,6 +6,7 @@ const own = {
   alerts: "Other alerts",
   machines: "Machines and connections",
   operations: "Finished changes",
+  automations: "Failed automations",
 };
 
 export const topicSource = (topic: string) => `topic:${topic}`;

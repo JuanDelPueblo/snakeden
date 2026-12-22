@@ -118,6 +118,7 @@ The den collects news in an inbox and sends it to the browsers that asked for it
 | `alerts`       | All other alerts                                                        |
 | `machines`     | Machines that go offline or return, and connections that fail or return |
 | `operations`   | Changes that failed, and changes that took two minutes or more          |
+| `automations`  | Automations that failed when nobody started them in SnakeDen            |
 | `topic:<name>` | Every message on that topic                                             |
 
 Every event has a key. News with the same key changes the entry in the inbox and replaces the notification on the device. The inbox keeps 2000 entries, and all problems that still exist.
@@ -131,6 +132,7 @@ Every event has a key. News with the same key changes the entry in the inbox and
 - A resolved problem is marked as read, and its notification changes without a sound. Only the return of a machine makes one.
 - A change that fails within 30 seconds goes only to the inbox, because whoever started it has seen it fail.
 - While an app is being changed, and for three minutes after that, no alert about it counts. If the change failed, an alert that began by then goes only to the inbox, because it has the same cause.
+- An automation gives one notification for each failed run. Failures from before the last 24 hours are left out, so the first start of the den doesn't repeat old ones. A run that was started in SnakeDen is reported as a change instead.
 - When the clock jumps, everything starts to last anew. A new time neither makes an outage look long nor hides one.
 
 The inbox is on disk, so a restart repeats nothing.

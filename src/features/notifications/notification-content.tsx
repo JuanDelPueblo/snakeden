@@ -100,7 +100,7 @@ const linkLook = cn(
   "h-auto min-h-8 max-w-full py-1 whitespace-normal [overflow-wrap:anywhere] pointer-coarse:min-h-10",
 );
 
-/** The app or machine that it is about, while the den still knows it. */
+/** The app or machine that it is about, while the den still knows it, or else the page about it. */
 function SubjectLink({
   notification: { appId, machineId, source },
 }: {
@@ -114,7 +114,9 @@ function SubjectLink({
       ? { href: machinePath(machine.id), name: machine.name }
       : source === "operations"
         ? { href: "/activity/history", name: "history" }
-        : undefined;
+        : source === "automations"
+          ? { href: "/automations", name: "automations" }
+          : undefined;
   if (!subject) return null;
   return (
     <Link href={subject.href} className={linkLook}>

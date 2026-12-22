@@ -36,7 +36,8 @@ export type NotificationPage = {
 };
 
 /**
- * Where notifications come from: "critical", "alerts", "machines", "operations" or "topic:<name>".
+ * Where notifications come from: "critical", "alerts", "machines", "operations", "automations" or
+ * "topic:<name>".
  * An alert moves from "alerts" to "critical" when it gets worse.
  */
 export type NotificationSource = {
