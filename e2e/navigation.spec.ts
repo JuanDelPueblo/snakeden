@@ -113,3 +113,62 @@ test("no page scrolls sideways, even at 200% zoom", async ({
     expect(extra, path).toBeLessThanOrEqual(0);
   }
 });
+
+test("going back takes along what lies over the page", async ({
+  page,
+  isMobile,
+}) => {
+  await logIn(page, "/apps");
+  await page.getByRole("link", { name: "Grafana" }).click();
+  await page.getByRole("button", { name: "Stop app" }).click();
+  const question = page.getByRole("alertdialog", { name: "Stop Grafana?" });
+  await expect(question).toBeVisible();
+  await page.goBack();
+  await expect(title(page, "Apps")).toBeVisible();
+  await expect(question).toBeHidden();
+
+  if (!isMobile) return;
+  await page.getByRole("link", { name: "Grafana" }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "More" })).toBeVisible();
+  await page.goBack();
+  await expect(title(page, "Apps")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "More" })).toBeHidden();
+});
+
+test("the Back button of a phone only closes the dialog", async ({ page }) => {
+  // Only a real phone sends this, so the test stands in for the browser.
+  await page.addInitScript(() => {
+    const open = new Set<EventTarget>();
+    class Watcher extends EventTarget {
+      constructor() {
+        super();
+        open.add(this);
+      }
+      destroy() {
+        open.delete(this);
+      }
+    }
+    const pressBack = () => {
+      const last = [...open].at(-1);
+      if (!last) return history.back();
+      open.delete(last);
+      last.dispatchEvent(new Event("close"));
+    };
+    Object.assign(globalThis, { CloseWatcher: Watcher, pressBack });
+  });
+  const pressBack = () =>
+    page.evaluate(() =>
+      (globalThis as unknown as { pressBack: () => void }).pressBack(),
+    );
+  await logIn(page, "/apps");
+  await page.getByRole("link", { name: "Grafana" }).click();
+  await page.getByRole("button", { name: "Stop app" }).click();
+  const question = page.getByRole("alertdialog", { name: "Stop Grafana?" });
+  await expect(question).toBeVisible();
+  await pressBack();
+  await expect(question).toBeHidden();
+  await expect(title(page, "Grafana")).toBeVisible();
+  await pressBack();
+  await expect(title(page, "Apps")).toBeVisible();
+});

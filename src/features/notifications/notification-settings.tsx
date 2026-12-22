@@ -37,6 +37,7 @@ import { Input } from "@/web/components/ui/input.tsx";
 import { Switch } from "@/web/components/ui/switch.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { useLive } from "@/web/live.ts";
+import { useCloseOnBack } from "@/web/navigation.ts";
 import type { NotificationSource, PushDevice } from "./shared.ts";
 import {
   forgetSubscription,
@@ -344,6 +345,7 @@ function RenameDialog({
   onOpenChange: (open: boolean) => void;
   onChange: () => Promise<void>;
 }) {
+  useCloseOnBack(open, () => onOpenChange(false));
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string>();
 

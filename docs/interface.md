@@ -78,6 +78,7 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 - Lay out a row by the width of its card with container queries such as `@3xl:`, not by the width of the window. With the sidebar open, a tablet has less room for a row than its window suggests.
 - Nothing depends on hovering. A tooltip may only repeat or refine what is already there.
 - Everything that can be tapped answers on at least 44 by 44 pixels on a touch screen. The components in `ui` do this by themselves, some of them with an invisible edge.
+- The Back button of a phone closes what lies over the page. The question of `confirm` does this by itself. Anything else that opens over a page calls `useCloseOnBack`.
 - Everything works with the keyboard. A button with only an icon has an `aria-label` that names what it acts on.
 
 A panel that stays open next to the page, like the logs of an app, sets the CSS variable `--docked-panel` on the root element to its width. The shell then leaves that room free.

@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/web/components/ui/alert-dialog.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
+import { useCloseOnBack } from "@/web/navigation.ts";
 import { Spinner } from "@/web/components/spinner.tsx";
 
 type Question = {
@@ -62,6 +63,10 @@ export function ConfirmDialog() {
     setProblem(undefined);
     listener();
   }
+
+  useCloseOnBack(current !== undefined, () => {
+    if (!pending) close();
+  });
 
   async function run() {
     if (!current) return;
