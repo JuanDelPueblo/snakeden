@@ -40,8 +40,18 @@ export async function changeApp(
       );
       return;
 
-    case "start":
+    case "start": {
       progress.step("Starting the app");
+      const paused = app.containers.filter(({ paused }) => paused);
+      if (paused.length > 0) {
+        const services = paused.map(({ service }) => service);
+        await run(() =>
+          isStack
+            ? client.execute("UnpauseStack", { stack, services })
+            : client.execute("UnpauseDeployment", { deployment }),
+        );
+      }
+      // This finds nothing to do when every part was only paused.
       await run(() => {
         // "Start" only works on containers that exist. Deploying makes them.
         if (app.containers.length === 0) {
@@ -54,6 +64,7 @@ export async function changeApp(
           : client.execute("StartDeployment", { deployment });
       });
       break;
+    }
 
     case "restart":
       progress.step("Restarting the app");

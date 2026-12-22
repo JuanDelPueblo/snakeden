@@ -128,6 +128,23 @@ test("a change that worked stays one when Komodo has a problem right after it", 
   await restarting.server.stop(true);
 });
 
+test("a paused app starts again, although Docker refuses to start it", async () => {
+  const asked: string[] = [];
+  const answer = (name: string) => () => {
+    asked.push(name);
+    return done;
+  };
+  const { server, client } = fakeKomodo({
+    UnpauseStack: answer("UnpauseStack"),
+    StartStack: answer("StartStack"),
+  });
+  const container = { name: "jellyfin", service: "jellyfin", paused: true };
+  const paused = app({ actions: ["start"], containers: [container] });
+  await changeApp(client, paused, "start", progress);
+  expect(asked).toEqual(["UnpauseStack", "StartStack"]);
+  await server.stop(true);
+});
+
 test("config is applied only as the person saw it", async () => {
   let newest: string | undefined;
   let applied = 0;
