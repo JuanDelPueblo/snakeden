@@ -123,7 +123,8 @@ export function backUpDaily(database: Database, folder: string): void {
 
 /**
  * The live database is spread over several files, so a copy of them taken while the den runs can be
- * broken. This single file never is, because it takes its final name only when it is complete.
+ * broken. This single file never is, because it takes its final name only when it is complete and on
+ * the disk. SQLite doesn't wait for that by itself.
  */
 function backUp(database: Database, folder: string, name: string): void {
   const backups = join(folder, "backup");
@@ -132,5 +133,18 @@ function backUp(database: Database, folder: string, name: string): void {
   const unfinished = `${backup}.unfinished`;
   fs.rmSync(unfinished, { force: true });
   database.query("VACUUM INTO ?").run(unfinished);
+  flush(unfinished);
   fs.renameSync(unfinished, backup);
+  // Makes the new name last too.
+  flush(backups);
+}
+
+/** Waits until a file or the names in a folder are on the disk, where a power cut can't undo them. */
+function flush(path: string): void {
+  const file = fs.openSync(path, "r");
+  try {
+    fs.fsyncSync(file);
+  } finally {
+    fs.closeSync(file);
+  }
 }
