@@ -91,6 +91,9 @@ RUN set -eux; \
       greenboot-healthcheck.service greenboot-set-rollback-trigger.service; \
     echo '/var/lib/snakeden/bin(/.*)? system_u:object_r:bin_t:s0' \
       >> /etc/selinux/targeted/contexts/files/file_contexts.local; \
+    # When a key waits to be enrolled for Secure Boot, a new disk needs MokManager
+    # next to the first bootloader. Without it the machine restarts forever.
+    cp /usr/lib/bootupd/updates/EFI/almalinux/mmx64.efi /usr/lib/bootupd/updates/EFI/BOOT/; \
     # State belongs to the machine, not to the image.
     rm --recursive --force /var/log/* /var/cache/* /var/lib/dnf /var/lib/rpm-state /run/*; \
     bootc container lint
