@@ -99,6 +99,7 @@ function calm(homelab: Homelab): Homelab {
   }
   for (const pool of homelab.pools) {
     pool.condition = "healthy";
+    pool.toleratesFailures = 1;
     delete pool.problem;
     for (const disk of pool.disks) disk.condition = "healthy";
   }
@@ -411,7 +412,7 @@ function pools(): Pool[] {
       problem:
         "Disk nvme1n1 has failed. Your data is still there, but one more failed disk would lose it. Replace the disk.",
       usage: { usedBytes: 0.72 * TB, totalBytes: 1.9 * TB },
-      toleratesFailures: 1,
+      toleratesFailures: 0,
       disks: [
         ssd("nvme0n1", 44),
         { ...ssd("nvme1n1", 0), condition: "failed", temperatureC: undefined },
@@ -439,6 +440,7 @@ function alerts(): Alert[] {
     {
       id: "sample-apps/offline/workshop-server",
       machineId: workshop,
+      offline: true,
       source: "sample-apps",
       level: "warning",
       title: "Workshop server is offline",
@@ -448,6 +450,7 @@ function alerts(): Alert[] {
     {
       id: "sample-apps/unhealthy/paperless-ngx",
       machineId: home,
+      appId: `${home}/paperless-ngx`,
       source: "sample-apps",
       level: "warning",
       title: "Paperless-ngx isn't healthy",
@@ -463,6 +466,7 @@ function storageAlerts(): Alert[] {
     {
       id: `${source}/disk/nvme1n1`,
       machineId: home,
+      poolId: `${home}/fast`,
       source,
       level: "critical",
       title: "A disk in fast has failed",

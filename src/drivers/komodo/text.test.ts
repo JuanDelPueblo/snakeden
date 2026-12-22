@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { translateAlerts } from "./alerts.ts";
 import { describeSchedule } from "./automations.ts";
 import { usefulPart } from "./changes.ts";
 import { translateSync } from "./config.ts";
@@ -74,5 +75,30 @@ test("a secret never gets into a config change", () => {
   );
   expect(source.changes).toEqual([
     { id: "Variable/TOKEN", kind: "add", title: "Variable TOKEN" },
+  ]);
+});
+
+test("an alert says which app it is about and whether its machine is off", () => {
+  const alert = (type: string, target: object, data = {}) => ({
+    ts: 0,
+    level: "CRITICAL",
+    target,
+    data: { type, data: { name: "x", ...data } },
+  });
+  const found = translateAlerts(
+    [
+      alert("ServerUnreachable", { type: "Server", id: "s1" }),
+      alert("ServerCpu", { type: "Server", id: "s1" }, { percentage: 99 }),
+      alert("StackUnhealthy", { type: "Stack", id: "a1" }, { server_id: "s1" }),
+    ] as never,
+    {
+      machines: new Map([["s1", { id: "home", name: "Home server" }]]),
+      apps: new Map([["a1", { id: "home/jellyfin", name: "Jellyfin" }]]),
+    },
+  );
+  expect(found.map(({ offline, appId }) => [offline, appId])).toEqual([
+    [true, undefined],
+    [undefined, undefined],
+    [undefined, "home/jellyfin"],
   ]);
 });
