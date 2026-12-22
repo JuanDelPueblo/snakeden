@@ -30,9 +30,13 @@ RUN set -eux; \
       --sbindir=/usr/sbin --disable-static --disable-pyzfs \
       --with-linux="/usr/src/kernels/${kernel}" \
       --with-linux-obj="/usr/src/kernels/${kernel}"; \
-    make --silent --jobs "$(nproc)"; \
+    make --silent --jobs "$(nproc)"
+# In the base, /lib and /sbin are links into /usr.
+RUN set -eux; \
     make --silent install DESTDIR=/out; \
-    if [ -d /out/lib ]; then cp --archive /out/lib/. /out/usr/lib/; rm --recursive /out/lib; fi; \
+    for folder in lib sbin; do \
+      if [ -d "/out/$folder" ]; then cp --archive "/out/$folder/." "/out/usr/$folder/"; rm --recursive "/out/$folder"; fi; \
+    done; \
     rm --recursive /out/usr/src /out/usr/include /out/usr/share/zfs/zfs-tests \
       /out/usr/share/zfs/test-runner /out/usr/share/zfs/runfiles; \
     find /out/usr/lib64 -name '*.la' -delete; \
