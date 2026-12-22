@@ -212,6 +212,23 @@ test("a paused app starts again, although Docker refuses to start it", async () 
   await server.stop(true);
 });
 
+test("an app isn't called started while a part of it has no container", async () => {
+  // Compose starts the containers that exist and calls that a success.
+  const { server, client } = fakeKomodo({
+    StartStack: () => done,
+    ListStackServices: () => [],
+  });
+  const services = [{ name: "jellyfin" }, { name: "database" }];
+  const partial = app({
+    actions: ["start"],
+    services: services as KnownApp["services"],
+  });
+  await expect(changeApp(client, partial, "start", progress)).rejects.toThrow(
+    "A part of Jellyfin is missing: database. Update the app to bring it back.",
+  );
+  await server.stop(true);
+});
+
 test("config that can't be applied names the reason, not the number of a record", async () => {
   const id = "6b2a0979a9e3643582f265ba";
   const failed = (stderr: string) => ({

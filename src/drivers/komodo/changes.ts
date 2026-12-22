@@ -61,6 +61,15 @@ export async function changeApp(
           ? client.execute("StartStack", { stack })
           : client.execute("StartDeployment", { deployment });
       });
+      // Compose leaves out a part that has no container, and calls that a success.
+      const missing = app.services
+        .map(({ name }) => name)
+        .filter((name) => !app.containers.some((own) => own.service === name));
+      if (app.containers.length > 0 && missing.length > 0) {
+        throw new Problem(
+          `A part of ${app.name} is missing: ${missing.join(", ")}. Update the app to bring it back.`,
+        );
+      }
       break;
     }
 
