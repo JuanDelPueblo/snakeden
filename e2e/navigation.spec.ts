@@ -164,7 +164,9 @@ test("going back takes along what lies over the page", async ({
   await expect(page.getByRole("dialog", { name: "More" })).toBeHidden();
 });
 
-test("the Back button of a phone only closes the dialog", async ({ page }) => {
+test("the Back button of a phone only closes the dialog or menu", async ({
+  page,
+}) => {
   // Only a real phone sends this, so the test stands in for the browser.
   await page.addInitScript(() => {
     const open = new Set<EventTarget>();
@@ -199,4 +201,33 @@ test("the Back button of a phone only closes the dialog", async ({ page }) => {
   await expect(title(page, "Grafana")).toBeVisible();
   await pressBack();
   await expect(title(page, "Apps")).toBeVisible();
+
+  await page.getByRole("button", { name: "More for Grafana" }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await pressBack();
+  await expect(page.getByRole("menu")).toBeHidden();
+  await expect(title(page, "Apps")).toBeVisible();
+});
+
+test("a first visit recovers when the app doesn't arrive", async ({ page }) => {
+  await page.route(/\/assets\/index-.*\.js$/, (route) => route.abort(), {
+    times: 1,
+  });
+  await page.goto("/");
+  await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+});
+
+test("a first visit without the app says so and doesn't reload forever", async ({
+  page,
+}) => {
+  let loads = 0;
+  page.on("load", () => loads++);
+  await page.route(/\/assets\/index-.*\.js$/, (route) => route.abort());
+  await page.goto("/");
+  await expect(title(page, "Couldn't open SnakeDen")).toBeVisible();
+  await page.waitForTimeout(2000);
+  expect(loads).toBeLessThanOrEqual(2);
+  await page.unrouteAll();
+  await page.getByRole("button", { name: "Reload page" }).click();
+  await expect(title(page, "Log in to SnakeDen")).toBeVisible();
 });
