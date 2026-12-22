@@ -235,26 +235,6 @@ function apps(): App[] {
     mediaApp(),
     app(
       home,
-      "Downloads",
-      "Media",
-      "Finds and sorts films and series",
-      {
-        sonarr: "ghcr.io/home-operations/sonarr:4.0.16",
-        radarr: "ghcr.io/home-operations/radarr:6.0.4",
-      },
-      {
-        links: [
-          ["Sonarr", "sonarr", "New episodes of series"],
-          ["Radarr", "radarr", "New films"],
-        ].map(([label = "", service = "", description]) => ({
-          label,
-          url: `https://${service}.example.com`,
-          tile: { service, description, icon: icon(service), group: "Media" },
-        })),
-      },
-    ),
-    app(
-      home,
       "Nextcloud",
       "Files",
       "Files, calendars and contacts",
