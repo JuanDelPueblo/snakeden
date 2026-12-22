@@ -1,7 +1,7 @@
 #!/bin/bash
 # Secure Boot: ZFS is refused until a person has enrolled the key that signed it.
 # This presses the keys in the blue screen of MokManager like that person would.
-cd "$(dirname "$0")"; . ./lib.sh
+cd "$(dirname "$0")"; . ./lib.sh; . ./app.sh
 answers="$WORK/answers"; mkdir -p "$answers"
 export OVMF_CODE=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd OVMF_VARS=/usr/share/OVMF/OVMF_VARS_4M.ms.fd
 sudo apt-get install -q -y --no-install-recommends sbsigntool socat > /dev/null
@@ -48,6 +48,7 @@ on_console() {
   sleep 1
   seen_until="$(sudo stat -c %s "$WORK/safe.log")"
   screens=$((screens + 1)); monitor "screendump $answers/secureboot-screen-$screens.png -f png"
+  sudo chmod a+r "$answers"/*.png
 }
 # ask_to_enroll FILE: what a person types on the machine. The password is only
 # for the blue screen after the next start.
@@ -79,12 +80,8 @@ say "Start with Secure Boot"
 start_safe "$WORK/system.raw"
 vm_wait
 on mokutil --sb-state | tee "$answers/secureboot-state.txt" | grep -q 'SecureBoot enabled' || fail "Secure Boot is off"
-# greenboot finds that ZFS is missing and restarts the machine a few times. There
-# is no version before this one, so then it stops and leaves the machine running.
-limit=$((SECONDS + 600))
-until before="$(boot_id)"; sleep 60; [ -n "$before" ] && [ "$(boot_id)" = "$before" ]; do
-  [ "$SECONDS" -lt "$limit" ] || fail "The machine does not stop restarting without the key"
-done
+before="$(boot_id)"; sleep 90
+[ "$(boot_id)" = "$before" ] || fail "The machine restarts by itself without the key"
 on 'modprobe zfs' 2>&1 | tee "$answers/secureboot-refused.txt" || true
 on 'cat /sys/kernel/security/lockdown; dmesg | grep -iE "lockdown|module|x509|integrity|zfs"' | tee -a "$answers/secureboot-refused.txt" || true
 if on zfs version 2> /dev/null | grep -q zfs-kmod; then fail "ZFS is loaded without the key"; fi
@@ -92,7 +89,7 @@ on 'systemctl is-active sshd docker tailscaled snakeden-firewall; docker run --r
 on 'journalctl --list-boots --no-pager; journalctl -b -u "greenboot*" -u "zfs*" --no-pager; journalctl -b --no-pager | grep -i "ordering cycle"' | tee "$answers/secureboot-greenboot-without-key.txt" || true
 grep -q 'a container runs' "$answers/secureboot-without-zfs.txt" || fail "Docker does not work without ZFS"
 result "Proof 7, Secure Boot refuses ZFS before the key is enrolled" "$(grep -m1 -i 'could not insert' "$answers/secureboot-refused.txt")"
-result "Starts until greenboot leaves a new machine without the key running, with SSH and Docker" "$(on 'journalctl --list-boots --no-pager | grep -c UTC')"
+result "A new machine without the key" "started $(on 'journalctl --list-boots --no-pager | grep -c UTC') time, SSH and Docker work, only ZFS is missing"
 
 say "Enroll the key like a person"
 ask_to_enroll /usr/share/snakeden/module-signing.der
@@ -122,7 +119,7 @@ on truncate -s 1G /var/tmp/test.raw
 result "Docker, Periphery, the device of Tailscale and a pool work with Secure Boot" yes
 
 say "An update that is signed with the same key needs nobody"
-printf '[[registry]]\nlocation = "10.0.2.2:5000"\ninsecure = true\n' | on 'cat > /etc/containers/registries.conf.d/50-test.conf'
+allow_test_registry
 tag signed-second
 old="$(on uname -r)"
 on bootc upgrade 2>&1 | tail -2
@@ -130,21 +127,6 @@ vm_reboot
 [ "$(on uname -r)" != "$old" ] || fail "The kernel is the same"
 on zfs version | grep zfs-kmod || fail "ZFS does not load after the update"
 result "Proof 7, an update signed with the same key needs nobody" yes
-
-say "An update that is signed with another key goes back by itself"
-good="$(on bootc status --json | jq -r .status.booted.image.imageDigest)"
-tag second
-on bootc upgrade 2>&1 | tail -2
-start=$SECONDS
-on systemctl reboot || true
-sleep 20
-until [ "$(on bootc status --json 2> /dev/null | jq -r .status.booted.image.imageDigest)" = "$good" ] && on systemctl is-active --quiet greenboot-healthcheck.service; do
-  [ $((SECONDS - start)) -lt 900 ] || fail "It does not go back"
-  sleep 5
-done
-on zfs version | grep zfs-kmod
-on 'journalctl --no-pager | grep -iE "greenboot|key was rejected|unavailable key|not permitted"' > "$answers/secureboot-other-key.txt" || true
-result "Proof 7, an update signed with another key goes back by itself" "yes, after $((SECONDS - start)) seconds"
 
 say "Ask from another system on the same machine, before the installation"
 # The request is in the memory of the mainboard and not on the disk, so any Linux
@@ -162,4 +144,21 @@ vm_wait
 on zfs version | grep zfs-kmod || fail "ZFS does not load at the first start"
 on 'mokutil --list-enrolled | grep Subject:; dmesg | grep -i x509; keyctl list %:.machine; keyctl list %:.platform; systemctl --failed --no-pager' | tee "$answers/secureboot-before-installing.txt" || true
 result "Proof 7, a key that was asked for before the installation works from the first start" yes
+
+say "An update that is signed with another key goes back by itself"
+good="$(on bootc status --json | jq -r .status.booted.image.imageDigest)"
+allow_test_registry
+tag first # Nobody has enrolled the key of this one.
+on bootc upgrade 2>&1 | tail -2
+start=$SECONDS
+on systemctl reboot || true
+sleep 20
+until [ "$(on bootc status --json 2> /dev/null | jq -r .status.booted.image.imageDigest)" = "$good" ] && on systemctl is-active --quiet greenboot-healthcheck.service; do
+  [ $((SECONDS - start)) -lt 600 ] || { cat "$answers/secureboot-other-key.txt"; fail "It does not go back"; }
+  on 'cat /proc/sys/kernel/random/boot_id; /usr/lib/snakeden/version; journalctl -b -u greenboot-healthcheck -o cat --no-pager; grub2-editenv - list' >> "$answers/secureboot-other-key.txt" 2> /dev/null || true
+  sleep 5
+done
+on zfs version | grep zfs-kmod
+on 'journalctl --no-pager | grep -iE "greenboot|key was rejected|unavailable key|not permitted"' >> "$answers/secureboot-other-key.txt" || true
+result "Proof 7, an update signed with another key goes back by itself" "yes, after $((SECONDS - start)) seconds"
 vm_stop
