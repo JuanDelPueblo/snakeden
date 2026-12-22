@@ -31,13 +31,14 @@ install_disk() {
 }
 
 # vm_start NAME [QEMU OPTIONS...]: one machine at a time, with SSH on port 2222.
-# Its console goes to $WORK/NAME.log.
+# Its console goes to $WORK/NAME.log. It has UEFI, or BIOS with FIRMWARE=bios.
 vm_start() {
-  local name="$1"; shift
+  local name="$1" uefi; shift
+  uefi=(-drive "if=pflash,format=raw,readonly=on,file=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}"
+    -drive "if=pflash,format=raw,file=$WORK/$name.vars")
+  if [ "${FIRMWARE:-uefi}" = bios ]; then uefi=(); fi
   [ -f "$WORK/$name.vars" ] || cp "${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}" "$WORK/$name.vars"
-  sudo qemu-system-x86_64 -name "$name" -machine q35,smm=on,accel=kvm -cpu host -smp 4 -m 6144 \
-    -drive "if=pflash,format=raw,readonly=on,file=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}" \
-    -drive "if=pflash,format=raw,file=$WORK/$name.vars" \
+  sudo qemu-system-x86_64 -name "$name" -machine q35,smm=on,accel=kvm -cpu host -smp 4 -m 6144 "${uefi[@]}" \
     -netdev user,id=net,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5432-:5432 -device virtio-net-pci,netdev=net \
     -device virtio-rng-pci -display none -serial "file:$WORK/$name.log" \
     -monitor "unix:$WORK/monitor,server,nowait" -pidfile "$WORK/pid" -daemonize "$@"
