@@ -65,7 +65,10 @@ function isPrivate(address: string): boolean {
   );
 }
 
-/** One IPv6 client usually owns a whole /64 network, so that network counts as one client. */
+/**
+ * One person easily gets a whole /48 network with IPv6. That is 65,536 networks of the usual size, and
+ * going through them would push every count out of the memory. So all of it counts as one client.
+ */
 function group(address: string): string {
   if (isIP(address) !== 6) return address;
   const [head = "", tail] = address.toLowerCase().split("%")[0]!.split("::");
@@ -73,5 +76,5 @@ function group(address: string): string {
   const right = tail ? tail.split(":") : [];
   const zeros = tail === undefined ? 0 : 8 - left.length - right.length;
   const groups = [...left, ...Array<string>(zeros).fill("0"), ...right];
-  return `${groups.slice(0, 4).join(":")}::/64`;
+  return `${groups.slice(0, 3).join(":")}::/48`;
 }
