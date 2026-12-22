@@ -227,8 +227,8 @@ function judge(
     case "locked":
       return alert(
         "locked",
-        "can't run",
-        "Its folder is locked. Unlock it on the TrueNAS page.",
+        "can't run because its folder is locked",
+        "Unlock the folder in TrueNAS.",
         "critical",
       );
     case "held":
@@ -244,8 +244,8 @@ function judge(
       if (waiting < patience) return null;
       return alert(
         "waiting",
-        "is stuck",
-        `It has been waiting to start for ${duration(waiting)}. Stop the task that blocks it on the TrueNAS page, then run it again.`,
+        `has been waiting to start for ${duration(waiting)}`,
+        "Stop the task that blocks it in TrueNAS, then run it again.",
         howBad(waiting),
         now - waiting,
       );
@@ -255,10 +255,12 @@ function judge(
       if (still < patience && age < longestRun) return null;
       return alert(
         "running",
-        "seems stuck",
         still >= patience
-          ? `It has made no progress for ${duration(still)}. Stop it on the TrueNAS page, then run it again.`
-          : `It has been running for ${duration(age)}. Check it on the TrueNAS page.`,
+          ? `has made no progress for ${duration(still)}`
+          : `has been running for ${duration(age)}`,
+        still >= patience
+          ? "Stop it in TrueNAS, then run it again."
+          : "Look at it in TrueNAS.",
         howBad(Math.max(still, age)),
       );
     }
@@ -268,8 +270,7 @@ function judge(
       if (!task.schedule || !missedTwice(task.schedule, last, timeZone, now)) {
         return null;
       }
-      const text =
-        "It missed its last scheduled runs. Check it on the TrueNAS page.";
+      const text = "Check its schedule in TrueNAS.";
       return task.lastRun === undefined
         ? alert("overdue", "never ran", text, "warning", last)
         : alert(

@@ -1,4 +1,3 @@
-import { cn } from "cn";
 import { List, ListRow, RowTime } from "@/web/components/list.tsx";
 import { LevelIcon } from "@/web/components/notes.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
@@ -7,8 +6,8 @@ import { ShowMore } from "@/web/components/show-more.tsx";
 import { countProblems, type FoundProblem } from "@/web/problems.ts";
 
 /**
- * What is wrong, each entry leading to where it can be looked into. A phone leaves the explanations to
- * the page behind the link, so that what comes below stays in reach.
+ * What is wrong, each entry leading to where it can be looked into. The title alone says what it is, and
+ * the page behind the link has the rest. An entry that leads nowhere has its explanation right here.
  */
 export function ProblemList({
   problems,
@@ -27,8 +26,9 @@ export function ProblemList({
         <List label={withHeading ? undefined : "Problems"}>
           {shown.map(({ id, level, title, text, since, href }) => {
             const isLink = href !== here;
+            const detail = isLink ? undefined : text;
             /** Next to the title, where an explanation follows below it. */
-            const atTop = text && (isLink ? "md:self-start" : "self-start");
+            const atTop = detail ? "self-start" : undefined;
             return (
               <ListRow
                 key={id}
@@ -36,20 +36,14 @@ export function ProblemList({
                 icon={
                   <LevelIcon
                     level={level}
-                    className={cn(atTop, atTop && "mt-0.5")}
+                    className={atTop && `${atTop} mt-0.5`}
                   />
                 }
                 title={title}
-                detail={
-                  text && (
-                    <span className={cn(isLink && "hidden md:inline")}>
-                      {text}
-                    </span>
-                  )
-                }
+                detail={detail}
                 trailing={
                   since && (
-                    <RowTime className={cn(atTop)}>
+                    <RowTime className={atTop}>
                       <span className="sr-only">Since </span>
                       <RelativeTime at={since} />
                     </RowTime>

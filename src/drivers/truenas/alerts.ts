@@ -104,12 +104,18 @@ function describe(
     const { volume } = alert.args as { volume: string };
     const pool = pools.find(({ name }) => name === volume);
     return {
-      title: `Pool ${volume} has a problem`,
-      text: pool?.problem ?? text,
+      title: pool?.problem ?? `Pool ${volume} has a problem`,
+      text: pool?.problem ? pool.advice : text,
       poolId: pool?.id,
     };
   }
+  // The first sentence says which disk or folder it is about. The title that TrueNAS has for this kind of
+  // alert doesn't, so it only stands in for a sentence that is too long or that starts a list.
+  const [, first = "", rest = ""] =
+    /^(.+?)(?:[.!](?=\s|$)|\n|$)\s*([\s\S]*)$/.exec(text) ?? [];
   const title = titles.get(alert.klass);
-  if (!title) return { title: text.split("\n")[0] ?? "TrueNAS alert" };
-  return { title: withoutJargon(sentenceCase(title)), text };
+  if (title && (first === "" || first.length > 90 || first.endsWith(":"))) {
+    return { title: withoutJargon(sentenceCase(title)), text };
+  }
+  return { title: first || "TrueNAS alert", text: rest || undefined };
 }

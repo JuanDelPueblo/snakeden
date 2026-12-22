@@ -41,50 +41,39 @@ function describe(
     case "ServerUnreachable":
       return {
         title: `${machine} is offline`,
-        text: "Check its power and network.",
       };
     case "ServerDockerUnavailable":
       return {
-        title: `The apps on ${machine} can't be seen`,
-        text: "The system that runs them doesn't answer. Restart the machine if this lasts.",
+        title: `Couldn't load the apps on ${machine}`,
+        text: "Docker doesn't answer. Restart the machine if this lasts.",
       };
     case "ServerCpu":
       return {
-        title: `${machine} is very busy`,
-        text: `Its processor is at ${Math.round(alert.data.percentage)}%.`,
+        title: `${machine} is using ${Math.round(alert.data.percentage)}% of its processor`,
       };
     case "ServerMem":
       return {
-        title: `Memory is running out on ${machine}`,
-        text: used(alert.data),
+        title: `${machine} is using ${used(alert.data)} of its memory`,
       };
     case "ServerDisk":
       return {
-        title: `Space is running out on ${machine}`,
-        // Komodo counts in steps of 1024, and disks are sold in steps of 1000.
-        text: used(alert.data, 1024 ** 3 / 1000 ** 3),
+        title: `The disk in ${machine} is ${used(alert.data)} full`,
       };
     case "ServerVersionMismatch":
       return {
         title: `Komodo needs an update on ${machine}`,
-        text: `It has version ${alert.data.server_version} there and ${alert.data.core_version} elsewhere.`,
+        text: `It's version ${alert.data.server_version} there, and ${alert.data.core_version} elsewhere.`,
       };
     case "StackUnhealthy":
     case "ContainerUnhealthy": {
       const name =
         names.apps.get(target.id)?.name ?? readableName(alert.data.name);
       const services = "services" in alert.data ? alert.data.services : [];
-      return {
-        title: `${name} isn't healthy`,
-        text:
-          services.length > 0
-            ? `${services.length === 1 ? "This part isn't" : "These parts aren't"} healthy: ${services.join(", ")}. The logs may say why.`
-            : "It runs, but not as it should. Its logs may say why.",
-      };
+      return { title: `${unhealthy(name, services)} healthy` };
     }
     case "SwarmUnhealthy":
       return {
-        title: `Some apps on ${readableName(alert.data.name)} don't run as planned`,
+        title: `Some apps on ${readableName(alert.data.name)} aren't running properly`,
       };
     default: {
       const name = "name" in alert.data ? alert.data.name : undefined;
@@ -97,14 +86,16 @@ function describe(
   }
 }
 
-function used(
-  { used_gb, total_gb }: { used_gb: number; total_gb: number },
-  scale = 1,
-) {
-  const total = total_gb * scale;
-  const size =
-    total < 1000
-      ? `${Math.round(total)} GB`
-      : `${Number((total / 1000).toFixed(1))} TB`;
-  return `${Math.round((used_gb / total_gb) * 100)}% of ${size} is used.`;
+/** The same words as `titleOfTrouble` in the browser, so that a title stays the same when the alert comes. */
+function unhealthy(app: string, services: string[]): string {
+  const [first] = services;
+  if (services.length !== 1 || !first) return `${app} isn't`;
+  const part = readableName(first);
+  return part.toLowerCase() === app.toLowerCase()
+    ? `${app} isn't`
+    : `${part} in ${app} isn't`;
+}
+
+function used({ used_gb, total_gb }: { used_gb: number; total_gb: number }) {
+  return `${Math.round((used_gb / total_gb) * 100)}%`;
 }

@@ -121,6 +121,7 @@ function calm(homelab: Homelab): Homelab {
     pool.condition = "healthy";
     pool.toleratesFailures = 1;
     delete pool.problem;
+    delete pool.advice;
     for (const disk of pool.disks) disk.condition = "healthy";
   }
   for (const automation of homelab.automations) {
@@ -565,8 +566,8 @@ function pools(): Pool[] {
       machineId: home,
       name: "fast",
       condition: "degraded",
-      problem:
-        "Disk nvme1n1 has failed. Your data is still there, but one more failed disk could lose it. Replace the disk.",
+      problem: "Disk nvme1n1 in pool fast has failed",
+      advice: "Replace the disk.",
       usage: { usedBytes: 0.72 * TB, totalBytes: 1.9 * TB },
       toleratesFailures: 0,
       disks: [
@@ -601,7 +602,6 @@ function alerts(): Alert[] {
       source: "sample-apps",
       level: "critical",
       title: "Workshop server is offline",
-      text: "Check its power and network.",
       since: ago(26 * hour),
     },
     {
@@ -611,7 +611,6 @@ function alerts(): Alert[] {
       source: "sample-apps",
       level: "warning",
       title: "Paperless-ngx isn't healthy",
-      text: "It runs, but not as it should. Its logs may say why.",
       since: ago(47 * minute),
     },
   ];
@@ -626,8 +625,8 @@ function storageAlerts(): Alert[] {
       poolId: `${home}/fast`,
       source,
       level: "critical",
-      title: "A disk in fast has failed",
-      text: "Replace nvme1n1. One more failed disk could lose data.",
+      title: "Disk nvme1n1 in pool fast has failed",
+      text: "Replace the disk.",
       since: ago(5 * hour),
     },
     {
@@ -641,8 +640,7 @@ function storageAlerts(): Alert[] {
   ];
 }
 
-export const cleanUpProblem =
-  "Workshop server is offline, so its old images are still there. Turn it on and run this again.";
+export const cleanUpProblem = "Workshop server is offline.";
 
 function automations(): Automation[] {
   const nextAt = (hours: number) => {

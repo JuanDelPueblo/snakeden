@@ -81,7 +81,9 @@ test("a failed disk leads to its place in storage, with what it means", async ({
   page,
 }) => {
   await logIn(page);
-  await page.getByRole("link", { name: "A disk in fast has failed" }).click();
+  await page
+    .getByRole("link", { name: "Disk nvme1n1 in pool fast has failed" })
+    .click();
   await expect(title(page, "Storage")).toBeVisible();
   const pool = page.getByRole("region", { name: "fast" });
   await expect(pool.getByRole("heading", { name: "fast" })).toBeInViewport();

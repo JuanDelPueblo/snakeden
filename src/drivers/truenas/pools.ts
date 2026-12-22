@@ -1,3 +1,4 @@
+import { lowerFirst } from "../../core/change-words.ts";
 import type { Disk, Pool } from "../../core/types.ts";
 
 /** The parts of a `pool.query` entry that matter here (middlewared/plugins/pool_/pool.py). */
@@ -64,7 +65,7 @@ export function translatePool(
       : undefined;
   return {
     name: pool.name,
-    ...judge(pool, disks, toleratesFailures),
+    ...judge(pool, disks),
     toleratesFailures,
     disks: disks.map(({ status: _, errors: __, ...disk }) => disk),
     checkedAt: checked ? new Date(checked).toISOString() : undefined,
@@ -174,13 +175,9 @@ function isBad(status: string): boolean {
 function judge(
   pool: PoolReply,
   disks: FoundDisk[],
-  toleratesFailures: number,
-): Pick<Pool, "condition" | "problem"> {
+): Pick<Pool, "condition" | "problem" | "advice"> {
+  const { name } = pool;
   const bad = disks.filter((disk) => isBad(disk.status));
-  const risk =
-    bad.length > 0 && toleratesFailures === 0
-      ? " One more failed disk could lose data."
-      : "";
 
   switch (pool.status) {
     case "ONLINE":
@@ -189,8 +186,8 @@ function judge(
     case "SUSPENDED":
       return {
         condition: "failed",
-        problem:
-          "The pool has stopped because its disks don't answer. Check the disks and their cables, then restart the machine.",
+        problem: `Pool ${name} has stopped because its disks don't answer`,
+        advice: "Check the disks and their cables, then restart the machine.",
       };
     case "OFFLINE":
     case "FAULTED":
@@ -198,12 +195,17 @@ function judge(
     case "REMOVED":
       return {
         condition: "failed",
-        problem: `The pool can't be opened. ${bad.length > 0 ? describe(bad) : "Check that all its disks are connected."}`,
+        problem: `Pool ${name} can't be opened`,
+        advice:
+          bad.length > 0
+            ? `Check ${joinNames(bad)}.`
+            : "Check that all its disks are connected.",
       };
     default:
       return {
         condition: "unknown",
-        problem: "The pool is in an unknown state. Look at the TrueNAS page.",
+        problem: `Pool ${name} is in an unknown state`,
+        advice: "Look at it in TrueNAS.",
       };
   }
 
@@ -211,54 +213,73 @@ function judge(
     const percent = Math.floor(pool.scan?.percentage ?? 0);
     return {
       condition: "degraded",
-      problem: `The pool is copying data to a disk, ${percent}% done. Leave the machine running.${toleratesFailures === 0 ? " Until then, a failed disk could lose data." : ""}`,
+      problem: `Pool ${name} is copying data to a new disk, ${percent}% done`,
+      advice: "Leave the machine running.",
     };
   }
-  if (bad.length > 0) {
-    return { condition: "degraded", problem: `${describe(bad)}${risk}` };
-  }
+  if (bad.length > 0) return { condition: "degraded", ...describe(bad, name) };
   if (pool.status === "ONLINE" && pool.healthy) return { condition: "healthy" };
   if (pool.status_code === "CORRUPT_DATA") {
     return {
       condition: "degraded",
-      problem:
-        "Some files are damaged. Find them on the TrueNAS page and restore them from a backup.",
+      problem: `Some files in pool ${name} are damaged`,
+      advice: "Find them in TrueNAS and restore them from a backup.",
     };
   }
   const suspects = disks.filter((disk) => disk.errors > 0);
   if (suspects.length > 0) {
-    const names = suspects.map(nameOf).join(" and ");
     return {
       condition: "degraded",
-      problem: `${names} had read or write errors. Check the cable, and replace the disk if they come back.`,
+      problem:
+        suspects.length === 1
+          ? `Disk ${suspects[0]!.name} in pool ${name} had read or write errors`
+          : `${suspects.length} disks in pool ${name} had read or write errors`,
+      advice: `Check the cable of ${joinNames(suspects)}. Replace the disk if the errors come back.`,
     };
   }
   return {
     condition: "degraded",
-    problem: "Something is wrong with this pool. Look at the TrueNAS page.",
+    problem: `Pool ${name} has a problem`,
+    advice: "Look at it in TrueNAS.",
   };
 }
 
-function describe(bad: FoundDisk[]): string {
-  const [first] = bad;
-  if (!first) return "";
+function describe(
+  bad: FoundDisk[],
+  pool: string,
+): Pick<Pool, "problem" | "advice"> {
+  const first = bad[0]!;
   if (bad.length > 1) {
-    return `${bad.length} disks don't work: ${bad.map(nameOf).join(", ")}. Replace them.`;
+    return {
+      problem: `${bad.length} disks in pool ${pool} don't work`,
+      advice: `Replace ${joinNames(bad)}.`,
+    };
   }
   const subject = first.name.startsWith("Missing disk")
-    ? "A disk"
-    : nameOf(first);
+    ? `A disk in pool ${pool}`
+    : `Disk ${first.name} in pool ${pool}`;
   switch (first.status) {
     case "OFFLINE":
-      return `${subject} is switched off. Switch it on again on the TrueNAS page, or replace it.`;
+      return {
+        problem: `${subject} is turned off`,
+        advice: "Turn it on again in TrueNAS, or replace it.",
+      };
     case "REMOVED":
     case "UNAVAIL":
-      return `${subject} is missing. Check its cable, or replace it.`;
+      return {
+        problem: `${subject} is missing`,
+        advice: "Check its cable, or replace it.",
+      };
     default:
-      return `${subject} has failed. Replace it.`;
+      return { problem: `${subject} has failed`, advice: "Replace the disk." };
   }
 }
 
-function nameOf(disk: Disk): string {
-  return disk.model ? `Disk ${disk.name} (${disk.model})` : `Disk ${disk.name}`;
+/** For example "sda and sdb". */
+function joinNames(disks: FoundDisk[]): string {
+  return new Intl.ListFormat("en-GB", { type: "conjunction" }).format(
+    disks.map(({ name }) =>
+      name.startsWith("Missing disk") ? lowerFirst(name) : name,
+    ),
+  );
 }

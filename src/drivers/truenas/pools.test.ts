@@ -73,7 +73,7 @@ test("a healthy pool has no problem and shows its disks and last check", () => {
   });
 });
 
-test("a failed disk is named, with what to do and what is at stake", () => {
+test("a failed disk is named, with what to do", () => {
   const data = [group("MIRROR", [leaf("sda"), leaf("sdb", "FAULTED")])];
   const reply = pool("fast", data, {
     status: "DEGRADED",
@@ -82,9 +82,9 @@ test("a failed disk is named, with what to do and what is at stake", () => {
   });
   const result = translate(reply);
   expect(result.condition).toBe("degraded");
-  expect(result.problem).toBe(
-    "Disk sdb (Example Disk 1T) has failed. Replace it. One more failed disk could lose data.",
-  );
+  expect(result.problem).toBe("Disk sdb in pool fast has failed");
+  expect(result.advice).toBe("Replace the disk.");
+  expect(result.toleratesFailures).toBe(0);
   expect(result.disks.map((entry) => entry.condition)).toEqual([
     "healthy",
     "failed",
@@ -129,7 +129,7 @@ test("a disk with errors is named although the pool still works", () => {
   });
   const result = translate(reply);
   expect(result.condition).toBe("degraded");
-  expect(result.problem).toContain("Disk sda (Example Disk 1T) had read");
+  expect(result.problem).toContain("Disk sda in pool fast had read");
 });
 
 test("a pool that isn't there has failed", () => {

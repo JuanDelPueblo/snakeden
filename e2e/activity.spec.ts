@@ -5,7 +5,9 @@ test("a problem leads to the place where it can be looked into", async ({
   page,
 }) => {
   await logIn(page, "/activity");
-  await page.getByRole("link", { name: "A disk in fast has failed" }).click();
+  await page
+    .getByRole("link", { name: "Disk nvme1n1 in pool fast has failed" })
+    .click();
   await expect(title(page, "Storage")).toBeVisible();
 });
 
