@@ -1,27 +1,53 @@
 import { HardDriveIcon } from "lucide-react";
-import { List, ListRow } from "@/web/components/list.tsx";
+import { useEffect } from "react";
+import { PoolCard } from "./pool-card.tsx";
+import type { Machine } from "@/core/types.ts";
 import { EmptyState } from "@/web/components/notes.tsx";
+import { OutdatedNote } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { SectionCard } from "@/web/components/section-card.tsx";
-import { ListSkeleton } from "@/web/components/skeletons.tsx";
+import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { useDen } from "@/web/live.ts";
+import { useOutdated } from "@/web/problems.ts";
 
 export default function StorageScreen() {
   const pools = useDen("pools");
+  const machines = useDen("machines");
+  const known = pools !== undefined;
+
+  // The browser looks for the pool in the address before it is on the page.
+  useEffect(() => {
+    const id = decodeURIComponent(location.hash.slice(1));
+    if (known && id) document.getElementById(id)?.scrollIntoView();
+  }, [known]);
+
   return (
     <>
       <PageHeader title="Storage" />
-      <SectionCard title="Disks" padded={false}>
-        {!pools && <ListSkeleton />}
-        {pools?.length === 0 && (
-          <EmptyState icon={<HardDriveIcon />} title="No storage" />
-        )}
-        <List>
-          {pools?.map((one) => (
-            <ListRow key={one.id} title={one.name} />
+      {!pools && <CardSkeleton />}
+      {pools?.length === 0 && (
+        <div className="rounded-2xl border border-dashed">
+          <EmptyState icon={<HardDriveIcon />} title="No storage to show" />
+        </div>
+      )}
+      <div className="flex flex-col gap-4">
+        {machines
+          ?.filter(({ id }) => pools?.some((pool) => pool.machineId === id))
+          .map((machine) => (
+            <MachineNote key={machine.id} machine={machine} />
           ))}
-        </List>
-      </SectionCard>
+        {pools?.map((pool) => (
+          <PoolCard
+            key={pool.id}
+            pool={pool}
+            machine={machines?.find(({ id }) => id === pool.machineId)}
+          />
+        ))}
+      </div>
     </>
   );
+}
+
+function MachineNote({ machine: { id, name } }: { machine: Machine }) {
+  const outdated = useOutdated(id);
+  return outdated && <OutdatedNote machine={name} outdated={outdated} />;
 }

@@ -1,0 +1,36 @@
+import { expect, test } from "bun:test";
+import type { Disk, Pool } from "@/core/types.ts";
+import { completeContents, describeSafety } from "./words.ts";
+
+const disk = (condition: Disk["condition"]): Disk => ({
+  name: "sda",
+  sizeBytes: 1,
+  kind: "hdd",
+  condition,
+});
+
+test.each([
+  ["healthy", 1, [], "Survives one failed disk"],
+  ["healthy", 2, [], "Survives two failed disks"],
+  ["healthy", 0, [], "Loses data if a disk fails"],
+  ["degraded", 1, [disk("failed")], "Survives one more failed disk"],
+  ["degraded", 0, [disk("failed")], "Loses data if another disk fails"],
+  ["failed", 0, [disk("failed")], undefined],
+] as const)("a %s pool with %d spare: %#", (condition, count, disks, words) => {
+  expect(
+    describeSafety({ condition, toleratesFailures: count, disks: [...disks] }),
+  ).toBe(words);
+});
+
+test("space that nothing explains is shown, but not a rounding error", () => {
+  const pool = (bytes: number) =>
+    ({
+      usage: { usedBytes: 1000, totalBytes: 2000 },
+      contents: [{ label: "Photos", bytes }],
+    }) as Pool;
+  expect(completeContents(pool(700))).toEqual([
+    { label: "Photos", bytes: 700 },
+    { label: "Everything else", bytes: 300 },
+  ]);
+  expect(completeContents(pool(995))).toHaveLength(1);
+});
