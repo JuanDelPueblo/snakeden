@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Operations } from "../../core/operations.ts";
 import { LiveState } from "../../core/state.ts";
 import { openTestDatabase } from "../../core/test-database.ts";
 import { isPushService } from "./endpoint.ts";
@@ -38,7 +39,9 @@ function startDen() {
     url: new URL("https://den.example.com"),
     isPushService: service.isPushService,
   });
-  den.start({ state: new LiveState([], []) }, ["backups"], stopping.signal);
+  const state = new LiveState([], []);
+  const operations = new Operations(database, state);
+  den.start({ state, operations }, ["backups"], stopping.signal);
 }
 
 function entry(more: Partial<NewEntry> = {}): NewEntry {
