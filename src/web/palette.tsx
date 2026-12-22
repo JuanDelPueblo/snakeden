@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { DenState } from "@/core/types.ts";
+import type { DenState, RunState } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
 import {
@@ -23,7 +23,7 @@ import { useDen } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
 import { open as openAddress, useCloseOnBack } from "@/web/navigation.ts";
 import { appPath, machinePath, vmPath } from "@/web/paths.ts";
-import { type Tile, tilesOf } from "@/web/tiles.ts";
+import { isOff, type Tile, tilesOf } from "@/web/tiles.ts";
 import {
   configSection,
   settingsSection,
@@ -42,6 +42,8 @@ type Entry = {
   href: string;
   /** Its page in this app, when Enter opens something else. */
   details?: string;
+  /** Set when Enter opens that page although one would expect the app itself. */
+  leadsToDetails?: boolean;
 };
 
 export default function Palette({
@@ -116,6 +118,9 @@ export default function Palette({
                 >
                   {entry.icon}
                   <span className="min-w-0 truncate font-medium">
+                    {entry.leadsToDetails && (
+                      <span className="sr-only">Details of </span>
+                    )}
                     {entry.name}
                   </span>
                   <span className="ml-auto flex shrink-0 items-center gap-2 text-muted-foreground">
@@ -217,12 +222,15 @@ function listEntries({
       entries: apps.flatMap((app) => {
         const machine = machineName(app.machineId);
         const details = appPath(app.id);
+        const isDead = (state: RunState) =>
+          isOff(state, isOffline(app.machineId));
         const entry = (
           { name, icon, group, description, state = "unknown" }: Partial<Tile>,
           link?: string,
         ): Entry => ({
           key: `app ${app.id} ${link}`,
           name: name ?? app.name,
+          leadsToDetails: isDead(state),
           words: [machine, app.name, group ?? "", description ?? ""],
           icon: <AppIcon name={name ?? app.name} src={icon} size="sm" />,
           hint:
@@ -232,8 +240,8 @@ function listEntries({
             ) : (
               <StateBadge state={state} isOffline={isOffline(app.machineId)} />
             ),
-          href: link ?? details,
-          details: link && details,
+          href: link && !isDead(state) ? link : details,
+          details: link && !isDead(state) ? details : undefined,
         });
         const tiles = tilesOf(app);
         const opened = tiles.map((tile) => entry(tile, tile.url));

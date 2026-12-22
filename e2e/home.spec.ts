@@ -1,5 +1,5 @@
 import type { Locator } from "@playwright/test";
-import type { Alert, DenState, Machine } from "../src/core/types.ts";
+import type { Alert, App, DenState, Machine } from "../src/core/types.ts";
 import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
 test("a tile opens its app in a new tab, and its details have their own control", async ({
@@ -196,4 +196,47 @@ test("a backup that is stuck is explained where its problem leads", async ({
   await expect(page.getByRole("heading", { level: 2 }).first()).toHaveText(
     "fast",
   );
+});
+
+test("an app that isn't running opens its details, not its dead address", async ({
+  page,
+  isMobile,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page);
+  // Its machine is offline.
+  await expect(
+    page.getByRole("link", { name: "Details of OctoPrint" }),
+  ).toHaveCount(1);
+  await expect(page.getByRole("link", { name: /^OctoPrint/ })).toHaveCount(0);
+  const app = (name: string, state: App["state"]): App => ({
+    id: `home-server/${name.toLowerCase()}`,
+    machineId: "home-server",
+    name,
+    state,
+    services: [],
+    links: [{ label: "Open", url: "https://app.example.com" }],
+    updateAvailable: false,
+    actions: [],
+  });
+  await say("/api/events", "state", {
+    apps: [app("Recipes", "stopped"), app("Letters", "unhealthy")],
+  });
+  await expect(
+    page.getByRole("link", { name: "Letters (opens in a new tab)" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Recipes/ })).toHaveCount(0);
+  await page.getByRole("link", { name: "Details of Recipes" }).click();
+  await expect(title(page, "Recipes")).toBeVisible();
+
+  if (isMobile) return;
+  await page.goto("/");
+  await expect(title(page, "Home")).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search apps")).toBeFocused();
+  await page.keyboard.type("octoprint");
+  const option = page.getByRole("option", { name: /^Details of OctoPrint/ });
+  await expect(option).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(title(page, "OctoPrint")).toBeVisible();
 });
