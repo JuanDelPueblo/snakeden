@@ -192,3 +192,20 @@ test("a machine that goes offline keeps the values it had", () => {
   report(true, {});
   expect(state.read().machines[0]).not.toHaveProperty("disk");
 });
+
+test("an app isn't called gone while the system that knows it hasn't answered", () => {
+  const apps = { ...driver("apps"), changeApp: async () => {} };
+  const state = new LiveState([machine], [apps, driver("other")]);
+  expect(() => state.find("apps", "home-server/jellyfin")).toThrow(
+    "still connecting",
+  );
+  state.report("apps", {
+    connection: { state: "failed", problem: "It doesn't answer." },
+  });
+  expect(() => state.find("apps", "home-server/jellyfin")).toThrow(
+    "It doesn't answer.",
+  );
+  state.report("apps", { connection: connected, apps: [app("jellyfin")] });
+  expect(state.find("apps", "home-server/jellyfin")).toBeDefined();
+  expect(state.find("apps", "home-server/gone")).toBeUndefined();
+});
