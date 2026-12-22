@@ -1,0 +1,131 @@
+import type { Types } from "komodo_client";
+import type { ConfigChange, ConfigSource } from "../../core/types.ts";
+import { plainText } from "./api.ts";
+import { unifiedDiff } from "./diff.ts";
+import { readableName } from "./labels.ts";
+
+export type ConfigNames = {
+  /** From Komodo's server names to names for people. */
+  machines: Map<string, string>;
+  /** By the id of a Komodo stack or deployment. */
+  apps: Map<string, string>;
+};
+
+export function translateSync(
+  { name, info }: Types.ResourceSync,
+  names: ConfigNames,
+): ConfigSource {
+  const commit = info?.pending_hash || info?.last_sync_hash;
+  const error = info?.pending_error || info?.pending_deploy_error;
+  return {
+    id: name,
+    name: readableName(name),
+    commit: commit
+      ? {
+          id: commit,
+          message:
+            (info?.pending_hash
+              ? info.pending_message
+              : info?.last_sync_message) ?? "",
+        }
+      : undefined,
+    changes: info ? changes(info, names) : [],
+    problem: error
+      ? `The config couldn't be read. ${firstLines(plainText(error))}`
+      : undefined,
+  };
+}
+
+function changes(
+  info: Types.ResourceSyncInfo,
+  names: ConfigNames,
+): ConfigChange[] {
+  const found: ConfigChange[] = [];
+  for (const { target, data } of info.resource_updates ?? []) {
+    found.push(change(target.type, target.id, data, names));
+  }
+  for (const data of info.variable_updates ?? []) {
+    found.push(change("Variable", "", data, names));
+  }
+  for (const data of info.user_group_updates ?? []) {
+    found.push(change("UserGroup", "", data, names));
+  }
+
+  // An app can also be started again without a change of its own, for example after a new commit.
+  const changed = new Set(
+    (info.resource_updates ?? []).map(({ target }) => target.id),
+  );
+  for (const { target } of info.pending_deploys ?? []) {
+    if (changed.has(target.id)) continue;
+    const app = names.apps.get(target.id) ?? readableName(target.id);
+    found.push({
+      id: `restart/${target.type}/${target.id}`,
+      kind: "change",
+      title: `${app} starts again with its newest config`,
+    });
+  }
+  return found;
+}
+
+/** What the config files call a thing, and what people call it. */
+const kinds: Record<string, string> = {
+  Server: "Machine",
+  Swarm: "Group of machines",
+  Procedure: "Automation",
+  Action: "Automation",
+  Repo: "Git source",
+  ResourceSync: "Config source",
+  Build: "Image build",
+  Builder: "Build machine",
+  Alerter: "Alert channel",
+  Variable: "Variable",
+  UserGroup: "User group",
+};
+
+function change(
+  type: string,
+  targetId: string,
+  { type: action, data }: Types.DiffData,
+  names: ConfigNames,
+): ConfigChange {
+  const current = "current" in data ? data.current : "";
+  const proposed = "proposed" in data ? data.proposed : "";
+  const entry = parseEntry(proposed || current);
+  const name = entry.name ?? ("name" in data ? data.name : undefined) ?? "";
+
+  let title = `${kinds[type] ?? type} ${readableName(name)}`;
+  if (type === "Stack" || type === "Deployment") {
+    title = names.apps.get(targetId) ?? readableName(name);
+    const server = entry.config?.server ?? entry.config?.server_id;
+    if (server) title += ` on ${names.machines.get(server) ?? server}`;
+  }
+  return {
+    id: `${type}/${name}`,
+    kind:
+      action === "Create" ? "add" : action === "Delete" ? "remove" : "change",
+    title,
+    // Someone with write access gets the value of a secret in plain text here.
+    diff: entry.is_secret ? undefined : unifiedDiff(current, proposed),
+  };
+}
+
+type Entry = {
+  name?: string;
+  is_secret?: boolean;
+  config?: { server?: string; server_id?: string };
+};
+
+/** Each side of a difference is a small TOML file with one entry, such as `[[stack]]`. */
+function parseEntry(toml: string): Entry {
+  try {
+    const [entries] = Object.values(Bun.TOML.parse(toml));
+    return (Array.isArray(entries) ? entries[0] : entries) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function firstLines(text: string): string {
+  const short = text.trim().split("\n").slice(0, 3).join(" ");
+  return short.length > 300 ? `${short.slice(0, 300)}…` : short;
+}
