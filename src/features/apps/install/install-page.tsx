@@ -175,7 +175,7 @@ export function InstallPage({
                           }
                         >
                           {removal.pending ? <Spinner /> : <Trash2Icon />}
-                          Remove
+                          Remove app
                         </Button>
                       </>
                     )}

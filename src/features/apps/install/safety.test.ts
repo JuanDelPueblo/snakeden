@@ -286,7 +286,7 @@ test("giving up after the data is back says that it is the old one", async () =>
   await undo(session);
   systems.broken.clear();
   const { text } = await stop(session);
-  expect(text).toContain("is the one from before the update");
+  expect(text).toContain("is from before the update");
   expect(text).toContain("Git has version 2.4.0");
   expect(text).toContain("may change this older data");
   session.stop();
@@ -622,6 +622,62 @@ test("a password that comes back in another spelling stays hidden", async () => 
   for (const place of [text, dump(database)]) {
     expect(place).not.toContain("long");
   }
+  session.stop();
+});
+
+test("a password that can't be stored is a mistake at its field, and never repeated", async () => {
+  const systems = new Systems();
+  const session = startSession(systems);
+  const bad = "pa$$word-1";
+  const mistakes = [{ field: "admin_password", text: "Leave out $." }];
+  const request = {
+    ...miniflux,
+    answers: { admin_user: "admin", admin_password: bad },
+  };
+  const plan = await session.plan(request);
+  expect(plan.mistakes).toEqual(mistakes);
+  const ownPlan = await session.plan(
+    own("services:\n  a:\n    image: a:1\n    environment: { K: '${KEY}' }\n", {
+      answers: { KEY: bad },
+    }),
+  );
+  expect(ownPlan.mistakes).toEqual([{ field: "KEY", text: "Leave out $." }]);
+
+  systems.broken.set("addSecrets", new Problem("Not now."));
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  expect((await install(session)).status).toBe("failed");
+  log.mockRestore();
+  systems.broken.clear();
+  const answers = { admin_password: bad };
+  const again = await session.post("/api/install/continue", { id, answers });
+  expect(again.mistakes).toEqual(mistakes);
+  expect(systems.secrets.size).toBe(0);
+  session.stop();
+});
+
+test("a late retry keeps all files in the folder of the plan", async () => {
+  const systems = new Systems();
+  const session = startSession(systems);
+  systems.broken.set("commit", new Problem("GitHub is away."));
+  expect((await install(session)).status).toBe("failed");
+  systems.broken.clear();
+  // The other apps have moved in the meantime.
+  systems.parent = "moved/";
+  const done = await session.run("/api/install/continue", { id });
+  expect(done.status).toBe("succeeded");
+  expect([...systems.files.keys()].sort()).toEqual([
+    file("miniflux/app.toml"),
+    composeFile,
+  ]);
+  session.stop();
+});
+
+test("what the machine wants people to know is in the plan", async () => {
+  const systems = new Systems();
+  systems.siteNotes = ["The install sets something up."];
+  const session = startSession(systems);
+  const plan = await session.plan(miniflux);
+  expect(plan.notes).toContain("The install sets something up.");
   session.stop();
 });
 

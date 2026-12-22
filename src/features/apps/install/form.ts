@@ -101,7 +101,7 @@ export function fillIn(
       (site.address === "number"
         ? (site.machineAddress ?? "")
         : name && site.domain
-          ? `${name}.${site.domain}`
+          ? freeName(name, site.takenAddresses, `.${site.domain}`)
           : ""),
     number: typed.number ?? "",
     place: typed.place ?? site.places[0]?.id ?? "",
@@ -123,11 +123,12 @@ const toName = (text: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 
-function freeName(name: string, taken: string[]): string {
-  if (name === "" || !taken.includes(name)) return name;
+/** The name itself if it's free, or the first free one with a number. `end` comes after that. */
+function freeName(name: string, taken: string[], end = ""): string {
+  if (name === "" || !taken.includes(name + end)) return name + end;
   let count = 2;
-  while (taken.includes(`${name}-${count}`)) count += 1;
-  return `${name}-${count}`;
+  while (taken.includes(`${name}-${count}${end}`)) count += 1;
+  return `${name}-${count}${end}`;
 }
 
 export const browserTimeZone = () =>
@@ -141,6 +142,8 @@ function defaultOf({ kind, default: proposed, options, optional }: Question) {
 }
 
 const wrongName = "Use only lower-case letters, numbers and single dashes.";
+/** The den says the same. */
+const needsSlash = "Start with a slash, as in /mnt/media.";
 
 /** What is wrong with a name while it's typed. A dash at its end can still get something behind it. */
 export function nameMistake(
@@ -197,15 +200,11 @@ export function checkFields(
       const isKept = kind === "password" && fields.name === wantedName;
       check(id, optional === true || isKept, "This can't be empty.");
     } else if (kind === "folder") {
-      check(id, answer.startsWith("/"), "Start the folder with a slash.");
+      check(id, answer.startsWith("/"), needsSlash);
     }
   }
   if (site.places.length === 0) {
-    check(
-      "place",
-      fields.place.trim().startsWith("/"),
-      "Enter a folder that starts with a slash.",
-    );
+    check("place", fields.place.trim().startsWith("/"), needsSlash);
   }
   return mistakes;
 }

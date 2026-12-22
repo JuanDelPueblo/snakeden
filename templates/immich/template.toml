@@ -1,5 +1,5 @@
 name = "Immich"
-description = "Backs up the photos and videos of your phone and finds them again"
+description = "Backs up the photos and videos from your phone and finds them again"
 group = "Media"
 icon = "immich.png"
 website = "https://immich.app"

@@ -156,6 +156,8 @@ export interface AppInstalls {
   plan(app: NewApp, read: ReadGit): Promise<{ file: string; text: string }[]>;
   /** Which of these names have a value already, and whether each was stored with this mark. */
   findSecrets(names: string[], mark: string): Promise<Map<string, boolean>>;
+  /** Why this value can't be stored, in a sentence for people that never repeats it. */
+  secretProblem?(value: string): string | undefined;
   /** Refuses a name that has a value already. */
   addSecrets(values: Record<string, string>, mark: string): Promise<void>;
   /** Those that don't exist are fine, and those without the mark stay. */
@@ -220,6 +222,8 @@ export type NewApp = {
   /** Lower case with dashes. It names the folder in Git too. */
   name: string;
   compose: string;
+  /** Where its Compose file is or will be, as `gitFile` writes it. Everything else goes with this one. */
+  composeFile: string;
   /** The names of the stored secrets, by the names that the Compose file uses for them. */
   secrets: Record<string, string>;
 };

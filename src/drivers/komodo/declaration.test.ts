@@ -3,6 +3,7 @@ import {
   addDeclaration,
   cutDeclaration,
   declaredApps,
+  secretProblem,
   waitingFor,
   writeDeclaration,
 } from "./declaration.ts";
@@ -55,6 +56,23 @@ DB_PASSWORD='[[NOTES_DB_PASSWORD]]'
       },
     },
   ] as object[] as ReturnType<typeof declaredApps>);
+});
+
+test("a password that Komodo would change is refused without repeating it", () => {
+  for (const [value, text] of [
+    ["it's-secret", "Leave out ', $ and \\."],
+    ["se$cret", "Leave out ', $ and \\."],
+    ["se\\cret", "Leave out ', $ and \\."],
+    ["secret #1", "Leave out the space before #."],
+    [" secret", "Leave out the spaces at the start and the end."],
+    ["sec\tret", "Leave out line breaks and tabs."],
+    ["x".repeat(10_001), "Use at most 10,000 characters."],
+  ] as const) {
+    expect(secretProblem(value)).toBe(text);
+  }
+  for (const value of ["aB3", 'my "long" one', "a#b", "ä/%{}"]) {
+    expect(secretProblem(value)).toBeUndefined();
+  }
 });
 
 /** Everything that makes it hard to tell where an entry starts and ends. */

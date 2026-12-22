@@ -160,7 +160,7 @@ export async function forgetLeft(
   refuseBusy(context, id);
   if (!record || !canForget(context, record, data)) {
     throw new Problem(
-      `${record?.title ?? "This app"} can't be forgotten, because it can still be removed here.`,
+      `${record?.title ?? "This app"} can still be removed here, so it stays in the list.`,
       409,
     );
   }
@@ -239,7 +239,7 @@ async function findDataFacts(
     // A deletion that was cut off has moved the folder away already.
     if (removal?.isDeleting) return undefined;
     return {
-      keptBecause: `Nobody can tell now how much there is. ${error.message}`,
+      keptBecause: `SnakeDen can't tell how much there is now. ${error.message}`,
     };
   }
   if (!has.includes("app")) {
@@ -566,7 +566,7 @@ async function deleteData(
     bytes = await measure(context, installs, record);
     if (bytes !== undefined && hasGrown(bytes, removal.bytes ?? 0)) {
       throw new Problem(
-        `${title} has clearly more data by now than you saw, so it wasn't deleted. Look at it again.`,
+        `${title} has more data now than when you looked, so it wasn't deleted. Look at it again.`,
         409,
       );
     }

@@ -70,7 +70,7 @@ test("a bad update is taken back, and its version stays out until it's allowed",
   await expect(page.getByRole("heading", { level: 2 }).nth(1)).toHaveText(
     "Go back to 2.20.2",
   );
-  await button(page, "Go back").click();
+  await button(page, "Go back to old version").click();
   const question = page.getByRole("alertdialog", {
     name: "Go back to 2.20.2?",
   });
@@ -78,14 +78,20 @@ test("a bad update is taken back, and its version stays out until it's allowed",
     "Paperless-ngx goes from 2.20.3 to 2.20.2",
   );
   await expect(question).toContainText("What was added since is lost.");
-  await question.getByRole("button", { name: "Go back" }).click();
+  await question
+    .getByRole("button", { name: "Go back to old version" })
+    .click();
 
   await expect(page.getByText("Putting its data back")).toBeVisible(change);
+  await expect(title(page, "Paperless-ngx")).toBeFocused();
+  await expect(title(page, "Paperless-ngx")).toBeInViewport();
   await expect(card).toBeHidden();
   await expect(button(page, "Start app")).toBeHidden();
   await expect(page.getByText("Paperless-ngx went back to 2.20.2")).toBeVisible(
     change,
   );
+
+  await expect(title(page, "Paperless-ngx")).toBeFocused();
 
   const blocked = page.getByText("You went back from this version.");
   await expect(blocked).toBeVisible();
@@ -137,6 +143,10 @@ test("without a whole copy of the data, only the version goes back", async ({
 async function openLinkding(page: Page, den: string) {
   await logIn(page, `${den}/apps/cloud-server/linkding`);
   await button(page, "Try again").click();
+  // The page of the unfinished install has a button with the same name.
+  await expect(page.getByText("Linkding installed").first()).toBeVisible(
+    change,
+  );
   await expect(button(page, "Remove app")).toBeEnabled(change);
   await button(page, "Remove app").click();
   const question = page.getByRole("alertdialog", { name: "Remove Linkding?" });
@@ -153,6 +163,7 @@ test("removing keeps the data unless someone chooses otherwise", async ({
   await question.getByRole("button", { name: "Remove app" }).click();
   await expect(question).toBeHidden();
   await expect(page.getByText("Removed, data kept")).toBeVisible(change);
+  await expect(title(page, "Linkding")).toBeFocused();
   await page.getByRole("main").getByRole("link", { name: "Apps" }).click();
   await expect(page.getByText("16 apps")).toBeVisible();
   await expect(
@@ -169,7 +180,17 @@ test("an app that is removed with its data says so and leads to the others", asy
     .getByRole("radio", { name: /^Delete its data too \(/ })
     .check();
   await question.getByRole("button", { name: "Remove app and data" }).click();
+  await expect(page.getByText("Removing its files from Git")).toBeVisible(
+    change,
+  );
+  await expect(title(page, "Linkding")).toBeFocused();
   await expect(page.getByText("Linkding was removed")).toBeVisible(change);
+  await expect(
+    page.getByRole("group", { name: "Linkding was removed" }),
+  ).toBeFocused();
+  // The keyboard goes on from there.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Go to Apps" })).toBeFocused();
   await expect(page.getByText("Its data was deleted too.")).toBeVisible();
   await page.getByRole("link", { name: "Go to Apps" }).click();
   await expect(title(page, "Apps")).toBeVisible();

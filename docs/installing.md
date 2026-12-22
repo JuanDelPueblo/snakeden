@@ -37,7 +37,7 @@ The entry is written before anything is made, so nothing that the den makes is e
 
 The secrets come first because a password that a person chose is only in that one request. The den doesn't write it down, so a later try couldn't continue without it.
 
-An install that stopped is an `Install` in the live state. The page at the address of the app shows it with "Try again" and "Remove". A den that restarts in the middle shows the same.
+An install that stopped is an `Install` in the live state. The page at the address of the app shows it with "Try again" and "Remove app". A den that restarts in the middle shows the same.
 
 Once Git had the files of an install, "Try again" takes them as Git has them by then. Someone may have corrected the settings because the app wasn't healthy.
 

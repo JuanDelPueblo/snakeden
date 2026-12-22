@@ -28,6 +28,8 @@ export type InstallForm = {
   problem?: string;
   /** Names that can't be used. */
   takenNames: string[];
+  /** The host names at which other apps are reached, whatever machine they are on. */
+  takenAddresses: string[];
   /**
    * "name" when apps on this machine have addresses such as "films.example.com", and "number" when a new
    * app is reached at the machine's own address with a number behind it.

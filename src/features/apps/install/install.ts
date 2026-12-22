@@ -103,7 +103,8 @@ export async function continueInstall(
         // The questions of the catalog ask for this much.
         (made.template && value!.length < 8
           ? "Use at least 8 characters."
-          : undefined);
+          : undefined) ??
+        installs.secretProblem?.(value!);
       if (problem) mistakes.push({ field: question, text: problem });
       else passwords[name] = value!;
     }
@@ -327,12 +328,13 @@ async function install(
         409,
       );
     }
-    const files = await filesFor(
-      installs,
-      read,
-      { machineId, name, compose, secrets },
-      file,
-    );
+    const files = await filesFor(installs, read, {
+      machineId,
+      name,
+      compose,
+      composeFile: file,
+      secrets,
+    });
     return files.map(({ before: _, ...one }) => one);
   }
 }

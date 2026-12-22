@@ -20,6 +20,7 @@ const subject: Subject = {
   },
   site: {
     takenNames: [],
+    takenAddresses: [],
     address: "name",
     domain: "example.com",
     places: [{ id: "tank", path: "/mnt/tank/apps" }],
@@ -65,6 +66,20 @@ test("a taken name isn't proposed", () => {
   expect(fillIn({ answers: {} }, { ...subject, site }).name).toBe("jellyfin-3");
 });
 
+test("an address that another app has isn't proposed", () => {
+  const takenAddresses = ["jellyfin.example.com", "films.example.com"];
+  const site = { ...subject.site, takenAddresses };
+  const fields = (typed: object) =>
+    fillIn({ answers: {}, ...typed }, { ...subject, site });
+  // The app with this address can be on another machine, so the name is free.
+  expect(fields({})).toMatchObject({
+    name: "jellyfin",
+    address: "jellyfin-2.example.com",
+  });
+  expect(fields({ name: "films" }).address).toBe("films-2.example.com");
+  expect(fields({ name: "tv" }).address).toBe("tv.example.com");
+});
+
 test("a Compose file brings its own name, part and number", () => {
   const own = { ...subject, template: undefined };
   const compose =
@@ -95,7 +110,12 @@ test("a Compose file brings its own name, part and number", () => {
 test("wrong fields are found before the den is asked", () => {
   const all: Subject = {
     ...subject,
-    site: { takenNames: ["films"], address: "number", places: [] },
+    site: {
+      takenNames: ["films"],
+      takenAddresses: [],
+      address: "number",
+      places: [],
+    },
     questions: [
       { id: "films", kind: "folder", label: "Films" },
       { id: "extra", kind: "text", label: "Extra", optional: true },

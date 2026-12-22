@@ -25,6 +25,7 @@ import { formatBytes } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { useCloseOnBack } from "@/web/navigation.ts";
 import type { Removal } from "./install/shared.ts";
+import { outcomeMark } from "./use-kept-focus.ts";
 
 /** What was agreed to here, by the id of the app. After it is gone, nobody else knows about its data. */
 const agreed = new Map<
@@ -144,9 +145,10 @@ export function RemovalDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Remove {name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            {files.length > 0
-              ? "It stops, and its files are removed from Git."
-              : "It stops and disappears from your apps."}
+            {/* Only an install that stopped early has no files, so it never ran. */}
+            {removal && files.length === 0
+              ? "It disappears from your apps."
+              : "It stops, and its files are removed from Git."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {!removal && !problem && (
@@ -166,7 +168,8 @@ export function RemovalDialog({
               onChoose={() => setDeleteData(false)}
               title="Keep its data"
             >
-              You can use it when you install the app again.
+              {/* Only an app from the catalog can use it again, so this doesn't promise that. */}
+              You'll find it under "Kept data" on the Apps page.
             </DataOption>
             <DataOption
               checked={deleteData}
@@ -266,17 +269,25 @@ export function RemovedScreen({
       />
       <Card>
         {isGone ? (
-          <EmptyState
-            icon={<CircleCheckIcon />}
-            title={`${target.name} was removed`}
-            action={
-              <Link href="/apps" className={buttonVariants()}>
-                Go to Apps
-              </Link>
-            }
+          <div
+            {...{ [outcomeMark]: "" }}
+            role="group"
+            aria-label={`${target.name} was removed`}
+            tabIndex={-1}
+            className="outline-none"
           >
-            {whereDataIs(target.id, machine?.name ?? "its machine")}
-          </EmptyState>
+            <EmptyState
+              icon={<CircleCheckIcon />}
+              title={`${target.name} was removed`}
+              action={
+                <Link href="/apps" className={buttonVariants()}>
+                  Go to Apps
+                </Link>
+              }
+            >
+              {whereDataIs(target.id, machine?.name ?? "its machine")}
+            </EmptyState>
+          </div>
         ) : (
           <div className="p-4">
             <OperationProgress operation={operation} />

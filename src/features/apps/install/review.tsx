@@ -37,7 +37,9 @@ export function Review({
 
   const notes = [
     ...(plan.usesKept
-      ? ["This uses the data and passwords that were kept here."]
+      ? [
+          `This uses the kept data${plan.secrets.length > 0 ? " and passwords" : ""}.`,
+        ]
       : []),
     ...plan.notes,
   ];

@@ -118,6 +118,22 @@ async function placesOn(
     : [];
 }
 
+/** Also those of installs that aren't finished, because these apps aren't there yet. */
+function takenAddresses({ state }: Den, records: Records): string[] {
+  const urls = [
+    ...state.read().apps.flatMap(({ links }) => links.map(({ url }) => url)),
+    ...records
+      .all()
+      .flatMap((one) =>
+        one.made?.url && !records.isLeft(one) ? [one.made.url] : [],
+      ),
+  ];
+  const hosts = urls.flatMap((url) =>
+    URL.canParse(url) ? [new URL(url).hostname] : [],
+  );
+  return [...new Set(hosts)].sort();
+}
+
 function takenNames({ state }: Den, records: Records, machineId: string) {
   const ofApps = state
     .read()
@@ -144,6 +160,7 @@ export async function installForm(
     takenNames: [
       ...new Set([...site.takenNames, ...takenNames(den, records, machineId)]),
     ].sort(),
+    takenAddresses: takenAddresses(den, records),
     address: site.address ? "name" : "number",
     domain: site.address?.domain,
     machineAddress: machineAddress(den, machineId),
@@ -280,6 +297,15 @@ export async function makePlan(
       "Passwords with this name are stored already. Choose another one.",
     );
   }
+  for (const one of chosen) {
+    const value = request.answers[one.id];
+    // One that is stored already counts, and what was typed doesn't.
+    if (!value || stored.has(secrets[one.name]!)) continue;
+    const problem = installs.secretProblem?.(value);
+    if (problem && !mistakes.some(({ field }) => field === one.id)) {
+      wrong(one.id, problem);
+    }
+  }
   if (mistakes.length > 0) throw new WrongAnswers(mistakes);
 
   const title =
@@ -300,9 +326,15 @@ export async function makePlan(
   }
 
   const composeFile = site.composeFile(name);
-  const app: NewApp = { machineId: machine.id, name, compose, secrets };
+  const app: NewApp = {
+    machineId: machine.id,
+    name,
+    compose,
+    composeFile,
+    secrets,
+  };
   const seen = readOnce(git);
-  const files = await filesFor(installs, seen, app, composeFile);
+  const files = await filesFor(installs, seen, app);
 
   const hasData = source.folders.length > 0 || kept?.data !== undefined;
   const isElsewhere =
@@ -319,9 +351,7 @@ export async function makePlan(
         )),
     ...address.notes,
     ...(hasData && !kept && !isApart && den.state.findStorage(machine.id)
-      ? [
-          "Its data isn't kept apart there, so an update can't be taken back with its data.",
-        ]
+      ? ["If you go back after an update, data in this folder stays as it is."]
       : []),
     ...(kept && chosen.some((one) => stored.has(secrets[one.name]!))
       ? ["The passwords from before still count, not the ones you typed now."]
@@ -423,8 +453,8 @@ export async function filesFor(
   installs: AppInstalls,
   read: ReadGit,
   app: NewApp,
-  composeFile: string,
 ): Promise<PlannedFile[]> {
+  const { composeFile } = app;
   if (await read(composeFile)) {
     throw new WrongAnswers([
       {

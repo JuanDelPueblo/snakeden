@@ -57,16 +57,17 @@ const compose = (name: string) => `services:
 async function save(name: string) {
   const secret = `${name.toUpperCase()}_KEY`;
   await installs.addSecrets({ [secret]: "x" }, "mark");
+  const { composeFile } = await installs.site(machineId);
   const app = {
     machineId,
     name,
     compose: compose(name),
+    composeFile: composeFile(name),
     secrets: { KEY: secret },
   };
   const files = await installs.plan(app, git.readFile);
-  const { composeFile } = await installs.site(machineId);
   return git.commit(
-    [{ file: composeFile(name), text: app.compose }, ...files],
+    [{ file: app.composeFile, text: app.compose }, ...files],
     `Add ${name}`,
   );
 }

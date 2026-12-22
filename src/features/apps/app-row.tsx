@@ -121,7 +121,10 @@ export function AppRow({
                 <span className="max-[25rem]:hidden">Update</span>
               </Button>
             ) : (
-              <span className="text-muted-foreground">{updateLabel(app)}</span>
+              // On two lines where the name of the machine would have no room.
+              <span className="text-right text-muted-foreground max-[25rem]:max-w-18">
+                {updateLabel(app)}
+              </span>
             ))}
           <DropdownMenu>
             <DropdownMenuTrigger

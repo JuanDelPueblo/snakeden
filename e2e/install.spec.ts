@@ -62,6 +62,7 @@ const templates: CatalogEntry[] = [
 
 const site: InstallForm = {
   takenNames: ["nextcloud"],
+  takenAddresses: ["nextcloud.example.com"],
   address: "name",
   domain: "example.com",
   places: [{ id: "tank", path: "/mnt/tank/apps", freeBytes: 2.1e12 }],
@@ -289,6 +290,10 @@ test("wrong answers stand next to their fields", async ({ page }) => {
   await logIn(page, "/install/miniflux");
   const name = text(page, "Name");
   const password = text(page, "Your password");
+  // The other Miniflux is on another machine, so only its address is taken.
+  await expect(page.getByLabel("Machine")).toHaveValue("home-server");
+  await expect(name).toHaveValue("miniflux");
+  await expect(text(page, "Address")).toHaveValue("miniflux-2.example.com");
   await name.fill("nextcloud");
   // At once, without leaving the field.
   await expect(name).toHaveAccessibleDescription("This name is taken.");
@@ -375,6 +380,7 @@ test("the machine, a number and a place are asked for only where they matter", a
     { machines: [home, cloud] },
     {
       takenNames: ["vaultwarden"],
+      takenAddresses: [],
       address: "number",
       machineAddress: "192.168.1.20",
       places: [
@@ -488,7 +494,7 @@ test("the examples of kept and unfinished apps lead on", async ({
   await expect(title(page, "Install Mealie")).toBeVisible();
   await expect(text(page, "Name")).toHaveValue("recipes");
   await button(page, "Review install").click();
-  await expect(card(page, "Review")).toContainText("This uses the data");
+  await expect(card(page, "Review")).toContainText("This uses the kept data.");
   await page.goto("/apps/home-server/recipes");
   await button(page, "Delete data").click();
   const question = page.getByRole("alertdialog", { name: /of Recipes\?$/ });
@@ -586,11 +592,11 @@ test("removing what is unfinished keeps the data unless told otherwise", async (
     installs: [install({ state: "unfinished" })],
     operations: [failed],
   });
-  await button(page, "Remove").click();
+  await button(page, "Remove app").click();
   const question = page.getByRole("alertdialog", { name: "Remove Jellyfin?" });
   await question.getByRole("button", { name: "Remove app" }).click();
   await expect(question).toBeHidden();
-  await button(page, "Remove").click();
+  await button(page, "Remove app").click();
   await question.getByRole("radio", { name: /Delete its data too/ }).click();
   await question.getByRole("button", { name: "Remove app and data" }).click();
   await expect(question).toBeHidden();
@@ -697,7 +703,7 @@ test("an entry whose data can't be deleted can leave the list", async ({
   await page
     .getByRole("link", { name: "Continue install of Jellyfin" })
     .click();
-  await button(page, "Remove").click();
+  await button(page, "Remove app").click();
   await question.getByRole("button", { name: "Remove from list" }).click();
   await expect(title(page, "Apps")).toBeVisible();
   expect(forgotten).toHaveLength(2);

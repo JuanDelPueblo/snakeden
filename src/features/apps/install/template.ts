@@ -598,7 +598,7 @@ function problemWith(
     // Spaces alone would count as an answer when the file is written.
     if (optional && answer === "") return undefined;
     if (kind === "choice") return "Choose one.";
-    return kind === "folder" ? "Choose a folder." : "Fill this in.";
+    return kind === "folder" ? "Choose a folder." : "This can't be empty.";
   }
   if (answer.length > maxLength[kind]) {
     return `Use at most ${maxLength[kind]} characters.`;

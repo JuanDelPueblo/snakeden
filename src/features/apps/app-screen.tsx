@@ -37,6 +37,7 @@ import { LogPanel } from "./log-panel.tsx";
 import { RemoveApp, RemovedScreen } from "./removal.tsx";
 import { isUndoing, isUndoNext, UndoCard } from "./undo.tsx";
 import { BlockedCard, UnfinishedSettings, UpdatesCard } from "./updates.tsx";
+import { useKeptFocus } from "./use-kept-focus.ts";
 
 const back = { href: "/apps", label: "Apps" };
 
@@ -54,6 +55,7 @@ export default function AppScreen() {
     ({ action, target }) =>
       action === "remove" && target.kind === "app" && target.id === id,
   );
+  useKeptFocus(id, install ? install.state : app ? "app" : "gone");
   const { name: nameNow, icon } = app ?? install ?? {};
   if (last.id !== id) setLast({ id });
   else if (nameNow && (last.name !== nameNow || last.icon !== icon)) {

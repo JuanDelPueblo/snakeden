@@ -472,7 +472,13 @@ function PlaceCard({
   return (
     <SectionCard
       title={
-        !isReady ? "Where it runs" : hasAddress ? "Name and address" : "Name"
+        !isReady
+          ? "Where it runs"
+          : hasAddress
+            ? "Name and address"
+            : hosts.length > 1
+              ? "Machine and name"
+              : "Name"
       }
     >
       <div className="flex flex-col gap-4">

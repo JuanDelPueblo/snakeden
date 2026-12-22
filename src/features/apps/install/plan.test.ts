@@ -90,7 +90,7 @@ test("a machine without addresses gets a number and a link", async () => {
     labels: { "homepage.href": "http://192.0.2.10:8096" },
   });
   expect(plan.dataPath).toBe("/srv/other/jellyfin");
-  expect(plan.notes.join()).toContain("isn't kept apart");
+  expect(plan.notes.join()).toContain("data in this folder stays");
   session.stop();
 });
 

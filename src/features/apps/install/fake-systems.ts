@@ -69,6 +69,9 @@ export class Systems {
   usedBytes = 1000;
   freeBytes = 1e12;
   otherUsers: string[] = [];
+  /** The folder in Git with the folders of new apps, with a slash at its end. */
+  parent = "";
+  siteNotes: string[] = [];
   /** The storage system lets the den take copies. */
   canCopy = true;
   /** The storage system never answers, so it knows nothing about the rights either. */
@@ -200,7 +203,8 @@ export class Systems {
       site: () =>
         this.call("site", () => ({
           takenNames: [],
-          composeFile: (name) => file(`${name}/compose.yaml`),
+          composeFile: (name) => file(`${this.parent}${name}/compose.yaml`),
+          notes: this.siteNotes,
           address: {
             domain: "example.com",
             networks: ["web"],
@@ -210,10 +214,15 @@ export class Systems {
           },
           dataFolder: "/srv/apps",
         })),
-      plan: ({ name, secrets: names }) =>
+      plan: ({ composeFile, secrets: names }) =>
         this.call("plan", () => [
-          { file: file(`${name}/app.toml`), text: JSON.stringify(names) },
+          {
+            file: composeFile.replace(/[^/]*$/, "app.toml"),
+            text: JSON.stringify(names),
+          },
         ]),
+      secretProblem: (value) =>
+        value.includes("$") ? "Leave out $." : undefined,
       findSecrets: (names, mark) =>
         this.call(
           "findSecrets",

@@ -233,7 +233,7 @@ export async function stopUndo(
       if (begun.isCopying && !isReplaced && data) {
         if (!installs.stopCopy) {
           throw new Problem(
-            `Nobody can tell how much of the data of ${app.name} is back already. Continue going back.`,
+            `SnakeDen can't tell how much of the data of ${app.name} is back already. Continue going back.`,
             409,
           );
         }
@@ -310,7 +310,7 @@ function describeStopped(
   now: { isDown: boolean; isReplaced: boolean; version?: "from" | "to" },
 ): string {
   const data = now.isReplaced
-    ? `The data of ${name} is the one from before the update. A copy of the newer one is kept until the next update.`
+    ? `The data of ${name} is from before the update. A copy of the newer data is kept until the next update.`
     : `The data of ${name} wasn't changed.`;
   const version = now.version
     ? `Git has version ${versionWords(images, now.version)}.`
@@ -374,14 +374,14 @@ async function check(
     }
     if (now.managed.length > 0) {
       throw new Problem(
-        `${app.name} also keeps files in a place that Docker manages by now, so its data can't be put back.`,
+        `${app.name} now also keeps files in a place that Docker manages, so its data can't be put back.`,
         409,
       );
     }
     const users = await findOtherUsers(installs, app, data.path);
     if (users.length > 0) {
       throw new Problem(
-        `${users.join(", ")} ${users.length === 1 ? "uses" : "use"} the folder with the data of ${app.name} too, so it can't be put back. Nothing was stopped.`,
+        `${users.join(", ")} ${users.length === 1 ? "uses" : "use"} the folder with the data of ${app.name} too, so it can't be put back.`,
         409,
       );
     }

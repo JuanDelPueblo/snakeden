@@ -1,5 +1,5 @@
 name = "Paperless-ngx"
-description = "Scans, sorts and finds your documents"
+description = "Sorts your scanned documents and finds them again"
 group = "Documents"
 icon = "paperless-ngx.png"
 website = "https://docs.paperless-ngx.com"

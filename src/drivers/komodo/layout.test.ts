@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { gitFile } from "../../core/drivers.ts";
 import { learnAddress, type Reachable } from "./address.ts";
 import { placesInConfig } from "./containers.ts";
 import {
@@ -6,6 +7,7 @@ import {
   findDataFolder,
   findLayout,
   type Layout,
+  layoutAt,
   type Neighbour,
   ownSync,
   placeDeclaration,
@@ -108,6 +110,23 @@ test("the declaration goes where Komodo reads it", () => {
     shared: ["komodo/a.toml", "komodo/b.toml"],
   });
   expect(place(sync([]))).toBe(undefined);
+});
+
+test("an app that has its place keeps it when the others have moved", () => {
+  const at = (path: string, branch = "main") =>
+    layoutAt(layout, gitFile("me/homelab", branch, path));
+  const old = at("old/notes/docker-compose.yml")!;
+  expect(old).toEqual({
+    ...layout,
+    parent: "old",
+    fileName: "docker-compose.yml",
+  });
+  expect(placeDeclaration(sync(["."]), old, "notes")).toEqual({
+    file: "old/notes/komodo.toml",
+  });
+  expect(at("notes/compose.yaml")?.parent).toBe("");
+  expect(at("home/notes/compose.yaml")).toEqual(layout);
+  expect(at("home/notes/compose.yaml", "next")).toBeUndefined();
 });
 
 test("the den alone shows where the apps of its machine belong", () => {

@@ -22,6 +22,20 @@ function readToml(text: string): Table {
   return Bun.TOML.parse(plain) as Table;
 }
 
+/**
+ * Why Komodo can't keep this password. Compose gets the value between single quotes, and Komodo hides it in
+ * what it shows only when it comes out of there unchanged.
+ */
+export function secretProblem(value: string): string | undefined {
+  if (/['$\\]/.test(value)) return "Leave out ', $ and \\.";
+  if (value.includes(" #")) return "Leave out the space before #.";
+  if (value.trim() !== value) {
+    return "Leave out the spaces at the start and the end.";
+  }
+  if (/\p{Cc}/u.test(value)) return "Leave out line breaks and tabs.";
+  return value.length > 10_000 ? "Use at most 10,000 characters." : undefined;
+}
+
 const listOf = (table: Table, key: string) =>
   (Array.isArray(table[key]) ? table[key] : []) as Declaration[];
 

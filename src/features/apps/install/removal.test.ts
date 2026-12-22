@@ -311,7 +311,7 @@ test("nobody deletes clearly more than they saw, or something else", async () =>
     seen: now.id,
   });
   expect(failed.status).toBe("failed");
-  expect(failed.problem).toContain("clearly more data");
+  expect(failed.problem).toContain("more data now");
   expect(systems.datasets.size).toBe(1);
   expect((await goOn(session, true)).status).toBe("succeeded");
   expect(systems.datasets.size).toBe(0);
@@ -343,7 +343,7 @@ test("data that nobody can measure is never deleted", async () => {
   const seen = await session.get("/api/apps/removal", { id });
   expect(seen.data).toEqual({
     keptBecause:
-      "Nobody can tell now how much there is. Home server is offline.",
+      "SnakeDen can't tell how much there is now. Home server is offline.",
   });
   const refused = await session.post("/api/apps/remove", {
     id,

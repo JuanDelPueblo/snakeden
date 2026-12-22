@@ -17,6 +17,7 @@
     "deploy": "bun scripts/deploy.ts",
     "test": "bun test",
     "test:komodo": "KOMODO_TEST=1 bun test src/drivers/komodo/komodo.test.ts",
+    "test:installs": "KOMODO_TEST=1 bun test src/drivers/komodo/installs.test.ts src/drivers/komodo/jobs.test.ts",
     "test:e2e": "playwright test"
   },
   "devDependencies": {

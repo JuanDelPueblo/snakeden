@@ -7,7 +7,10 @@ import type { Operation } from "../../core/types.ts";
 import { appsApi } from "../../features/apps/api.ts";
 import { installApi } from "../../features/apps/install/api.ts";
 import { Records } from "../../features/apps/install/records.ts";
-import type { Removal } from "../../features/apps/install/shared.ts";
+import type {
+  InstallForm,
+  Removal,
+} from "../../features/apps/install/shared.ts";
 import { writeExamples } from "./examples.ts";
 import { sampleHomelab } from "./index.ts";
 
@@ -221,6 +224,18 @@ test("the unfinished install can go on, and the app can go with its data", async
   ).toMatchObject({ status: "succeeded" });
   expect(app()).toBeUndefined();
   expect(install(id)).toBeUndefined();
+});
+
+test("the form knows the addresses of apps on every machine, also of unfinished ones", async () => {
+  const answer = await api["/api/install/site"]!.GET!(
+    new Request("http://den?machine=home-server"),
+    undefined as never,
+  );
+  const form = (await answer.json()) as InstallForm;
+  expect(form.takenNames).not.toContain("miniflux");
+  expect(form.takenAddresses).toContain("miniflux.example.com");
+  expect(form.takenAddresses).toContain("linkding.example.com");
+  expect(new Set(form.takenAddresses).size).toBe(form.takenAddresses.length);
 });
 
 test("the kept data can be deleted, and an app from before keeps its own", async () => {

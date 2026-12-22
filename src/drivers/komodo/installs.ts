@@ -31,6 +31,7 @@ import {
   cutDeclaration,
   type Declaration,
   declaredApps,
+  secretProblem,
   waitingFor,
   writeDeclaration,
 } from "./declaration.ts";
@@ -56,6 +57,7 @@ import {
   findDataFolder,
   findLayout,
   type Layout,
+  layoutAt,
   type Neighbour,
   placeDeclaration,
   type Source,
@@ -574,9 +576,16 @@ export function appInstalls(
       }
     },
 
-    async plan({ machineId, name, secrets }, read) {
+    async plan({ machineId, name, composeFile, secrets }, read) {
       const site = await look(machineId);
-      const { layout, sync } = needPlace(site);
+      const { layout: usual, sync } = needPlace(site);
+      const layout = layoutAt(usual, composeFile);
+      if (!layout) {
+        throw new Problem(
+          `The apps on ${site.server.machine.name} come from the branch ${usual.branch} by now. Remove this install and start again.`,
+          409,
+        );
+      }
       const text = writeDeclaration({
         name,
         server: site.server.machine.komodoServer,
@@ -628,15 +637,18 @@ export function appInstalls(
       );
     },
 
+    secretProblem,
+
     async addSecrets(values, mark) {
       const variables = await asked(client.read("ListVariables", {}));
       for (const [name, value] of Object.entries(values)) {
         if (variables.some((one) => one.name === name)) {
           throw new Problem(`There's a password named ${name} already.`, 409);
         }
-        if (!isStorable(value)) {
+        const problem = secretProblem(value);
+        if (problem) {
           throw new Problem(
-            "Komodo can't keep one of the passwords. Choose one without ', $ and \\, without a space before #, and without spaces around it.",
+            `Komodo can't keep one of the passwords. ${problem}`,
             409,
           );
         }
@@ -875,15 +887,6 @@ export function appInstalls(
 const markOf = (mark: string) => `SnakeDen ${mark}`;
 const isMarked = ({ description }: Types.Variable, mark: string) =>
   mark !== "" && description === markOf(mark);
-
-/**
- * Compose gets the value between single quotes, and Komodo hides it in what it shows only when it comes
- * out of there unchanged.
- */
-const isStorable = (value: string) =>
-  !/['$\\\p{Cc}]| #/u.test(value) &&
-  value.trim() === value &&
-  value.length <= 10_000;
 
 /** What a config source has read, with paths from the start of the repository. */
 function filesOf(

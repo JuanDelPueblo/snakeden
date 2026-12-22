@@ -108,7 +108,7 @@ export function aboutUndo(
   const others =
     leaves.length > 0 && `The files in ${joinNames(leaves)} stay as they are.`;
   return [
-    `${subject} data goes back to ${formatMoment(at, now)} too. What was added since is lost.`,
+    `${subject} data also goes back to ${formatMoment(at, now)}. What was added since is lost.`,
     others,
   ]
     .filter(Boolean)

@@ -41,7 +41,12 @@ export function UndoCard({ app, undo }: { app: App; undo: AppUndo }) {
     const askStop = () =>
       confirm({
         title: "Stop going back?",
-        description: `${app.name} stays on ${from}, unless ${version} is saved already. SnakeDen then says what data it has.`,
+        description: [
+          `${app.name} stays on ${from}, or on ${version} if Git has that already.`,
+          restoresData && "Its data may be from before the update.",
+        ]
+          .filter(Boolean)
+          .join(" "),
         action: "Stop going back",
         run: async () => {
           const { text } = await send<{ text: string }>(`${path}/stop`, {
@@ -81,7 +86,8 @@ export function UndoCard({ app, undo }: { app: App; undo: AppUndo }) {
           </div>
         }
       >
-        It can't start before that.
+        {/* It can still run, for example when only its version was to change. */}
+        {app.state === "stopped" && "It can't start before that."}
       </ProblemNote>
     );
   }
@@ -96,7 +102,8 @@ export function UndoCard({ app, undo }: { app: App; undo: AppUndo }) {
       ]
         .filter(Boolean)
         .join(" "),
-      action: "Go back",
+      // "Go back" alone, next to "Cancel", could also mean leaving the question.
+      action: "Go back to old version",
       destructive: restoresData,
       run: () => send(path, body),
     });
@@ -114,7 +121,7 @@ export function UndoCard({ app, undo }: { app: App; undo: AppUndo }) {
           className="max-sm:grow"
         >
           <Undo2Icon />
-          Go back
+          Go back to old version
         </Button>
       </div>
     </SectionCard>

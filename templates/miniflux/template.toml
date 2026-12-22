@@ -1,5 +1,5 @@
 name = "Miniflux"
-description = "A quiet place to read the news of the websites you follow"
+description = "A quiet place to read news from the websites you follow"
 group = "News"
 icon = "miniflux.png"
 website = "https://miniflux.app"

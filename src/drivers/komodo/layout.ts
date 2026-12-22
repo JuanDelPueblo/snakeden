@@ -85,6 +85,24 @@ export function findLayout(neighbours: Neighbour[]): Layout | undefined {
   };
 }
 
+/**
+ * The layout for an app whose Compose file has its place already. The other apps may have moved since.
+ * Undefined when they come from another branch, because one commit can't have both.
+ */
+export function layoutAt(
+  layout: Layout,
+  composeFile: string,
+): Layout | undefined {
+  const [, branch, path = ""] = /@([^:]*):(.*)$/s.exec(composeFile) ?? [];
+  if (branch !== layout.branch) return undefined;
+  const parent = dirname(dirname(path));
+  return {
+    ...layout,
+    parent: parent === "." ? "" : parent,
+    fileName: basename(path),
+  };
+}
+
 /** What Komodo reads its config from. */
 export type SyncPlace = {
   id: string;

@@ -268,7 +268,7 @@ export function dataMethods(
       const known = named(`${place.id}/${name}`);
       if (known && known.mark !== mark) {
         throw new Problem(
-          `There is other data with the name ${name} already. Choose another name.`,
+          `There's other data with the name ${name} already. Choose another name.`,
           409,
         );
       }
