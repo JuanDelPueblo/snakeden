@@ -32,7 +32,7 @@ If the den restarts during an operation, it marks the operation as interrupted a
 | `src/web`              | The app shell, the shared components, the live state and the service worker   |
 | `e2e`                  | Tests in a real browser, run against the sample system                        |
 
-Features may import from `src/core` and `src/web`, never from each other or from a driver. Code moves to a shared folder when a second feature needs it.
+Features may import from `src/core` and `src/web`, never from each other or from a driver. The one exception is the activity page, which shows the inbox of the notifications. Code moves to a shared folder when a second feature needs it.
 
 ## HTTP API
 
@@ -164,7 +164,7 @@ A browser finds itself in the list of devices with `deviceId(subscription.endpoi
 
 ### In the service worker
 
-Call `listenForPush()` from `push-worker.ts` while the service worker starts. A tap opens the address that the sender chose, or `/notifications/<id>`. It uses a window that is already open, or opens a new one. This also works without the den, because the app itself is on the device. The icons are `/icons/icon-192.png` and `/icons/badge-96.png`.
+`src/web/service-worker.ts` calls `listenForPush()` from `push-worker.ts` while it starts. A tap opens the address that the sender chose, or `/notifications/<id>`. It uses a window that is already open, or opens a new one. This also works without the den, because the app itself is on the device. The icons are `/icons/icon-192.png` and `/icons/badge-96.png`.
 
 ## The database
 

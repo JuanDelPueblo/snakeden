@@ -16,6 +16,8 @@ export type Notification = {
   resolvedAt?: string;
   /** The machine that it is about. */
   machineId?: string;
+  /** The app that it is about. */
+  appId?: string;
   /** What the sender of a message wants a tap to open. */
   url?: string;
   /** More things to open, as the sender named them. */

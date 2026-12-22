@@ -24,7 +24,7 @@ Use `useParams` from wouter for the parts of an address. Use `appPath`, `vmPath`
 | `[]`        | There is nothing                | An `EmptyState` |
 | Entries     | The last known values           | The entries     |
 
-`useProblems()` lists everything that is wrong now, with the page where it can be looked into. It has more than the alerts, for example failed automations. The badge in the navigation counts the same list.
+`useProblems()` lists everything that is wrong now, with the page where it can be looked into. It has more than the alerts, for example failed automations. The badge in the navigation counts the same list. Unread messages alone only give it a dot.
 
 A screen does not deal with lost connections. The shell says that the connection is lost and how old the values are.
 

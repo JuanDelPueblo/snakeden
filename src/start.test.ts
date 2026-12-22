@@ -313,7 +313,7 @@ test("logging out ends the session in this browser", async () => {
 
 test("notifications have a live count, pages and switches", async () => {
   const before = await until(({ notifications }) => notifications!.unread > 0);
-  const page = await get("/api/notifications?unread&source=topic:cameras");
+  const page = await get("/api/notifications?unread&source=topic:doorbell");
   const { notifications } = (await page.json()) as NotificationPage;
   expect(notifications).toMatchObject([
     { title: "Someone is at the front door", read: false },
@@ -334,9 +334,9 @@ test("notifications have a live count, pages and switches", async () => {
   expect(after.notifications.unread).toBe(before.notifications.unread - 1);
   expect((await post("/api/notifications/read-all", {})).status).toBe(204);
 
-  const change = { id: "topic:cameras", push: false };
+  const change = { id: "topic:doorbell", push: false };
   const sources = await post("/api/notifications/sources", change);
-  expect(await sources.json()).toContainEqual({ name: "cameras", ...change });
+  expect(await sources.json()).toContainEqual({ name: "doorbell", ...change });
   expect(
     (await post("/api/notifications/sources", { id: "x", push: true })).status,
   ).toBe(404);

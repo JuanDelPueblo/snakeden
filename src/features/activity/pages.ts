@@ -8,59 +8,66 @@ export type Page<T, Cursor> = {
 };
 
 /**
- * A list that the den gives in pages. A new `version` loads it again from the start. What is on
- * screen stays until the answer is there, and also when a page can't be loaded.
+ * A list that the den gives in pages. A new `version` is another list and starts again from its first
+ * page. A new `revision` is the same list with changes: it loads as many pages as are on screen.
+ * What is on screen stays until the answer is there, and also when a page can't be loaded.
  */
 export function usePages<T, Cursor>({
   version,
+  revision,
   enabled,
   load,
 }: {
   version: string;
+  revision?: number;
   enabled: boolean;
   load: (after?: Cursor) => Promise<Page<T, Cursor>>;
 }) {
-  const [page, setPage] = useState<Page<T, Cursor>>();
+  const [shown, setShown] = useState<{
+    version: string;
+    pages: Page<T, Cursor>[];
+  }>();
   const [loading, setLoading] = useState(false);
   const [problem, setProblem] = useState<string>();
-  /** The version that the page is about to show. Answers for an older one are too late. */
-  const wanted = useRef(version);
+  /** Counts the requests, because an answer that another request has overtaken is too late. */
+  const newest = useRef(0);
+  const pages = shown?.version === version ? shown.pages : [];
+  const next = pages.at(-1)?.next;
 
-  async function read(after?: Cursor) {
-    const asked = version;
-    wanted.current = asked;
+  async function read(known: Page<T, Cursor>[], count: number) {
+    const asked = ++newest.current;
     setLoading(true);
     setProblem(undefined);
+    const loaded = [...known];
     try {
-      const next = await load(after);
-      if (wanted.current !== asked) return;
-      setPage((known) => ({
-        entries:
-          after === undefined
-            ? next.entries
-            : [...(known?.entries ?? []), ...next.entries],
-        next: next.next,
-      }));
+      do {
+        loaded.push(await load(loaded.at(-1)?.next));
+        if (newest.current !== asked) return;
+      } while (loaded.length < count && loaded.at(-1)?.next !== undefined);
+      setShown({ version, pages: loaded });
     } catch (error) {
-      if (wanted.current !== asked) return;
+      if (newest.current !== asked) return;
       if (!(error instanceof Problem)) throw error;
       setProblem(error.message);
     }
     setLoading(false);
   }
 
-  const readFirst = useRef(read);
-  readFirst.current = read;
+  const reload = useRef(() => {});
+  reload.current = () => void read([], pages.length);
   useEffect(() => {
-    if (enabled) void readFirst.current();
-  }, [version, enabled]);
+    if (enabled) reload.current();
+  }, [version, revision, enabled]);
 
   return {
-    entries: page?.entries,
+    entries:
+      shown && shown.version === version
+        ? pages.flatMap(({ entries }) => entries)
+        : undefined,
     loading,
     problem,
     /** Loads the next page, if there is one. */
-    loadMore: page?.next === undefined ? undefined : () => void read(page.next),
-    retry: () => void read(page?.next),
+    loadMore: next === undefined ? undefined : () => void read(pages, 1),
+    retry: () => void read(next === undefined ? [] : pages, 1),
   };
 }

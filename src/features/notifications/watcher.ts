@@ -241,7 +241,7 @@ function machineProblem({ id, name }: Machine): Problem {
 }
 
 function alertProblem(alert: Alert): Problem {
-  const { level, title, text, machineId } = alert;
+  const { level, title, text, machineId, appId } = alert;
   return {
     key: alertKey(alert),
     source: level === "critical" ? "critical" : "alerts",
@@ -249,6 +249,7 @@ function alertProblem(alert: Alert): Problem {
     title,
     text,
     machineId,
+    appId,
     holdMs: alertMs,
   };
 }

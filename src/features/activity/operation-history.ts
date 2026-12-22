@@ -37,8 +37,7 @@ export function useOperationHistory(failedOnly: boolean) {
   const live = useDen("operations");
   const { connected } = useLive();
   const pages = usePages<Operation, string>({
-    // A new connection can have missed more than the live state tells.
-    version: `${failedOnly} ${connected}`,
+    version: String(failedOnly),
     enabled: connected,
     load: async (before) => {
       const { operations, more } = await loadPage(failedOnly, before);

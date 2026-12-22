@@ -40,9 +40,9 @@ export function sampleHomelab(
     drivers: [
       appsDriver(homelab, wait),
       storageDriver(homelab, wait),
-      ...(kind === "homelab" ? [messagesDriver(receive, wait)] : []),
+      ...(kind === "empty" ? [] : [messagesDriver(kind, receive, wait)]),
     ],
-    topics: kind === "homelab" ? sampleTopics : [],
+    topics: kind === "empty" ? [] : sampleTopics,
   };
 }
 

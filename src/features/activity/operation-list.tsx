@@ -11,7 +11,6 @@ import type { Operation } from "@/core/types.ts";
 import { ExpandableRow } from "@/web/components/expandable-row.tsx";
 import { EmptyState, ProblemNote } from "@/web/components/notes.tsx";
 import { OperationSteps } from "@/web/components/operation-progress.tsx";
-import { SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
@@ -27,10 +26,8 @@ export function OperationList() {
   const history = useOperationHistory(failedOnly);
   const operations = history.entries;
   return (
-    <SectionCard
-      title="History"
-      padded={false}
-      action={
+    <>
+      <div className="px-4 pb-3">
         <Button
           variant="outline"
           size="sm"
@@ -40,8 +37,7 @@ export function OperationList() {
         >
           Failed only
         </Button>
-      }
-    >
+      </div>
       {!operations && <ListSkeleton />}
       {operations?.length === 0 && !history.problem && (
         <EmptyState
@@ -57,7 +53,7 @@ export function OperationList() {
         )}
       />
       <LoadMore {...history} />
-    </SectionCard>
+    </>
   );
 }
 

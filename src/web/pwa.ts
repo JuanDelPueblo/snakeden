@@ -1,6 +1,7 @@
 /** Installing the app, and moving to a new version of it. */
 import { useSyncExternalStore } from "react";
 import { toast } from "@/web/components/ui/toast.tsx";
+import { readDen, subscribe } from "@/web/live.ts";
 
 /** Chromium's event for its install prompt. TypeScript doesn't know it. */
 type InstallEvent = Event & { prompt: () => Promise<{ outcome: string }> };
@@ -39,6 +40,19 @@ export function useInstall(): (() => Promise<void>) | undefined {
 
 export function isInstalled(): boolean {
   return matchMedia("(display-mode: standalone)").matches;
+}
+
+/** Keeps the number on the icon of the installed app right while a page is open. */
+export function startAppBadge() {
+  let shown: number | undefined;
+  subscribe(() => {
+    const unread = readDen().notifications?.unread ?? 0;
+    if (unread === shown || !("setAppBadge" in navigator)) return;
+    shown = unread;
+    const done =
+      unread > 0 ? navigator.setAppBadge(unread) : navigator.clearAppBadge();
+    done.catch(() => {});
+  });
 }
 
 /** Starts what `service-worker.ts` does, and offers a new version of the app when there is one. */

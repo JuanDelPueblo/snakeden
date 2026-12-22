@@ -10,7 +10,8 @@ test("a problem leads to the place where it can be looked into", async ({
 
 test("the history finds what failed, and says why", async ({ page }) => {
   await logIn(page, "/activity");
-  const history = page.getByRole("region", { name: "History" });
+  await page.getByRole("link", { name: "History" }).click();
+  const history = page.getByRole("main");
   await expect(history.getByText("Immich updated").first()).toBeVisible();
   await history.getByRole("button", { name: "Failed only" }).click();
   await expect(history.getByText("Immich updated")).toHaveCount(0);
@@ -24,7 +25,8 @@ test("the history finds what failed, and says why", async ({ page }) => {
 
 test("older entries of the history can be loaded", async ({ page }) => {
   await logIn(page, "/activity");
-  const history = page.getByRole("region", { name: "History" });
+  await page.getByRole("link", { name: "History" }).click();
+  const history = page.getByRole("main");
   const more = history.getByRole("button", { name: "Show older" });
   await expect(more).toBeVisible();
   const before = await history.getByRole("listitem").count();
