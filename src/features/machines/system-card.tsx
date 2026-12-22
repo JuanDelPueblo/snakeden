@@ -93,7 +93,7 @@ export function SystemCard({
           </>
         )
       }
-      operation={changeOf("restart", "update-helper")}
+      operation={changeOf("restart", "update-helper", "update-periphery")}
       facts={<Fact name="Operating system">{system.name}</Fact>}
     />
   );

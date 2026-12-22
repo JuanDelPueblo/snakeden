@@ -118,6 +118,14 @@ export function komodoServers(options: {
       }
     },
 
+    async version() {
+      try {
+        return (await client.read("GetVersion", {})).version;
+      } catch (error) {
+        throw new Problem(connectionProblem(error), 502, { cause: error });
+      }
+    },
+
     async prepare(server, publicKey) {
       const access = await check();
       try {

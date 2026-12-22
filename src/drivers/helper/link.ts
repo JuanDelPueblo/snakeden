@@ -57,6 +57,8 @@ export class Link {
   report: Report | undefined;
   /** Whether there is a line on which a report has arrived. */
   isReady = false;
+  /** The version of Komodo's program that the last update of it couldn't replace. */
+  stuckOn: string | undefined;
   /** The machine has confirmed that nothing of SnakeDen is left on it. */
   hasLeft = false;
   /** Aborted when the machine was removed. */

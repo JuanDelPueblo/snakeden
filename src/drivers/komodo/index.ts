@@ -33,6 +33,8 @@ type Options = {
   machines: MachineEntry[];
   /** Whether something else on this machine warns about full disks. Komodo's own warning is left out then. */
   watchesDisks?: (machineId: string) => boolean;
+  /** Whether something else brings Komodo on this machine to the same version, and warns when it can't. */
+  updatesKomodo?: (machineId: string) => boolean;
   /** Set when new versions are proposed there. Without it, nothing asks for the files of apps. */
   repo?: ConfigRepo;
 };
@@ -63,7 +65,7 @@ export function komodoDriver(
   startingInterval = 5000,
 ): AppsDriver {
   const client = connect(options.url, options.key, options.secret);
-  const { machines, repo, watchesDisks } = options;
+  const { machines, repo, watchesDisks, updatesKomodo } = options;
   const onNews = () => {
     readSoon("apps");
     // Its changes carry the names of apps, which may have been missing.
@@ -72,6 +74,7 @@ export function komodoDriver(
   const reader = createReader(client, machines, onNews, {
     repo,
     watchesDisks,
+    updatesKomodo,
   });
   /** In the time of `performance.now()`, because the clock of a computer can be set back. */
   const due: Record<Part, number> = { apps: 0, automations: 0, config: 0 };

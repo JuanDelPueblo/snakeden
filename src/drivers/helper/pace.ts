@@ -34,4 +34,9 @@ export const realPace = {
   /** A browser waits for these, and its connection ends after two minutes. */
   quickMs: 100 * second,
   leaveMs: minute,
+  /** How often to compare the versions of Komodo on the machines. */
+  versionsMs: 5 * minute,
+  /** How long to wait after an update of it that failed. Each further one doubles that, up to a day. */
+  retryMs: 60 * minute,
+  longestMs: 24 * 60 * minute,
 };

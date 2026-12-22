@@ -44,6 +44,7 @@ beforeEach(() => {
     testDisk: async (disk, length) => void done.push(`test ${disk} ${length}`),
     restart: async () => void done.push("restart"),
     replaceProgram: async () => void done.push("replace"),
+    updatePeriphery: async () => void done.push("update Periphery"),
     removePeriphery: async () => void done.push("remove Periphery"),
     leave: async () => void done.push("leave"),
   };
