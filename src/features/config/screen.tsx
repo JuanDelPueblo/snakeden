@@ -1,27 +1,332 @@
-import { GitCompareArrowsIcon } from "lucide-react";
-import { List, ListRow } from "@/web/components/list.tsx";
-import { EmptyState } from "@/web/components/notes.tsx";
+import { cn } from "cn";
+import {
+  CheckIcon,
+  CircleCheckIcon,
+  GitCompareArrowsIcon,
+  PencilLineIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  Trash2Icon,
+} from "lucide-react";
+import { useId } from "react";
+import type { ConfigChange, ConfigSource } from "@/core/types.ts";
+import { send, useAction } from "@/web/api.ts";
+import { confirm } from "@/web/components/confirm.tsx";
+import { ExpandableRow } from "@/web/components/expandable-row.tsx";
+import { List } from "@/web/components/list.tsx";
+import { EmptyState, ProblemNote } from "@/web/components/notes.tsx";
+import { OperationProgress } from "@/web/components/operation-progress.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
+import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
-import { ListSkeleton } from "@/web/components/skeletons.tsx";
-import { useDen } from "@/web/live.ts";
+import { CardSkeleton } from "@/web/components/skeletons.tsx";
+import { Spinner } from "@/web/components/spinner.tsx";
+import { Button } from "@/web/components/ui/button.tsx";
+import { useDen, useRunningOperation } from "@/web/live.ts";
+import { describeResult } from "@/web/operations.ts";
+import { parseDiff } from "./diff.ts";
+import { DiffView } from "./diff-view.tsx";
+
+/** What gets removed comes first, because nobody should have to look for it. */
+const kinds = ["remove", "add", "change"] as const;
+
+const looks = {
+  remove: {
+    icon: Trash2Icon,
+    tone: "text-destructive",
+    fate: "Will be removed",
+    heading: "Removes",
+    result: "removed",
+  },
+  add: {
+    icon: PlusIcon,
+    tone: "text-primary",
+    fate: "Will be added",
+    heading: "Adds",
+    result: "added",
+  },
+  change: {
+    icon: PencilLineIcon,
+    tone: "text-muted-foreground",
+    fate: "Will be changed",
+    heading: "Changes",
+    result: "changed",
+  },
+};
 
 export default function ConfigScreen() {
-  const configSources = useDen("configSources");
+  const sources = useDen("configSources");
+  // The ones with something to do come first. Otherwise they keep the order of the den.
+  const urgency = ({ problem, changes }: ConfigSource) =>
+    problem ? 0 : changes.length > 0 ? 1 : 2;
   return (
     <>
-      <PageHeader title="Config changes" />
-      <SectionCard title="Sources" padded={false}>
-        {!configSources && <ListSkeleton />}
-        {configSources?.length === 0 && (
-          <EmptyState icon={<GitCompareArrowsIcon />} title="No config" />
-        )}
-        <List>
-          {configSources?.map((one) => (
-            <ListRow key={one.id} title={one.name} />
+      <PageHeader
+        title="Config changes"
+        description="What Git has and your machines don't have yet"
+      />
+      {!sources && <CardSkeleton cards={1} />}
+      {sources?.length === 0 && (
+        <div className="rounded-2xl border bg-card">
+          <EmptyState
+            icon={<GitCompareArrowsIcon />}
+            title="No config from Git"
+          />
+        </div>
+      )}
+      <div className="flex flex-col gap-4">
+        {sources
+          ?.toSorted((a, b) => urgency(a) - urgency(b))
+          .map((source) => (
+            <Source key={source.id} source={source} />
           ))}
-        </List>
-      </SectionCard>
+      </div>
     </>
+  );
+}
+
+function Source({ source }: { source: ConfigSource }) {
+  const { id, name, commit, changes, problem, checkedAt } = source;
+  const operation = useRunningOperation(id);
+  const lastOne = useDen("operations")?.find(
+    ({ target }) => target.kind === "config" && target.id === id,
+  );
+  const check = useAction("/api/config/check");
+  const busy = operation !== undefined || check.pending;
+  const sorted = kinds.flatMap((kind) =>
+    changes.filter((change) => change.kind === kind),
+  );
+  // The changes can be incomplete then, so nobody could agree to them.
+  const canApply = changes.length > 0 && !problem;
+
+  return (
+    <SectionCard
+      title={name}
+      padded={false}
+      description={
+        commit && (
+          <span className="line-clamp-3 [overflow-wrap:anywhere]">
+            <span className="sr-only">Newest commit: </span>
+            <code className="font-mono text-xs">
+              {commit.id.slice(0, 7)}
+            </code>{" "}
+            {commit.message.split("\n", 1)[0]}
+          </span>
+        )
+      }
+    >
+      <div className="flex flex-col gap-3 px-4 pt-1 pb-3">
+        {problem && <ProblemNote>{problem}</ProblemNote>}
+        {!operation && lastOne?.problem && changes.length > 0 && (
+          <ProblemNote title={describeResult(lastOne)}>
+            {lastOne.problem}
+          </ProblemNote>
+        )}
+        {operation && <OperationProgress operation={operation} />}
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <p role="status" className="min-w-0 grow">
+            {changes.length > 0 ? (
+              <span className="font-medium">{summary(changes)}</span>
+            ) : (
+              !problem && (
+                <span className="inline-flex items-center gap-2 font-medium">
+                  <CircleCheckIcon
+                    aria-hidden
+                    className="size-4 text-primary"
+                  />
+                  Nothing to apply
+                </span>
+              )
+            )}
+            {checkedAt && (
+              <span className="block text-muted-foreground">
+                Checked <RelativeTime at={checkedAt} />
+              </span>
+            )}
+          </p>
+          <div className="flex grow flex-wrap gap-2 *:grow sm:grow-0 sm:*:grow-0">
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => check.run({ id })}
+              aria-label={`Check ${name} for changes`}
+            >
+              {check.pending ? <Spinner /> : <RefreshCwIcon />}
+              Check for changes
+            </Button>
+            {canApply && (
+              <Button
+                disabled={busy}
+                onClick={() => askToApply(source)}
+                aria-label={`Apply changes from ${name}`}
+              >
+                <CheckIcon />
+                Apply changes
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+      {changes.length > 0 && (
+        <div className="border-t">
+          <List label={`Changes in ${name}`}>
+            {sorted.map((change) => (
+              <Change
+                key={change.id}
+                change={change}
+                startsOpen={changes.length === 1}
+              />
+            ))}
+          </List>
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+function Change({
+  change: { kind, title, diff },
+  startsOpen,
+}: {
+  change: ConfigChange;
+  startsOpen: boolean;
+}) {
+  const { icon: Icon, tone, fate } = looks[kind];
+  const lines = parseDiff(diff ?? "");
+  const added = lines.filter((line) => line.kind === "add").length;
+  const removed = lines.filter((line) => line.kind === "remove").length;
+  const removes = kind === "remove";
+  const icon = <Icon aria-hidden className={cn("size-4 shrink-0", tone)} />;
+  const detail = (
+    <span className={cn(removes && "font-medium text-destructive")}>
+      {fate}
+    </span>
+  );
+  const look = cn(removes && "bg-destructive-surface/60");
+
+  if (lines.length === 0) {
+    return (
+      <li className={cn("flex min-h-12 items-center gap-3 px-4 py-2", look)}>
+        {icon}
+        <div className="min-w-0 [overflow-wrap:anywhere]">
+          <p className="font-medium">{title}</p>
+          <p className="text-muted-foreground">{detail}</p>
+        </div>
+      </li>
+    );
+  }
+  return (
+    <ExpandableRow
+      icon={icon}
+      title={title}
+      detail={detail}
+      className={look}
+      startsOpen={startsOpen}
+      trailing={
+        <span className="flex gap-2 font-mono text-xs text-muted-foreground">
+          {added > 0 && (
+            <span>
+              <span aria-hidden>+{added}</span>
+              <span className="sr-only">{added} lines added</span>
+            </span>
+          )}
+          {removed > 0 && (
+            <span>
+              <span aria-hidden>−{removed}</span>
+              <span className="sr-only">{removed} lines removed</span>
+            </span>
+          )}
+        </span>
+      }
+    >
+      <div className="px-4 pt-1 pb-4">
+        <DiffView lines={lines} />
+      </div>
+    </ExpandableRow>
+  );
+}
+
+/** "3 changes: 1 removed, 2 added" */
+function summary(changes: ConfigChange[]): string {
+  const parts = kinds.flatMap((kind) => {
+    const count = changes.filter((change) => change.kind === kind).length;
+    return count > 0 ? `${count} ${looks[kind].result}` : [];
+  });
+  return `${changes.length} ${changes.length === 1 ? "change" : "changes"}: ${parts.join(", ")}`;
+}
+
+function askToApply({ id, name, changes }: ConfigSource) {
+  const removals = changes.filter(({ kind }) => kind === "remove").length;
+  confirm({
+    title:
+      changes.length === 1
+        ? `Apply 1 change from ${name}?`
+        : `Apply ${changes.length} changes from ${name}?`,
+    details: <Agreement changes={changes} />,
+    action: removals > 0 ? `Apply and remove ${removals}` : "Apply changes",
+    destructive: removals > 0,
+    run: () =>
+      send("/api/config/apply", {
+        id,
+        seen: changes.map(({ id, kind }) => ({ id, kind })),
+      }),
+  });
+}
+
+/** What the person agrees to, by name. */
+function Agreement({ changes }: { changes: ConfigChange[] }) {
+  return (
+    <div className="flex flex-col gap-3">
+      {kinds.map((kind) => {
+        const titles = changes
+          .filter((change) => change.kind === kind)
+          .map(({ title }) => title);
+        return (
+          titles.length > 0 && (
+            <AgreementGroup key={kind} kind={kind} titles={titles} />
+          )
+        );
+      })}
+    </div>
+  );
+}
+
+function AgreementGroup({
+  kind,
+  titles,
+}: {
+  kind: ConfigChange["kind"];
+  titles: string[];
+}) {
+  const { icon: Icon, tone, heading } = looks[kind];
+  const id = useId();
+  return (
+    <div
+      className={cn(
+        "flex gap-2.5",
+        kind === "remove" && "rounded-xl bg-destructive-surface px-3 py-2.5",
+      )}
+    >
+      <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", tone)} />
+      <div className="min-w-0">
+        <p
+          id={id}
+          className={cn(
+            kind === "remove"
+              ? "font-semibold text-destructive"
+              : "text-muted-foreground",
+          )}
+        >
+          {heading}
+        </p>
+        <ul aria-labelledby={id} className="font-medium">
+          {titles.map((title, index) => (
+            <li key={index} className="[overflow-wrap:anywhere]">
+              {title}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
   );
 }

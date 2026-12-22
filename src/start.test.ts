@@ -225,11 +225,41 @@ test("actions that a target doesn't offer are refused", async () => {
   }
 });
 
+test("config changes that nobody has seen aren't applied", async () => {
+  const seen = [
+    { id: "jellyfin", kind: "change" },
+    { id: "memos", kind: "add" },
+  ];
+  for (const body of [
+    { id: "homelab-config" },
+    { id: "homelab-config", seen },
+    // It was going to be changed when the person looked, and now it would be removed.
+    {
+      id: "homelab-config",
+      seen: [...seen, { id: "old-wiki", kind: "change" }],
+    },
+  ]) {
+    const response = await post("/api/config/apply", body);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      problem:
+        "There are other changes by now. Look at them, then apply again.",
+    });
+  }
+});
+
 test("virtual machines, automations and config changes reach their driver", async () => {
   const requests = [
     post("/api/vms/action", { id: "home-server/debian-test", action: "start" }),
     post("/api/automations/run", { id: "clean-up-images" }),
-    post("/api/config/apply", { id: "homelab-config" }),
+    post("/api/config/apply", {
+      id: "homelab-config",
+      seen: [
+        { id: "jellyfin", kind: "change" },
+        { id: "memos", kind: "add" },
+        { id: "old-wiki", kind: "remove" },
+      ],
+    }),
   ];
   const ids = await Promise.all(
     requests.map(async (request) => {

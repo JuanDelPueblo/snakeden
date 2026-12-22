@@ -38,20 +38,20 @@ Features may import from `src/core` and `src/web`, never from each other or from
 
 Every path except the login and the app shell needs a session. A failed request answers with `{ "problem": "..." }`, a sentence written for people.
 
-| Request                                     | What it does                                                                                            |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `GET /api/health`                           | Answers `{ "ok": true }` without a login                                                                |
-| `GET /api/session`                          | Answers `{ "loggedIn": true }` or `false`, without a login                                              |
-| `POST /api/login`                           | `{ password }`, starts a session                                                                        |
-| `POST /api/logout`                          | Ends the session                                                                                        |
-| `GET /api/events`                           | Streams `state` events with a `Partial<DenState>`                                                       |
-| `POST /api/apps/action`                     | `{ id, action }`, answers with the `Operation`                                                          |
-| `GET /api/apps/logs?id=&lines=`             | Streams `lines` events with `LogLine[]`                                                                 |
-| `POST /api/vms/action`                      | `{ id, action }`, answers with the `Operation`                                                          |
-| `POST /api/automations/run`                 | `{ id }`, answers with the `Operation`                                                                  |
-| `POST /api/config/check`                    | `{ id }` of a config source, answers 204 when the check is done                                         |
-| `POST /api/config/apply`                    | `{ id }` of a config source, answers with the `Operation`                                               |
-| `GET /api/operations?before=&target=&kind=` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have. |
+| Request                                            | What it does                                                                                                                                                                      |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`                                  | Answers `{ "ok": true }` without a login                                                                                                                                          |
+| `GET /api/session`                                 | Answers `{ "loggedIn": true }` or `false`, without a login                                                                                                                        |
+| `POST /api/login`                                  | `{ password }`, starts a session                                                                                                                                                  |
+| `POST /api/logout`                                 | Ends the session                                                                                                                                                                  |
+| `GET /api/events`                                  | Streams `state` events with a `Partial<DenState>`                                                                                                                                 |
+| `POST /api/apps/action`                            | `{ id, action }`, answers with the `Operation`                                                                                                                                    |
+| `GET /api/apps/logs?id=&lines=`                    | Streams `lines` events with `LogLine[]`                                                                                                                                           |
+| `POST /api/vms/action`                             | `{ id, action }`, answers with the `Operation`                                                                                                                                    |
+| `POST /api/automations/run`                        | `{ id }`, answers with the `Operation`                                                                                                                                            |
+| `POST /api/config/check`                           | `{ id }` of a config source, answers 204 when the check is done                                                                                                                   |
+| `POST /api/config/apply`                           | `{ id, seen }`, answers with the `Operation`. `seen` is the list of changes that the person agreed to, as `{ id, kind }`. The den refuses if the source holds another one by now. |
+| `GET /api/operations?before=&target=&kind=&failed` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have.                                                                           |
 
 Both streams send a `heartbeat` event every 20 seconds. A browser that hears nothing for longer has lost the connection and should open a new one. The log stream finishes with an `end` event, or with a `problem` event that holds `{ problem }`. The browser must close it then, because it reconnects otherwise.
 
