@@ -489,3 +489,45 @@ test("only the rows with news are drawn again", async ({ page }) => {
   await tell({ machines: [{ ...machine, online: false }] });
   expect(await redrawn()).toHaveLength(3);
 });
+
+test("a long list opens before all of it is drawn, and Back finds the place in it", async ({
+  page,
+}) => {
+  const apps = Array.from({ length: 200 }, (_, n): App => ({
+    id: `home-server/app-${n}`,
+    machineId: "home-server",
+    name: `App ${n}`,
+    state: "running",
+    services: [],
+    links: [],
+    updateAvailable: false,
+    actions: ["restart", "stop"],
+  }));
+  const say = await speakForDen(page);
+  await logIn(page, "/settings");
+  await say("/api/events", "state", { apps });
+  await page.evaluate(() => {
+    const seen: number[] = [];
+    Object.assign(globalThis, { seen });
+    new MutationObserver(() => {
+      const rows = document.querySelectorAll('[aria-label="Apps"] > li').length;
+      if (rows > 0) seen.push(rows);
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Apps" })
+    .click();
+  const list = page.getByRole("list", { name: "Apps", exact: true });
+  await expect(list.getByRole("listitem")).toHaveCount(200);
+  const seen = await page.evaluate(
+    () => (globalThis as unknown as { seen: number[] }).seen,
+  );
+  expect(seen[0]).toBeLessThan(50);
+
+  const last = page.getByRole("link", { name: "App 150" });
+  await last.click();
+  await expect(title(page, "App 150")).toBeVisible();
+  await page.goBack();
+  await expect(last).toBeInViewport();
+});

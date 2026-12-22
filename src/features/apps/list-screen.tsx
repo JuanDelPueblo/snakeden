@@ -1,5 +1,11 @@
 import { BoxesIcon } from "lucide-react";
-import { useDeferredValue, useMemo, useState } from "react";
+import {
+  startTransition,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useSearchParams } from "wouter";
 import type { App } from "@/core/types.ts";
 import { partsOf } from "@/web/apps.ts";
@@ -18,6 +24,7 @@ import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { useDen } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
+import { cameWithBack } from "@/web/navigation.ts";
 import { AppRow } from "./app-row.tsx";
 import { needsAttention } from "./describe.ts";
 import { searchPattern } from "./log-text.ts";
@@ -35,6 +42,9 @@ const views = {
   },
 };
 type View = keyof typeof views;
+
+/** More than fit on a screen. A phone can need a second for hundreds, so the others follow. */
+const firstRows = 30;
 
 export default function AppsScreen() {
   const apps = useDen("apps");
@@ -76,6 +86,9 @@ function AppList({ apps }: { apps: App[] }) {
   // An app that was just updated stays in the list, or the next one would jump under the finger.
   const [kept, setKept] = useState({ show, ids: new Set<string>() });
   if (kept.show !== show) setKept({ show, ids: new Set() });
+
+  const [isWhole, setIsWhole] = useState(cameWithBack);
+  useEffect(() => startTransition(() => setIsWhole(true)), []);
 
   const machineOf = (app: App) =>
     machines.find(({ id }) => id === app.machineId);
@@ -170,7 +183,7 @@ function AppList({ apps }: { apps: App[] }) {
       <Card>
         {shown.length > 0 ? (
           <List label="Apps">
-            {shown.map((app) => (
+            {(isWhole ? shown : shown.slice(0, firstRows)).map((app) => (
               <AppRow
                 key={app.id}
                 app={app}
