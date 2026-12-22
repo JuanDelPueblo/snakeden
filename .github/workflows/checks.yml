@@ -92,6 +92,8 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build --tag "$IMAGE" .
+      # The same version with the tools that setup.sh needs.
+      - run: docker build --target setup --tag "$IMAGE-setup" .
       - name: Check that it has the licences
         run: |
           docker run --rm --entrypoint grep "$IMAGE" -q "GNU GENERAL PUBLIC LICENSE" LICENSE
@@ -117,3 +119,4 @@ jobs:
         run: |
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE"
+          docker push "$IMAGE-setup"

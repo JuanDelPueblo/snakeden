@@ -48,6 +48,30 @@ test("a machine's own TrueNAS key wins over the shared one", () => {
   expect(settings.sample).toBeUndefined();
 });
 
+test("secrets can come from a file, and the environment wins over it", () => {
+  const { DEN_PASSWORD: _, ...rest } = complete;
+  const files: Record<string, string> = {
+    "/secrets": "DEN_PASSWORD=pass=word 'with' $signs\nKOMODO_KEY=other\n",
+    "/config/machines.toml": machines,
+  };
+  const settings = readSettings(
+    { ...rest, DEN_SECRETS: "/secrets" },
+    (path) => files[path]!,
+  );
+  expect(settings.password).toBe("pass=word 'with' $signs");
+  expect(settings.komodo?.key).toBe("key");
+});
+
+test("a file with secrets that can't be read is a mistake", () => {
+  const read = (path: string) => {
+    if (path === "/secrets") throw new Error("EACCES");
+    return machines;
+  };
+  expect(() =>
+    readSettings({ ...complete, DEN_SECRETS: "/secrets" }, read),
+  ).toThrow("DEN_SECRETS points to /secrets");
+});
+
 test("every mistake is listed at once, with the name of its variable", () => {
   const mistakes = mistakesIn({
     DEN_URL: "den.example.com",

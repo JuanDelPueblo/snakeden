@@ -1,0 +1,88 @@
+name: Setup
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: setup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  debian:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Clean Debian, komodo: 2.4.0 }
+          - { name: Clean Debian with Komodo 2.3, komodo: 2.3.4 }
+          - {
+              name: Debian with Traefik and Komodo,
+              komodo: 2.4.0,
+              start: existing,
+            }
+          - { name: Second machine joins, komodo: 2.4.0, start: machine }
+          - {
+              name: Second machine joins with Komodo 2.3,
+              komodo: 2.3.4,
+              start: machine,
+            }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends qemu-system-x86 qemu-utils xorriso
+          sudo chmod 666 /dev/kvm
+          sudo sysctl net.ipv4.ip_unprivileged_port_start=443
+      - run: bun scripts/setup-test.ts vm ${{ matrix.start }}
+        env:
+          KOMODO_VERSION: ${{ matrix.komodo }}
+
+  parts:
+    name: ${{ matrix.test }} with Komodo ${{ matrix.komodo }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [komodo]
+        komodo: [2.4.0, 2.3.4]
+        include:
+          # Goes from 2.3 to 2.4 by itself.
+          - { test: update, komodo: 2.4.0 }
+          - { test: update-data, komodo: 2.4.0 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      # Setup brings its own Compose, which is newer than the one here.
+      - name: Install Compose 5
+        run: |
+          folder=/usr/local/lib/docker/cli-plugins
+          sudo mkdir -p "$folder"
+          docker create --name compose docker:29-cli
+          sudo docker cp compose:/usr/local/libexec/docker/cli-plugins/docker-compose "$folder/docker-compose"
+          sudo docker compose version
+      # The test reads and writes the folders of the machine, as setup does.
+      - run: sudo --preserve-env=PATH,SETUP_TEST,KOMODO_VERSION env "PATH=$PATH" bun test --timeout 600000 src/setup/${{ matrix.test }}-real.test.ts
+        env:
+          SETUP_TEST: 1
+          KOMODO_VERSION: ${{ matrix.komodo }}

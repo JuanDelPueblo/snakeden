@@ -33,6 +33,7 @@ If the den restarts during an operation, it marks the operation as interrupted a
 | `src/zfs`              | How a ZFS pool becomes a `Pool`. TrueNAS and the helper share it.                                    |
 | `src/helper`           | The program that runs on a machine that joined. See [Machines that join by themselves](machines.md). |
 | `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                           |
+| `src/setup`            | What `setup.sh` starts. [How setup works](setup-internals.md) explains it.                           |
 | `src/web`              | The app shell, the shared components, the live state and the service worker                          |
 | `e2e`                  | Tests in a real browser, run against the sample system                                               |
 
@@ -91,9 +92,13 @@ The den reads its settings from environment variables. The machine list is a TOM
 | `NTFY_URL`, `NTFY_TOKEN`, `NTFY_TOPICS`     | The ntfy server, a read-only token and the topics to follow, separated by commas                                                                         |
 | `GITHUB_TOKEN`                              | A fine-grained token for the repository under `[github]` in the machine list. See [New versions from Git](#new-versions-from-git).                       |
 
+Any of them can also stand in a file, one `NAME=value` on each line without quotes. `DEN_SECRETS` is the path of that file. A variable in the environment wins. Use this for secrets: Komodo shows the environment of a container, also what comes from an `env_file`, to everyone who may see the app there, but it doesn't show the content of a mounted file.
+
 `bun dev` needs none of them. It uses the sample system and the password `snakeden`, and listens only on `localhost`. `SAMPLE` chooses the pretend homelab: `homelab`, `calm` (no problems) or `empty` (a machine with nothing on it).
 
 ## First start
+
+[Set up SnakeDen](setup.md) installs SnakeDen, Komodo and Traefik on a Debian machine with one command. The steps below are the manual way. Use them if your machine or your reverse proxy is a different one. After setup, you only need steps 4 to 6, to add TrueNAS or ntfy. Write the settings from those steps into `/etc/snakeden/secrets/apps/snakeden.env`, and run setup again.
 
 You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that belongs to SnakeDen alone.
 
@@ -118,7 +123,7 @@ Keep these things in mind:
 - Machines that join with "Add machine" are in the database and not in `machines.toml`. [Machines that join by themselves](machines.md) explains them.
 - Komodo 2.3 reports nothing when the Docker of a machine doesn't answer. It says that the machine has no containers and that its apps are down. SnakeDen notices this because Docker always has networks, keeps the apps in an unknown state, and shows an alert. Komodo 2.4 reports the error itself.
 - An update of an app in a swarm counts as done when the swarm has accepted it, because Komodo does not wait for the new version to start. The page of the app shows whether it runs.
-- SnakeDen reads the machine list only when it starts. A deploy does not restart it when only `machines.toml` has changed, so restart the app after a change.
+- SnakeDen reads the machine list only when it starts. A deploy does not restart it when only `machines.toml` has changed, so restart the app after a change. With the stack that setup creates, every deploy restarts SnakeDen.
 - The image runs as user 1000. If you choose another one with `user`, the volume at `/data` must belong to that user.
 - "Apply changes" does what a resource sync does. It writes new config into Komodo, but Komodo starts an app again with it only if the app has `deploy = true` in the sync file. Without that, the app keeps its old config until someone updates it.
 - If Komodo or ntfy have a certificate from an authority of your own, mount the certificate of that authority and set `NODE_EXTRA_CA_CERTS` to its path.
@@ -384,7 +389,7 @@ A browser can replace its subscription by itself. The service worker then tells 
 
 ## The database
 
-`DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file and at `vapid.json`. To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite`, give the copy to the user of the den with `chown 1000:1000 snakeden.sqlite`, and start the den. A `vapid.json` that you copy needs the same owner.
+`DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file, at `vapid.json` and at [`helper-key.json`](machines.md#a-lost-key-of-the-den). To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite`, give the copy to the user of the den with `chown 1000:1000 snakeden.sqlite`, and start the den. A `vapid.json` that you copy needs the same owner.
 
 If `snakeden.sqlite` is missing or empty when the den starts, it copies the backup by itself and says so in its log. A new database would soon replace the last good backup. To begin with an empty database, delete the folder `backup` too.
 
@@ -404,7 +409,7 @@ To change the tables, add an entry to the end of `migrations` in `src/core/datab
 
 ## The image
 
-`bun run build` writes the server and the app to `dist`, and `bun start` runs them with the settings above. The `Dockerfile` puts the same files into an image. The build also collects the licences of the packages that it used in `dist/licenses.txt`, because most of them must be in every copy. If you copy code or data from elsewhere into the sources, add its licence in `scripts/licenses.ts`. Every commit on `main` gets one at `ghcr.io/juandelpueblo/snakeden`, tagged with the full commit id. There is no `latest` tag, so a server always runs a version that someone chose. [`compose.example.yaml`](../compose.example.yaml) shows how to run it. The file system can be read-only. Only the pinned connection to TrueNAS needs `/tmp`, for a private socket that exists for a moment.
+`bun run build` writes the server and the app to `dist`, and `bun start` runs them with the settings above. The `Dockerfile` puts the same files into an image. The build also collects the licences of the packages that it used in `dist/licenses.txt`, because most of them must be in every copy. If you copy code or data from elsewhere into the sources, add its licence in `scripts/licenses.ts`. Every commit on `main` gets one at `ghcr.io/juandelpueblo/snakeden`, tagged with the full commit id. A second image with the tag `COMMIT_ID-setup` also contains the tools for [setup](setup-internals.md), and only `setup.sh` uses it. There is no `latest` tag, so a server always runs a version that someone chose. [`compose.example.yaml`](../compose.example.yaml) shows how to run it. The file system can be read-only. Only the pinned connection to TrueNAS needs `/tmp`, for a private socket that exists for a moment.
 
 ## Fewer concepts than the tools underneath
 

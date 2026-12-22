@@ -8,7 +8,15 @@ export function hideInLog(values: string[]): void {
 export function logError(what: string, error: unknown): void {
   // Bun puts the lines of the program around the mistake first. The stack below tells the same.
   const details = Bun.inspect(error).replace(/^ *(\d+ \|.*|\^)\n/gm, "");
-  let text = `${what}: ${details}`;
-  for (const secret of secrets) text = text.replaceAll(secret, "[hidden]");
-  console.error(text);
+  console.error(hideSecrets(`${what}: ${details}`));
+}
+
+/** For text that goes somewhere else than the log. */
+export function hideSecrets(text: string): string {
+  // The longest first, because one secret may be a part of another.
+  const longestFirst = [...secrets].sort((a, b) => b.length - a.length);
+  for (const secret of longestFirst) {
+    text = text.replaceAll(secret, "[hidden]");
+  }
+  return text;
 }

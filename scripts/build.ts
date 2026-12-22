@@ -77,7 +77,16 @@ const server = await Bun.build({
   // Only the development server imports the page.
   external: ["*.html"],
 });
-builds.push(server);
+
+// The second half of setup. Only the image for setup starts it.
+const setup = await Bun.build({
+  metafile: true,
+  entrypoints: ["src/setup/main.ts"],
+  target: "bun",
+  outdir: "dist",
+  naming: "setup.js",
+});
+builds.push(server, setup);
 
 const files = builds.flatMap(({ metafile }) => Object.keys(metafile!.inputs));
 await Bun.write("dist/licenses.txt", await licensesOf(files));
