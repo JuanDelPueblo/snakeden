@@ -91,6 +91,10 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build --tag "$IMAGE" .
+      - name: Check that it has the licences
+        run: |
+          docker run --rm --entrypoint grep "$IMAGE" -q "GNU GENERAL PUBLIC LICENSE" LICENSE
+          docker run --rm --entrypoint grep "$IMAGE" -q "SIL OPEN FONT LICENSE" dist/licenses.txt
       - name: Check that it starts
         run: |
           docker run --detach --name den \
