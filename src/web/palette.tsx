@@ -21,7 +21,7 @@ import {
 } from "@/web/components/ui/command.tsx";
 import { useDen } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
-import { open as openAddress } from "@/web/navigation.ts";
+import { open as openAddress, useCloseOnBack } from "@/web/navigation.ts";
 import { appPath, machinePath, vmPath } from "@/web/paths.ts";
 import { type Tile, tilesOf } from "@/web/tiles.ts";
 import {
@@ -51,6 +51,7 @@ export default function Palette({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  useCloseOnBack(open, () => onOpenChange(false));
   const [selected, setSelected] = useState("");
   const [search, setSearch] = useState("");
   const all = useEntries();

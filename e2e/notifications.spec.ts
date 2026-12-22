@@ -86,6 +86,52 @@ test("notifications are asked for after a tap, and a device can be renamed and t
   await expect(start).toBeVisible();
 });
 
+test("a device whose notifications ended says so and offers what helps", async ({
+  page,
+}) => {
+  await pretendPush(page);
+  await logIn(page, "/settings");
+  await page.getByRole("button", { name: "Turn on notifications" }).click();
+  const list = page.getByRole("list", { name: "Devices with notifications" });
+  await expect(list).toContainText("This device, added");
+
+  // The browser forgets its subscription, and the push service has told the den.
+  const path = "**/api/notifications/devices";
+  const own = await page.evaluate(() => localStorage.getItem("push-device"));
+  await page.route(path, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const devices = (await response.json()) as { id: string; name: string }[];
+    const ended = ({ id, name }: { id: string; name: string }) =>
+      id === own || name === "Kitchen tablet";
+    await route.fulfill({
+      json: devices.map((one) => (ended(one) ? { ...one, ended: true } : one)),
+    });
+  });
+  await page.reload();
+  const row = list.getByRole("listitem");
+  const here = row.filter({ hasText: "This device no longer gets" });
+  await expect(here).toHaveCount(1);
+  await expect(here.getByRole("switch")).toHaveCount(0);
+  const other = row.filter({ hasText: "Kitchen tablet" });
+  await expect(other).toContainText("No longer gets notifications.");
+  await other.getByRole("button", { name: "Remove Kitchen tablet" }).click();
+  await page
+    .getByRole("alertdialog", { name: "Remove Kitchen tablet?" })
+    .getByRole("button", { name: "Cancel" })
+    .click();
+
+  await here.getByRole("button", { name: "Turn on notifications" }).click();
+  await expect(list).toContainText("This device, added");
+  // The new subscription took the place of the old one. Other tests share the list.
+  const devices = await page.request.get("/api/notifications/devices");
+  const ids = ((await devices.json()) as { id: string }[]).map(({ id }) => id);
+  expect(ids).toContain(
+    await page.evaluate(() => localStorage.getItem("push-device")),
+  );
+  expect(ids).not.toContain(own);
+});
+
 test("logging out turns notifications off on this device", async ({ page }) => {
   await pretendPush(page);
   await logIn(page, "/settings");
@@ -214,7 +260,7 @@ test("the switch of a source stays where it was put", async ({
   isMobile,
 }) => {
   await logIn(page, "/settings");
-  const name = isMobile ? "Finished changes" : "Other alerts";
+  const name = isMobile ? "Changes" : "Other alerts";
   const source = page.getByRole("switch", { name });
   await expect(source).toBeChecked();
   await source.click();

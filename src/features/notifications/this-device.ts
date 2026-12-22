@@ -53,10 +53,17 @@ async function readSubscription(): Promise<PushSubscription | undefined> {
   return (await registration?.pushManager.getSubscription()) ?? undefined;
 }
 
+/** The last id that this browser had, because a browser can forget its subscription when that ends. */
+const storageKey = "push-device";
+export const readLastId = () => localStorage.getItem(storageKey) ?? undefined;
+
 /** The id that this browser has in the list of devices, if it could be in there. */
 export async function readOwnId(): Promise<string | undefined> {
   const subscription = await readSubscription();
-  return subscription && deviceId(subscription.endpoint);
+  if (!subscription) return undefined;
+  const id = await deviceId(subscription.endpoint);
+  localStorage.setItem(storageKey, id);
+  return id;
 }
 
 /**
@@ -66,18 +73,25 @@ export async function readOwnId(): Promise<string | undefined> {
 export async function turnOn(): Promise<PushDevice | undefined> {
   if ((await Notification.requestPermission()) !== "granted") return undefined;
   const { key } = await load<{ key: string }>("/api/notifications/key");
+  const replaces = readLastId();
   const subscription = await subscribe(key);
-  const device: NewDevice = { subscription: subscription.toJSON() };
-  return send<PushDevice>("/api/notifications/devices", device);
+  const path = "/api/notifications/devices";
+  const device = await send<PushDevice>(path, {
+    subscription: subscription.toJSON(),
+    replaces,
+  } satisfies NewDevice);
+  localStorage.setItem(storageKey, device.id);
+  // It keeps the switch that it had before, which may have been off.
+  if (device.push) return device;
+  return send<PushDevice>(`${path}/change`, { id: device.id, push: true });
 }
 
 async function subscribe(key: string): Promise<PushSubscription> {
   const { pushManager } = await navigator.serviceWorker.ready;
   const options = { userVisibleOnly: true, applicationServerKey: key };
   try {
-    // One that was made for another key, for example before the den was set up again, is useless.
-    const old = await pushManager.getSubscription();
-    if (old && !isFor(old, key)) await old.unsubscribe();
+    // Only a browser that gets nothing asks for one, so an old one has ended or is for another key.
+    await (await pushManager.getSubscription())?.unsubscribe();
     return await pushManager.subscribe(options);
   } catch {
     throw new Problem(
@@ -87,19 +101,9 @@ async function subscribe(key: string): Promise<PushSubscription> {
   }
 }
 
-function isFor({ options }: PushSubscription, key: string): boolean {
-  if (!options.applicationServerKey) return false;
-  const bytes = new Uint8Array(options.applicationServerKey);
-  return (
-    btoa(String.fromCharCode(...bytes))
-      .replaceAll("+", "-")
-      .replaceAll("/", "_")
-      .replaceAll("=", "") === key
-  );
-}
-
 /** Stops the messages in the browser itself. Taking it out of the list is a separate step. */
 export async function forgetSubscription(): Promise<void> {
+  localStorage.removeItem(storageKey);
   await (await readSubscription())?.unsubscribe();
 }
 
@@ -119,7 +123,7 @@ async function closeNotifications(): Promise<void> {
 export async function leaveDevices(): Promise<string | undefined> {
   try {
     await closeNotifications();
-    const id = await readOwnId();
+    const id = (await readOwnId()) ?? readLastId();
     if (id === undefined) return undefined;
     // The browser stops first, because that works without a connection.
     await forgetSubscription();

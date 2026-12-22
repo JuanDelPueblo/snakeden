@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { navigate } from "wouter/use-browser-location";
 
 let path = location.pathname;
@@ -33,6 +34,31 @@ export function goBackTo(page: string): boolean {
   if (cameFrom !== page || location.search !== "") return false;
   history.back();
   return true;
+}
+
+/** What TypeScript doesn't know yet. Chromium hands it the Back button of a phone. */
+declare const CloseWatcher:
+  (new () => EventTarget & { destroy: () => void }) | undefined;
+
+/**
+ * Lets Back close what lies over the page. Where the browser can't do that, Back leaves the page, and
+ * what belonged to it goes too.
+ */
+export function useCloseOnBack(open: boolean, close: () => void) {
+  const latest = useRef(close);
+  latest.current = close;
+  useEffect(() => {
+    if (!open) return;
+    const onBack = () => latest.current();
+    const watcher =
+      typeof CloseWatcher === "undefined" ? undefined : new CloseWatcher();
+    watcher?.addEventListener("close", onBack);
+    addEventListener("popstate", onBack);
+    return () => {
+      watcher?.destroy();
+      removeEventListener("popstate", onBack);
+    };
+  }, [open]);
 }
 
 /** Opens a page of the app, or another site in a new tab. */

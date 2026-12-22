@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import fs from "node:fs";
 import { join } from "node:path";
 
 /** Each entry runs once, in this order. Never change or remove one that has been released. */
@@ -61,33 +61,44 @@ const migrations = [
   ) STRICT;`,
 ];
 
+/** An older version of the den can start from this one. The next change of the tables replaces it. */
+const beforeUpdate = "snakeden-before-update.sqlite";
+
 export function openDatabase(folder: string): Database {
-  mkdirSync(folder, { recursive: true });
+  fs.mkdirSync(folder, { recursive: true });
   const database = new Database(join(folder, "snakeden.sqlite"), {
     strict: true,
   });
   database.run("PRAGMA journal_mode = WAL");
   database.run("PRAGMA synchronous = NORMAL");
+  const version = versionOf(database);
+  if (version > 0 && version < migrations.length) {
+    backUp(database, folder, beforeUpdate);
+  }
   migrate(database);
   return database;
 }
 
 export function migrate(database: Database): void {
-  const { user_version: done } = database
-    .query<{ user_version: number }, []>("PRAGMA user_version")
-    .get()!;
+  const done = versionOf(database);
   if (done > migrations.length) {
     throw new Error(
-      "The database was written by a newer version of SnakeDen. Install that version again, or restore an older backup.",
+      "The database was written by a newer version of SnakeDen. Install that version again, or go back to backup/snakeden-before-update.sqlite.",
     );
   }
-  for (const [index, sql] of migrations.entries()) {
-    if (index < done) continue;
-    database.transaction(() => {
-      database.run(sql);
-      database.run(`PRAGMA user_version = ${index + 1}`);
-    })();
-  }
+  if (done === migrations.length) return;
+  // All or none, or the backup of a second try would already have some of them.
+  database.transaction(() => {
+    for (const sql of migrations.slice(done)) database.run(sql);
+    database.run(`PRAGMA user_version = ${migrations.length}`);
+  })();
+}
+
+/** How many migrations the database has. */
+function versionOf(database: Database): number {
+  return database
+    .query<{ user_version: number }, []>("PRAGMA user_version")
+    .get()!.user_version;
 }
 
 /** What to tell people about an error of the database that they can solve, if it is one. */
@@ -99,21 +110,41 @@ export function databaseProblem(error: unknown): string | undefined {
 
 const day = 24 * 60 * 60 * 1000;
 
-/**
- * Writes `backup/snakeden.sqlite` when the last one is older than a day. The live database is spread
- * over several files, so a copy of them taken while the den runs can be broken. This single file
- * never is, because it takes its final name only when it is complete.
- */
+/** Writes `backup/snakeden.sqlite` when the last one is older than a day. */
 export function backUpDaily(database: Database, folder: string): void {
   const backup = join(folder, "backup", "snakeden.sqlite");
   const age =
     Date.now() -
-    (statSync(backup, { throwIfNoEntry: false })?.mtimeMs ?? -Infinity);
-  if (age < day) return;
+    (fs.statSync(backup, { throwIfNoEntry: false })?.mtimeMs ?? -Infinity);
+  // One from the future was written by a clock that was wrong.
+  if (age >= 0 && age < day) return;
+  backUp(database, folder, "snakeden.sqlite");
+}
 
-  mkdirSync(join(folder, "backup"), { recursive: true });
+/**
+ * The live database is spread over several files, so a copy of them taken while the den runs can be
+ * broken. This single file never is, because it takes its final name only when it is complete and on
+ * the disk. SQLite doesn't wait for that by itself.
+ */
+function backUp(database: Database, folder: string, name: string): void {
+  const backups = join(folder, "backup");
+  const backup = join(backups, name);
+  fs.mkdirSync(backups, { recursive: true });
   const unfinished = `${backup}.unfinished`;
-  rmSync(unfinished, { force: true });
+  fs.rmSync(unfinished, { force: true });
   database.query("VACUUM INTO ?").run(unfinished);
-  renameSync(unfinished, backup);
+  flush(unfinished);
+  fs.renameSync(unfinished, backup);
+  // Makes the new name last too.
+  flush(backups);
+}
+
+/** Waits until a file or the names in a folder are on the disk, where a power cut can't undo them. */
+function flush(path: string): void {
+  const file = fs.openSync(path, "r");
+  try {
+    fs.fsyncSync(file);
+  } finally {
+    fs.closeSync(file);
+  }
 }

@@ -53,6 +53,34 @@ test("a page opens although the network changed while it loaded", async ({
   await expect(title(page, "Storage")).toBeVisible();
 });
 
+test("a page that can't be loaded says so and doesn't reload forever", async ({
+  page,
+}) => {
+  await logIn(page);
+  let loads = 0;
+  page.on("load", () => loads++);
+  // The app itself still loads, only the next page doesn't.
+  const needed: string[] = await page.evaluate(() =>
+    performance.getEntriesByType("resource").map(({ name }) => name),
+  );
+  await page.route(/\/assets\/.*\.js$/, (route) =>
+    needed.includes(route.request().url())
+      ? route.continue()
+      : route.abort("connectionaborted"),
+  );
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Storage" })
+    .click();
+  await expect(page.getByText("Couldn't open this page")).toBeVisible();
+  await page.waitForTimeout(2000);
+  expect(loads).toBe(1);
+
+  await page.unrouteAll();
+  await page.getByRole("button", { name: "Reload page" }).click();
+  await expect(title(page, "Storage")).toBeVisible();
+});
+
 test("an address that leads nowhere says so", async ({ page }) => {
   await logIn(page, "/no/such/page");
   await expect(title(page, "Page not found")).toBeVisible();
@@ -112,4 +140,63 @@ test("no page scrolls sideways, even at 200% zoom", async ({
     );
     expect(extra, path).toBeLessThanOrEqual(0);
   }
+});
+
+test("going back takes along what lies over the page", async ({
+  page,
+  isMobile,
+}) => {
+  await logIn(page, "/apps");
+  await page.getByRole("link", { name: "Grafana" }).click();
+  await page.getByRole("button", { name: "Stop app" }).click();
+  const question = page.getByRole("alertdialog", { name: "Stop Grafana?" });
+  await expect(question).toBeVisible();
+  await page.goBack();
+  await expect(title(page, "Apps")).toBeVisible();
+  await expect(question).toBeHidden();
+
+  if (!isMobile) return;
+  await page.getByRole("link", { name: "Grafana" }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "More" })).toBeVisible();
+  await page.goBack();
+  await expect(title(page, "Apps")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "More" })).toBeHidden();
+});
+
+test("the Back button of a phone only closes the dialog", async ({ page }) => {
+  // Only a real phone sends this, so the test stands in for the browser.
+  await page.addInitScript(() => {
+    const open = new Set<EventTarget>();
+    class Watcher extends EventTarget {
+      constructor() {
+        super();
+        open.add(this);
+      }
+      destroy() {
+        open.delete(this);
+      }
+    }
+    const pressBack = () => {
+      const last = [...open].at(-1);
+      if (!last) return history.back();
+      open.delete(last);
+      last.dispatchEvent(new Event("close"));
+    };
+    Object.assign(globalThis, { CloseWatcher: Watcher, pressBack });
+  });
+  const pressBack = () =>
+    page.evaluate(() =>
+      (globalThis as unknown as { pressBack: () => void }).pressBack(),
+    );
+  await logIn(page, "/apps");
+  await page.getByRole("link", { name: "Grafana" }).click();
+  await page.getByRole("button", { name: "Stop app" }).click();
+  const question = page.getByRole("alertdialog", { name: "Stop Grafana?" });
+  await expect(question).toBeVisible();
+  await pressBack();
+  await expect(question).toBeHidden();
+  await expect(title(page, "Grafana")).toBeVisible();
+  await pressBack();
+  await expect(title(page, "Apps")).toBeVisible();
 });

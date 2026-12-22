@@ -7,6 +7,10 @@ import { Choice } from "@/web/components/choice.tsx";
 import { FilterButton } from "@/web/components/filter-button.tsx";
 import { List } from "@/web/components/list.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
+import {
+  AppsOutdatedNote,
+  NoneLoaded,
+} from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { SearchField } from "@/web/components/search-field.tsx";
 import { Card } from "@/web/components/section-card.tsx";
@@ -41,13 +45,17 @@ export default function AppsScreen() {
       ) : (
         <>
           <PageHeader title="Apps" />
-          <Card>
-            {apps ? (
-              <EmptyState icon={<BoxesIcon />} title="No apps yet" />
-            ) : (
+          {apps ? (
+            <NoneLoaded what="apps">
+              <Card>
+                <EmptyState icon={<BoxesIcon />} title="No apps yet" />
+              </Card>
+            </NoneLoaded>
+          ) : (
+            <Card>
               <ListSkeleton rows={8} />
-            )}
-          </Card>
+            </Card>
+          )}
         </>
       )}
     </>
@@ -118,6 +126,7 @@ function AppList({ apps }: { apps: App[] }) {
           </span>
         }
       />
+      <AppsOutdatedNote className="mb-3" />
       {(apps.length > 1 || isFiltered) && (
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <SearchField

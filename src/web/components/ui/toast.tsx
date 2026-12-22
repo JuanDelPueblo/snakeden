@@ -27,7 +27,7 @@ function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
       data-slot="toast-viewport"
       aria-label="Latest messages"
       className={cn(
-        "pointer-events-none fixed inset-x-4 bottom-[calc(var(--bottom-bar)+1rem)] z-50 mx-auto w-auto max-w-sm outline-none sm:right-[calc(var(--docked-panel)+1rem)] sm:left-auto sm:mx-0 sm:w-full",
+        "pointer-events-none fixed inset-x-4 bottom-[calc(var(--bottom-bar)+1rem)] z-50 mx-auto w-auto max-w-sm outline-none [body:has([data-covers-page])_&]:z-60 sm:right-[calc(var(--docked-panel)+1rem)] sm:left-auto sm:mx-0 sm:w-full",
         className,
       )}
       {...props}

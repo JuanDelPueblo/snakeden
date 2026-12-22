@@ -38,6 +38,8 @@ export function useOperationHistory(failedOnly: boolean) {
   const { connected } = useLive();
   const pages = usePages<Operation, string>({
     version: String(failedOnly),
+    // The live state soon drops an operation again, so the pages have to have it by then.
+    revision: live?.[0]?.id,
     enabled: connected,
     load: async (before) => {
       const { operations, more } = await loadPage(failedOnly, before);
@@ -48,7 +50,7 @@ export function useOperationHistory(failedOnly: boolean) {
     },
   });
   const operations = joinHistory(live ?? [], pages.entries ?? [], failedOnly);
-  const isKnown = pages.entries || pages.problem || !connected;
+  const isKnown = pages.entries || pages.problem;
   return {
     ...pages,
     /** Undefined until it is known whether there are any. */

@@ -59,6 +59,8 @@ export type PushDevice = {
   addedAt: string;
   /** Set when the last notification didn't reach it. */
   problem?: string;
+  /** Set when its browser gave the subscription up. Only that browser can turn them on again. */
+  ended?: true;
 };
 
 export type NewDevice = {

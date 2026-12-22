@@ -13,6 +13,10 @@ import { confirm } from "@/web/components/confirm.tsx";
 import { List } from "@/web/components/list.tsx";
 import { EmptyState, ProblemNote } from "@/web/components/notes.tsx";
 import { OperationSteps } from "@/web/components/operation-progress.tsx";
+import {
+  AppsOutdatedNote,
+  NoneLoaded,
+} from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { RelativeTime, useNow } from "@/web/components/relative-time.tsx";
 import { SearchField } from "@/web/components/search-field.tsx";
@@ -28,6 +32,7 @@ import { match } from "@/web/match.ts";
 const path = "/api/automations/run";
 /** Fewer than this fit on a screen or two, so a search would only be in the way. */
 const many = 9;
+const lateMs = 10 * 60_000;
 
 export default function AutomationsScreen() {
   const automations = useDen("automations");
@@ -58,34 +63,42 @@ export default function AutomationsScreen() {
           />
         </div>
       )}
-      <Card>
-        {!found && <ListSkeleton />}
-        {automations?.length === 0 && (
-          <EmptyState icon={<WorkflowIcon />} title="No automations" />
-        )}
-        {automations && automations.length > 0 && found?.length === 0 && (
-          <EmptyState
-            icon={<WorkflowIcon />}
-            title="No automations match"
-            action={
-              <Button variant="outline" onClick={() => setSearch("")}>
-                Show all automations
-              </Button>
-            }
-          />
-        )}
-        {found && found.length > 0 && (
-          <List label="Automations">
-            {found.map((one) => (
-              <AutomationRow
-                key={one.id}
-                automation={one}
-                operations={operations}
+      {automations?.length === 0 ? (
+        <NoneLoaded what="automations">
+          <Card>
+            <EmptyState icon={<WorkflowIcon />} title="No automations" />
+          </Card>
+        </NoneLoaded>
+      ) : (
+        <>
+          <AppsOutdatedNote className="mb-3" />
+          <Card>
+            {!found && <ListSkeleton />}
+            {found?.length === 0 && (
+              <EmptyState
+                icon={<WorkflowIcon />}
+                title="No automations match"
+                action={
+                  <Button variant="outline" onClick={() => setSearch("")}>
+                    Show all automations
+                  </Button>
+                }
               />
-            ))}
-          </List>
-        )}
-      </Card>
+            )}
+            {found && found.length > 0 && (
+              <List label="Automations">
+                {found.map((one) => (
+                  <AutomationRow
+                    key={one.id}
+                    automation={one}
+                    operations={operations}
+                  />
+                ))}
+              </List>
+            )}
+          </Card>
+        </>
+      )}
     </>
   );
 }
@@ -201,19 +214,29 @@ function AutomationRow({
 }
 
 function Next({
-  automation: { nextRunAt, schedule },
+  automation: { nextRunAt, running, schedule },
 }: {
   automation: Automation;
 }) {
   const now = useNow();
+  // By now, something has kept it from starting, or nobody has heard that it did.
+  const isLate = !running && nextRunAt && now - Date.parse(nextRunAt) > lateMs;
   return (
     <div className="min-w-0">
       {nextRunAt && (
         <p>
-          Runs{" "}
-          <time dateTime={nextRunAt} title={formatDate(nextRunAt)}>
-            {formatUpcoming(Date.parse(nextRunAt), now)}
-          </time>
+          {isLate ? (
+            <>
+              Was due <RelativeTime at={nextRunAt} />
+            </>
+          ) : (
+            <>
+              Runs{" "}
+              <time dateTime={nextRunAt} title={formatDate(nextRunAt)}>
+                {formatUpcoming(Date.parse(nextRunAt), now)}
+              </time>
+            </>
+          )}
         </p>
       )}
       {(schedule || !nextRunAt) && (

@@ -144,7 +144,7 @@ The den collects news in an inbox and sends it to the browsers that asked for it
 | `critical`     | Critical alerts from any system                                         |
 | `alerts`       | All other alerts                                                        |
 | `machines`     | Machines that go offline or return, and connections that fail or return |
-| `operations`   | Changes that failed, and changes that took two minutes or more          |
+| `operations`   | Changes that failed, took two minutes or more, or are stuck             |
 | `automations`  | Automations that failed when nobody started them in SnakeDen            |
 | `topic:<name>` | Every message on that topic                                             |
 
@@ -158,6 +158,7 @@ Every event has a key. News with the same key changes the entry in the inbox and
 - A system that does not answer cannot end its alerts.
 - A resolved problem is marked as read, and its notification changes without a sound. Only the return of a machine makes one.
 - A change that fails within 30 seconds goes only to the inbox, because whoever started it has seen it fail.
+- A change that takes longer than its time limit gives one notification. Its end replaces that one, however old the change is by then.
 - While an app is being changed, and for three minutes after that, no alert about it counts. If the change failed, an alert that began by then goes only to the inbox, because it has the same cause.
 - An automation gives one notification for each failed run. Failures from before the last 24 hours are left out, so the first start of the den doesn't repeat old ones. A run that was started in SnakeDen is reported as a change instead.
 - When the clock jumps, everything starts to last anew. A new time neither makes an outage look long nor hides one.
@@ -178,7 +179,7 @@ The emoji short codes come from [gemoji](https://github.com/github/gemoji) (MIT 
 
 The first start writes a key pair to `vapid.json` in `DEN_DATA`. Every subscription is tied to that pair, so include the file in your backups. A second den can use the same pair: copy the file to its `DEN_DATA` before its first start.
 
-Messages wait in a queue on disk. The den keeps trying for one day, or for three days if the message is critical. A message says what its entry says at the moment of sending, and is dropped if someone has read the entry in the meantime. A device disappears from the list when its push service answers that the subscription has ended.
+Messages wait in a queue on disk. The den keeps trying for one day, or for three days if the message is critical. A message says what its entry says at the moment of sending, and is dropped if someone has read the entry in the meantime. When the push service answers that a subscription has ended, the den sends nothing more to that device. It stays in the list, or its owner would never learn that it hears nothing, until someone removes it or turns notifications on again there.
 
 The den sends requests to an address that a browser names. So that nobody can point it at the home network, `endpoint.ts` allows only the push services of Google, Mozilla, Microsoft and Apple. If a browser moves to a new one, add it there.
 
@@ -203,7 +204,7 @@ Requests without an answer return status 204.
 
 The live state has `notifications: { unread, revision }`. `unread` is for the badge. `revision` grows with every change to the inbox, so a screen that shows the inbox asks for its page again when it changes.
 
-A browser finds itself in the list of devices with `deviceId(subscription.endpoint)`. If it has a subscription but is not in the list, someone removed it from another device, so its notifications are off.
+A browser finds itself in the list of devices with `deviceId(subscription.endpoint)`. If it has a subscription but is not in the list, someone removed it from another device, so its notifications are off. It also remembers its last id, because a browser can forget a subscription that has ended.
 
 ### In the service worker
 
@@ -212,6 +213,15 @@ A browser finds itself in the list of devices with `deviceId(subscription.endpoi
 ## The database
 
 `DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file and at `vapid.json`. To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite` and start the den.
+
+When a new version changes the tables, it first writes `backup/snakeden-before-update.sqlite`. That file stays until another version changes the tables again. An older version of SnakeDen refuses a database that a newer one has changed. To go back to it:
+
+1. Stop the den.
+2. Delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`.
+3. Copy `backup/snakeden-before-update.sqlite` to `snakeden.sqlite`.
+4. Deploy the older version with `bun run deploy COMMIT_ID`.
+
+The history and the notifications from after the update are lost. The daily backup may already have the new tables, so it does not help here.
 
 To change the tables, add an entry to the end of `migrations` in `src/core/database.ts`.
 

@@ -3,14 +3,19 @@ import type { Capability } from "@/core/types.ts";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { useDen } from "@/web/live.ts";
-import { findOutdated, type Outdated } from "@/web/problems.ts";
+import {
+  findOutdated,
+  type Outdated,
+  useAppsOutdated,
+} from "@/web/problems.ts";
 
 /** Says that what follows is how it was, and since when. */
 export function OutdatedNote({
   machine,
   outdated: { reason, seenAt, problem },
 }: {
-  machine: string;
+  /** Leave it out for what comes from no single machine, such as the list of all apps. */
+  machine?: string;
   outdated: Outdated;
 }) {
   return (
@@ -18,7 +23,7 @@ export function OutdatedNote({
       title={
         reason === "offline"
           ? `${machine} is offline`
-          : `Couldn't load what is new on ${machine}`
+          : `Couldn't load what is new${machine ? ` on ${machine}` : ""}`
       }
     >
       {problem}{" "}
@@ -29,6 +34,35 @@ export function OutdatedNote({
       ) : (
         "This may be old."
       )}
+    </ProblemNote>
+  );
+}
+
+/** The same for everything that comes with the apps. */
+export function AppsOutdatedNote({ className }: { className?: string }) {
+  const outdated = useAppsOutdated();
+  if (!outdated) return null;
+  return (
+    <div className={className}>
+      <OutdatedNote outdated={outdated} />
+    </div>
+  );
+}
+
+/** Shows its children, which say that there are no apps or the like, only where that is true. */
+export function NoneLoaded({
+  what,
+  children,
+}: {
+  /** For example "automations". */
+  what: string;
+  children: ReactNode;
+}) {
+  const outdated = useAppsOutdated();
+  if (!outdated) return children;
+  return (
+    <ProblemNote title={`Couldn't load ${what}`}>
+      {outdated.problem}
     </ProblemNote>
   );
 }

@@ -134,30 +134,34 @@ function offer(registration: ServiceWorkerRegistration) {
   });
 }
 
+const reloadedKey = "reloaded-for-part";
+
 /**
- * Loads a part of the app that wasn't needed at first. If an update has removed it, this page is of an
- * old version, so it moves to the new one.
+ * Loads a part of the app that wasn't needed at first. It can fail because an update has removed the
+ * file, or because a phone changed networks. Chromium can remember a failed file for as long as the page
+ * is open, so asking again isn't enough, and only a reload helps in both cases.
  */
 export async function loadPart<T>(load: () => Promise<T>): Promise<T> {
   try {
     return await load();
-  } catch {
-    if (await isOutdated()) {
-      location.reload();
-      return new Promise(() => {});
+  } catch (error) {
+    if (!(await isReachable())) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      // A reload would replace the page by the browser's own error.
+      if (!(await isReachable())) throw error;
     }
-    // A phone that changes networks breaks off everything that is under way.
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    return load();
+    // If the last reload didn't help, another one won't either.
+    const last = Number(sessionStorage.getItem(reloadedKey));
+    if (Math.abs(Date.now() - last) < 10_000) throw error;
+    sessionStorage.setItem(reloadedKey, String(Date.now()));
+    location.reload();
+    return new Promise(() => {});
   }
 }
 
-/** Whether a reload would bring another version. Without this, a reload could repeat forever. */
-async function isOutdated(): Promise<boolean> {
+async function isReachable(): Promise<boolean> {
   try {
-    const response = await fetch("/");
-    if (!response.ok || !version) return false;
-    return !(await response.text()).includes(`data-version="${version}"`);
+    return (await fetch("/", { cache: "no-store" })).ok;
   } catch {
     return false;
   }

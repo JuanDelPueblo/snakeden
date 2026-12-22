@@ -14,6 +14,7 @@ import {
   SheetTitle,
 } from "@/web/components/ui/sheet.tsx";
 import { useDen } from "@/web/live.ts";
+import { useCloseOnBack } from "@/web/navigation.ts";
 import { useProblems } from "@/web/problems.ts";
 import {
   isCurrent,
@@ -151,6 +152,7 @@ function AttentionCount({ className }: { className?: string }) {
 export function BottomBar() {
   const [path] = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
+  useCloseOnBack(moreOpen, () => setMoreOpen(false));
   const visible = visibleSections(useDen("machines"));
   const sections = visible.filter(({ href }) => phoneSections.includes(href));
   const more = [

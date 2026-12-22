@@ -39,6 +39,7 @@ type DeviceRow = {
   id: string;
   name: string;
   push: number;
+  /** Empty once the browser has given it up. */
   subscription: string;
   created_at: number;
   problem: string | null;
@@ -69,6 +70,8 @@ export class Push {
   private timer: Timer | undefined;
   private sending = false;
   private stopped = false;
+  /** Jobs that were sent, but can't leave the queue yet because the disk is full. */
+  private readonly sent = new Set<string>();
 
   constructor(private readonly options: PushOptions) {}
 
@@ -86,7 +89,8 @@ export class Push {
       .query(
         `INSERT INTO push_queue
           (device_id, key, notification_id, quiet, queued_at, attempts, due_at)
-        SELECT id, $key, $id, $quiet, $now, 0, $now FROM push_devices WHERE push = 1
+        SELECT id, $key, $id, $quiet, $now, 0, $now FROM push_devices
+          WHERE push = 1 AND subscription <> ''
         ON CONFLICT (device_id, key) DO UPDATE SET
           notification_id = excluded.notification_id,
           quiet = min(quiet, excluded.quiet),
@@ -178,6 +182,11 @@ export class Push {
   /** Sends right away, past the queue and all switches, and throws when it doesn't work. */
   async test(id: string): Promise<void> {
     const device = this.need(id);
+    const ended = new Problem(
+      `${device.name} no longer accepts notifications. Turn them on again on that device.`,
+      410,
+    );
+    if (device.subscription === "") throw ended;
     const outcome = await this.send(
       device,
       {
@@ -197,11 +206,8 @@ export class Push {
       return;
     }
     if (outcome.kind === "gone") {
-      this.remove(id);
-      throw new Problem(
-        `${device.name} no longer accepts notifications. Turn them on again on that device.`,
-        410,
-      );
+      this.end(id);
+      throw ended;
     }
     throw new Problem(
       outcome.kind === "refused"
@@ -229,6 +235,16 @@ export class Push {
       );
     }
     return device;
+  }
+
+  /** Keeps the device in the list, or its owner would never learn that it hears nothing. */
+  private end(id: string): void {
+    this.database
+      .query(
+        "UPDATE push_devices SET subscription = '', problem = NULL WHERE id = ?",
+      )
+      .run(id);
+    this.forgetQueue(id);
   }
 
   private forgetQueue(id: string): void {
@@ -289,7 +305,7 @@ export class Push {
     // Something resolved is read too, but then the device must learn that it is over.
     const isNews = entry && (!entry.read || entry.resolvedAt);
     const leftMs = entry ? job.queued_at + keepMs[entry.level] - Date.now() : 0;
-    if (!device || !isNews) return this.finish(job);
+    if (!device?.subscription || !isNews) return this.finish(job);
     if (leftMs <= 0) {
       this.setProblem(
         device.id,
@@ -303,15 +319,21 @@ export class Push {
       this.options.inbox().unread(),
       job.quiet === 1,
     );
-    const outcome = await this.send(device, message, leftMs);
+    const name = `${job.device_id} ${job.queued_at} ${job.key}`;
+    const outcome: Outcome = this.sent.has(name)
+      ? { kind: "sent" }
+      : await this.send(device, message, leftMs);
     // The database may be closed by now.
     if (this.stopped) return;
     switch (outcome.kind) {
       case "sent":
+        this.sent.add(name);
         this.setProblem(device.id, null);
-        return this.finish(job);
+        this.finish(job);
+        this.sent.delete(name);
+        return;
       case "gone":
-        return this.remove(device.id);
+        return this.end(device.id);
       case "refused":
         logError(
           `The push service refused a message for ${device.name}`,
@@ -444,5 +466,6 @@ function toDevice(row: DeviceRow): PushDevice {
     push: row.push === 1,
     addedAt: new Date(row.created_at).toISOString(),
     problem: row.problem ?? undefined,
+    ended: row.subscription === "" || undefined,
   };
 }

@@ -17,6 +17,7 @@ import { RowTime } from "@/web/components/list.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
+import { useIsLost } from "@/web/connection-note.tsx";
 import { useDen, useLive } from "@/web/live.ts";
 import { ClockTime, Days, LoadMore } from "./days.tsx";
 import { usePages } from "./pages.ts";
@@ -25,6 +26,7 @@ import { usePages } from "./pages.ts";
 export function Inbox() {
   const [source, setSource] = useState("");
   const { connected } = useLive();
+  const isLost = useIsLost();
   const count = useDen("notifications");
   const readAll = useAction("/api/notifications/read-all");
   const pages = usePages<Notification, string>({
@@ -52,6 +54,7 @@ export function Inbox() {
         <Button
           variant="ghost"
           disabled={!hasUnread || readAll.pending}
+          focusableWhenDisabled
           onClick={() => readAll.run(source ? { source } : {})}
           className="-mr-2"
         >
@@ -59,8 +62,8 @@ export function Inbox() {
           Mark all as read
         </Button>
       </div>
-      {!entries && !pages.problem && connected && <ListSkeleton />}
-      {!entries && !connected && (
+      {!entries && !pages.problem && !isLost && <ListSkeleton />}
+      {!entries && isLost && (
         <EmptyState
           icon={<CloudOffIcon />}
           title="Messages need a connection"

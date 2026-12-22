@@ -55,7 +55,7 @@ export class Notifications {
 
   /** Watches the den's state and sends what waits, until `signal` aborts. */
   start(
-    { state }: Pick<Den, "state">,
+    { state, operations }: Den,
     topics: string[],
     signal: AbortSignal,
   ): void {
@@ -64,7 +64,11 @@ export class Notifications {
     this.tell(this.count);
     this.push.start(signal);
 
-    const watcher = new Watcher(this.inbox);
+    const watcher = new Watcher(
+      this.inbox,
+      (targetId) =>
+        operations.page({ targetId, targetKind: "automation" }).operations,
+    );
     const timer = setInterval(() => {
       try {
         watcher.look(state.read(), Date.now());

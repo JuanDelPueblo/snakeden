@@ -1,6 +1,12 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync, utimesSync } from "node:fs";
+import { expect, spyOn, test } from "bun:test";
+import fs, {
+  mkdtempSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  utimesSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { backUpDaily, openDatabase } from "./database.ts";
@@ -30,8 +36,77 @@ test("the backup is one complete file, replaced after a day", () => {
   utimesSync(backup, yesterday, yesterday);
   backUpDaily(database, folder);
   expect(countIn(backup)).toEqual({ n: 2 });
+
+  // The clock was a year ahead when this one was written.
+  add("3");
+  const nextYear = Date.now() / 1000 + 365 * 24 * 60 * 60;
+  utimesSync(backup, nextYear, nextYear);
+  backUpDaily(database, folder);
+  expect(countIn(backup)).toEqual({ n: 3 });
   expect(readdirSync(join(folder, "backup"))).toEqual(["snakeden.sqlite"]);
 
+  database.close();
+  rmSync(folder, { recursive: true });
+});
+
+test("the database from before an update stays until the next update", () => {
+  const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
+  const kept = join(folder, "backup", "snakeden-before-update.sqlite");
+  const versionOf = (path: string) => {
+    using copy = new Database(path, { readonly: true });
+    return copy.query("PRAGMA user_version").get();
+  };
+  openDatabase(folder).close();
+  // There is nothing to go back to from the first version.
+  expect(readdirSync(folder)).not.toContain("backup");
+
+  // This is what the first version wrote.
+  rmSync(join(folder, "snakeden.sqlite"));
+  const old = new Database(join(folder, "snakeden.sqlite"));
+  old.run(`CREATE TABLE operations (
+    id TEXT PRIMARY KEY,
+    target_kind TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    operation TEXT NOT NULL
+  ) STRICT`);
+  old.run("PRAGMA user_version = 1");
+  old.close();
+
+  const database = openDatabase(folder);
+  backUpDaily(database, folder);
+  database.close();
+  expect(versionOf(join(folder, "snakeden.sqlite"))).not.toEqual({
+    user_version: 1,
+  });
+  expect(versionOf(kept)).toEqual({ user_version: 1 });
+  openDatabase(folder).close();
+  expect(versionOf(kept)).toEqual({ user_version: 1 });
+  rmSync(folder, { recursive: true });
+});
+
+test("a backup is on the disk before it replaces the last one", () => {
+  const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
+  const database = openDatabase(folder);
+  const events: string[] = [];
+  const { fsyncSync, renameSync } = fs;
+  const flush = spyOn(fs, "fsyncSync").mockImplementation((file) => {
+    events.push(`flush ${readlinkSync(`/proc/self/fd/${file}`)}`);
+    fsyncSync(file);
+  });
+  const rename = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+    events.push("replace");
+    renameSync(from, to);
+  });
+  backUpDaily(database, folder);
+  flush.mockRestore();
+  rename.mockRestore();
+  const backup = join(folder, "backup");
+  expect(events).toEqual([
+    `flush ${backup}/snakeden.sqlite.unfinished`,
+    "replace",
+    `flush ${backup}`,
+  ]);
   database.close();
   rmSync(folder, { recursive: true });
 });
