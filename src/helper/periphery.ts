@@ -5,7 +5,6 @@ import {
   type KeyObject,
 } from "node:crypto";
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -149,7 +148,9 @@ export async function startPeriphery(
     await download(version);
   }
   await removeContainer(place);
+  // What is left of an update has nothing to come back to.
   await removeContainer(beforeOf(place));
+  rmSync(filesIn(place).before, { force: true });
   await runContainer({ coreUrl, version, server }, place);
   await waitUntilConnected(coreUrl, place);
 }
@@ -159,7 +160,11 @@ const hasImage = async (version: string) =>
 
 async function download(version: string): Promise<void> {
   needed(
-    await docker("pull", "--quiet", `${image}:${version}`),
+    // One that hangs would keep everything else on this machine waiting.
+    await run(
+      ["docker", "pull", "--quiet", `${image}:${version}`],
+      20 * 60_000,
+    ),
     `Couldn't download Periphery ${version}.`,
   );
 }
@@ -260,7 +265,7 @@ export async function updatePeriphery(
   step("Waiting until the new version connects");
   const { key, before } = filesIn(place);
   const old = beforeOf(place);
-  copyFileSync(key, before);
+  writeSafely(before, readFileSync(key, "utf8"));
   needed(await docker("stop", place.container), "Couldn't stop Periphery.");
   needed(
     await docker("rename", place.container, old.container),
@@ -270,9 +275,8 @@ export async function updatePeriphery(
     await runContainer({ ...access, version }, place);
     await waitUntilConnected(access.coreUrl, place);
   } catch (error) {
-    // Once the new one has logged in, Komodo refuses the old one for good.
-    if (!(await hasConnected(place))) {
-      console.error("The new Periphery didn't connect:", error);
+    console.error("The new Periphery didn't connect:", error);
+    if (!(await keepNew(place))) {
       await goBack(place);
       throw new HelperProblem(
         "The new version couldn't connect to Komodo, so the old one is back.",
@@ -289,20 +293,40 @@ export const needsRepair = (place = machine) =>
 /** Ends an update that was cut off, for example by a power failure. */
 export async function repairPeriphery(place = machine): Promise<void> {
   if (!needsRepair(place)) return;
-  if ((await exists(beforeOf(place))) && !(await hasConnected(place))) {
-    await goBack(place);
+  if (await exists(beforeOf(place))) {
+    if (await exists(place)) {
+      // It may be about to log in, for example when Docker has just started it again.
+      await docker("start", place.container);
+      const { coreUrl } = await accessOf(place);
+      await waitUntilConnected(coreUrl, place).catch(() => {});
+    }
+    if (!(await keepNew(place))) return goBack(place);
   } else {
-    await docker("start", place.container);
-    await dropBefore(place);
+    // The old one was stopped and still has its name, or the new one has already taken its place.
+    needed(await docker("start", place.container), "Couldn't start Periphery.");
   }
+  await dropBefore(place);
+}
+
+/**
+ * Whether the new one has logged in. Komodo refuses the old one from then on for good, so this first makes
+ * sure that the new one can't do it a moment later.
+ */
+async function keepNew(place: Place): Promise<boolean> {
+  await docker("stop", place.container);
+  if (!(await hasConnected(place))) return false;
+  needed(await docker("start", place.container), "Couldn't start Periphery.");
+  return true;
 }
 
 async function goBack(place: Place): Promise<void> {
   const { key, before } = filesIn(place);
   const old = beforeOf(place);
-  await removeContainer(place);
   // The new one may have changed its key.
-  copyFileSync(before, key);
+  const kept = readFileSync(before, "utf8");
+  if (!kept) throw new HelperProblem("The copy of the key is empty.");
+  await removeContainer(place);
+  writeSafely(key, kept);
   needed(
     await docker("rename", old.container, place.container),
     "Couldn't bring the old Periphery back.",
@@ -442,7 +466,7 @@ async function findAnother({ container }: Place): Promise<string | undefined> {
     return `This machine already has a Periphery in the container ${other[0]}. Remove it first if you don't need it.`;
   }
   const unit = "periphery.service";
-  if (find("systemctl") && (await run("systemctl", "is-active", unit)).ok) {
+  if (find("systemctl") && (await run(["systemctl", "is-active", unit])).ok) {
     return `This machine already has a Periphery that runs as ${unit}. Remove it first if you don't need it.`;
   }
   return undefined;
@@ -479,10 +503,14 @@ type Result = { ok: boolean; out: string; error: string };
 
 const find = (program: string) =>
   Bun.which(program, { PATH: process.env.PATH ?? "" });
-const docker = (...options: string[]) => run("docker", ...options);
+const docker = (...options: string[]) => run(["docker", ...options]);
 
-async function run(program: string, ...rest: string[]): Promise<Result> {
+async function run(
+  [program = "", ...rest]: string[],
+  timeout?: number,
+): Promise<Result> {
   const child = Bun.spawn([find(program) ?? program, ...rest], {
+    timeout,
     stdin: "ignore",
     stderr: "pipe",
     env: { ...process.env, LC_ALL: "C" },

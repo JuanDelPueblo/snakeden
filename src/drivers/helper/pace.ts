@@ -36,6 +36,9 @@ export const realPace = {
   leaveMs: minute,
   /** How often to compare the versions of Komodo on the machines. */
   versionsMs: 5 * minute,
+  /** How long one of these may take, and how long it may wait for a lost line. */
+  updateMs: 30 * minute,
+  updateAwayMs: 5 * minute,
   /** How long to wait after an update of it that failed. Each further one doubles that, up to a day. */
   retryMs: 60 * minute,
   longestMs: 24 * 60 * minute,

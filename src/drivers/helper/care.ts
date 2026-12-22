@@ -207,14 +207,23 @@ export function helperCare(options: CareOptions): {
       timeoutMs,
       async (progress) => {
         const before = link.report?.periphery;
+        link.isUpdating = true;
         try {
           await run(progress);
-          link.stuckOn = undefined;
+          // The last report came before the end of the change.
+          if (before && link.report?.periphery === before) {
+            throw new Problem(
+              `Komodo told ${link.name} an older version than SnakeDen. Check that KOMODO_HOST in Komodo leads to the same Komodo.`,
+            );
+          }
+          link.setStuck(undefined);
           resolve("updated");
         } catch (error) {
-          link.stuckOn = before;
+          link.setStuck(before);
           resolve("failed");
           throw error;
+        } finally {
+          link.isUpdating = false;
         }
       },
       true,
@@ -583,10 +592,22 @@ export function helperCare(options: CareOptions): {
             !preparing.has(id) &&
             machines.find(id)?.joined === true,
           update: (link) =>
-            updateKomodo(link, (progress) =>
-              send(link, progress, "Asking Komodo for its version", {
-                kind: "update-periphery",
-              }),
+            updateKomodo(
+              link,
+              (progress) =>
+                link.request(
+                  { kind: "update-periphery" },
+                  {
+                    ...changing(
+                      link,
+                      progress,
+                      "Asking Komodo for its version",
+                    ),
+                    // Others wait for the end of this.
+                    limitMs: pace.updateMs,
+                    awayMs: pace.updateAwayMs,
+                  },
+                ).done,
             ),
           pace,
         },

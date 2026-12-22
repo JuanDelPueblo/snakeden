@@ -155,8 +155,19 @@ export class Watcher {
         .flatMap((connection) => this.connectionProblem(connection, machines)),
       ...alerts
         .filter(
-          ({ machineId, appId }) =>
-            !this.isSettling(machineId, now) && !this.isSettling(appId, now),
+          ({ machineId, appId, offline }) =>
+            !this.isSettling(machineId, now) &&
+            !this.isSettling(appId, now) &&
+            // What starts apps there is being replaced.
+            !(
+              offline &&
+              operations.some(
+                ({ status, action, target }) =>
+                  status === "running" &&
+                  action === "update-periphery" &&
+                  target.id === machineId,
+              )
+            ),
         )
         .map((alert) => ({
           ...alertProblem(alert),
