@@ -188,7 +188,7 @@ SnakeDen decides when a machine updates. The timer of bootc that updates and res
 
 Docker starts after the pools are mounted. If a pool is missing, a unit makes the folder where it belongs immutable. An app that has its data there then fails to start, instead of making an empty folder and beginning anew. The other apps start. When the pool is back, start the app again, because Docker doesn't try again by itself. If another pool was open in the meantime, ZFS has forgotten the missing one, and it has to be imported again by name.
 
-The list of pools that ZFS keeps is in `/etc`, which goes back together with the system. The image therefore saves a copy in `/var/lib/snakeden` at each shutdown, and uses it when it's newer.
+The list of pools that ZFS keeps is in `/etc`, which goes back together with the system. The image therefore saves a copy in `/var/lib/snakeden` at each shutdown, and uses it when it's newer. It also notes the names of the pools there. After an update, the new version must open all of them. A pool that was imported without `-o cachefile=/etc/zfs/zpool.cache` is open only until the next restart, and isn't missed then.
 
 SSH waits until the pools are open. That order comes from OpenZFS and is the same on Debian. A pool that takes minutes to open keeps the machine away for that long.
 
@@ -238,20 +238,20 @@ Build with `--build-arg MODULE_KEY=lasting --secret id=module_key,src=module.key
 
 Measured in virtual machines with four processors and 6 GB of memory on GitHub's computers. The registry was on the same computer, so the time for a download says little about a real one.
 
-| What                                                     | Result                                                       |
-| -------------------------------------------------------- | ------------------------------------------------------------ |
-| Build of the image                                       | About 7 minutes, half of it for ZFS                          |
-| Size of the image, compressed                            | 1.1 GB, of which the base is 0.9 GB                          |
-| Used on the system disk with one version                 | 2.1 GB                                                       |
-| Download for an update after a week, with another kernel | 646 MB, of which about 410 MB are changes in the base        |
-| Restart until SSH answers                                | 11 to 21 seconds, once 125 seconds without a known reason    |
-| Restart into an update until SSH answers                 | 16 to 21 seconds                                             |
-| Installation on an empty disk                            | 45 to 81 seconds                                             |
-| Pool and app back on a new system disk                   | 7 to 9 seconds after `zpool import`, with two commands       |
-| Back from an update without ZFS, by itself               | 59 to 75 seconds                                             |
-| Back from an update that can't start, by itself          | About 125 seconds                                            |
-| ISO                                                      | 1.9 GB, built in 6 to 8 minutes, installed in 2 to 3 minutes |
-| Running Debian replaced by the image                     | About 100 seconds, download and restart included             |
+| What                                                     | Result                                                    |
+| -------------------------------------------------------- | --------------------------------------------------------- |
+| Build of the image                                       | About 7 minutes, half of it for ZFS                       |
+| Size of the image, compressed                            | 1.1 GB, of which the base is 0.9 GB                       |
+| Used on the system disk with one version                 | 2.1 GB                                                    |
+| Download for an update after a week, with another kernel | 646 MB, of which about 410 MB are changes in the base     |
+| Restart until SSH answers                                | 11 to 21 seconds, once 125 seconds without a known reason |
+| Restart into an update until SSH answers                 | 16 to 21 seconds                                          |
+| Installation on an empty disk                            | 45 to 81 seconds                                          |
+| Pool and app back on a new system disk                   | 6 to 9 seconds after `zpool import`, with two commands    |
+| Back from an update without ZFS, by itself               | 59 to 78 seconds, and 78 without SSH                      |
+| Back from an update that can't start, by itself          | 125 to 131 seconds                                        |
+| ISO                                                      | 1.9 GB, built in 6 to 8 minutes, installed in 2 minutes   |
+| Running Debian replaced by the image                     | 68 to 116 seconds, download and restart included          |
 
 An update is large because every layer that was built again counts as new, even with the same content. The layer with Docker and Tailscale is one of them. `rpm-ostree compose build-chunked-oci` could make it smaller. That was not tried.
 
@@ -315,7 +315,7 @@ libvirt comes with AlmaLinux and adds 106 MB together with QEMU. On Debian 13, I
 
 ## What was tested, and what wasn't
 
-`.github/workflows/image.yml` builds two versions of the image from two base images a week apart and runs one job for each part. Each job has real virtual machines, with KVM. The scripts are `image/test/prove-*.sh`.
+`.github/workflows/image.yml` builds two versions of the image from two base images a week apart and runs one job for each part. Each job has real virtual machines, with KVM. The scripts are `image/test/prove-*.sh`. The workflow runs every Monday and by hand, which GitHub allows only once the file is on the main branch. It takes about half an hour and publishes nothing. `FIRST` and `SECOND` in the workflow and `BASE` in the `Containerfile` name the bases. Raise them together to test a newer one.
 
 | Job          | What it proves                                                                                                  |
 | ------------ | --------------------------------------------------------------------------------------------------------------- |

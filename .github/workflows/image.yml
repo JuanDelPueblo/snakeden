@@ -1,14 +1,16 @@
 name: System image
 
+# It publishes nothing. By hand, or every Monday.
 on:
-  push:
-    branches: [swarm/os-image]
+  workflow_dispatch:
+  schedule:
+    - cron: "23 4 * * 1"
 
 permissions:
   contents: read
 
 concurrency:
-  group: image-${{ github.sha }}
+  group: image
 
 env:
   # AlmaLinux 10.3 of 2026-12-15 (kernel 264.25.1) and 2026-12-22 (264.28.1).
