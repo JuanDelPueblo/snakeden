@@ -160,7 +160,7 @@ test("an alert names the part that isn't healthy, if the app has others", () => 
     "Photos isn't healthy",
   );
   expect(titleOf("Photos", ["web", "db"], ["db"])).toBe(
-    "db in Photos isn't healthy",
+    "Db in Photos isn't healthy",
   );
   expect(titleOf("Photos", ["web", "db"], ["web", "db"])).toBe(
     "Photos isn't healthy",

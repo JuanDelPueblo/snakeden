@@ -198,10 +198,10 @@ test("the title of an app with trouble names the part that causes it", () => {
   });
   const titleOf = (one: App) => titles({ apps: [one] })[0];
   expect(titleOf(media("partial", ["running", "stopped"]))).toBe(
-    "radarr in Media is stopped",
+    "Radarr in Media is stopped",
   );
   expect(titleOf(media("unhealthy", ["unhealthy", "running"]))).toBe(
-    "sonarr in Media isn't healthy",
+    "Sonarr in Media isn't healthy",
   );
   expect(titleOf(media("unhealthy", ["unhealthy", "unhealthy"]))).toBe(
     "Media isn't healthy",

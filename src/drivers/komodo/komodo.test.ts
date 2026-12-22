@@ -106,7 +106,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     for (const title of [
       "Komodo doesn't know Attic",
       "Cloud server is offline",
-      "Photos isn't healthy",
+      "Server in Photos isn't healthy",
     ]) {
       await until(`the alert "${title}"`, async () =>
         Boolean(den.state.alerts?.some((alert) => alert.title === title)),

@@ -55,5 +55,5 @@ const doneWord = ({ action }: Operation) => (words[action] ?? other).done;
 /** A name keeps its spelling, so this is only for sentences that start with a plain word. */
 export const lowerFirst = (text: string) =>
   text.charAt(0).toLowerCase() + text.slice(1);
-const upperFirst = (text: string) =>
+export const upperFirst = (text: string) =>
   text.charAt(0).toUpperCase() + text.slice(1);

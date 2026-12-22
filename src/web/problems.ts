@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { describeChange, lowerFirst } from "@/core/change-words.ts";
+import { describeChange, lowerFirst, upperFirst } from "@/core/change-words.ts";
 import type {
   Alert,
   App,
@@ -209,11 +209,11 @@ function titleOfTrouble(app: App): string {
   if (app.state === "partial") {
     if (parts.length === 0) return `${name} is only partly running`;
     return only
-      ? `${only} in ${name} is stopped`
+      ? `${upperFirst(only)} in ${name} is stopped`
       : `${parts.length} parts of ${name} are stopped`;
   }
   return only && only.toLowerCase() !== name.toLowerCase()
-    ? `${only} in ${name} isn't healthy`
+    ? `${upperFirst(only)} in ${name} isn't healthy`
     : `${name} isn't healthy`;
 }
 

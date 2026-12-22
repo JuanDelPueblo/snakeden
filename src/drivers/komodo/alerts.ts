@@ -1,4 +1,5 @@
 import type { Types } from "komodo_client";
+import { upperFirst } from "../../core/change-words.ts";
 import type { Alert, App } from "../../core/types.ts";
 import { readableName } from "./labels.ts";
 
@@ -80,7 +81,7 @@ function describe(
         title:
           label.toLowerCase() === name.toLowerCase()
             ? `${name} isn't healthy`
-            : `${label} in ${name} isn't healthy`,
+            : `${upperFirst(label)} in ${name} isn't healthy`,
       };
     }
     case "SwarmUnhealthy":
