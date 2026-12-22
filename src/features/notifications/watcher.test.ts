@@ -179,10 +179,10 @@ test("a connection that keeps failing counts, also while it tries again", () => 
     connection.state = turn % 2 ? "connecting" : "failed";
     pass(15);
   }
-  expect(heard).toEqual(["Apps can't be reached"]);
+  expect(heard).toEqual(["Couldn't load apps"]);
   connection.state = "connected";
   pass(minutes(1));
-  expect(heard.slice(1)).toEqual(["(over: Apps can be reached again)"]);
+  expect(heard.slice(1)).toEqual(["(over: Loading apps works again)"]);
 });
 
 test("an alert is news when it starts, when it gets worse and when it is over", () => {
@@ -266,9 +266,9 @@ test("only changes that took long or failed unseen are news, and only once", () 
   watcher = new Watcher(inbox);
   pass(20);
   expect(heard.toSorted()).toEqual([
-    "Done: Update long",
-    "Failed: Update cut-off",
-    "Failed: Update fails-late",
+    "Couldn't update fails-late",
+    "Updating cut-off didn't finish",
+    "long updated",
   ]);
   expect(page()).toHaveLength(4);
 });

@@ -83,7 +83,7 @@ test("a failed disk is named, with what to do and what is at stake", () => {
   const result = translate(reply);
   expect(result.condition).toBe("degraded");
   expect(result.problem).toBe(
-    "Disk sdb (Example Disk 1T) has failed. Replace it. Losing one more disk could lose data.",
+    "Disk sdb (Example Disk 1T) has failed. Replace it. One more failed disk could lose data.",
   );
   expect(result.disks.map((entry) => entry.condition)).toEqual([
     "healthy",

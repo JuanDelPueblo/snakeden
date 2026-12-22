@@ -30,9 +30,7 @@ export function translateSync(
         }
       : undefined,
     changes: info ? changes(info, names) : [],
-    problem: error
-      ? `The config couldn't be read. ${firstLines(plainText(error))}`
-      : undefined,
+    problem: error ? firstLines(plainText(error)) : undefined,
   };
 }
 

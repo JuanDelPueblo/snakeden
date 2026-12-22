@@ -193,7 +193,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       steps(),
     );
     expect(await problemOf(missing)).toMatch(
-      /^Couldn't start Missing\. .*dentest-missing:latest: not found$/,
+      /dentest-missing:latest: not found$/,
     );
   }, 60_000);
 
@@ -256,8 +256,8 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     await den.driver.runAutomation("procedure/nightly-restart", run);
     expect(run.titles).toEqual(["Starting", "Wait a moment", "Restart clock"]);
     for (const id of ["action/check-certificates", "procedure/weekly-check"]) {
-      expect(await problemOf(den.driver.runAutomation(id, steps()))).toEndWith(
-        "failed. The certificate ends in 3 days",
+      expect(await problemOf(den.driver.runAutomation(id, steps()))).toBe(
+        "The certificate ends in 3 days",
       );
     }
   }, 30_000);

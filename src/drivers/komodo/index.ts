@@ -115,7 +115,7 @@ export function komodoDriver(
 
   function findApp(id: string): KnownApp {
     const app = reader.knownApps().find((app) => app.id === id);
-    if (!app) throw new Problem("This app isn't there any more.", 404);
+    if (!app) throw new Problem("This app doesn't exist anymore.", 404);
     return app;
   }
 
@@ -172,7 +172,8 @@ export function komodoDriver(
 
     async runAutomation(id, progress) {
       try {
-        await runAutomation(client, id, reader.automationName(id), progress);
+        reader.needAutomation(id);
+        await runAutomation(client, id, progress);
       } finally {
         readSoon("automations");
       }
@@ -195,11 +196,7 @@ export function komodoDriver(
           throw newerChanges();
         }
         progress.step("Applying the changes");
-        await finish(
-          client,
-          () => client.execute("RunSync", { sync }),
-          `Couldn't apply ${readableName(sync)}.`,
-        );
+        await finish(client, () => client.execute("RunSync", { sync }));
         reader.configChecked(sync);
       } finally {
         parts.forEach(readSoon);

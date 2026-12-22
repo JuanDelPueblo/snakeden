@@ -153,11 +153,7 @@ export async function changeVm(options: {
         504,
       );
     }
-    return new Problem(
-      `${name} couldn't ${action}. ${cleanReason(error.message)}`,
-      502,
-      { cause: error },
-    );
+    return new Problem(cleanReason(error.message), 502, { cause: error });
   }
 
   async function stop() {
@@ -167,7 +163,7 @@ export async function changeVm(options: {
       throw new Problem(`${name} is paused. Start it first.`, 409);
     }
 
-    progress.step(`Asking ${name} to shut down`);
+    progress.step("Shutting down");
     // Never `force_after_timeout`: cutting the power can damage the guest's data.
     const sent = await send<number | null>("vm.stop", [
       vm.id,
@@ -229,7 +225,7 @@ export async function changeVm(options: {
     const vm = await look();
     if (vm.status.state === "RUNNING") return;
 
-    progress.step(`Starting ${name}`);
+    progress.step("Starting");
     let sent: unknown;
     if (vm.status.state === "SUSPENDED") {
       sent = await send("vm.resume", [vm.id]);
@@ -241,7 +237,7 @@ export async function changeVm(options: {
         // `_set_guest_vmemory` in plugins/vm/memory.py
         if (cause instanceof RpcError && cause.errname === "ENOMEM") {
           throw new Problem(
-            `${name} needs ${gigabytes(vm.memory * 1024 ** 2)} of memory, and ${machine} doesn't have that much free. Stop another virtual machine or an app, then try again.`,
+            `${name} needs ${gigabytes(vm.memory * 1024 ** 2)} of memory, and ${machine} doesn't have that much free. Stop another VM or an app, then try again.`,
             409,
           );
         }
@@ -255,7 +251,7 @@ export async function changeVm(options: {
         throw new Problem(
           sent === "lost"
             ? `${machine} stopped answering before ${name} could start. Try again.`
-            : `${name} stopped right after it started. Look at its display on the TrueNAS page.`,
+            : `${name} stopped right after it started. Look at its screen on the TrueNAS page.`,
         );
       }
       await Bun.sleep(pace.lookEveryMs);

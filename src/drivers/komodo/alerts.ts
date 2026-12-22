@@ -40,13 +40,13 @@ function describe(
   switch (alert.type) {
     case "ServerUnreachable":
       return {
-        title: `${machine} doesn't answer`,
+        title: `${machine} is offline`,
         text: "Check its power and network.",
       };
     case "ServerDockerUnavailable":
       return {
         title: `The apps on ${machine} can't be seen`,
-        text: "Docker doesn't answer there. Restart the machine if this lasts.",
+        text: "The system that runs them doesn't answer. Restart the machine if this lasts.",
       };
     case "ServerCpu":
       return {
@@ -77,8 +77,8 @@ function describe(
         title: `${name} isn't healthy`,
         text:
           services.length > 0
-            ? `This part fails its own check: ${services.join(", ")}.`
-            : "It fails its own check.",
+            ? `${services.length === 1 ? "This part isn't" : "These parts aren't"} healthy: ${services.join(", ")}. The logs may say why.`
+            : "It runs, but not as it should. Its logs may say why.",
       };
     }
     case "SwarmUnhealthy":

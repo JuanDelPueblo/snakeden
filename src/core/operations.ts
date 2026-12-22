@@ -117,7 +117,7 @@ export class Operations {
     // Nothing can call a change back once it was sent. So the operation stays open until its driver
     // knows the result, and nobody can start a second change on top of it.
     const timer = setTimeout(() => {
-      operation.problem = `"${operation.title}" is taking longer than usual. Check ${operation.target.name}.`;
+      operation.problem = `This is taking longer than usual. Check ${operation.target.name}.`;
       this.save(operation);
       this.publish();
     }, timeoutMs);
@@ -132,7 +132,8 @@ export class Operations {
       if (error instanceof Problem) {
         operation.problem = error.message;
       } else {
-        operation.problem = `"${operation.title}" failed for an unexpected reason. The server log has the details.`;
+        operation.problem =
+          "Something unexpected went wrong. The server log has the details.";
         logError(`${operation.title} failed`, error);
       }
     }

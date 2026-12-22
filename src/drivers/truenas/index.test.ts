@@ -261,7 +261,7 @@ test("one part that can't be read becomes an alert and leaves the rest alone", a
   expect(seen.pools).toHaveLength(1);
   expect(seen.alerts).toMatchObject([
     {
-      title: "Backup tasks on Home server couldn't be read",
+      title: "Couldn't load backup tasks on Home server",
       text: "What is shown may be old. Database is locked.",
     },
   ]);
@@ -403,7 +403,7 @@ test("stopping waits until the guest is really off", async () => {
   await change("stop");
   expect(server.state.vms[0]?.status.state).toBe("STOPPED");
   expect(seen.vms?.[0]?.state).toBe("stopped");
-  expect(steps).toEqual(["Asking debian to shut down"]);
+  expect(steps).toEqual(["Shutting down"]);
 });
 
 for (const action of ["stop", "restart"] as const) {
@@ -432,7 +432,7 @@ test("a restart shuts down first and then starts", async () => {
   const { connected, change, steps, seen } = startDriver(server);
   await connected();
   await change("restart");
-  expect(steps).toEqual(["Asking debian to shut down", "Starting debian"]);
+  expect(steps).toEqual(["Shutting down", "Starting"]);
   expect(seen.vms?.[0]?.state).toBe("running");
 });
 
@@ -446,7 +446,7 @@ test("too little memory is explained", async () => {
   const { connected, change } = startDriver(server);
   await connected();
   await expect(change("start")).rejects.toThrow(
-    "debian needs 8 GB of memory, and Home server doesn't have that much free. Stop another virtual machine or an app, then try again.",
+    "debian needs 8 GB of memory, and Home server doesn't have that much free. Stop another VM or an app, then try again.",
   );
 });
 

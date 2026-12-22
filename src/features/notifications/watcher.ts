@@ -5,6 +5,7 @@ import type {
   Machine,
   Operation,
 } from "../../core/types.ts";
+import { describeChange, lowerFirst } from "../../core/change-words.ts";
 import { type Entry, type Inbox, isWorse, type NewEntry } from "./inbox.ts";
 
 const second = 1000;
@@ -121,7 +122,7 @@ export class Watcher {
         key,
         source: "machines",
         level: "warning",
-        title: `${name} can't be reached`,
+        title: `Couldn't load ${lowerFirst(name)}`,
         text: problem,
         machineId: machineOf(id, machines),
         holdMs: outageMs,
@@ -168,8 +169,8 @@ export class Watcher {
       });
     } else if (connection) {
       this.inbox.resolve(key, now, "quiet", {
-        title: `${connection.name} can be reached again`,
-        text: `It was gone for ${length}.`,
+        title: `Loading ${lowerFirst(connection.name)} works again`,
+        text: `It didn't work for ${length}.`,
       });
     } else {
       // Someone took it out of the machine list, which is no news to them.
@@ -182,7 +183,7 @@ export class Watcher {
   }
 
   private report(operation: Operation, now: number): void {
-    const { id, title, status, startedAt, finishedAt, problem } = operation;
+    const { id, status, startedAt, finishedAt, problem } = operation;
     const started = Date.parse(startedAt);
     if (status === "running" || now - started > operationNewsMs) return;
     const ended = finishedAt ? Date.parse(finishedAt) : now;
@@ -197,7 +198,7 @@ export class Watcher {
         {
           ...entry,
           level: "info",
-          title: `Done: ${title}`,
+          title: describeChange(operation),
           text: `It took ${duration(tookMs)}.`,
         },
         "loud",
@@ -207,7 +208,7 @@ export class Watcher {
         {
           ...entry,
           level: "warning",
-          title: `Failed: ${title}`,
+          title: describeChange(operation),
           text: problem,
         },
         status === "failed" && tookMs < noticedMs ? "none" : "loud",
@@ -235,6 +236,7 @@ function machineProblem({ id, name }: Machine): Problem {
     source: "machines",
     level: "critical",
     title: `${name} is offline`,
+    text: "Check its power and network.",
     machineId: id,
     holdMs: outageMs,
   };

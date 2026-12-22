@@ -302,8 +302,7 @@ test("config changes that nobody has seen aren't applied", async () => {
     const response = await post("/api/config/apply", body);
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
-      problem:
-        "There are other changes by now. Look at them, then apply again.",
+      problem: "There are other changes by now. Look at them and apply again.",
     });
   }
 });

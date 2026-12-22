@@ -121,7 +121,7 @@ export class Push {
       this.request(subscription, "{}", 0, "normal");
     } catch {
       throw new Problem(
-        "This browser sent a broken subscription. Turn notifications off and on again.",
+        "This browser sent something that can't be used. Reload the page and try again.",
         400,
       );
     }
@@ -205,7 +205,7 @@ export class Push {
     }
     throw new Problem(
       outcome.kind === "refused"
-        ? refusedText
+        ? "The notification was refused. Remove the device and turn on notifications again there."
         : `Couldn't reach ${device.name}. Check the server's internet connection and try again.`,
     );
   }
@@ -223,7 +223,10 @@ export class Push {
   private need(id: string): DeviceRow {
     const device = this.find(id);
     if (!device) {
-      throw new Problem("This device isn't in the list anymore.", 404);
+      throw new Problem(
+        "This device isn't in the list anymore. Reload the page.",
+        404,
+      );
     }
     return device;
   }
@@ -415,7 +418,7 @@ function urgencyOf({ level, quiet }: PushMessage): Urgency {
 }
 
 const refusedText =
-  "The last notification was refused. Turn notifications off and on again on this device.";
+  "The last notification was refused. Remove this device and turn on notifications again there.";
 
 function topicOf(tag: string): string {
   return new Bun.CryptoHasher("sha256")

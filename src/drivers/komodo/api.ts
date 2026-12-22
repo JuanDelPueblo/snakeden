@@ -87,12 +87,15 @@ export function connectionProblem(error: unknown): string {
   }
 }
 
-/** Says why Komodo refused one request, after a sentence about what was tried. */
-export function requestProblem(error: unknown, failure: string): Problem {
+/**
+ * Says why Komodo refused one request. `failure` is a sentence about what was tried, for a place that
+ * doesn't name it.
+ */
+export function requestProblem(error: unknown, failure = ""): Problem {
   if (error instanceof Problem) return error;
   const { status, result, server } = requestError(error);
   const reason = !server
-    ? "Komodo doesn't answer."
+    ? "Komodo doesn't answer. Check that it's running."
     : status === 401 || status === 403
       ? "The API key isn't allowed to do this. Give its user more rights in Komodo."
       : plainText(result?.error ?? "");
