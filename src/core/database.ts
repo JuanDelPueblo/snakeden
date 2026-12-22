@@ -78,10 +78,18 @@ const beforeUpdate = "snakeden-before-update.sqlite";
 
 export function openDatabase(folder: string): Database {
   fs.mkdirSync(folder, { recursive: true });
-  const database = new Database(join(folder, "snakeden.sqlite"), {
-    strict: true,
-  });
-  database.run("PRAGMA journal_mode = WAL");
+  const path = join(folder, "snakeden.sqlite");
+  const database = new Database(path, { strict: true });
+  try {
+    database.run("PRAGMA journal_mode = WAL");
+  } catch (error) {
+    const { code = "" } = error as { code?: string };
+    if (!/^SQLITE_(NOTADB|CORRUPT)/.test(code)) throw error;
+    throw new Error(
+      `${path} is damaged. Restore backup/snakeden.sqlite as docs/architecture.md describes under "The database".`,
+      { cause: error },
+    );
+  }
   database.run("PRAGMA synchronous = NORMAL");
   const version = versionOf(database);
   if (version > 0 && version < migrations.length) {

@@ -91,6 +91,16 @@ test("a container that hangs delays nothing but its own name", async () => {
   });
 });
 
+test("a key that may not see servers isn't blamed on the machine list", async () => {
+  const alert = async (servers: unknown[]) => {
+    const { reader } = setUp(async () => ({}), { ListServers: () => servers });
+    return (await reader.apps()).alerts?.[0]?.text;
+  };
+  const other = { id: "s2", name: "attic", info: { state: "Ok" } };
+  expect(await alert([other])).toContain("Correct komodo_server");
+  expect(await alert([])).toContain("Execute for Server");
+});
+
 test("an app keeps its name while its new container doesn't answer yet", async () => {
   let answer = Promise.resolve({ "homepage.name": "Film night" });
   const { app, ids } = setUp(() => answer);

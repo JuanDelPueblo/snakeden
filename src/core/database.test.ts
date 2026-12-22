@@ -6,6 +6,7 @@ import fs, {
   readlinkSync,
   rmSync,
   utimesSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -108,5 +109,14 @@ test("a backup is on the disk before it replaces the last one", () => {
     `flush ${backup}`,
   ]);
   database.close();
+  rmSync(folder, { recursive: true });
+});
+
+test("a damaged database names the backup to restore", () => {
+  const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
+  writeFileSync(join(folder, "snakeden.sqlite"), "not a database".repeat(100));
+  expect(() => openDatabase(folder)).toThrow(
+    "is damaged. Restore backup/snakeden.sqlite",
+  );
   rmSync(folder, { recursive: true });
 });
