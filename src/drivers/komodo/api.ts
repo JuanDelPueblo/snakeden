@@ -1,4 +1,4 @@
-import { KomodoClient, type RequestError } from "komodo_client";
+import { KomodoClient, MoghAuth, type RequestError } from "komodo_client";
 import { Problem } from "../../core/drivers.ts";
 import { certificateProblem } from "../certificates.ts";
 
@@ -7,26 +7,32 @@ export type Client = ReturnType<typeof KomodoClient>;
 /** Reads and writes answer from memory or after one question to a machine. */
 const requestTimeout = 30_000;
 
+/**
+ * Komodo's client, except that a request ends for good after a while. The client waits forever, and a
+ * change that still waits in a broken connection would reach Komodo when the network is back, long
+ * after the den has called it lost.
+ */
 export function connect(url: string, key: string, secret: string): Client {
   const client = KomodoClient(url, {
     type: "api-key",
     params: { key, secret },
   });
-  // The client waits forever for an answer to anything but its own polling.
-  const limited =
-    <Args extends unknown[], Result>(call: (...args: Args) => Result) =>
-    (...args: Args) =>
-      Promise.race([
-        call(...args),
-        Bun.sleep(requestTimeout).then(() => {
-          throw { status: 408, result: { error: "Timed out", trace: [] } };
-        }),
-      ]) as Result;
+  const request = (path: string) => (type: string, params: unknown) =>
+    MoghAuth.fetchJson(`${url.replace(/\/+$/, "")}/${path}/${type}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Api-Key": key,
+        "X-Api-Secret": secret,
+      },
+      body: JSON.stringify(params),
+      signal: AbortSignal.timeout(requestTimeout),
+    });
   return {
     ...client,
-    read: limited(client.read) as Client["read"],
-    write: limited(client.write) as Client["write"],
-    execute: limited(client.execute) as Client["execute"],
+    read: request("read") as Client["read"],
+    write: request("write") as Client["write"],
+    execute: request("execute") as Client["execute"],
   };
 }
 

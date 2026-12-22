@@ -115,6 +115,29 @@ test("a change whose answer got lost isn't called failed", async () => {
   await expect(change()).rejects.toThrow("Couldn't restart Jellyfin.");
 });
 
+test("a change that Komodo doesn't answer is called back, so that it can't run later", async () => {
+  const gone = Promise.withResolvers<void>();
+  const server = Bun.serve({
+    port: 0,
+    fetch(request) {
+      request.signal.addEventListener("abort", () => gone.resolve());
+      return new Promise<Response>(() => {});
+    },
+  });
+  const limit = spyOn(AbortSignal, "timeout").mockImplementation(() => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 50);
+    return controller.signal;
+  });
+  const client = connect(server.url.href, "K_1", "S_1");
+  await expect(changeApp(client, app(), "restart", progress)).rejects.toThrow(
+    "Komodo stopped answering. Check the result",
+  );
+  await gone.promise;
+  limit.mockRestore();
+  await server.stop(true);
+});
+
 test("a change that worked stays one when Komodo has a problem right after it", async () => {
   const problem = () => {
     throw new Error("Busy");
