@@ -44,7 +44,10 @@ export async function openSocket(
   }
   // An empty fingerprint must not switch the check off, so this compares with undefined.
   if (target.certificateSha256 === undefined) {
-    return opened(new BunWebSocket(target.url), target, signal);
+    // Said out loud, because NODE_TLS_REJECT_UNAUTHORIZED=0, which people set for another server,
+    // would otherwise send the key to anyone.
+    const tls = { rejectUnauthorized: true };
+    return opened(new BunWebSocket(target.url, { tls }), target, signal);
   }
   return openPinned(target, target.certificateSha256, signal);
 }
@@ -134,6 +137,8 @@ function opened(
       socket.terminate();
       reject(unreachable(target));
     };
+    // A signal that aborted before this gives no event, and the server may stay silent for ever.
+    if (signal.aborted) return abort();
     signal.addEventListener("abort", abort, { once: true });
     socket.addEventListener("open", () => {
       signal.removeEventListener("abort", abort);

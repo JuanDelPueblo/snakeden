@@ -1,7 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
 import { rm } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:tls";
 import { makeCertificate } from "./fake-certificates.ts";
 import { startFakeTrueNas } from "./fake-truenas.ts";
 import { openSocket, socketUrl } from "./socket.ts";
@@ -102,4 +104,45 @@ test("a server that isn't there gives a plain message", async () => {
   await expect(open("https://localhost:1", other.sha256)).rejects.toThrow(
     "doesn't answer",
   );
+});
+
+test("the variable that turns verification off for everything doesn't count here", async () => {
+  const [, , server] = servers[0]!;
+  const script = `
+    const { openSocket, socketUrl } = await import(${JSON.stringify(`${import.meta.dir}/socket.ts`)});
+    const target = { name: "Home server", url: socketUrl("${server.url}") };
+    const refused = await openSocket(target, AbortSignal.timeout(3000)).then(() => false, () => true);
+    process.exit(refused ? 0 : 1);`;
+  const run = Bun.spawn([process.execPath, "-e", script], {
+    env: { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: "0" },
+    stderr: "ignore",
+  });
+  expect(await run.exited).toBe(0);
+});
+
+test("giving up right after the certificate check still ends the attempt", async () => {
+  const [, certificate] = servers[0]!;
+  const silent = createServer(certificate, (socket) => {
+    socket.on("error", () => {});
+  });
+  await new Promise<void>((resolve) => silent.listen(0, resolve));
+  const { port } = silent.address() as AddressInfo;
+
+  // The encrypted connection stops listening to the signal at the moment when it is ready.
+  const leaving = new AbortController();
+  const { signal } = leaving;
+  signal.removeEventListener = (
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+  ) => {
+    AbortSignal.prototype.removeEventListener.call(signal, type, listener);
+    leaving.abort();
+  };
+  const target = {
+    name: "Home server",
+    url: socketUrl(`https://localhost:${port}`),
+    certificateSha256: certificate.sha256,
+  };
+  await expect(openSocket(target, signal)).rejects.toThrow("doesn't answer");
+  silent.close();
 });
