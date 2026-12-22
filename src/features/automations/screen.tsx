@@ -28,6 +28,7 @@ import { match } from "@/web/match.ts";
 const path = "/api/automations/run";
 /** Fewer than this fit on a screen or two, so a search would only be in the way. */
 const many = 9;
+const lateMs = 10 * 60_000;
 
 export default function AutomationsScreen() {
   const automations = useDen("automations");
@@ -201,19 +202,29 @@ function AutomationRow({
 }
 
 function Next({
-  automation: { nextRunAt, schedule },
+  automation: { nextRunAt, running, schedule },
 }: {
   automation: Automation;
 }) {
   const now = useNow();
+  // By now, something has kept it from starting, or nobody has heard that it did.
+  const isLate = !running && nextRunAt && now - Date.parse(nextRunAt) > lateMs;
   return (
     <div className="min-w-0">
       {nextRunAt && (
         <p>
-          Runs{" "}
-          <time dateTime={nextRunAt} title={formatDate(nextRunAt)}>
-            {formatUpcoming(Date.parse(nextRunAt), now)}
-          </time>
+          {isLate ? (
+            <>
+              Was due <RelativeTime at={nextRunAt} />
+            </>
+          ) : (
+            <>
+              Runs{" "}
+              <time dateTime={nextRunAt} title={formatDate(nextRunAt)}>
+                {formatUpcoming(Date.parse(nextRunAt), now)}
+              </time>
+            </>
+          )}
         </p>
       )}
       {(schedule || !nextRunAt) && (

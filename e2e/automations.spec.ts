@@ -1,4 +1,4 @@
-import { expect, logIn, test, title } from "./app.ts";
+import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
 test("an automation that can do harm asks first, and says why it failed", async ({
   page,
@@ -37,4 +37,21 @@ test("a harmless automation starts at once", async ({ page, isMobile }) => {
   await row.getByRole("button").click();
   await expect(row).toContainText("Getting ready");
   await expect(row).toContainText("Finished just now", { timeout: 10_000 });
+});
+
+test("a run that didn't start in time says so", async ({ page }) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/automations");
+  await say("/api/events", "state", {
+    automations: [
+      {
+        id: "nightly",
+        name: "Nightly backup",
+        running: false,
+        schedule: "Every day at 03:00",
+        nextRunAt: new Date(Date.now() - 5 * 60 * 60_000).toISOString(),
+      },
+    ],
+  });
+  await expect(page.getByText("Was due 5 hr ago")).toBeVisible();
 });
