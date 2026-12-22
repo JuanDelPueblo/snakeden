@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import type { Machine, Usage } from "@/core/types.ts";
+import type { Level, Machine, Usage } from "@/core/types.ts";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { share } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
@@ -24,14 +24,20 @@ export function MachineUsage({
   const isBusyKnown = online !== false;
   // A pool that could not be opened since the den started has no size.
   const sized = pools.filter(({ usage }) => usage.totalBytes > 0);
-  const storage: { name: string; usage: Usage; readOnly?: boolean }[] =
-    !withPools && system
-      ? system.fileSystems.map(({ path, ...rest }) => ({ name: path, ...rest }))
-      : pools.length === 0
-        ? disks
-        : withPools
-          ? sized
-          : [];
+  const own = system?.fileSystems.map(({ path, level = null, ...rest }) => ({
+    ...rest,
+    level,
+    name: path === "/" ? "System" : path,
+  }));
+  const storage: {
+    name: string;
+    usage: Usage;
+    readOnly?: boolean;
+    level?: Level | null;
+  }[] =
+    withPools && pools.length > 0
+      ? sized
+      : (own ?? (pools.length > 0 ? [] : disks));
   if (
     storage.length === 0 &&
     !(isBusyKnown && (cpuUse !== undefined || memory))
@@ -50,7 +56,7 @@ export function MachineUsage({
         <UsageBar label="Processor" value={cpuUse} />
       )}
       {isBusyKnown && memory && <UsageBar label="Memory" memory={memory} />}
-      {storage.map(({ name, usage, readOnly }) =>
+      {storage.map(({ name, usage, readOnly, level }) =>
         // One that nothing can write to is often full, which is no problem.
         readOnly ? (
           <UsageBar
@@ -59,7 +65,7 @@ export function MachineUsage({
             value={share(usage)}
           />
         ) : (
-          <UsageBar key={name} label={name} usage={usage} />
+          <UsageBar key={name} label={name} usage={usage} level={level} />
         ),
       )}
     </div>

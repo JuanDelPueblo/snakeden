@@ -1,4 +1,10 @@
-import type { Alert, Level, Pool, Usage } from "../../core/types.ts";
+import type {
+  Alert,
+  Level,
+  MachineSystem,
+  Pool,
+  Usage,
+} from "../../core/types.ts";
 import type { DiskReport, Report } from "../../helper/protocol.ts";
 
 type Found = Omit<Alert, "id" | "source" | "machineId" | "since"> & {
@@ -120,6 +126,23 @@ export function alertsOf(
   };
 }
 
+/** The level of the alert about each file system, so that its bar has the same colour. */
+export function withLevels(
+  { fileSystems }: Report,
+  alerts: Alert[],
+): MachineSystem["fileSystems"] {
+  const levels = new Map(
+    fileSystems.flatMap((one) => {
+      const found = alerts.find(({ id }) => id.endsWith(`/full/${one.path}`));
+      return found ? [[spaceOf(one), found.level] as const] : [];
+    }),
+  );
+  return fileSystems.map((one) => ({
+    ...one,
+    level: one.readOnly ? undefined : levels.get(spaceOf(one)),
+  }));
+}
+
 export const copiedTitle = (name: string) =>
   `Two copies of ${name} are running`;
 export const copiedAdvice = "Add the copy as a new machine, with another name.";
@@ -144,12 +167,14 @@ function ownSpaces({ fileSystems }: Report): Report["fileSystems"] {
   for (const one of fileSystems.toSorted(
     (a, b) => a.path.length - b.path.length,
   )) {
-    const { usedBytes, totalBytes } = one.usage;
-    const key = `${usedBytes} ${totalBytes}`;
+    const key = spaceOf(one);
     if (!spaces.has(key)) spaces.set(key, one);
   }
   return [...spaces.values()];
 }
+
+const spaceOf = ({ usage }: Report["fileSystems"][number]) =>
+  `${usage.usedBytes} ${usage.totalBytes}`;
 
 function spaceLevel(
   { usedBytes, totalBytes }: Usage,

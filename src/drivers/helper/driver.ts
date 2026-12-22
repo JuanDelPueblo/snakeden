@@ -3,7 +3,7 @@ import type {
   DriverUpdate,
   Report as Tell,
 } from "../../core/drivers.ts";
-import { alertsOf } from "./alerts.ts";
+import { alertsOf, withLevels } from "./alerts.ts";
 import type { Link } from "./link.ts";
 import type { Pace } from "./pace.ts";
 import type { FindRelease } from "./releases.ts";
@@ -33,20 +33,24 @@ export function helperDriver(
     const { report, isCopied } = link;
     if (!report) return;
     const pools = poolsOf(machineId, report);
+    const alerts = findAlerts(report, pools, isCopied);
     last = {
       id: machineId,
       startedAt: report.startedAt,
       capabilities: pools.length > 0 ? ["storage"] : undefined,
-      system: systemOf(report, {
-        helperUpdate: findRelease(report) && true,
-        problem: isCopied ? copiedProblem(name) : undefined,
-      }),
+      system: {
+        ...systemOf(report, {
+          helperUpdate: findRelease(report) && true,
+          problem: isCopied ? copiedProblem(name) : undefined,
+        }),
+        fileSystems: withLevels(report, alerts),
+      },
     };
     tell({
       connection: { state: "connected" },
       machines: [{ ...last, online: true }],
       pools,
-      alerts: findAlerts(report, pools, isCopied),
+      alerts,
     });
     onAnswer(true);
   }

@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { databaseProblem } from "./database.ts";
-import { Problem, type Progress } from "./drivers.ts";
+import { PartlyDone, Problem, type Progress } from "./drivers.ts";
 import { logError } from "./log.ts";
 import type { LiveState } from "./state.ts";
 import type { Operation, TargetKind } from "./types.ts";
@@ -146,7 +146,8 @@ export class Operations {
     } catch (error) {
       finishStep(operation, "failed");
       operation.status = "failed";
-      if (error instanceof Problem) {
+      if (error instanceof PartlyDone) operation.outcome = error.outcome;
+      if (error instanceof Problem || error instanceof PartlyDone) {
         operation.problem = error.message;
       } else {
         operation.problem =

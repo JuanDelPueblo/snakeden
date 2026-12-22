@@ -18,6 +18,8 @@ on:
       - src/helper/**
       - src/zfs/**
       - src/start.ts
+  push:
+    branches: [swarm/m9-machines] # remove before merging
   workflow_dispatch:
 
 permissions:

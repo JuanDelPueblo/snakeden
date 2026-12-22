@@ -199,12 +199,10 @@ test("going back and a restart after which an app stays away", async ({
     /Frigate/,
   ]);
   await restart.getByRole("button", { name: "Restart machine" }).click();
-  await expect(page.getByText("Couldn't restart Garage server")).toBeVisible({
-    timeout: 20_000,
-  });
   await expect(
-    page.getByText("Frigate didn't start again on Garage server."),
-  ).toBeVisible();
+    page.getByText("Garage server restarted, but Frigate didn't start").first(),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Open the app to see why.")).toBeVisible();
   await expect(updates).toContainText("2026-12-04");
   await expect(page.getByText("Stop Duplicati first.")).toBeVisible();
   await page.getByRole("link", { name: /Frigate/ }).click();

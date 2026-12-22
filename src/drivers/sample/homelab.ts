@@ -139,7 +139,9 @@ function calm(homelab: Homelab): Homelab {
       if (disk.temperatureC)
         disk.temperatureC = Math.min(disk.temperatureC, 40);
     }
-    for (const { usage } of system.fileSystems) {
+    for (const one of system.fileSystems) {
+      const { usage } = one;
+      delete one.level;
       usage.usedBytes = Math.min(usage.usedBytes, 0.6 * usage.totalBytes);
     }
     system.updates = {
@@ -452,6 +454,7 @@ function garageSystem(): SampleSystem {
         {
           path: "/srv/backups",
           usage: { usedBytes: 3.96 * TB, totalBytes: 4 * TB },
+          level: "warning",
         },
         {
           path: "/srv/recordings",

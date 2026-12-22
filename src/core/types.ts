@@ -38,7 +38,13 @@ export type MachineSystem = {
   /** Names one run of the machine, from its start to its end. */
   bootId: string;
   disks: SystemDisk[];
-  fileSystems: { path: string; usage: Usage; readOnly?: boolean }[];
+  fileSystems: {
+    path: string;
+    usage: Usage;
+    readOnly?: boolean;
+    /** Set while there is an alert that it's almost full. */
+    level?: Level;
+  }[];
   /** Missing until the helper has looked for the first time. */
   updates?: SystemUpdates;
   /** Since when a restart is needed, as an ISO date. */
@@ -391,6 +397,8 @@ export type Operation = {
    * this takes too long.
    */
   problem?: string;
+  /** Takes the place of the usual words when it failed only in part. */
+  outcome?: string;
 };
 
 export type OperationStep = {

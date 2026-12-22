@@ -324,9 +324,8 @@ test("a restart names the apps that don't come back", async () => {
   tellApps(den, appOn(id, "Wiki"), appOn(id, "Photos", "partial"));
   const end = await operation.end();
   expect(end.status).toBe("failed");
-  expect(end.problem).toBe(
-    "Photos didn't start again on Cloud server. Open it to see why.",
-  );
+  expect(end.outcome).toBe("Cloud server restarted, but Photos didn't start");
+  expect(end.problem).toBe("Open the app to see why.");
 });
 
 test("a restart fails when the machine stays away or refuses", async () => {
