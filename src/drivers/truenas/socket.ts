@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect as connectTls, type TLSSocket } from "node:tls";
 import { Problem } from "../../core/drivers.ts";
+import { certificateProblem } from "../certificates.ts";
 
 /**
  * The versioned path instead of /api/current. Every 25.10 release answers here with the same shapes,
@@ -146,14 +147,19 @@ function opened(
     });
     socket.addEventListener("error", (event) => {
       signal.removeEventListener("abort", abort);
-      reject(refusal(event.message, target));
+      reject(refusal(event, target));
     });
     socket.addEventListener("close", () => reject(unreachable(target)));
   });
 }
 
-function refusal(message: string, target: Target): Problem {
+function refusal({ message, error }: ErrorEvent, target: Target): Problem {
   if (message.includes("TLS handshake failed")) {
+    const { code } = (error ?? {}) as { code?: string };
+    // A fingerprint would only hide these, until the certificate is renewed.
+    if (code === "CERT_NOT_YET_VALID" || code === "CERT_HAS_EXPIRED") {
+      return new Problem(certificateProblem(target.name, code)!);
+    }
     return new Problem(
       `The certificate of ${target.name} couldn't be verified. Put its SHA-256 fingerprint in the machine list as certificate_sha256.`,
     );

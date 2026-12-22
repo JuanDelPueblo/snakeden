@@ -73,7 +73,7 @@ The den reads its settings from environment variables. The machine list is a TOM
 | `DEN_URL`                                   | The address that people open, for example `https://den.example.com`. It must use HTTPS, except on `localhost`.                                           |
 | `DEN_PASSWORD`                              | The login password, at least 12 characters                                                                                                               |
 | `DEN_SESSION_KEY`                           | At least 32 random characters. Signs sessions.                                                                                                           |
-| `DEN_DATA`                                  | The folder for the database and keys. Default `/data`.                                                                                                   |
+| `DEN_DATA`                                  | The folder for the database and keys. Default `/data`. With `SAMPLE`, the den uses the folder `sample` in it.                                            |
 | `PORT`                                      | The port to listen on. Default `4400`.                                                                                                                   |
 | `DEN_MACHINES`                              | The machine list. Default `/config/machines.toml`.                                                                                                       |
 | `KOMODO_URL`, `KOMODO_KEY`, `KOMODO_SECRET` | Komodo's address and an API key. With `http://`, anyone on the network between the den and Komodo can read the key, so use that only inside one machine. |
@@ -112,13 +112,27 @@ Keep these things in mind:
 
 ## Deploying a change
 
-GitHub builds an image for every commit on `main` and names it after the commit. GitHub cannot reach a Komodo that is only on a private network, so your computer does the last step. Put `KOMODO_URL`, `KOMODO_KEY` and `KOMODO_SECRET` into the ignored file `.env`, then run:
+GitHub builds an image for every commit on `main` and names it after the commit. GitHub cannot reach a Komodo that is only on a private network, so your computer does the last step.
+
+Prepare this once:
+
+1. In the Compose file of SnakeDen, set the image to `ghcr.io/juandelpueblo/snakeden:${SNAKEDEN_COMMIT}`.
+2. In Komodo, add this line to the Environment of the stack `snakeden`. Komodo doesn't give its variables to a stack that doesn't name them. The values that start with `$` in the Compose file must be in the Environment too. As soon as it has a line, Komodo no longer uses a file named `.env` next to the Compose file.
+
+   ```
+   SNAKEDEN_COMMIT=[[SNAKEDEN_COMMIT]]
+   ```
+
+3. In Komodo, create an API key for your own account, which must be an admin. Komodo lets only admins change variables, so the key of the service user from "First start" doesn't work here. Leave that one in the den, which needs no admin.
+4. On your computer, put `KOMODO_URL` and the new `KOMODO_KEY` and `KOMODO_SECRET` into the ignored file `.env` in this repository. `bun dev` still shows the sample system, unless `DEN_URL` is set too.
+
+Then run this for each deploy:
 
 ```bash
 bun run deploy
 ```
 
-The command waits for the checks, writes the commit into the Komodo variable `SNAKEDEN_COMMIT` and deploys the stack `snakeden`. Its image must be `ghcr.io/juandelpueblo/snakeden:${SNAKEDEN_COMMIT}`. `bun run deploy COMMIT_ID` deploys an older commit.
+The command waits for the checks, writes the commit into the Komodo variable `SNAKEDEN_COMMIT`, deploys the stack and waits until SnakeDen is healthy. If that fails, it writes the previous commit back into the variable and tells you how to run it again. It doesn't start it by itself, because the new version may have changed the database. `bun run deploy COMMIT_ID` deploys an older commit.
 
 ## Security
 
@@ -342,14 +356,15 @@ A browser finds itself in the list of devices with `deviceId(subscription.endpoi
 
 ## The database
 
-`DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file and at `vapid.json`. To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite` and start the den.
+`DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file and at `vapid.json`. To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite`, give the copy to the user of the den with `chown 1000:1000 snakeden.sqlite`, and start the den. A `vapid.json` that you copy needs the same owner.
 
 When a new version changes the tables, it first writes `backup/snakeden-before-update.sqlite`. That file stays until another version changes the tables again. An older version of SnakeDen refuses a database that a newer one has changed. To go back to it:
 
 1. Stop the den.
 2. Delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`.
 3. Copy `backup/snakeden-before-update.sqlite` to `snakeden.sqlite`.
-4. Deploy the older version with `bun run deploy COMMIT_ID`.
+4. Give the copy to the user of the den: `chown 1000:1000 snakeden.sqlite`. Otherwise it belongs to root, and the den can't start.
+5. Deploy the older version with `bun run deploy COMMIT_ID`.
 
 The history and the notifications from after the update are lost. The daily backup may already have the new tables, so it does not help here.
 

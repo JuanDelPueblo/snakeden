@@ -1,5 +1,12 @@
-import { accessSync, constants, mkdirSync, readFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type GithubConfig,
   type MachineConfig,
@@ -125,6 +132,8 @@ export function readSettings(
   };
   if (sample) {
     settings.sample = sample;
+    // Nothing made up may end up in the database of a real homelab.
+    settings.dataFolder = join(settings.dataFolder, "sample");
   } else {
     const { machines, github } = readMachineList();
     settings.machines = machines;
@@ -182,7 +191,9 @@ export function readSettings(
   function readSample(): SampleKind | undefined {
     const value = read("SAMPLE");
     if (value === undefined) {
-      return development && !read("KOMODO_URL") ? "homelab" : undefined;
+      // KOMODO_URL alone is in .env for `bun run deploy`.
+      const isReal = read("KOMODO_URL") && read("DEN_URL");
+      return development && !isReal ? "homelab" : undefined;
     }
     const kind = sampleKinds.find((candidate) => candidate === value);
     if (!kind) {
@@ -201,9 +212,14 @@ export function readSettings(
     let toml: string;
     try {
       toml = readFile(path);
-    } catch {
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
       mistakes.push(
-        `DEN_MACHINES points to ${path}, which can't be read. Put your machine list there, or set DEN_MACHINES to its place.`,
+        code === "EACCES"
+          ? `DEN_MACHINES points to ${path}, which user ${process.getuid?.()} may not read. Let everyone read the file, with: chmod a+r`
+          : code === "EISDIR"
+            ? `DEN_MACHINES points to ${path}, which is a folder. Docker makes one when the file is missing. Remove it and put your machine list there.`
+            : `DEN_MACHINES points to ${path}, which can't be read. Put your machine list there, or set DEN_MACHINES to its place.`,
       );
       return { machines: [] };
     }
@@ -224,16 +240,28 @@ export function checkFolders({
   machines,
 }: Pick<Settings, "dataFolder" | "machines">): void {
   const mistakes: string[] = [];
-  if (!isWritable(dataFolder)) {
+  if (!isUsableFolder(dataFolder)) {
     mistakes.push(
       `DEN_DATA points to ${dataFolder}, where user ${process.getuid?.()} can't write. Put a volume there that belongs to this user.`,
     );
+  } else {
+    // Someone who restores a backup often does it as root.
+    const locked = readdirSync(dataFolder)
+      .filter((name) => /^(snakeden\.sqlite.*|vapid\.json|backup)$/.test(name))
+      .map((name) => join(dataFolder, name))
+      .filter((path) => !isWritable(path));
+    if (locked.length > 0) {
+      const user = process.getuid?.();
+      mistakes.push(
+        `User ${user} can't write to ${locked.join(" and ")}. Correct the owner with: chown -R ${user} ${locked.join(" ")}`,
+      );
+    }
   }
   // Only the check of a TrueNAS fingerprint needs it.
   const needsTemporary = machines.some(
     ({ truenas }) => truenas?.certificateSha256,
   );
-  if (needsTemporary && !isWritable(tmpdir())) {
+  if (needsTemporary && !isUsableFolder(tmpdir())) {
     mistakes.push(
       `Nothing can be written to ${tmpdir()}, which certificate_sha256 in the machine list needs. Add "tmpfs: /tmp" to the service in your Compose file.`,
     );
@@ -241,10 +269,18 @@ export function checkFolders({
   if (mistakes.length > 0) throw new SettingsError(mistakes);
 }
 
-function isWritable(folder: string): boolean {
+function isUsableFolder(folder: string): boolean {
   try {
     mkdirSync(folder, { recursive: true });
-    accessSync(folder, constants.W_OK);
+    return isWritable(folder);
+  } catch {
+    return false;
+  }
+}
+
+function isWritable(path: string): boolean {
+  try {
+    accessSync(path, constants.W_OK);
     return true;
   } catch {
     return false;

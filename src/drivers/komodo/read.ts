@@ -392,7 +392,11 @@ export function createReader(
         machineId: id,
         level: "warning",
         title: `Komodo doesn't know ${name}`,
-        text: `It has no server called "${komodoServer}". Correct komodo_server in the machine list.`,
+        // Komodo leaves out what a user may not see, without an error.
+        text:
+          servers.length === 0
+            ? "It shows no servers at all to SnakeDen. Give the user of the API key the permission Execute for Server in Komodo."
+            : `It has no server called "${komodoServer}". Correct komodo_server in the machine list.`,
         since,
       };
     });

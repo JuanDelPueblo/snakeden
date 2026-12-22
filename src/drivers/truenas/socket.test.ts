@@ -58,7 +58,11 @@ for (const [name, certificate, server] of servers) {
 
   test(`${name} is refused without a fingerprint`, async () => {
     const before = server.connections;
-    await expect(open(server.url)).rejects.toThrow("couldn't be verified");
+    await expect(open(server.url)).rejects.toThrow(
+      name === "an expired certificate"
+        ? "The certificate of Home server has expired."
+        : "couldn't be verified",
+    );
     await Bun.sleep(50);
     expect(server.connections).toBe(before);
   });
