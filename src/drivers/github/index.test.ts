@@ -326,6 +326,24 @@ test("a merge whose answer got lost counts, and a new den knows of it", async ()
   expect(github.mergeBodies).toHaveLength(1);
 });
 
+test("an answer that breaks off in the middle is no answer", async () => {
+  const half = () => new Response('{"merged": tr');
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  github.intercept((name, go) =>
+    name.startsWith("PUT") ? go().then(half) : undefined,
+  );
+  await den.accept(id, commit);
+  expect(den.state.updates).toMatchObject([{ id, accepted: true }]);
+  await den.end();
+
+  github.intercept(() => Promise.resolve(half()));
+  expect((await startDriver().connection())?.problem).toContain(
+    "GitHub doesn't answer.",
+  );
+});
+
 test("GitHub that goes silent after the merge is asked again later", async () => {
   const commit = await proposeFilms();
   const den = startDriver();

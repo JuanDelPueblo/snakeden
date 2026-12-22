@@ -51,6 +51,12 @@ export class RequestError extends Error {
   }
 }
 
+/** An answer that breaks off says no more than none. */
+const whole = <T>(reading: Promise<T>): Promise<T> =>
+  reading.catch((error: unknown) => {
+    throw new RequestError("No answer", undefined, false, { cause: error });
+  });
+
 /** Asks GitHub about one repository. */
 export function connect(api: string, repo: string, token: string) {
   async function request(
@@ -89,19 +95,22 @@ export function connect(api: string, repo: string, token: string) {
   type Options = { accept?: string; method?: string; body?: string };
 
   return {
-    get: async <T>(path: string) => (await (await request(path)).json()) as T,
+    get: async <T>(path: string) =>
+      (await whole((await request(path)).json())) as T,
     file: async (path: string, ref: string) => {
       const address = path.split("/").map(encodeURIComponent).join("/");
       const response = await request(
         `/contents/${address}?${new URLSearchParams({ ref })}`,
         { accept: "application/vnd.github.raw+json" },
       );
-      return response.text();
+      return whole(response.text());
     },
     put: async <T>(path: string, body: unknown) =>
-      (await (
-        await request(path, { method: "PUT", body: JSON.stringify(body) })
-      ).json()) as T,
+      (await whole(
+        (
+          await request(path, { method: "PUT", body: JSON.stringify(body) })
+        ).json(),
+      )) as T,
   };
 }
 
