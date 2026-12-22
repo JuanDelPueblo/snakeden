@@ -102,10 +102,9 @@ test("release notes are text, and a try that got stuck says where it stands", as
     updates: [update],
     actions: ["restart", "update"],
   };
+  let notes = "New <img src=x onerror=alert(1)>\n\n- A";
   await page.route("**/api/apps/notes?*", (route) =>
-    route.fulfill({
-      json: { notes: "New <img src=x onerror=alert(1)>\n\n- A" },
-    }),
+    route.fulfill({ json: { notes } }),
   );
   const bodies: unknown[] = [];
   await page.route("**/api/apps/action", (route) => {
@@ -120,9 +119,16 @@ test("release notes are text, and a try that got stuck says where it stands", as
     page.getByText("New <img src=x onerror=alert(1)>"),
   ).toBeVisible();
 
+  // The bot renews its proposal while the notes are open.
+  notes = "New in 2.1";
+  update.commit = "def";
+  update.changes[0]!.to = "2.1";
+  await say("/api/events", "state", { apps: [app] });
+  await expect(page.getByText("New in 2.1")).toBeVisible();
+
   await page.getByRole("button", { name: "Update app" }).click();
   const question = page.getByRole("alertdialog", { name: "Update Wiki?" });
-  await expect(question).toContainText("From 1.9 to 2.0.");
+  await expect(question).toContainText("From 1.9 to 2.1.");
   await expect(question).toContainText("major version");
   await question.getByRole("button", { name: "Update app" }).click();
   await expect(question.getByRole("alert")).toContainText("Not now.");

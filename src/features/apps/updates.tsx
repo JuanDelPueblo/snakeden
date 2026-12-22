@@ -125,7 +125,7 @@ function UpdateItem({
           <span className="sr-only"> (opens in a new tab)</span>
         </a>
       </div>
-      {open && <ReleaseNotes app={app} update={update} />}
+      {open && <ReleaseNotes key={update.commit} app={app} update={update} />}
     </li>
   );
 }
