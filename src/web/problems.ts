@@ -36,9 +36,14 @@ export function findProblems({
       .map(({ id }) => [id, offlineAlert(alerts, id)]),
   );
   /** Nobody can fix a disk in a machine that is off, but it stays true that the disk has failed. */
-  const isOlder = ({ machineId = "", level, since }: Alert) => {
+  const isOlder = ({ machineId = "", level, since, isAboutStorage }: Alert) => {
     const wentOffline = offline.get(machineId)?.since;
-    return level === "critical" && !!wentOffline && since < wentOffline;
+    return (
+      isAboutStorage &&
+      level === "critical" &&
+      !!wentOffline &&
+      since < wentOffline
+    );
   };
 
   // What takes the place of other entries comes first.

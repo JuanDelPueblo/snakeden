@@ -76,7 +76,9 @@ test("a disk that failed before its machine went offline isn't forgotten", () =>
       machines: [machine("home", false)],
       alerts: [
         alert("offline", { ...home, offline: true, since: at(3) }),
-        alert("disk failed", { ...home, since: at(1) }),
+        alert("disk failed", { ...home, isAboutStorage: true, since: at(1) }),
+        // A machine that is off isn't busy.
+        alert("very busy", { ...home, since: at(1) }),
         alert("app down", { ...home, since: at(4) }),
       ],
     }),
