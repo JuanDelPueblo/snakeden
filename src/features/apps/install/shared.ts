@@ -9,8 +9,6 @@ export type CatalogEntry = {
   /** A full address of an image. */
   icon?: string;
   website: string;
-  /** What to do first after the install. */
-  after?: string;
   questions: Question[];
 };
 
@@ -96,6 +94,8 @@ export type Removal = {
     bytes?: number;
     /** Why it can't be deleted here or now. It stays then. Always set without `bytes`. */
     keptBecause?: string;
+    /** Where it is, for an app that the den didn't install and forgets afterwards. */
+    folders?: string[];
   };
   /** How many stored passwords go with the data. */
   secrets: number;

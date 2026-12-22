@@ -182,7 +182,9 @@ export function takeOwnCompose(
     notes: [
       ...(folders.names.length > 0
         ? [
-            `These become folders in ${dataPath}, and they start empty: ${folders.names.join(", ")}.`,
+            folders.names.length === 1
+              ? `The app starts with an empty folder: ${dataPath}/${folders.names[0]}.`
+              : `The app starts with empty folders in ${dataPath}: ${folders.names.join(", ")}.`,
           ]
         : []),
       ...[...new Set(outside)].map(

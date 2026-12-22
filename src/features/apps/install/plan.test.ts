@@ -122,7 +122,7 @@ test("a Compose file of one's own keeps its data in the folder of the app", asyn
   expect(text).toContain("# the newest");
   expect(text).not.toContain("\nvolumes:");
   expect(plan.notes[0]).toBe(
-    `These become folders in ${data}, and they start empty: config, files, var-lib-postgresql.`,
+    `The app starts with empty folders in ${data}: config, files, var-lib-postgresql.`,
   );
   expect(web!.labels).toMatchObject({ "homepage.name": "Wiki" });
   session.stop();

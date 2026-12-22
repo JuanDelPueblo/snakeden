@@ -71,7 +71,7 @@ export function UndoCard({ app, undo }: { app: App; undo: AppUndo }) {
               Continue going back
             </Button>
             <Button
-              variant="ghost"
+              variant="outline"
               disabled={disabled}
               focusableWhenDisabled
               onClick={askStop}

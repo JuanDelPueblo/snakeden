@@ -129,6 +129,48 @@ export function placeDeclaration(
   return files.length > 0 ? { shared: files } : undefined;
 }
 
+/** The name of what the den makes itself when Komodo reads its config from nowhere. */
+export const ownSync = "snakeden-apps";
+
+/**
+ * Chooses what reads the declaration of a new app. `countIn` tells how many of the machine's apps a file
+ * declares. With `missing`, the den has to make its own one, or only let it read one more folder.
+ */
+export function chooseSync(
+  syncs: SyncPlace[],
+  layout: Layout,
+  countIn: (text: string) => number,
+): SyncPlace & { missing?: "folder" | "all" } {
+  const [best] = syncs
+    .filter(({ id, branch }) => id !== ownSync && branch === layout.branch)
+    .flatMap((sync) => {
+      const place = placeDeclaration(sync, layout, "app");
+      const count = sync.files.reduce(
+        (sum, { text }) => sum + countIn(text),
+        0,
+      );
+      return place ? { sync, count, isFile: Number("file" in place) } : [];
+    })
+    .sort((a, b) => b.count - a.count || b.isFile - a.isFile);
+  if (best) return best.sync;
+  const folder = layout.parent || ".";
+  const own = syncs.find(
+    ({ id, branch }) => id === ownSync && branch === layout.branch,
+  );
+  if (own?.resourcePath.some((path) => isIn(plain(folder), plain(path)))) {
+    return own;
+  }
+  return {
+    id: ownSync,
+    branch: layout.branch,
+    tags: [],
+    files: [],
+    ...own,
+    resourcePath: [...(own?.resourcePath ?? []), folder],
+    missing: own ? "folder" : "all",
+  };
+}
+
 /**
  * The folder in which most apps have a folder with their own name. `folders` are the ones that an app
  * writes to.

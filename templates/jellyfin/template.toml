@@ -6,6 +6,7 @@ website = "https://jellyfin.org"
 service = "jellyfin"
 port = 8096
 after = "Open Jellyfin, create your account and add a library from the folder /media."
+after_is_important = true
 
 [data]
 folders = ["config", "cache"]

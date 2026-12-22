@@ -448,6 +448,7 @@ test("a blocked version is told by its content when both sides name it", () => {
     dataBytes: new Map(),
     held: new Map(),
     goingBack: new Set(),
+    firstSteps: new Map(),
   });
   expect(state.blockedIn("a", { web: "web:2" })).toEqual(["web"]);
   expect(state.blockedIn("a", { web: "web:2@sha256:b" })).toEqual(["web"]);
@@ -469,6 +470,7 @@ test("a blocked version that Git has shows at its app, also when the app runs it
       dataBytes: new Map(),
       held: new Map(),
       goingBack: new Set(goingBack),
+      firstSteps: new Map(),
     });
   setRecords();
   let commit = "a";

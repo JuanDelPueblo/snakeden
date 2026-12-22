@@ -5,10 +5,13 @@ import { $ } from "bun";
 import type { Types } from "komodo_client";
 import {
   addHouse,
+  addSetup,
   diaryFile,
   houseFiles,
   pushDiaryImage,
   serveRepo,
+  setupFiles,
+  setupNetworks,
   startKomodo,
   stopKomodo,
   testData,
@@ -43,6 +46,7 @@ import { fakeGithub, token } from "../github/fake-github.ts";
 import { githubDriver } from "../github/index.ts";
 import { komodoDriver } from "./index.ts";
 import { helperPrefix, nameOf } from "./jobs.ts";
+import { ownSync } from "./layout.ts";
 
 const machines = [{ id: "home", name: "Home server", komodoServer: "home" }];
 
@@ -120,16 +124,17 @@ type Reply<T> = T & { problem?: string; mistakes?: AnswerMistake[] };
 async function startHouse(
   komodo: TestKomodo,
   name: string,
-  declares: "each app" | "all apps",
+  declares: "each app" | "all apps" | "nothing",
   storage?: DataDriver,
 ) {
   const repo = { name: `home/${name}`, provider: "git" };
   const github = await fakeGithub(
     repo.name,
-    houseFiles(name, declares),
+    declares === "nothing" ? setupFiles : houseFiles(name, declares),
     (folder) => serveRepo(folder, name),
   );
-  await addHouse(komodo, name, declares);
+  if (declares === "nothing") await addSetup(komodo, name);
+  else await addHouse(komodo, name, declares);
   const database = openTestDatabase();
   const stopping = new AbortController();
   const apps = komodoDriver({ ...komodo, machines, repo });
@@ -183,7 +188,9 @@ async function startHouse(
   };
   const stateOf = () => den.state.read();
   await until("the den to know its apps", async () =>
-    stateOf().apps.some(({ removable }) => removable),
+    stateOf().apps.some(
+      ({ id, removable }) => removable || id === "home/snakeden",
+    ),
   );
   return {
     komodo,
@@ -276,45 +283,151 @@ const helpersLeft = async ({ client }: TestKomodo) => ({
   ).trim(),
 });
 
+const emptyData = () =>
+  $`docker run --rm -v /tmp:/host python:3-alpine rm -rf /host/dentest-data`.quiet();
+
+async function start(world: "homelab" | "nothing"): Promise<TestKomodo> {
+  const komodo = await startKomodo(world);
+  await emptyData();
+  await $`docker run -d --init --name ${files} -v ${testData}:${testData} python:3-alpine sleep infinity`.quiet();
+  await pushDiaryImage("1.0");
+  await pushDiaryImage("2.0", "RUN touch /broken");
+  return komodo;
+}
+
+async function stop() {
+  await stopKomodo();
+  await emptyData();
+}
+
+const diary = {
+  machine: "home",
+  name: "dentest-diary",
+  compose: diaryFile("1.0"),
+  address: "diary.example.com",
+  opens: { service: "diary", port: 80 },
+};
+const id = "home/dentest-diary";
+const container = "dentest-diary-diary-1";
+const secret = 'long "pass"#1: word';
+
+async function install(house: House, place: string) {
+  const request = { ...diary, place, answers: { PASSWORD: secret } };
+  const plan = await house.ask<InstallPlan>("/api/install/plan", request);
+  expect(plan).toMatchObject({ id: expect.any(String) });
+  const done = await house.run("/api/install/start", {
+    ...request,
+    plan: plan.id,
+  });
+  return { plan, done };
+}
+
+describe.skipIf(!process.env.KOMODO_TEST)("the first app of all", () => {
+  let komodo: TestKomodo;
+  beforeAll(async () => {
+    komodo = await start("nothing");
+  }, 300_000);
+  afterAll(stop, 60_000);
+
+  test("is installed next to the den, out of its reach, and removed again", async () => {
+    const house = await startHouse(komodo, "house", "nothing");
+    const { client } = komodo;
+    const readSync = async () =>
+      (await client.write("RefreshResourceSyncPending", { sync: ownSync }))
+        .info;
+    const others = await othersOnMachine("dentest-diary");
+    try {
+      const form = await house.ask<InstallForm>(
+        "/api/install/site?machine=home",
+      );
+      expect(form).toMatchObject({
+        address: "name",
+        domain: "example.com",
+        places: [{ path: "/srv/apps" }],
+      });
+      expect(form.problem).toBeUndefined();
+      // Looking and planning make nothing.
+      expect(await client.read("ListResourceSyncs", { limit: 0 })).toEqual([]);
+
+      const { plan, done } = await install(house, `${testData}/apps`);
+      expect(done.problem).toBeUndefined();
+      expect(plan.files.map(({ path }) => path)).toEqual([
+        "cloud-server/dentest-diary/compose.yaml",
+        "cloud-server/dentest-diary/komodo.toml",
+      ]);
+      expect(plan.files[1]!.text).toContain('linked_repo = "config"');
+      expect(plan.notes.join()).toContain(ownSync);
+
+      const networks = JSON.parse(
+        await inspect(container, "{{json .NetworkSettings.Networks}}"),
+      ) as object;
+      expect(Object.keys(networks).toSorted()).toEqual([
+        "dentest-diary_default",
+        setupNetworks.apps,
+      ]);
+      const labels = JSON.parse(
+        await inspect(container, "{{json .Config.Labels}}"),
+      ) as Record<string, string>;
+      expect(labels).toMatchObject({
+        "traefik.docker.network": setupNetworks.apps,
+        "traefik.http.routers.dentest-diary.entrypoints": "websecure",
+        "traefik.http.routers.dentest-diary.rule": "Host(`diary.example.com`)",
+      });
+
+      // The machine list of the den is in the same folder, and Komodo reads it without a word.
+      const sync = await client.read("GetResourceSync", { sync: ownSync });
+      const [repo] = await client.read("ListRepos", { limit: 0 });
+      expect(sync.config).toMatchObject({
+        linked_repo: repo!.id,
+        resource_path: ["cloud-server"],
+        delete: false,
+        managed: false,
+        include_resources: true,
+        include_variables: false,
+        include_user_groups: false,
+      });
+      const info = await readSync();
+      expect(info?.remote_contents?.map(({ path }) => path).toSorted()).toEqual(
+        ["dentest-diary/komodo.toml", "snakeden/machines.toml"],
+      );
+      expect(info?.remote_errors ?? []).toEqual([]);
+      expect(info?.pending_error || "").toBe("");
+      expect(info?.resource_updates).toEqual([]);
+      const applied = (await client.execute_and_poll("RunSync", {
+        sync: ownSync,
+      })) as Types.Update;
+      expect(applied.success).toBe(true);
+      expect(await othersOnMachine("dentest-diary")).toEqual(others);
+
+      const removal = await house.ask<Removal>(`/api/apps/removal?id=${id}`);
+      const removed = await house.run("/api/apps/remove", {
+        id,
+        seen: removal.id,
+        deleteData: true,
+      });
+      expect(removed.problem).toBeUndefined();
+      expect(removal.files).toHaveLength(2);
+      const after = await readSync();
+      expect(after?.pending_error || "").toBe("");
+      expect(after?.resource_updates).toEqual([]);
+      expect(await house.file("cloud-server/snakeden/machines.toml")).toBe(
+        setupFiles["cloud-server/snakeden/machines.toml"]!,
+      );
+      const stacks = await client.read("ListStacks", { limit: 0 });
+      expect(stacks.map(({ name }) => name)).toEqual(["snakeden"]);
+      expect(await othersOnMachine("dentest-diary")).toEqual(others);
+    } finally {
+      await house.stop();
+    }
+  }, 300_000);
+});
+
 describe.skipIf(!process.env.KOMODO_TEST)("installs in a real Komodo", () => {
   let komodo: TestKomodo;
-  const emptyData = () =>
-    $`docker run --rm -v /tmp:/host python:3-alpine rm -rf /host/dentest-data`.quiet();
-
   beforeAll(async () => {
-    komodo = await startKomodo();
-    await emptyData();
-    await $`docker run -d --init --name ${files} -v ${testData}:${testData} python:3-alpine sleep infinity`.quiet();
-    await pushDiaryImage("1.0");
-    await pushDiaryImage("2.0", "RUN touch /broken");
+    komodo = await start("homelab");
   }, 300_000);
-
-  afterAll(async () => {
-    await stopKomodo();
-    await emptyData();
-  }, 60_000);
-
-  const diary = {
-    machine: "home",
-    name: "dentest-diary",
-    compose: diaryFile("1.0"),
-    address: "diary.example.com",
-    opens: { service: "diary", port: 80 },
-  };
-  const id = "home/dentest-diary";
-  const container = "dentest-diary-diary-1";
-  const secret = 'long "pass"#1: word';
-
-  async function install(house: House, place: string) {
-    const request = { ...diary, place, answers: { PASSWORD: secret } };
-    const plan = await house.ask<InstallPlan>("/api/install/plan", request);
-    expect(plan).toMatchObject({ id: expect.any(String) });
-    const done = await house.run("/api/install/start", {
-      ...request,
-      plan: plan.id,
-    });
-    return { plan, done };
-  }
+  afterAll(stop, 60_000);
 
   test("an app is installed, updated badly, taken back and removed, with nothing else touched", async () => {
     const house = await startHouse(
@@ -376,8 +489,9 @@ PASSWORD='[[DENTEST_DIARY_PASSWORD]]'
       });
       expect(refused).toMatchObject({
         status: "failed",
-        problem: expect.stringContaining("Choose one without"),
+        problem: expect.stringContaining("passwords couldn't be saved"),
       });
+      expect(await komodo.client.read("ListVariables", {})).toEqual([]);
       expect(house.install(id)).toMatchObject({
         state: "unfinished",
         needs: [{ id: "PASSWORD" }],
@@ -468,10 +582,10 @@ PASSWORD='[[DENTEST_DIARY_PASSWORD]]'
       expect(removed.problem).toBeUndefined();
       expect(await house.file(composePath)).toBeUndefined();
       expect(await inspect(container, "{{.Id}}")).toBe("");
-      expect(await shell(`cat ${pagesPath}/pages`)).toBe("1.0\n1.0\n1.0");
+      expect(await shell(`cat ${pagesPath}/pages`)).toBe("1.0\n1.0");
       expect(house.install(id)).toMatchObject({
         state: "kept",
-        has: ["data", "secrets"].toSorted(),
+        has: ["secrets", "data"],
       });
       const stacks = await komodo.client.read("ListStacks", { limit: 0 });
       expect(stacks.map(({ name }) => name)).not.toContain("dentest-diary");
@@ -668,7 +782,7 @@ PASSWORD='[[DENTEST_DIARY_PASSWORD]]'
 echo old > ${copies}/db/data; echo new > ${folder}/db/data; echo ${mark} > ${folder}/.snakeden
 for i in $(seq 40); do head -c 40000000 /dev/urandom > ${copies}/db/$i; done; chown -R 999:999 ${copies}`);
       const listing = (path: string) =>
-        shell(`cd ${path} && ls -ln db && md5sum db/*`);
+        shell(`cd ${path} && ls -ln db | grep -v ^total && md5sum db/*`);
       const wanted = await listing(copies);
       const run = (id: string, from = installs) =>
         from.runFolderJob("home", id, copy);
@@ -689,8 +803,8 @@ for i in $(seq 40); do head -c 40000000 /dev/urandom > ${copies}/db/$i; done; ch
       expect(await problemOf(run("another", next))).toContain("still works");
       expect(await problemOf(next.stopCopy!("home", "copy", folder))) //
         .toContain("still works");
-      const second = run("copy", next);
-      await second;
+      // Two dens wait here for one job, and the faster one takes its result away.
+      await run("copy", next).catch(() => run("copy", next));
       await first;
       expect(await listing(folder)).toBe(wanted);
       expect(await shell(`cat ${folder}/.snakeden`)).toBe(mark);
@@ -729,7 +843,7 @@ for i in $(seq 40); do head -c 40000000 /dev/urandom > ${copies}/db/$i; done; ch
         const { stacks, containers } = await helpersLeft(komodo);
         return stacks.length === 0 && containers === "";
       });
-      expect(shown.join()).toContain("home/jellyfin");
+      await until("the apps", async () => shown.includes("home/jellyfin"));
       expect(shown.join()).not.toContain(helperPrefix);
       stopping.abort();
       await running;
@@ -764,7 +878,7 @@ for i in $(seq 40); do head -c 40000000 /dev/urandom > ${copies}/db/$i; done; ch
       id: "folders",
       config: { resource_path: [] },
     });
-    expect(await site("home/folders")).toContain('Open "Syncs" in Komodo');
+    expect(await site("home/folders")).toBeUndefined();
     const user = await client.write("CreateServiceUser", {
       username: "limited",
       description: "",

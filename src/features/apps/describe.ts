@@ -35,6 +35,18 @@ export function interrupts(app: App, action: AppAction): boolean {
 export const nextUpdate = (app: App): AppUpdate | undefined =>
   app.updates?.find(({ problem }) => problem === undefined);
 
+/** Whether an update could bring nothing but versions from which someone went back. */
+export const hasOnlyBlocked = ({
+  updateAvailable,
+  updates = [],
+  blocked = [],
+  otherChanges,
+}: App): boolean =>
+  !updateAvailable &&
+  !otherChanges &&
+  updates.length + blocked.length > 0 &&
+  updates.every((update) => update.blocked);
+
 /** Next to the name of an app: whether an update is there, and whether it can be made. */
 export function updateLabel(app: App): string {
   const next = nextUpdate(app);

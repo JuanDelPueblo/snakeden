@@ -61,18 +61,15 @@ const iconUrl = (file: string) =>
   `${iconFolder}/${file.split(".").at(-1)}/${file}`;
 
 export const catalogEntries = (): CatalogEntry[] =>
-  catalog.map(
-    ({ id, name, description, group, icon, website, after, questions }) => ({
-      id,
-      name,
-      description,
-      group,
-      icon: iconUrl(icon),
-      website,
-      after,
-      questions,
-    }),
-  );
+  catalog.map(({ id, name, description, group, icon, website, questions }) => ({
+    id,
+    name,
+    description,
+    group,
+    icon: iconUrl(icon),
+    website,
+    questions,
+  }));
 
 export function needInstaller({ state }: Den, machineId: string) {
   const machine = state.read().machines.find(({ id }) => id === machineId);

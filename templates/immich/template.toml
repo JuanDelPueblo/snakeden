@@ -5,7 +5,8 @@ icon = "immich.png"
 website = "https://immich.app"
 service = "server"
 port = 2283
-after = "Open Immich and create the first account, which is the one of the administrator."
+after = "Open Immich and create your account. The first one becomes the administrator."
+after_is_important = true
 
 [data]
 folders = ["database", "models", "cache"]

@@ -202,7 +202,7 @@ async function findImages(
 }
 
 /** Sockets and places of the system aren't files that belong to anyone. */
-const isSystem = (path: string) =>
+export const isSystem = (path: string): boolean =>
   /\.sock$|^\/(dev|etc|proc|run|sys|var\/run)(\/|$)/.test(path);
 
 /** The data of an app that is kept apart, and what it writes to besides that. */

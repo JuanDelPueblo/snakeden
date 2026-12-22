@@ -56,6 +56,10 @@ export type Homelab = {
   folders: Folder[];
   /** Tells the storage system of the home server to look at its pools again. */
   dataChanged: () => void;
+  /** The proposals that the den has heard of. An app offers to update only then. */
+  reported: Proposal[];
+  /** Tells the apps that these are others now. */
+  proposalsChanged: () => void;
 };
 export type Proposal = { update: ProposedUpdate; notes?: string };
 
@@ -120,6 +124,8 @@ export function buildHomelab(kind: SampleKind): Homelab {
         makeFolder(machineId, id.split("/")[1]!, (dataSizes[id] ?? 0.2) * GB),
       ),
     dataChanged: () => {},
+    reported: [],
+    proposalsChanged: () => {},
   } satisfies Partial<Homelab>;
   if (kind === "empty") {
     return {

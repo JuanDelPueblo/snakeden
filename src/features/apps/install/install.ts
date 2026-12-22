@@ -69,6 +69,9 @@ export async function startInstall(
     // Until the app runs, the data is still what these have written.
     images: before?.images,
     dataBytes: before?.dataBytes,
+    // What was done before is in the data, such as an account.
+    ...(before?.firstStepIsDone &&
+      before.has.includes("data") && { firstStepIsDone: true }),
   });
   return begin(context, id, title, passwords, false);
 }

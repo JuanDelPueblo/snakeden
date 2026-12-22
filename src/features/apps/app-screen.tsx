@@ -31,7 +31,7 @@ import { appPath, appSettingsPath, machinePath } from "@/web/paths.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
 import { actionsOf, actionWords, useAppChange } from "./actions.ts";
 import { readImage, serviceRows, updateLabel } from "./describe.ts";
-import { FirstSteps } from "./install/first-steps.tsx";
+import { FirstStep } from "./install/first-step.tsx";
 import { InstallPage } from "./install/install-page.tsx";
 import { LogPanel } from "./log-panel.tsx";
 import { RemoveApp, RemovedScreen } from "./removal.tsx";
@@ -46,7 +46,7 @@ export default function AppScreen() {
   const app = useDen("apps")?.find((one) => one.id === id);
   const known = useDen("apps") !== undefined;
   const outdated = useAppsOutdated();
-  const [lastName, setLastName] = useState({ id, name: "" });
+  const [last, setLast] = useState<{ id: string } & Partial<App>>({ id });
   const install = useDen("installs")?.find((one) => one.id === id);
   // Here, because an install can end just when the page of the app takes over.
   const result = useResult(id);
@@ -54,9 +54,10 @@ export default function AppScreen() {
     ({ action, target }) =>
       action === "remove" && target.kind === "app" && target.id === id,
   );
-  const { name: nameNow } = app ?? install ?? {};
-  if (nameNow && (lastName.id !== id || lastName.name !== nameNow)) {
-    setLastName({ id, name: nameNow });
+  const { name: nameNow, icon } = app ?? install ?? {};
+  if (last.id !== id) setLast({ id });
+  else if (nameNow && (last.name !== nameNow || last.icon !== icon)) {
+    setLast({ id, name: nameNow, icon });
   }
 
   if (install) {
@@ -80,15 +81,11 @@ export default function AppScreen() {
     );
   }
   if (removal && ["running", "succeeded"].includes(removal.status)) {
-    return <RemovedScreen operation={removal} />;
+    return <RemovedScreen operation={removal} icon={last.icon} />;
   }
   return (
     <NotFoundScreen
-      title={
-        lastName.id === id && lastName.name
-          ? `${lastName.name} is gone`
-          : "App not found"
-      }
+      title={last.name ? `${last.name} is gone` : "App not found"}
       back={{ href: "/apps", label: "Go to Apps" }}
     />
   );
@@ -109,7 +106,14 @@ function useSteadyServices(app: App): App {
   return { ...app, services };
 }
 
-function AppPage({ app: now, result }: { app: App; result?: Operation }) {
+function AppPage({
+  app: now,
+  result,
+}: {
+  app: App;
+  /** How a change ended that this page saw running. */
+  result?: Operation;
+}) {
   const app = useSteadyServices(now);
   const isOld = useAppsOutdated() !== undefined;
   const isChanging = useRunningOperation(app.id) !== undefined;
@@ -178,6 +182,7 @@ function AppPage({ app: now, result }: { app: App; result?: Operation }) {
           }
         />
         <AppsOutdatedNote className="mb-4" />
+        <FirstStep app={app} />
         <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
           <div className="grid min-w-0 gap-4">
             <AppState
@@ -191,7 +196,6 @@ function AppPage({ app: now, result }: { app: App; result?: Operation }) {
                   : readImage(app.services[0]?.image ?? "").version
               }
             />
-            <FirstSteps app={app} result={result} />
             {isUndoNext(app) && !isOffline && undo}
             <UnfinishedSettings app={app} />
             <UpdatesCard app={app} />

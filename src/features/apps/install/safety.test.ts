@@ -515,7 +515,9 @@ test("an entry whose data can't be deleted here can be forgotten", async () => {
 
   systems.otherUsers = ["backup"];
   const seen = await session.get("/api/apps/removal", { id });
-  expect(seen.forget).toContain("/mnt/tank/apps/miniflux stays");
+  expect(seen.forget).toBe(
+    "The folder /mnt/tank/apps/miniflux stays on Home server. Its passwords stay too.",
+  );
   const { text } = await forget();
   expect(text).toBe(seen.forget!);
   expect(session.install(id)).toBeUndefined();

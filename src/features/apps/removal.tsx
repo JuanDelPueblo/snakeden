@@ -4,6 +4,8 @@ import { Link } from "wouter";
 import { Problem } from "@/core/drivers.ts";
 import type { App, Operation } from "@/core/types.ts";
 import { load, send } from "@/web/api.ts";
+import { joinNames } from "@/web/apps.ts";
+import { AppIcon } from "@/web/components/app-icon.tsx";
 import { EmptyState, ProblemNote } from "@/web/components/notes.tsx";
 import { OperationProgress } from "@/web/components/operation-progress.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
@@ -20,8 +22,24 @@ import {
 } from "@/web/components/ui/alert-dialog.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { formatBytes } from "@/web/format.ts";
+import { useDen } from "@/web/live.ts";
 import { useCloseOnBack } from "@/web/navigation.ts";
 import type { Removal } from "./install/shared.ts";
+
+/** What was agreed to here, by the id of the app. After it is gone, nobody else knows about its data. */
+const agreed = new Map<
+  string,
+  { deleteData: boolean } & Pick<Removal, "data">
+>();
+
+/** What has become of the data of an app that was removed here. Undefined when nobody can say. */
+function whereDataIs(id: string, machine: string): string | undefined {
+  const { deleteData, data } = agreed.get(id) ?? {};
+  if (!data) return undefined;
+  if (deleteData) return "Its data was deleted too.";
+  const place = data.folders ? `, in ${joinNames(data.folders)}` : "";
+  return `Its data is still on ${machine}${place}.`;
+}
 
 /** At the end of the page, away from the buttons for every day. */
 export function RemoveApp({ app, disabled }: { app: App; disabled: boolean }) {
@@ -99,16 +117,15 @@ export function RemovalDialog({
         return;
       }
       await send("/api/apps/remove", { id, seen: removal.id, deleteData });
+      agreed.set(id, { deleteData, data: removal.data });
       onClose();
     } catch (error) {
       if (!(error instanceof Problem)) throw error;
       setProblem(error.message);
       if (error.status !== 409) return;
       const now = await look();
-      if (!now || now.id === removal?.id) return;
       // Nobody has agreed to delete what is there now.
-      setDeleteData(false);
-      setProblem("Something has changed. Look at it again before you go on.");
+      if (now && now.id !== removal?.id) setDeleteData(false);
     } finally {
       setPending(false);
     }
@@ -228,12 +245,25 @@ function DataOption({
 }
 
 /** Takes the place of an app that is being removed or was removed, until the person leaves. */
-export function RemovedScreen({ operation }: { operation: Operation }) {
+export function RemovedScreen({
+  operation,
+  icon,
+}: {
+  operation: Operation;
+  /** As the page showed it before. */
+  icon?: string;
+}) {
   const { status, target } = operation;
+  const [machineId] = target.id.split("/");
+  const machine = useDen("machines")?.find(({ id }) => id === machineId);
   const isGone = status === "succeeded";
   return (
     <>
-      <PageHeader title={target.name} back={{ href: "/apps", label: "Apps" }} />
+      <PageHeader
+        title={target.name}
+        icon={<AppIcon name={target.name} src={icon} size="lg" />}
+        back={{ href: "/apps", label: "Apps" }}
+      />
       <Card>
         {isGone ? (
           <EmptyState
@@ -244,7 +274,9 @@ export function RemovedScreen({ operation }: { operation: Operation }) {
                 Go to Apps
               </Link>
             }
-          />
+          >
+            {whereDataIs(target.id, machine?.name ?? "its machine")}
+          </EmptyState>
         ) : (
           <div className="p-4">
             <OperationProgress operation={operation} />

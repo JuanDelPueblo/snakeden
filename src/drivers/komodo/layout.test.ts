@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
 import { learnAddress, type Reachable } from "./address.ts";
-import { placesInConfig } from "./installs.ts";
+import { placesInConfig } from "./containers.ts";
 import {
+  chooseSync,
   findDataFolder,
   findLayout,
   type Layout,
   type Neighbour,
+  ownSync,
   placeDeclaration,
   type SyncPlace,
 } from "./layout.ts";
@@ -108,6 +110,48 @@ test("the declaration goes where Komodo reads it", () => {
   expect(place(sync([]))).toBe(undefined);
 });
 
+test("the den alone shows where the apps of its machine belong", () => {
+  const place = findLayout([
+    app("snakeden", "cloud-server/snakeden/compose.yaml"),
+  ]);
+  expect(place).toMatchObject({
+    parent: "cloud-server",
+    fileName: "compose.yaml",
+  });
+});
+
+test("the config is read by what has the other apps, and otherwise by one that the den makes", () => {
+  const choose = (...syncs: SyncPlace[]) =>
+    chooseSync(syncs, layout, (text) => (text === "films" ? 1 : 0));
+  const folder = { ...sync(["home"]), id: "folder" };
+  const known = {
+    ...sync(["all.toml"]),
+    id: "known",
+    files: [{ path: "all.toml", text: "films" }],
+  };
+  expect(choose(folder, known).id).toBe("known");
+  expect(choose({ ...known, files: [] }, folder).id).toBe("folder");
+  const elsewhere = { ...folder, branch: "live" };
+  expect(choose(elsewhere, sync([]))).toEqual({
+    id: ownSync,
+    branch: "main",
+    resourcePath: ["home"],
+    tags: [],
+    files: [],
+    missing: "all",
+  });
+  const own = { ...sync(["attic"]), id: ownSync };
+  // A second machine has another folder.
+  expect(choose(own)).toEqual({
+    ...own,
+    resourcePath: ["attic", "home"],
+    missing: "folder",
+  });
+  const both = { ...own, resourcePath: ["attic", "home"] };
+  expect(choose(both)).toBe(both);
+  expect(choose(own, folder).id).toBe("folder");
+});
+
 test("data goes where most apps have a folder of their own", () => {
   expect(
     findDataFolder([
@@ -181,6 +225,81 @@ test("the network that the labels name wins, and one of an app's own never does"
   expect(learnAddress([traefik, named]).address?.networks).toEqual(["outside"]);
   const alone = routed("films", {}, ["films_default"]);
   expect(learnAddress([alone]).address?.networks).toEqual([]);
+});
+
+/** What setup makes: only Traefik, Komodo and the den, with a network for them alone. */
+const guarded = (name: string, image: string, networks: string[]) => ({
+  ...routed(name, {}, networks),
+  image,
+  labels: {
+    "traefik.enable": "true",
+    "traefik.docker.network": "snakeden",
+    [`traefik.http.routers.${name}.rule`]: `Host(\`${name}.example.com\`)`,
+    [`traefik.http.routers.${name}.entrypoints`]: "websecure",
+  },
+});
+const den = guarded("den", "ghcr.io/juandelpueblo/snakeden:abc", ["snakeden"]);
+const core = guarded("komodo", "ghcr.io/moghtech/komodo-core:2.4.0", [
+  "snakeden",
+  "komodo_default",
+]);
+const traefikIn = (...networks: string[]) => ({ ...traefik, networks });
+
+test("a new app never gets the network of the den or of Komodo", () => {
+  const networksOf = (...containers: Reachable[]) =>
+    learnAddress(containers).address?.networks;
+  // Only the network of Traefik is left, and everything else is learned from the den.
+  const { address } = learnAddress([den, core, traefikIn("snakeden", "proxy")]);
+  expect(address?.networks).toEqual(["proxy"]);
+  expect(address?.domain).toBe("example.com");
+  expect(address?.labels("notes", "n.example.com", 1)).toEqual({
+    "traefik.enable": "true",
+    "traefik.docker.network": "proxy",
+    "traefik.http.routers.notes.rule": "Host(`n.example.com`)",
+    "traefik.http.routers.notes.entrypoints": "websecure",
+    "traefik.http.services.notes.loadbalancer.server.port": "1",
+  });
+  // Also while they are stopped, and also when only one of them is there.
+  expect(
+    networksOf(den, { ...core, labels: {} }, traefikIn("komodo_default", "x")),
+  ).toEqual(["x"]);
+  expect(networksOf(core, traefikIn("snakeden", "proxy"))).toEqual(["proxy"]);
+
+  // Other apps know better than Traefik's own list.
+  const films = routed("films", {}, ["web", "snakeden"]);
+  expect(networksOf(den, films, traefikIn("snakeden", "a", "web"))).toEqual([
+    "web",
+  ]);
+  const wrong = routed("films", { "traefik.docker.network": "snakeden" }, [
+    "web",
+    "snakeden",
+  ]);
+  expect(networksOf(den, wrong, traefikIn("snakeden", "web"))).toEqual(["web"]);
+});
+
+test("a network that other apps share with the den already is better than none", () => {
+  const films = routed("films", {}, ["snakeden"]);
+  const only = traefikIn("snakeden");
+  expect(learnAddress([den, films, only]).address?.networks).toEqual([
+    "snakeden",
+  ]);
+  // A network of Traefik's own comes first.
+  expect(
+    learnAddress([den, films, traefikIn("snakeden", "proxy")]).address
+      ?.networks,
+  ).toEqual(["proxy"]);
+});
+
+test("without any network for apps, there is no address by name, and a note says why", () => {
+  for (const one of [traefikIn("snakeden"), traefikIn("snakeden", "bridge")]) {
+    const { address, notes } = learnAddress([den, core, one]);
+    expect(address).toBe(undefined);
+    expect(notes).toEqual([
+      expect.stringContaining("must not reach those directly"),
+    ]);
+  }
+  // On the network of the machine itself, Traefik reaches every app.
+  expect(learnAddress([den, traefikIn("host")]).address?.networks).toEqual([]);
 });
 
 test("a login in front of most apps isn't copied, but named", () => {

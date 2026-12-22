@@ -14,8 +14,12 @@ import type { Wait } from "./index.ts";
 export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
   let report: Report = () => {};
   const { git, commits } = homelab;
-  const reportUpdates = () =>
+  const reportUpdates = () => {
+    homelab.reported = homelab.proposals;
     report({ updates: homelab.proposals.map(({ update }) => update) });
+    // In the same moment, or "Update app" would be there before anyone can say to which version.
+    homelab.proposalsChanged();
+  };
   const find = (id: string) =>
     homelab.proposals.find(({ update }) => update.id === id);
 

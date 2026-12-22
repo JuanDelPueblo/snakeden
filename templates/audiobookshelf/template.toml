@@ -6,6 +6,7 @@ website = "https://www.audiobookshelf.org"
 service = "audiobookshelf"
 port = 80
 after = "Open Audiobookshelf, create your account and add a library from the folder /audiobooks."
+after_is_important = true
 
 [data]
 folders = ["config", "metadata"]

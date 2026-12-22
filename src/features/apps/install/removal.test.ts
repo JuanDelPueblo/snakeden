@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { contentId } from "../../../core/content-id.ts";
 import { Problem } from "../../../core/drivers.ts";
 import { openTestDatabase } from "../../../core/test-database.ts";
 import {
@@ -41,6 +42,92 @@ async function remove(session: Session, deleteData: boolean) {
   const seen = await session.get("/api/apps/removal", { id });
   return session.run("/api/apps/remove", { id, seen: seen.id, deleteData });
 }
+
+test("what was seen stays the same while nobody changes the app", async () => {
+  const { systems, session } = await installed();
+  const { state } = session.den;
+  const { installs } = state.findInstaller("home")!;
+  const shared = file("apps.toml");
+  systems.files.set(shared, "miniflux, wiki");
+  let isTurned = false;
+  const { planRemoval } = installs;
+  installs.planRemoval = async (...all) => {
+    // A file with other apps, which is a new one whenever one of those changes.
+    const now = systems.files.get(shared)!;
+    const own = [
+      ...(await planRemoval(...all)),
+      {
+        file: shared,
+        seen: contentId(now),
+        text: now.replace("miniflux, ", ""),
+      },
+    ];
+    return isTurned ? own.reverse() : own;
+  };
+  const look = async () =>
+    (await session.get("/api/apps/removal", { id })).id as string;
+
+  const seen = await look();
+  systems.files.set(shared, "miniflux, wiki, films");
+  expect(await look()).toBe(seen);
+  // It depends on what the other system has read by then which file comes first.
+  isTurned = true;
+  expect(await look()).toBe(seen);
+
+  // The size of an app that the den didn't install comes from the storage, which can answer later.
+  session.context.records.remove(id);
+  const before = await look();
+  state.report(state.read().connections[0]!.id, {
+    pools: [
+      {
+        id: "home/tank",
+        machineId: "home",
+        name: "tank",
+        condition: "healthy",
+        usage: { usedBytes: 1, totalBytes: 2 },
+        toleratesFailures: 1,
+        disks: [],
+        contents: [{ label: "Miniflux", bytes: 5e9, appId: id }],
+      },
+    ],
+  });
+  expect(session.app(id)?.dataBytes).toBe(5e9);
+  expect(await look()).toBe(before);
+  const done = await session.run("/api/apps/remove", {
+    id,
+    seen: before,
+    deleteData: false,
+  });
+  expect(done.status).toBe("succeeded");
+  expect(systems.files.get(shared)).toBe("wiki, films");
+  session.stop();
+});
+
+test("why data stays may be told differently, but not whether it's deleted", async () => {
+  const { systems, session } = await installed();
+  const look = () => session.get("/api/apps/removal", { id });
+  const { id: whole } = await look();
+  systems.broken.set("measureData", new Problem("Not now.", 503));
+  const first = await look();
+  expect(first.data?.keptBecause).toContain("Not now.");
+  systems.broken.set("measureData", new Problem("It's starting.", 503));
+  expect((await look()).id).toBe(first.id);
+
+  const remove = (seen: string, deleteData: boolean) =>
+    session.post("/api/apps/remove", { id, seen, deleteData });
+  expect((await remove(whole, true)).problem).toContain("can't be deleted");
+  // Whoever saw that it stays hasn't agreed to delete it.
+  systems.broken.clear();
+  expect((await remove(first.id, true)).problem).toContain("has changed");
+  const done = await session.run("/api/apps/remove", {
+    id,
+    seen: first.id,
+    deleteData: false,
+  });
+  expect(done.status).toBe("succeeded");
+  expect(systems.datasets.size).toBe(1);
+  session.stop();
+});
 
 /** Goes on as the page of an unfinished removal does. */
 async function goOn(session: Session, deleteData: boolean) {
@@ -157,6 +244,7 @@ test("kept data comes back with the same app, and only with that one", async () 
   const { systems, session } = await kept();
   expect(session.install(id)).toMatchObject({
     state: "kept",
+    template: "miniflux",
     has: ["secrets", "data"],
     dataBytes: 1000,
   });

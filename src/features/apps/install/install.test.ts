@@ -65,6 +65,7 @@ test("an install makes everything once and says each step", async () => {
   );
   expect(systems.commits).toHaveLength(2);
   expect(session.install(id)).toBeUndefined();
+  expect(session.context.records.get(id)?.made?.template).toBe("miniflux");
   expect(session.app(id)?.removable).toBe(true);
   session.stop();
 });
@@ -89,6 +90,7 @@ for (const fault of faults) {
       const left = session.install(id);
       if (left) {
         expect(left.state).toBe("unfinished");
+        expect(left.template).toBe("miniflux");
         const answers = left.needs && { admin_password: password };
         const again = await session.run("/api/install/continue", {
           id,
@@ -154,6 +156,54 @@ test("an install that stopped can be removed at any stage, and leaves nothing", 
       session.stop();
     }
   }
+});
+
+test("what to do first stays until it's done, also after a restart and with kept data", async () => {
+  const systems = new Systems();
+  const database = openTestDatabase();
+  let session = startSession(systems, database);
+  const vaultwarden = {
+    machine: "home",
+    name: "vaultwarden",
+    template: "vaultwarden",
+    answers: {},
+    address: "vault.example.com",
+    place: "tank/apps",
+  };
+  const app = { id: "home/vaultwarden" };
+  const done = () => session.post("/api/install/first-step-done", app);
+  const remove = async (deleteData: boolean) => {
+    const seen = await session.get("/api/apps/removal", app);
+    const body = { ...app, seen: seen.id, deleteData };
+    const removed = await session.run("/api/apps/remove", body);
+    expect(removed.status).toBe("succeeded");
+  };
+  expect((await done()).code).toBe(404);
+  await install(session, vaultwarden);
+  const important = {
+    firstStep: expect.stringContaining("SIGNUPS_ALLOWED"),
+    firstStepIsImportant: true,
+  };
+  expect(session.app(app.id)).toMatchObject(important);
+  session.stop();
+
+  session = startSession(systems, database);
+  expect(session.app(app.id)).toMatchObject(important);
+  await done();
+  expect(session.app(app.id)).not.toHaveProperty("firstStep");
+  expect(session.app(app.id)).not.toHaveProperty("firstStepIsImportant");
+  session.stop();
+
+  // The account is in the data, so nothing has to be done again as long as that is there.
+  session = startSession(systems, database);
+  expect(session.app(app.id)).not.toHaveProperty("firstStep");
+  await remove(false);
+  await install(session, vaultwarden);
+  expect(session.app(app.id)).not.toHaveProperty("firstStep");
+  await remove(true);
+  await install(session, vaultwarden);
+  expect(session.app(app.id)).toMatchObject(important);
+  session.stop();
 });
 
 test("nobody installs another plan than the one they saw", async () => {

@@ -38,20 +38,10 @@ export function useCatalog(isWanted = true) {
   return { templates: value?.templates, ...rest };
 }
 
-/**
- * The entry that an app was made from. The live state doesn't name it, but nothing else in the catalog has
- * the same picture. The picture can come in several kinds of files.
- */
-export function useEntryOf(icon: string | undefined, isWanted: boolean) {
-  const { templates } = useCatalog(isWanted && icon !== undefined);
-  const nameOf = (address = "") =>
-    address
-      .split("/")
-      .at(-1)
-      ?.replace(/\.\w+$/, "");
-  return templates?.find(
-    (one) => one.icon && nameOf(one.icon) === nameOf(icon),
-  );
+/** One entry of the catalog, which may have left it since. Without an id, nothing is read. */
+export function useEntry(id: string | undefined) {
+  const { templates } = useCatalog(id !== undefined);
+  return templates?.find((one) => one.id === id);
 }
 
 export function useSite(machineId: string | undefined) {

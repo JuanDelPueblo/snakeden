@@ -3,6 +3,7 @@ import type { App, AppUpdate } from "../../core/types.ts";
 import {
   aboutUpdate,
   alsoAffected,
+  hasOnlyBlocked,
   nextUpdate,
   readImage,
 } from "./describe.ts";
@@ -25,6 +26,29 @@ const media: App = {
   updateAvailable: false,
   actions: [],
 };
+
+test("there is nothing to update to while every version is one that someone went back from", () => {
+  const update: AppUpdate = {
+    id: "7",
+    commit: "a",
+    url: "",
+    changes: [],
+    major: false,
+    hasNotes: false,
+    problem: "You went back from this version.",
+    blocked: true,
+  };
+  const only = (more: Partial<App>) => hasOnlyBlocked({ ...media, ...more });
+  expect(only({ updates: [update] })).toBe(true);
+  expect(only({ blocked: [{ service: "web", version: "2" }] })).toBe(true);
+  expect(only({})).toBe(false);
+  expect(only({ updates: [update], updateAvailable: true })).toBe(false);
+  expect(only({ updates: [update, { ...update, blocked: undefined }] })).toBe(
+    false,
+  );
+  const otherChanges = { id: "memory", files: [] };
+  expect(only({ updates: [update], otherChanges })).toBe(false);
+});
 
 test("the question names every part that an action takes along", () => {
   expect(alsoAffected(media, "restart")).toBe(

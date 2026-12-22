@@ -76,7 +76,34 @@ describe("parseTemplate", () => {
     ]);
   });
 
+  test("what to do first can be important", () => {
+    const read = (more: string) =>
+      parseTemplate("notes", `${more}\n${facts}`, compose);
+    const after = 'after = "Log in."';
+    expect(read(after)).toMatchObject({ after: "Log in." });
+    expect(read(after)).not.toHaveProperty("afterIsImportant");
+    expect(read(`${after}\nafter_is_important = true`)).toMatchObject({
+      after: "Log in.",
+      afterIsImportant: true,
+    });
+  });
+
+  test("the apps that let strangers in at first say so", () => {
+    // These two ask for the first password before the install.
+    const others = catalog.filter((one) => !one.afterIsImportant);
+    expect(others.map(({ id }) => id).sort()).toEqual([
+      "miniflux",
+      "paperless-ngx",
+    ]);
+  });
+
   const wrongFacts: [replace: string, by: string, problem: string][] = [
+    ["port = 8080", "port = 8080\nafter_is_important = true", `in "after"`],
+    [
+      "port = 8080",
+      'port = 8080\nafter = "Log in."\nafter_is_important = "yes"',
+      "true or false",
+    ],
     ['name = "Notes"', "", `"name" is missing`],
     ['group = "Office"', 'group = "Office"\ncolour = "red"', `"colour" isn't`],
     ["port = 8080", 'port = "8080"', "whole number"],

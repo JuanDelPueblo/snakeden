@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { AppData } from "../../../core/drivers.ts";
 import { type LiveState, sameImage } from "../../../core/state.ts";
 import type { App, AppUndo, Install } from "../../../core/types.ts";
+import { catalog } from "./catalog.ts";
 import { type ImageSteps, versionWords } from "./images.ts";
 
 /** What the den made for an app, or what it is removing. It never holds the value of a password. */
@@ -25,6 +26,8 @@ export type AppRecord = {
   images?: Record<string, string>;
   /** When it was last measured. */
   dataBytes?: number;
+  /** Someone has done what its template says to do first. It counts as long as the data is there. */
+  firstStepIsDone?: true;
 };
 
 export type Made = {
@@ -342,13 +345,23 @@ export class Records {
       ),
       held,
       goingBack,
+      firstSteps: new Map(
+        records.flatMap((record) => {
+          const step = firstStepOf(record);
+          return step ? [[record.id, step] as const] : [];
+        }),
+      ),
     };
     const json = JSON.stringify([
       next.installs,
       [...goingBack],
-      ...[next.undo, next.blocked, next.dataBytes, next.held].map((map) => [
-        ...map,
-      ]),
+      ...[
+        next.undo,
+        next.blocked,
+        next.dataBytes,
+        next.held,
+        next.firstSteps,
+      ].map((map) => [...map]),
     ]);
     if (json === this.published) return;
     this.published = json;
@@ -438,6 +451,7 @@ export class Records {
             : isBusy
               ? "installing"
               : "unfinished",
+        ...(made?.template && { template: made.template }),
         ...(needs.length > 0 && { needs }),
         has,
         dataBytes: record.dataBytes,
@@ -445,6 +459,23 @@ export class Records {
       },
     ];
   }
+}
+
+/** Also for an app that never became healthy, because people may reach it all the same. */
+function firstStepOf({
+  stage,
+  made,
+  firstStepIsDone,
+}: AppRecord): Pick<App, "firstStep" | "firstStepIsImportant"> | undefined {
+  if (firstStepIsDone || stage === "removing" || stage === "kept") {
+    return undefined;
+  }
+  const template = catalog.find(({ id }) => id === made?.template);
+  if (!template?.after) return undefined;
+  return {
+    firstStep: template.after,
+    ...(template.afterIsImportant && { firstStepIsImportant: true }),
+  };
 }
 
 /** Every part is there and still runs the old version, so its data is what people work with. */

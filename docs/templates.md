@@ -110,16 +110,17 @@ The example adds an app named Notes.
 
 ## template.toml
 
-| Key           | Meaning                                                                                                                                       |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`        | The name of the app, as its makers write it                                                                                                   |
-| `description` | One short sentence without a period                                                                                                           |
-| `group`       | The group in which the app appears, such as "Media"                                                                                           |
-| `icon`        | The name of a file in [dashboard-icons](https://github.com/homarr-labs/dashboard-icons), such as `jellyfin.png`                               |
-| `website`     | The website of the app                                                                                                                        |
-| `service`     | The service in `compose.yaml` that people open                                                                                                |
-| `port`        | The port on which this service listens inside its container                                                                                   |
-| `after`       | Optional. One sentence that says what to do first after the install. If the app starts with a known password, it has to say how to change it. |
+| Key                  | Meaning                                                                                                                                                                                                                                  |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`               | The name of the app, as its makers write it                                                                                                                                                                                              |
+| `description`        | One short sentence without a period                                                                                                                                                                                                      |
+| `group`              | The group in which the app appears, such as "Media"                                                                                                                                                                                      |
+| `icon`               | The name of a file in [dashboard-icons](https://github.com/homarr-labs/dashboard-icons), such as `jellyfin.png`                                                                                                                          |
+| `website`            | The website of the app                                                                                                                                                                                                                   |
+| `service`            | The service in `compose.yaml` that people open                                                                                                                                                                                           |
+| `port`               | The port on which this service listens inside its container                                                                                                                                                                              |
+| `after`              | Optional. One or two sentences that say what to do first after the install. They stay on the page of the app, on every device, until someone presses "Done". If the app starts with a known password, they have to say how to change it. |
+| `after_is_important` | Optional. With `true`, `after` looks like a warning. Use it only when strangers could get in until someone does what it says, for example because the app has a known password or lets everyone create an account.                       |
 
 ### Data
 

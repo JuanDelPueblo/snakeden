@@ -13,6 +13,7 @@ import { useAppsOutdated } from "@/web/problems.ts";
 import {
   aboutUpdate,
   alsoAffected,
+  hasOnlyBlocked,
   interrupts,
   nextUpdate,
 } from "./describe.ts";
@@ -31,13 +32,15 @@ export const actionWords: Record<
 
 /**
  * The actions that an app offers now, always in the same order. While its version and its data may not fit
- * together, there is nothing to do but to finish going back.
+ * together, there is nothing to do but to finish going back. After that, there is nothing to update to.
  */
 export const actionsOf = (app: App): AppAction[] =>
   app.undo?.unfinished
     ? []
-    : (Object.keys(actionWords) as AppAction[]).filter((action) =>
-        app.actions.includes(action),
+    : (Object.keys(actionWords) as AppAction[]).filter(
+        (action) =>
+          app.actions.includes(action) &&
+          (action !== "update" || !hasOnlyBlocked(app)),
       );
 
 /**

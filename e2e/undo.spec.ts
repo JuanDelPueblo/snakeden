@@ -28,10 +28,14 @@ const test = shared.extend<{ den: string }>({
         https_proxy: "http://127.0.0.1:9",
       },
     });
+    let said = "";
+    server.stderr.on("data", (text) => (said += text));
     try {
       await expect
         .poll(() => {
-          if (server.exitCode !== null) throw new Error("The den stopped.");
+          if (server.exitCode !== null) {
+            throw new Error(`The den stopped. ${said}`);
+          }
           return fetch(`${url}/api/health`)
             .then(({ ok }) => ok)
             .catch(() => false);
@@ -85,9 +89,12 @@ test("a bad update is taken back, and its version stays out until it's allowed",
 
   const blocked = page.getByText("You went back from this version.");
   await expect(blocked).toBeVisible();
+  await expect(button(page, "Restart app")).toBeEnabled();
+  await expect(button(page, "Update app")).toBeHidden();
   await button(page, "Allow this version").click();
   await expect(blocked).toBeHidden();
   await expect(page.getByText("Update ready")).toBeVisible();
+  await expect(button(page, "Update app")).toBeEnabled();
 });
 
 test("an update that breaks its app offers the way back, and names what stays", async ({
@@ -163,6 +170,7 @@ test("an app that is removed with its data says so and leads to the others", asy
     .check();
   await question.getByRole("button", { name: "Remove app and data" }).click();
   await expect(page.getByText("Linkding was removed")).toBeVisible(change);
+  await expect(page.getByText("Its data was deleted too.")).toBeVisible();
   await page.getByRole("link", { name: "Go to Apps" }).click();
   await expect(title(page, "Apps")).toBeVisible();
   await expect(page.getByText("16 apps")).toBeVisible();
@@ -200,7 +208,7 @@ test("a removal that isn't what the person saw is asked about again", async ({
 
   await question.getByRole("button", { name: "Remove app and data" }).click();
   await expect(question.getByRole("alert")).toContainText(
-    "Something has changed.",
+    "Something about Linkding has changed since you looked.",
   );
   await expect(
     question.getByRole("radio", { name: "Keep its data" }),
@@ -224,6 +232,11 @@ test("data that can't be deleted says why, and offers no choice", async ({
   await expect(question.getByRole("radio")).toHaveCount(0);
   await question.getByRole("button", { name: "Remove app" }).click();
   await expect(page.getByText("Grafana was removed")).toBeVisible(change);
+  await expect(
+    page.getByText(
+      "Its data is still on Home server, in /mnt/tank/apps/grafana/grafana and /mnt/tank/apps/grafana/metrics.",
+    ),
+  ).toBeVisible();
 });
 
 // The pretend homelab can't stop in the middle of going back, and nobody else merges anything there.

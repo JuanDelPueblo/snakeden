@@ -55,7 +55,6 @@ const templates: CatalogEntry[] = [
     name: "Vaultwarden",
     description: "Passwords for the whole family",
     group: "Security",
-    icon: "https://icons.example.com/png/vaultwarden.png",
     website: "https://github.com/dani-garcia/vaultwarden",
     questions: [],
   },
@@ -216,6 +215,12 @@ test("an app is found, set up, looked at and installed", async ({
   await logIn(page, "/apps");
   await page.getByRole("link", { name: "Install app" }).click();
   await expect(title(page, "Install app")).toBeFocused();
+  await expect(page).toHaveURL(/\/install$/);
+  await expect(
+    page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Apps" }),
+  ).toHaveAttribute("aria-current", "page");
   await text(page, "Search apps").fill("websites you follow");
   await expect(page.getByRole("link", { name: "Vaultwarden" })).toBeHidden();
   await page.getByRole("link", { name: "Miniflux" }).click();
@@ -263,14 +268,25 @@ test("an app is found, set up, looked at and installed", async ({
     /installed in/,
     { timeout: 15_000 },
   );
-  await expect(page.getByText("add your first feed")).toBeVisible();
+  const first = page.getByText("add your first feed");
+  await expect(first).toBeVisible();
   // Back doesn't lead to the form again.
   await page.goBack().catch(() => {});
   await expect(title(page, "Install app")).toBeVisible();
+
+  // It stays until someone says that it's done, and then it's gone for good.
+  await page.goto(`/apps/home-server/${name}`);
+  await expect(first).toBeVisible();
+  await button(page, "Done").click();
+  await expect(first).toBeHidden();
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await page.reload();
+  await expect(button(page, "Stop app")).toBeVisible();
+  await expect(first).toBeHidden();
 });
 
 test("wrong answers stand next to their fields", async ({ page }) => {
-  await logIn(page, "/apps/install/miniflux");
+  await logIn(page, "/install/miniflux");
   const name = text(page, "Name");
   const password = text(page, "Your password");
   await name.fill("nextcloud");
@@ -307,7 +323,7 @@ test("a plan that has changed is looked at again", async ({
   isMobile,
 }) => {
   const name = nameFor("vault", isMobile);
-  await logIn(page, "/apps/install/vaultwarden");
+  await logIn(page, "/install/vaultwarden");
   // The first plan that the person sees isn't the one that the den would make.
   await page.route(
     "**/api/install/plan",
@@ -330,7 +346,7 @@ test("a plan that has changed is looked at again", async ({
 });
 
 test("leaving a half filled form asks", async ({ page }) => {
-  await open(page, "/apps/install");
+  await open(page, "/install");
   await page.getByRole("link", { name: "Jellyfin" }).click();
   // Nothing is typed yet.
   await page.getByRole("link", { name: "Install app" }).click();
@@ -355,7 +371,7 @@ test("the machine, a number and a place are asked for only where they matter", a
   });
   await open(
     page,
-    "/apps/install/vaultwarden",
+    "/install/vaultwarden",
     { machines: [home, cloud] },
     {
       takenNames: ["vaultwarden"],
@@ -387,7 +403,7 @@ test("the machine, a number and a place are asked for only where they matter", a
 test("a Compose file of one's own is checked and completed", async ({
   page,
 }) => {
-  await logIn(page, "/apps/install");
+  await logIn(page, "/install");
   await page.getByRole("link", { name: "Use your own Compose file" }).click();
   const file = text(page, "Compose file");
   await button(page, "Review install").click();
@@ -435,7 +451,7 @@ test("an install that fails says why, and the next try works", async ({
   test.setTimeout(60_000);
   // The sample fails once for an app with this name, on each machine.
   const machineId = isMobile ? "cloud-server" : "home-server";
-  await logIn(page, `/apps/install/uptime-kuma?name=stuck`);
+  await logIn(page, "/install/uptime-kuma?name=stuck");
   await page.getByLabel("Machine").selectOption(machineId);
   await expect(text(page, "Name")).toHaveValue("stuck");
   await text(page, "Address").fill(`stuck.${machineId}.example.com`);
@@ -603,7 +619,7 @@ test("a removal that stopped asks again only about the data", async ({
   await expect(card(page, "State")).toContainText("Removal not finished");
   await button(page, "Continue removing").click();
   const question = page.getByRole("alertdialog", {
-    name: "Delete 3.2 GB of Jellyfin?",
+    name: "Delete the data of Jellyfin?",
   });
   await question.getByRole("button", { name: "Cancel" }).click();
   expect(continued).toEqual([]);
@@ -621,7 +637,7 @@ test("kept data is deleted or used again", async ({ page }) => {
       install({
         state: "kept",
         dataBytes: 3.2e9,
-        icon: "https://icons.example.com/svg/vaultwarden.svg",
+        template: "vaultwarden",
       }),
     ],
   });
@@ -629,8 +645,9 @@ test("kept data is deleted or used again", async ({ page }) => {
   await expect(card(page, "Kept data")).toContainText("Home server · 3.2 GB");
   await button(page, "Delete data of Jellyfin").click();
   const question = page.getByRole("alertdialog", {
-    name: "Delete 3.2 GB of Jellyfin?",
+    name: "Delete the data of Jellyfin?",
   });
+  await expect(question).toContainText("This deletes 3.2 GB.");
   await question.getByRole("button", { name: "Delete data" }).click();
   await expect(question).toBeHidden();
   expect(removed).toEqual([{ id: appId, seen: "removal-1", deleteData: true }]);
@@ -689,7 +706,7 @@ test("an entry whose data can't be deleted can leave the list", async ({
   await page.getByRole("link", { name: "Continue removing Jellyfin" }).click();
   await button(page, "Continue removing").click();
   await page
-    .getByRole("alertdialog", { name: "Delete 3.2 GB of Jellyfin?" })
+    .getByRole("alertdialog", { name: "Delete the data of Jellyfin?" })
     .getByRole("button", { name: "Remove from list instead" })
     .click();
   await expect(question).toContainText(forget);

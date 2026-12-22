@@ -327,7 +327,7 @@ function actionsFor(app: {
   return actions;
 }
 
-function isImage(image: string, ...names: string[]): boolean {
+export function isImage(image: string, ...names: string[]): boolean {
   const name = image.split("@")[0]!.split("/").at(-1)!.split(":")[0]!;
   return names.includes(name);
 }

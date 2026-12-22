@@ -68,6 +68,8 @@ export type AppRecords = {
   held: Map<string, string>;
   /** The apps that are on their way back to an older version, also when that stopped in the middle. */
   goingBack: Set<string>;
+  /** What nobody has done yet after an install, by the id of the app. */
+  firstSteps: Map<string, Pick<App, "firstStep" | "firstStepIsImportant">>;
 };
 
 /** Receives a `Partial<DenState>` as JSON. */
@@ -93,6 +95,7 @@ export class LiveState {
     dataBytes: new Map(),
     held: new Map(),
     goingBack: new Set(),
+    firstSteps: new Map(),
   };
   /** The images that the den itself saw in Git, and the commit that the app ran then. */
   private readonly seenInGit = new Map<
@@ -410,6 +413,7 @@ export class LiveState {
       ...(blocked.length > 0 && { blocked }),
       ...(undo && { undo }),
       ...(dataBytes !== undefined && { dataBytes }),
+      ...this.records.firstSteps.get(app.id),
     };
   }
 

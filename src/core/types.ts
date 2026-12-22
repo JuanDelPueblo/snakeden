@@ -81,6 +81,10 @@ export type App = {
   blocked?: { service: string; version: string }[];
   /** It is made from files in Git that belong to nothing else, so it can be removed here. */
   removable?: true;
+  /** What to do first after its install. It stays until someone says that it's done. */
+  firstStep?: string;
+  /** Until that is done, strangers could get in. */
+  firstStepIsImportant?: true;
 };
 
 export type AppUndo = {
@@ -112,6 +116,8 @@ export type Install = {
    * when a removal did, and "kept" when the app was removed and its data wasn't.
    */
   state: "installing" | "unfinished" | "removing" | "kept";
+  /** The entry of the catalog that it was made from. Missing for a Compose file of one's own. */
+  template?: string;
   /** Passwords that someone chose and that have to be typed again before the install can go on. */
   needs?: { id: string; label: string }[];
   /** What exists by now and would stay without the app. */

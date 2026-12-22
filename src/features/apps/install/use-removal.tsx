@@ -57,11 +57,14 @@ export function useRemoval({ id, name }: Pick<Install, "id" | "name">) {
       return;
     }
     confirm({
-      title:
-        data?.bytes === undefined
-          ? `Delete what is left of ${name}?`
-          : `Delete ${formatBytes(data.bytes)} of ${name}?`,
-      description: `${secrets > 0 ? "Its passwords go too. " : ""}This can't be undone.`,
+      title: `Delete the data of ${name}?`,
+      description: [
+        data?.bytes && `This deletes ${formatBytes(data.bytes)}.`,
+        secrets > 0 && "Its passwords go too.",
+        "This can't be undone.",
+      ]
+        .filter(Boolean)
+        .join(" "),
       // It has failed before, and may do so again.
       details: forget && (
         <Button variant="outline" onClick={() => askForget(removal)}>

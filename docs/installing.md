@@ -45,6 +45,8 @@ A new app from the same template that takes the name of one whose data was kept 
 
 The entry holds the finished Compose file with all answers in it, but no password. If the den restarts before a password that someone chose was stored, continuing asks for it again. Secrets carry the mark of the app in their description, and the den neither uses nor removes one that has another mark.
 
+What `after` in the template says stays on the page of the app until someone presses "Done". The entry remembers that, also while only the data is kept.
+
 Komodo 2.3 writes the value of a new variable into its own history, which only administrators can read. Komodo 2.4 hides it there.
 
 ### Where things go in Git
@@ -120,16 +122,17 @@ A removal never makes anything. If an install stopped before the den learned wha
 
 ## Requests
 
-| Request                          | What it does                                                                                                                                                  |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/install/catalog`       | `{ templates }`, each a `CatalogEntry`                                                                                                                        |
-| `GET /api/install/site?machine=` | An `InstallForm`: the proposed answers for this machine, or why nothing can be installed there                                                                |
-| `POST /api/install/plan`         | An `InstallRequest`, answers with an `InstallPlan`. Wrong answers give `{ mistakes }` with status 422                                                         |
-| `POST /api/install/start`        | An `InstallRequest` with `plan`, the id of the plan. Answers with the `Operation`                                                                             |
-| `POST /api/install/continue`     | `{ id }` of an unfinished install. Answers with the `Operation`                                                                                               |
-| `GET /api/apps/removal?id=`      | A `Removal`: what would be removed. It also works for an `Install`                                                                                            |
-| `POST /api/apps/remove`          | `{ id, seen, deleteData }`. `seen` is the id of the `Removal`. Answers with the `Operation`                                                                   |
-| `POST /api/apps/undo`            | `{ id, undo, otherChanges? }`. `undo` is the id of the `AppUndo` that the person saw. Answers with the `Operation`                                            |
-| `POST /api/apps/undo/stop`       | `{ id, undo }`. Stops going back. Answers with `{ text }`, a sentence about the state of the app                                                              |
-| `POST /api/install/forget`       | `{ id }`. Ends an entry whose data can't be deleted here, which `Removal.forget` says. Answers with `{ text }` about what stays                               |
-| `POST /api/apps/allow`           | `{ id, update }`, or `{ id, blocked }` with what `App.blocked` said when no proposal shows the version. Lets a version that was taken back be installed again |
+| Request                             | What it does                                                                                                                                                  |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/install/catalog`          | `{ templates }`, each a `CatalogEntry`                                                                                                                        |
+| `GET /api/install/site?machine=`    | An `InstallForm`: the proposed answers for this machine, or why nothing can be installed there                                                                |
+| `POST /api/install/plan`            | An `InstallRequest`, answers with an `InstallPlan`. Wrong answers give `{ mistakes }` with status 422                                                         |
+| `POST /api/install/start`           | An `InstallRequest` with `plan`, the id of the plan. Answers with the `Operation`                                                                             |
+| `POST /api/install/continue`        | `{ id }` of an unfinished install. Answers with the `Operation`                                                                                               |
+| `GET /api/apps/removal?id=`         | A `Removal`: what would be removed. It also works for an `Install`                                                                                            |
+| `POST /api/apps/remove`             | `{ id, seen, deleteData }`. `seen` is the id of the `Removal`. Answers with the `Operation`                                                                   |
+| `POST /api/apps/undo`               | `{ id, undo, otherChanges? }`. `undo` is the id of the `AppUndo` that the person saw. Answers with the `Operation`                                            |
+| `POST /api/apps/undo/stop`          | `{ id, undo }`. Stops going back. Answers with `{ text }`, a sentence about the state of the app                                                              |
+| `POST /api/install/forget`          | `{ id }`. Ends an entry whose data can't be deleted here, which `Removal.forget` says. Answers with `{ text }` about what stays                               |
+| `POST /api/install/first-step-done` | `{ id }`. Removes `App.firstStep` for good                                                                                                                    |
+| `POST /api/apps/allow`              | `{ id, update }`, or `{ id, blocked }` with what `App.blocked` said when no proposal shows the version. Lets a version that was taken back be installed again |

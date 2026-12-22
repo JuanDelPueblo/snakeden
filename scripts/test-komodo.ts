@@ -201,10 +201,21 @@ export type TestKomodo = {
   client: ReturnType<typeof KomodoClient>;
 };
 
-export async function startKomodo(): Promise<TestKomodo> {
+/** With "nothing", Komodo knows no app, and Core has the labels that the setup of SnakeDen gives it. */
+export async function startKomodo(
+  world: "homelab" | "nothing" = "homelab",
+): Promise<TestKomodo> {
   await stopKomodo();
   await $`docker image inspect ${image} || docker pull ${image}`.quiet();
-  await dockerCompose(infrastructure, "up", "-d", "--wait");
+  const labels = routerLabels("komodo", 9120);
+  await dockerCompose(
+    world === "homelab"
+      ? infrastructure
+      : infrastructure.replace("  core:\n", `  core:\n${labels}`),
+    "up",
+    "-d",
+    "--wait",
+  );
 
   const url = "http://127.0.0.1:29120";
   // Core tells Docker by itself when it's ready, but only since 2.4.
@@ -227,6 +238,7 @@ export async function startKomodo(): Promise<TestKomodo> {
     },
     60,
   );
+  if (world === "nothing") return { url, key, secret, client };
 
   await Promise.all([
     $`docker tag ${image} dentest/traefik:latest`.quiet(),
@@ -265,7 +277,7 @@ export async function stopKomodo(): Promise<void> {
   const shelves = (
     await $`docker images --filter reference=${shelfImage} --format ${"{{.Repository}}:{{.Tag}}"}`.text()
   ).split("\n");
-  await $`docker rmi ${clockImage} dentest/traefik:latest ${shelves.filter(Boolean)} ${diaryImage}:1.0 ${diaryImage}:2.0`
+  await $`docker rmi ${clockImage} dentest/traefik:latest dentest/snakeden:latest ${shelves.filter(Boolean)} ${diaryImage}:1.0 ${diaryImage}:2.0`
     .quiet()
     .nothrow();
 }
@@ -382,6 +394,9 @@ export async function addHouse(
   declares: "each app" | "all apps",
 ): Promise<void> {
   await $`docker network create ${sharedNetwork}`.quiet().nothrow();
+  await $`docker network connect ${sharedNetwork} dentest-traefik-traefik-1`
+    .quiet()
+    .nothrow();
   await client.write("CreateTag", { name });
   await client.write("CreateRepo", {
     name,
@@ -411,6 +426,90 @@ export async function addHouse(
     if (!update.success) {
       throw new Error(update.logs.map((log) => log.stderr).join("\n"));
     }
+  }
+}
+
+/** The networks of a new installation: one for apps, and one for the den and Komodo's Core alone. */
+export const setupNetworks = { apps: "dentest-proxy", den: "dentest-den" };
+
+const routerLabels = (name: string, port: number) => `    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${setupNetworks.den}
+      traefik.http.routers.${name}.rule: Host(\`${name}.example.com\`)
+      traefik.http.routers.${name}.entrypoints: websecure
+      traefik.http.services.${name}.loadbalancer.server.port: "${port}"
+`;
+
+const setupTraefik = `name: dentest-traefik
+services:
+  traefik:
+    image: dentest/traefik:latest
+    ${web}
+    networks: [apps, den]
+networks:
+  apps: { name: ${setupNetworks.apps} }
+  den: { name: ${setupNetworks.den} }
+`;
+
+/** What the setup of SnakeDen puts into a new repository. Only the den itself is an app in Komodo. */
+export const setupFiles: Record<string, string> = {
+  "README.md": "# Homelab\n",
+  "cloud-server/traefik/compose.yaml": setupTraefik,
+  "cloud-server/komodo/compose.yaml": "name: komodo\nservices: {}\n",
+  "cloud-server/snakeden/compose.yaml": `services:
+  snakeden:
+    image: dentest/snakeden:latest
+    ${web}
+    networks: [${setupNetworks.den}]
+${routerLabels("den", 4400)}networks: { ${setupNetworks.den}: { external: true } }
+`,
+  "cloud-server/snakeden/machines.toml": `# The machines that SnakeDen manages.
+
+[[machine]]
+name = "Cloud server"
+system = "debian"
+# The name of this server in Komodo.
+komodo_server = "home"
+
+[github]
+repo = "me/homelab"
+`,
+};
+
+/** Does what setup does with a repository that is served as "home/<name>" already. */
+export async function addSetup(
+  { client }: TestKomodo,
+  name: string,
+): Promise<void> {
+  await $`docker tag ${image} dentest/traefik:latest`.quiet();
+  await $`docker tag ${image} dentest/snakeden:latest`.quiet();
+  const file = Buffer.from(setupTraefik);
+  await $`docker compose -f - up -d < ${file}`.quiet();
+  await $`docker network connect ${setupNetworks.den} ${project}-core-1`.quiet();
+  await client.write("CreateRepo", {
+    name: "config",
+    config: {
+      git_provider: "git",
+      git_https: false,
+      repo: `home/${name}`,
+      branch: "main",
+    },
+  });
+  await client.write("CreateStack", {
+    name: "snakeden",
+    config: {
+      server_id: "home",
+      linked_repo: "config",
+      run_directory: "cloud-server/snakeden",
+      project_name: "dentest-snakeden",
+      auto_pull: false,
+    },
+  });
+  const update = (await client.execute_and_poll("DeployStack", {
+    stack: "snakeden",
+  })) as Types.Update;
+  if (!update.success) {
+    throw new Error(update.logs.map((log) => log.stderr).join("\n"));
   }
 }
 

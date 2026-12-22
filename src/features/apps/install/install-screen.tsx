@@ -303,6 +303,22 @@ function InstallPage({
   }
 
   const title = template?.name ?? "your own app";
+  // What a Compose file leaves open stands right below it.
+  const questions = fields && subject && subject.questions.length > 0 && (
+    <SectionCard title={template ? "Settings" : "Missing values"}>
+      <div className="flex flex-col gap-4">
+        {subject.questions.map((question) => (
+          <QuestionField
+            key={question.id}
+            question={question}
+            value={fields.answers[question.id]!}
+            mistake={mistakes[question.id]}
+            onChange={(value) => answer(question.id, value)}
+          />
+        ))}
+      </div>
+    </SectionCard>
+  );
   return (
     <>
       <PageHeader
@@ -322,7 +338,7 @@ function InstallPage({
         description={
           template && (
             <>
-              {template.description} ·{" "}
+              <span className="mr-2">{template.description}</span>{" "}
               <a
                 href={template.website}
                 target="_blank"
@@ -365,6 +381,7 @@ function InstallPage({
                   onChange={(compose) => change({ compose })}
                 />
               )}
+              {!template && questions}
               {!template && fields && servicesOf(fields.compose).length > 0 && (
                 <OpensCard
                   fields={fields}
@@ -389,23 +406,7 @@ function InstallPage({
               {site?.problem && <ProblemNote>{site.problem}</ProblemNote>}
               {fields && subject && !site?.problem && (
                 <>
-                  {subject.questions.length > 0 && (
-                    <SectionCard
-                      title={template ? "Settings" : "Missing values"}
-                    >
-                      <div className="flex flex-col gap-4">
-                        {subject.questions.map((question) => (
-                          <QuestionField
-                            key={question.id}
-                            question={question}
-                            value={fields.answers[question.id]!}
-                            mistake={mistakes[question.id]}
-                            onChange={(value) => answer(question.id, value)}
-                          />
-                        ))}
-                      </div>
-                    </SectionCard>
-                  )}
+                  {template && questions}
                   <DataCard
                     site={subject.site}
                     fields={fields}
@@ -469,7 +470,11 @@ function PlaceCard({
   const isReady = site && fields && !site.problem;
   if (!isReady && hosts.length === 1) return null;
   return (
-    <SectionCard title={hasAddress ? "Name and address" : "Name"}>
+    <SectionCard
+      title={
+        !isReady ? "Where it runs" : hasAddress ? "Name and address" : "Name"
+      }
+    >
       <div className="flex flex-col gap-4">
         {hosts.length > 1 && (
           <SelectField

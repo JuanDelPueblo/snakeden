@@ -6,10 +6,10 @@ const paths = [
   "/",
   "/apps",
   "/apps?show=updates",
-  "/apps/install",
-  "/apps/install/immich",
-  "/apps/install/miniflux",
-  "/apps/install/own",
+  "/install",
+  "/install/immich",
+  "/install/miniflux",
+  "/install/own",
   "/apps/home-server/media",
   "/apps/home-server/nextcloud",
   "/apps/cloud-server/miniflux",
@@ -33,8 +33,11 @@ const paths = [
 
 async function check(page: Page, what: string, without: string[] = []) {
   // A colour in the middle of a transition has a contrast that nobody will ever see.
+  // One that is cut off, because its element is gone, is over too.
   await page.evaluate(() =>
-    Promise.all(document.getAnimations().map(({ finished }) => finished)),
+    Promise.allSettled(
+      document.getAnimations().map(({ finished }) => finished),
+    ),
   );
   const { violations } = await new AxeBuilder({ page })
     .disableRules(without)

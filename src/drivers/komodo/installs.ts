@@ -36,16 +36,23 @@ import {
 } from "./declaration.ts";
 import { composeFiles, type ConfigRepo, pathInRepo } from "./files.ts";
 import {
+  containerLooks,
+  findStackIn,
+  foldersByProject,
+  isHelper,
+  nameIn,
+  projectOf,
+} from "./containers.ts";
+import {
   createHelper,
   folderJobs,
-  helperPrefix,
-  isInside,
   type JobServer,
   nameOf,
   removeHelper,
 } from "./jobs.ts";
 import { readableName } from "./labels.ts";
 import {
+  chooseSync,
   findDataFolder,
   findLayout,
   type Layout,
@@ -57,8 +64,6 @@ import {
 import { inTurns, type MachineEntry } from "./read.ts";
 
 const all = { limit: 0 };
-const projectLabel = "com.docker.compose.project";
-const isHelper = (name = "") => name.startsWith(helperPrefix);
 
 type Server = JobServer & { machine: MachineEntry };
 /** `server_id` is Komodo's id of its machine. */
@@ -84,8 +89,11 @@ export function appInstalls(
   /** Called after each change in Komodo. */
   onChange: () => void,
 ): AppInstalls & { tidy: () => Promise<void> } {
-  const jobs = folderJobs(client, usersOf);
   const { name: repoName, provider = "github.com" } = repo;
+  const looks = containerLooks(client, reach, knownApps);
+  const { inspectAll, partsOf, komodoNameOf } = looks;
+  const jobs = folderJobs(client, looks.usersOf);
+  const findStack = (name: string) => findStackIn(client, name);
 
   async function asked<T>(question: Promise<T>): Promise<T> {
     try {
@@ -167,7 +175,7 @@ export function appInstalls(
         files: filesOf(info),
       } satisfies SyncPlace;
     });
-    return { stacks, fullStacks, repos, syncs, apps, sources };
+    return { stacks, syncs, apps, sources };
   }
 
   async function look(machineId: string): Promise<Site> {
@@ -187,7 +195,10 @@ export function appInstalls(
   }
 
   /** Where the files of a new app go, or a `Problem` that says what is missing for that. */
-  function needPlace(site: Site): { layout: Layout; sync: SyncPlace } {
+  function needPlace(site: Site): {
+    layout: Layout;
+    sync: ReturnType<typeof chooseSync>;
+  } {
     const { machine } = site.server;
     const layout = findLayout(site.neighbours);
     if (!layout) {
@@ -205,29 +216,46 @@ export function appInstalls(
       );
     }
     const names = new Set(site.neighbours.map(({ name }) => name));
-    const readable = site.syncs
-      .filter(
-        (sync) =>
-          sync.branch === layout.branch &&
-          placeDeclaration(sync, layout, "app") !== undefined,
-      )
-      .map((sync) => ({
-        sync,
-        count: sync.files
-          .flatMap(({ text }) => declaredApps(text))
-          .filter(({ name }) => names.has(name)).length,
-        isNext: placeDeclaration(sync, layout, "app")!,
-      }))
-      .sort(
-        (a, b) =>
-          b.count - a.count ||
-          Number("file" in b.isNext) - Number("file" in a.isNext),
+    const sync = chooseSync(
+      site.syncs,
+      layout,
+      (text) => declaredApps(text).filter(({ name }) => names.has(name)).length,
+    );
+    return { layout, sync };
+  }
+
+  /**
+   * Lets Komodo read the declarations of the apps, when nothing there does. It only ever adds: nothing
+   * is deleted because it isn't in Git, and passwords and people aren't its business.
+   */
+  async function makeSync(machineId: string): Promise<void> {
+    const { layout, sync } = needPlace(await look(machineId));
+    const { id, resourcePath: resource_path, missing } = sync;
+    if (!missing) return;
+    const syncs = await asked(client.read("ListFullResourceSyncs", all));
+    if (missing === "all" && syncs.some(({ name }) => name === id)) {
+      throw new Problem(
+        `Komodo has something else named ${id} already. Rename that there and try again.`,
+        409,
       );
-    const [best] = readable;
-    if (best) return { layout, sync: best.sync };
-    throw new Problem(
-      `Komodo doesn't read its config from ${repoName}, so a new app would be missing there. Open "Syncs" in Komodo and add one that reads the folder ${layout.parent || "."} of the branch ${layout.branch}.`,
-      409,
+    }
+    await asked(
+      missing === "folder"
+        ? client.write("UpdateResourceSync", { id, config: { resource_path } })
+        : client.write("CreateResourceSync", {
+            name: id,
+            config: {
+              ...layout.source,
+              resource_path,
+              managed: false,
+              delete: false,
+              include_resources: true,
+              include_variables: false,
+              include_user_groups: false,
+              // Every install would raise one for a moment.
+              pending_alert: false,
+            },
+          }),
     );
   }
 
@@ -253,184 +281,6 @@ export function appInstalls(
       "SnakeDen can't store passwords in Komodo, because only an admin can do that. In Komodo, open Settings, then Users, and make the user of SnakeDen's key an admin.",
       409,
     );
-  }
-
-  /** All containers of a machine. One that can't be looked at is a problem, unless `isRough`. */
-  async function inspectAll(
-    server: Pick<Server, "id" | "machineId">,
-    isRough = false,
-  ): Promise<Types.Container[]> {
-    const list = await asked(
-      client.read("ListContainers", { server: server.id }),
-    );
-    const found: Types.Container[] = [];
-    await inTurns(list, async ({ name }) => {
-      try {
-        found.push(
-          await client.read("InspectContainer", {
-            server: server.id,
-            container: name,
-          }),
-        );
-      } catch (error) {
-        // It can be gone since Komodo made the list.
-        if (isMissing(error) || isRough) return;
-        throw requestProblem(
-          error,
-          `Komodo can't look at ${name}, so nobody knows which files it uses.`,
-        );
-      }
-    });
-    // Komodo has an empty list too when the machine has just gone away.
-    await reach(server.machineId);
-    if (list.length === 0) {
-      await client
-        .read("InspectContainer", { server: server.id, container: "snakeden-" })
-        .catch((error: unknown) => {
-          if (!isMissing(error)) throw requestProblem(error);
-        });
-    }
-    return found;
-  }
-
-  /** The looks that go on now, by machine. Someone who asks about every app at once shares one. */
-  const looks = new Map<string, Promise<Types.Container[]>>();
-  function inspectTogether(server: Server) {
-    const known =
-      looks.get(server.id) ??
-      inspectAll(server).finally(() => looks.delete(server.id));
-    looks.set(server.id, known);
-    return known;
-  }
-
-  const projectOf = ({ Config }: Types.Container) =>
-    Config?.Labels?.[projectLabel];
-  const nameIn = ({ Name = "" }: Types.Container) => Name.replace(/^\//, "");
-
-  /** The folder behind a place that Docker manages, when someone made it from a folder. */
-  async function folderBehind(server: string, volume: string) {
-    try {
-      const { Options } = await client.read("InspectVolume", {
-        server,
-        volume,
-      });
-      const device = Options?.device;
-      return device?.startsWith("/") ? device : undefined;
-    } catch (error) {
-      if (isMissing(error)) return undefined;
-      throw requestProblem(
-        error,
-        "Komodo can't tell where Docker keeps the files of another app.",
-      );
-    }
-  }
-
-  async function usersOf(
-    server: JobServer,
-    path: string,
-    isExcepted: (one: Types.Container) => boolean = () => false,
-  ): Promise<string[]> {
-    const containers = (await inspectAll(server)).filter(
-      (one) => !isExcepted(one),
-    );
-    const users = new Set<string>();
-    const behind = new Map<string, Promise<string | undefined>>();
-    for (const container of containers) {
-      if (isHelper(projectOf(container)) || isHelper(nameIn(container))) {
-        continue;
-      }
-      for (const { Type, Name, Source } of container.Mounts ?? []) {
-        let folder = Source;
-        if (Type === "volume" && Name) {
-          const known = behind.get(Name) ?? folderBehind(server.id, Name);
-          behind.set(Name, known);
-          folder = await known;
-        }
-        if (!folder || !isInside(folder, path)) continue;
-        const name = nameIn(container);
-        const app = knownApps().find(
-          (one) =>
-            one.machineId === server.machineId &&
-            one.containers.some((own) => own.name === name),
-        );
-        users.add(app?.name ?? name);
-      }
-    }
-    return [...users].sort();
-  }
-
-  /** What Komodo calls an app. One that isn't there yet, or not anymore, has the name from Git. */
-  function komodoNameOf(appId: string) {
-    const [, machineId = "", name = ""] = /^([^/]*)\/(.*)$/s.exec(appId) ?? [];
-    const app = knownApps().find(({ id }) => id === appId);
-    if (app && app.source !== "stack") {
-      throw new Problem(`${app.name} isn't made from files in Git.`, 409);
-    }
-    return { machineId, name: app?.komodoName ?? name };
-  }
-
-  /** Asks for the list first, because Komodo 2.3 calls a missing entry a failure of its own. */
-  async function findStack(name: string): Promise<Types.Stack | undefined> {
-    const stacks = await asked(client.read("ListStacks", all));
-    return stacks.some((stack) => stack.name === name)
-      ? asked(client.read("GetStack", { stack: name }))
-      : undefined;
-  }
-
-  const projectNameOf = ({ name, config, info }: Types.Stack) =>
-    info?.deployed_project_name || config?.project_name || name;
-
-  /** The containers of an app, running or not. */
-  async function partsOf(server: Server, stack: Types.Stack) {
-    const project = projectNameOf(stack);
-    const containers = await inspectAll(server);
-    return containers.filter((one) => projectOf(one) === project);
-  }
-
-  /** Tells the containers of an app from others, also for one that isn't made from files in Git. */
-  async function partsFilter(appId: string) {
-    const app = knownApps().find(({ id }) => id === appId);
-    const names = new Set(app?.containers.map(({ name }) => name));
-    let project: string | undefined;
-    if (app?.source === "outside") project = app.komodoName;
-    if (!app || app.source === "stack") {
-      const { name } = komodoNameOf(appId);
-      const stack = await findStack(name);
-      project = stack ? projectNameOf(stack) : name;
-    }
-    return (one: Types.Container) =>
-      names.has(nameIn(one)) ||
-      (project !== undefined && projectOf(one) === project);
-  }
-
-  /** What an app without containers writes to when it's there. */
-  async function lastPlaces(appId: string) {
-    const app = knownApps().find(({ id }) => id === appId);
-    if (app?.source === "deployment") {
-      const { config } = await asked(
-        client.read("GetDeployment", { deployment: app.komodoName }),
-      );
-      const volumes = (config?.volumes ?? "")
-        .split("\n")
-        .map((one) => one.trim());
-      const service = { volumes: volumes.filter((one) => one.includes(":")) };
-      return placesInConfig(JSON.stringify({ services: { service } }))!;
-    }
-    const stack = await findStack(komodoNameOf(appId).name);
-    if (!stack) throw new Problem("This app doesn't exist anymore.", 404);
-    const { info, config } = stack;
-    const last = placesInConfig(info?.deployed_config ?? undefined);
-    if (last) return last;
-    // It never ran, so it has no files yet. These are the ones that it would get.
-    const texts = [
-      ...(info?.remote_contents ?? []).map(({ contents }) => contents),
-      config?.file_contents ?? "",
-    ];
-    const places = texts.flatMap((text) => placesInConfig(text) ?? []);
-    return {
-      folders: places.flatMap(({ folders }) => folders),
-      managed: places.flatMap(({ managed }) => managed),
-    };
   }
 
   /** The entry of an app in Git, from a commit that `has` accepts. */
@@ -491,6 +341,7 @@ export function appInstalls(
         409,
       );
     const existing = await findStack(name);
+    if (!existing) await makeSync(server.machineId);
     const entry = existing
       ? await findDeclared(name, has).catch(() => undefined)
       : await waitFor(
@@ -660,14 +511,15 @@ export function appInstalls(
       try {
         await needAdmin();
         const site = await look(machineId);
-        const { layout } = needPlace(site);
+        const { layout, sync } = needPlace(site);
         const { parent, branch, fileName } = layout;
         const [containers, deployments, everywhere] = await Promise.all([
-          inspectAll(site.server, true),
+          // One container that nobody can look at could be the den, whose network no app may get.
+          inspectAll(site.server),
           asked(client.read("ListDeployments", all)),
           asked(client.read("ListAllContainers", all)),
         ]);
-        const { address, notes } = learnAddress(
+        const { address, notes: hints } = learnAddress(
           containers.map((one) => ({
             app: projectOf(one) ?? nameIn(one),
             image: one.Config?.Image ?? "",
@@ -675,6 +527,15 @@ export function appInstalls(
             networks: Object.keys(one.NetworkSettings?.Networks ?? {}),
           })),
         );
+        const from = layout.parent ? `the folder ${layout.parent}` : repoName;
+        const notes = [
+          ...hints,
+          ...(sync.missing
+            ? [
+                `Komodo doesn't read which apps belong to ${site.server.machine.name} from Git yet. The install sets that up there, under the name ${sync.id}. It reads ${from} and never removes anything.`,
+              ]
+            : []),
+        ];
         const inParent = [...site.neighbours, ...site.others].flatMap(
           ({ paths }) => paths,
         );
@@ -703,7 +564,8 @@ export function appInstalls(
           composeFile: (name) =>
             gitFile(repoName, branch, join(parent, name, fileName)),
           address,
-          dataFolder: findDataFolder(foldersByApp(containers)) ?? "/srv/apps",
+          dataFolder:
+            findDataFolder(foldersByProject(containers)) ?? "/srv/apps",
           ...(notes.length > 0 && { notes }),
         } satisfies InstallSite;
       } catch (error) {
@@ -942,39 +804,11 @@ export function appInstalls(
 
     async foldersOf(appId) {
       const [machineId = ""] = appId.split("/", 1);
-      const server = await reach(machineId);
-      const isOwn = await partsFilter(appId);
-      const parts = (await inspectTogether(server)).filter(isOwn);
-      const folders: string[] = [];
-      const managed: string[] = [];
-      for (const { Type, Source, Name, RW } of parts.flatMap(
-        ({ Mounts = [] }) => Mounts,
-      )) {
-        if (RW === false) continue;
-        if (Type === "bind" && Source) folders.push(Source);
-        if (Type !== "volume" || !Name) continue;
-        const folder = await folderBehind(server.id, Name);
-        if (folder) folders.push(folder);
-        else managed.push(Name);
-      }
-      if (parts.length === 0) {
-        const last = await lastPlaces(appId);
-        folders.push(...last.folders);
-        managed.push(...last.managed);
-      }
-      return {
-        folders: [...new Set(folders)].sort(),
-        managed: [...new Set(managed)].sort(),
-      };
+      return looks.foldersOf(await reach(machineId), appId);
     },
 
     async usersOf(machineId, path, exceptAppId) {
-      const server = await reach(machineId);
-      return usersOf(
-        server,
-        path,
-        exceptAppId ? await partsFilter(exceptAppId) : undefined,
-      );
+      return looks.usersOf(await reach(machineId), path, exceptAppId);
     },
 
     async stopCopy(machineId, id, path) {
@@ -1036,18 +870,6 @@ export function appInstalls(
       throw error;
     }
   }
-
-  /** The folders that each app on a machine writes to. */
-  function foldersByApp(containers: Types.Container[]) {
-    return containers.flatMap((one) => {
-      const name = projectOf(one);
-      if (!name || isHelper(name)) return [];
-      const folders = (one.Mounts ?? []).flatMap(({ Type, Source, RW }) =>
-        Type === "bind" && RW !== false && Source ? [Source] : [],
-      );
-      return [{ name, folders }];
-    });
-  }
 }
 
 const markOf = (mark: string) => `SnakeDen ${mark}`;
@@ -1073,45 +895,4 @@ function filesOf(
       text: contents,
     }),
   );
-}
-
-/** What the parts of an app write to, as its Compose file says it. */
-export function placesInConfig(config: string | undefined) {
-  type Volume = { type?: string; source?: string; read_only?: boolean };
-  type Config = {
-    services?: Record<string, { volumes?: (Volume | string)[] } | null>;
-    volumes?: Record<string, { name?: string } | null>;
-  } | null;
-  if (!config) return undefined;
-  let file: Config;
-  try {
-    file = Bun.YAML.parse(config) as Config;
-  } catch {
-    return undefined;
-  }
-  const read = (volume: Volume | string): Volume => {
-    if (typeof volume !== "string") return volume;
-    const [source = "", target, options = ""] = volume.split(":");
-    // Only Komodo's own copy of the file has the whole path of these.
-    const isOpen = target === undefined || /^[.~]|\$/.test(source);
-    return {
-      type: isOpen ? "" : source.startsWith("/") ? "bind" : "volume",
-      source,
-      read_only: options.split(",").includes("ro"),
-    };
-  };
-  const volumes = Object.values(file?.services ?? {})
-    .flatMap((service) => service?.volumes ?? [])
-    .map(read)
-    .filter(({ read_only }) => !read_only);
-  const sourcesOf = (kind: string) =>
-    volumes.flatMap(({ type, source }) =>
-      type === kind && source ? [source] : [],
-    );
-  return {
-    folders: sourcesOf("bind"),
-    managed: sourcesOf("volume").map(
-      (name) => file?.volumes?.[name]?.name ?? name,
-    ),
-  };
 }

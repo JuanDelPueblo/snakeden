@@ -139,6 +139,15 @@ export function installApi(context: Context): Api {
       },
     },
 
+    "/api/install/first-step-done": {
+      async POST(request) {
+        const record = records.get(textField(await readBody(request), "id"));
+        if (!record) throw new Problem("This app doesn't exist anymore.", 404);
+        records.save({ ...record, firstStepIsDone: true });
+        return new Response(null, { status: 204 });
+      },
+    },
+
     "/api/apps/allow": {
       async POST(request) {
         const body = await readBody(request);

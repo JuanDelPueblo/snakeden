@@ -12,12 +12,14 @@ import { Problem } from "@/core/drivers.ts";
 import type { App, Install, Operation } from "@/core/types.ts";
 import { load, send } from "@/web/api.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
-import { Fact } from "@/web/components/facts.tsx";
+import { Fact, Facts } from "@/web/components/facts.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
+import { OperationProgress } from "@/web/components/operation-progress.tsx";
 import { AppsOutdatedNote } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { RecentChanges } from "@/web/components/recent-changes.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
+import { SectionCard } from "@/web/components/section-card.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { StateCard } from "@/web/components/state-card.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
@@ -30,7 +32,8 @@ import { useAppsOutdated } from "@/web/problems.ts";
 import { LogPanel } from "../log-panel.tsx";
 import { RemovalDialog } from "../removal.tsx";
 import { PasswordField } from "./fields.tsx";
-import { mistakesIn, useEntryOf } from "./load.ts";
+import { FirstStep } from "./first-step.tsx";
+import { mistakesIn, useEntry } from "./load.ts";
 import type { ContinueRequest } from "./shared.ts";
 import { useRemoval } from "./use-removal.tsx";
 
@@ -71,11 +74,29 @@ export function InstallPage({
   const isDisabled = isBlocked || removal.pending || goOn.pending;
   const needs = state === "unfinished" && !isBusy ? install.needs : undefined;
   // Only the same app can use the data again.
-  const entry = useEntryOf(install.icon, state === "kept");
+  const entry = useEntry(state === "kept" ? install.template : undefined);
   const [isRemoving, setRemoving] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const logsButton = useRef<HTMLButtonElement>(null);
-  const word = running?.action === "remove" ? "Removing" : words[state];
+  const facts = (
+    <>
+      <Fact name="Machine">
+        {machine ? (
+          <TextLink href={machinePath(machine.id)}>{machine.name}</TextLink>
+        ) : (
+          install.machineId
+        )}
+      </Fact>
+      {dataBytes !== undefined && (
+        <Fact name="Space in use">{formatBytes(dataBytes)}</Fact>
+      )}
+      {state === "kept" && (
+        <Fact name="Removed">
+          <RelativeTime at={since} />
+        </Fact>
+      )}
+    </>
+  );
 
   return (
     <>
@@ -100,130 +121,128 @@ export function InstallPage({
           }
         />
         <AppsOutdatedNote className="mb-4" />
+        {/* It may be open to people although it never became healthy. */}
+        {app && !isBusy && <FirstStep app={app} />}
         <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
-          <StateCard
-            state={
-              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                {isBusy ? (
-                  <Spinner className="text-primary" />
-                ) : state === "kept" ? (
-                  <DatabaseIcon aria-hidden className="size-4 shrink-0" />
-                ) : (
-                  <CircleSlashIcon
-                    aria-hidden
-                    className="size-4 shrink-0 text-warning"
-                  />
-                )}
-                {word}
-              </span>
-            }
-            actions={
-              !isBusy && (
-                <>
-                  {state === "unfinished" && (
-                    <>
-                      {!needs?.length && (
+          {running ? (
+            // Its first line says what the state would.
+            <SectionCard title="State">
+              <div className="flex flex-col gap-4">
+                <OperationProgress operation={running} />
+                <div className="border-t pt-3">
+                  <Facts>{facts}</Facts>
+                </div>
+              </div>
+            </SectionCard>
+          ) : (
+            <StateCard
+              state={
+                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  {isBusy ? (
+                    <Spinner className="text-primary" />
+                  ) : state === "kept" ? (
+                    <DatabaseIcon aria-hidden className="size-4 shrink-0" />
+                  ) : (
+                    <CircleSlashIcon
+                      aria-hidden
+                      className="size-4 shrink-0 text-warning"
+                    />
+                  )}
+                  {words[state]}
+                </span>
+              }
+              actions={
+                !isBusy && (
+                  <>
+                    {state === "unfinished" && (
+                      <>
+                        {!needs?.length && (
+                          <Button
+                            disabled={isDisabled}
+                            focusableWhenDisabled
+                            onClick={() => goOn.run()}
+                          >
+                            {goOn.pending ? <Spinner /> : <RotateCwIcon />}
+                            Try again
+                          </Button>
+                        )}
                         <Button
+                          variant="outline"
                           disabled={isDisabled}
                           focusableWhenDisabled
-                          onClick={() => goOn.run()}
+                          onClick={() =>
+                            removal.remove(() => setRemoving(true))
+                          }
                         >
-                          {goOn.pending ? <Spinner /> : <RotateCwIcon />}
-                          Try again
+                          {removal.pending ? <Spinner /> : <Trash2Icon />}
+                          Remove
                         </Button>
-                      )}
+                      </>
+                    )}
+                    {state === "removing" && (
                       <Button
-                        variant="outline"
                         disabled={isDisabled}
                         focusableWhenDisabled
-                        onClick={() => removal.remove(() => setRemoving(true))}
+                        onClick={removal.goOn}
                       >
-                        {removal.pending ? <Spinner /> : <Trash2Icon />}
-                        Remove
+                        {removal.pending && <Spinner />}
+                        Continue removing
                       </Button>
-                    </>
-                  )}
-                  {state === "removing" && (
-                    <Button
-                      disabled={isDisabled}
-                      focusableWhenDisabled
-                      onClick={removal.goOn}
-                    >
-                      {removal.pending && <Spinner />}
-                      Continue removing
-                    </Button>
-                  )}
-                  {state === "kept" && (
-                    <>
-                      {entry && (
-                        <Link
-                          href={installPath(
-                            entry.id,
-                            new URLSearchParams({
-                              name: id.slice(id.indexOf("/") + 1),
-                              machine: install.machineId,
-                            }).toString(),
-                          )}
-                          className={cn(buttonVariants({ variant: "outline" }))}
+                    )}
+                    {state === "kept" && (
+                      <>
+                        {entry && (
+                          <Link
+                            href={installPath(
+                              entry.id,
+                              new URLSearchParams({
+                                name: id.slice(id.indexOf("/") + 1),
+                                machine: install.machineId,
+                              }).toString(),
+                            )}
+                            className={cn(
+                              buttonVariants({ variant: "outline" }),
+                            )}
+                          >
+                            Install again
+                          </Link>
+                        )}
+                        <Button
+                          variant="outline"
+                          disabled={isDisabled}
+                          focusableWhenDisabled
+                          onClick={removal.deleteData}
                         >
-                          Install again
-                        </Link>
-                      )}
-                      <Button
-                        variant="outline"
-                        disabled={isDisabled}
-                        focusableWhenDisabled
-                        onClick={removal.deleteData}
-                      >
-                        {removal.pending ? <Spinner /> : <Trash2Icon />}
-                        Delete data
-                      </Button>
-                    </>
-                  )}
-                </>
-              )
-            }
-            note={
-              isOffline ? (
-                <ProblemNote>
-                  {machine.name} is offline, so nothing can be done here.
-                </ProblemNote>
-              ) : (
-                needs &&
-                needs.length > 0 && (
-                  <NeededPasswords
-                    needs={needs}
-                    mistakes={goOn.mistakes}
-                    disabled={isDisabled}
-                    isPending={goOn.pending}
-                    onSubmit={goOn.run}
-                  />
+                          {removal.pending ? <Spinner /> : <Trash2Icon />}
+                          Delete data
+                        </Button>
+                      </>
+                    )}
+                  </>
                 )
-              )
-            }
-            operation={running ?? stopped}
-            facts={
-              <>
-                <Fact name="Machine">
-                  {machine ? (
-                    <TextLink href={machinePath(machine.id)}>
-                      {machine.name}
-                    </TextLink>
-                  ) : (
-                    install.machineId
-                  )}
-                </Fact>
-                {dataBytes !== undefined && (
-                  <Fact name="Space in use">{formatBytes(dataBytes)}</Fact>
-                )}
-                {state === "kept" && (
-                  <Fact name="Removed">
-                    <RelativeTime at={since} />
-                  </Fact>
-                )}
-              </>
-            }
-          />
+              }
+              note={
+                isOffline ? (
+                  <ProblemNote>
+                    {machine.name} is offline, so nothing can be done here.
+                  </ProblemNote>
+                ) : (
+                  needs &&
+                  needs.length > 0 && (
+                    <NeededPasswords
+                      needs={needs}
+                      mistakes={goOn.mistakes}
+                      disabled={isDisabled}
+                      isPending={goOn.pending}
+                      onSubmit={goOn.run}
+                    />
+                  )
+                )
+              }
+              operation={stopped}
+              facts={facts}
+            />
+          )}
           <RecentChanges kind="app" id={id} />
         </div>
       </div>

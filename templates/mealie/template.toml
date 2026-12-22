@@ -5,7 +5,8 @@ icon = "mealie.png"
 website = "https://mealie.io"
 service = "mealie"
 port = 9000
-after = "Log in at once as changeme@example.com with the password MyPassword, then follow the steps to change both."
+after = "Mealie starts with a login that everyone knows. Log in as changeme@example.com with the password MyPassword and change both."
+after_is_important = true
 
 [data]
 folders = ["data"]

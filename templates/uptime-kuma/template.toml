@@ -6,6 +6,7 @@ website = "https://uptimekuma.org"
 service = "uptime-kuma"
 port = 3001
 after = "Open Uptime Kuma and create your account."
+after_is_important = true
 
 [data]
 folders = ["data"]

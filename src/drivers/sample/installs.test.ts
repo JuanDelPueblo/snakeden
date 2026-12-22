@@ -187,6 +187,25 @@ test("a folder is deleted only with its own mark", async () => {
   await run("6", "delete", "mine");
 });
 
+test("an app offers to update only once its new version is known", async () => {
+  while (!known.apps) await Bun.sleep(1);
+  // The updates may be there by now, so this looks at a start that is slow enough.
+  stop.abort();
+  stop = new AbortController();
+  const seen: boolean[] = [];
+  let updates = false;
+  const { drivers } = sampleHomelab("homelab", 0.05);
+  for (const driver of drivers) {
+    void driver.run((update) => {
+      updates ||= update.updates !== undefined;
+      const app = update.apps?.find(({ id }) => id.endsWith("/immich"));
+      if (app) seen.push(app.actions.includes("update") === updates);
+    }, stop.signal);
+  }
+  while (!updates || seen.length < 2) await Bun.sleep(1);
+  expect(seen).toEqual([true, true]);
+});
+
 test("a version comes back as a proposal when Git goes back from it", async () => {
   while (!known.updates || !known.apps) await Bun.sleep(1);
   const id = `${machineId}/immich`;

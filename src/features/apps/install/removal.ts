@@ -20,6 +20,7 @@ import { refuseOverlap } from "./folders.ts";
 import { needInstaller, readOnce } from "./plan.ts";
 import { type AppRecord, type Made, pathOf, runningImages } from "./records.ts";
 import type { Removal } from "./shared.ts";
+import { isSystem } from "./update.ts";
 
 const MB = 1e6;
 
@@ -68,12 +69,16 @@ async function findFacts(context: Context, id: string): Promise<Facts> {
     ? await installs.findSecrets(Object.values(made.secrets), made.mark)
     : new Map<string, boolean>();
   const secrets = [...stored.values()].filter(Boolean).length;
+  // Only what the person decides about. Everything else changes by itself, and nobody could tell why the
+  // den asks again: the size of data that stays arrives later than the app, the reason why it stays quotes
+  // another system, the order of the files depends on what that one has read, and a file with other apps
+  // is a new one whenever one of those changes. The removal takes such a file as it is then.
   const content = JSON.stringify([
     id,
-    changes.map(({ file, seen, text }) => [file, seen, text]),
+    changes
+      .map(({ file, seen, text }) => [file, text === undefined ? seen : ""])
+      .sort(([a = ""], [b = ""]) => (a < b ? -1 : 1)),
     made?.data?.path,
-    data?.keptBecause,
-    data?.bytes !== undefined,
     secrets,
     isLeft,
   ]);
@@ -100,16 +105,18 @@ export async function describeRemoval(
     const now = context.records.get(id);
     if (now) context.records.save({ ...now, dataBytes: data.bytes });
   }
+  const canDelete = data !== undefined && !data.keptBecause;
   return {
-    // With the size, because the den has to know later which one the person saw.
-    id: `${key}.${data?.bytes ?? ""}`,
+    // With the size, because the den has to know later which one the person saw. Without it, nobody was
+    // offered to delete the data.
+    id: `${key}.${canDelete ? data.bytes : ""}`,
     files: changes.map(({ file }) => pathOf(file)),
     // Nobody is asked again about data that stays.
     ...(!staysFor(record) && data && { data }),
     secrets,
     ...(record &&
       canForget(context, record, data) && {
-        forget: whatStays(record, secrets),
+        forget: whatStays(context, record, secrets),
       }),
   };
 }
@@ -131,8 +138,15 @@ function canForget(
   );
 }
 
-const whatStays = ({ title, made }: AppRecord, secrets: number) =>
-  `The folder ${made!.data!.path} stays on the machine with everything in it${secrets > 0 ? ", and so do the stored passwords" : ""}. SnakeDen only forgets that they belong to ${title}.`;
+function whatStays(
+  { den }: Context,
+  { machineId, made }: AppRecord,
+  secrets: number,
+): string {
+  const machine = den.state.read().machines.find(({ id }) => id === machineId);
+  const passwords = secrets > 0 ? " Its passwords stay too." : "";
+  return `The folder ${made!.data!.path} stays on ${machine?.name ?? "its machine"}.${passwords}`;
+}
 
 /** Ends an entry without touching anything. Resolves to a sentence about what stays behind. */
 export async function forgetLeft(
@@ -161,7 +175,7 @@ export async function forgetLeft(
     for (const note of records.notes(id)) records.removeNote(note.id);
     records.remove(id);
   });
-  return whatStays(record, secrets);
+  return whatStays(context, record, secrets);
 }
 
 const staysFor = (record: AppRecord | undefined) =>
@@ -194,7 +208,13 @@ async function findDataFacts(
 ): Promise<Removal["data"]> {
   if (!record?.made) {
     if (record) return undefined;
+    // Only to tell people where to look, so the removal works without it too.
+    const folders = await installs.foldersOf(id).then(
+      (found) => found.folders.filter((path) => !isSystem(path)),
+      () => [],
+    );
     return {
+      ...(folders.length > 0 && { folders }),
       bytes: findApp(context, id)?.dataBytes,
       keptBecause:
         "SnakeDen didn't install this app, so it doesn't know what else is in its folders.",
@@ -300,15 +320,15 @@ export async function startRemoval(
     deleteData &&
     data?.bytes !== undefined &&
     (seenBytes === undefined || hasGrown(data.bytes, seenBytes));
-  if (key !== seenKey || isMore) {
-    throw new Problem(
-      `Something about ${title} has changed since you looked. Look at it again before you remove it.`,
-      409,
-    );
-  }
   if (deleteData && data?.keptBecause) {
     throw new Problem(
       `The data of ${title} can't be deleted. ${data.keptBecause}`,
+      409,
+    );
+  }
+  if (key !== seenKey || isMore) {
+    throw new Problem(
+      `Something about ${title} has changed since you looked. Look at it again before you remove it.`,
       409,
     );
   }

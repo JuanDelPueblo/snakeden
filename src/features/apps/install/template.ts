@@ -26,6 +26,8 @@ export type Template = {
   port: number;
   /** What to do first after the install. */
   after?: string;
+  /** Until that is done, strangers could get in. */
+  afterIsImportant?: true;
   data: {
     /** Made inside the folder of the app before its first start. */
     folders: string[];
@@ -91,6 +93,7 @@ function readTemplate(id: string, toml: string, compose: string): Template {
     service: file.text("service"),
     port: file.number("port"),
     after: file.optionalText("after"),
+    ...(file.flag("after_is_important") && { afterIsImportant: true }),
     data: { folders: data.texts("folders"), owner: data.optionalText("owner") },
     questions: file.tables("question").map(readQuestion),
     secrets: file.tables("secret").map((entry) => {
@@ -257,6 +260,10 @@ function readQuestion(entry: unknown): Question {
 function checkFacts(template: Template) {
   const { description, icon, website, port, data, secrets } = template;
   must(!description.endsWith("."), `"description" can't end with a period.`);
+  must(
+    template.after !== undefined || !template.afterIsImportant,
+    `"after_is_important" needs a sentence in "after".`,
+  );
   must(
     /^[a-z0-9-]+\.(png|svg|webp)$/.test(icon),
     `"icon" has to be a file name such as jellyfin.png.`,

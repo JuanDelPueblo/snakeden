@@ -69,7 +69,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
   let report: Report = () => {};
   const reportApps = () =>
     report({
-      apps: homelab.apps.map((app) => withActions(app, homelab.proposals)),
+      apps: homelab.apps.map((app) => withActions(app, homelab.reported)),
       appFiles: homelab.apps.map(({ id }) => ({
         appId: id,
         files: homelab.files.get(id)!,
@@ -106,6 +106,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
         alerts: homelab.alerts,
         bookmarks: homelab.bookmarks,
       });
+      homelab.proposalsChanged = reportApps;
       reportApps();
       reportAutomations();
       reportConfig();

@@ -25,13 +25,12 @@ const screens: Record<string, Screen> = {
   "/machines": () => import("@/features/machines/list-screen.tsx"),
   "/machines/:machine": () => import("@/features/machines/screen.tsx"),
   "/apps": () => import("@/features/apps/list-screen.tsx"),
-  "/apps/install": () => import("@/features/apps/install/catalog-screen.tsx"),
-  // Before the page of an app, whose address looks the same.
-  "/apps/install/:template": () =>
-    import("@/features/apps/install/install-screen.tsx"),
   "/apps/:machine/:name": () => import("@/features/apps/app-screen.tsx"),
   "/apps/:machine/:name/settings": () =>
     import("@/features/apps/settings-screen.tsx"),
+  "/install": () => import("@/features/apps/install/catalog-screen.tsx"),
+  "/install/:template": () =>
+    import("@/features/apps/install/install-screen.tsx"),
   "/storage": () => import("@/features/storage/screen.tsx"),
   "/vms/:machine?/:name?": () => import("@/features/vms/screen.tsx"),
   "/automations": () => import("@/features/automations/screen.tsx"),
@@ -63,7 +62,7 @@ export type Section = {
 
 const sections: Section[] = [
   { href: "/", label: "Home", icon: HouseIcon },
-  { href: "/apps", label: "Apps", icon: BoxesIcon },
+  { href: "/apps", label: "Apps", icon: BoxesIcon, also: "/install" },
   { href: "/machines", label: "Machines", icon: ServerIcon },
   {
     href: "/storage",
