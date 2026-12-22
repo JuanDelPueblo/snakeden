@@ -125,6 +125,21 @@ test("an app gets its size from the pools of another driver", () => {
     ] as Pool[],
   });
   expect(state.read().apps.map(({ dataBytes }) => dataBytes)).toEqual([10, 1]);
+
+  // Only "a" and "b" exist, so a guess about any other app is dropped.
+  const guessed = (id: string) => ({ label: id, bytes: 1, appId: id });
+  state.report("two", {
+    pools: [
+      {
+        id: "p",
+        contents: [guessed("home-server/b"), guessed("home-server/gone")],
+      },
+    ] as Pool[],
+  });
+  expect(state.read().pools[0]?.contents).toEqual([
+    guessed("home-server/b"),
+    { label: "home-server/gone", bytes: 1 },
+  ]);
 });
 
 test("browsers get whole keys, once per burst and only when they changed", async () => {

@@ -99,7 +99,11 @@ export type Pool = {
   disks: Disk[];
   /** The last full check for damaged data, as an ISO date. */
   checkedAt?: string;
-  /** What takes the space, largest first. */
+  /**
+   * What takes the space, largest first. Nothing counts twice. A storage driver doesn't know which apps
+   * exist, so it makes `appId` from the machine and the folder name. The den removes an `appId` that no
+   * app has, and uses the others for the app's `dataBytes`.
+   */
   contents: { label: string; bytes: number; appId?: string }[];
 };
 

@@ -16,6 +16,8 @@ komodo_server = "home"
 # The TrueNAS web address. It must use HTTPS, because TrueNAS revokes an API
 # key that is sent without encryption.
 url = "https://nas.example.com:444"
+# The TrueNAS user that the API key belongs to, if it isn't "snakeden".
+# username = "admin"
 # The SHA-256 fingerprint of the TrueNAS certificate. Leave this out if the
 # certificate comes from a public authority such as Let's Encrypt.
 certificate_sha256 = "00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF"

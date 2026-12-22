@@ -24,6 +24,15 @@ test("a TrueNAS address without encryption is rejected", () => {
   expect(() => parseMachines(insecure)).toThrow("must start with https://");
 });
 
+test("the TrueNAS user is snakeden unless the list names another", () => {
+  const user = (toml: string) => parseMachines(toml)[1]?.truenas?.username;
+  expect(user(example)).toBe("snakeden");
+  expect(user(example.replace("# username", "username"))).toBe("admin");
+  expect(() =>
+    user(example.replace('# username = "admin"', "username = 1")),
+  ).toThrow("username is missing");
+});
+
 test("a malformed certificate fingerprint is rejected", () => {
   const malformed = example.replace('"00:11', '"00:1');
   expect(() => parseMachines(malformed)).toThrow("32 pairs of hex digits");

@@ -3,3 +3,4 @@ dist/
 .env
 .private-terms
 .data/
+truenas-replies*.json
