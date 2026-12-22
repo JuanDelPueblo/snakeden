@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { lowerFirst } from "@/core/change-words.ts";
+import { describeChange, lowerFirst } from "@/core/change-words.ts";
 import type {
   Alert,
   App,
@@ -11,7 +11,7 @@ import type {
 import { joinNames, serviceLabel } from "@/web/apps.ts";
 import { lastResult } from "@/web/last-result.ts";
 import { useDen } from "@/web/live.ts";
-import { appPath, machinePath, poolPath } from "@/web/paths.ts";
+import { appPath, machinePath, poolPath, targetPath } from "@/web/paths.ts";
 
 /** Something that is wrong now, with the page where a person can do something about it. */
 export type FoundProblem = {
@@ -172,6 +172,18 @@ export function findProblems({
       href: "/config",
     });
   }
+  for (const operation of operations) {
+    // While it still runs, this says that it takes too long.
+    if (operation.status !== "running" || !operation.problem) continue;
+    others.push({
+      id: `operation ${operation.id}`,
+      level: "warning",
+      title: `${describeChange(operation)} is taking long`,
+      text: operation.problem,
+      since: operation.startedAt,
+      href: targetPath(operation.target),
+    });
+  }
   return bySeriousness([...found, ...newestFirst(others)]);
 }
 
@@ -234,6 +246,25 @@ export function findOutdated(
   );
 }
 
+/** The apps, the automations and the config all come from one of these. */
+const appsSystems = ["komodo", "sample-apps"];
+
+/** Set when the apps, the automations and the config are shown as they were, for the same reason. */
+export function findAppsOutdated(
+  connections: Connection[] = [],
+): Outdated | undefined {
+  const failed = connections.find(
+    ({ id, state }) => appsSystems.includes(id) && state === "failed",
+  );
+  return (
+    failed && {
+      reason: "unreachable",
+      seenAt: failed.answeredAt,
+      problem: failed.problem,
+    }
+  );
+}
+
 /** Storage drivers have ids such as "truenas:home-server". */
 function machineOf({ id }: Connection): string | undefined {
   return id.split(":")[1];
@@ -285,6 +316,10 @@ export function useProblems(): FoundProblem[] {
       pools,
     ],
   );
+}
+
+export function useAppsOutdated(): Outdated | undefined {
+  return findAppsOutdated(useDen("connections"));
 }
 
 export function useOutdated(machineId: string): Outdated | undefined {

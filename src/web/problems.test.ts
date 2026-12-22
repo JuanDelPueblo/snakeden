@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { Alert, App, Machine, Pool } from "@/core/types.ts";
+import type { Alert, App, Machine, Operation, Pool } from "@/core/types.ts";
 import { findOutdated, findProblems } from "@/web/problems.ts";
 
 const machine = (id: string, online: boolean): Machine => ({
@@ -165,4 +165,21 @@ test("a run that Komodo never heard of is a problem with its reason", () => {
     title: "Back up failed",
     text: "Komodo doesn't answer.",
   });
+});
+
+test("a change that hangs is a problem, and one that just runs isn't", () => {
+  const change = {
+    id: "1",
+    action: "restart",
+    title: "Restart Jellyfin",
+    target: { kind: "app", id: "home/jellyfin", name: "Jellyfin" },
+    status: "running",
+    steps: [],
+    startedAt: "2026-05-01T00:00:00.000Z",
+  } satisfies Operation;
+  const problem = "This is taking longer than usual. Check Jellyfin.";
+  expect(titles({ operations: [change] })).toEqual([]);
+  expect(titles({ operations: [{ ...change, problem }] })).toEqual([
+    "Restarting Jellyfin is taking long",
+  ]);
 });

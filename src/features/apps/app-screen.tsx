@@ -11,6 +11,10 @@ import { AppIcon } from "@/web/components/app-icon.tsx";
 import { Fact } from "@/web/components/facts.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
+import {
+  AppsOutdatedNote,
+  NoneLoaded,
+} from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { RecentChanges, useResult } from "@/web/components/recent-changes.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
@@ -23,7 +27,7 @@ import { formatBytes } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, machinePath } from "@/web/paths.ts";
-import { describeTrouble } from "@/web/problems.ts";
+import { describeTrouble, useAppsOutdated } from "@/web/problems.ts";
 import { actionsOf, actionWords, useAppChange } from "./actions.ts";
 import { readImage, serviceRows } from "./describe.ts";
 import { LogPanel } from "./log-panel.tsx";
@@ -35,6 +39,7 @@ export default function AppScreen() {
   const id = `${machine}/${name}`;
   const app = useDen("apps")?.find((one) => one.id === id);
   const known = useDen("apps") !== undefined;
+  const outdated = useAppsOutdated();
   const [lastName, setLastName] = useState({ id, name: "" });
   if (app && (lastName.id !== id || lastName.name !== app.name)) {
     setLastName({ id, name: app.name });
@@ -46,6 +51,14 @@ export default function AppScreen() {
       <>
         <PageHeader title="App" back={back} />
         <CardSkeleton />
+      </>
+    );
+  }
+  if (outdated) {
+    return (
+      <>
+        <PageHeader title="App" back={back} />
+        <NoneLoaded what="this app">{null}</NoneLoaded>
       </>
     );
   }
@@ -113,6 +126,7 @@ function AppPage({ app }: { app: App }) {
             </>
           }
         />
+        <AppsOutdatedNote className="mb-4" />
         <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
           <div className="grid min-w-0 gap-4">
             <AppState
@@ -201,13 +215,14 @@ function AppState({
     busy || app.state === "starting",
   );
   const result = useResult(app.id);
+  const isOld = useAppsOutdated() !== undefined;
   const trouble = !operation && !result?.problem && describeTrouble(app);
 
   return (
     <StateCard
       state={
         <>
-          <StateBadge state={app.state} isOffline={isOffline} />
+          <StateBadge state={app.state} isOffline={isOffline} isOld={isOld} />
           {app.updateAvailable && (
             <span className="inline-flex items-center gap-1.5">
               <CircleArrowUpIcon aria-hidden className="size-4 text-primary" />
@@ -279,6 +294,7 @@ function ServicesCard({
   rows: ReturnType<typeof serviceRows>;
   isOffline: boolean;
 }) {
+  const isOld = useAppsOutdated() !== undefined;
   return (
     <SectionCard title="Services" padded={false}>
       <List>
@@ -305,7 +321,11 @@ function ServicesCard({
               }
               trailing={
                 service && (
-                  <StateBadge state={service.state} isOffline={isOffline} />
+                  <StateBadge
+                    state={service.state}
+                    isOffline={isOffline}
+                    isOld={isOld}
+                  />
                 )
               }
             />

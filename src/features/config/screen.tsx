@@ -17,6 +17,10 @@ import { ExpandableRow } from "@/web/components/expandable-row.tsx";
 import { List } from "@/web/components/list.tsx";
 import { EmptyState, ProblemNote } from "@/web/components/notes.tsx";
 import { OperationProgress } from "@/web/components/operation-progress.tsx";
+import {
+  AppsOutdatedNote,
+  NoneLoaded,
+} from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { Card, SectionCard } from "@/web/components/section-card.tsx";
@@ -67,13 +71,16 @@ export default function ConfigScreen() {
       />
       {!sources && <CardSkeleton cards={1} />}
       {sources?.length === 0 && (
-        <Card>
-          <EmptyState
-            icon={<GitCompareArrowsIcon />}
-            title="No config from Git"
-          />
-        </Card>
+        <NoneLoaded what="config changes">
+          <Card>
+            <EmptyState
+              icon={<GitCompareArrowsIcon />}
+              title="No config from Git"
+            />
+          </Card>
+        </NoneLoaded>
       )}
+      {sources && sources.length > 0 && <AppsOutdatedNote className="mb-3" />}
       <div className="flex flex-col gap-4">
         {sources
           ?.toSorted((a, b) => urgency(a) - urgency(b))
@@ -148,6 +155,7 @@ function Source({ source }: { source: ConfigSource }) {
             <Button
               variant="outline"
               disabled={busy}
+              focusableWhenDisabled
               onClick={() => check.run({ id })}
               aria-label={`Check for changes in ${name}`}
             >
@@ -157,6 +165,7 @@ function Source({ source }: { source: ConfigSource }) {
             {canApply && (
               <Button
                 disabled={busy}
+                focusableWhenDisabled
                 onClick={() => askToApply(source)}
                 aria-label={`Apply changes from ${name}`}
               >

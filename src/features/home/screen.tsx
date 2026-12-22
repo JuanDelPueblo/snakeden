@@ -5,6 +5,7 @@ import { MachineList } from "./machine-list.tsx";
 import { StatusLine } from "./status-line.tsx";
 import { TileGroups, TileSkeleton } from "./tile-groups.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
+import { NoneLoaded } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { ProblemList } from "@/web/components/problem-list.tsx";
 import { Card } from "@/web/components/section-card.tsx";
@@ -36,9 +37,11 @@ export default function HomeScreen() {
         <div className="@container min-w-0 @4xl:col-start-1 @4xl:row-span-2 @4xl:row-start-1">
           {!groups && <TileSkeleton />}
           {groups && groups.length === 0 && hidden.length === 0 ? (
-            <Card>
-              <EmptyState icon={<BoxesIcon />} title="No apps yet" />
-            </Card>
+            <NoneLoaded what="apps">
+              <Card>
+                <EmptyState icon={<BoxesIcon />} title="No apps yet" />
+              </Card>
+            </NoneLoaded>
           ) : (
             groups && <TileGroups groups={groups} hidden={hidden} />
           )}

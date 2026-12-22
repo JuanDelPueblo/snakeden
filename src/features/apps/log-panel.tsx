@@ -48,6 +48,8 @@ export function LogPanel({
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
       <SheetContent
         side="bottom"
+        // Messages about the logs or a change come up over it.
+        data-covers-page
         // The search field would bring up the keyboard over the lines.
         initialFocus={sheetTitle}
         className="gap-0 pt-[env(safe-area-inset-top)] data-[side=bottom]:h-dvh data-[side=bottom]:border-t-0"

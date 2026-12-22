@@ -1,9 +1,10 @@
-import { HistoryIcon } from "lucide-react";
+import { CloudOffIcon, HistoryIcon } from "lucide-react";
 import { useState } from "react";
 import { FilterButton } from "@/web/components/filter-button.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
 import { OperationRow } from "@/web/components/operation-row.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
+import { useIsLost } from "@/web/connection-note.tsx";
 import { ClockTime, Days, LoadMore } from "./days.tsx";
 import { useOperationHistory } from "./operation-history.ts";
 
@@ -12,6 +13,7 @@ export function OperationList() {
   const [failedOnly, setFailedOnly] = useState(false);
   const history = useOperationHistory(failedOnly);
   const operations = history.entries;
+  const isLost = useIsLost();
   return (
     <>
       <div className="px-4 pb-3">
@@ -19,7 +21,13 @@ export function OperationList() {
           Failed only
         </FilterButton>
       </div>
-      {!operations && <ListSkeleton />}
+      {!operations && !isLost && <ListSkeleton />}
+      {!operations && isLost && (
+        <EmptyState
+          icon={<CloudOffIcon />}
+          title="The history needs a connection"
+        />
+      )}
       {operations?.length === 0 && !history.problem && (
         <EmptyState
           icon={<HistoryIcon />}

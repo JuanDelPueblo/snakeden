@@ -34,13 +34,14 @@ function announceFinished() {
   }
 }
 
-/** The page of an app or a VM shows how a change ended by itself, unless the logs cover it. */
+/**
+ * The page of an app, a VM or the automations shows how a change ended by itself, unless the logs
+ * cover it.
+ */
 function isOnScreen({ target }: Operation): boolean {
   const { pathname, search } = location;
   return (
-    (target.kind === "app" || target.kind === "vm") &&
-    pathname === targetPath(target) &&
-    search === ""
+    target.kind !== "config" && pathname === targetPath(target) && search === ""
   );
 }
 

@@ -3,7 +3,7 @@ import type { Operation, Vm, VmAction } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
 import { Fact } from "@/web/components/facts.tsx";
-import { OutdatedNote } from "@/web/components/outdated-note.tsx";
+import { NothingFrom, OutdatedNote } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { RecentChanges, useResult } from "@/web/components/recent-changes.tsx";
 import { useNow } from "@/web/components/relative-time.tsx";
@@ -27,7 +27,16 @@ const patienceMs = 30_000;
 export function VmPage({ id }: { id: string }) {
   const vms = useDen("vms");
   const vm = vms?.find((one) => one.id === id);
+  const outdated = useOutdated(id.split("/")[0]!);
   if (vms && !vm) {
+    if (vms.length === 0 && outdated) {
+      return (
+        <>
+          <PageHeader title="VM" back={back} />
+          <NothingFrom capability="vms">{null}</NothingFrom>
+        </>
+      );
+    }
     return (
       <NotFoundScreen
         title="VM not found"

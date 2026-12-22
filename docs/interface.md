@@ -24,7 +24,7 @@ Use `useParams` from wouter for the parts of an address. Use `appPath`, `vmPath`
 | `[]`        | There is nothing                | An `EmptyState` |
 | Entries     | The last known values           | The entries     |
 
-A screen does not deal with lost connections. The shell says that the connection is lost and how old the values are.
+A screen does not deal with lost connections. The shell says that the connection is lost and how old the values are. Only what a screen loads by itself can be missing then, and `useIsLost()` tells when to say so.
 
 `useProblems()` lists what is wrong now, most serious first. One cause gives one entry: an offline machine takes the place of everything that follows from it, and an alert takes the place of the state it is about. Use it wherever problems are shown or counted, so that Home, Activity and the badge in the navigation always agree. It has more than the alerts, for example failed automations. Unread messages alone only give the badge a dot.
 
@@ -35,7 +35,7 @@ A screen does not deal with lost connections. The shell says that the connection
 - `load(path)` reads what isn't part of the live state, such as older operations.
 - `send(path, body)` is for everything else. It throws a `Problem` with a sentence for people.
 
-When the reply is an operation, a toast tells how it ended, whatever screen the person is on. Only the page of the app or VM itself shows the result in its place. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `StateCard` or `OperationProgress` to show the steps, and disable the buttons meanwhile. `describeChange(operation)` says how a change ended, in the same words everywhere.
+When the reply is an operation, a toast tells how it ended, whatever screen the person is on. Only the page of the app or VM itself and the list of automations show the result in its place. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `StateCard` or `OperationProgress` to show the steps, and disable the buttons meanwhile. `describeChange(operation)` says how a change ended, in the same words everywhere.
 
 ## Choose a component
 
@@ -62,6 +62,8 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 | Something wrong, next to what it is about    | `ProblemNote`                                    |
 | Everything that is wrong now                 | `ProblemList` with `useProblems()`               |
 | Values that nothing reads anymore            | `OutdatedNote` with `useOutdated(machineId)`     |
+| The same for apps, automations and config    | `AppsOutdatedNote`                               |
+| An `EmptyState` for one of those             | `NoneLoaded` around it, which knows if it's true |
 | The result of something the person did       | `toast.add`                                      |
 | An address whose app or machine is gone      | `NotFoundScreen`                                 |
 | Sizes, dates and durations in a sentence     | The functions in `src/web/format.ts`             |
@@ -78,6 +80,7 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 - Lay out a row by the width of its card with container queries such as `@3xl:`, not by the width of the window. With the sidebar open, a tablet has less room for a row than its window suggests.
 - Nothing depends on hovering. A tooltip may only repeat or refine what is already there.
 - Everything that can be tapped answers on at least 44 by 44 pixels on a touch screen. The components in `ui` do this by themselves, some of them with an invisible edge.
+- The Back button of a phone closes what lies over the page. The question of `confirm` does this by itself. Anything else that opens over a page calls `useCloseOnBack`.
 - Everything works with the keyboard. A button with only an icon has an `aria-label` that names what it acts on.
 
 A panel that stays open next to the page, like the logs of an app, sets the CSS variable `--docked-panel` on the root element to its width. The shell then leaves that room free.
