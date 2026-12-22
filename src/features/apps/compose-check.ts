@@ -1,0 +1,430 @@
+import {
+  type Document,
+  isCollection,
+  isMap,
+  isNode,
+  isScalar,
+  LineCounter,
+  type Node,
+  type Pair,
+  parseDocument,
+} from "yaml";
+
+export type Mistake = {
+  /** As `gitFile` writes it. */
+  file: string;
+  /** Undefined when it is about the file as a whole. */
+  line?: number;
+  /** A sentence for people. */
+  text: string;
+};
+type File = { file: string; text: string };
+type Path = (string | number)[];
+type Data = Record<string, unknown>;
+
+/**
+ * What Compose refuses in the files of one app, as far as that can be told without Docker. A mistake
+ * that `before` has too doesn't count: the app runs with it, so it can't be one, or it has nothing to do
+ * with this change.
+ */
+export function findMistakes(files: File[], before: File[]): Mistake[] {
+  const old = new Set(check(before).map(({ file, text }) => `${file} ${text}`));
+  return check(files).filter(({ file, text }) => !old.has(`${file} ${text}`));
+}
+
+const topKeys = words(
+  "configs include models name networks secrets services version volumes",
+);
+/** From the Compose specification, as Docker Compose 5.1 knows it. */
+const serviceKeys = words(
+  `annotations attach blkio_config build cap_add cap_drop cgroup cgroup_parent command configs
+  container_name cpu_count cpu_percent cpu_period cpu_quota cpu_rt_period cpu_rt_runtime cpu_shares cpus
+  cpuset credential_spec depends_on deploy develop device_cgroup_rules devices dns dns_opt dns_search
+  domainname entrypoint env_file environment expose extends external_links extra_hosts gpus group_add
+  healthcheck hostname image init ipc isolation label_file labels links logging mac_address mem_limit
+  mem_reservation mem_swappiness memswap_limit models network_mode networks oom_kill_disable
+  oom_score_adj pid pids_limit platform ports post_start pre_stop privileged profiles provider
+  pull_policy pull_refresh_after read_only restart runtime scale secrets security_opt shm_size
+  stdin_open stop_grace_period stop_signal storage_opt sysctls tmpfs tty ulimits use_api_socket user
+  userns_mode uts volumes volumes_from working_dir`,
+);
+
+function words(text: string): Set<string> {
+  return new Set(text.split(/\s+/));
+}
+
+const yamlMistakes: Record<string, string> = {
+  BAD_ALIAS: "This refers to an anchor that doesn't exist.",
+  BAD_INDENT: "The spaces at the start of this line don't fit the lines above.",
+  BLOCK_AS_IMPLICIT_KEY: "The spaces or colons here don't fit the lines above.",
+  DUPLICATE_KEY: "This name is there twice.",
+  MISSING_CHAR: "A quote, a bracket or a colon is missing here.",
+  TAB_AS_INDENT: "This line starts with a tab. Use spaces.",
+};
+
+function check(files: File[]): Mistake[] {
+  const mistakes: Mistake[] = [];
+  const readable: { file: string; data: Data; report: Report }[] = [];
+  for (const { file, text } of files) {
+    const lines = new LineCounter();
+    const document = parseDocument(text, { lineCounter: lines, merge: true });
+    const lineAt = (offset: number) => lines.linePos(offset).line;
+    for (const { code, pos } of document.errors) {
+      mistakes.push({
+        file,
+        line: lineAt(pos[0]),
+        text: yamlMistakes[code] ?? "This isn't valid YAML.",
+      });
+    }
+    if (document.errors.length > 0) continue;
+    let data: unknown;
+    try {
+      data = document.toJS();
+    } catch {
+      // For example an alias without an anchor, or one that would grow without an end.
+      mistakes.push({
+        file,
+        text: "Its anchors and aliases can't be resolved.",
+      });
+      continue;
+    }
+    if (!isData(data)) {
+      mistakes.push({ file, text: "It needs a list of services." });
+      continue;
+    }
+    const report: Report = (path, sentence) =>
+      mistakes.push({
+        file,
+        line: lineAt(positionOf(document, path)),
+        text: sentence,
+      });
+    readable.push({ file, data, report });
+  }
+  // A file can name what another one defines. With one of them unreadable, nobody can tell.
+  const isWhole = readable.length === files.length;
+  const all = readable.map(({ data }) => data);
+  const names = (key: string) =>
+    new Set(all.flatMap((data) => Object.keys(asData(data[key]))));
+  const known: Known = {
+    isWhole: isWhole && all.every((data) => !("include" in data)),
+    isOnly: files.length === 1,
+    services: names("services"),
+    volumes: names("volumes"),
+    networks: names("networks").add("default"),
+    secrets: names("secrets"),
+    configs: names("configs"),
+  };
+  if (isWhole && all.every((data) => !data.services && !data.include)) {
+    const [first] = files;
+    if (first) {
+      mistakes.push({ file: first.file, text: "It needs a list of services." });
+    }
+  }
+  for (const { data, report } of readable) checkFile(data, known, report);
+  return mistakes;
+}
+
+type Report = (path: Path, text: string) => void;
+type Known = Record<
+  "services" | "volumes" | "networks" | "secrets" | "configs",
+  Set<string>
+> & { isWhole: boolean; isOnly: boolean };
+
+function checkFile(data: Data, known: Known, report: Report) {
+  for (const key of Object.keys(data)) {
+    if (!topKeys.has(key) && !key.startsWith("x-")) {
+      report([key], `Compose doesn't know "${key}".`);
+    }
+  }
+  checkDollars(data, [], report);
+  const { services } = data;
+  if (services === undefined || services === null) return;
+  if (!isData(services)) {
+    return report(
+      ["services"],
+      "This has to be a list of services with names.",
+    );
+  }
+  for (const [name, service] of Object.entries(services)) {
+    if (name.startsWith("x-")) continue;
+    const at = ["services", name];
+    if (!/^[\w.-]+$/.test(name)) {
+      report(at, `"${name}" can't be the name of a service.`);
+    }
+    if (!isData(service)) {
+      report(at, `The service ${name} needs an image.`);
+      continue;
+    }
+    checkService(name, service, known, (path, text) =>
+      report([...at, ...path], text),
+    );
+  }
+}
+
+function checkService(
+  name: string,
+  service: Data,
+  known: Known,
+  report: Report,
+) {
+  for (const key of Object.keys(service)) {
+    if (!serviceKeys.has(key) && !key.startsWith("x-")) {
+      report([key], `Compose doesn't know "${key}".`);
+    }
+  }
+  const hasSource = ["image", "build", "extends", "provider"].some(
+    (key) => service[key],
+  );
+  if (!hasSource && known.isOnly && known.isWhole) {
+    report([], `The service ${name} needs an image.`);
+  }
+  if ("image" in service && !isText(service.image)) {
+    report(["image"], "This has to be the name of an image.");
+  }
+  if (isText(service.image) && /\s/.test(service.image)) {
+    report(["image"], "The name of an image has no spaces.");
+  }
+  checkEnvironment(service.environment, report);
+  checkVolumes(service.volumes, known, report);
+  checkPorts(service.ports, report);
+
+  if (!known.isWhole) return;
+  for (const [key, kind, word] of [
+    ["depends_on", "services", "service"],
+    ["networks", "networks", "network"],
+    ["secrets", "secrets", "secret"],
+    ["configs", "configs", "config"],
+  ] as const) {
+    const value = service[key];
+    const used = Array.isArray(value)
+      ? value.map((one) => (isData(one) ? one.source : one))
+      : Object.keys(asData(value));
+    for (const [index, one] of used.entries()) {
+      if (typeof one !== "string" || one.includes("$")) continue;
+      if (known[kind].has(one)) continue;
+      const place = Array.isArray(value) ? index : one;
+      report([key, place], `This file has no ${word} "${one}".`);
+    }
+  }
+}
+
+function checkEnvironment(value: unknown, report: Report) {
+  const at = "environment";
+  if (value === undefined || value === null) return;
+  if (Array.isArray(value)) {
+    for (const [index, entry] of value.entries()) {
+      if (typeof entry !== "string") {
+        report([at, index], "This has to look like NAME=value.");
+      } else if (/^\s*=/.test(entry) || entry === "") {
+        report([at, index], "This setting needs a name.");
+      }
+    }
+    return;
+  }
+  if (!isData(value)) {
+    return report([at], "This has to be a list of settings.");
+  }
+  for (const [name, one] of Object.entries(value)) {
+    if (name === "") report([at, name], "This setting needs a name.");
+    else if (typeof one === "object" && one !== null) {
+      report([at, name], `The value of ${name} has to be a single text.`);
+    }
+  }
+}
+
+function checkVolumes(value: unknown, known: Known, report: Report) {
+  const at = "volumes";
+  if (value === undefined || value === null) return;
+  if (!Array.isArray(value)) {
+    return report([at], "This has to be a list of folders.");
+  }
+  const targets = new Set<string>();
+  for (const [index, entry] of value.entries()) {
+    const path = [at, index];
+    let [source, target]: unknown[] = [];
+    if (typeof entry === "string") {
+      if (entry.includes("$")) continue;
+      const pieces = entry.split(":");
+      // A drive letter of Windows is a piece of its own.
+      if (/^[A-Za-z]:[\\/]/.test(entry)) continue;
+      if (pieces.length > 3 || pieces.some((piece) => piece === "")) {
+        report(path, "This has to look like /on/the/machine:/in/the/app.");
+        continue;
+      }
+      [source, target] = pieces.length === 1 ? [, pieces[0]] : pieces;
+    } else if (isData(entry)) {
+      if (!isText(entry.type)) {
+        report(path, "This folder needs a type.");
+        continue;
+      }
+      target = entry.target;
+      if (entry.type === "volume") source = entry.source;
+      if (entry.type === "bind" && !entry.source) {
+        report(path, "This folder needs a source.");
+      }
+    } else {
+      report(path, "This has to look like /on/the/machine:/in/the/app.");
+      continue;
+    }
+    if (typeof target === "string" && !target.includes("$")) {
+      if (!target.startsWith("/")) {
+        report(path, "The folder in the app has to start with a slash.");
+      }
+      const clean = target.replace(/\/+$/, "");
+      if (targets.has(clean)) {
+        report(path, `Two entries lead to ${target} in the app.`);
+      }
+      targets.add(clean);
+    }
+    const isName = typeof source === "string" && /^[^/.~$]/.test(source);
+    if (isName && known.isWhole && !known.volumes.has(source as string)) {
+      report(
+        path,
+        `"${source as string}" is neither a full path nor listed under "volumes" at the end of the file.`,
+      );
+    }
+  }
+}
+
+const number = String.raw`\d{1,5}(?:-\d{1,5})?`;
+const port = new RegExp(
+  String.raw`^(?:(?:(?:\[[\da-f:.]+\]|[\d.]+):)?(?:${number})?:)?${number}(?:/(?:tcp|udp|sctp))?$`,
+  "i",
+);
+
+function checkPorts(value: unknown, report: Report) {
+  const at = "ports";
+  if (value === undefined || value === null) return;
+  if (!Array.isArray(value)) {
+    return report([at], "This has to be a list of addresses.");
+  }
+  for (const [index, entry] of value.entries()) {
+    const path = [at, index];
+    if (isData(entry)) {
+      if (!("target" in entry)) {
+        report(path, "This address needs a target.");
+      }
+      continue;
+    }
+    const text = String(entry);
+    if (text.includes("$")) continue;
+    const numbers = text.match(/\d+(?=$|[:/-])/g) ?? [];
+    if (
+      !port.test(text) ||
+      numbers.some((one) => Number(one) > 65535 || Number(one) === 0)
+    ) {
+      report(path, "This has to look like 8080:80, with numbers up to 65535.");
+    }
+  }
+}
+
+/** Compose replaces names behind a dollar sign, and stops at one that has no name behind it. */
+function checkDollars(value: unknown, path: Path, report: Report) {
+  if (typeof value === "string") {
+    const rest = value.replaceAll("$$", "").replace(nameBehindDollar, "");
+    if (rest.includes("$")) {
+      report(
+        path,
+        "Write $$ for a dollar sign, because a single one starts a name.",
+      );
+    }
+  } else if (Array.isArray(value)) {
+    for (const [i, one] of value.entries())
+      checkDollars(one, [...path, i], report);
+  } else if (isData(value)) {
+    for (const [key, one] of Object.entries(value)) {
+      if (path.length > 0 || !key.startsWith("x-")) {
+        checkDollars(one, [...path, key], report);
+      }
+    }
+  }
+}
+const nameBehindDollar =
+  /\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*(?::?[-?+](?:[^{}]|\{[^{}]*\})*)?\})/g;
+
+/** Where the entry at this path is, or the closest thing around it that the file itself has. */
+function positionOf(document: Document, path: Path): number {
+  let position = 0;
+  let node: unknown = document.contents;
+  for (const step of path) {
+    if (!isCollection(node)) break;
+    let next: unknown;
+    if (isMap(node)) {
+      const pair = (node.items as Pair[]).find(
+        ({ key }) => isScalar(key) && String(key.value) === String(step),
+      );
+      if (!pair) break;
+      const { key } = pair as Pair<Node>;
+      position = key.range?.[0] ?? position;
+      next = pair.value;
+    } else {
+      next = node.items[Number(step)];
+      if (isNode(next)) position = next.range?.[0] ?? position;
+    }
+    node = next;
+  }
+  return position;
+}
+
+function isData(value: unknown): value is Data {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+const asData = (value: unknown): Data => (isData(value) ? value : {});
+const isText = (value: unknown): value is string =>
+  typeof value === "string" && value !== "";
+
+const secretName =
+  /pass(word|wd|phrase|code)?(_|$)|pwd|secret|token|credential|(^|_|api|private|access|encryption)keys?(_|$)/i;
+const isPointer = /_(file|path|dir|url|id|length|expir\w*|ttl|enabled?)$/i;
+
+/**
+ * The settings whose value would be readable in Git and wasn't before, by name. A value that is a name
+ * of something kept elsewhere is fine.
+ */
+export function findExposed(files: File[], before: File[]): string[] {
+  const old = new Set(valuesOf(before).map((one) => JSON.stringify(one)));
+  const names = valuesOf(files)
+    .filter((one) => !old.has(JSON.stringify(one)))
+    .filter(({ name, value }) => {
+      const plain = value.replaceAll("$$", "").replace(nameBehindDollar, "");
+      if (plain === "" || /^(true|false|yes|no|on|off|null|\d)$/i.test(value)) {
+        return false;
+      }
+      return (
+        (secretName.test(name) && !isPointer.test(name)) ||
+        // An address with a password in it, such as postgres://user:password@database.
+        /:\/\/[^\s/@:]*:[^\s/@]+@/.test(plain)
+      );
+    })
+    .map(({ name }) => name);
+  return [...new Set(names)];
+}
+
+function valuesOf(files: File[]) {
+  return files.flatMap(({ file, text }) => {
+    const document = parseDocument(text, { merge: true });
+    if (document.errors.length > 0) return [];
+    let services: Data;
+    try {
+      services = asData(asData(document.toJS()).services);
+    } catch {
+      return [];
+    }
+    return Object.entries(services).flatMap(([service, data]) => {
+      const { environment } = asData(data);
+      return (
+        Array.isArray(environment)
+          ? environment.map((entry) => {
+              const [name = "", ...rest] = String(entry).split("=");
+              return [name, rest.join("=")] as const;
+            })
+          : Object.entries(asData(environment))
+      ).map(([name, value]) => ({
+        file,
+        service,
+        name,
+        value: String(value ?? ""),
+      }));
+    });
+  });
+}

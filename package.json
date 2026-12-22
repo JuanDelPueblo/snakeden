@@ -42,6 +42,7 @@
     "tailwindcss": "^4.3.5",
     "tw-animate-css": "^1.5.0",
     "web-push": "^4.0.0",
-    "wouter": "^3.13.0"
+    "wouter": "^3.13.0",
+    "yaml": "^2.9.1"
   }
 }

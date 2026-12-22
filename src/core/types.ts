@@ -55,6 +55,8 @@ export type App = {
    * and does what it always did for an app that has none.
    */
   updates?: AppUpdate[];
+  /** Its settings are in files in Git that the den can change. */
+  settingsInGit?: true;
   /** The actions that make sense for this app. SnakeDen never offers to stop what it depends on. */
   actions: AppAction[];
   /** How much space the app's data takes, where the machine can tell. */
@@ -86,7 +88,10 @@ export type AppTile = {
 };
 export type AppAction = "start" | "stop" | "restart" | "update";
 
-/** A new version of an app that waits in Git until someone accepts it. */
+/**
+ * A new version of an app that waits in Git until someone accepts it, or new settings that Git has and
+ * the app doesn't use yet.
+ */
 export type AppUpdate = {
   id: string;
   /** The commit that was looked at. Another one could hold something else. */
@@ -100,6 +105,8 @@ export type AppUpdate = {
   hasNotes: boolean;
   /** Git has it already, but the app doesn't run it. Updating then only does the rest. */
   accepted?: true;
+  /** It is a change of settings that was made here. `changes` is empty and `accepted` is set then. */
+  settings?: true;
   /** Why it can't be accepted now, in words for people. */
   problem?: string;
   /** Set when the problem is only that something hasn't finished. */

@@ -20,6 +20,7 @@ import {
 } from "./api.ts";
 import { findObjection } from "./checks.ts";
 import { releaseNotes } from "./notes.ts";
+import { settingsFiles } from "./settings.ts";
 import { type ImageChange, imageChanges, imagesIn } from "./versions.ts";
 
 export type GithubOptions = {
@@ -69,6 +70,7 @@ export function githubDriver(
   const { repo, bot, api = "https://api.github.com" } = options;
   const client = connect(api, repo, options.token);
   const accepted = new Accepted(options.database);
+  const settings = settingsFiles(client, repo, accepted, pause);
   /** By id. */
   let proposals = new Map<string, Proposal>();
   /** By commit and target branch, which decide everything about it. */
@@ -189,9 +191,14 @@ export function githubDriver(
 
   /** Finds out how the versions are doing that were accepted, also by a den that ended in the middle. */
   async function checkAccepted() {
-    for (const { update, mergedAt } of accepted.all()) {
+    for (const proposal of accepted.all()) {
+      const { update, mergedAt } = proposal;
       const { id, commit } = update;
       if (!id.startsWith(`${repo}#`)) continue;
+      if (update.settings) {
+        if (mergedAt === null) await settings.check(proposal);
+        continue;
+      }
       if (mergedAt === null) {
         const { head, merged, state } = await readPull(numberOf(id));
         // While it's open, a merge whose answer got lost can still come.
@@ -237,6 +244,8 @@ export function githubDriver(
   /** Resolves when the version is in Git for sure. */
   async function merge({ id, commit, files }: Seen, progress: Progress) {
     const number = numberOf(id);
+    // Settings that someone started the app with in the meantime.
+    if (Number.isNaN(number)) throw newerVersion();
     for (let tries = 1; ; tries++) {
       if (tries === 1) progress.step("Checking the new version");
       const pull = await readPull(number);
@@ -373,6 +382,21 @@ export function githubDriver(
     },
 
     updateNotes: (id) => current().get(id)?.notes,
+
+    readFiles: (files) => settings.read(files),
+
+    async saveSettings(change, progress) {
+      try {
+        return await settings.save(change, progress);
+      } catch (error) {
+        throw requestProblem(error, repo);
+      } finally {
+        reportUpdates();
+        readSoon();
+      }
+    },
+
+    settingsAreIn: (id, commit) => settings.areIn(id, commit),
   };
 }
 

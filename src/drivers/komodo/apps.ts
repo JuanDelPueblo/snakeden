@@ -30,6 +30,11 @@ export type KnownApp = App & {
   komodoName: string;
   server: string;
   swarm: boolean;
+  /**
+   * It can be started again from its files. "update" is offered only while it runs, but new settings
+   * may be just what brings back an app that is down.
+   */
+  canDeploy: boolean;
   containers: { name: string; service: string; paused: boolean }[];
   /** This app contains the Komodo that the den talks to. */
   runsKomodo: boolean;
@@ -250,6 +255,9 @@ function describe(found: {
       : combine(expected);
   const images = services.map(({ image }) => image);
   const runsKomodo = images.some((image) => isImage(image, "komodo-core"));
+  const runsPeriphery = images.some((image) =>
+    isImage(image, "komodo-periphery"),
+  );
 
   return {
     id: `${found.machineId}/${found.komodoName}`,
@@ -267,7 +275,7 @@ function describe(found: {
       state,
       swarm: found.swarm,
       runsKomodo,
-      runsPeriphery: images.some((image) => isImage(image, "komodo-periphery")),
+      runsPeriphery,
       mustKeepRunning:
         images.some((image) => isImage(image, "traefik", "snakeden")) ||
         services.some(({ labels }) => "komodo.skip" in labels) ||
@@ -277,6 +285,11 @@ function describe(found: {
     komodoName: found.komodoName,
     server: found.server,
     swarm: found.swarm,
+    canDeploy:
+      source !== "outside" &&
+      state !== "unknown" &&
+      !runsKomodo &&
+      !runsPeriphery,
     containers: containers.map(({ name, service, paused }) => ({
       name,
       paused,

@@ -1,4 +1,5 @@
 import {
+  type AppFiles,
   type AppsDriver,
   type Driver,
   type DriverUpdate,
@@ -188,6 +189,28 @@ export class LiveState {
     return undefined;
   }
 
+  /** The files in Git behind an app, if they can be changed. `others` are apps that use a file too. */
+  findFiles(app: App):
+    | {
+        files: { file: string; others: string[] }[];
+        driver: UpdatesDriver;
+      }
+    | undefined {
+    const own = this.filesOf(app.id);
+    const source = this.sources.values().find(savesFiles);
+    if (!own || own.locked || !source) return undefined;
+    const owners = this.ownersOfFiles();
+    return {
+      files: own.files.map((file) => ({
+        file,
+        others: this.current.apps
+          .filter(({ id }) => id !== app.id && owners.get(file)?.has(id))
+          .map(({ name }) => name),
+      })),
+      driver: source.driver,
+    };
+  }
+
   read(): Readonly<DenState> {
     return this.current;
   }
@@ -286,7 +309,8 @@ export class LiveState {
           seen.add(entry.id);
         }
         if (key === "apps") {
-          joined.push(this.withUpdates(this.withDataSize(entry as App)));
+          const app = this.withDataSize(entry as App);
+          joined.push(this.withSettings(this.withUpdates(app)));
         } else if ("contents" in entry)
           joined.push(withRealApps(entry, appIds));
         else joined.push(entry);
@@ -295,10 +319,39 @@ export class LiveState {
     return joined as DenState[K];
   }
 
+  private filesOf(appId: string): AppFiles | undefined {
+    return [...this.sources.values()]
+      .flatMap(({ known }) => known.appFiles ?? [])
+      .find((one) => one.appId === appId);
+  }
+
+  private ownersOfFiles(): Map<string, Set<string>> {
+    const owners = new Map<string, Set<string>>();
+    for (const { known } of this.sources.values()) {
+      for (const { appId, files } of known.appFiles ?? []) {
+        for (const file of files) {
+          owners.set(file, (owners.get(file) ?? new Set()).add(appId));
+        }
+      }
+    }
+    return owners;
+  }
+
+  private withSettings(app: App): App {
+    const files = this.filesOf(app.id);
+    const isOpen = files && !files.locked;
+    return isOpen && this.sources.values().some(savesFiles)
+      ? { ...app, settingsInGit: true }
+      : app;
+  }
+
   private withUpdates(app: App): App {
     const updates = [...this.sources.values()]
       .flatMap(({ known }) => this.updatesFor(app, known))
-      .map(({ files: _files, images: _images, ...update }) => update);
+      .map(
+        ({ files: _files, images: _images, replaces: _replaces, ...update }) =>
+          update,
+      );
     if (updates.length === 0) return app;
     // The first is the one that a single button accepts. A small step comes before a big one.
     const rank = ({ accepted, problem, major }: (typeof updates)[number]) =>
@@ -312,18 +365,18 @@ export class LiveState {
    * an app only because of its files, and it can be accepted only if it changes nothing else.
    */
   private updatesFor(app: App, known: Source["known"]): ProposedUpdate[] {
-    const owners = new Map<string, Set<string>>();
-    for (const source of this.sources.values()) {
-      for (const { appId, files } of source.known.appFiles ?? []) {
-        for (const file of files) {
-          owners.set(file, (owners.get(file) ?? new Set()).add(appId));
-        }
-      }
-    }
+    const owners = this.ownersOfFiles();
+    const { runs: commit } = this.filesOf(app.id) ?? {};
     return (known.updates ?? []).flatMap((update) => {
       const owned = update.files.map((file) => owners.get(file) ?? new Set());
       if (!owned.some((apps) => apps.has(app.id))) return [];
-      if (update.accepted) return runs(app, update) ? [] : [update];
+      if (update.accepted) {
+        // An app always starts from the newest commit, so any other one than before has the settings.
+        const isDone = update.settings
+          ? commit !== undefined && commit !== update.replaces
+          : runs(app, update);
+        return isDone ? [] : [update];
+      }
       const problem = owned.some((apps) => apps.size > 1 || !apps.has(app.id))
         ? "It changes more than this app, so it can't be accepted here."
         : update.problem;
@@ -345,6 +398,12 @@ export class LiveState {
     }
     return dataBytes === undefined ? app : { ...app, dataBytes };
   }
+}
+
+function savesFiles(
+  source: Source,
+): source is Source & { driver: UpdatesDriver } {
+  return "saveSettings" in source.driver;
 }
 
 function runs(app: App, { images }: ProposedUpdate): boolean {

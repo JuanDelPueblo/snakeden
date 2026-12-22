@@ -1,7 +1,7 @@
 import { cn } from "cn";
 import { useState } from "react";
 import { Button } from "@/web/components/ui/button.tsx";
-import { type DiffLine, fold } from "./diff.ts";
+import { type DiffLine, fold } from "@/web/diff.ts";
 
 /**
  * What gets added and removed, line by line. Every line starts with its sign, and long ones wrap

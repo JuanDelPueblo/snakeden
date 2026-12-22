@@ -60,13 +60,18 @@ export async function fakeGithub(
   /** Every request as "GET /pulls", without what follows a question mark. */
   const requests: string[] = [];
   const mergeBodies: unknown[] = [];
+  /** What GitHub says to whoever pushes to the main branch, when a rule protects it. */
+  let rule: string | undefined;
   /** Answers in place of the fake while it returns something. */
   let intercept: (
     request: string,
     go: () => Promise<Response>,
   ) => Promise<Response> | undefined = () => undefined;
 
-  async function commit(changed: Record<string, string>, message: string) {
+  async function commit(
+    changed: Record<string, string | Buffer>,
+    message: string,
+  ) {
     for (const [path, text] of Object.entries(changed)) {
       await $`mkdir -p ${dirname(join(folder, path))}`.quiet();
       await Bun.write(join(folder, path), text);
@@ -160,7 +165,16 @@ export async function fakeGithub(
       ancestor,
       head,
     );
+    const [baseSha, headSha] = await Promise.all([base, head].map(commitOf));
     return Response.json({
+      status:
+        baseSha === headSha
+          ? "identical"
+          : ancestor === baseSha
+            ? "ahead"
+            : ancestor === headSha
+              ? "behind"
+              : "diverged",
       merge_base_commit: { sha: ancestor },
       files: lines
         .trim()
@@ -171,6 +185,59 @@ export async function fakeGithub(
           return { filename, status: words[kind as keyof typeof words] };
         }),
     });
+  }
+
+  async function readContent(path: string, ref: string, accept: string) {
+    const name = `${ref}:${path}`;
+    const found = await $`git show ${name}`.cwd(folder).quiet().nothrow();
+    if (found.exitCode !== 0) return refuse(404, "Not Found");
+    if (accept.includes("raw")) {
+      return new Response(new Uint8Array(found.stdout));
+    }
+    const isLarge = found.stdout.length > 1024 * 1024;
+    return Response.json({
+      type: "file",
+      encoding: isLarge ? "none" : "base64",
+      size: found.stdout.length,
+      name: path.split("/").at(-1),
+      path,
+      // GitHub breaks it into lines.
+      content: isLarge
+        ? ""
+        : found.stdout.toString("base64").replace(/.{60}/g, "$&\n"),
+      sha: await commitOf(name),
+    });
+  }
+
+  /** "Create or update file contents" */
+  async function saveContent(path: string, body: Record<string, unknown>) {
+    const { message, content, sha, branch = "main" } = body;
+    for (const [key, value] of Object.entries({ message, content })) {
+      if (typeof value !== "string") {
+        return refuse(422, `Invalid request.\n\n"${key}" wasn't supplied.`);
+      }
+    }
+    if (branch !== "main") return refuse(404, `Branch ${branch} not found`);
+    if (rule) return refuse(409, rule);
+    const before = await commitOf(`main:${path}`).catch(() => undefined);
+    if (before && !sha) {
+      return refuse(422, `Invalid request.\n\n"sha" wasn't supplied.`);
+    }
+    if (before !== sha) {
+      return refuse(409, `${path} does not match ${String(sha)}`);
+    }
+    await commit(
+      { [path]: Buffer.from(String(content), "base64") },
+      String(message),
+    );
+    await onPush(folder);
+    return Response.json(
+      {
+        content: { type: "file", path, sha: await commitOf(`main:${path}`) },
+        commit: { sha: await commitOf("main"), message },
+      },
+      { status: before ? 200 : 201 },
+    );
   }
 
   async function answer(request: Request): Promise<Response> {
@@ -210,10 +277,24 @@ export async function fakeGithub(
     }
     if (path.startsWith("/compare/")) return compare(path.slice(9));
     if (path.startsWith("/contents/")) {
-      const name = `${query.get("ref")}:${path.slice(10)}`;
-      return git("show", name).then(
-        (text) => new Response(text),
-        () => refuse(404, "Not Found"),
+      const file = path.slice(10);
+      return request.method === "PUT"
+        ? saveContent(file, (await request.json()) as Record<string, unknown>)
+        : readContent(
+            file,
+            query.get("ref") ?? "main",
+            request.headers.get("accept") ?? "",
+          );
+    }
+    if (path === "/commits") {
+      const [ref, file] = [query.get("sha") ?? "main", query.get("path") ?? ""];
+      const count = query.get("per_page") ?? "30";
+      const ids = await git("log", "-n", count, "--format=%H", ref, "--", file);
+      return Response.json(
+        ids
+          .split("\n")
+          .filter(Boolean)
+          .map((sha) => ({ sha })),
       );
     }
     const [, sha] = /^\/commits\/(\w+)\/status$/.exec(path) ?? [];
@@ -300,6 +381,13 @@ export async function fakeGithub(
     },
     setStatuses: (sha: string, all: Status[]) => statuses.set(sha, all),
     setRuns: (sha: string, all: Run[]) => runs.set(sha, all),
+    /** Protects the main branch, with what GitHub then answers. */
+    protect: (message: string | undefined) => {
+      rule = message;
+    },
+    /** The messages of the main branch, newest first. */
+    log: async () =>
+      (await git("log", "--format=%s", "main")).trim().split("\n"),
     file: (path: string) => git("show", `main:${path}`),
     intercept: (next: typeof intercept) => {
       intercept = next;

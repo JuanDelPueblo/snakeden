@@ -26,6 +26,12 @@ test("every kind of change ends in a sentence that names it as it is spelled", (
     operation("Run Back up", "Back up", "failed"),
     operation("Apply changes from lab", "lab", "succeeded"),
     operation("Apply changes from lab", "lab", "failed"),
+    ...(["running", "succeeded", "failed", "interrupted"] as const).map(
+      (status) => ({
+        ...operation("Change the settings of Wiki", "Wiki", status),
+        action: "settings",
+      }),
+    ),
   ];
   expect(all.map(describeChange)).toEqual([
     "Restarting Jellyfin",

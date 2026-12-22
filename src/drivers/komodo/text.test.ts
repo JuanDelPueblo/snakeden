@@ -3,7 +3,7 @@ import { translateAlerts } from "./alerts.ts";
 import { describeSchedule } from "./automations.ts";
 import { usefulPart } from "./changes.ts";
 import { translateSync } from "./config.ts";
-import { unifiedDiff } from "./diff.ts";
+import { unifiedDiff } from "../../core/unified-diff.ts";
 
 test.each([
   ["0 0 4 * * *", "Every day at 04:00"],

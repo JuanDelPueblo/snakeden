@@ -21,6 +21,9 @@ export const doing = ({ action }: Pick<Operation, "action">) =>
 export function describeChange(operation: Operation): string {
   const { action, status, target, title } = operation;
   const isRun = action === "run";
+  if (action === "settings") {
+    return ofSettings(status, `the settings of ${target.name}`);
+  }
   const from = action === "apply" ? "changes from " : "";
   switch (status) {
     case "running":
@@ -38,6 +41,9 @@ export function describeChange(operation: Operation): string {
 
 /** The same where the page already names what was changed, for example "Couldn't restart". */
 export function describeChangeHere(operation: Operation): string {
+  if (operation.action === "settings") {
+    return ofSettings(operation.status, "the settings");
+  }
   switch (operation.status) {
     case "running":
       return doing(operation);
@@ -49,6 +55,14 @@ export function describeChangeHere(operation: Operation): string {
       return `${doing(operation)} didn't finish`;
   }
 }
+
+const ofSettings = (status: Operation["status"], what: string) =>
+  ({
+    running: `Changing ${what}`,
+    succeeded: `Changed ${what}`,
+    failed: `Couldn't change ${what}`,
+    interrupted: `Changing ${what} didn't finish`,
+  })[status];
 
 const doneWord = ({ action }: Operation) => (words[action] ?? other).done;
 

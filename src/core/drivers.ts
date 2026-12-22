@@ -32,18 +32,48 @@ export type DriverUpdate = {
   alerts?: Alert[];
   automations?: Automation[];
   configSources?: ConfigSource[];
-  /** The files in Git that each app is made from, as `gitFile` writes them. Only for apps that have some. */
-  appFiles?: { appId: string; files: string[] }[];
+  /** Only for apps that are made from files in Git. */
+  appFiles?: AppFiles[];
   /** Versions that wait in Git. The den finds the app of each one through the files that it changes. */
   updates?: ProposedUpdate[];
 };
 
-/** What a driver knows about a new version. The last two entries stay in the den. */
+export type AppFiles = {
+  appId: string;
+  /** As `gitFile` writes them. */
+  files: string[];
+  /** The commit that the app was last started from, in the way that its system writes it. */
+  runs?: string;
+  /** The app can't be started again from its files, for example because it runs Komodo itself. */
+  locked?: true;
+};
+
+/** What a driver knows about a new version. The last entries stay in the den. */
 export type ProposedUpdate = AppUpdate & {
   /** Every file that it changes, as `gitFile` writes them. */
   files: string[];
   /** The full image of each service that it changes, as it is afterwards. */
   images: Record<string, string>;
+  /** For settings: what `AppFiles.runs` was before. Any start after that brings the settings. */
+  replaces?: string;
+};
+
+/** A file as Git has it now. */
+export type FileInGit = {
+  /** As `gitFile` writes it. */
+  file: string;
+  /** Names this content. Another content has another one. */
+  version: string;
+  text: string;
+};
+
+export type SettingsChange = {
+  /** Only those that change. `seen` is the version that the person started from. */
+  files: { file: string; seen: string; text: string }[];
+  /** For the history of Git. */
+  message: string;
+  images: ProposedUpdate["images"];
+  replaces?: string;
 };
 
 /** One spelling for a file in Git, so that two drivers can mean the same one. */
@@ -100,17 +130,22 @@ export interface AppsDriver extends Driver {
 }
 
 /** What an update needs to know about a version that waits in Git. */
-export type NewVersion = Pick<ProposedUpdate, "files" | "images"> & {
+export type NewVersion = Pick<
+  ProposedUpdate,
+  "files" | "images" | "settings"
+> & {
   /**
    * Puts it into Git, unless it is there already. The driver calls this only when nothing on its own
-   * side stands in the way anymore, because it can't be called back.
+   * side stands in the way anymore, because it can't be called back. `runs` is that of `AppFiles`.
    */
-  accept: () => Promise<void>;
+  accept: (runs?: string) => Promise<void>;
+  /** Whether a commit has it. Only set for settings, because images say nothing about those. */
+  isIn?: (commit: string) => Promise<boolean>;
   /** Called when the app runs it. */
   arrived: () => void;
 };
 
-/** Finds new versions that were proposed in Git, and accepts them. */
+/** Finds new versions that were proposed in Git and accepts them, and changes files there. */
 export interface UpdatesDriver extends Driver {
   /**
    * Looks at the version again first, and refuses when it isn't exactly the one that is given or when
@@ -124,10 +159,27 @@ export interface UpdatesDriver extends Driver {
   updateArrived(id: string): void;
   /** Plain text. */
   updateNotes(id: string): string | undefined;
+  /** In the same order. */
+  readFiles(files: string[]): Promise<FileInGit[]>;
+  /**
+   * Refuses when Git has another version of a file than the person saw. Afterwards the change is
+   * reported as accepted until it has arrived, also by the next den. Resolves to its id.
+   */
+  saveSettings(change: SettingsChange, progress: Progress): Promise<string>;
+  /** Whether a commit has the settings with this id. The start of the commit's own id is enough. */
+  settingsAreIn(id: string, commit: string): Promise<boolean>;
 }
 
 export interface VmsDriver extends Driver {
   changeVm(vmId: string, action: VmAction, progress: Progress): Promise<void>;
+}
+
+/** What `saveSettings` answers when somebody else was faster. */
+export function changedInGit(): Problem {
+  return new Problem(
+    "The file in Git has changed since you opened it. Compare your settings with it and save again.",
+    409,
+  );
 }
 
 /** What `applyConfig` answers when Git has moved on since the person looked. */

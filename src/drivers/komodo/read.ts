@@ -125,6 +125,7 @@ export function createReader(
           komodoName: _komodoName,
           server: _server,
           swarm: _swarm,
+          canDeploy: _canDeploy,
           containers: _containers,
           runsKomodo: _runsKomodo,
           runsDen: _runsDen,
@@ -140,10 +141,22 @@ export function createReader(
       ],
       ...(repo && {
         appFiles: stacks.flatMap((stack) => {
-          const app = appsByKomodoId.get(stack.id);
+          const id = appsByKomodoId.get(stack.id)?.id;
+          const app = apps.find((one) => one.id === id);
           const config = fullStacks.find(({ name }) => name === stack.name);
           const files = composeFiles(repo, stack.info, config?.config);
-          return app && files.length > 0 ? [{ appId: app.id, files }] : [];
+          if (!app || files.length === 0) return [];
+          const { deployed_hash } = stack.info;
+          // While a machine is off, nothing can be started there either. But that is no rule.
+          const locked = !app.canDeploy && app.state !== "unknown";
+          return [
+            {
+              appId: app.id,
+              files,
+              ...(deployed_hash && { runs: deployed_hash }),
+              ...(locked && { locked }),
+            },
+          ];
         }),
       }),
     };
