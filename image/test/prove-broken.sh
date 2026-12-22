@@ -20,11 +20,15 @@ broken() {
   tag "$1"
   on bootc upgrade 2>&1 | tail -3
   write_note
+  on 'systemctl status ostree-finalize-staged greenboot-set-rollback-trigger --no-pager; grub2-editenv - list' || true
   local start=$SECONDS notes="$2"
   on systemctl reboot || true
   sleep 20
   while :; do
-    [ $((SECONDS - start)) -lt 600 ] || { cat "$answers/starts-$1.txt"; fail "It does not go back from $1"; }
+    [ $((SECONDS - start)) -lt 420 ] || {
+      tail -40 "$answers/starts-$1.txt"
+      on 'journalctl -o short-precise --no-pager -u greenboot-healthcheck -u greenboot-set-rollback-trigger -u ostree-finalize-staged | tail -150'
+      fail "It does not go back from $1"; }
     on 'cat /proc/sys/kernel/random/boot_id; /usr/lib/snakeden/version; journalctl -b -u greenboot-healthcheck -o cat --no-pager; grub2-editenv - list' \
       >> "$answers/starts-$1.txt" 2> /dev/null || true
     # Greenboot has gone back when the good version is running and content.

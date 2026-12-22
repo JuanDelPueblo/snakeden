@@ -61,6 +61,10 @@ vm_reboot() {
   local before start=$SECONDS; before="$(boot_id)"
   on systemctl reboot || true
   vm_wait_new_boot "$before" "${1:-300}"
+  if [ $((SECONDS - start)) -gt 60 ]; then
+    echo "A slow restart. The end of the last run and the start of this one:" >&2
+    on 'journalctl -b -1 -o short-precise --no-pager | tail -60; systemd-analyze; systemd-analyze blame --no-pager | head' >&2 || true
+  fi
   echo "back after $((SECONDS - start)) seconds"
 }
 vm_wait_new_boot() {
