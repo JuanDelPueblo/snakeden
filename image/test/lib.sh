@@ -28,7 +28,7 @@ install_disk() {
   sudo podman run --rm --privileged --pid=host --security-opt label=type:unconfined_t \
     --volume /dev:/dev --volume /var/lib/containers:/var/lib/containers --volume "$(dirname "$2"):/disks" --volume "$WORK/key.pub:/key.pub:ro" \
     "$REGISTRY/$NAME:$1" bootc install to-disk --via-loopback --generic-image --skip-fetch-check \
-    --root-ssh-authorized-keys /key.pub --target-imgref "10.0.2.2:5000/$NAME:stable" "/disks/$(basename "$2")"
+    --karg console=tty0 --karg console=ttyS0,115200n8 --root-ssh-authorized-keys /key.pub --target-imgref "10.0.2.2:5000/$NAME:stable" "/disks/$(basename "$2")"
 }
 
 # vm_start NAME [QEMU OPTIONS...]: one machine at a time, with SSH on port 2222.

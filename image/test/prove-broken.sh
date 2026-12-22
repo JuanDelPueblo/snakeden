@@ -1,0 +1,43 @@
+#!/bin/bash
+# Updates that cannot work: the machine has to come back by itself.
+cd "$(dirname "$0")"; . ./lib.sh; . ./app.sh
+answers="$WORK/answers"; mkdir -p "$answers"
+
+tag second
+install_disk second "$WORK/system.raw"
+truncate -s 4G "$WORK/one.raw" "$WORK/two.raw"
+# shellcheck disable=SC2086
+vm_start den $system $data
+vm_wait
+allow_test_registry
+make_pool_and_app
+healthy 1
+good="$(booted)"
+
+# broken VERSION NOTES: updates to it, and waits for the good version.
+broken() {
+  say "Update to $1"
+  tag "$1"
+  on bootc upgrade 2>&1 | tail -3
+  write_note
+  local start=$SECONDS notes="$2"
+  on systemctl reboot || true
+  sleep 20
+  while :; do
+    [ $((SECONDS - start)) -lt 1200 ] || { sudo tail -100 "$WORK/den.log"; fail "It does not go back from $1"; }
+    # Greenboot has gone back when the good version is running and content.
+    if [ "$(booted 2>/dev/null || true)" = "$good" ] && on systemctl is-active --quiet greenboot-healthcheck.service; then break; fi
+    sleep 5
+  done
+  result "Proof 5b, going back by itself from $1" "yes, after $((SECONDS - start)) seconds"
+  healthy "$notes"
+  status "back-from-$1"
+  [ "$(jq -r .status.rollback.image.imageDigest "$answers/back-from-$1.json")" = "$(skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$REGISTRY/$NAME:$1")" ] ||
+    fail "The machine never had $1"
+  on journalctl --list-boots --no-pager
+  on 'journalctl --no-pager | grep -i greenboot | tail -60' > "$answers/greenboot-$1.txt" || true
+}
+broken broken-zfs 2
+broken broken-start 3
+vm_stop
+
