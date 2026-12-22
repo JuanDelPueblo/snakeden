@@ -2,8 +2,7 @@ name: Setup
 
 on:
   push:
-    # swarm/m6-setup is here only while setup is being built.
-    branches: [main, swarm/m6-setup]
+    branches: [main]
   pull_request:
 
 permissions:
