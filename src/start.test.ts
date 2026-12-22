@@ -156,6 +156,21 @@ test("only the den's own origin may change something", async () => {
   }
 });
 
+test("a page of another app on the domain can't open streams either", async () => {
+  // The browser adds the cookie there, and a log makes the den ask Komodo every two seconds.
+  const path = "/api/apps/logs?id=home-server/immich";
+  for (const site of ["same-site", "cross-site"]) {
+    const response = await get(path, { cookie, "sec-fetch-site": site });
+    expect(response.status).toBe(403);
+    await response.body?.cancel();
+  }
+  for (const site of ["same-origin", "none"]) {
+    const response = await get(path, { cookie, "sec-fetch-site": site });
+    expect(response.status).toBe(200);
+    await response.body?.cancel();
+  }
+});
+
 test("a client that keeps guessing has to wait, and others don't", async () => {
   const guess = (attempt: string, address: string) =>
     post(

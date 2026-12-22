@@ -98,10 +98,13 @@ export function serveDen(
       return problemResponse("The request isn't valid. Reload the page.", 400);
     }
     const method = request.method as "GET" | "POST";
+    // Browsers send no origin with a plain GET, but they say where it came from. A page of another
+    // app on the domain can't read the answer, yet each stream that it opens would cost work.
+    const site = request.headers.get("sec-fetch-site") ?? "none";
+    const isRead = request.method === "GET" || request.method === "HEAD";
     if (
-      request.method !== "GET" &&
-      request.method !== "HEAD" &&
-      request.headers.get("origin") !== settings.url.origin
+      !["same-origin", "none"].includes(site) ||
+      (!isRead && request.headers.get("origin") !== settings.url.origin)
     ) {
       return problemResponse(
         `This request came from another address. Open ${settings.url.origin} and try again.`,

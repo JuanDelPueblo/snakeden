@@ -81,7 +81,7 @@ The den reads its settings from environment variables. The machine list is a TOM
 
 - The session is a signed token in a cookie that page scripts cannot read. The cookie belongs to the host of `DEN_URL` and the names below it, so a second den at `home.den.example.com` accepts the same login.
 - The den keeps no list of sessions. A session ends after 30 days without use. To end all of them at once, change `DEN_PASSWORD` or `DEN_SESSION_KEY`. Logging out removes the cookie from that browser, and also the cookie of a den one name up.
-- Every request that changes something must come from the den's own origin. Other apps on the same domain count as strangers.
+- Every request that changes something must come from the den's own origin. Other apps on the same domain count as strangers. Their pages can't open the den's streams either.
 - The page may load code only from the den. Bun's development server cannot send that rule for the page, so test anything that loads from another address with `bun run build` and `bun start`.
 - Text from logs, messages and alerts is always shown as text, never as HTML.
 - Keys for Komodo and TrueNAS stay in the den. No reply to the browser contains them.
