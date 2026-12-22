@@ -36,7 +36,7 @@ export function createReader(
   let apps: KnownApp[] = [];
   let automations: Automation[] = [];
   let servers: Types.ServerListItem[] = [];
-  const appsByKomodoId = new Map<string, { id: string; name: string }>();
+  const appsByKomodoId = new Map<string, (typeof apps)[number]>();
   /** Why the last run of an automation failed, by its id and the time of that run. */
   const failures = new Map<string, string | undefined>();
   const checkedAt = new Map<string, string>();
