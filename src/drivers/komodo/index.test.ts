@@ -313,6 +313,60 @@ test("a machine doesn't seem offline while it connects to a Komodo that has just
   await server.stop(true);
 });
 
+test("a name that arrives late also reaches the config changes", async () => {
+  const container = {
+    id: "c1",
+    name: "paperless",
+    server_id: "1",
+    state: "running",
+    status: "Up 2 hours",
+  };
+  const { server } = fakeKomodo({
+    ...emptyKomodo,
+    ListServers: () => [{ id: "1", name: "home", info: { state: "Ok" } }],
+    ListAllContainers: () => [container],
+    ListStacks: () => [
+      {
+        id: "s1",
+        name: "paperless",
+        info: { state: "running", server_id: "1", swarm_id: "", services: [] },
+      },
+    ],
+    ListAllStackServices: () => [
+      { stack_id: "s1", service: "paperless", image: "paperless", container },
+    ],
+    // Longer than the den waits before it shows the apps without their details.
+    InspectContainer: () =>
+      Bun.sleep(3300).then(() => ({
+        Id: "c1",
+        Config: { Labels: { "homepage.name": "Paperless-ngx" } },
+      })),
+    ListFullResourceSyncs: () => [
+      {
+        name: "home",
+        info: {
+          pending_deploys: [{ target: { type: "Stack", id: "paperless" } }],
+        },
+      },
+    ],
+  });
+  const stop = new AbortController();
+  const titles: (string | undefined)[] = [];
+  const run = komodoDriver({
+    url: server.url.href,
+    key: "K_1",
+    secret: "S_1",
+    machines: [{ id: "home", name: "Home", komodoServer: "home" }],
+  }).run(({ configSources }) => {
+    if (configSources) titles.push(configSources[0]?.changes[0]?.title);
+  }, stop.signal);
+  while (!titles.at(-1)?.startsWith("Paperless-ngx")) await Bun.sleep(20);
+  expect(titles[0]).toStartWith("Paperless starts");
+  stop.abort();
+  await run;
+  await server.stop(true);
+}, 10_000);
+
 test("a clock that is set back doesn't stop the reading", async () => {
   let reads = 0;
   const { server } = fakeKomodo({

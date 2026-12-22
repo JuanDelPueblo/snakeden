@@ -51,7 +51,11 @@ export function komodoDriver(
   startingInterval = 5000,
 ): AppsDriver {
   const client = connect(options.url, options.key, options.secret);
-  const reader = createReader(client, options.machines, () => readSoon("apps"));
+  const reader = createReader(client, options.machines, () => {
+    readSoon("apps");
+    // Its changes carry the names of apps, which may have been missing.
+    readSoon("config");
+  });
   /** In the time of `performance.now()`, because the clock of a computer can be set back. */
   const due: Record<Part, number> = { apps: 0, automations: 0, config: 0 };
   let wake = () => {};
