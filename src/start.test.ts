@@ -29,7 +29,7 @@ beforeAll(async () => {
   };
   den = start(
     settings,
-    sampleHomelab("homelab", 0.01),
+    () => sampleHomelab("homelab", 0.01),
     await builtApp(join(folder, "web")),
   );
   const login = await post("/api/login", { password });

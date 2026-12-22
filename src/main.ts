@@ -18,7 +18,11 @@ try {
   const app = settings.development
     ? await appFromSource((await import("./web/index.html")).default, web)
     : await builtApp(web);
-  const { stop } = start(settings, connectSystems(settings), app);
+  const { stop } = start(
+    settings,
+    (database) => connectSystems(settings, database),
+    app,
+  );
   console.log(`SnakeDen is ready at ${settings.url.origin}`);
 
   for (const signal of ["SIGTERM", "SIGINT"] as const) {

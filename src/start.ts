@@ -1,10 +1,11 @@
 import type { Server } from "bun";
+import type { Database } from "bun:sqlite";
 import { backUpDaily, openDatabase } from "./core/database.ts";
 import { startDen } from "./core/den.ts";
 import { logError } from "./core/log.ts";
 import { type App, serveDen } from "./core/server.ts";
 import type { Settings } from "./core/settings.ts";
-import type { connectSystems } from "./drivers/index.ts";
+import type { Systems } from "./drivers/index.ts";
 import { activityApi } from "./features/activity/api.ts";
 import { appsApi } from "./features/apps/api.ts";
 import { automationsApi } from "./features/automations/api.ts";
@@ -16,7 +17,7 @@ const hour = 60 * 60 * 1000;
 /** Puts the parts of the den together and starts them. */
 export function start(
   settings: Settings,
-  systems: ReturnType<typeof connectSystems>,
+  connect: (database: Database) => Systems,
   app: App,
 ): { server: Server<undefined>; stop: () => Promise<void> } {
   const database = openDatabase(settings.dataFolder);
@@ -31,7 +32,7 @@ export function start(
   const backupTimer = setInterval(backUp, hour);
 
   const stopping = new AbortController();
-  const den = startDen({ ...systems, database }, stopping.signal);
+  const den = startDen({ ...connect(database), database }, stopping.signal);
   const features = [appsApi, vmsApi, automationsApi, configApi, activityApi];
   const server = serveDen(
     den,
