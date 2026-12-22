@@ -336,6 +336,42 @@ test("a machine doesn't seem offline while it connects to a Komodo that has just
   await server.stop(true);
 });
 
+test("a change that works brings a lost connection back at once", async () => {
+  let isDown = true;
+  const { server } = fakeKomodo({
+    ...emptyKomodo,
+    GetVersion: () => {
+      if (isDown) throw new Error("Restarting");
+      return { version: "2.4.0" };
+    },
+    RefreshResourceSyncPending: () => ({}),
+  });
+  const stop = new AbortController();
+  const states: (string | undefined)[] = [];
+  const driver = komodoDriver({
+    url: server.url.href,
+    key: "K_1",
+    secret: "S_1",
+    machines: [],
+  });
+  const run = driver.run(({ connection }) => {
+    states.push(connection?.state);
+  }, stop.signal);
+  const until = async (check: () => boolean) => {
+    while (!check()) await Bun.sleep(5);
+  };
+  // The next try is two seconds away then.
+  await until(() => states.length === 2);
+  isDown = false;
+  const start = performance.now();
+  await driver.checkConfig("home");
+  await until(() => states.at(-1) === "connected");
+  expect(performance.now() - start).toBeLessThan(1000);
+  stop.abort();
+  await run;
+  await server.stop(true);
+});
+
 test("a name that arrives late also reaches the config changes", async () => {
   const container = {
     id: "c1",

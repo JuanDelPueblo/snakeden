@@ -175,7 +175,10 @@ export function komodoDriver(
           }
           report({ connection: { state: "failed", problem } });
           if (isRefusal(error)) wait = longestWait;
-          await sleep(wait, signal);
+          const pause = new AbortController();
+          // A change that has just worked shows that Komodo is back, for example after its restart.
+          if (!isRefusal(error)) wake = () => pause.abort();
+          await sleep(wait, AbortSignal.any([signal, pause.signal]));
           wait = Math.min(wait * 2, longestWait);
         }
       }
