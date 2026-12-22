@@ -2,7 +2,7 @@ export type MachineConfig = {
   name: string;
   system: "debian" | "truenas";
   komodoServer: string;
-  truenas?: { url: string; certificateSha256?: string };
+  truenas?: { url: string; username: string; certificateSha256?: string };
 };
 
 type Table = Record<string, unknown>;
@@ -58,7 +58,11 @@ function parseTrueNas(value: unknown, name: string): MachineConfig["truenas"] {
   if (!URL.canParse(url) || new URL(url).protocol !== "https:") {
     throw new Error(`${name}: the TrueNAS url must start with https://.`);
   }
-  if (settings.certificate_sha256 === undefined) return { url };
+  const username =
+    settings.username === undefined
+      ? "snakeden"
+      : text(settings, "username", name);
+  if (settings.certificate_sha256 === undefined) return { url, username };
 
   const certificateSha256 = text(settings, "certificate_sha256", name);
   if (!fingerprint.test(certificateSha256)) {
@@ -66,7 +70,11 @@ function parseTrueNas(value: unknown, name: string): MachineConfig["truenas"] {
       `${name}: certificate_sha256 must be 32 pairs of hex digits separated by colons.`,
     );
   }
-  return { url, certificateSha256: certificateSha256.toUpperCase() };
+  return {
+    url,
+    username,
+    certificateSha256: certificateSha256.toUpperCase(),
+  };
 }
 
 function text(table: Table, key: string, owner: string): string {
