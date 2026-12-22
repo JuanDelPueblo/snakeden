@@ -1,7 +1,7 @@
 import { ArrowLeftIcon } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Link, useLocation } from "wouter";
-import { takeNavigation } from "@/web/navigation.ts";
+import { goBackTo, takeNavigation } from "@/web/navigation.ts";
 
 /**
  * The top of every screen, exactly one per screen. It names the browser tab, and after a navigation
@@ -40,6 +40,11 @@ export function PageHeader({
       {back && (
         <Link
           href={back.href}
+          onClick={(event) => {
+            const wantsNewTab =
+              event.ctrlKey || event.metaKey || event.shiftKey;
+            if (!wantsNewTab && goBackTo(back.href)) event.preventDefault();
+          }}
           className="-ml-1 inline-flex min-h-8 pointer-coarse:min-h-11 items-center gap-1 self-start rounded-md px-1 text-muted-foreground hover:text-foreground"
         >
           <ArrowLeftIcon className="size-4" aria-hidden />

@@ -31,7 +31,7 @@ export function StateCard({
             {state}
           </div>
           {actions && (
-            <div className="flex flex-wrap gap-2 *:grow *:basis-32 @lg:*:grow-0 @lg:*:basis-auto">
+            <div className="flex flex-wrap gap-2 *:grow *:basis-28 @lg:*:grow-0 @lg:*:basis-auto">
               {actions}
             </div>
           )}
