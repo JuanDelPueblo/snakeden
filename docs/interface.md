@@ -111,7 +111,7 @@ The service worker keeps the app's files on the device, one cache per version. A
 
 The windows don't wait for step 2, because Chromium can leave the new service worker waiting for half a minute or longer while the old one is busy. It must not come before step 1 either: Chromium can then end the old service worker while a file is still on its way, and the page stays blank.
 
-If a window misses all that and later needs a file that is gone, `loadPart` in `src/web/pwa.ts` reloads it. The same function tries again when a file didn't arrive, for example because a phone changed networks.
+If a window misses all that and later needs a file that is gone, `loadPart` in `src/web/pwa.ts` reloads it. It does the same when a file didn't arrive, for example because a phone changed networks. Asking for the file again isn't enough, because Chromium can remember the failure for as long as the page is open.
 
 The den answers 404 for a missing file in `/assets`. With the page as the answer, a service worker could keep it in place of a script, and the app would stay broken until the next version.
 

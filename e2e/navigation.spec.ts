@@ -53,6 +53,34 @@ test("a page opens although the network changed while it loaded", async ({
   await expect(title(page, "Storage")).toBeVisible();
 });
 
+test("a page that can't be loaded says so and doesn't reload forever", async ({
+  page,
+}) => {
+  await logIn(page);
+  let loads = 0;
+  page.on("load", () => loads++);
+  // The app itself still loads, only the next page doesn't.
+  const needed: string[] = await page.evaluate(() =>
+    performance.getEntriesByType("resource").map(({ name }) => name),
+  );
+  await page.route(/\/assets\/.*\.js$/, (route) =>
+    needed.includes(route.request().url())
+      ? route.continue()
+      : route.abort("connectionaborted"),
+  );
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Storage" })
+    .click();
+  await expect(page.getByText("Couldn't open this page")).toBeVisible();
+  await page.waitForTimeout(2000);
+  expect(loads).toBe(1);
+
+  await page.unrouteAll();
+  await page.getByRole("button", { name: "Reload page" }).click();
+  await expect(title(page, "Storage")).toBeVisible();
+});
+
 test("an address that leads nowhere says so", async ({ page }) => {
   await logIn(page, "/no/such/page");
   await expect(title(page, "Page not found")).toBeVisible();

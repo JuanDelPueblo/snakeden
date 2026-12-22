@@ -12,8 +12,8 @@ import { NotFoundScreen } from "@/web/not-found.tsx";
 import { loadPart, startServiceWorker } from "@/web/pwa.ts";
 import { routes } from "@/web/routes.tsx";
 
-const loadPalette = () => loadPart(() => import("@/web/palette.tsx"));
-const Palette = lazy(loadPalette);
+const loadPalette = () => import("@/web/palette.tsx");
+const Palette = lazy(() => loadPart(loadPalette));
 
 export function App() {
   const { session } = useLive();

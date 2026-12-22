@@ -107,7 +107,10 @@ test("logs follow the end, hold still for a reader and jump back", async ({
     page.getByText("Only the newest 5,000 lines stay here."),
   ).toBeAttached();
   await say(logs, "lines", lines(9500, 9501));
-  await expect(page.getByText("This is line 9500.")).toBeInViewport();
+  // On a busy computer, looking through 5,000 lines takes the test longer than the app.
+  await expect(page.getByText("This is line 9500.")).toBeInViewport({
+    timeout: 15_000,
+  });
 });
 
 test("a small scroll up is enough to hold the logs while lines stream in", async ({
