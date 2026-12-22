@@ -213,13 +213,15 @@ async function openDen(on: Machine, world: World) {
       .quiet()
       .nothrow();
   let health = await ask("/api/health");
-  for (let i = 0; i < 60 && health.exitCode !== 0; i++) {
+  // After a restart, Traefik answers before SnakeDen does.
+  const isUp = () => health.stdout.toString().includes('"ok":true');
+  for (let i = 0; i < 60 && !isUp(); i++) {
     await Bun.sleep(3000);
     health = await ask("/api/health");
   }
   expect(
     "the den opens with a certificate from the test authority",
-    health.stdout.toString().includes('"ok":true'),
+    isUp(),
     health.stderr.toString() + health.stdout.toString(),
   );
   const jar = join(folder, "cookies");

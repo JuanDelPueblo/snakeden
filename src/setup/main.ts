@@ -12,12 +12,12 @@ import { checkMachine, tailscaleAddress } from "./checks.ts";
 import { findExisting } from "./existing.ts";
 import { host } from "./host.ts";
 import { joinSteps, newSteps } from "./install.ts";
-import { secretFiles } from "./layout.ts";
+import { machineEntry, secretFiles } from "./layout.ts";
 import { readSecrets } from "./secrets.ts";
 import { apply, type Planned, plan } from "./steps.ts";
 import { askInTerminal, hasTerminal } from "./terminal.ts";
 import type { Answers, Finding, Part, Setup, Step } from "./types.ts";
-import { updatePart } from "./update.ts";
+import { type UpdateResult, updatePart } from "./update.ts";
 
 const usage = `Use it like this:
   setup [--plan] [--yes] [--answers FILE]
@@ -143,8 +143,21 @@ async function update(part: Part): Promise<number> {
     await readSecrets(folder, file);
   }
   hideInLog([process.env.SNAKEDEN_REPO_TOKEN ?? ""]);
-  await updatePart(part, { folder, host, say });
-  return 0;
+  const result = await updatePart(part, { folder, host, say });
+  say(`\n${updateText(part, result)}`);
+  return result.outcome === "undone" ? 1 : 0;
+}
+
+export function updateText(part: Part, result: UpdateResult): string {
+  const name = part === "traefik" ? "Traefik" : "Komodo";
+  switch (result.outcome) {
+    case "nothing":
+      return `Nothing to do. ${name} runs the version in the config repo.`;
+    case "updated":
+      return `${name} is updated from ${result.from} to ${result.to}.`;
+    case "undone":
+      return `${name} ${result.to} didn't work, so ${result.from} runs again with its old data. ${result.reason}\nPut ${result.from} back into the config repo, or solve this and update again.`;
+  }
 }
 
 /** What the start script says. All of it ends up in Compose files. */
@@ -170,10 +183,13 @@ export function readPlace(environment: Record<string, string | undefined>) {
 }
 
 export function planText(planned: Planned[]): string {
-  const groups = planned.map(
-    ({ step, sentences }) =>
-      `${step.title}\n${sentences.map((sentence) => `  - ${sentence}`).join("\n")}`,
-  );
+  const said = new Set<string>();
+  const groups = planned.map(({ step, sentences }) => {
+    // Two steps can need the same thing first, and only one of them does it.
+    const news = sentences.filter((sentence) => !said.has(sentence));
+    for (const sentence of news) said.add(sentence);
+    return `${step.title}\n${news.map((sentence) => `  - ${sentence}`).join("\n")}`;
+  });
   return `\nSetup will do this:\n\n${groups.join("\n\n")}`;
 }
 
@@ -193,5 +209,7 @@ function findingsText(findings: Finding[]): string {
 function addressText(answers: Answers): string {
   return answers.mode === "new"
     ? `SnakeDen is ready: https://den.${answers.domain}`
-    : `${answers.machine} is in the Komodo at ${answers.komodoUrl}`;
+    : `${answers.machine} is in the Komodo at ${answers.komodoUrl}. To see it in SnakeDen, add this to machines.toml in the config repo and restart SnakeDen:
+
+${machineEntry(answers.machine, answers.machine).trimEnd()}`;
 }

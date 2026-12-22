@@ -265,7 +265,9 @@ start() {
     docker "$@" </dev/null || code=$?
   fi
   if [ "$code" = 0 ] && [ -z "$plan" ]; then
-    say "$version" >"$folder/version"
+    if [ "$(cat "$folder/version" 2>/dev/null)" != "$version" ]; then
+      say "$version" >"$folder/version"
+    fi
   elif [ "$made" ]; then
     # Only when it's still empty.
     rmdir "$folder" 2>/dev/null || true

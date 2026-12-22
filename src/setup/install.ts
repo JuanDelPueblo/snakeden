@@ -362,8 +362,11 @@ function startPart(
     id: part,
     title,
     needed: async () => {
-      if (!(await Bun.file(path).exists())) return [`Start it from ${file}`];
-      return (await upToDate(host, path)) ? [] : [`Start it from ${file}`];
+      if (!(await Bun.file(path).exists()))
+        return [`Start it with ${file} from the config repo`];
+      return (await upToDate(host, path))
+        ? []
+        : [`Start it with ${file} from the config repo`];
     },
     apply: async () => {
       await up(host, path);
