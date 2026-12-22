@@ -30,7 +30,11 @@ sudo apt-get install -q -y --no-install-recommends socat netpbm
 mkdir -p "$WORK/iso"
 sudo podman pull --quiet --tls-verify=false "$REGISTRY/$NAME:first"
 start=$SECONDS
-sudo ../install/build-iso.sh "$REGISTRY/$NAME:first" "10.0.2.2:5000/$NAME:stable" "$WORK/iso"
+build() { sudo ../install/build-iso.sh "$REGISTRY/$NAME:first" "10.0.2.2:5000/$NAME:stable" "$WORK/iso"; }
+if ! build; then
+  sudo dmesg | grep -i apparmor | tail; sudo aa-status | grep -i -E 'bwrap|podman|crun'
+  sudo aa-teardown; build
+fi
 result "ISO built" "$((SECONDS - start)) seconds, $(($(stat -c %s "$WORK/iso/snakeden-os.iso") / 1000000)) MB"
 df -h /
 

@@ -23,7 +23,7 @@ for firmware in uefi bios; do
     -drive "if=virtio,format=raw,readonly=on,file=$WORK/seed.img"
   vm_wait
   on 'cloud-init status --wait > /dev/null; cat /etc/os-release | head -1; lsblk -f; df -h /; [ -d /sys/firmware/efi ] && echo UEFI || echo BIOS' | tee "$answers/debian-$firmware.txt"
-  on 'echo "from Debian" > /srv/old-file; apt-get update -q; DEBIAN_FRONTEND=noninteractive apt-get install -q -y --no-install-recommends podman' > /dev/null
+  on 'echo "from Debian" > /srv/old-file; apt-get update -q; DEBIAN_FRONTEND=noninteractive apt-get install -q -y podman' > /dev/null
 
   say "Take it over"
   start=$SECONDS
