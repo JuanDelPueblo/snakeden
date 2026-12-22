@@ -165,6 +165,44 @@ test("an alert names its own app, not another one of the same name", async () =>
   expect(apps?.map(({ id }) => id)).toContain("home-server/films-2");
 });
 
+test("trouble that comes back has the same id, and an unreachable machine isn't called offline", async () => {
+  let count = 0;
+  const { reader } = setUp(async () => ({}), {
+    ListAlerts: () => ({
+      alerts: [
+        {
+          _id: { $oid: `a${++count}` },
+          ts: 0,
+          level: "CRITICAL",
+          target: { type: "Server", id: "s1" },
+          data: { type: "ServerUnreachable", data: { id: "s1" } },
+        },
+        ...["/", "/data"].map((path) => ({
+          _id: { $oid: `a${++count}` },
+          ts: 0,
+          level: "WARNING",
+          target: { type: "Server", id: "s1" },
+          data: {
+            type: "ServerDisk",
+            data: { id: "s1", path, used_gb: 9, total_gb: 10 },
+          },
+        })),
+      ],
+    }),
+  });
+  const { alerts: first } = await reader.apps();
+  const { alerts: second } = await reader.apps();
+  expect(first).toHaveLength(3);
+  expect(second).toEqual(first!);
+  expect(new Set(first!.map(({ id }) => id)).size).toBe(3);
+  // TrueNAS may still reach it. If nothing does, its own entry says that it is offline.
+  expect(first![0]).toMatchObject({
+    offline: true,
+    level: "warning",
+    title: "Couldn't load the apps on Home server",
+  });
+});
+
 test("a restart of a machine shows even when nobody saw it offline", async () => {
   let start_time = Date.parse("2026-05-01T06:00:00Z");
   const { reader } = setUp(async () => ({}), {
@@ -437,14 +475,14 @@ test("a disk has one alert, which names it, however many places show it", async 
     );
   };
   const backup =
-    'komodo/4 warning The disk "backup" in Home server is 82% full';
+    'komodo/ServerDisk/s1/mnt/backup warning The disk "backup" in Home server is 82% full';
   expect(await found()).toEqual([
     backup,
-    "komodo/1 critical The disk in Home server is 91% full",
+    "komodo/ServerDisk/s1/etc/hostname critical The disk in Home server is 91% full",
   ]);
   disks = [...disks, disk("/mnt/backup", 3280, 4000)];
   expect(await found()).toEqual([
     backup,
-    "komodo/1 critical The system disk in Home server is 91% full",
+    "komodo/ServerDisk/s1/etc/hostname critical The system disk in Home server is 91% full",
   ]);
 });

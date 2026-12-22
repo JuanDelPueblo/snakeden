@@ -198,8 +198,13 @@ export type Alert = {
   appId?: string;
   /** The pool that it is about. */
   poolId?: string;
-  /** Set when it says that the whole machine doesn't answer. */
+  /**
+   * Set when a system can't reach the whole machine. While the machine is offline, its own entry takes
+   * the place of this alert, so the words are for when another system still reaches it.
+   */
   offline?: true;
+  /** Set when other alerts of its source may be missing because nobody could read them yet. */
+  hidesOthers?: true;
   /** Set when it is about pools, disks or backups. */
   isAboutStorage?: boolean;
   source: ConnectionId;

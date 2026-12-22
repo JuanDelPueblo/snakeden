@@ -376,6 +376,50 @@ test("a renewed subscription keeps the name and the switch of its device", async
   expect(den.push.devices()).toHaveLength(1);
 });
 
+test("a device that someone removed comes back only when a person wants it", async () => {
+  const first = service.subscribe("phone");
+  const { id } = await den.push.register(first, "Phone");
+  den.push.remove(id);
+  const next = service.subscribe("phone-2");
+  // The browser changed the subscription by itself.
+  await expect(den.push.register(next, "Phone", id, true)).rejects.toThrow(
+    "isn't in the list anymore",
+  );
+  expect(den.push.devices()).toEqual([]);
+  await den.push.register(next, "Phone", id);
+  expect(den.push.devices()).toHaveLength(1);
+  // The browser can say it twice.
+  await den.push.register(next, "Phone", id, true);
+  expect(den.push.devices()).toHaveLength(1);
+});
+
+test("a push service that doesn't answer holds up nobody else", async () => {
+  service.answers.set("old", () => new Promise(() => {}));
+  await den.push.register(service.subscribe("old"), "Old laptop");
+  await den.push.register(service.subscribe("phone"), "Phone");
+  for (let count = 0; count < 20; count++) {
+    den.inbox.save(entry({ key: `alert:nas ${count}` }), "loud");
+  }
+  await until(() => service.deliveries.length === 20);
+  den.inbox.save(entry({ title: "The pool has failed" }), "loud");
+  await until(() => titles().includes("The pool has failed"));
+});
+
+test("what waits for the devices is dropped when its source is switched off", async () => {
+  await den.push.register(service.subscribe("phone"), "Phone");
+  service.answers.set("phone", () => new Response(null, { status: 503 }));
+  den.inbox.save(entry(), "loud");
+  await until(() => waiting().some((job) => (job as Job).attempts === 1));
+  den.sources.setPush("alerts", false);
+  service.answers.clear();
+  database.run("UPDATE push_queue SET due_at = 0");
+  den.inbox.save(entry({ key: "machine:nas", source: "machines" }), "loud");
+  await until(() => waiting().length === 0);
+  expect(service.deliveries.map(({ message }) => message.tag)).toEqual([
+    "machine:nas",
+  ]);
+});
+
 test("only the push services of browsers are accepted", async () => {
   for (const endpoint of [
     "https://fcm.googleapis.com/fcm/send/abc:def",

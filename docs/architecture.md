@@ -305,17 +305,20 @@ Every event has a key. News with the same key changes the entry in the inbox and
 `watcher.ts` compares the live state with the inbox every five seconds. These rules keep it quiet:
 
 - A machine or a connection must be gone for three minutes. It then gives one notification, and one when it is back.
+- A problem that comes and goes for 15 minutes, and is never away for three minutes in a row, counts too. Otherwise a machine that keeps restarting would stay unmentioned, and hide every alert on it.
+- A problem that comes back within half an hour of its end is over only after it has been away for ten minutes. So something that goes back and forth gives two notifications and then stays open. The drivers give a problem the same id each time for this.
 - While a machine is offline, and for three minutes after it returns, nothing else on it counts: no alert, no connection, and no end of an alert.
 - An alert must last 30 seconds before it is news, and must be gone for 30 seconds before it is over. An alert that gets worse is news again. A new text alone is not.
-- A system that does not answer cannot end its alerts.
+- An alert that one system can't reach a machine must last three minutes, like an outage. It counts only while another system still reaches the machine.
+- A system that does not answer cannot end its alerts. Neither can one whose alerts could not be read since the den started.
 - A resolved problem is marked as read, and its notification changes without a sound. Only the return of a machine makes one.
 - A change that fails within 30 seconds goes only to the inbox, because whoever started it has seen it fail.
 - A change that takes longer than its time limit gives one notification. Its end replaces that one, however old the change is by then.
-- While an app is being changed, and for three minutes after that, no alert about it counts. If the change failed, an alert that began by then goes only to the inbox, because it has the same cause.
+- While an app is being changed, and for three minutes after that, no alert about it counts. If the change failed, an alert that began by then goes only to the inbox, because it has the same cause. Its end does too.
 - An automation gives one notification for each failed run. Failures from before the last 24 hours are left out, so the first start of the den doesn't repeat old ones. A run that was started in SnakeDen is reported as a change instead.
 - When the clock jumps, everything starts to last anew. A new time neither makes an outage look long nor hides one.
 
-The inbox is on disk, so a restart repeats nothing.
+The inbox is on disk, so a restart repeats nothing. TrueNAS does not tell since when a backup is stuck, so its driver keeps that in the `preferences` table.
 
 A full disk stops the inbox and the queue. When the den can't save news because of that, it sends "SnakeDen's disk is full" to every device without them, and sets `diskIsFull` in the live state, which shows it on Home. News that comes in meanwhile is saved and sent once there is space again, if it is still true then. A device that heard about the full disk also hears when it has been over for 30 seconds. All of this counts as `critical`.
 
@@ -333,7 +336,7 @@ The emoji short codes come from [gemoji](https://github.com/github/gemoji) (MIT 
 
 The first start writes a key pair to `vapid.json` in `DEN_DATA`. Every subscription is tied to that pair, so include the file in your backups. A second den can use the same pair: copy the file to its `DEN_DATA` before its first start.
 
-Messages wait in a queue on disk. The den keeps trying for one day, or for three days if the message is critical. A message says what its entry says at the moment of sending, and is dropped if someone has read the entry in the meantime. When the push service answers that a subscription has ended, the den sends nothing more to that device. It stays in the list, or its owner would never learn that it hears nothing, until someone removes it or turns notifications on again there.
+Messages wait in a queue on disk. The den keeps trying for one day, or for three days if the message is critical. A message says what its entry says at the moment of sending, and is dropped if someone has read the entry or switched off its source in the meantime. Each device has its own turn, so a push service that does not answer delays no other device. When the push service answers that a subscription has ended, the den sends nothing more to that device. It stays in the list, or its owner would never learn that it hears nothing, until someone removes it or turns notifications on again there.
 
 The den sends requests to an address that a browser names. So that nobody can point it at the home network, `endpoint.ts` allows only the push services of Google, Mozilla, Microsoft and Apple. If a browser moves to a new one, add it there.
 
@@ -359,6 +362,8 @@ Requests without an answer return status 204.
 The live state has `notifications: { unread, revision, diskIsFull? }`. `unread` is for the badge. `revision` grows with every change to the inbox, so a screen that shows the inbox asks for its page again when it changes.
 
 A browser finds itself in the list of devices with `deviceId(subscription.endpoint)`. If it has a subscription but is not in the list, someone removed it from another device, so its notifications are off. It also remembers its last id, because a browser can forget a subscription that has ended.
+
+A browser can replace its subscription by itself. The service worker then tells the den which device the new one continues. Some browsers do not say which subscription they replaced, so the page keeps the id in a cache where the service worker finds it. The den refuses if the device was removed from the list. Only a person can add it again.
 
 ### In the service worker
 

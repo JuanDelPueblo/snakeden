@@ -51,7 +51,7 @@ test("an offline machine is one problem, whatever follows from it", () => {
     pools: [pool({})],
     alerts: [
       alert("one is down", { machineId: "home", appId: "home/one" }),
-      alert("home doesn't answer", {
+      alert("couldn't load the apps", {
         machineId: "home",
         offline: true,
         level: "critical",
@@ -62,7 +62,7 @@ test("an offline machine is one problem, whatever follows from it", () => {
     ],
   };
   expect(titles(state)).toEqual([
-    "home doesn't answer",
+    "home is offline",
     "three is only partly running",
   ]);
   expect(titles({ ...state, alerts: [] })[0]).toBe("home is offline");
@@ -82,7 +82,7 @@ test("a disk that failed before its machine went offline isn't forgotten", () =>
         alert("app down", { ...home, since: at(4) }),
       ],
     }),
-  ).toEqual(["offline", "disk failed"]);
+  ).toEqual(["home is offline", "disk failed"]);
 });
 
 test("an alert and the state it is about are one problem, and lead to its page", () => {

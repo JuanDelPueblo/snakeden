@@ -47,6 +47,7 @@ export class Notifications {
       contact:
         url.protocol === "https:" ? url.origin : "mailto:den@example.com",
       isPushService: options.isPushService ?? isPushService,
+      reachesDevices: (source) => this.sources.reachesDevices(source),
     });
     this.inbox = new Inbox(database, {
       changed: (count) => this.tell(count),

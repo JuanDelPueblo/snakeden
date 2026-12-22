@@ -30,7 +30,7 @@ export function translateAlerts(all: Types.Alert[], names: Names): Alert[] {
   );
   const disks = groupByDisk(alerts, names);
   return alerts.flatMap((alert) => {
-    // The oldest alert about a disk stands for the others, so that its id stays.
+    // The oldest alert about a disk stands for the others.
     const disk = disks.find(({ same }) => same.includes(alert));
     if (disk && disk.same[0] !== alert) return [];
     const data = alert.data.data as { server_id?: string | null };
@@ -38,15 +38,23 @@ export function translateAlerts(all: Types.Alert[], names: Names): Alert[] {
       alert.target.type === "Server" ? alert.target.id : data.server_id;
     const machine = serverId ? names.machines.get(serverId) : undefined;
     if (serverId && !machine) return [];
+    const isUnreachable = alert.data.type === "ServerUnreachable";
+    // Komodo gives trouble that comes back a new id each time. A machine can have several full disks, and
+    // the order of the places that show one can change.
+    const [path = ""] = (disk?.same ?? [alert])
+      .map(({ data }) => (data.data as { path?: string }).path ?? "")
+      .sort();
     return {
-      id: `komodo/${alert._id?.$oid}`,
+      id: `komodo/${alert.data.type}/${alert.target.id}${path}`,
       source: "komodo",
       machineId: machine?.id,
       appId: names.apps.get(alert.target.id)?.id,
-      ...(alert.data.type === "ServerUnreachable" && { offline: true }),
-      level: (disk?.same ?? [alert]).some(({ level }) => level === "CRITICAL")
-        ? "critical"
-        : "warning",
+      ...(isUnreachable && { offline: true }),
+      level:
+        !isUnreachable &&
+        (disk?.same ?? [alert]).some(({ level }) => level === "CRITICAL")
+          ? "critical"
+          : "warning",
       since: new Date(alert.ts).toISOString(),
       ...(disk
         ? { title: diskTitle(disk, machine?.name ?? "a machine") }
@@ -99,7 +107,8 @@ function describe(
   switch (alert.type) {
     case "ServerUnreachable":
       return {
-        title: `${machine} is offline`,
+        title: `Couldn't load the apps on ${machine}`,
+        text: "Komodo can't reach it. Restart the machine if this lasts.",
       };
     case "ServerDockerUnavailable":
       return dockerSilent(machine);

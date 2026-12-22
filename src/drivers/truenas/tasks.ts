@@ -1,3 +1,5 @@
+import type { Database } from "bun:sqlite";
+import { logError } from "../../core/log.ts";
 import type { Alert, Level } from "../../core/types.ts";
 import type { DateReply } from "./pools.ts";
 import type { Call } from "./rpc.ts";
@@ -164,16 +166,44 @@ const patience = 6 * hour;
 const longestRun = 7 * day;
 const criticalAfter = 3 * day;
 
+/** What a task looked like, and since when. */
+type Seen = { looks: string; since: number };
+
 /**
  * Finds tasks that fail, wait, hang or stopped running. TrueNAS reports only failures: a task that
  * waits behind another one, or never starts, stays silent there for as long as it lasts.
  */
-export function createTaskWatch() {
-  /** What each task looked like, and since when. TrueNAS doesn't keep when the progress last moved. */
-  const seen = new Map<string, { looks: string; since: number }>();
+export function createTaskWatch(database: Database, source: string) {
+  const row = `tasks ${source}`;
+  const saved = database
+    .query<{ value: string }, [string]>(
+      "SELECT value FROM preferences WHERE key = ?",
+    )
+    .get(row)?.value;
+  /**
+   * TrueNAS doesn't keep when the progress of a task last moved. The database does, or every restart
+   * of the den would make a stuck task look like one that has just started.
+   */
+  const seen = new Map<string, Seen>(saved ? JSON.parse(saved) : []);
+  let before = saved;
   /** The schedule of each task, and since when it applies if the den saw it begin. */
   const plans = new Map<string, { schedule: string; since?: number }>();
   let isFirst = true;
+
+  function save() {
+    const value = JSON.stringify([...seen]);
+    if (value === before) return;
+    try {
+      database
+        .query(
+          "INSERT INTO preferences VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value",
+        )
+        .run(row, value);
+      before = value;
+    } catch (error) {
+      logError("Couldn't save since when backups are stuck", error);
+    }
+  }
 
   return function check(
     replies: TaskReplies,
@@ -202,6 +232,7 @@ export function createTaskWatch() {
       return judge(task, unchanged.since, plan.since, timeZone, now) ?? [];
     });
     isFirst = false;
+    save();
     return alerts;
   };
 }

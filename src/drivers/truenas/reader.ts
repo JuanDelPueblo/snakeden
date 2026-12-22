@@ -1,7 +1,13 @@
+import type { Database } from "bun:sqlite";
 import type { DriverUpdate } from "../../core/drivers.ts";
 import { logError } from "../../core/log.ts";
 import type { Machine, Pool } from "../../core/types.ts";
-import { type AlertCategories, type AlertReply, joinAlerts } from "./alerts.ts";
+import {
+  type AlertCategories,
+  type AlertReply,
+  failedAgain,
+  joinAlerts,
+} from "./alerts.ts";
 import {
   type Dataset,
   datasetProperties,
@@ -60,6 +66,7 @@ export function createReader(
   source: string,
   machine: { id: string; name: string },
   username: string,
+  database: Database,
   report: (update: DriverUpdate) => void,
 ) {
   const facts: Pick<Machine, "id"> & Partial<Machine> = {
@@ -77,9 +84,13 @@ export function createReader(
   let vmDisks = new Map<string, string>();
   let reported: AlertReply[] = [];
   let dismissals = new Map<string, number>();
+  /** Dismissed alerts that count again, also while their task runs once more, by uuid. */
+  const reopened = new Set<string>();
   let taskAlerts: TaskAlert[] = [];
-  const checkTasks = createTaskWatch();
+  const checkTasks = createTaskWatch(database, source);
   const failed = new Map<Part, { reason: string; since: string }>();
+  /** The parts whose alerts nobody knows, because they were never read. */
+  const unknown = new Set<Part>(["tasks", "alerts"]);
 
   const read: Record<Part, (call: Call) => Promise<void>> = {
     async facts(call) {
@@ -210,6 +221,14 @@ export function createReader(
           return at === undefined ? [] : [[uuid, at] as const];
         }),
       );
+      for (const uuid of reopened) {
+        const was = before.get(uuid);
+        const alert = reported.find((one) => one.uuid === uuid);
+        // Its task has worked, or someone has dismissed it once more.
+        if (!alert || (alert.dismissed && !was?.dismissed)) {
+          reopened.delete(uuid);
+        }
+      }
     },
   };
 
@@ -243,6 +262,7 @@ export function createReader(
         try {
           await readInTurn(name, call);
           failed.delete(name);
+          unknown.delete(name);
         } catch (error) {
           if (error instanceof ConnectionLost) throw error;
           if (sessionEnded(error)) throw new ConnectionLost();
@@ -260,16 +280,20 @@ export function createReader(
   }
 
   function reportAlerts() {
+    for (const uuid of failedAgain(reported, taskAlerts, dismissals)) {
+      reopened.add(uuid);
+    }
     report({
       alerts: [
         ...joinAlerts(
           source,
           machine.id,
-          reported,
+          reported.map((alert) =>
+            reopened.has(alert.uuid) ? { ...alert, dismissed: false } : alert,
+          ),
           taskAlerts,
           titles ?? new Map(),
           pools,
-          dismissals,
         ),
         ...[...failed].map(([name, { reason, since }]) => ({
           id: `${source}/unread/${name}`,
@@ -278,6 +302,7 @@ export function createReader(
           level: "warning" as const,
           title: `Couldn't load ${parts[name]} on ${machine.name}`,
           text: `What is shown may be old. ${reason}`,
+          ...(unknown.has(name) && { hidesOthers: true as const }),
           since,
         })),
       ],

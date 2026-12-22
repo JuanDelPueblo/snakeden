@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import {
   Problem,
   type Progress,
@@ -26,6 +27,8 @@ export type TrueNasOptions = {
   key: string;
   /** Accept exactly this certificate. Without it, only one from a public authority. */
   certificateSha256?: string;
+  /** Remembers since when a backup is stuck. */
+  database: Database;
 };
 
 /** Only tests change these. */
@@ -60,7 +63,7 @@ export function trueNasDriver(
   options: TrueNasOptions,
   pace: Pace = realPace,
 ): VmsDriver {
-  const { machine, key, username = "snakeden" } = options;
+  const { machine, key, username = "snakeden", database } = options;
   const id = `truenas:${machine.id}`;
   const target = {
     name: machine.name,
@@ -79,7 +82,7 @@ export function trueNasDriver(
   }
 
   async function run(report: Report, signal: AbortSignal): Promise<void> {
-    const reader = createReader(id, machine, username, report);
+    const reader = createReader(id, machine, username, database, report);
     report({ connection: { state: "connecting" } });
 
     let failures = 0;

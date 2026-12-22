@@ -38,6 +38,7 @@ export type PushOptions = {
   /** Tells the push service whom to ask about these messages. "https:" or "mailto:" */
   contact: string;
   isPushService: (endpoint: string) => boolean;
+  reachesDevices: (source: string) => boolean;
 };
 
 type DeviceRow = {
@@ -73,7 +74,8 @@ type Outcome =
  */
 export class Push {
   private timer: Timer | undefined;
-  private sending = false;
+  /** The devices that messages are on their way to. Each has its own turn, so a silent one delays no other. */
+  private readonly sending = new Set<string>();
   private stopped = false;
   /** Jobs that were sent, but can't leave the queue yet because the disk is full. */
   private readonly sent = new Set<string>();
@@ -122,6 +124,7 @@ export class Push {
     subscription: PushSubscription,
     name: string,
     replaces?: string,
+    isRenewal = false,
   ): Promise<PushDevice> {
     if (!this.options.isPushService(subscription.endpoint)) {
       throw new Problem(
@@ -138,6 +141,8 @@ export class Push {
       );
     }
     const id = await deviceId(subscription.endpoint);
+    // Someone took this device out of the list, and only a person can bring it back.
+    if (isRenewal && replaces && !this.find(id)) this.need(replaces);
     this.database.transaction(() => {
       if (replaces && replaces !== id) {
         if (this.find(id)) this.remove(replaces);
@@ -304,7 +309,7 @@ export class Push {
 
   /** Sends what is due now and sets a timer for the rest. */
   private wake(): void {
-    if (this.sending || this.stopped) return;
+    if (this.stopped) return;
     clearTimeout(this.timer);
     try {
       // No wait is longer than an hour, so a later time comes from a clock that was wrong.
@@ -313,15 +318,20 @@ export class Push {
           "UPDATE push_queue SET due_at = $now WHERE due_at > $now + $hour",
         )
         .run({ now: Date.now(), hour });
-      const next = this.database
-        .query<{ due_at: number | null }, []>(
-          "SELECT min(due_at) AS due_at FROM push_queue",
+      const [next] = this.database
+        .query<{ device_id: string; due_at: number }, []>(
+          `SELECT device_id, min(due_at) AS due_at FROM push_queue
+          GROUP BY device_id ORDER BY due_at`,
         )
-        .get()?.due_at;
-      if (typeof next !== "number") return;
+        .all()
+        .filter(({ device_id }) => !this.sending.has(device_id));
+      if (!next) return;
       this.timer = setTimeout(
-        () => void this.sendDue(),
-        Math.max(0, next - Date.now()),
+        () => {
+          void this.sendDue(next.device_id);
+          this.wake();
+        },
+        Math.max(0, next.due_at - Date.now()),
       );
     } catch (error) {
       // Another program can hold the database for a while.
@@ -330,14 +340,15 @@ export class Push {
     }
   }
 
-  private async sendDue(): Promise<void> {
-    this.sending = true;
+  private async sendDue(device: string): Promise<void> {
+    this.sending.add(device);
     try {
       const jobs = this.database
-        .query<Job, [number, number]>(
-          "SELECT * FROM push_queue WHERE due_at <= ? ORDER BY due_at LIMIT ?",
+        .query<Job, [string, number, number]>(
+          `SELECT * FROM push_queue WHERE device_id = ? AND due_at <= ?
+          ORDER BY due_at LIMIT ?`,
         )
-        .all(Date.now(), atOnce);
+        .all(device, Date.now(), atOnce);
       const results = await Promise.allSettled(
         jobs.map((job) => this.work(job)),
       );
@@ -348,7 +359,7 @@ export class Push {
       logError("Couldn't send notifications", error);
       await Bun.sleep(retryMs[0]!);
     }
-    this.sending = false;
+    this.sending.delete(device);
     this.wake();
   }
 
@@ -356,7 +367,10 @@ export class Push {
     const device = this.find(job.device_id);
     const entry = this.options.inbox().read(job.notification_id);
     // Something resolved is read too, but then the device must learn that it is over.
-    const isNews = entry && (!entry.read || entry.resolvedAt);
+    const isNews =
+      entry &&
+      (!entry.read || entry.resolvedAt) &&
+      this.options.reachesDevices(entry.source);
     const leftMs = entry ? job.queued_at + keepMs[entry.level] - Date.now() : 0;
     if (!device?.subscription || !isNews) return this.finish(job);
     if (leftMs <= 0) {
