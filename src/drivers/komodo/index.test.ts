@@ -161,29 +161,61 @@ test("config is applied only as the person saw it", async () => {
   await server.stop(true);
 });
 
+/** Everything that the driver reads, for a homelab that has nothing. */
+const emptyKomodo: Record<string, () => unknown> = {
+  GetVersion: () => ({ version: "2.4.0" }),
+  ListAlerts: () => ({ alerts: [] }),
+  ...Object.fromEntries(
+    [
+      "ListServers",
+      "ListStacks",
+      "ListAllStackServices",
+      "ListDeployments",
+      "ListAllContainers",
+      "ListProcedures",
+      "ListActions",
+      "ListFullProcedures",
+      "ListFullActions",
+      "ListFullResourceSyncs",
+    ].map((name) => [name, () => []]),
+  ),
+};
+
+test("the end of an automation shows even when Komodo sends no news about it", async () => {
+  let state = "Running";
+  const { server } = fakeKomodo({
+    ...emptyKomodo,
+    ListProcedures: () => [
+      { id: "1", name: "nightly", template: false, info: { state } },
+    ],
+    ListFullProcedures: () => [
+      { _id: { $oid: "1" }, name: "nightly", config: { stages: [] } },
+    ],
+  });
+  const stop = new AbortController();
+  const ended = Promise.withResolvers<void>();
+  const run = komodoDriver(
+    { url: server.url.href, key: "K_1", secret: "S_1", machines: [] },
+    50,
+  ).run(({ automations: [nightly] = [] }) => {
+    if (nightly?.running) state = "Ok";
+    else if (nightly) ended.resolve();
+  }, stop.signal);
+  await ended.promise;
+  stop.abort();
+  await run;
+  await server.stop(true);
+});
+
 test("a clock that is set back doesn't stop the reading", async () => {
   let reads = 0;
   const { server } = fakeKomodo({
-    GetVersion: () => ({ version: "2.4.0" }),
+    ...emptyKomodo,
     // While a machine is away, the next look comes after the short interval.
     ListServers: () => {
       reads++;
       return [{ id: "1", name: "home", info: { state: "NotOk" } }];
     },
-    ListAlerts: () => ({ alerts: [] }),
-    ...Object.fromEntries(
-      [
-        "ListStacks",
-        "ListAllStackServices",
-        "ListDeployments",
-        "ListAllContainers",
-        "ListProcedures",
-        "ListActions",
-        "ListFullProcedures",
-        "ListFullActions",
-        "ListFullResourceSyncs",
-      ].map((name) => [name, () => []]),
-    ),
   });
   const stop = new AbortController();
   const first = Promise.withResolvers<unknown>();

@@ -45,7 +45,7 @@ const longestWait = 60_000;
 
 export function komodoDriver(
   options: Options,
-  /** While something starts, a look every few seconds shows when it's ready. Only tests change this. */
+  /** While something starts or runs, a look every few seconds shows its end. Only tests change this. */
   startingInterval = 5000,
 ): AppsDriver {
   const client = connect(options.url, options.key, options.secret);
@@ -97,6 +97,13 @@ export function komodoDriver(
               update.machines?.some(({ online }) => !online))
           ) {
             due.apps = Math.min(due.apps, performance.now() + startingInterval);
+          }
+          // Its end can be missed, and "Running" would then stay on screen for minutes.
+          if (update.automations?.some(({ running }) => running)) {
+            due.automations = Math.min(
+              due.automations,
+              performance.now() + startingInterval,
+            );
           }
           socket.reopenIfClosed();
         }
