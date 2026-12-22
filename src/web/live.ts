@@ -121,13 +121,21 @@ export function keepKnown(
   const { connections = [] } = next;
   if (connections.every(({ answeredAt }) => answeredAt)) return next;
   const waiting = connections.some(({ state }) => state === "connecting");
+  // An alert names its system, so it is over when that one no longer reports it. A system that never
+  // answers must not keep the alerts of all others on screen.
+  const last = {
+    ...before,
+    alerts: before.alerts?.filter(
+      ({ source }) => !connections.find(({ id }) => id === source)?.answeredAt,
+    ),
+  };
   const known: Partial<DenState> = { ...next };
   const isEmpty = (value: unknown) =>
     Array.isArray(value) && value.length === 0;
   for (const key of Object.keys(next) as (keyof DenState)[]) {
     if (!isEmpty(next[key])) continue;
-    if ((before[key] && !isEmpty(before[key])) || waiting) {
-      Object.assign(known, { [key]: before[key] });
+    if ((last[key] && !isEmpty(last[key])) || waiting) {
+      Object.assign(known, { [key]: last[key] });
     }
   }
   return known;
