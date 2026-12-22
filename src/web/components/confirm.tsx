@@ -16,7 +16,7 @@ import { Spinner } from "@/web/components/spinner.tsx";
 type Question = {
   /** A question, for example "Stop Jellyfin?" */
   title: string;
-  /** Only for what can't be undone. */
+  /** Only for what can't be undone, or for what else the action changes. */
   description?: string;
   /** What the button does, for example "Stop app". */
   action: string;
@@ -42,6 +42,8 @@ function subscribe(next: () => void) {
   listener = next;
   return () => {
     listener = () => {};
+    // The session has ended. After the next login, nobody remembers the question.
+    question = undefined;
   };
 }
 
