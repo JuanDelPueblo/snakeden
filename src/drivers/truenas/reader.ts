@@ -1,4 +1,5 @@
 import type { DriverUpdate } from "../../core/drivers.ts";
+import { logError } from "../../core/log.ts";
 import type { Machine, Pool } from "../../core/types.ts";
 import { type AlertCategories, type AlertReply, joinAlerts } from "./alerts.ts";
 import {
@@ -267,7 +268,7 @@ export function createReader(
 
 function reasonOf(error: unknown): string {
   if (error instanceof RpcError) return cleanReason(error.message);
-  console.error("A reply from TrueNAS couldn't be understood:", error);
+  logError("A reply from TrueNAS couldn't be understood", error);
   return "TrueNAS answered in an unexpected way.";
 }
 

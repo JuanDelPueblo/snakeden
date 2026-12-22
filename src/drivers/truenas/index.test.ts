@@ -1,5 +1,6 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import type { DriverUpdate } from "../../core/drivers.ts";
+import { hideInLog } from "../../core/log.ts";
 import { makeCertificate } from "./fake-certificates.ts";
 import {
   alert,
@@ -517,3 +518,18 @@ for (const action of ["start", "stop"] as const) {
     expect(server.callsTo(`vm.${action}`)).toHaveLength(1);
   });
 }
+
+test("an error that repeats the key doesn't bring it into the log", async () => {
+  const server = startServer();
+  const key = "1-key-that-nobody-may-see";
+  hideInLog([key]);
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  server.methods["auth.login_ex"] = () => {
+    throw new FakeError("EINVAL", `api_key: ${key} is not valid`);
+  };
+  const { failed } = startDriver(server, { key });
+  await failed();
+  expect(log).toHaveBeenCalled();
+  expect(Bun.inspect(log.mock.calls)).not.toContain(key);
+  log.mockRestore();
+});

@@ -4,6 +4,7 @@ import {
   type Report,
   type VmsDriver,
 } from "../../core/drivers.ts";
+import { logError } from "../../core/log.ts";
 import type { VmAction } from "../../core/types.ts";
 import { createReader, statistics } from "./reader.ts";
 import {
@@ -96,7 +97,7 @@ export function trueNasDriver(
               ? error.message
               : `${machine.name} gave an answer that SnakeDen doesn't understand. Check for an update of SnakeDen.`;
         if (!(error instanceof ConnectionLost || error instanceof Problem)) {
-          console.error(`${id}:`, error);
+          logError(`An answer from ${id} couldn't be understood`, error);
         }
         report({ connection: { state: "failed", problem } });
       }
