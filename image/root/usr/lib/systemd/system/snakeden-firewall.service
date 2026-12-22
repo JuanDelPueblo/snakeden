@@ -1,0 +1,17 @@
+[Unit]
+Description=Firewall of SnakeDen
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft --file /usr/lib/snakeden/firewall.nft
+ExecStart=/usr/libexec/snakeden/open-ports
+ExecReload=/usr/sbin/nft --file /usr/lib/snakeden/firewall.nft
+ExecReload=/usr/libexec/snakeden/open-ports
+
+[Install]
+WantedBy=multi-user.target

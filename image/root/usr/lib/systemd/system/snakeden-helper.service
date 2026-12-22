@@ -1,0 +1,15 @@
+[Unit]
+Description=SnakeDen helper
+# The image holds only this place. The program from src/helper/ arrives when the
+# machine joins, and can replace itself without an update of the image.
+ConditionPathExists=/var/lib/snakeden/bin/snakeden-helper
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+ExecStart=/var/lib/snakeden/bin/snakeden-helper
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

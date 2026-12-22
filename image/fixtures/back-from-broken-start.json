@@ -1,0 +1,78 @@
+{
+  "apiVersion": "org.containers.bootc/v1",
+  "kind": "BootcHost",
+  "metadata": {
+    "name": "host"
+  },
+  "spec": {
+    "bootOrder": "default",
+    "image": {
+      "image": "10.0.2.2:5000/snakeden-os:stable",
+      "transport": "registry"
+    }
+  },
+  "status": {
+    "booted": {
+      "cachedUpdate": {
+        "architecture": "amd64",
+        "image": {
+          "image": "10.0.2.2:5000/snakeden-os:stable",
+          "transport": "registry"
+        },
+        "imageDigest": "sha256:2d30c6a64014d877717992d21601536e8cb98d85d42091cab90c62dd62aecf33",
+        "timestamp": "2026-12-22T03:13:22Z",
+        "version": "10.3.20261222.0"
+      },
+      "composefs": null,
+      "downloadOnly": false,
+      "image": {
+        "architecture": "amd64",
+        "image": {
+          "image": "10.0.2.2:5000/snakeden-os:stable",
+          "transport": "registry"
+        },
+        "imageDigest": "sha256:61e7c9492f280e7f2c91d3a368103b3d17cac3d824a5f48f5bb1d54b5d202171",
+        "timestamp": "2026-12-22T03:13:22Z",
+        "version": "10.3.20261222.0"
+      },
+      "incompatible": false,
+      "ostree": {
+        "checksum": "a38327cc0aae1f5ef8a510e5643ae17e6bb96d6d408d3ffc8de6ec72ef5febd4",
+        "deploySerial": 0,
+        "stateroot": "default"
+      },
+      "pinned": false,
+      "softRebootCapable": true,
+      "store": "ostreeContainer"
+    },
+    "readOnly": false,
+    "rollback": {
+      "cachedUpdate": null,
+      "composefs": null,
+      "downloadOnly": false,
+      "image": {
+        "architecture": "amd64",
+        "image": {
+          "image": "10.0.2.2:5000/snakeden-os:stable",
+          "transport": "registry"
+        },
+        "imageDigest": "sha256:14964535ea0ca3e9cf4126b91d2681a78bf7d7ae0af19053e8e56a61bba4bb72",
+        "timestamp": "2026-12-22T03:13:22Z",
+        "version": "10.3.20261222.0"
+      },
+      "incompatible": false,
+      "ostree": {
+        "checksum": "7d6f9688810325ddf04d0bf6f74b344e2a7024403df3c56a465a82ed75135b70",
+        "deploySerial": 0,
+        "stateroot": "default"
+      },
+      "pinned": false,
+      "softRebootCapable": false,
+      "store": "ostreeContainer"
+    },
+    "rollbackQueued": false,
+    "staged": null,
+    "type": "bootcHost",
+    "usrOverlay": null
+  }
+}

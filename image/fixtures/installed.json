@@ -1,0 +1,46 @@
+{
+  "apiVersion": "org.containers.bootc/v1",
+  "kind": "BootcHost",
+  "metadata": {
+    "name": "host"
+  },
+  "spec": {
+    "bootOrder": "default",
+    "image": {
+      "image": "10.0.2.2:5000/snakeden-os:stable",
+      "transport": "registry"
+    }
+  },
+  "status": {
+    "booted": {
+      "cachedUpdate": null,
+      "composefs": null,
+      "downloadOnly": false,
+      "image": {
+        "architecture": "amd64",
+        "image": {
+          "image": "10.0.2.2:5000/snakeden-os:stable",
+          "transport": "registry"
+        },
+        "imageDigest": "sha256:3b2b4ad465770698efc145de7f9a364c98c7e0617ca8932d2241482df871d01e",
+        "timestamp": "2026-12-15T03:17:26Z",
+        "version": "10.3.20261215.0"
+      },
+      "incompatible": false,
+      "ostree": {
+        "checksum": "541d9273fef6a6cf43293ea966ccd226c98310aab8a21cac8f9eaaf5376097e3",
+        "deploySerial": 0,
+        "stateroot": "default"
+      },
+      "pinned": false,
+      "softRebootCapable": true,
+      "store": "ostreeContainer"
+    },
+    "readOnly": false,
+    "rollback": null,
+    "rollbackQueued": false,
+    "staged": null,
+    "type": "bootcHost",
+    "usrOverlay": null
+  }
+}

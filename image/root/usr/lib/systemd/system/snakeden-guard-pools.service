@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep apps out of the folders of pools that are not there
+After=zfs-mount.service zfs.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/snakeden/guard-pools
+ExecStop=/usr/libexec/snakeden/remember-pools
+
+[Install]
+WantedBy=multi-user.target

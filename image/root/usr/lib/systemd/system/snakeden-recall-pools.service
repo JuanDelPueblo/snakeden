@@ -1,0 +1,15 @@
+[Unit]
+Description=Recall the pools that were added before the system went back
+ConditionFileNotEmpty=/var/lib/snakeden/zpool.cache
+DefaultDependencies=no
+RequiresMountsFor=/var/lib/snakeden /etc/zfs
+After=systemd-remount-fs.service ostree-remount.service
+Before=zfs-import-cache.service
+
+[Service]
+Type=oneshot
+# Only if it is newer than the list in /etc.
+ExecStart=/usr/bin/cp --update --preserve=timestamps /var/lib/snakeden/zpool.cache /etc/zfs/zpool.cache
+
+[Install]
+WantedBy=zfs-import.target

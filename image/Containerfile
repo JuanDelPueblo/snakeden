@@ -1,0 +1,105 @@
+# The system image for machines that SnakeDen looks after. docs/system-image.md
+# explains it. Build it from the root of the repository:
+#
+#   podman build --file image/Containerfile --tag snakeden-os .
+#
+# This is AlmaLinux 10.3 of 2026-12-22 for x86-64-v2, which also runs on
+# processors without AVX2. The kernel comes from here and is never changed below.
+ARG BASE=quay.io/almalinuxorg/almalinux-bootc@sha256:3b15423d220f156b292151470c0c3da16fdd4779bd0698d406ea67f0bfa55a9f
+
+# ZFS, built for exactly the kernel that the base has.
+FROM ${BASE} AS zfs
+ARG ZFS_VERSION=2.4.5
+ARG ZFS_SHA256=d67b9492c4457e0825fe9265e5a5fd4d7563b0d0a75ca91e5bcf9674f1d3dfec
+RUN set -eux; \
+    kernel="$(ls /usr/lib/modules)"; \
+    dnf -y --setopt=install_weak_deps=False install \
+      "kernel-devel-${kernel}" gcc make tar kmod openssl \
+      elfutils-libelf-devel libaio-devel libattr-devel libblkid-devel \
+      libffi-devel libtirpc-devel libudev-devel libuuid-devel \
+      openssl-devel zlib-devel; \
+    curl -fsSL --retry 5 -o /tmp/zfs.tar.gz \
+      "https://github.com/openzfs/zfs/releases/download/zfs-${ZFS_VERSION}/zfs-${ZFS_VERSION}.tar.gz"; \
+    echo "${ZFS_SHA256}  /tmp/zfs.tar.gz" | sha256sum --check; \
+    mkdir /tmp/zfs; \
+    tar --extract --gzip --file /tmp/zfs.tar.gz --directory /tmp/zfs --strip-components 1
+WORKDIR /tmp/zfs
+RUN set -eux; \
+    kernel="$(ls /usr/lib/modules)"; \
+    ./configure --quiet --prefix=/usr --libdir=/usr/lib64 --sysconfdir=/etc \
+      --localstatedir=/var --runstatedir=/run \
+      --sbindir=/usr/sbin --disable-static --disable-pyzfs \
+      --with-linux="/usr/src/kernels/${kernel}" \
+      --with-linux-obj="/usr/src/kernels/${kernel}"; \
+    make --silent --jobs "$(nproc)"
+# In the base, /lib and /sbin are links into /usr.
+RUN set -eux; \
+    make --silent install DESTDIR=/out; \
+    for folder in lib sbin; do \
+      if [ -d "/out/$folder" ]; then cp --archive "/out/$folder/." "/out/usr/$folder/"; rm --recursive "/out/$folder"; fi; \
+    done; \
+    rm --recursive /out/usr/src /out/usr/include /out/usr/share/zfs/zfs-tests \
+      /out/usr/share/zfs/test-runner /out/usr/share/zfs/runfiles; \
+    find /out/usr/lib64 -name '*.la' -delete; \
+    find /out/usr/lib/modules -name 'modules.*' -delete
+# Secure Boot loads only signed modules. With MODULE_KEY=lasting, the key comes
+# from the two secrets. Otherwise a key is made that nobody keeps: the module then
+# works on machines without Secure Boot. The argument is needed because a secret
+# alone doesn't make a build tool repeat a step that it has done before.
+ARG MODULE_KEY=throwaway
+RUN --mount=type=secret,id=module_key --mount=type=secret,id=module_cert \
+    set -eu; \
+    kernel="$(ls /usr/lib/modules)"; \
+    if [ "$MODULE_KEY" = lasting ]; then \
+      key=/run/secrets/module_key; cert=/run/secrets/module_cert; \
+      if [ ! -s "$key" ] || [ ! -s "$cert" ]; then echo "The secrets with the key are missing" >&2; exit 1; fi; \
+    else \
+      key=/tmp/key.pem; cert=/tmp/cert.pem; \
+      openssl req -new -x509 -newkey rsa:3072 -noenc -days 2 -subj '/CN=SnakeDen throwaway/' \
+        -keyout "$key" -out "$cert"; \
+    fi; \
+    find /out/usr/lib/modules -name '*.ko' | while read -r module; do \
+      strip --strip-debug "$module"; \
+      "/usr/src/kernels/${kernel}/scripts/sign-file" sha512 "$key" "$cert" "$module"; \
+      xz --check=crc32 "$module"; \
+    done; \
+    mkdir --parents /out/usr/share/snakeden; \
+    openssl x509 -in "$cert" -outform DER -out /out/usr/share/snakeden/module-signing.der
+
+FROM ${BASE}
+# Docker's packages for version 10 only run on x86-64-v3, so these are the ones
+# for version 9. They hold the same programs, built for older processors too.
+COPY image/packages.sha256 /tmp/packages.sha256
+RUN set -eux; \
+    mkdir /tmp/packages; cd /tmp/packages; \
+    while read -r sum url; do \
+      curl -fsSL --retry 5 -O "$url"; \
+      echo "$sum  ${url##*/}" | sha256sum --check; \
+    done < /tmp/packages.sha256; \
+    dnf -y --setopt=install_weak_deps=False install \
+      ./*.rpm greenboot smartmontools; \
+    cd /; rm --recursive /tmp/packages /tmp/packages.sha256; \
+    dnf clean all
+COPY --from=zfs /out/ /
+COPY image/root/ /
+RUN set -eux; \
+    kernel="$(ls /usr/lib/modules)"; \
+    depmod "$kernel"; \
+    modinfo -k "$kernel" zfs | grep -E '^(version|vermagic|signer)'; \
+    # SnakeDen decides when a machine updates, and nothing reports to others.
+    systemctl mask bootc-fetch-apply-updates.timer rpm-ostreed-automatic.timer; \
+    systemctl disable rpm-ostree-countme.timer fwupd-refresh.timer kdump.service bluetooth.service; \
+    systemctl enable docker.service containerd.service tailscaled.service smartd.service \
+      snakeden-firewall.service snakeden-guard-pools.service \
+      snakeden-hostid.service snakeden-recall-pools.service snakeden-helper.service \
+      zfs-import-cache.service zfs-import.target \
+      zfs-mount.service zfs-zed.service zfs.target \
+      greenboot-healthcheck.service greenboot-set-rollback-trigger.service; \
+    echo '/var/lib/snakeden/bin(/.*)? system_u:object_r:bin_t:s0' \
+      >> /etc/selinux/targeted/contexts/files/file_contexts.local; \
+    # When a key waits to be enrolled for Secure Boot, a new disk needs MokManager
+    # next to the first bootloader. Without it the machine restarts forever.
+    cp /usr/lib/bootupd/updates/EFI/almalinux/mmx64.efi /usr/lib/bootupd/updates/EFI/BOOT/; \
+    # State belongs to the machine, not to the image.
+    rm --recursive --force /var/log/* /var/cache/* /var/lib/dnf /var/lib/rpm-state /run/*; \
+    bootc container lint

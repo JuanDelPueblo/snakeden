@@ -1,0 +1,11 @@
+# The start menu of the ISO. There is no inst.ks here on purpose: only then does
+# the installer look for a drive with the label OEMDRV and take ks.cfg from it.
+# SELinux only warns while installing. It must not be off (selinux=0): the
+# installer would hand that on to the machine, and files would have no labels.
+label: "SNAKEDEN"
+grub2:
+  timeout: 5
+  entries:
+    - name: "Install SnakeDen OS"
+      linux: "/images/pxeboot/vmlinuz inst.stage2=hd:LABEL=SNAKEDEN enforcing=0"
+      initrd: "/images/pxeboot/initrd.img"

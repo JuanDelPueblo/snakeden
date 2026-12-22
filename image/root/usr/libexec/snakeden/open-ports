@@ -1,0 +1,7 @@
+#!/bin/bash
+# Adds the rules of this machine to the firewall, file by file, so that a mistake
+# in one of them closes only what that file would open.
+for file in /etc/snakeden/firewall.d/*.nft; do
+  [ -e "$file" ] || continue
+  /usr/sbin/nft --file "$file" || echo "The firewall ignores $file"
+done

@@ -1,0 +1,8 @@
+#!/bin/bash
+# Prints the names of the pools that this machine had when it last shut down.
+# ZFS has a list of its own, zpool.cache, but forgets a pool there as soon as it
+# opens another one without it.
+{
+  cat /var/lib/snakeden/pools 2> /dev/null
+  [ -s /etc/zfs/zpool.cache ] && zdb -C -U /etc/zfs/zpool.cache | sed -n "s/^    name: '\(.*\)'$/\1/p"
+} | sort --unique
