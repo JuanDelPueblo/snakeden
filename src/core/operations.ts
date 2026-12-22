@@ -135,11 +135,7 @@ export class Operations {
     }
     clearTimeout(timer);
     operation.finishedAt = new Date().toISOString();
-    try {
-      this.save(operation);
-    } catch (error) {
-      logError(`Couldn't save the result of "${operation.title}"`, error);
-    }
+    this.save(operation);
   }
 
   private markInterrupted(): void {
@@ -156,19 +152,24 @@ export class Operations {
     }
   }
 
+  /** A full disk must not keep anyone from restarting an app, so this only logs a failure. */
   private save(operation: Operation): void {
-    this.database
-      .query(
-        `INSERT OR REPLACE INTO operations (id, target_kind, target_id, status, operation)
-        VALUES ($id, $kind, $targetId, $status, $operation)`,
-      )
-      .run({
-        id: operation.id,
-        kind: operation.target.kind,
-        targetId: operation.target.id,
-        status: operation.status,
-        operation: JSON.stringify(operation),
-      });
+    try {
+      this.database
+        .query(
+          `INSERT OR REPLACE INTO operations (id, target_kind, target_id, status, operation)
+          VALUES ($id, $kind, $targetId, $status, $operation)`,
+        )
+        .run({
+          id: operation.id,
+          kind: operation.target.kind,
+          targetId: operation.target.id,
+          status: operation.status,
+          operation: JSON.stringify(operation),
+        });
+    } catch (error) {
+      logError(`Couldn't save the operation "${operation.title}"`, error);
+    }
   }
 
   private publish(): void {

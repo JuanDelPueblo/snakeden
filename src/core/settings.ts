@@ -79,8 +79,14 @@ export function readSettings(
       "DEN_URL has something after the host name. Remove it, because SnakeDen needs a host name of its own.",
     );
   }
-  const password = need("DEN_PASSWORD", "Choose one with 12 characters.");
-  if (password !== "" && password.length < 12 && !(development && sample)) {
+  need("DEN_PASSWORD", "Choose one with at least 12 characters.");
+  // Spaces at the ends may be part of it.
+  const password = environment.DEN_PASSWORD ?? "";
+  if (
+    password.trim() !== "" &&
+    password.length < 12 &&
+    !(development && sample)
+  ) {
     mistakes.push(
       "DEN_PASSWORD is too short. Choose one with at least 12 characters.",
     );

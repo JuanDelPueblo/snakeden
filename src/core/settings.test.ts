@@ -1,0 +1,84 @@
+import { expect, test } from "bun:test";
+import { readSettings, SettingsError } from "./settings.ts";
+
+const machines = `
+[[machine]]
+name = "Home server"
+system = "truenas"
+komodo_server = "home"
+truenas = { url = "https://nas.example.com" }
+
+[[machine]]
+name = "Attic NAS"
+system = "truenas"
+komodo_server = "attic"
+truenas = { url = "https://attic.example.com" }
+`;
+const complete = {
+  DEN_URL: "https://den.example.com",
+  DEN_PASSWORD: "a long password",
+  DEN_SESSION_KEY: "k".repeat(64),
+  KOMODO_URL: "http://komodo:9120",
+  KOMODO_KEY: "key",
+  KOMODO_SECRET: "secret",
+  TRUENAS_KEY: "shared",
+};
+
+function mistakesIn(environment: Record<string, string>, file = machines) {
+  try {
+    readSettings(environment, () => file);
+  } catch (error) {
+    if (error instanceof SettingsError) return error.mistakes;
+    throw error;
+  }
+  return [];
+}
+
+test("a machine's own TrueNAS key wins over the shared one", () => {
+  const settings = readSettings(
+    { ...complete, TRUENAS_KEY_HOME_SERVER: "own" },
+    () => machines,
+  );
+  expect(settings.trueNasKeys.get("home-server")).toBe("own");
+  expect(settings.trueNasKeys.get("attic-nas")).toBe("shared");
+  expect(settings.port).toBe(4400);
+  expect(settings.sample).toBeUndefined();
+});
+
+test("every mistake is listed at once, with the name of its variable", () => {
+  const mistakes = mistakesIn({
+    DEN_URL: "den.example.com",
+    DEN_PASSWORD: "short",
+    DEN_SESSION_KEY: "short",
+    KOMODO_KEY: "key",
+    NTFY_URL: "https://ntfy.example.com",
+    TRUENAS_KEY_HOME_SERVER: "own",
+  });
+  const names = mistakes.map((mistake) => mistake.split(" ")[0]!);
+  expect(names).toEqual([
+    "DEN_URL",
+    "DEN_PASSWORD",
+    "DEN_SESSION_KEY",
+    "KOMODO_URL",
+    "KOMODO_SECRET",
+    "TRUENAS_KEY",
+    "NTFY_TOKEN",
+    "NTFY_TOPICS",
+  ]);
+  expect(mistakes[5]).toContain("TRUENAS_KEY_ATTIC_NAS");
+});
+
+test("a mistake in the machine list names the file", () => {
+  const [mistake] = mistakesIn(complete, "[[machine]]");
+  expect(mistake).toContain("/config/machines.toml");
+  expect(mistake).toContain("name is missing");
+});
+
+test("only development gets the sample system and its simple password by itself", () => {
+  const settings = readSettings({ NODE_ENV: "development", PORT: "5000" });
+  expect(settings.sample).toBe("homelab");
+  expect(settings.url.origin).toBe("http://localhost:5000");
+
+  const mistakes = mistakesIn({ SAMPLE: "calm" });
+  expect(mistakes.join()).toContain("DEN_PASSWORD");
+});

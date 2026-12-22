@@ -46,7 +46,8 @@ export class LoginLimit {
  * Names the client that a request comes from. Behind a reverse proxy, every connection comes from
  * the proxy, which adds the address it saw to the end of `X-Forwarded-For`. Everything before that
  * last entry comes from the client and can be made up. The header counts only when the connection
- * comes from a private address, where a reverse proxy lives.
+ * comes from a private address, where a reverse proxy lives. That includes the 100.64.0.0/10 range of
+ * private networks such as Tailscale.
  */
 export function clientOf(
   peer: string | undefined,
@@ -59,7 +60,7 @@ export function clientOf(
 }
 
 function isPrivate(address: string): boolean {
-  return /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd]|fe80:)/i.test(
+  return /^(127\.|10\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd]|fe80:)/i.test(
     address,
   );
 }

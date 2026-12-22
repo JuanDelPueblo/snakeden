@@ -1,6 +1,4 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { Glob, type HTMLBundle, type Server } from "bun";
+import type { Server } from "bun";
 import type { Den } from "./den.ts";
 import { Problem } from "./drivers.ts";
 import {
@@ -14,15 +12,19 @@ import { logError } from "./log.ts";
 import { clientOf, LoginLimit } from "./login-limit.ts";
 import { type Session, Sessions } from "./session.ts";
 import type { Settings } from "./settings.ts";
+import { type appFromSource, securityHeaders } from "./web-files.ts";
 
 const publicPaths = new Set(["/api/health", "/api/session", "/api/login"]);
 const day = 24 * 60 * 60 * 1000;
+
+/** The routes of the web app itself. */
+export type App = Awaited<ReturnType<typeof appFromSource>>;
 
 export function serveDen(
   den: Den,
   settings: Settings,
   features: Api[],
-  web: { page: HTMLBundle; publicFolder: string },
+  app: App,
 ): Server<undefined> {
   const sessions = new Sessions(settings);
   const limit = new LoginLimit();
@@ -146,22 +148,12 @@ export function serveDen(
           }
         }
         response.headers.set("Cache-Control", "no-store");
+        for (const [name, value] of Object.entries(securityHeaders)) {
+          response.headers.set(name, value);
+        }
         return response;
       },
-      ...publicFiles(web.publicFolder),
-      "/*": web.page,
+      ...app,
     },
   });
-}
-
-/** Files that need a fixed address, such as the app's icons, by that address. */
-function publicFiles(folder: string): Record<string, Response> {
-  if (!existsSync(folder)) return {};
-  const names = [...new Glob("**/*").scanSync(folder)];
-  return Object.fromEntries(
-    names.map((name) => [
-      `/${name}`,
-      new Response(Bun.file(join(folder, name))),
-    ]),
-  );
 }

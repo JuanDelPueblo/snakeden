@@ -8,6 +8,8 @@
   "packageManager": "bun@1.5.0",
   "scripts": {
     "dev": "NODE_ENV=development bun --watch --no-clear-screen src/main.ts",
+    "build": "NODE_ENV=production bun scripts/build.ts",
+    "start": "NODE_ENV=production bun dist/main.js",
     "check:types": "bun check",
     "check:lint": "bun lint --no-script --max-warnings=0",
     "check:format": "bun fmt --no-script --check",
