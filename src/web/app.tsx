@@ -60,7 +60,7 @@ function Shell() {
       </a>
       <div className="flex min-h-dvh">
         <Sidebar />
-        <div className="flex min-w-0 grow flex-col pb-(--bottom-bar)">
+        <div className="flex min-w-0 grow flex-col pr-(--docked-panel) pb-(--bottom-bar)">
           <div className="sticky top-0 z-30 bg-background/90 pt-[env(safe-area-inset-top)] backdrop-blur-md">
             <Header onSearch={() => setSearching(true)} />
             <ConnectionNote />
