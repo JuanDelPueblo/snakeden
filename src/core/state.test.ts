@@ -310,7 +310,7 @@ test("other changes in Git are shown next to a version, but not the version itse
         {
           appId: "home-server/films",
           files: ["films"],
-          undeployed: { id, files, images },
+          undeployed: { id, files, images, contents: { films: id } },
         },
       ],
     });
@@ -346,4 +346,94 @@ test("other changes in Git are shown next to a version, but not the version itse
   report("c", { films: "films:1.1" }, "1.1");
   expect(state.read().apps[0]?.updates).toHaveLength(1);
   expect(shown()).toBeUndefined();
+});
+
+test("saved settings wait until the app starts again, and aren't called other changes", () => {
+  const github = { ...driver("github"), saveSettings: async () => "" };
+  const state = new LiveState([machine], [driver("one"), github]);
+  const files = [{ path: "films", url: "https://example.com" }];
+  const report = (runs: string, contents?: Record<string, string>) =>
+    state.report("one", {
+      connection: connected,
+      apps: [app("films")],
+      appFiles: [
+        {
+          appId: "home-server/films",
+          files: ["films", "extra"],
+          runs,
+          undeployed: contents && { id: "d", files, contents },
+        },
+      ],
+    });
+  const saved: ProposedUpdate = {
+    id: "s",
+    commit: "c",
+    url: "https://example.com",
+    changes: [],
+    major: false,
+    hasNotes: false,
+    accepted: true,
+    settings: true,
+    files: ["films"],
+    images: {},
+    contents: { films: "new" },
+    replaces: "1111111",
+  };
+  const films = () => state.read().apps[0]!;
+
+  // Whoever opens the settings has to know what else would come along.
+  report("1111111", { films: "other" });
+  expect(films().settingsInGit).toEqual({ otherChanges: { id: "d", files } });
+  expect(films().otherChanges).toBeUndefined();
+
+  state.report("github", { connection: connected, updates: [saved] });
+  report("1111111", { films: "new" });
+  expect(films().updates).toMatchObject([{ id: "s", settings: true }]);
+  expect(films().updates?.[0]).not.toHaveProperty("contents");
+  expect(films().otherChanges).toBeUndefined();
+  expect(films().settingsInGit).toEqual({});
+  expect(state.findUpdate(films(), "s")?.undeployed).toBe("d");
+
+  // Someone pushed to the same file, or to another one of this app, after that.
+  report("1111111", { films: "newer" });
+  expect(films().otherChanges?.id).toBe("d");
+  report("1111111", { films: "new", extra: "newer" });
+  expect(films().otherChanges?.id).toBe("d");
+
+  // It has started from a newer commit, whoever did that.
+  report("2222222");
+  expect(films().updates).toBeUndefined();
+});
+
+test("settings can be changed only where Git and the app allow it", () => {
+  const github = { ...driver("github"), saveSettings: async () => "" };
+  const appFiles = [
+    { appId: "home-server/films", files: ["films", "shared"] },
+    { appId: "home-server/photos", files: ["shared"] },
+    { appId: "home-server/komodo", files: ["komodo"], locked: true as const },
+    // On a machine that isn't in the list, so nobody sees it here.
+    { appId: "6b2a0979", files: ["by-hand"] },
+    { appId: "home-server/by-hand", files: ["by-hand"] },
+  ];
+  const apps = ["films", "photos", "komodo", "by-hand"].map((name) =>
+    app(name),
+  );
+  const open = (state: LiveState) => {
+    state.report("one", { connection: connected, apps, appFiles });
+    return state
+      .read()
+      .apps.filter(({ settingsInGit }) => settingsInGit)
+      .map(({ name }) => name);
+  };
+  expect(open(new LiveState([machine], [driver("one")]))).toEqual([]);
+  const state = new LiveState([machine], [driver("one"), github]);
+  expect(open(state)).toEqual(["films", "photos", "by-hand"]);
+  expect(state.findFiles(apps[0]!)?.files).toEqual([
+    { file: "films", others: [] },
+    { file: "shared", others: ["photos"] },
+  ]);
+  expect(state.findFiles(apps[2]!)).toBeUndefined();
+  expect(state.findFiles(apps[3]!)?.files).toEqual([
+    { file: "by-hand", others: ["Another app"] },
+  ]);
 });

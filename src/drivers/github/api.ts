@@ -27,6 +27,16 @@ export type Comparison = {
   files?: { filename: string; status: string }[];
 };
 
+/** One file, in the answer that isn't only its text. */
+export type Content = {
+  type: string;
+  /** "none" for a file over 1 MB, whose text is missing then. */
+  encoding?: string;
+  content?: string;
+  /** Git's own id of this content. */
+  sha: string;
+};
+
 export type Client = ReturnType<typeof connect>;
 
 const requestTimeout = 30_000;
@@ -96,17 +106,40 @@ export function connect(api: string, repo: string, token: string) {
     );
   }
   type Options = { accept?: string; method?: string; body?: string };
+  const contents = (path: string) =>
+    `/contents/${path.split("/").map(encodeURIComponent).join("/")}`;
 
   return {
     get: async <T>(path: string) =>
       (await whole((await request(path)).json())) as T,
     file: async (path: string, ref: string) => {
-      const address = path.split("/").map(encodeURIComponent).join("/");
       const response = await request(
-        `/contents/${address}?${new URLSearchParams({ ref })}`,
+        `${contents(path)}?${new URLSearchParams({ ref })}`,
         { accept: "application/vnd.github.raw+json" },
       );
       return whole(response.text());
+    },
+    content: async (path: string, ref: string) =>
+      (await whole(
+        (
+          await request(`${contents(path)}?${new URLSearchParams({ ref })}`)
+        ).json(),
+      )) as Content,
+    /** Answers with the id of the new commit. */
+    save: async (
+      path: string,
+      change: { message: string; branch: string; sha: string; text: string },
+    ) => {
+      const { text, ...rest } = change;
+      const content = Buffer.from(text).toString("base64");
+      const response = await request(contents(path), {
+        method: "PUT",
+        body: JSON.stringify({ ...rest, content }),
+      });
+      const { commit } = (await whole(response.json())) as {
+        commit: { sha: string };
+      };
+      return commit.sha;
     },
     put: async <T>(path: string, body: unknown) =>
       (await whole(

@@ -1,5 +1,7 @@
 import type { Types } from "komodo_client";
+import { contentId } from "../../core/content-id.ts";
 import {
+  gitFile,
   moreChanges,
   type NewVersion,
   Problem,
@@ -22,6 +24,7 @@ import {
   composeFiles,
   type ConfigRepo,
   findUndeployed,
+  pathInRepo,
 } from "./files.ts";
 
 /** Core needs a few seconds to restart, and longer after an update of its own. */
@@ -50,7 +53,7 @@ export async function changeApp(
   await checkKeepsRunning(client, app);
 }
 
-/** Puts a new version into Git, lets Komodo fetch it from there, and starts it. */
+/** Puts a new version or new settings into Git, lets Komodo fetch them from there, and starts the app. */
 export async function installVersion(
   client: Client,
   repo: ConfigRepo,
@@ -59,7 +62,8 @@ export async function installVersion(
   progress: Progress,
 ): Promise<void> {
   // The last look at the app can be older than a change in Komodo, and a merge can't be called back.
-  if (!app.actions.includes("update")) {
+  const { settings } = version;
+  if (!(settings ? app.canDeploy : app.actions.includes("update"))) {
     throw new Problem(`${app.name} can't be updated right now.`, 409);
   }
   const stack = app.komodoName;
@@ -76,47 +80,102 @@ export async function installVersion(
       files: composeFiles(repo, item.info, config, linked),
       undeployed: config && findUndeployed(repo, item.info, config, info),
       contents: info?.remote_contents,
+      commit: info?.latest_hash ?? "",
+      runs: info?.deployed_hash ?? undefined,
+      problem: info?.remote_errors?.[0]?.contents,
+      nameOf: (path: string) =>
+        gitFile(repo.name, item.info.branch, pathInRepo(config ?? {}, path)),
     };
   };
   const own = await readFiles().catch((error: unknown) => {
     throw requestProblem(error);
   });
-  if (!version.files.every((file) => own?.files.includes(file))) {
+  if (!own || !version.files.every((file) => own.files.includes(file))) {
     throw new Problem(
-      `${app.name} isn't made from this file in Git anymore, so this version isn't for it.`,
+      settings
+        ? `${app.name} isn't made from this file in Git anymore. Open its settings again.`
+        : `${app.name} isn't made from this file in Git anymore, so this version isn't for it.`,
       409,
     );
   }
 
-  const undeployed = own?.undeployed;
+  // It couldn't fetch the change either, and can't say what else Git has for the app.
+  if (own.problem !== undefined) {
+    throw new Problem(
+      `Komodo can't read the files of ${app.name} in Git. It says: ${usefulPart(own.problem)}`,
+    );
+  }
+
+  /** Whether nothing else is in these files than what is being installed now. */
+  const isOnly = async (
+    images: Undeployed["images"],
+    contents: Undeployed["contents"],
+    commit: string,
+  ) => {
+    if (!settings) {
+      return (
+        images !== undefined &&
+        Object.entries(images).every(
+          ([service, image]) => version.images[service] === image,
+        )
+      );
+    }
+    const files = Object.entries(contents);
+    if (files.every(([file, id]) => settings.contents[file] === id)) {
+      return true;
+    }
+    // Komodo hides the secrets that it knows, so a file can look different from the one in Git.
+    return (
+      files.every(([file]) => file in settings.contents) &&
+      (await settings.findIn(commit)) === "exact"
+    );
+  };
+
+  const { undeployed } = own;
   if (
     undeployed &&
     undeployed.id !== version.undeployed &&
-    !isOnly(version, undeployed.images)
+    !(await isOnly(undeployed.images, undeployed.contents, own.commit))
   ) {
     throw moreChanges(app.name);
   }
 
-  await version.accept();
+  await version.accept(own.runs);
+  const news = settings ? "the new settings" : "the new version";
   try {
-    progress.step("Waiting until the new version arrives");
-    const contents = await waitForVersion(client, stack, version);
+    progress.step(`Waiting until ${news} ${settings ? "arrive" : "arrives"}`);
+    const now = await waitForVersion(client, stack, version);
     // Komodo's look before the merge can be a few seconds old, and the merge takes some too.
-    const isMore = changedFiles(own?.contents, contents).some(
-      ({ before, after }) => {
-        const changes = imageChanges(before, after);
-        return !changes?.every(
-          ({ service, image }) => version.images[service] === image,
-        );
-      },
-    );
-    if (isMore) throw moreChanges(app.name);
-    await runAction(client, app, "update", progress);
+    for (const { path, before, after } of changedFiles(
+      own.contents,
+      now.contents,
+    )) {
+      const changes = imageChanges(before, after)?.map(
+        ({ service, image }) => [service, image] as const,
+      );
+      const isExpected = await isOnly(
+        changes && Object.fromEntries(changes),
+        { [own.nameOf(path)]: contentId(after) },
+        now.commit,
+      );
+      if (!isExpected) throw moreChanges(app.name);
+    }
+    if (settings && Object.keys(version.images).length === 0) {
+      // A download could bring a newer version under the same name, which nobody has asked for.
+      progress.step("Starting it with the new settings", {
+        restartsDen: app.runsDen,
+      });
+      await finish(client, () =>
+        client.execute("DeployStack", { stack, auto_pull: false }),
+      );
+    } else {
+      await runAction(client, app, "update", progress);
+    }
     await checkRunsVersion(client, app, version);
   } catch (error) {
     if (!(error instanceof Problem)) throw error;
     throw new Problem(
-      `Git has the new version, but ${app.name} doesn't run it yet. ${error.message}`,
+      `Git has ${news}, but ${app.name} ${settings ? "isn't using them" : "doesn't run it"} yet. ${error.message}`,
       error.status,
       { cause: error },
     );
@@ -125,19 +184,14 @@ export async function installVersion(
   if (app.swarm) return;
   progress.step("Checking that it's healthy");
   await checkKeepsRunning(client, app);
-  await waitUntilHealthy(client, app);
+  await waitUntilHealthy(client, app, settings ? `with ${news}` : news);
 }
-
-/** Whether these versions are nothing but the one that is being installed. */
-const isOnly = ({ images }: NewVersion, found: Undeployed["images"]) =>
-  found !== undefined &&
-  Object.entries(found).every(([service, image]) => images[service] === image);
 
 /** Komodo looks at Git only now and then, unless it is asked to. Resolves to the files that it found. */
 async function waitForVersion(
   client: Client,
   stack: string,
-  { images }: NewVersion,
+  { images, settings }: NewVersion,
 ) {
   const end = Date.now() + longestArrival;
   let problem = "";
@@ -152,7 +206,10 @@ async function waitForVersion(
           (one) => one.service_name === service && one.image === image,
         ),
       );
-      if (has) return info?.remote_contents;
+      const commit = info?.latest_hash ?? "";
+      if (has && (!settings || (await settings.findIn(commit)))) {
+        return { contents: info?.remote_contents, commit };
+      }
       problem = usefulPart(info?.remote_errors?.[0]?.contents ?? "");
     } catch (error) {
       if (!isPassing(error)) throw requestProblem(error);
@@ -168,8 +225,17 @@ async function waitForVersion(
 async function checkRunsVersion(
   client: Client,
   app: KnownApp,
-  { images }: NewVersion,
+  { images, settings }: NewVersion,
 ) {
+  if (settings) {
+    const deployed = await client
+      .read("GetStack", { stack: app.komodoName })
+      .then(({ info }) => info?.deployed_hash)
+      .catch(unknown);
+    if (deployed && !(await settings.findIn(deployed))) {
+      throw new Problem("Komodo started it with older ones. Try again.");
+    }
+  }
   if (app.swarm) return;
   const services = await client
     .read("ListStackServices", { stack: app.komodoName })
@@ -185,7 +251,7 @@ async function checkRunsVersion(
 }
 
 /** Only parts with a health check of their own can say whether they are healthy. */
-async function waitUntilHealthy(client: Client, app: KnownApp) {
+async function waitUntilHealthy(client: Client, app: KnownApp, news: string) {
   const names = await containerNames(client, app).catch(unknown);
   const end = Date.now() + longestRecovery;
   for (const name of names ?? []) {
@@ -195,13 +261,13 @@ async function waitUntilHealthy(client: Client, app: KnownApp) {
       if (Status === "unhealthy") {
         const said = usefulPart(Log.at(-1)?.Output ?? "");
         throw new Problem(
-          `${app.name} runs the new version, but isn't healthy. ${said ? `It says: ${said}` : "Look at its logs."}`,
+          `${app.name} runs ${news}, but isn't healthy. ${said ? `It says: ${said}` : "Look at its logs."}`,
         );
       }
       if (Status !== "starting") break;
       if (Date.now() > end) {
         throw new Problem(
-          `${app.name} runs the new version, but still isn't ready after 10 minutes. Look at its logs.`,
+          `${app.name} runs ${news}, but still isn't ready after 10 minutes. Look at its logs.`,
         );
       }
       await Bun.sleep(2000);

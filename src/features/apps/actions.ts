@@ -62,12 +62,15 @@ export function useAppChange(app: App) {
       return;
     }
     const { verb } = actionWords[action];
+    const restart = interrupts(app, action) ? "Restart" : "Start";
     confirm({
-      title: `${verb} ${app.name}?`,
+      title: update?.settings
+        ? `${restart} ${app.name} with its new settings?`
+        : `${verb} ${app.name}?`,
       description:
         [about, alsoAffected(app, action)].filter(Boolean).join(" ") ||
         undefined,
-      action: `${verb} app`,
+      action: `${update?.settings ? restart : verb} app`,
       destructive: action === "stop",
       run: () => send(path, body),
     });

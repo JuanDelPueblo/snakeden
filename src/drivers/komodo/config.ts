@@ -1,7 +1,7 @@
 import type { Types } from "komodo_client";
 import type { ConfigChange, ConfigSource } from "../../core/types.ts";
 import { usefulPart } from "./changes.ts";
-import { unifiedDiff } from "./diff.ts";
+import { unifiedDiff } from "../../core/unified-diff.ts";
 import { readableName } from "./labels.ts";
 
 export type ConfigNames = {

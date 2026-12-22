@@ -1,8 +1,5 @@
-import {
-  gitFile,
-  type ProposedUpdate,
-  type Undeployed,
-} from "../../core/drivers.ts";
+import { contentId } from "../../core/content-id.ts";
+import type { ProposedUpdate, Undeployed } from "../../core/drivers.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type {
   Alert,
@@ -17,6 +14,7 @@ import type {
   RunState,
   Vm,
 } from "../../core/types.ts";
+import { composeFilesOf, fileOf } from "./files.ts";
 
 /** Everything that the pretend homelab holds. The drivers change it in place. */
 export type Homelab = {
@@ -33,6 +31,10 @@ export type Homelab = {
   proposals: Proposal[];
   /** What Git has for an app and nobody has installed yet, by the id of the app. */
   undeployed: Map<string, Undeployed>;
+  /** What Git has, by the id of the app and then by the name of the file. */
+  files: Map<string, Map<string, string>>;
+  /** How often each app was started from its files. That stands for the commit that it runs. */
+  starts: Map<string, number>;
 };
 export type Proposal = { update: ProposedUpdate; notes?: string };
 
@@ -66,11 +68,17 @@ export function buildHomelab(kind: SampleKind): Homelab {
       configSources: [],
       proposals: [],
       undeployed: new Map(),
+      files: new Map(),
+      starts: new Map(),
     };
   }
+  const allApps = apps();
+  const files = new Map(
+    allApps.map((app) => [app.id, new Map(composeFilesOf(app))]),
+  );
   const homelab: Homelab = {
     machines: machines(),
-    apps: apps(),
+    apps: allApps,
     bookmarks: [
       {
         name: "Router",
@@ -92,7 +100,9 @@ export function buildHomelab(kind: SampleKind): Homelab {
     automations: automations(),
     configSources: configSources(),
     proposals: proposals(),
-    undeployed: new Map([[`${home}/nextcloud`, memoryChange]]),
+    undeployed: new Map([[nextcloud, memoryChange(files)]]),
+    files,
+    starts: new Map(),
   };
   return kind === "calm" ? calm(homelab) : homelab;
 }
@@ -134,10 +144,6 @@ export function setAppState(app: App, state: RunState): void {
   if (state !== "unhealthy") return;
   for (const service of app.services.slice(1)) service.state = "running";
 }
-
-/** Where the config of an app is in Git. */
-export const fileOf = (appId: string) =>
-  gitFile("example/homelab", "main", `${appId}/compose.yaml`);
 
 /** What an app offers depends on its state, and on whether SnakeDen itself needs it. */
 export function withActions(app: App, proposals: Proposal[]): App {
@@ -351,22 +357,29 @@ function apps(): App[] {
   ];
 }
 
-const memoryChange: Undeployed = {
+const nextcloud = `${home}/nextcloud`;
+
+const memoryChange = (files: Homelab["files"]): Undeployed => ({
   id: "memory",
   files: [
     {
-      path: `${home}/nextcloud/compose.yaml`,
-      url: `https://github.com/example/homelab/blob/main/${home}/nextcloud/compose.yaml`,
-      diff: `@@ -5,5 +5,5 @@
-     image: nextcloud:32-apache
-     restart: unless-stopped
-     environment:
--      PHP_MEMORY_LIMIT: 512M
-+      PHP_MEMORY_LIMIT: 1024M
-       TRUSTED_PROXIES: 192.0.2.0/24`,
+      path: `${nextcloud}/compose.yaml`,
+      url: `https://github.com/example/homelab/blob/main/${nextcloud}/compose.yaml`,
+      diff: `@@ -2,5 +2,5 @@
+   image: nextcloud:32-apache
+   restart: unless-stopped
+   environment:
+-    PHP_MEMORY_LIMIT: 512M
++    PHP_MEMORY_LIMIT: 1024M
+     TRUSTED_PROXIES: 192.0.2.0/24`,
     },
   ],
-};
+  contents: {
+    [fileOf(nextcloud)]: contentId(
+      files.get(nextcloud)!.get(fileOf(nextcloud))!,
+    ),
+  },
+});
 
 function proposals(): Proposal[] {
   const propose = (

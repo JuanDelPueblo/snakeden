@@ -61,6 +61,7 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 | A moment                                     | `RelativeTime`                                   |
 | The picture of an app or bookmark            | `AppIcon`                                        |
 | A link in text to a page of the app          | `TextLink`                                       |
+| What changes in a file, line by line         | `DiffView` with `parseDiff`                      |
 | Something wrong, next to what it is about    | `ProblemNote`                                    |
 | Everything that is wrong now                 | `ProblemList` with `useProblems()`               |
 | Values that nothing reads anymore            | `OutdatedNote` with `useOutdated(machineId)`     |
@@ -83,6 +84,7 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 - Nothing depends on hovering. A tooltip may only repeat or refine what is already there.
 - Everything that can be tapped answers on at least 44 by 44 pixels on a touch screen. The components in `ui` do this by themselves, some of them with an invisible edge.
 - The Back button of a phone closes what lies over the page. The question of `confirm` does this by itself. Anything else that opens over a page calls `useCloseOnBack`.
+- A page with something typed that isn't saved calls `useLeaveQuestion`. It asks before a link, the search or Back leaves the page.
 - Everything works with the keyboard. A button with only an icon has an `aria-label` that names what it acts on.
 
 A panel that stays open next to the page, like the logs of an app, sets the CSS variable `--docked-panel` on the root element to its width. The shell then leaves that room free.

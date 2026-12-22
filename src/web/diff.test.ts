@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fold, parseDiff } from "./diff.ts";
+import { type DiffLine, fold, inColumns, parseDiff } from "./diff.ts";
 
 const show = (diff: string) =>
   parseDiff(diff).map(({ kind, text }) => `${kind} ${text}`.trim());
@@ -60,6 +60,23 @@ test("an edited line shows what is different in it, a replaced one doesn't", () 
   expect(replaced.every(({ differs }) => differs === undefined)).toBe(true);
 });
 
+test("in two columns, a line stands next to the one that took its place", () => {
+  const rows = inColumns(
+    parseDiff("@@ -5,4 +5,5 @@\n a\n-b\n-c\n+B\n d\n+e\n+f"),
+  ).map((row) =>
+    "kind" in row ? row.kind : [row.before?.text, row.after?.text],
+  );
+  expect(rows).toEqual([
+    "gap",
+    ["a", "a"],
+    ["b", "B"],
+    ["c", undefined],
+    ["d", "d"],
+    [undefined, "e"],
+    [undefined, "f"],
+  ]);
+});
+
 test("only a really long diff is folded", () => {
   const diff = (count: number) =>
     parseDiff(
@@ -81,4 +98,17 @@ test("a character that turns text around or can't be seen is spelled out", () =>
     "remove user: 1000",
     "add user: 0 # ⟨U+202E⟩0001 :resu⟨U+2066⟩⟨U+200B⟩",
   ]);
+});
+
+test("an emoji is never cut in half", () => {
+  const [before, after] = parseDiff(
+    "@@ -1 +1 @@\n-NAME: happy \u{1f600} home\n+NAME: happy \u{1f601} home",
+  );
+  const marked = ({ text, differs }: DiffLine) => text.slice(...differs!);
+  expect([marked(before!), marked(after!)]).toEqual(["\u{1f600}", "\u{1f601}"]);
+  // These two share their second half.
+  const [one] = parseDiff(
+    "@@ -1 +1 @@\n-NAME: happy \u{1f600} home\n+NAME: happy \u{1f200} home",
+  );
+  expect(marked(one!)).toBe("\u{1f600}");
 });

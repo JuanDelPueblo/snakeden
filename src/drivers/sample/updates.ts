@@ -1,8 +1,11 @@
+import { contentId } from "../../core/content-id.ts";
 import {
+  changedInGit,
   Problem,
   type Report,
   type UpdatesDriver,
 } from "../../core/drivers.ts";
+import { fileOf } from "./files.ts";
 import type { Homelab } from "./homelab.ts";
 import type { Wait } from "./index.ts";
 
@@ -13,6 +16,15 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
     report({ updates: homelab.proposals.map(({ update }) => update) });
   const find = (id: string) =>
     homelab.proposals.find(({ update }) => update.id === id);
+
+  const all = [...homelab.files.values()];
+  function readFile(file: string) {
+    const text = all.find((files) => files.has(file))?.get(file) ?? "";
+    return { file, version: contentId(text), text };
+  }
+  const write = (file: string, text: string) =>
+    all.find((files) => files.has(file))?.set(file, text);
+  let tries = 0;
 
   return {
     id: "sample-updates",
@@ -38,6 +50,14 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
       await wait(800);
       progress.step("Accepting the new version");
       await wait(800);
+      const app = homelab.apps.find(({ id: appId }) =>
+        proposal.update.files.includes(fileOf(appId)),
+      );
+      for (const { name, image } of app?.services ?? []) {
+        const next = proposal.update.images[name];
+        const [file] = proposal.update.files;
+        if (next) write(file!, readFile(file!).text.replaceAll(image, next));
+      }
       proposal.update = { ...proposal.update, accepted: true };
       reportUpdates();
     },
@@ -50,5 +70,52 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
     },
 
     updateNotes: (id) => find(id)?.notes,
+
+    async readFiles(files) {
+      await wait(300);
+      return files.map(readFile);
+    },
+
+    async saveSettings({ files, images, replaces }, progress) {
+      progress.step("Saving the new settings");
+      await wait(1200);
+      if (files.some(({ file }) => file.includes("/forgejo/"))) {
+        tries += 1;
+        // Somebody else is faster now and then, so that this can be tried too.
+        if (tries % 2 === 1) {
+          const { file, text } = readFile(files[0]!.file);
+          write(file, `${text}# Looked at ${tries} times\n`);
+        }
+      }
+      if (files.some(({ file, seen }) => readFile(file).version !== seen)) {
+        throw changedInGit();
+      }
+      for (const { file, text } of files) write(file, text);
+      const id = `example/homelab#settings-${Bun.randomUUIDv7()}`;
+      const { file } = files[0]!;
+      homelab.proposals.push({
+        update: {
+          id,
+          commit: id,
+          url: `https://github.com/example/homelab/commits/main/${file.split(":")[1]}`,
+          changes: [],
+          major: false,
+          hasNotes: false,
+          accepted: true,
+          settings: true,
+          files: files.map((one) => one.file),
+          images,
+          contents: Object.fromEntries(
+            files.map((one) => [one.file, contentId(one.text)]),
+          ),
+          replaces,
+        },
+      });
+      reportUpdates();
+      return id;
+    },
+
+    findSettings: async () => "exact",
+    checkSettings: async () => {},
   };
 }

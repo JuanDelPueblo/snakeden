@@ -355,7 +355,7 @@ test("nobody installs other changes in Git without having seen them", async () =
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
       problem:
-        "Git has other changes for Nextcloud by now. Look at them and update again.",
+        "Git has other changes for Nextcloud by now. Look at them and try again.",
     });
   }
   const seen = { ...action, otherChanges: app.otherChanges!.id };

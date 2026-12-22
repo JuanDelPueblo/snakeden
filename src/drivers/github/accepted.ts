@@ -1,7 +1,12 @@
 import type { Database } from "bun:sqlite";
 import type { ProposedUpdate } from "../../core/drivers.ts";
 
-export type Proposal = { update: ProposedUpdate; notes?: string };
+export type Proposal = {
+  update: ProposedUpdate;
+  notes?: string;
+  /** For settings that were changed here: when that began. */
+  savedAt?: number;
+};
 
 /**
  * The versions that someone accepted and whose app may not run them yet. An entry is written before

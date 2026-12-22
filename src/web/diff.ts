@@ -70,6 +70,30 @@ export function parseDiff(diff: string): DiffLine[] {
   return lines;
 }
 
+/** One row of two columns. A line that only one side has leaves the other one empty. */
+export type DiffRow = { before?: DiffLine; after?: DiffLine } | DiffLine;
+
+/** Puts what was removed next to what took its place. Files and gaps stay as they are. */
+export function inColumns(lines: DiffLine[]): DiffRow[] {
+  const rows: DiffRow[] = [];
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i]!;
+    const removed = countFrom(lines, i, "remove");
+    const added = countFrom(lines, i + removed, "add");
+    for (let row = 0; row < Math.max(removed, added); row++) {
+      rows.push({
+        before: row < removed ? lines[i + row] : undefined,
+        after: row < added ? lines[i + removed + row] : undefined,
+      });
+    }
+    if (removed + added === 0) {
+      rows.push(line.kind === "same" ? { before: line, after: line } : line);
+    }
+    i += Math.max(removed + added, 1);
+  }
+  return rows;
+}
+
 /** Finds the lines that were edited and not replaced, and which part of them is different. */
 function markDifferences(lines: DiffLine[]) {
   for (let i = 0; i < lines.length;) {
@@ -93,8 +117,11 @@ function compare(before: DiffLine, after: DiffLine) {
   const shorter = Math.min(a.length, b.length);
   let start = 0;
   while (start < shorter && a[start] === b[start]) start++;
+  // An emoji is two characters, and half of one can't be shown.
+  if (isSecondHalf(a[start]) || isSecondHalf(b[start])) start--;
   let end = 0;
   while (end < shorter - start && a.at(-1 - end) === b.at(-1 - end)) end++;
+  if (end > 0 && isSecondHalf(a.at(-end))) end--;
 
   // Lines that share only their indentation and a letter or two are different lines.
   const indent = a.length - a.trimStart().length;
@@ -103,6 +130,8 @@ function compare(before: DiffLine, after: DiffLine) {
   before.differs = [start, a.length - end];
   after.differs = [start, b.length - end];
 }
+
+const isSecondHalf = (character = "") => /[\udc00-\udfff]/.test(character);
 
 /** Shortens a diff to its first lines, and very long lines to their start. */
 export function fold(

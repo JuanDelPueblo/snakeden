@@ -3,9 +3,10 @@ import {
   ArrowUpRightIcon,
   CircleArrowUpIcon,
   ScrollTextIcon,
+  SlidersHorizontalIcon,
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
-import { useLocation, useParams, useSearchParams } from "wouter";
+import { Link, useLocation, useParams, useSearchParams } from "wouter";
 import type { App, Machine } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { Fact } from "@/web/components/facts.tsx";
@@ -26,12 +27,12 @@ import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { formatBytes } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
-import { appPath, machinePath } from "@/web/paths.ts";
+import { appPath, appSettingsPath, machinePath } from "@/web/paths.ts";
 import { describeTrouble, useAppsOutdated } from "@/web/problems.ts";
 import { actionsOf, actionWords, useAppChange } from "./actions.ts";
 import { readImage, serviceRows, updateLabel } from "./describe.ts";
 import { LogPanel } from "./log-panel.tsx";
-import { UpdatesCard } from "./updates.tsx";
+import { UnfinishedSettings, UpdatesCard } from "./updates.tsx";
 
 const back = { href: "/apps", label: "Apps" };
 
@@ -115,6 +116,16 @@ function AppPage({ app }: { app: App }) {
                   {label}
                 </OutsideLink>
               ))}
+              {/* Nothing can be started on a machine that is off. */}
+              {app.settingsInGit && !isOffline && (
+                <Link
+                  href={appSettingsPath(app.id)}
+                  className={cn(buttonVariants({ variant: "outline" }))}
+                >
+                  <SlidersHorizontalIcon />
+                  Change settings
+                </Link>
+              )}
               <Button
                 ref={logsButton}
                 variant="outline"
@@ -140,6 +151,7 @@ function AppPage({ app }: { app: App }) {
                   : readImage(app.services[0]?.image ?? "").version
               }
             />
+            <UnfinishedSettings app={app} />
             <UpdatesCard app={app} />
             {showsServices && (
               <ServicesCard rows={rows} isOffline={isOffline} />

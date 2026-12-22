@@ -33,10 +33,21 @@ export type DriverUpdate = {
   alerts?: Alert[];
   automations?: Automation[];
   configSources?: ConfigSource[];
-  /** The files in Git that each app is made from, as `gitFile` writes them. Only for apps that have some. */
-  appFiles?: { appId: string; files: string[]; undeployed?: Undeployed }[];
+  /** Only for apps that are made from files in Git. */
+  appFiles?: AppFiles[];
   /** Versions that wait in Git. The den finds the app of each one through the files that it changes. */
   updates?: ProposedUpdate[];
+};
+
+export type AppFiles = {
+  appId: string;
+  /** As `gitFile` writes them. */
+  files: string[];
+  undeployed?: Undeployed;
+  /** The commit that the app was last started from, in the way that its system writes it. */
+  runs?: string;
+  /** The app can't be started again from its files, for example because it runs Komodo itself. */
+  locked?: true;
 };
 
 /**
@@ -46,14 +57,38 @@ export type DriverUpdate = {
 export type Undeployed = OtherChanges & {
   /** When only versions differ: the image that each of these services gets. */
   images?: Record<string, string>;
+  /** The id of what each changed file holds in Git now, by the name that `gitFile` writes. */
+  contents: Record<string, string>;
 };
 
-/** What a driver knows about a new version. The last two entries stay in the den. */
+/** What a driver knows about a new version. The last entries stay in the den. */
 export type ProposedUpdate = AppUpdate & {
   /** Every file that it changes, as `gitFile` writes them. */
   files: string[];
   /** The full image of each service that it changes, as it is afterwards. */
   images: Record<string, string>;
+  /** For settings: the `contentId` of each file that was saved. The content itself may hold a secret. */
+  contents?: Record<string, string>;
+  /** For settings: the newest `AppFiles.runs` that doesn't have them. Any other one does. */
+  replaces?: string;
+};
+
+/** A file as Git has it now. */
+export type FileInGit = {
+  /** As `gitFile` writes it. */
+  file: string;
+  /** Names this content. Another content has another one. */
+  version: string;
+  text: string;
+};
+
+export type SettingsChange = {
+  /** Only those that change. `seen` is the version that the person started from. */
+  files: { file: string; seen: string; text: string }[];
+  /** For the history of Git. */
+  message: string;
+  images: ProposedUpdate["images"];
+  replaces?: string;
 };
 
 /** One spelling for a file in Git, so that two drivers can mean the same one. */
@@ -115,16 +150,22 @@ export interface AppsDriver extends Driver {
 export type NewVersion = Pick<ProposedUpdate, "files" | "images"> & {
   /**
    * Puts it into Git, unless it is there already. The driver calls this only when nothing on its own
-   * side stands in the way anymore, because it can't be called back.
+   * side stands in the way anymore, because it can't be called back. `runs` is that of `AppFiles`.
    */
-  accept: () => Promise<void>;
+  accept: (runs?: string) => Promise<void>;
   /** The id of the `Undeployed` that the person knew of. The driver refuses when there is more by now. */
   undeployed?: string;
+  /** Set when it is a change of settings and not a new version. Images say nothing about those. */
+  settings?: {
+    contents: NonNullable<ProposedUpdate["contents"]>;
+    /** As `UpdatesDriver.findSettings`. */
+    findIn: (commit: string) => Promise<"exact" | "older" | undefined>;
+  };
   /** Called when the app runs it. */
   arrived: () => void;
 };
 
-/** Finds new versions that were proposed in Git, and accepts them. */
+/** Finds new versions that were proposed in Git and accepts them, and changes files there. */
 export interface UpdatesDriver extends Driver {
   /**
    * Looks at the version again first, and refuses when it isn't exactly the one that is given or when
@@ -138,16 +179,44 @@ export interface UpdatesDriver extends Driver {
   updateArrived(id: string): void;
   /** Plain text. */
   updateNotes(id: string): string | undefined;
+  /** In the same order. */
+  readFiles(files: string[]): Promise<FileInGit[]>;
+  /**
+   * Refuses when Git has another version of a file than the person saw. Afterwards the change is
+   * reported as accepted until it has arrived, also by the next den. Resolves to its id.
+   */
+  saveSettings(change: SettingsChange, progress: Progress): Promise<string>;
+  /**
+   * Whether a commit is the one that brought these settings ("exact"), or builds on it ("older").
+   * Undefined when it doesn't have them. The start of the commit's own id is enough.
+   */
+  findSettings(
+    id: string,
+    commit: string,
+  ): Promise<"exact" | "older" | undefined>;
+  /**
+   * The app was started from the commit `runs` after these settings were saved. That start may have
+   * begun before, and they wait on then. Rejects when nobody can tell now.
+   */
+  checkSettings(id: string, runs: string): Promise<void>;
 }
 
 export interface VmsDriver extends Driver {
   changeVm(vmId: string, action: VmAction, progress: Progress): Promise<void>;
 }
 
+/** What `saveSettings` answers when somebody else was faster. */
+export function changedInGit(): Problem {
+  return new Problem(
+    "The file in Git has changed since you opened it. Compare your settings with it and save again.",
+    409,
+  );
+}
+
 /** What an update answers when Git has more for an app than the person saw. */
 export function moreChanges(name: string): Problem {
   return new Problem(
-    `Git has other changes for ${name} by now. Look at them and update again.`,
+    `Git has other changes for ${name} by now. Look at them and try again.`,
     409,
   );
 }

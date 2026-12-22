@@ -49,6 +49,8 @@ Every path except the login and the app shell needs a session. A failed request 
 | `GET /api/events`                                  | Streams `state` events with a `Partial<DenState>`                                                                                                                                                                                                         |
 | `POST /api/apps/action`                            | `{ id, action, update?, otherChanges? }`, answers with the `Operation`. `update` is `{ id, commit }` of the new version that the person saw, and `otherChanges` the id of what else Git has for the app. The den refuses if either is another one by now. |
 | `GET /api/apps/notes?id=&update=`                  | The release notes of a new version, as `{ notes }` in plain text                                                                                                                                                                                          |
+| `GET /api/apps/settings?id=`                       | The files in Git behind an app, as `{ files }` with a `SettingsFile` for each                                                                                                                                                                             |
+| `POST /api/apps/settings`                          | `{ id, files, otherChanges? }`, answers with the `Operation`. Each entry in `files` is `{ file, seen, text }`. `seen` is the `version` of the file that the person started from. The den refuses if Git has another one by now.                           |
 | `GET /api/apps/logs?id=&lines=`                    | Streams `lines` events with `LogLine[]`                                                                                                                                                                                                                   |
 | `POST /api/vms/action`                             | `{ id, action }`, answers with the `Operation`                                                                                                                                                                                                            |
 | `POST /api/automations/run`                        | `{ id }`, answers with the `Operation`                                                                                                                                                                                                                    |
@@ -144,12 +146,12 @@ This part is optional. It needs a repository on GitHub that holds the Compose fi
 1. Install the [Renovate app](https://github.com/apps/renovate) for the repository. Its defaults fit: one pull request per image, and major versions apart from the others. Leave `automerge` off. Do not group updates of several apps, because the den accepts only what changes a single app.
 2. On GitHub, open Settings, Developer settings, Fine-grained tokens, and create a token for this one repository with these permissions:
 
-   | Repository permission | Access         | What it is for                           |
-   | --------------------- | -------------- | ---------------------------------------- |
-   | Contents              | Read and write | Reading the Compose files, and the merge |
-   | Pull requests         | Read           | Finding new versions                     |
-   | Commit statuses       | Read           | Checks of Renovate and other services    |
-   | Actions               | Read           | Checks that run as workflows in GitHub   |
+   | Repository permission | Access         | What it is for                                        |
+   | --------------------- | -------------- | ----------------------------------------------------- |
+   | Contents              | Read and write | Reading and changing the Compose files, and the merge |
+   | Pull requests         | Read           | Finding new versions                                  |
+   | Commit statuses       | Read           | Checks of Renovate and other services                 |
+   | Actions               | Read           | Checks that run as workflows in GitHub                |
 
    GitHub adds Metadata (read) by itself. This is `GITHUB_TOKEN`. A token ends on the date that you choose, and Connections in Settings then says so.
 
@@ -175,7 +177,7 @@ A version counts as major when the first number in its tag changes.
 ### What an update does
 
 1. The browser sends the id and the head commit of the version that the person saw.
-2. The Komodo driver makes sure that Komodo answers and that the app may be updated and still uses these files. It also refuses if Git has other changes for the app that the person didn't see. Nothing has been changed until here. An app that offers no update, such as Komodo itself, stops here.
+2. The Komodo driver makes sure that Komodo answers and that the app may be updated and still uses these files. It also refuses if Komodo can't read the files in Git, or if Git has other changes for the app that the person didn't see. Nothing has been changed until here. An app that offers no update, such as Komodo itself, stops here.
 3. The GitHub driver reads the pull request again, checks everything above, and merges it. It passes the head commit to GitHub, which refuses if the branch has moved.
 4. The Komodo driver asks Komodo to look at Git until it sees the new images. It compares images and not the id of the commit, because another commit can follow at once. If Git got anything besides the new version since step 2, the update stops here.
 5. Komodo downloads and starts the new version. The driver then compares the image of the containers, and waits until every health check passes.
@@ -207,6 +209,56 @@ An update of SnakeDen itself ends the den in step 5. The next den sees its own i
 - **Letting Komodo deploy on every push.** It needs a webhook, which GitHub can't deliver to a private network. Nobody would see the steps, or a failure.
 - **Writing the new version to Git without a bot.** The den would have to compare the tags of every registry. Renovate does that well, and finds the release notes.
 - **Reading the checks from the check runs.** Only GitHub Apps and classic tokens can read them, and a classic token has access to every repository.
+
+## Changing settings in Git
+
+"Change settings" on the page of an app opens its Compose files. It needs the same setup as [New versions from Git](#new-versions-from-git), without the bot. The page exists only for apps whose files come from the configured repository, and not for an app that runs Komodo or its Periphery, because nothing could start that again. A file that several apps use can be seen but not changed, because the other apps would not start again with it.
+
+The commits go to the branch that the app is deployed from. They carry the name of the owner of the token and a message such as "Change the settings of Jellyfin". If a rule protects that branch, allow the owner of the token to pass it. Otherwise GitHub refuses, and the den says so.
+
+### The form and the text
+
+`compose-form.ts` turns the environment, the volumes and the ports of each service into rows. It never writes the whole file anew. It looks up where a value stands in the text and replaces only those characters, so comments, order, quotes and line breaks stay. Then it reads the result again. If anything differs besides the wanted rows, the form refuses the change. This needs the position of every value, which Bun's own YAML parser doesn't tell, so the den uses the package `yaml`.
+
+The form leaves alone what it can't change safely: anchors, aliases, merge keys, `extends`, tags, texts of several lines, and volumes that Docker manages. The page says so and offers the whole file as text. The form and the text are two views of the same draft.
+
+A value such as `${NAME}` is stored outside Git, and the form shows only its name. The form shows `${NAME:-value}` as text, because that value is in the file. A dollar sign that someone types becomes `$$`, as Compose wants it. Someone who types a value into a setting with a name like `DB_PASSWORD` or `API_KEY` learns before saving that anyone with access to Git could read it.
+
+`compose-check.ts` finds what Compose or Docker would refuse, with its line. The browser runs it while someone types, and the den runs it again before it saves. A mistake that the file in Git has already doesn't count, because the app runs with it. `COMPOSE_TEST=1 bun test src/features/apps/compose-check.test.ts` compares the check with the installed Docker Compose.
+
+### What saving does
+
+Saving is one operation. It takes the same path as [an accepted version](#what-an-update-does), with these differences:
+
+1. The den compares each file in Git with the one that the person started from. If somebody else has changed it, nothing is saved. The page keeps what was typed and can put changed rows on top of the new file. A text stays whole, and the comparison shows what it would take back.
+2. Each file is a commit of its own through GitHub's contents API, which gets the id of the old content and refuses if the file has another one. If only some of the files get through, the operation fails and names them.
+3. The Komodo driver waits until Komodo sees the commit, or one that builds on it. It can't compare the files alone, because Komodo hides the secrets that it knows from a user who can't write.
+4. Komodo starts the app again without a download, unless the change names another image. A download could bring a newer version under the same tag.
+5. The driver checks that Komodo started the app from a commit with the settings, and that the app is healthy.
+
+An app that is stopped can get new settings too, and starts with them. They may be just what it needs.
+
+### Settings that Git has and the app doesn't use
+
+If step 3 or 4 fails, or if Komodo started the app from an older commit, the settings stay in the table `accepted_updates` as an `AppUpdate` with `settings`. The page of the app then says that it isn't using its new settings yet, and "Use new settings" continues without another commit. This also works after a restart of the den. The entry ends when the app was started from another commit than before the change, whoever did that, because Komodo always deploys the newest one. A start that had begun before the change can end after it, so the den asks GitHub how the two commits relate, and the entry stays if the app got the older one. An app that starts with the settings and isn't healthy has them, so the operation fails but nothing waits. Correct the settings and save again.
+
+The table holds only Git's ids of the files and never their content. Neither the history nor the log says what was changed.
+
+Saved settings aren't ["other changes"](#other-changes-in-git). The den recognises them by the id of the content of each file. If Komodo hides a secret in the file, that id differs, and the page then also mentions other changes. Everything else works the same.
+
+### Limits
+
+- The list of keys that a service can have is from Docker Compose 5. The check refuses a newer one, unless the file has it already.
+- Komodo 2.3 can't start an app again without looking for a download. If the tag of an image can move, such as `latest`, new settings can also bring a newer version there. To avoid that, turn off `auto_pull` for the stack in Komodo, or name exact versions.
+- The form shows only the environment, volumes and ports. It names an `env_file` but can't open it.
+- Whoever takes a folder out or names another one has to move the files. The page says that they aren't moved.
+- When a service is removed in the text, whether its container goes away depends on Komodo.
+
+### Rejected alternatives
+
+- **Writing the settings into Komodo.** Git would no longer say what runs, and the next deploy from Git would take them back.
+- **Writing the parsed file back as YAML.** Every library changes spaces, quotes or line breaks somewhere, and nobody could read the difference in Git.
+- **One commit for several files.** It needs three more requests to GitHub's Git database. Almost every app has a single file.
 
 ## Notifications
 

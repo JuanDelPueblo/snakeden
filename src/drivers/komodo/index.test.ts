@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import { contentId } from "../../core/content-id.ts";
 import { makeCertificate } from "../truenas/fake-certificates.ts";
 import { connect } from "./api.ts";
 import type { KnownApp } from "./apps.ts";
@@ -276,6 +277,139 @@ test("an update stops when Git has more for the app than the person saw", async 
   });
   // A try before this one has merged it already.
   expect(await install(compose("1.1"), compose("1.1"))).toEqual(goesOn);
+  await server.stop(true);
+});
+
+test("new settings are started only from a commit that has them, and only as the person saw them", async () => {
+  const repo = { name: "example/homelab" };
+  const file = "example/homelab@main:compose.yaml";
+  const compose = (value: string) =>
+    `services:\n  jellyfin:\n    image: jellyfin:1.0\n    environment:\n      A: ${value}\n`;
+  const inGit = { path: "compose.yaml", contents: "" };
+  const info = {
+    deployed_contents: [{ path: "compose.yaml", contents: compose("old") }],
+    remote_contents: [inGit],
+    latest_hash: "",
+    deployed_hash: "",
+  };
+  const stack = {
+    name: "jellyfin",
+    info: { repo: repo.name, branch: "main", git_provider: "github.com" },
+  };
+  let deployWorks = true;
+  /** What a Komodo with an old copy of the repository starts. */
+  let ownCopy = "";
+  const { server, client } = fakeKomodo({
+    ListStacks: () => [stack],
+    RefreshStackCache: () => ({}),
+    GetStack: () => ({ name: "jellyfin", config: {}, info }),
+    DeployStack: () => {
+      if (deployWorks) info.deployed_hash = ownCopy || info.latest_hash;
+      const log = { success: false, stderr: "Address in use", stdout: "" };
+      return { ...done, success: deployWorks, logs: [log] };
+    },
+  });
+  type Side = [hash: string, contents: string];
+  async function install(
+    [before, after]: [Side, Side],
+    more: { known?: string; app?: Partial<KnownApp> } = {},
+  ) {
+    [info.latest_hash, inGit.contents] = before;
+    info.deployed_hash = "0000000";
+    const calls: unknown[] = [];
+    const steps: string[] = [];
+    const problem = await installVersion(
+      client,
+      repo,
+      // It is down, so it offers no update. The new settings may be what it needs.
+      app({ actions: ["start"], canDeploy: true, ...more.app }),
+      {
+        files: [file],
+        images: {},
+        undeployed: more.known,
+        settings: {
+          contents: { [file]: contentId(compose("new")) },
+          findIn: async (commit) =>
+            commit === "aaaaaaa"
+              ? "exact"
+              : commit === "bbbbbbb"
+                ? "older"
+                : undefined,
+        },
+        accept: async (runs) => {
+          calls.push(`accept ${runs}`);
+          [info.latest_hash, inGit.contents] = after;
+        },
+        arrived: () => calls.push("arrived"),
+      },
+      { step: (title) => steps.push(title) },
+    ).catch((error: Error) => error.message);
+    return { calls, problem, steps };
+  }
+  const old: Side = ["0000000", compose("old")];
+  const saved: Side = ["aaaaaaa", compose("new")];
+  const accepted = "accept 0000000";
+  const works = { calls: [accepted, "arrived"], problem: undefined };
+
+  expect(await install([old, saved])).toEqual({
+    ...works,
+    steps: [
+      "Waiting until the new settings arrive",
+      "Starting it with the new settings",
+      "Checking that it's healthy",
+    ],
+  });
+  // A try before this one, perhaps of the den before a restart, has saved them already.
+  expect(await install([saved, saved])).toMatchObject(works);
+  // Another commit came at once, for another app.
+  expect(await install([old, ["bbbbbbb", compose("new")]])) //
+    .toMatchObject(works);
+  // Komodo shows a secret that it knows only by its name.
+  const hidden: Side = ["aaaaaaa", compose("<NAME>")];
+  expect(await install([old, hidden])).toMatchObject(works);
+  expect(await install([hidden, hidden])).toMatchObject(works);
+
+  const more = expect.stringContaining("Git has other changes for Jellyfin");
+  // Nobody has seen what else waits in the file.
+  expect(await install([["1111111", compose("other")], saved])) //
+    .toMatchObject({ calls: [], problem: more });
+  inGit.contents = compose("other");
+  const { id } = findUndeployed(repo, stack.info, {}, info as object)!;
+  expect(
+    await install([["1111111", compose("other")], saved], { known: id }),
+  ).toMatchObject(works);
+  // Komodo says this when it can't reach Git. What else is there would show only after the save.
+  const lost = { path: "Failed at: Git Fetch", contents: "fatal: not found" };
+  Object.assign(info, { remote_errors: [lost] });
+  expect(await install([old, saved])).toMatchObject({
+    calls: [],
+    problem: expect.stringContaining("fatal: not found"),
+  });
+  Object.assign(info, { remote_errors: [] });
+  // Someone changed the same file right after it.
+  expect(await install([old, ["bbbbbbb", compose("newer")]])).toMatchObject({
+    calls: [accepted],
+    problem: more,
+  });
+
+  deployWorks = false;
+  expect(await install([old, saved])).toMatchObject({
+    calls: [accepted],
+    problem:
+      "Git has the new settings, but Jellyfin isn't using them yet. Address in use",
+  });
+  deployWorks = true;
+  ownCopy = "1111111";
+  expect(await install([old, saved])).toMatchObject({
+    calls: [accepted],
+    problem: expect.stringContaining("Komodo started it with older ones"),
+  });
+  expect(
+    await install([old, saved], { app: { canDeploy: false } }),
+  ).toMatchObject({
+    calls: [],
+    problem: expect.stringContaining("can't be updated right now"),
+  });
   await server.stop(true);
 });
 

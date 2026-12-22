@@ -4,6 +4,7 @@ import type { Operation } from "@/core/types.ts";
 const encode = (id: string) => id.split("/").map(encodeURIComponent).join("/");
 
 export const appPath = (id: string) => `/apps/${encode(id)}`;
+export const appSettingsPath = (id: string) => `${appPath(id)}/settings`;
 export const vmPath = (id: string) => `/vms/${encode(id)}`;
 /** One pool on the storage page. */
 export const poolPath = (id: string) => `/storage#${encode(id)}`;

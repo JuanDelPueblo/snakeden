@@ -1,0 +1,139 @@
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { startDen } from "../../core/den.ts";
+import { Problem } from "../../core/drivers.ts";
+import { openTestDatabase } from "../../core/test-database.ts";
+import type { Operation } from "../../core/types.ts";
+import { sampleHomelab } from "../../drivers/sample/index.ts";
+import { appsApi } from "./api.ts";
+import { settingsApi, type SettingsFile } from "./settings-api.ts";
+
+let stop: AbortController;
+let database: ReturnType<typeof openTestDatabase>;
+let den: ReturnType<typeof startDen>;
+
+beforeEach(async () => {
+  stop = new AbortController();
+  database = openTestDatabase();
+  den = startDen({ ...sampleHomelab("homelab", 0.002), database }, stop.signal);
+  while (!den.state.read().apps.some(({ settingsInGit }) => settingsInGit)) {
+    await Bun.sleep(5);
+  }
+});
+afterEach(() => stop.abort());
+
+async function read(id: string): Promise<SettingsFile[]> {
+  const request = new Request(`http://den?id=${id}`);
+  const answer = await settingsApi(den)["/api/apps/settings"]!.GET!(
+    request,
+    undefined as never,
+  );
+  return ((await answer.json()) as { files: SettingsFile[] }).files;
+}
+
+/** Resolves to the finished change, or to why it was refused. */
+async function post(
+  body: Record<string, unknown>,
+  path: "/api/apps/settings" | "/api/apps/action" = "/api/apps/settings",
+): Promise<Operation | string> {
+  const request = new Request("http://den", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  const routes = { ...appsApi(den), ...settingsApi(den) };
+  try {
+    const answer = await routes[path]!.POST!(request, undefined as never);
+    const { id } = (await answer.json()) as Operation;
+    for (;;) {
+      const now = den.state.read().operations.find((one) => one.id === id);
+      if (now && now.status !== "running") return now;
+      await Bun.sleep(5);
+    }
+  } catch (error) {
+    if (error instanceof Problem) return error.message;
+    throw error;
+  }
+}
+
+const change = ({ file, version, text }: SettingsFile, to = text) => ({
+  file,
+  seen: version,
+  text: to,
+});
+
+test("a change leaves no trace of its content in the history or the log", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const id = "home-server/syncthing";
+  const [file] = await read(id);
+  const text = file!.text.replace("Europe/Zurich", "hunter2");
+  expect(await post({ id, files: [change(file!, text)] })).toMatchObject({
+    status: "succeeded",
+    title: "Change the settings of Syncthing",
+    action: "settings",
+  });
+  expect((await read(id))[0]!.text).toBe(text);
+  const rows = database.query("SELECT * FROM operations").all();
+  expect(JSON.stringify([rows, log.mock.calls])).not.toContain("hunter2");
+  log.mockRestore();
+});
+
+test("what can't work is refused before anything is saved", async () => {
+  const id = "home-server/syncthing";
+  const [file] = await read(id);
+  const { text } = file!;
+  const save = (...files: unknown[]) => post({ id, files });
+
+  expect(await save(change(file!, `${text}\t- x`))).toMatch(/^Line \d+: /);
+  expect(
+    await save(change(file!, text.replace("environment", "enviroment"))),
+  ).toBe(`Line 5: "enviroment" isn't allowed here.`);
+  expect(await save(change(file!))).toContain("exactly these settings");
+  expect(await save({ ...change(file!, `${text}#`), seen: "old" })).toContain(
+    "has changed since you opened it",
+  );
+  const [other] = await read("home-server/immich");
+  expect(await save(change(other!, "services: {}"))).toContain(
+    "isn't made from this file",
+  );
+  expect(await save()).toContain("isn't valid");
+  expect(await save(change(file!, "a"), change(file!, "b"))).toContain(
+    "isn't valid",
+  );
+  expect(den.state.read().operations).toEqual([]);
+  expect((await read(id))[0]!.text).toBe(text);
+});
+
+test("what else Git has must have been seen", async () => {
+  const id = "home-server/nextcloud";
+  const [file] = await read(id);
+  const files = [change(file!, `${file!.text}# mine\n`)];
+  const more = "Git has other changes for Nextcloud by now";
+  expect(await post({ id, files })).toStartWith(more);
+  expect(await post({ id, files, otherChanges: "old" })).toStartWith(more);
+  expect(await post({ id, files, otherChanges: "memory" })).toMatchObject({
+    status: "succeeded",
+  });
+});
+
+test("settings that didn't arrive can be used later, also when the app is down", async () => {
+  const id = "cloud-server/uptime-kuma";
+  const app = () => den.state.read().apps.find((one) => one.id === id)!;
+  const action = (body: object) => post({ id, ...body }, "/api/apps/action");
+  await action({ action: "stop" });
+  const [file] = await read(id);
+  expect(
+    await post({ id, files: [change(file!, `${file!.text}# x\n`)] }),
+  ).toMatchObject({
+    status: "failed",
+    problem: expect.stringContaining("Git has the new settings, but"),
+  });
+  const waiting = app().updates![0]!;
+  expect(waiting).toMatchObject({ settings: true, accepted: true });
+  expect(await action({ action: "update" })).toContain("isn't the one you saw");
+  const update = { id: waiting.id, commit: waiting.commit };
+  expect(await action({ action: "update", update })).toMatchObject({
+    status: "succeeded",
+    title: "Change the settings of Uptime Kuma",
+  });
+  expect(app()).toMatchObject({ state: "running" });
+  expect(app().updates).toBeUndefined();
+});

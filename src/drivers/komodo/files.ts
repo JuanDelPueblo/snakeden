@@ -1,8 +1,9 @@
 import { join } from "node:path/posix";
 import type { Types } from "komodo_client";
+import { contentId } from "../../core/content-id.ts";
 import { gitFile, type Undeployed } from "../../core/drivers.ts";
+import { unifiedDiff } from "../../core/unified-diff.ts";
 import { imageChanges } from "../github/versions.ts";
-import { unifiedDiff } from "./diff.ts";
 
 /** The repository whose files the den can change. */
 export type ConfigRepo = {
@@ -38,12 +39,18 @@ export function composeFiles(
   }
   const { file_paths = [] } = config;
   const paths = file_paths.length > 0 ? file_paths : ["compose.yaml"];
-  return paths.map((path) =>
-    gitFile(name, info.branch, pathInRepo(config, path)),
-  );
+  return paths
+    .filter((path) => !isOutside(config, path))
+    .map((path) => gitFile(name, info.branch, pathInRepo(config, path)));
 }
 
-const pathInRepo = (
+/** Komodo follows ".." out of the repository. Git can have another file at what is left of the path. */
+const isOutside = (
+  { run_directory = "" }: Partial<Types.StackConfig>,
+  path: string,
+) => join(`./${run_directory}`, path).startsWith("../");
+
+export const pathInRepo = (
   { run_directory = "" }: Partial<Types.StackConfig>,
   path: string,
 ) => join("/", run_directory, path).slice(1);
@@ -87,6 +94,12 @@ export function findUndeployed(
         versions.flat().map(({ service, image }) => [service, image]),
       ),
     }),
+    contents: Object.fromEntries(
+      changed.map(({ path, after }) => [
+        gitFile(name, branch, pathInRepo(config, path)),
+        contentId(after),
+      ]),
+    ),
   };
 }
 

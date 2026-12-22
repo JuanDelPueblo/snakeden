@@ -1,6 +1,7 @@
 import {
   type AppsDriver,
   type Driver,
+  moreChanges,
   newerChanges,
   Problem,
   type Report,
@@ -12,7 +13,6 @@ import type { AppAction, Machine } from "../../core/types.ts";
 import {
   buildHomelab,
   cleanUpProblem,
-  fileOf,
   home,
   type Homelab,
   setAppState,
@@ -60,10 +60,14 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
       apps: homelab.apps.map((app) => withActions(app, homelab.proposals)),
       appFiles: homelab.apps.map(({ id }) => ({
         appId: id,
-        files: [fileOf(id)],
+        files: [...homelab.files.get(id)!.keys()],
         undeployed: homelab.undeployed.get(id),
+        runs: runsOf(id),
       })),
     });
+  const runsOf = (id: string) => `start-${homelab.starts.get(id) ?? 0}`;
+  /** The apps whose next start with new settings works, because the last one didn't. */
+  const willWork = new Set<string>();
   const reportAutomations = () =>
     report({ automations: homelab.automations.map((one) => ({ ...one })) });
   const reportConfig = () =>
@@ -151,19 +155,41 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
         },
         update: async () => {
           const wasStopped = app.state === "stopped";
+          if (version?.settings && app.state === "unknown") {
+            throw new Problem(`${app.name} can't be updated right now.`, 409);
+          }
+          const undeployed = homelab.undeployed.get(app.id);
+          if (version && undeployed && undeployed.id !== version.undeployed) {
+            throw moreChanges(app.name);
+          }
           if (version) {
-            await version.accept();
-            progress.step("Waiting until the new version arrives");
+            await version.accept(runsOf(app.id));
+            progress.step(
+              version.settings
+                ? "Waiting until the new settings arrive"
+                : "Waiting until the new version arrives",
+            );
             await wait(1500);
           }
-          progress.step("Downloading the new version");
-          await wait(3000);
+          if (!version?.settings || Object.keys(version.images).length > 0) {
+            progress.step("Downloading the new version");
+            await wait(3000);
+          }
+          if (version?.settings && app.name === "Uptime Kuma") {
+            if (!willWork.delete(app.id)) {
+              willWork.add(app.id);
+              throw new Problem(
+                "Git has the new settings, but Uptime Kuma isn't using them yet. Something else uses the same address. Stop that and try again.",
+              );
+            }
+          }
           app.updateAvailable = false;
           homelab.undeployed.delete(app.id);
+          homelab.starts.set(app.id, (homelab.starts.get(app.id) ?? 0) + 1);
           for (const service of app.services) {
             service.image = version?.images[service.name] ?? service.image;
           }
-          if (wasStopped) reportApps();
+          if (wasStopped && !version?.settings) reportApps();
           else {
             await stop();
             await start();

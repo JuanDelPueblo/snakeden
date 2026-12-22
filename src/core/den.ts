@@ -29,8 +29,24 @@ export function startDen(
       void state.find("apps", id)?.driver.checkFiles(id);
     }
   }
+  /** The starts that a driver knows of, by settings and commit. */
+  const known = new Set<string>();
+  function checkSettings({ updates, appFiles }: DriverUpdate) {
+    if (!updates && !appFiles) return;
+    for (const { id, runs, driver } of state.startedSettings()) {
+      const key = `${id} ${runs}`;
+      if (known.has(key)) continue;
+      known.add(key);
+      // The next look at the apps asks again.
+      driver.checkSettings(id, runs).catch(() => known.delete(key));
+    }
+  }
+  const onReport = (update: DriverUpdate) => {
+    checkFiles(update);
+    checkSettings(update);
+  };
   for (const driver of options.drivers) {
-    void keepRunning(driver, state, checkFiles, signal);
+    void keepRunning(driver, state, onReport, signal);
   }
   return { state, operations };
 }
@@ -41,7 +57,7 @@ const restartMs = 10_000;
 async function keepRunning(
   driver: Driver,
   state: LiveState,
-  checkFiles: (update: DriverUpdate) => void,
+  onReport: (update: DriverUpdate) => void,
   signal: AbortSignal,
 ): Promise<void> {
   while (!signal.aborted) {
@@ -49,7 +65,7 @@ async function keepRunning(
       await driver.run((update) => {
         if (signal.aborted) return;
         state.report(driver.id, update);
-        checkFiles(update);
+        onReport(update);
       }, signal);
       if (signal.aborted) return;
       throw new Error("The driver stopped by itself.");

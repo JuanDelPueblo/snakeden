@@ -10,6 +10,8 @@ const paths = [
   "/apps/home-server/nextcloud",
   "/apps/cloud-server/miniflux",
   "/apps/workshop-server/octoprint",
+  "/apps/home-server/jellyfin/settings",
+  "/apps/home-server/nextcloud/settings",
   "/storage",
   "/vms",
   "/vms/home-server/home-assistant",
@@ -93,6 +95,20 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("option").first()).toBeVisible();
       await check(page, "search");
       await page.keyboard.press("Escape");
+
+      await page.goto("/apps/home-server/jellyfin/settings");
+      await page.getByRole("button", { name: "Add setting" }).click();
+      await page.getByRole("textbox", { name: "Name" }).fill("TZ");
+      await page.getByRole("textbox", { name: "Value" }).fill("Etc/UTC");
+      await expect(page.getByRole("alert")).toContainText(
+        "already in the list",
+      );
+      await check(page, "a wrong setting");
+      await page.getByRole("textbox", { name: "Name" }).fill("API_KEY");
+      await expect(page.getByText("could read API_KEY")).toBeVisible();
+      await check(page, "changed settings");
+      await page.getByRole("button", { name: "Show whole file" }).click();
+      await check(page, "the whole file");
 
       if (isMobile) {
         await page.getByRole("button", { name: "More", exact: true }).click();

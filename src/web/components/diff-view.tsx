@@ -1,23 +1,37 @@
 import { cn } from "cn";
 import { useState } from "react";
 import { Button } from "@/web/components/ui/button.tsx";
-import { type DiffLine, fold } from "./diff.ts";
+import { type DiffLine, fold, inColumns } from "@/web/diff.ts";
 
 /**
  * What gets added and removed, line by line. Every line starts with its sign, and long ones wrap
  * under their own start, so that nothing has to be scrolled sideways on a phone.
  */
-export function DiffView({ lines }: { lines: DiffLine[] }) {
+export function DiffView({
+  lines,
+  columns,
+}: {
+  lines: DiffLine[];
+  /** What to call the old and the new side, which then stand next to each other where there is room. */
+  columns?: [before: string, after: string];
+}) {
   const [whole, setWhole] = useState(false);
   const folded = fold(lines);
   const shown = folded && !whole ? folded.lines : lines;
   return (
-    <div className="overflow-hidden rounded-xl border bg-background">
-      <div className="py-1 font-mono text-xs/5">
+    <div
+      className={cn(
+        "@container overflow-hidden rounded-xl border bg-background",
+        // A path has no spaces, and would leave the start of its line empty.
+        columns && "break-all",
+      )}
+    >
+      <div className={cn("py-1 font-mono text-xs/5", columns && "@3xl:hidden")}>
         {shown.map((line, index) => (
           <Line key={index} line={line} />
         ))}
       </div>
+      {columns && <Columns lines={shown} names={columns} />}
       {folded && (
         <Button
           variant="ghost"
@@ -32,6 +46,40 @@ export function DiffView({ lines }: { lines: DiffLine[] }) {
               : "Show the whole lines"}
         </Button>
       )}
+    </div>
+  );
+}
+
+function Columns({ lines, names }: { lines: DiffLine[]; names: string[] }) {
+  return (
+    <div className="hidden pb-1 font-mono text-xs/5 @3xl:block">
+      <div className="mb-1 grid grid-cols-2 divide-x border-b font-sans font-medium text-muted-foreground">
+        {names.map((name) => (
+          <div key={name} className="px-3 py-1.5">
+            {name}
+          </div>
+        ))}
+      </div>
+      <div>
+        {inColumns(lines).map((row, index) =>
+          "kind" in row ? (
+            <Line key={index} line={row} />
+          ) : (
+            <div key={index} className="grid grid-cols-2 divide-x">
+              {[row.before, row.after].map((line, side) => (
+                // The empty side is as high as the full one.
+                <div key={side} className="grid min-w-0">
+                  {line ? (
+                    <Line line={line} />
+                  ) : (
+                    <div className="bg-muted/60" />
+                  )}
+                </div>
+              ))}
+            </div>
+          ),
+        )}
+      </div>
     </div>
   );
 }

@@ -29,8 +29,8 @@ import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
-import { parseDiff } from "./diff.ts";
-import { DiffView } from "./diff-view.tsx";
+import { parseDiff } from "@/web/diff.ts";
+import { DiffView } from "@/web/components/diff-view.tsx";
 
 /** What gets removed comes first, because nobody should have to look for it. */
 const kinds = ["remove", "add", "change"] as const;

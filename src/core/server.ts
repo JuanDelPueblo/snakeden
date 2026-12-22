@@ -136,7 +136,8 @@ export function serveDen(
     hostname: settings.development ? "localhost" : "0.0.0.0",
     development: settings.development && { hmr: true, console: true },
     idleTimeout: 120,
-    maxRequestBodySize: 64 * 1024,
+    // Enough for a long Compose file.
+    maxRequestBodySize: 1024 * 1024,
     routes: {
       "/api/*": async (request, server) => {
         let response: Response;

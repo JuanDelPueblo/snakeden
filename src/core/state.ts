@@ -1,10 +1,10 @@
 import {
+  type AppFiles,
   type AppsDriver,
   type Driver,
   type DriverUpdate,
   Problem,
   type ProposedUpdate,
-  type Undeployed,
   type UpdatesDriver,
   type VmsDriver,
 } from "./drivers.ts";
@@ -188,7 +188,7 @@ export class LiveState {
         return {
           update,
           driver: driver as UpdatesDriver,
-          undeployed: this.undeployedFor(app)?.id,
+          undeployed: this.filesOf(app.id)?.undeployed?.id,
         };
       }
       if ("acceptUpdate" in driver && !connection.answeredAt) {
@@ -196,6 +196,51 @@ export class LiveState {
       }
     }
     return undefined;
+  }
+
+  /** The files in Git behind an app, if they can be changed. `others` are apps that use a file too. */
+  findFiles(app: App):
+    | {
+        files: { file: string; others: string[] }[];
+        driver: UpdatesDriver;
+        undeployed?: string;
+      }
+    | undefined {
+    const own = this.filesOf(app.id);
+    const source = this.sources.values().find(savesFiles);
+    if (!own || own.locked || !source) return undefined;
+    const owners = this.ownersOfFiles();
+    const othersOf = (file: string) => {
+      const ids = owners.get(file) ?? new Set();
+      const names = this.current.apps
+        .filter(({ id }) => id !== app.id && ids.has(id))
+        .map(({ name }) => name);
+      // It can be on a machine that the den doesn't show.
+      return names.length === 0 && ids.size > 1 ? ["Another app"] : names;
+    };
+    return {
+      files: own.files.map((file) => ({ file, others: othersOf(file) })),
+      driver: source.driver,
+      undeployed: own.undeployed?.id,
+    };
+  }
+
+  /** The saved settings whose app was started from another commit since then. */
+  startedSettings(): { id: string; runs: string; driver: UpdatesDriver }[] {
+    const sources = [...this.sources.values()];
+    const apps = sources.flatMap(({ known }) => known.appFiles ?? []);
+    return sources.flatMap(({ driver, known }) =>
+      (known.updates ?? []).flatMap(({ id, settings, files, replaces }) =>
+        apps.flatMap(({ files: own, runs }) =>
+          settings &&
+          runs !== undefined &&
+          runs !== replaces &&
+          own.some((file) => files.includes(file))
+            ? [{ id, runs, driver: driver as UpdatesDriver }]
+            : [],
+        ),
+      ),
+    );
   }
 
   read(): Readonly<DenState> {
@@ -296,7 +341,8 @@ export class LiveState {
           seen.add(entry.id);
         }
         if (key === "apps") {
-          joined.push(this.withUpdates(this.withDataSize(entry as App)));
+          const app = this.withDataSize(entry as App);
+          joined.push(this.withSettings(this.withUpdates(app)));
         } else if ("contents" in entry)
           joined.push(withRealApps(entry, appIds));
         else joined.push(entry);
@@ -305,10 +351,44 @@ export class LiveState {
     return joined as DenState[K];
   }
 
+  private filesOf(appId: string): AppFiles | undefined {
+    return [...this.sources.values()]
+      .flatMap(({ known }) => known.appFiles ?? [])
+      .find((one) => one.appId === appId);
+  }
+
+  private ownersOfFiles(): Map<string, Set<string>> {
+    const owners = new Map<string, Set<string>>();
+    for (const { known } of this.sources.values()) {
+      for (const { appId, files } of known.appFiles ?? []) {
+        for (const file of files) {
+          owners.set(file, (owners.get(file) ?? new Set()).add(appId));
+        }
+      }
+    }
+    return owners;
+  }
+
+  private withSettings(app: App): App {
+    const files = this.filesOf(app.id);
+    const isOpen = files && !files.locked;
+    return isOpen && this.sources.values().some(savesFiles)
+      ? { ...app, settingsInGit: { otherChanges: this.otherChangesFor(app) } }
+      : app;
+  }
+
   private withUpdates(app: App): App {
     const updates = [...this.sources.values()]
       .flatMap(({ known }) => this.updatesFor(app, known))
-      .map(({ files: _files, images: _images, ...update }) => update);
+      .map(
+        ({
+          files: _files,
+          images: _images,
+          contents: _contents,
+          replaces: _replaces,
+          ...update
+        }) => update,
+      );
     if (updates.length === 0) return app;
     // The first is the one that a single button accepts. A small step comes before a big one.
     const rank = ({ accepted, problem, major }: (typeof updates)[number]) =>
@@ -323,17 +403,14 @@ export class LiveState {
     };
   }
 
-  private undeployedFor(app: App): Undeployed | undefined {
-    return [...this.sources.values()]
-      .flatMap(({ known }) => known.appFiles ?? [])
-      .find(({ appId }) => appId === app.id)?.undeployed;
-  }
-
-  /** Leaves out the versions that were accepted here, because the page shows those as unfinished. */
+  /**
+   * Leaves out the versions that were accepted and the settings that were saved here, because the page
+   * shows those as unfinished.
+   */
   private otherChangesFor(app: App): OtherChanges | undefined {
-    const undeployed = this.undeployedFor(app);
+    const { undeployed } = this.filesOf(app.id) ?? {};
     if (!undeployed) return undefined;
-    const { images, ...changes } = undeployed;
+    const { images, contents, ...changes } = undeployed;
     const accepted = [...this.sources.values()]
       .flatMap(({ known }) => this.updatesFor(app, known))
       .filter((update) => update.accepted);
@@ -344,7 +421,11 @@ export class LiveState {
           runs(app, { images: { [service]: image } }) ||
           accepted.some((update) => update.images[service] === image),
       );
-    return isKnown ? undefined : changes;
+    // Whatever these files had besides the settings was shown to the person who saved them.
+    const isSaved = Object.entries(contents).every(([file, content]) =>
+      accepted.some((update) => update.contents?.[file] === content),
+    );
+    return isKnown || isSaved ? undefined : changes;
   }
 
   /**
@@ -352,18 +433,19 @@ export class LiveState {
    * an app only because of its files, and it can be accepted only if it changes nothing else.
    */
   private updatesFor(app: App, known: Source["known"]): ProposedUpdate[] {
-    const owners = new Map<string, Set<string>>();
-    for (const source of this.sources.values()) {
-      for (const { appId, files } of source.known.appFiles ?? []) {
-        for (const file of files) {
-          owners.set(file, (owners.get(file) ?? new Set()).add(appId));
-        }
-      }
-    }
+    const owners = this.ownersOfFiles();
+    const { runs: commit } = this.filesOf(app.id) ?? {};
     return (known.updates ?? []).flatMap((update) => {
       const owned = update.files.map((file) => owners.get(file) ?? new Set());
       if (!owned.some((apps) => apps.has(app.id))) return [];
-      if (update.accepted) return runs(app, update) ? [] : [update];
+      if (update.accepted) {
+        // An app starts from the newest commit. If that start had begun before the settings were saved,
+        // `checkSettings` finds out and changes `replaces`.
+        const isDone = update.settings
+          ? commit !== undefined && commit !== update.replaces
+          : runs(app, update);
+        return isDone ? [] : [update];
+      }
       const problem = owned.some((apps) => apps.size > 1 || !apps.has(app.id))
         ? "It changes more than this app, so it can't be accepted here."
         : update.problem;
@@ -385,6 +467,12 @@ export class LiveState {
     }
     return dataBytes === undefined ? app : { ...app, dataBytes };
   }
+}
+
+function savesFiles(
+  source: Source,
+): source is Source & { driver: UpdatesDriver } {
+  return "saveSettings" in source.driver;
 }
 
 function runs(app: App, { images }: Pick<ProposedUpdate, "images">): boolean {
