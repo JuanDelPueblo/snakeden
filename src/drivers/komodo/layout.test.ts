@@ -89,7 +89,12 @@ const sync = (resourcePath: string[], files: string[] = []): SyncPlace => ({
   branch: "main",
   resourcePath,
   tags: [],
-  files: files.map((path) => ({ path, text: "" })),
+  files: files.map((path) => ({
+    path,
+    text: path.endsWith("/machines.toml")
+      ? '[[machine]]\nname = "Home server"\n'
+      : '[[stack]]\nname = "films"\n',
+  })),
 });
 
 test("the declaration goes where Komodo reads it", () => {
@@ -102,6 +107,10 @@ test("the declaration goes where Komodo reads it", () => {
   });
   expect(place(sync(["home"], ["home/films/films.toml"]))).toEqual({
     file: "home/notes/notes.toml",
+  });
+  // The machine list of the den is no declaration.
+  expect(place(sync(["home"], ["home/snakeden/machines.toml"]))).toEqual({
+    file: "home/notes/komodo.toml",
   });
   expect(place(sync(["one.toml", "komodo/"]))).toEqual({
     file: "komodo/notes.toml",

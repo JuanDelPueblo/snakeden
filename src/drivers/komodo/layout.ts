@@ -1,4 +1,5 @@
 import { basename, dirname, join } from "node:path/posix";
+import { declaredApps } from "./declaration.ts";
 import { isDataFolder } from "./jobs.ts";
 
 /** Where an app takes its files from, in the words of a `[stack.config]`. */
@@ -138,8 +139,10 @@ export function placeDeclaration(
   if (folders.some((one) => isIn(folder, one))) {
     // The others may have a name of their own for this file.
     const usual = mostCommon(
-      sync.files.flatMap(({ path }) => {
+      sync.files.flatMap(({ path, text }) => {
         if (dirname(dirname(path)) !== (layout.parent || ".")) return [];
+        // The den's list of machines can be next to them.
+        if (declaredApps(text).length === 0) return [];
         const file = basename(path);
         return file === `${basename(dirname(path))}.toml` ? "<app>.toml" : file;
       }),
