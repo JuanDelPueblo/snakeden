@@ -227,7 +227,15 @@ function AppState({
           <StateBadge state={app.state} isOffline={isOffline} isOld={isOld} />
           {(app.updateAvailable || app.updates) && (
             <span className="inline-flex items-center gap-1.5">
-              <CircleArrowUpIcon aria-hidden className="size-4 text-primary" />
+              <CircleArrowUpIcon
+                aria-hidden
+                className={cn(
+                  "size-4",
+                  app.updateAvailable
+                    ? "text-primary"
+                    : "text-muted-foreground",
+                )}
+              />
               {updateLabel(app)}
             </span>
           )}
