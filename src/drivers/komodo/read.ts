@@ -195,7 +195,7 @@ export function createReader(
     for (const id of borrowed) if (!ids.has(id)) borrowed.delete(id);
   }
 
-  /** Komodo leaves labels out of its lists. They can't change, so each container is asked once. */
+  /** Komodo leaves labels out of its lists. They can't change, so each container is asked until it answers. */
   async function readDetails(containers: Types.ContainerListItem[]) {
     const listed = machinesById();
     const unknown = containers.filter(
@@ -208,10 +208,8 @@ export function createReader(
     const ask = async ({ id, name, server_id }: Types.ContainerListItem) => {
       const container = await client
         .read("InspectContainer", { server: server_id!, container: name })
-        // If the key may not look inside, asking again won't help. The app keeps a plain name.
-        .catch((error): Types.Container | undefined =>
-          isPassing(error) ? undefined : { Id: id },
-        );
+        // Also when the key may not look inside. The label for "never stop this" stays unknown then.
+        .catch(() => undefined);
       // Another container can have the same name by now.
       if (!container || container.Id !== id) return;
       details.set(id!, {

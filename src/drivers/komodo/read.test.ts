@@ -99,3 +99,21 @@ test("an app keeps its name while its new container doesn't answer yet", async (
   await Bun.sleep(5);
   expect((await app("films"))?.name).toBe("Cinema");
 });
+
+test("an app can't be stopped while the key may not see its labels", async () => {
+  let mayLook = false;
+  const { app } = setUp(async () => {
+    // Komodo 2.4. Before that, the status was 500.
+    if (!mayLook) throw { status: 403, server: true, result: { error: "" } };
+    return { "homepage.name": "Film night" };
+  });
+  for (let look = 0; look < 2; look++) {
+    expect((await app("films"))?.actions).toEqual(["restart", "update"]);
+  }
+  // Someone gives the key more rights.
+  mayLook = true;
+  expect(await app("films")).toMatchObject({
+    name: "Film night",
+    actions: ["stop", "restart", "update"],
+  });
+});
