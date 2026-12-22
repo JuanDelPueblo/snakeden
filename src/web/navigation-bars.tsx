@@ -14,6 +14,7 @@ import {
   SheetTitle,
 } from "@/web/components/ui/sheet.tsx";
 import { useDen } from "@/web/live.ts";
+import { useProblems } from "@/web/problems.ts";
 import {
   isCurrent,
   phoneSections,
@@ -95,7 +96,7 @@ function SidebarLink({
       <Icon aria-hidden className="size-4 shrink-0" />
       <Label narrow={narrow}>{label}</Label>
       {href === "/activity" && (
-        <AlertCount
+        <AttentionCount
           className={
             narrow
               ? "absolute -top-0.5 -right-0.5 ring-2 ring-background"
@@ -117,12 +118,11 @@ function Label({ narrow, children }: { narrow: boolean; children: ReactNode }) {
   );
 }
 
-function AlertCount({ className }: { className?: string }) {
-  const alerts = (useDen("alerts") ?? []).filter(
-    ({ level }) => level !== "info",
-  );
-  if (alerts.length === 0) return null;
-  const critical = alerts.some(({ level }) => level === "critical");
+/** Home and Activity list the same problems. */
+function AttentionCount({ className }: { className?: string }) {
+  const found = useProblems();
+  if (found.length === 0) return null;
+  const critical = found.some(({ level }) => level === "critical");
   return (
     <span
       className={cn(
@@ -131,10 +131,10 @@ function AlertCount({ className }: { className?: string }) {
         className,
       )}
     >
-      {alerts.length}
+      {found.length}
       <span className="sr-only">
         {" "}
-        {alerts.length === 1 ? "alert" : "alerts"}
+        {found.length === 1 ? "needs" : "need"} attention
       </span>
     </span>
   );
@@ -173,7 +173,7 @@ export function BottomBar() {
               <section.icon aria-hidden className="size-5" />
               {section.label}
               {section.href === "/activity" && (
-                <AlertCount className="absolute top-1 left-1/2 ml-1.5" />
+                <AttentionCount className="absolute top-1 left-1/2 ml-1.5" />
               )}
             </Link>
           );

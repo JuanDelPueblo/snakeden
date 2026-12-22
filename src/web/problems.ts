@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { Alert, Connection, DenState, Level } from "@/core/types.ts";
+import { lastResult } from "@/web/last-result.ts";
 import { useDen } from "@/web/live.ts";
 import { appPath, machinePath, poolPath } from "@/web/paths.ts";
 
@@ -26,6 +27,7 @@ export function findProblems({
   configSources = [],
   connections = [],
   machines = [],
+  operations = [],
   pools = [],
 }: Partial<DenState>): FoundProblem[] {
   const offline = new Map(
@@ -97,9 +99,11 @@ export function findProblems({
         ? appPath(app.id)
         : pool
           ? poolPath(pool.id)
-          : machineId && machines.some((one) => one.id === machineId)
-            ? machinePath(machineId)
-            : "/activity",
+          : alert.isAboutStorage
+            ? "/storage"
+            : machineId && machines.some((one) => one.id === machineId)
+              ? machinePath(machineId)
+              : "/activity",
     });
   }
   for (const { id, machineId, name, state } of apps) {
@@ -130,13 +134,16 @@ export function findProblems({
       href: poolPath(id),
     });
   }
-  for (const { id, name, running, lastRun } of automations) {
-    if (running || !lastRun || lastRun.succeeded) continue;
+  for (const automation of automations) {
+    const { id, name, running } = automation;
+    const result = lastResult(automation, operations);
+    if (running || !result || result.succeeded) continue;
     others.push({
       id: `automation ${id}`,
       level: "warning",
       title: `${name} failed`,
-      since: lastRun.at,
+      text: result.problem,
+      since: result.at,
       href: "/automations",
     });
   }
@@ -206,6 +213,7 @@ export function useProblems(): FoundProblem[] {
   const configSources = useDen("configSources");
   const connections = useDen("connections");
   const machines = useDen("machines");
+  const operations = useDen("operations");
   const pools = useDen("pools");
   return useMemo(
     () =>
@@ -216,9 +224,19 @@ export function useProblems(): FoundProblem[] {
         configSources,
         connections,
         machines,
+        operations,
         pools,
       }),
-    [alerts, apps, automations, configSources, connections, machines, pools],
+    [
+      alerts,
+      apps,
+      automations,
+      configSources,
+      connections,
+      machines,
+      operations,
+      pools,
+    ],
   );
 }
 

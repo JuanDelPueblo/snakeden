@@ -137,3 +137,26 @@ test("storage is outdated when nothing reads it, and only then", () => {
     findOutdated("home", { ...state, machines: [machine("home", false)] }),
   ).toEqual({ reason: "offline", seenAt: connection.answeredAt });
 });
+
+test("a run that Komodo never heard of is a problem with its reason", () => {
+  const [found] = findProblems({
+    automations: [{ id: "backup", name: "Back up", running: false }],
+    operations: [
+      {
+        id: "1",
+        action: "run",
+        title: "Run Back up",
+        target: { kind: "automation", id: "backup", name: "Back up" },
+        status: "failed",
+        steps: [],
+        startedAt: "2026-05-01T00:00:00.000Z",
+        finishedAt: "2026-05-01T00:01:00.000Z",
+        problem: "Komodo doesn't answer.",
+      },
+    ],
+  });
+  expect(found).toMatchObject({
+    title: "Back up failed",
+    text: "Komodo doesn't answer.",
+  });
+});
