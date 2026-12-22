@@ -181,7 +181,9 @@ function machines(): Machine[] {
       capabilities: ["apps", "storage", "vms"],
       cpuUse: 0.18,
       memory: { usedBytes: 21 * GiB, totalBytes: 32 * GiB },
-      disk: { usedBytes: 182 * GB, totalBytes: 500 * GB },
+      disks: [
+        { name: "Disk", usage: { usedBytes: 182 * GB, totalBytes: 500 * GB } },
+      ],
       startedAt: ago(41 * day),
     },
     {
@@ -191,7 +193,9 @@ function machines(): Machine[] {
       capabilities: ["apps"],
       cpuUse: 0.07,
       memory: { usedBytes: 2.3 * GiB, totalBytes: 4 * GiB },
-      disk: { usedBytes: 31 * GB, totalBytes: 80 * GB },
+      disks: [
+        { name: "Disk", usage: { usedBytes: 31 * GB, totalBytes: 80 * GB } },
+      ],
       startedAt: ago(9 * day),
     },
     {
@@ -201,7 +205,9 @@ function machines(): Machine[] {
       capabilities: ["apps"],
       cpuUse: 0.03,
       memory: { usedBytes: 1.2 * GiB, totalBytes: 8 * GiB },
-      disk: { usedBytes: 21 * GB, totalBytes: 120 * GB },
+      disks: [
+        { name: "Disk", usage: { usedBytes: 21 * GB, totalBytes: 120 * GB } },
+      ],
       startedAt: ago(12 * day),
     },
   ];

@@ -128,7 +128,7 @@ function Contents({ pool }: { pool: Pool }) {
   const largest = Math.max(...contents.map(({ bytes }) => bytes), 1);
   return (
     <div className="min-w-0">
-      <PartTitle>What takes the space</PartTitle>
+      <PartTitle>Usage breakdown</PartTitle>
       {contents.length === 0 && (
         <p className="text-muted-foreground">Nothing yet</p>
       )}

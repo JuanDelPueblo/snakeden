@@ -66,6 +66,11 @@ const migrations = [
     merged_at INTEGER,
     content TEXT NOT NULL
   ) STRICT;`,
+
+  `CREATE TABLE preferences (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  ) STRICT;`,
 ];
 
 /** An older version of the den can start from this one. The next change of the tables replaces it. */

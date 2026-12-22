@@ -5,7 +5,7 @@ import type { Machine } from "../core/types.ts";
 import { githubDriver } from "./github/index.ts";
 import { komodoDriver } from "./komodo/index.ts";
 import { ntfyDriver } from "./ntfy/index.ts";
-import { writeDevices, writeHistory } from "./sample/history.ts";
+import { writeDevices, writeHistory, writeName } from "./sample/history.ts";
 import { sampleHomelab } from "./sample/index.ts";
 import { trueNasDriver } from "./truenas/index.ts";
 
@@ -26,6 +26,7 @@ export function connectSystems(
     if (settings.sample !== "empty") {
       writeHistory(database, settings.sample);
       writeDevices(database);
+      writeName(database);
     }
     return sampleHomelab(settings.sample, 1, receive);
   }

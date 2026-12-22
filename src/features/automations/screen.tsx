@@ -249,7 +249,7 @@ function Next({
             nextRunAt && "hidden @3xl:block",
           )}
         >
-          {schedule ? formatSchedule(schedule) : "No schedule"}
+          {schedule ? formatSchedule(schedule, nextRunAt) : "No schedule"}
         </p>
       )}
     </div>

@@ -6,6 +6,7 @@ import {
   HouseIcon,
   type LucideIcon,
   MonitorIcon,
+  ServerIcon,
   SettingsIcon,
   WorkflowIcon,
 } from "lucide-react";
@@ -21,6 +22,7 @@ type Screen = () => Promise<{ default: ComponentType }>;
  */
 const screens: Record<string, Screen> = {
   "/": () => import("@/features/home/screen.tsx"),
+  "/machines": () => import("@/features/machines/list-screen.tsx"),
   "/machines/:machine": () => import("@/features/machines/screen.tsx"),
   "/apps": () => import("@/features/apps/list-screen.tsx"),
   "/apps/:machine/:name": () => import("@/features/apps/app-screen.tsx"),
@@ -56,8 +58,9 @@ export type Section = {
 };
 
 const sections: Section[] = [
-  { href: "/", label: "Home", icon: HouseIcon, also: "/machines" },
+  { href: "/", label: "Home", icon: HouseIcon },
   { href: "/apps", label: "Apps", icon: BoxesIcon },
+  { href: "/machines", label: "Machines", icon: ServerIcon },
   {
     href: "/storage",
     label: "Storage",

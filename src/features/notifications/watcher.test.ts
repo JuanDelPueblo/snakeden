@@ -48,6 +48,7 @@ beforeEach(() => {
     configSources: [],
     operations: [],
     notifications: { unread: 0, revision: 0 },
+    profile: {},
   };
   const database = openTestDatabase();
   inbox = new Inbox(database, {

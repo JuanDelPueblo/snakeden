@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { ArrowLeftIcon } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Link, useLocation } from "wouter";
@@ -73,7 +74,15 @@ export function PageHeader({
           </div>
         </div>
         {actions && (
-          <div className="flex flex-wrap items-center gap-2">{actions}</div>
+          <div
+            className={cn(
+              "flex flex-wrap items-center gap-2",
+              // Rows of two on a phone. With an odd number, the first one has a row of its own.
+              "max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:[&>:first-child:nth-last-child(odd)]:col-span-2",
+            )}
+          >
+            {actions}
+          </div>
         )}
       </div>
     </header>

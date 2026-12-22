@@ -323,7 +323,7 @@ export function createReader(
       ]);
       stats.set(id, {
         readAt: Date.now(),
-        disk: system && appsDisk(system.disks),
+        disks: system && listDisks(system.disks),
         startedAt: (processes && startTime(processes)) ?? known?.startedAt,
       });
     });
@@ -365,14 +365,14 @@ export function createReader(
       if (!machine) return [];
       const online = info.state === "Ok";
       const now = online ? info.stats : undefined;
-      const { disk, startedAt } = stats.get(id) ?? {};
+      const { disks, startedAt } = stats.get(id) ?? {};
       return {
         id: machine.id,
         capabilities: ["apps"],
         online,
         cpuUse: now ? now.cpu_perc / 100 : undefined,
         memory: now ? usage(now.mem_used_gb, now.mem_total_gb) : undefined,
-        disk,
+        disks,
         startedAt,
       };
     });
@@ -476,7 +476,7 @@ export function createReader(
 
 type MachineStats = {
   readAt: number;
-  disk?: Machine["disk"];
+  disks?: Machine["disks"];
   startedAt?: string;
 };
 
@@ -491,14 +491,47 @@ function usage(usedGib: number, totalGib: number) {
  * Docker mounts /etc/hostname into Periphery from the place where it keeps its own data, so in a
  * container that is the disk of the apps. Outside a container it is the longest path around that place.
  */
-export function appsDisk(disks: Types.SingleDiskUsage[]): Machine["disk"] {
+function appsDisk(disks: Types.SingleDiskUsage[]) {
   const mounts = ["/etc/hostname", "/etc/hosts", "/etc/resolv.conf"];
-  const disk =
+  return (
     disks.find(({ mount }) => mounts.includes(mount)) ??
     ["/var/lib/docker", "/var/lib", "/var", "/etc/komodo", "/"]
       .map((path) => disks.find(({ mount }) => mount === path))
-      .find((found) => found !== undefined);
-  return disk && usage(disk.used_gb, disk.total_gb);
+      .find((found) => found !== undefined)
+  );
+}
+
+/** Not a disk in the machine, or only a small part that starts it. Every folder of a ZFS pool is one. */
+const otherSystems =
+  /^(tmpfs|devtmpfs|ramfs|overlay|squashfs|iso9660|efivarfs|vfat|zfs|nfs.*|cifs|smb.*|9p|virtiofs|autofs|fuse(?!blk).*)$/i;
+
+/** The disk with the apps and then the others, each once although Komodo lists every place that shows it. */
+export function listDisks(
+  disks: Types.SingleDiskUsage[],
+): NonNullable<Machine["disks"]> {
+  const main = appsDisk(disks);
+  if (!main) return [];
+  const found = [main];
+  const byPath = disks.toSorted((a, b) => a.mount.length - b.mount.length);
+  for (const disk of byPath) {
+    const isKnown = found.some(
+      ({ used_gb, total_gb }) =>
+        total_gb === disk.total_gb &&
+        // Komodo looks at them one after the other, and something may write meanwhile.
+        Math.abs(used_gb - disk.used_gb) < 0.1,
+    );
+    const isDisk = !otherSystems.test(disk.file_system) && disk.total_gb >= 2;
+    if (isDisk && !isKnown) found.push(disk);
+  }
+  return found.map((disk) => ({
+    name:
+      found.length === 1
+        ? "Disk"
+        : disk === main
+          ? "System disk"
+          : (disk.mount.split("/").findLast(Boolean) ?? disk.mount),
+    usage: usage(disk.used_gb, disk.total_gb),
+  }));
 }
 
 /**
