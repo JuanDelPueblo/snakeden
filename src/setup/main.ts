@@ -13,7 +13,7 @@ import { findExisting, needsCloudflareToken } from "./existing.ts";
 import { host } from "./host.ts";
 import { joinSteps, newSteps } from "./install.ts";
 import { machineEntry, secretFiles } from "./layout.ts";
-import { readSecrets } from "./secrets.ts";
+import { protectStep, readSecrets } from "./secrets.ts";
 import { apply, type Planned, plan } from "./steps.ts";
 import { askInTerminal, hasTerminal } from "./terminal.ts";
 import type { Answers, Finding, Part, Setup, Step } from "./types.ts";
@@ -120,6 +120,7 @@ async function install({
   }
 
   const steps: Step[] = [
+    protectStep(folder),
     saveAnswers(folder, values),
     ...(answers.mode === "join"
       ? joinSteps({ ...shared, answers })

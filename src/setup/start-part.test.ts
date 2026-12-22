@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { exists, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { exists, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
@@ -123,6 +123,8 @@ test("a new part gets the images in the config repo", async () => {
   const { step, started } = await stepWith([]);
   await step.apply();
   expect(started).toEqual([compose("2.4.0")]);
+  // Komodo's own backups go into it, and Docker would make it open to everyone.
+  expect((await stat(join(folder, "backups"))).mode & 0o777).toBe(0o700);
 });
 
 test("remembers what runs when an earlier run was stopped before that", async () => {

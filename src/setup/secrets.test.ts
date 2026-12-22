@@ -1,10 +1,16 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
-import { mkdir, readdir, stat } from "node:fs/promises";
+import { chmod, chown, mkdir, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hideSecrets } from "../core/log.ts";
-import { newSecret, readSecrets, writeSecrets } from "./secrets.ts";
+import { secretFiles } from "./layout.ts";
+import {
+  newSecret,
+  protectStep,
+  readSecrets,
+  writeSecrets,
+} from "./secrets.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "snakeden-secrets-"));
 afterAll(() => rmSync(folder, { recursive: true }));
@@ -32,6 +38,28 @@ test("only the owner can open them, also when the folder was there before", asyn
   expect(await modeOf("secrets/open")).toBe(0o700);
   expect(await modeOf("secrets/open/old.env")).toBe(0o600);
   expect(await readdir(join(folder, "secrets/open"))).toEqual(["old.env"]);
+});
+
+test("folders that came back from a copy are closed again", async () => {
+  const isRoot = process.getuid!() === 0;
+  await writeSecrets(folder, secretFiles.den, { DEN_PASSWORD: "1" });
+  await mkdir(join(folder, "backups/komodo-daily"), { recursive: true });
+  await chmod(join(folder, "secrets"), 0o755);
+  await chmod(join(folder, "backups"), 0o755);
+  if (isRoot) await chown(join(folder, secretFiles.den), 0, 0);
+
+  const step = protectStep(folder);
+  expect(await step.needed()).toEqual([
+    `Let only root open ${folder}/secrets`,
+    `Let only root open ${folder}/backups`,
+    ...(isRoot ? [`Let SnakeDen read ${folder}/${secretFiles.den}`] : []),
+  ]);
+  await step.apply();
+  expect(await step.needed()).toEqual([]);
+  expect(await modeOf("secrets")).toBe(0o700);
+  expect(await modeOf("backups")).toBe(0o700);
+  expect(await modeOf(secretFiles.den)).toBe(0o600);
+  expect(await protectStep(join(folder, "missing")).needed()).toEqual([]);
 });
 
 test("a value can't add another line", async () => {

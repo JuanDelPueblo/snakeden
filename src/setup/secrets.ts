@@ -7,10 +7,13 @@ import {
   readFile,
   rename,
   rm,
+  stat,
 } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { hideInLog } from "../core/log.ts";
 import { nameIn, parseValues } from "../core/values.ts";
+import { secretFiles } from "./layout.ts";
+import type { Step } from "./types.ts";
 
 export { parseValues };
 
@@ -77,6 +80,58 @@ async function makeFolders(folder: string, inner: string) {
   for (let at = inner; relative(folder, at) !== ""; at = dirname(at)) {
     await chmod(at, 0o700);
   }
+}
+
+/** What Komodo backs up holds tokens and password hashes, so it's as secret as the rest. */
+const closedFolders = ["secrets", "backups"];
+
+/**
+ * Closes the folders again when they are open to others. Someone may have put them back from a copy,
+ * which rarely keeps owners and modes, or Docker may have made one of them.
+ */
+export function protectStep(folder: string): Step {
+  const isRoot = process.getuid?.() === 0;
+  async function wrong() {
+    const paths: string[] = [];
+    for (const name of closedFolders) {
+      const path = join(folder, name);
+      const found = await statOf(path);
+      if (!found) continue;
+      if (found.mode & 0o077 || (isRoot && found.uid !== 0)) paths.push(path);
+    }
+    const den = join(folder, secretFiles.den);
+    const file = await statOf(den);
+    const isUnreadable = isRoot && file !== undefined && file.uid !== 1000;
+    return { paths, den: isUnreadable ? den : undefined };
+  }
+  return {
+    id: "protect",
+    title: "Protect the secrets",
+    needed: async () => {
+      const { paths, den } = await wrong();
+      return [
+        ...paths.map((path) => `Let only root open ${path}`),
+        ...(den ? [`Let SnakeDen read ${den}`] : []),
+      ];
+    },
+    apply: async () => {
+      const { paths, den } = await wrong();
+      for (const path of paths) {
+        await chmod(path, 0o700);
+        if (isRoot) await chown(path, 0, 0);
+      }
+      if (!den) return;
+      await chmod(den, 0o600);
+      await giveToApp(den);
+    },
+  };
+}
+
+function statOf(path: string) {
+  return stat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
 }
 
 /** Nobody ever sees half a file, also when the power fails. */

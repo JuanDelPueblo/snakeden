@@ -1,3 +1,4 @@
+import { mkdir } from "node:fs/promises";
 import { connect as connectTls } from "node:tls";
 import { Problem } from "../core/drivers.ts";
 import { parseGithub } from "../core/machine-list.ts";
@@ -471,6 +472,8 @@ export function startPart(
       if (await isInterrupted()) {
         await updatePart(part, { folder, host, say, file: path });
       }
+      // Docker would make it for Komodo's own backups, but open to everyone.
+      await mkdir(`${folder}/backups`, { recursive: true, mode: 0o700 });
       if (!(await upToDate(host, path))) await up(host, path);
       await markRunning(host, folder, part, path);
     },

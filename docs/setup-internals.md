@@ -31,6 +31,8 @@ A step has no memory of its own. It looks at what is there, so a run that was in
 | `/etc/sysctl.d/90-snakeden.conf`          | Only with Tailscale: lets Traefik start before Tailscale has its address                               |
 | `/etc/komodo/`                            | The folder in which Periphery works                                                                    |
 
+Only root can open the folders `secrets` and `backups`. Every run checks this, because a folder that someone puts back from a copy often has other rights.
+
 Secrets never go into the config repo. The Compose files name their secret files by their full path.
 
 The den gets its file as a mount, and `DEN_SECRETS` names the path inside the container. Komodo shows the environment of a container to everyone who may see the app there, but not the content of a mounted file. Periphery doesn't mount the secrets.
