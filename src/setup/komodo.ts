@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { Types } from "komodo_client";
 import { Problem } from "../core/drivers.ts";
@@ -161,13 +161,15 @@ export function komodoSteps(
               : `Setup couldn't create an API key in Komodo. Look at the log of the container ${core}. The command said: ${lastLines(text, 5)}`,
           );
         }
-        await writeSecrets(
-          folder,
-          secretFiles.komodoAdmin,
-          parseKey(result.out),
-        );
+        const made = parseKey(result.out);
+        await writeSecrets(folder, secretFiles.komodoAdmin, made);
         const user = await komodo.userOf(url, secretFiles.komodoAdmin);
         if (!user?.admin) {
+          // It would work forever, and its owner knows nothing of it. Only the key can remove itself.
+          await connect(url, made.KOMODO_KEY, made.KOMODO_SECRET)
+            .auth.manage("DeleteApiKey", { key: made.KOMODO_KEY })
+            .catch(() => {});
+          await rm(join(folder, secretFiles.komodoAdmin), { force: true });
           throw new Problem(
             `The user "${username}" isn't an active administrator in Komodo. Set SNAKEDEN_KOMODO_ADMIN to the name of one.`,
           );

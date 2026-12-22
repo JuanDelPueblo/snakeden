@@ -12,7 +12,7 @@ import {
   serverName,
 } from "./komodo.ts";
 import { secretFiles } from "./layout.ts";
-import { writeSecrets } from "./secrets.ts";
+import { readSecrets, writeSecrets } from "./secrets.ts";
 import { apply, plan } from "./steps.ts";
 import type { NewAnswers, Setup } from "./types.ts";
 
@@ -146,6 +146,10 @@ function startKomodo() {
         return Response.json(
           state.users.find((user) => user.username === username),
         );
+      }
+      if (pathname === "/auth/manage/DeleteApiKey") {
+        delete state.keys[((await request.json()) as Fields).key];
+        return Response.json({});
       }
       const [, kind, type = ""] = pathname.split("/");
       if (kind !== "read" && type !== "RefreshStackCache") {
@@ -298,6 +302,16 @@ test("never puts a key or a token into a command", async () => {
 test("asks for the administrator when Komodo doesn't know the user", async () => {
   komodo.state.username = "gone";
   await expect(run()).rejects.toThrow(/no user "gone".*SNAKEDEN_KOMODO_ADMIN/);
+});
+
+test("leaves no key behind for someone who isn't an administrator", async () => {
+  const { state } = komodo;
+  state.users.push({ ...id("u3"), username: "guest", enabled: true });
+  await expect(run({ komodoAdmin: "guest" })).rejects.toThrow(
+    'The user "guest" isn\'t an active administrator',
+  );
+  expect(state.keys).toEqual({});
+  expect(await readSecrets(folder, secretFiles.komodoAdmin)).toEqual({});
 });
 
 test("replaces a key that Komodo refuses, and tries it only once", async () => {
