@@ -96,7 +96,7 @@ test("a change whose answer got lost isn't called failed", async () => {
   const change = () => changeApp(client, app(), "restart", progress);
   await expect(change()).rejects.toThrow("Check the result");
   // Now nobody even takes the request, so it is certain that nothing happens.
-  await expect(change()).rejects.toThrow("Couldn't restart Jellyfin.");
+  await expect(change()).rejects.toThrow("Komodo doesn't answer.");
 });
 
 test("a change that worked stays one when Komodo has a problem right after it", async () => {

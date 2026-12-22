@@ -1,4 +1,4 @@
-import type { Usage } from "@/core/types.ts";
+import type { Usage, Vm } from "@/core/types.ts";
 
 /** The device's own English if it has one, so that times look the way the person is used to. */
 const locale = navigator.language?.startsWith("en") ? navigator.language : "en";
@@ -31,6 +31,14 @@ function formatSize(bytes: number, base: number): string {
   }).format(value);
 }
 
+/** For example "2 processors, 4 GB of memory". */
+export function formatVmSize({
+  cpus,
+  memoryBytes,
+}: Pick<Vm, "cpus" | "memoryBytes">): string {
+  return `${cpus} ${cpus === 1 ? "processor" : "processors"}, ${formatMemory(memoryBytes)} of memory`;
+}
+
 /** From 0 to 1, as a whole percentage. */
 export function formatPercent(share: number): string {
   return new Intl.NumberFormat(locale, { style: "percent" }).format(share);
@@ -50,6 +58,16 @@ export function formatDate(iso: string): string {
 export function formatTime(iso: string): string {
   return new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(
     new Date(iso),
+  );
+}
+
+/**
+ * A schedule comes in words with a time such as "03:00". This writes the time the way every other one
+ * on the page looks.
+ */
+export function formatSchedule(schedule: string): string {
+  return schedule.replace(/\b([01]\d|2[0-3]):([0-5]\d)\b/g, (time) =>
+    formatTime(`2000-01-01T${time}`),
   );
 }
 

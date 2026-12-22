@@ -9,6 +9,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import { useId } from "react";
+import { describeChange } from "@/core/change-words.ts";
 import type { ConfigChange, ConfigSource } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
@@ -18,12 +19,11 @@ import { EmptyState, ProblemNote } from "@/web/components/notes.tsx";
 import { OperationProgress } from "@/web/components/operation-progress.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
-import { SectionCard } from "@/web/components/section-card.tsx";
+import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { useDen, useRunningOperation } from "@/web/live.ts";
-import { describeResult } from "@/web/operations.ts";
 import { parseDiff } from "./diff.ts";
 import { DiffView } from "./diff-view.tsx";
 
@@ -67,12 +67,12 @@ export default function ConfigScreen() {
       />
       {!sources && <CardSkeleton cards={1} />}
       {sources?.length === 0 && (
-        <div className="rounded-2xl border bg-card">
+        <Card>
           <EmptyState
             icon={<GitCompareArrowsIcon />}
             title="No config from Git"
           />
-        </div>
+        </Card>
       )}
       <div className="flex flex-col gap-4">
         {sources
@@ -118,7 +118,7 @@ function Source({ source }: { source: ConfigSource }) {
       <div className="flex flex-col gap-3 px-4 pt-1 pb-3">
         {problem && <ProblemNote>{problem}</ProblemNote>}
         {!operation && lastOne?.problem && changes.length > 0 && (
-          <ProblemNote title={describeResult(lastOne)}>
+          <ProblemNote title={describeChange(lastOne)}>
             {lastOne.problem}
           </ProblemNote>
         )}
@@ -149,7 +149,7 @@ function Source({ source }: { source: ConfigSource }) {
               variant="outline"
               disabled={busy}
               onClick={() => check.run({ id })}
-              aria-label={`Check ${name} for changes`}
+              aria-label={`Check for changes in ${name}`}
             >
               {check.pending ? <Spinner /> : <RefreshCwIcon />}
               Check for changes
@@ -206,7 +206,7 @@ function Change({
 
   if (lines.length === 0) {
     return (
-      <li className={cn("flex min-h-12 items-center gap-3 px-4 py-2", look)}>
+      <li className={cn("flex min-h-14 items-center gap-3 px-4 py-2.5", look)}>
         {icon}
         <div className="min-w-0 [overflow-wrap:anywhere]">
           <p className="font-medium">{title}</p>
@@ -256,15 +256,14 @@ function summary(changes: ConfigChange[]): string {
 }
 
 function askToApply({ id, name, commit, changes }: ConfigSource) {
-  const removals = changes.filter(({ kind }) => kind === "remove").length;
   confirm({
     title:
       changes.length === 1
         ? `Apply 1 change from ${name}?`
         : `Apply ${changes.length} changes from ${name}?`,
     details: <Agreement changes={changes} />,
-    action: removals > 0 ? `Apply and remove ${removals}` : "Apply changes",
-    destructive: removals > 0,
+    action: "Apply changes",
+    destructive: changes.some(({ kind }) => kind === "remove"),
     run: () =>
       send("/api/config/apply", {
         id,

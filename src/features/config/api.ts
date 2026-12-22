@@ -8,10 +8,7 @@ export function configApi({ state, operations }: Den): Api {
   function findSource(body: Record<string, unknown>) {
     const found = state.find("configSources", textField(body, "id"));
     if (!found) {
-      throw new Problem(
-        "This config doesn't exist anymore. Go back to config changes.",
-        404,
-      );
+      throw new Problem("This config doesn't exist anymore.", 404);
     }
     return found;
   }
@@ -46,7 +43,7 @@ export function configApi({ state, operations }: Den): Api {
           !source.changes.every(({ id, kind }) => seen.has(`${kind} ${id}`))
         ) {
           throw new Problem(
-            "There are other changes by now. Look at them, then apply again.",
+            "There are other changes by now. Look at them and apply again.",
             409,
           );
         }

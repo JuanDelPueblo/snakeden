@@ -38,9 +38,16 @@ function Shell() {
   const [paletteWanted, setPaletteWanted] = useState(false);
   if (searching && !paletteWanted) setPaletteWanted(true);
 
-  // Loaded ahead of time, so that no letter typed right after Ctrl+K gets lost.
+  // There ahead of time, so that no letter typed right after Ctrl+K gets lost.
   useEffect(() => {
-    const timer = setTimeout(() => loadPalette().catch(() => {}), 1000);
+    const timer = setTimeout(
+      () =>
+        loadPalette().then(
+          () => setPaletteWanted(true),
+          () => {},
+        ),
+      1000,
+    );
     return () => clearTimeout(timer);
   }, []);
 

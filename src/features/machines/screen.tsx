@@ -1,7 +1,8 @@
-import { BoxesIcon, HardDriveIcon } from "lucide-react";
+import { BoxesIcon, HardDriveIcon, MonitorIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useParams } from "wouter";
 import type { App, Machine, Pool, Vm } from "@/core/types.ts";
+import { describeApp } from "@/web/apps.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState, LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
@@ -13,11 +14,16 @@ import { ShowMore } from "@/web/components/show-more.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
-import { formatDate, formatMemory } from "@/web/format.ts";
+import { formatDate, formatVmSize } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, machinePath, poolPath, vmPath } from "@/web/paths.ts";
-import { useOutdated, useProblems } from "@/web/problems.ts";
+import {
+  type Outdated,
+  poolLevel,
+  useOutdated,
+  useProblems,
+} from "@/web/problems.ts";
 
 export default function MachineScreen() {
   const { machine: id } = useParams<{ machine: string }>();
@@ -75,7 +81,11 @@ export default function MachineScreen() {
             <div className="flex min-w-0 flex-col gap-4">
               <InUse machine={machine} />
               <Pools pools={pools?.filter(isHere) ?? []} seen={seen} />
-              <Vms vms={vms?.filter(isHere) ?? []} seen={seen} />
+              <Vms
+                vms={vms?.filter(isHere) ?? []}
+                seen={seen}
+                outdated={outdated}
+              />
             </div>
             <Apps apps={apps?.filter(isHere)} isOffline={isOffline} />
           </div>
@@ -105,7 +115,7 @@ function Summary({
   }
   return startedAt ? (
     <>
-      Online, started {formatDate(startedAt)} (<RelativeTime at={startedAt} />)
+      Online, started <RelativeTime at={startedAt} />
     </>
   ) : (
     "Online"
@@ -116,13 +126,14 @@ function InUse({ machine }: { machine: Machine }) {
   const { online, cpuUse, memory, disk } = machine;
   if (cpuUse === undefined && !memory && !disk) return null;
   const isOld = online === false;
+  // How busy it once was says nothing.
+  if (isOld && !disk) return null;
   return (
     <SectionCard
       title="In use"
       description={isOld && "Before the machine went offline"}
     >
       <div className="grid gap-4">
-        {/* How busy it once was says nothing. */}
         {cpuUse !== undefined && !isOld && (
           <UsageBar label="Processor" value={cpuUse} />
         )}
@@ -138,46 +149,67 @@ function Pools({ pools, seen }: { pools: Pool[]; seen: ReactNode }) {
   return (
     <SectionCard title="Storage" description={seen} padded={false}>
       <List>
-        {pools.map(({ id, name, usage, condition }) => (
-          <ListRow
-            key={id}
-            href={poolPath(id)}
-            icon={
-              condition === "healthy" ? (
-                <HardDriveIcon
-                  aria-hidden
-                  className="size-5 shrink-0 text-muted-foreground"
-                />
-              ) : (
-                <>
-                  <LevelIcon level="warning" className="size-5" />
-                  <span className="sr-only">Needs attention</span>
-                </>
-              )
-            }
-            title={<UsageBar label={name} usage={usage} />}
-          />
-        ))}
+        {pools.map((pool) => {
+          const level = poolLevel(pool);
+          return (
+            <ListRow
+              key={pool.id}
+              href={poolPath(pool.id)}
+              icon={
+                level ? (
+                  <>
+                    <LevelIcon level={level} className="size-5" />
+                    <span className="sr-only">Needs attention</span>
+                  </>
+                ) : (
+                  <HardDriveIcon
+                    aria-hidden
+                    className="size-5 shrink-0 text-muted-foreground"
+                  />
+                )
+              }
+              title={<UsageBar label={pool.name} usage={pool.usage} />}
+            />
+          );
+        })}
       </List>
     </SectionCard>
   );
 }
 
-function Vms({ vms, seen }: { vms: Vm[]; seen: ReactNode }) {
+function Vms({
+  vms,
+  seen,
+  outdated,
+}: {
+  vms: Vm[];
+  seen: ReactNode;
+  outdated?: Outdated;
+}) {
   if (vms.length === 0) return null;
   return (
     <SectionCard title="VMs" description={seen} padded={false}>
       <ShowMore items={vms} limit={6} what="VMs">
         {(shown) => (
           <List>
-            {shown.map(({ id, name, state, memoryBytes }) => (
+            {shown.map((vm) => (
               <ListRow
-                key={id}
-                href={vmPath(id)}
-                title={name}
-                detail={`${formatMemory(memoryBytes)} of memory`}
+                key={vm.id}
+                href={vmPath(vm.id)}
+                icon={
+                  <MonitorIcon
+                    aria-hidden
+                    className="size-5 shrink-0 text-muted-foreground"
+                  />
+                }
+                title={vm.name}
+                detail={formatVmSize(vm)}
                 trailing={
-                  <StateBadge state={state} isOld={seen !== undefined} />
+                  <StateBadge
+                    state={vm.state}
+                    isOffline={outdated?.reason === "offline"}
+                    isOld={outdated !== undefined}
+                  />
                 }
               />
             ))}
@@ -198,31 +230,22 @@ function Apps({
   if (!apps) return <CardSkeleton cards={1} />;
   const sorted = apps.toSorted((a, b) => a.name.localeCompare(b.name));
   return (
-    <SectionCard
-      title="Apps"
-      description={
-        isOffline &&
-        apps.length > 0 &&
-        "Can't be seen while the machine is offline"
-      }
-      padded={false}
-    >
+    <SectionCard title="Apps" padded={false}>
       {apps.length === 0 && (
         <EmptyState icon={<BoxesIcon />} title="No apps on this machine" />
       )}
       <ShowMore items={sorted} limit={10} what="apps">
         {(shown) => (
           <List>
-            {shown.map(({ id, name, icon, description, state }) => (
+            {shown.map((app) => (
               <ListRow
-                key={id}
-                href={appPath(id)}
-                icon={<AppIcon name={name} src={icon} />}
-                title={name}
-                detail={description}
+                key={app.id}
+                href={appPath(app.id)}
+                icon={<AppIcon name={app.name} src={app.icon} />}
+                title={app.name}
+                detail={describeApp(app)}
                 trailing={
-                  state !== "running" &&
-                  !isOffline && <StateBadge state={state} />
+                  <StateBadge state={app.state} isOffline={isOffline} />
                 }
               />
             ))}

@@ -44,11 +44,11 @@ type Statistics = {
 };
 
 const parts = {
-  facts: "Its start time",
-  tasks: "Backup tasks",
-  storage: "Storage",
-  vms: "Virtual machines",
-  alerts: "Alerts",
+  facts: "the start time",
+  tasks: "backup tasks",
+  storage: "storage",
+  vms: "VMs",
+  alerts: "alerts",
 };
 type Part = keyof typeof parts;
 
@@ -225,7 +225,7 @@ export function createReader(
           machineId: machine.id,
           source,
           level: "warning" as const,
-          title: `${parts[name]} on ${machine.name} couldn't be read`,
+          title: `Couldn't load ${parts[name]} on ${machine.name}`,
           text: `What is shown may be old. ${reason}`,
           since,
         })),

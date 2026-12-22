@@ -20,7 +20,7 @@ test("a tile opens its app in a new tab, and its details have their own control"
 
   if (isMobile) {
     const box = await details.boundingBox();
-    expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(40);
+    expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(44);
     await details.tap();
   } else {
     await tile.focus();
@@ -64,9 +64,9 @@ test("an offline machine is one problem and says since when", async ({
 }) => {
   await logIn(page);
   await expect(page.getByText(/^\d problems need attention$/)).toBeVisible();
-  const problems = page.getByRole("region", { name: "Problems" });
+  const problems = page.getByRole("list", { name: "Problems" });
   await expect(problems.getByRole("link").first()).toHaveText(
-    "A disk in fast has failed",
+    "Workshop server is offline",
   );
   await expect(problems.getByText("OctoPrint")).toHaveCount(0);
 

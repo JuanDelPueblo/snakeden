@@ -1,6 +1,7 @@
 import {
   ActivityIcon,
   BoxesIcon,
+  GitCompareArrowsIcon,
   HardDriveIcon,
   HouseIcon,
   type LucideIcon,
@@ -74,6 +75,13 @@ export const settingsSection: Section = {
   href: "/settings",
   label: "Settings",
   icon: SettingsIcon,
+};
+
+/** The header leads there while there is something to apply. At other times the search does. */
+export const configSection: Section = {
+  href: "/config",
+  label: "Config changes",
+  icon: GitCompareArrowsIcon,
 };
 
 /** What a phone's bottom bar has room for. The rest is under "More". */

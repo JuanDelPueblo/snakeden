@@ -94,7 +94,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     // Komodo waits a few seconds before it sends an alert.
     for (const title of [
       "Komodo doesn't know Attic",
-      "Cloud server doesn't answer",
+      "Cloud server is offline",
       "Photos isn't healthy",
     ]) {
       await until(`the alert "${title}"`, async () =>
@@ -152,7 +152,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     const start = steps();
     await den.driver.changeApp("home-server/paperless", "start", start);
     expect(start.titles).toEqual([
-      "Starting the app",
+      "Starting",
       "Checking that it keeps running",
     ]);
     await den.appIs("paperless", "running", 3);
@@ -193,7 +193,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       steps(),
     );
     expect(await problemOf(missing)).toMatch(
-      /^Couldn't start Missing\. .*dentest-missing:latest: not found$/,
+      /dentest-missing:latest: not found$/,
     );
   }, 60_000);
 
@@ -256,8 +256,8 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     await den.driver.runAutomation("procedure/nightly-restart", run);
     expect(run.titles).toEqual(["Starting", "Wait a moment", "Restart clock"]);
     for (const id of ["action/check-certificates", "procedure/weekly-check"]) {
-      expect(await problemOf(den.driver.runAutomation(id, steps()))).toEndWith(
-        "failed. The certificate ends in 3 days",
+      expect(await problemOf(den.driver.runAutomation(id, steps()))).toBe(
+        "The certificate ends in 3 days",
       );
     }
   }, 30_000);

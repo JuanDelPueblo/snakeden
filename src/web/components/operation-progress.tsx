@@ -1,9 +1,15 @@
 import { cn } from "cn";
-import { CircleCheckIcon, CircleIcon, CircleXIcon } from "lucide-react";
+import {
+  CircleCheckIcon,
+  CircleIcon,
+  CircleSlashIcon,
+  CircleXIcon,
+} from "lucide-react";
+import { describeChange } from "@/core/change-words.ts";
 import type { Operation, OperationStep } from "@/core/types.ts";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
-import { describeResult, took } from "@/web/operations.ts";
+import { took } from "@/web/operations.ts";
 
 const words: Record<OperationStep["status"], string> = {
   waiting: "waiting",
@@ -14,17 +20,13 @@ const words: Record<OperationStep["status"], string> = {
 
 /** The steps of a change while it runs, and how it ended. */
 export function OperationProgress({ operation }: { operation: Operation }) {
-  const { status, steps, title, problem } = operation;
-  const running = status === "running";
+  const { status, steps, problem } = operation;
   return (
     <div className="flex flex-col gap-3">
       <p role="status" className="flex items-center gap-2 font-medium">
-        {running && <Spinner className="text-primary" />}
-        {status === "succeeded" && (
-          <CircleCheckIcon aria-hidden className="size-4 text-primary" />
-        )}
+        <OperationIcon status={status} isNews />
         <span className="min-w-0">
-          {running ? title : describeResult(operation)}
+          {describeChange(operation)}
           {status === "succeeded" && (
             <span className="font-normal text-muted-foreground">
               {" "}
@@ -35,12 +37,34 @@ export function OperationProgress({ operation }: { operation: Operation }) {
       </p>
       <OperationSteps steps={steps} />
       {/* While it runs, this says that it takes longer than expected. */}
-      {problem && (
-        <ProblemNote level={running ? "warning" : "critical"}>
-          {problem}
-        </ProblemNote>
-      )}
+      {problem && <ProblemNote>{problem}</ProblemNote>}
     </div>
+  );
+}
+
+/** How a change went. Success is only worth a colour right after it. */
+export function OperationIcon({
+  status,
+  isNews = false,
+}: Pick<Operation, "status"> & { isNews?: boolean }) {
+  if (status === "running") return <Spinner className="text-primary" />;
+  const Icon = {
+    succeeded: CircleCheckIcon,
+    failed: CircleXIcon,
+    interrupted: CircleSlashIcon,
+  }[status];
+  return (
+    <Icon
+      aria-hidden
+      className={cn(
+        "size-4 shrink-0",
+        status !== "succeeded"
+          ? "text-warning"
+          : isNews
+            ? "text-primary"
+            : "text-muted-foreground",
+      )}
+    />
   );
 }
 
@@ -48,7 +72,7 @@ export function OperationProgress({ operation }: { operation: Operation }) {
 export function OperationSteps({ steps }: Pick<Operation, "steps">) {
   if (steps.length === 0) return null;
   return (
-    <ol className="flex flex-col gap-2 pl-0.5">
+    <ol className="flex flex-col gap-2">
       {steps.map((step, index) => (
         <li key={index} className="flex items-start gap-2">
           <StepIcon status={step.status} />
@@ -81,7 +105,7 @@ function StepIcon({ status }: { status: OperationStep["status"] }) {
       aria-hidden
       className={cn(
         "mt-0.5 size-4 shrink-0 text-muted-foreground",
-        status === "failed" && "text-destructive",
+        status === "failed" && "text-warning",
       )}
     />
   );

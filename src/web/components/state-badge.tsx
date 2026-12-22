@@ -4,6 +4,7 @@ import {
   CircleDashedIcon,
   ContrastIcon,
   CircleStopIcon,
+  CloudOffIcon,
   LoaderCircleIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -26,29 +27,38 @@ const looks = {
   unknown: { label: "Unknown", icon: CircleDashedIcon, tone: "" },
 } satisfies Record<RunState, object>;
 
-/** The state of an app, a service or a VM: a shape, a word and, only if it needs attention, a colour. */
+/**
+ * The state of an app, a service or a VM: a shape, a word and, only if it needs attention, a colour.
+ * On a machine that is offline, nothing has a state of its own.
+ */
 export function StateBadge({
   state,
-  label,
+  isOffline = false,
   isOld = false,
   iconOnly = false,
   className,
 }: {
   state: RunState;
-  /** A better word than the usual one, where the page knows more. */
-  label?: string;
+  /** Set when its machine is offline. */
+  isOffline?: boolean;
   /** Set when nobody knows whether it's still like this. */
   isOld?: boolean;
   /** Leaves the word to screen readers, where there is only room for the shape. */
   iconOnly?: boolean;
   className?: string;
 }) {
-  const { icon: Icon, tone } = looks[isOld ? "unknown" : state];
+  const { icon: Icon, tone } = isOffline
+    ? { icon: CloudOffIcon, tone: "" }
+    : looks[isOld ? "unknown" : state];
   const usual = looks[state].label;
-  const word =
-    isOld && state !== "unknown" ? `Was ${usual.toLowerCase()}` : usual;
+  const word = isOffline
+    ? "Offline"
+    : isOld && state !== "unknown"
+      ? `Was ${usual.toLowerCase()}`
+      : usual;
+  const isKnown = !isOffline && !isOld;
   const needsAttention =
-    !isOld && (state === "partial" || state === "unhealthy");
+    isKnown && (state === "partial" || state === "unhealthy");
   return (
     <span
       className={cn(
@@ -64,10 +74,10 @@ export function StateBadge({
         className={cn(
           "size-4 shrink-0",
           tone,
-          state === "starting" && !isOld && "animate-spin",
+          state === "starting" && isKnown && "animate-spin",
         )}
       />
-      <span className={iconOnly ? "sr-only" : undefined}>{label ?? word}</span>
+      <span className={iconOnly ? "sr-only" : undefined}>{word}</span>
     </span>
   );
 }

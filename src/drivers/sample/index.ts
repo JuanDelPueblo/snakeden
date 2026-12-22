@@ -156,7 +156,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
       const machine = homelab.machines.find(({ id }) => id === app.machineId);
       if (machine?.online === false) {
         throw new Problem(
-          `${machine.name} is offline, so the logs of ${app.name} can't be read. Turn it on and try again.`,
+          `${machine.name} is offline, so its logs can't be loaded. Turn it on and try again.`,
         );
       }
       let index = newestLine();
@@ -252,7 +252,7 @@ function storageDriver(homelab: Homelab, wait: Wait): VmsDriver {
     async changeVm(vmId, action, progress) {
       const vm = homelab.vms.find((one) => one.id === vmId);
       if (!vm) {
-        throw new Problem("This virtual machine doesn't exist anymore.", 404);
+        throw new Problem("This VM doesn't exist anymore.", 404);
       }
       if (action !== "start") {
         progress.step("Shutting down");

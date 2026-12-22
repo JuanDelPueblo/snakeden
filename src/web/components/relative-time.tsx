@@ -31,14 +31,15 @@ export function useNow(): number {
   return useSyncExternalStore(subscribe, () => now);
 }
 
-/** "5 min ago" that stays right. The full date is in the tooltip. */
+/** "5 min ago" that stays right. The full date is in the tooltip, for whoever has a mouse. */
 export function RelativeTime({ at }: { at: string }) {
   const current = useNow();
   const time = Date.parse(at);
   // The clock of the den can be a little ahead of this one.
   const slightlyAhead = time > current && time - current < 15_000;
   return (
-    <time dateTime={at} title={formatDate(at)}>
+    // It changes by itself, which is no reason to interrupt a screen reader.
+    <time aria-live="off" dateTime={at} title={formatDate(at)}>
       {formatRelative(slightlyAhead ? current : time, current)}
     </time>
   );

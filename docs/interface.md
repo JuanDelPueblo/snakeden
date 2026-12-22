@@ -26,7 +26,7 @@ Use `useParams` from wouter for the parts of an address. Use `appPath`, `vmPath`
 
 A screen does not deal with lost connections. The shell says that the connection is lost and how old the values are.
 
-`useProblems()` lists what is wrong now, most serious first, with the page where each problem can be looked into. It has more than the alerts, for example failed automations. One cause gives one entry: an offline machine takes the place of everything that follows from it, and an alert takes the place of the state it is about. Use it wherever problems are shown or counted, so that all pages agree. The badge in the navigation counts the same list. Unread messages alone only give it a dot.
+`useProblems()` lists what is wrong now, most serious first. One cause gives one entry: an offline machine takes the place of everything that follows from it, and an alert takes the place of the state it is about. Use it wherever problems are shown or counted, so that Home, Activity and the badge in the navigation always agree. It has more than the alerts, for example failed automations. Unread messages alone only give the badge a dot.
 
 ## Change something
 
@@ -35,27 +35,36 @@ A screen does not deal with lost connections. The shell says that the connection
 - `load(path)` reads what isn't part of the live state, such as older operations.
 - `send(path, body)` is for everything else. It throws a `Problem` with a sentence for people.
 
-When the reply is an operation, a toast tells how it ended, whatever screen the person is on. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `OperationProgress` to show the steps, and disable the buttons meanwhile.
+When the reply is an operation, a toast tells how it ended, whatever screen the person is on. Only the page of the app or VM itself shows the result in its place. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `StateCard` or `OperationProgress` to show the steps, and disable the buttons meanwhile. `describeChange(operation)` says how a change ended, in the same words everywhere.
 
 ## Choose a component
 
-| For                                       | Use                                                             |
-| ----------------------------------------- | --------------------------------------------------------------- |
-| A group with a heading                    | `SectionCard`                                                   |
-| Things of the same kind                   | `List` with `ListRow`, in a `SectionCard` with `padded={false}` |
-| The state of an app, a service or a VM    | `StateBadge`                                                    |
-| Space, memory or processor use            | `UsageBar` with `usage`, `memory` or `value`                    |
-| A moment                                  | `RelativeTime`                                                  |
-| The picture of an app or bookmark         | `AppIcon`                                                       |
-| Something wrong, next to what it is about | `ProblemNote`                                                   |
-| Everything that is wrong now              | `ProblemList` with `useProblems()`                              |
-| Values that nothing reads anymore         | `OutdatedNote` with `useOutdated(machineId)`                    |
-| A list that can get long                  | `ShowMore`                                                      |
-| The result of something the person did    | `toast.add`                                                     |
-| A list with nothing in it                 | `EmptyState`                                                    |
-| A row that opens to show more below it    | `ExpandableRow`                                                 |
-| An address whose app or machine is gone   | `NotFoundScreen`                                                |
-| Sizes, dates and durations in a sentence  | The functions in `src/web/format.ts`                            |
+| For                                          | Use                                              |
+| -------------------------------------------- | ------------------------------------------------ |
+| A group with a heading                       | `SectionCard`                                    |
+| One list or an empty page without a heading  | `Card`                                           |
+| Things of the same kind                      | `List` with `ListRow`, in a card without padding |
+| When something in a row happened             | `RowTime` in `trailing`                          |
+| A row that opens to show more below it       | `ExpandableRow`                                  |
+| A list that can get long                     | `ShowMore`                                       |
+| Typing to narrow or search a list            | `SearchField`                                    |
+| Narrowing a list to one of several things    | `Choice`                                         |
+| Narrowing a list with a single button        | `FilterButton`                                   |
+| A list with nothing in it                    | `EmptyState`                                     |
+| The state of an app, a service or a VM       | `StateBadge`                                     |
+| The first card on the page of an app or a VM | `StateCard` with `Fact` entries                  |
+| What was last done to an app or a VM         | `RecentChanges`                                  |
+| A change in a list of changes                | `OperationRow`                                   |
+| Space, memory or processor use               | `UsageBar` with `usage`, `memory` or `value`     |
+| A moment                                     | `RelativeTime`                                   |
+| The picture of an app or bookmark            | `AppIcon`                                        |
+| A link in text to a page of the app          | `TextLink`                                       |
+| Something wrong, next to what it is about    | `ProblemNote`                                    |
+| Everything that is wrong now                 | `ProblemList` with `useProblems()`               |
+| Values that nothing reads anymore            | `OutdatedNote` with `useOutdated(machineId)`     |
+| The result of something the person did       | `toast.add`                                      |
+| An address whose app or machine is gone      | `NotFoundScreen`                                 |
+| Sizes, dates and durations in a sentence     | The functions in `src/web/format.ts`             |
 
 `src/web/components/ui` holds components from [shadcn/ui](https://ui.shadcn.com) in the `base-nova` style, which builds on Base UI. Add one with `bunx shadcn add <name>`. Some have local changes, such as larger buttons for fingers, so do not overwrite them.
 
@@ -63,11 +72,17 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 
 - The colours are in [`src/web/styles.css`](../src/web/styles.css) and have names for their purpose. Use `text-muted-foreground`, never `text-gray-500`.
 - Green marks the main action, the current section and a good result. Amber and red are only for what needs attention, so a healthy homelab looks quiet.
+- Red is for what is critical, such as a failed disk, and for the button that stops or removes something. Everything else that is wrong is amber, also a change that failed. What went well some time ago is grey.
 - Colour never carries a meaning alone. An icon or a word says the same.
 - Screens work from 320 px wide. The sidebar gives way to the bottom bar below 768 px. Check long names and 200% zoom.
+- Lay out a row by the width of its card with container queries such as `@3xl:`, not by the width of the window. With the sidebar open, a tablet has less room for a row than its window suggests.
+- Nothing depends on hovering. A tooltip may only repeat or refine what is already there.
+- Everything that can be tapped answers on at least 44 by 44 pixels on a touch screen. The components in `ui` do this by themselves, some of them with an invisible edge.
 - Everything works with the keyboard. A button with only an icon has an `aria-label` that names what it acts on.
 
 A panel that stays open next to the page, like the logs of an app, sets the CSS variable `--docked-panel` on the root element to its width. The shell then leaves that room free.
+
+Many app icons are black, so `AppIcon` puts them on a light plate in the dark theme. It can only look at the colours of a picture whose site allows that (CORS). The others get a thin light edge.
 
 The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `src/web/components/mark.tsx` and run `bun scripts/make-icons.ts`.
 
@@ -77,6 +92,7 @@ The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `s
 - Never use words from Komodo or TrueNAS, or words about infrastructure. The words that SnakeDen uses are in [Architecture](architecture.md#fewer-concepts-than-the-tools-underneath).
 - Name a button with a verb and an object: "Restart app". In a row of actions for one named thing the verb is enough, if the accessible name has the object.
 - Start a toast with the fact and add one useful detail: "Jellyfin restarted", "Took 12 sec."
+- Give the same thing the same name everywhere. Values "couldn't be loaded", apps have "logs", and what a person does to an app or a VM is a "change".
 - In an error, say what failed and the one thing to do. Do not list causes.
 - Ask a question in a dialog and let the button name the action: "Stop Jellyfin?", "Stop app". Add a sentence only when the action cannot be undone or takes something else along.
 - In an empty state, say that it is empty and offer the action that fills it, if there is one.
@@ -93,7 +109,7 @@ While developing, the service worker runs but keeps nothing. Use `bun run build`
 
 ## Tests in a browser
 
-`bun run test:e2e` starts its own servers with the sample system and runs `e2e` on a desktop and a phone size. The tests for offline use and updates run against the built app. Install the browser once with `bunx playwright install chromium`.
+`bun run test:e2e` starts its own servers with the sample system and runs `e2e` on a desktop and a phone size. The tests for offline use and updates run against the built app. `accessibility.spec.ts` checks every page in both themes with [axe](https://github.com/dequelabs/axe-core) and measures what a finger can hit. Add the address of a new screen to its list. Install the browser once with `bunx playwright install chromium`.
 
 ## The logs of an app
 

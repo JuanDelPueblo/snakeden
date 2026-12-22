@@ -3,7 +3,7 @@ import { ProblemNote } from "@/web/components/notes.tsx";
 import { useNow } from "@/web/components/relative-time.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
-import { formatDay } from "@/web/format.ts";
+import { formatDate, formatDay, formatTime } from "@/web/format.ts";
 
 /** Entries that are already in order, with a heading for each day. */
 export function Days<T>({
@@ -28,6 +28,15 @@ export function Days<T>({
       <ul className="divide-y divide-border/70">{dayEntries.map(row)}</ul>
     </section>
   ));
+}
+
+/** The time of an entry. The heading above it has the day. */
+export function ClockTime({ at }: { at: string }) {
+  return (
+    <time dateTime={at} title={formatDate(at)}>
+      {formatTime(at)}
+    </time>
+  );
 }
 
 /** The end of a list that comes in pages. */
@@ -59,10 +68,10 @@ export function LoadMore({
   }
   if (!loadMore) return null;
   return (
-    <div className="border-t px-4 pt-2 pb-1">
+    <div className="border-t p-1.5">
       <Button
         variant="ghost"
-        className="w-full"
+        className="w-full text-muted-foreground"
         disabled={loading}
         onClick={loadMore}
       >

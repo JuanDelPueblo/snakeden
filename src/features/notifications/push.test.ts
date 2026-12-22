@@ -261,7 +261,7 @@ test("only the push services of browsers are accepted", async () => {
   await expect(den.push.register(elsewhere, "x")).rejects.toThrow("Use Chrome");
   const broken = service.subscribe("x");
   broken.keys.p256dh = Buffer.alloc(65, 4).toString("base64url");
-  await expect(den.push.register(broken, "x")).rejects.toThrow("broken");
+  await expect(den.push.register(broken, "x")).rejects.toThrow("can't be used");
   expect(den.push.devices()).toEqual([]);
 });
 

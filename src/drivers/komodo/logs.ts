@@ -66,7 +66,7 @@ export async function* followLogs(
       const error: unknown = failure.reason;
       failingSince ||= Date.now();
       if (first || !isPassing(error) || Date.now() - failingSince > 60_000) {
-        throw requestProblem(error, `Couldn't read the log of ${app.name}.`);
+        throw requestProblem(error, `Couldn't load the logs of ${app.name}.`);
       }
     }
     await sleep(pollEvery, signal);
@@ -169,7 +169,7 @@ export class TailReader {
     // While an app is updated, its containers are gone for a moment.
     if (/no such container/i.test(log.stderr)) return [];
     throw new Problem(
-      `This log can't be read. ${plainText(log.stderr).trim().slice(0, 300)}`,
+      `Couldn't load the logs. ${plainText(log.stderr).trim().slice(0, 300)}`,
     );
   }
 }

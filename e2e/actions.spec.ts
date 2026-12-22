@@ -11,10 +11,14 @@ test("a change shows its steps and then its result", async ({
   const question = page.getByRole("alertdialog", { name: `Stop ${name}?` });
   await question.getByRole("button", { name: "Stop app" }).click();
   await expect(question).toBeHidden();
-  await expect(page.getByText(`Stop ${name}`, { exact: true })).toBeVisible();
-  // On the page itself, and in a message for whoever has gone elsewhere by now.
-  await expect(page.getByText(`${name} stopped in`)).toBeVisible();
   await expect(
-    page.getByText(`${name} stopped`, { exact: true }),
+    page.getByText(`Stopping ${name}`, { exact: true }),
   ).toBeVisible();
+  await expect(page.getByText(`${name} stopped in`)).toBeVisible();
+
+  // Whoever has gone elsewhere by then hears about it there.
+  await page.getByRole("button", { name: "Start app" }).click();
+  await page.getByRole("link", { name: "Apps" }).last().click();
+  await expect(title(page, "Apps")).toBeVisible();
+  await expect(page.getByText(`${name} started`)).toBeVisible();
 });

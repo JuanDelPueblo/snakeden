@@ -4,6 +4,7 @@ import { Problem } from "@/core/drivers.ts";
 import { load, send } from "@/web/api.ts";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
+import { Card } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { formatDate } from "@/web/format.ts";
 import { useDen, useLive } from "@/web/live.ts";
@@ -84,7 +85,7 @@ function NotificationPage({ id }: { id: string }) {
         {problem || !connected ? (
           <ProblemNote>
             {problem?.message ??
-              "This notification can't be loaded without a connection."}
+              "Couldn't load this notification without a connection."}
           </ProblemNote>
         ) : (
           <CardSkeleton cards={1} />
@@ -104,9 +105,9 @@ function NotificationPage({ id }: { id: string }) {
         description={formatDate(notification.at)}
         back={back}
       />
-      <div className="max-w-3xl rounded-2xl border bg-card p-4 empty:hidden">
+      <Card className="max-w-3xl p-4">
         <NotificationContent notification={notification} />
-      </div>
+      </Card>
     </>
   );
 }

@@ -179,7 +179,7 @@ function judge(
   const bad = disks.filter((disk) => isBad(disk.status));
   const risk =
     bad.length > 0 && toleratesFailures === 0
-      ? " Losing one more disk could lose data."
+      ? " One more failed disk could lose data."
       : "";
 
   switch (pool.status) {
@@ -211,7 +211,7 @@ function judge(
     const percent = Math.floor(pool.scan?.percentage ?? 0);
     return {
       condition: "degraded",
-      problem: `The pool is copying data to a disk, ${percent}% done. Leave the machine running.${toleratesFailures === 0 ? " Until then, losing a disk could lose data." : ""}`,
+      problem: `The pool is copying data to a disk, ${percent}% done. Leave the machine running.${toleratesFailures === 0 ? " Until then, a failed disk could lose data." : ""}`,
     };
   }
   if (bad.length > 0) {

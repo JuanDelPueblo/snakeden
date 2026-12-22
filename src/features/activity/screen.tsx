@@ -2,6 +2,7 @@ import { cn } from "cn";
 import type { ReactNode } from "react";
 import { Link, useParams } from "wouter";
 import { PageHeader } from "@/web/components/page-header.tsx";
+import { Card } from "@/web/components/section-card.tsx";
 import { useDen } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { AttentionList } from "./attention-list.tsx";
@@ -17,14 +18,13 @@ export default function ActivityScreen() {
       <PageHeader title="Activity" />
       <div className="flex flex-col gap-4">
         <AttentionList />
-        <div className="rounded-2xl border bg-card pb-1.5">
+        <Card>
           <nav aria-label="Activity" className="mb-3 flex gap-5 border-b px-4">
             <Tab href="/activity" current={view === undefined}>
               Messages
               {unread > 0 && (
-                <span className="font-normal text-muted-foreground">
-                  {unread}
-                  <span className="sr-only"> unread</span>
+                <span className="text-sm font-normal text-muted-foreground">
+                  {unread} unread
                 </span>
               )}
             </Tab>
@@ -33,7 +33,7 @@ export default function ActivityScreen() {
             </Tab>
           </nav>
           {view === "history" ? <OperationList /> : <Inbox />}
-        </div>
+        </Card>
       </div>
     </>
   );

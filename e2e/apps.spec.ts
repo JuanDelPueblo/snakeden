@@ -102,7 +102,7 @@ test("a machine that is offline explains why nothing can be done", async ({
   await expect(page.getByText("Workshop server is offline")).toBeVisible();
   await expect(page.getByRole("button", { name: /app$/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Show logs" }).click();
-  await expect(page.getByRole("alert")).toContainText("can't be read");
+  await expect(page.getByRole("alert")).toContainText("can't be loaded");
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
 });
 

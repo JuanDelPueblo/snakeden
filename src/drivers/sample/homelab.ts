@@ -453,7 +453,7 @@ function pools(): Pool[] {
       name: "fast",
       condition: "degraded",
       problem:
-        "Disk nvme1n1 has failed. Your data is still there, but one more failed disk would lose it. Replace the disk.",
+        "Disk nvme1n1 has failed. Your data is still there, but one more failed disk could lose it. Replace the disk.",
       usage: { usedBytes: 0.72 * TB, totalBytes: 1.9 * TB },
       toleratesFailures: 0,
       disks: [
@@ -486,9 +486,9 @@ function alerts(): Alert[] {
       machineId: workshop,
       offline: true,
       source: "sample-apps",
-      level: "warning",
+      level: "critical",
       title: "Workshop server is offline",
-      text: "It stopped answering. Check that it has power and a network connection.",
+      text: "Check its power and network.",
       since: ago(26 * hour),
     },
     {
@@ -498,7 +498,7 @@ function alerts(): Alert[] {
       source: "sample-apps",
       level: "warning",
       title: "Paperless-ngx isn't healthy",
-      text: "It runs, but its own health check fails.",
+      text: "It runs, but not as it should. Its logs may say why.",
       since: ago(47 * minute),
     },
   ];
@@ -514,7 +514,7 @@ function storageAlerts(): Alert[] {
       source,
       level: "critical",
       title: "A disk in fast has failed",
-      text: "Replace nvme1n1. One more failed disk would lose data.",
+      text: "Replace nvme1n1. One more failed disk could lose data.",
       since: ago(5 * hour),
     },
     {

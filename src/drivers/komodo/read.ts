@@ -420,11 +420,9 @@ export function createReader(
       checkedAt.set(sync, new Date().toISOString());
     },
     knownApps: () => apps,
-    automationName(id: string) {
-      const found = automations.find((automation) => automation.id === id);
-      if (!found)
-        throw new Problem("This automation isn't there any more.", 404);
-      return found.name;
+    needAutomation(id: string) {
+      if (!automations.some((automation) => automation.id === id))
+        throw new Problem("This automation doesn't exist anymore.", 404);
     },
   };
 }

@@ -12,10 +12,7 @@ export function automationsApi({ state, operations }: Den): Api {
         const body = await readBody(request);
         const found = state.find("automations", textField(body, "id"));
         if (!found) {
-          throw new Problem(
-            "This automation doesn't exist anymore. Go back to automations.",
-            404,
-          );
+          throw new Problem("This automation doesn't exist anymore.", 404);
         }
         const { entry: automation, driver } = found;
         // Its schedule may have started it outside SnakeDen.

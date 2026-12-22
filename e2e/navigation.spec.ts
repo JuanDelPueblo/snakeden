@@ -26,6 +26,14 @@ test("details open from a list and lead back to it", async ({ page }) => {
   await expect(title(page, "Grafana")).toBeFocused();
   await page.goBack();
   await expect(title(page, "Apps")).toBeVisible();
+
+  // The link at the top leads to the list as it was left.
+  await page.getByRole("textbox", { name: "Filter apps" }).fill("charts");
+  await page.getByRole("link", { name: "Grafana" }).click();
+  await expect(title(page, "Grafana")).toBeFocused();
+  await page.getByRole("main").getByRole("link", { name: "Apps" }).click();
+  await expect(title(page, "Apps")).toBeFocused();
+  await expect(page.getByText("1 of 16 apps")).toBeVisible();
 });
 
 test("an address that leads nowhere says so", async ({ page }) => {

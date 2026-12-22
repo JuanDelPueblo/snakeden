@@ -23,16 +23,14 @@ export async function changeApp(
   if (!app.actions.includes(action)) {
     throw new Problem(`${app.name} can't do that right now.`, 409);
   }
-  const failure = `Couldn't ${action} ${app.name}.`;
-  const run = (start: () => Promise<Types.Update>) =>
-    finish(client, start, failure);
+  const run = (start: () => Promise<Types.Update>) => finish(client, start);
   const isStack = app.source === "stack";
   const stack = app.komodoName;
   const deployment = app.komodoName;
 
   switch (action) {
     case "stop":
-      progress.step("Stopping the app");
+      progress.step("Stopping");
       await run(() =>
         isStack
           ? client.execute("StopStack", { stack })
@@ -41,7 +39,7 @@ export async function changeApp(
       return;
 
     case "start":
-      progress.step("Starting the app");
+      progress.step("Starting");
       await run(() => {
         // "Start" only works on containers that exist. Deploying makes them.
         if (app.containers.length === 0) {
@@ -56,8 +54,8 @@ export async function changeApp(
       break;
 
     case "restart":
-      progress.step("Restarting the app");
-      if (app.runsKomodo) return restartKomodo(client, app, failure);
+      progress.step("Restarting");
+      if (app.runsKomodo) return restartKomodo(client, app);
       await run(() =>
         isStack
           ? client.execute("RestartStack", { stack })
@@ -97,17 +95,15 @@ export async function changeApp(
  * the result: after the restart it marks the change as failed because of a "Komodo shutdown". Here
  * that is the sign of success.
  */
-async function restartKomodo(client: Client, app: KnownApp, failure: string) {
+async function restartKomodo(client: Client, app: KnownApp) {
   const services = app.services
     .filter(({ image }) => !/\/komodo-periphery(:|@|$)/.test(image))
     .map(({ name }) => name);
-  const update = await follow(
-    client,
-    () => client.execute("RestartStack", { stack: app.komodoName, services }),
-    failure,
+  const update = await follow(client, () =>
+    client.execute("RestartStack", { stack: app.komodoName, services }),
   );
   if (!update.success && !endedByShutdown(update)) {
-    throw updateProblem(update, failure);
+    throw updateProblem(update);
   }
   // For its first seconds, Core doesn't know the state of anything.
   const end = Date.now() + longestSilence;
@@ -131,12 +127,11 @@ function endedByShutdown(update: Types.Update): boolean {
 export async function finish(
   client: Client,
   start: () => Promise<Types.Update>,
-  failure: string,
   onNews?: (update: Types.Update) => void,
 ): Promise<void> {
-  const update = await follow(client, start, failure, onNews);
+  const update = await follow(client, start, onNews);
   if (update.success) return;
-  throw updateProblem(await findCause(client, update), failure);
+  throw updateProblem(await findCause(client, update));
 }
 
 /** A procedure only says which other change failed. The reason is in that one. */
@@ -165,15 +160,13 @@ export async function lastFailure(
   const [last] = updates;
   if (!last) return undefined;
   const update = await client.read("GetUpdate", { id: last.id });
-  const { message } = updateProblem(await findCause(client, update), "");
-  return message.trim() || undefined;
+  return updateProblem(await findCause(client, update)).message;
 }
 
 /** Komodo answers at once with an "Update", its record of a change, and completes that later. */
 async function follow(
   client: Client,
   start: () => Promise<Types.Update>,
-  failure: string,
   onNews?: (update: Types.Update) => void,
 ): Promise<Types.Update> {
   let sent = false;
@@ -202,15 +195,14 @@ async function follow(
         { cause: error },
       );
     }
-    throw requestProblem(error, failure);
+    throw requestProblem(error);
   }
 }
 
-function updateProblem(update: Types.Update, failure: string): Problem {
+/** The page already names the change that failed, so this only says why. */
+function updateProblem(update: Types.Update): Problem {
   if (endedByShutdown(update)) {
-    return new Problem(
-      `${failure} Komodo itself restarted in the middle. Try again.`,
-    );
+    return new Problem("Komodo itself restarted in the middle. Try again.");
   }
   const text = update.logs
     .filter(({ success }) => !success)
@@ -218,11 +210,14 @@ function updateProblem(update: Types.Update, failure: string): Problem {
     .join("\n");
   if (/Resource is busy/.test(text)) {
     return new Problem(
-      `${failure} Something else is changing it right now. Try again when that is done.`,
+      "Something else is changing it right now. Try again when that is done.",
       409,
     );
   }
-  return new Problem(`${failure} ${usefulPart(text)}`.trim());
+  return new Problem(
+    usefulPart(text) ||
+      "Komodo gave no reason. Look for this change on the Komodo page.",
+  );
 }
 
 /** Finds the lines of a long command log that say what went wrong. */
@@ -325,24 +320,20 @@ async function crashProblem(
     .catch(() => undefined);
   const said = usefulPart(log?.stderr.trim() || log?.stdout || "");
   return new Problem(
-    `${app.name} started, but keeps stopping again. ${said ? `It says: ${said}` : "Look at its log."}`,
+    `${app.name} started, but keeps stopping again. ${said ? `It says: ${said}` : "Look at its logs."}`,
   );
 }
 
 export async function runAutomation(
   client: Client,
   id: string,
-  name: string,
   progress: Progress,
 ): Promise<void> {
   const [kind, komodoName = ""] = id.split(/\/(.*)/s);
-  const failure = `${name} failed.`;
   progress.step(kind === "action" ? "Running" : "Starting");
   if (kind === "action") {
-    await finish(
-      client,
-      () => client.execute("RunAction", { action: komodoName, args: {} }),
-      failure,
+    await finish(client, () =>
+      client.execute("RunAction", { action: komodoName, args: {} }),
     );
     return;
   }
@@ -350,7 +341,6 @@ export async function runAutomation(
   await finish(
     client,
     () => client.execute("RunProcedure", { procedure: komodoName }),
-    failure,
     (update) => {
       const stages = startedStages(update);
       for (const stage of stages.slice(known)) progress.step(stage);
