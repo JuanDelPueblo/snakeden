@@ -269,6 +269,38 @@ test("a commit that came after the person looked isn't accepted", async () => {
   await den.until((all) => all.every(({ accepted }) => !accepted));
 });
 
+test("a change that was taken back from Git doesn't return with a version", async () => {
+  const both = (app: string, database: string) =>
+    `${compose(`jellyfin/jellyfin:${app}`)}  database:\n    image: postgres:${database}\n`;
+  await github.push("main", { [films]: both("10.11.4", "17.1") });
+  // The bot starts from the newest commit, and then someone takes that commit back.
+  await github.push("main", {
+    [photos]: `${compose("example/photos:v2.4.1")}    privileged: true\n`,
+  });
+  const first = await github.propose(12, {
+    files: { [films]: both("10.11.5", "17.1") },
+  });
+  const den = startDriver();
+  await den.until(([one]) => one !== undefined && !one.problem);
+  await github.dropCommit();
+  await expect(den.accept(id, first)).rejects.toThrow("Look at it");
+  await den.until(([one]) => one?.problem !== undefined);
+
+  await github.push("main", { [films]: both("10.11.4", "17.2") });
+  const second = await github.propose(13, {
+    files: { [films]: both("10.11.5", "17.2") },
+  });
+  const other = `${repo}#13`;
+  const find = (all: ProposedUpdate[]) => all.find((one) => one.id === other);
+  const next = startDriver();
+  expect(find(await next.until((all) => Boolean(find(all))))?.changes) //
+    .toHaveLength(1);
+  await github.dropCommit();
+  await expect(next.accept(other, second)).rejects.toThrow("has changed since");
+  await next.until((all) => find(all)?.changes.length === 2);
+  expect(github.mergeBodies).toEqual([]);
+});
+
 test("a merge whose answer got lost counts, and a new den knows of it", async () => {
   const commit = await proposeFilms();
   const den = startDriver();

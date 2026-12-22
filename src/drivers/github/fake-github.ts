@@ -295,6 +295,8 @@ export async function fakeGithub(
       if (branch === "main") await onPush(folder);
       return commitOf(name);
     },
+    /** Takes the newest commit of the main branch back, as a forced push does. */
+    dropCommit: () => git("reset", "--hard", "main~1"),
     close: (number: number) => {
       pulls.get(number)!.state = "closed";
     },

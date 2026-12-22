@@ -71,7 +71,7 @@ export function githubDriver(
   const accepted = new Accepted(options.database);
   /** By id. */
   let proposals = new Map<string, Proposal>();
-  /** By commit and target branch, which decide everything about it. */
+  /** By commit and target branch. Good enough to show, but a merge reads them again. */
   let contents = new Map<string, Content>();
   /** A look at GitHub that began before the end of a merge must not bring back what was merged. */
   const done = new Set<string>();
@@ -128,8 +128,11 @@ export function githubDriver(
   }
 
   /** Undefined when it isn't about the version of an image. */
-  async function describe(pull: PullDetails): Promise<Proposal | undefined> {
-    const { files, changes, isPure } = await readContent(pull);
+  async function describe(
+    pull: PullDetails,
+    content = readContent(pull),
+  ): Promise<Proposal | undefined> {
+    const { files, changes, isPure } = await content;
     if (changes.length === 0) return undefined;
     const objection = isPure
       ? await findObjection(client, pull)
@@ -157,10 +160,10 @@ export function githubDriver(
     };
   }
 
-  async function readContent(pull: Pull): Promise<Content> {
+  async function readContent(pull: Pull, again = false): Promise<Content> {
     const { head, base } = pull;
     const known = contents.get(contentKey(pull));
-    if (known) return known;
+    if (known && !again) return known;
     const comparison = await client.get<Comparison>(
       `/compare/${encodeURIComponent(base.ref)}...${head.sha}`,
     );
@@ -254,9 +257,15 @@ export function githubDriver(
           409,
         );
       }
-      const proposal = await describe(pull);
+      // When someone takes a commit back from the target branch, the same commit here changes more.
+      const proposal = await describe(pull, readContent(pull, true));
+      const shown = proposals.get(id)?.update.images;
       // With another target branch, the same commit would end up somewhere else.
-      if (!proposal || String(proposal.update.files) !== String(files)) {
+      if (
+        !proposal ||
+        String(proposal.update.files) !== String(files) ||
+        (shown && !Bun.deepEquals(proposal.update.images, shown))
+      ) {
         throw newerVersion();
       }
       const { problem } = proposal.update;
