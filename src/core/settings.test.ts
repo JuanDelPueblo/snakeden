@@ -68,6 +68,26 @@ test("every mistake is listed at once, with the name of its variable", () => {
   expect(mistakes[5]).toContain("TRUENAS_KEY_ATTIC_NAS");
 });
 
+test("the den needs https, except on the computer that it runs on", () => {
+  const mistakes = (url: string) => mistakesIn({ ...complete, DEN_URL: url });
+  for (const url of [
+    "http://den.example.com",
+    "http://192.0.2.7:4400",
+    "http://localhost.example.com",
+    "http://127.example.com",
+  ]) {
+    expect(mistakes(url)).toEqual([expect.stringContaining("https://")]);
+  }
+  for (const url of [
+    "https://den.example.com",
+    "http://localhost:4400",
+    "http://127.0.0.1:4400",
+    "http://[::1]:4400",
+  ]) {
+    expect(mistakes(url)).toEqual([]);
+  }
+});
+
 test("a mistake in the machine list names the file", () => {
   const [mistake] = mistakesIn(complete, "[[machine]]");
   expect(mistake).toContain("/config/machines.toml");

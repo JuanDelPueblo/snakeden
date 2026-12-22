@@ -63,17 +63,17 @@ Ids travel in the body or the query because they contain a slash.
 
 The den reads its settings from environment variables. The machine list is a TOML file, described in [`machines.example.toml`](../machines.example.toml).
 
-| Variable                                    | Meaning                                                                                                                      |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `DEN_URL`                                   | The address that people open, for example `https://den.example.com`                                                          |
-| `DEN_PASSWORD`                              | The login password, at least 12 characters                                                                                   |
-| `DEN_SESSION_KEY`                           | At least 32 random characters. Signs sessions.                                                                               |
-| `DEN_DATA`                                  | The folder for the database and keys. Default `/data`.                                                                       |
-| `PORT`                                      | The port to listen on. Default `4400`.                                                                                       |
-| `DEN_MACHINES`                              | The machine list. Default `/config/machines.toml`.                                                                           |
-| `KOMODO_URL`, `KOMODO_KEY`, `KOMODO_SECRET` | Komodo's address and an API key                                                                                              |
-| `TRUENAS_KEY`                               | The API key for TrueNAS. With several TrueNAS machines, `TRUENAS_KEY_<MACHINE>` wins, for example `TRUENAS_KEY_HOME_SERVER`. |
-| `NTFY_URL`, `NTFY_TOKEN`, `NTFY_TOPICS`     | The ntfy server, a read-only token and the topics to follow, separated by commas                                             |
+| Variable                                    | Meaning                                                                                                                                                  |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DEN_URL`                                   | The address that people open, for example `https://den.example.com`. It must use HTTPS, except on `localhost`.                                           |
+| `DEN_PASSWORD`                              | The login password, at least 12 characters                                                                                                               |
+| `DEN_SESSION_KEY`                           | At least 32 random characters. Signs sessions.                                                                                                           |
+| `DEN_DATA`                                  | The folder for the database and keys. Default `/data`.                                                                                                   |
+| `PORT`                                      | The port to listen on. Default `4400`.                                                                                                                   |
+| `DEN_MACHINES`                              | The machine list. Default `/config/machines.toml`.                                                                                                       |
+| `KOMODO_URL`, `KOMODO_KEY`, `KOMODO_SECRET` | Komodo's address and an API key. With `http://`, anyone on the network between the den and Komodo can read the key, so use that only inside one machine. |
+| `TRUENAS_KEY`                               | The API key for TrueNAS. With several TrueNAS machines, `TRUENAS_KEY_<MACHINE>` wins, for example `TRUENAS_KEY_HOME_SERVER`.                             |
+| `NTFY_URL`, `NTFY_TOKEN`, `NTFY_TOPICS`     | The ntfy server, a read-only token and the topics to follow, separated by commas                                                                         |
 
 `bun dev` needs none of them. It uses the sample system and the password `snakeden`, and listens only on `localhost`. `SAMPLE` chooses the pretend homelab: `homelab`, `calm` (no problems) or `empty` (a machine with nothing on it).
 
