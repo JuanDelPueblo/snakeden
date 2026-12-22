@@ -45,7 +45,7 @@ if (await exists(worker)) {
 }
 
 await Bun.build({
-  minify: true,
+  // Not minified, because the log shows the lines around an error.
   entrypoints: ["src/main.ts"],
   target: "bun",
   outdir: "dist",

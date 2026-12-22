@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Settings, readSettings } from "./core/settings.ts";
@@ -107,6 +108,24 @@ test("nothing but the login and the app is there for strangers", async () => {
     loggedIn: false,
   });
   expect((await get("/api/health", {})).status).toBe(200);
+});
+
+test("a broken address is refused without filling the log", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  for (const host of ["[", "x/api/health?"]) {
+    const reply = await new Promise<string>((resolve) => {
+      const client = connect(den.server.port!, "localhost", () => {
+        client.write(`GET /api/events HTTP/1.1\r\nHost: ${host}\r\n\r\n`);
+      });
+      client.once("data", (data) => {
+        resolve(String(data));
+        client.destroy();
+      });
+    });
+    expect(reply).toStartWith("HTTP/1.1 400");
+  }
+  expect(log).not.toHaveBeenCalled();
+  log.mockRestore();
 });
 
 test("only the den's own origin may change something", async () => {

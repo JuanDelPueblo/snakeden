@@ -92,7 +92,11 @@ export function serveDen(
     request: Request,
     server: Server<undefined>,
   ): Promise<Response> {
-    const { pathname } = new URL(request.url);
+    // The host in it comes from the client, and can make it unreadable.
+    const pathname = URL.parse(request.url)?.pathname;
+    if (pathname === undefined) {
+      return problemResponse("The request isn't valid. Reload the page.", 400);
+    }
     const method = request.method as "GET" | "POST";
     if (
       request.method !== "GET" &&
