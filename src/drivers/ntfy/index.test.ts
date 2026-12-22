@@ -55,3 +55,57 @@ test("a full disk isn't blamed on ntfy", async () => {
   ).toContain("its disk is full");
   log.mockRestore();
 });
+
+test("a message that didn't fit on a full disk arrives when there is space again", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const database = openTestDatabase();
+  database.run("CREATE TABLE saved (text TEXT)");
+  const { page_count } = database.query("PRAGMA page_count").get() as {
+    page_count: number;
+  };
+  // The id alone still fits into a page that has room, but not the message itself.
+  database.run(`PRAGMA max_page_count = ${page_count}`);
+  const messages = ["open", "message"].map((event) => ({
+    id: event,
+    time: 1_700_000_000,
+    expires: 1_700_040_000,
+    event,
+    topic: "homelab",
+    message: "The backup failed",
+  }));
+  using server = Bun.serve({
+    port: 0,
+    fetch: () =>
+      new Response(messages.map((one) => `${JSON.stringify(one)}\n`).join("")),
+  });
+  const stop = new AbortController();
+  const tried: string[] = [];
+  const arrived = Promise.withResolvers<void>();
+  const run = ntfyDriver({
+    url: server.url.href,
+    token: "tk_1",
+    topics: ["homelab"],
+    database,
+    deliver: () => {
+      tried.push("message");
+      database.run("INSERT INTO saved VALUES (?)", ["x".repeat(100_000)]);
+      arrived.resolve();
+    },
+  }).run(({ connection }) => {
+    if (connection?.state !== "failed") return;
+    tried.push(connection.problem ?? "");
+    database.run("PRAGMA max_page_count = 10000");
+  }, stop.signal);
+  await Promise.race([arrived.promise, Bun.sleep(4000)]);
+  stop.abort();
+  await run;
+  expect(tried).toEqual([
+    "message",
+    expect.stringContaining("its disk is full"),
+    "message",
+  ]);
+  expect(database.query("SELECT count(*) AS n FROM saved").get()).toEqual({
+    n: 1,
+  });
+  log.mockRestore();
+});

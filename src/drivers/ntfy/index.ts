@@ -119,11 +119,29 @@ async function follow(
         deliver(event);
       })();
     } catch (error) {
+      if (cantSaveNow(error)) {
+        // Ending the connection makes ntfy send the message again.
+        throw new Problem(
+          databaseProblem(error) ??
+            "SnakeDen can't save messages. Check the disk of its machine.",
+          500,
+          { cause: error },
+        );
+      }
       logError(`Couldn't take in the message ${message.id} from ntfy`, error);
       // Without this, a message that always fails would come back with every connection.
       received.accept(message);
     }
   }
+}
+
+/** Whether the database itself had a problem, so that the same message can work later. */
+function cantSaveNow(error: unknown): boolean {
+  const { code } = error as { code?: unknown };
+  return (
+    typeof code === "string" &&
+    /^SQLITE_(FULL|BUSY|LOCKED|IOERR|NOMEM|CANTOPEN|READONLY)/.test(code)
+  );
 }
 
 async function* lines(
