@@ -101,11 +101,7 @@ function NotificationRow({ notification }: { notification: Notification }) {
   );
   return (
     <ExpandableRow
-      icon={
-        <span className={cn(text && "mt-0.5 self-start")}>
-          <NotificationIcon notification={notification} />
-        </span>
-      }
+      icon={<NotificationIcon notification={notification} />}
       title={
         <span className={cn("block", read && "font-normal")}>
           {!read && (

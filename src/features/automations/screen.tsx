@@ -56,7 +56,7 @@ export default function AutomationsScreen() {
         actions={
           automations &&
           automations.length >= many && (
-            <InputGroup className="w-full bg-card sm:w-64 pointer-coarse:h-10">
+            <InputGroup className="w-[calc(100vw-2rem)] bg-card sm:w-64 pointer-coarse:h-10">
               <InputGroupAddon>
                 <SearchIcon />
               </InputGroupAddon>
@@ -66,6 +66,7 @@ export default function AutomationsScreen() {
                 placeholder="Search automations"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
+                className="[&::-webkit-search-cancel-button]:opacity-60 [&::-webkit-search-cancel-button]:grayscale"
               />
             </InputGroup>
           )

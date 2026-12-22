@@ -154,10 +154,13 @@ export function writeHistory(database: Database, kind: SampleKind): void {
     const one = events[i % events.length]!;
     // Uneven steps, so that some days have much and others little.
     at -= (1 + ((i * 7) % 11)) * hour;
-    const steps = one.steps.map((title, index): OperationStep => ({
+    // Nothing comes after the step that failed.
+    const failed = one.problem?.includes("download") ? 0 : one.steps.length - 1;
+    const steps = (
+      one.problem ? one.steps.slice(0, failed + 1) : one.steps
+    ).map((title, index): OperationStep => ({
       title,
-      status:
-        one.problem && index === one.steps.length - 1 ? "failed" : "succeeded",
+      status: one.problem && index === failed ? "failed" : "succeeded",
     }));
     const operation: Operation = {
       id: Bun.randomUUIDv7("hex", at),

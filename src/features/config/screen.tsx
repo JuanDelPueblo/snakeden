@@ -255,7 +255,7 @@ function summary(changes: ConfigChange[]): string {
   return `${changes.length} ${changes.length === 1 ? "change" : "changes"}: ${parts.join(", ")}`;
 }
 
-function askToApply({ id, name, changes }: ConfigSource) {
+function askToApply({ id, name, commit, changes }: ConfigSource) {
   const removals = changes.filter(({ kind }) => kind === "remove").length;
   confirm({
     title:
@@ -268,6 +268,7 @@ function askToApply({ id, name, changes }: ConfigSource) {
     run: () =>
       send("/api/config/apply", {
         id,
+        commit: commit?.id,
         seen: changes.map(({ id, kind }) => ({ id, kind })),
       }),
   });
