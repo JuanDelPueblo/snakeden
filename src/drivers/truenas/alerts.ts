@@ -39,7 +39,10 @@ const goodNews = new Set([
   "EnclosureHealthy",
 ]);
 
-/** Joins what TrueNAS reports with what `tasks.ts` found, so that no failure shows up twice. */
+/**
+ * Joins what TrueNAS reports with what `tasks.ts` found, so that no failure shows up twice. Both have the
+ * same id for a failure, because TrueNAS's own alert comes first and stays while the task runs again.
+ */
 export function joinAlerts(
   source: string,
   machineId: string,
@@ -55,10 +58,10 @@ export function joinAlerts(
   );
   const covered = new Set(shownTasks.map((task) => task.sameAs));
 
-  return [
-    ...shownTasks.map(({ sameAs: _, ...task }) => ({
+  const alerts = [
+    ...shownTasks.map(({ sameAs, ...task }) => ({
       ...task,
-      id: `${source}/${task.id}`,
+      id: `${source}/${sameAs ?? task.id}`,
       isAboutStorage: true,
     })),
     ...reported
@@ -69,7 +72,7 @@ export function joinAlerts(
           !covered.has(truenasKey(alert)),
       )
       .map((alert) => ({
-        id: `${source}/${alert.uuid}`,
+        id: `${source}/${truenasKey(alert)}`,
         level: levels[alert.level] ?? "warning",
         ...describe(alert, titles, pools),
         isAboutStorage:
@@ -77,6 +80,8 @@ export function joinAlerts(
         since: new Date(alert.datetime.$date).toISOString(),
       })),
   ].map((alert) => ({ ...alert, machineId, source }));
+  // Several snapshot tasks of one folder fail under the same name.
+  return [...new Map(alerts.map((alert) => [alert.id, alert])).values()];
 }
 
 /** Names what an alert is about: the failed task by its id or name, otherwise the alert itself. */

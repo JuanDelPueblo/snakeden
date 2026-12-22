@@ -20,13 +20,17 @@ export function translateAlerts(alerts: Types.Alert[], names: Names): Alert[] {
       alert.target.type === "Server" ? alert.target.id : data.server_id;
     const machine = serverId ? names.machines.get(serverId) : undefined;
     if (serverId && !machine) return [];
+    const isUnreachable = alert.data.type === "ServerUnreachable";
+    // Komodo gives trouble that comes back a new id each time. A machine can have several full disks.
+    const { path = "" } = alert.data.data as { path?: string };
     return {
-      id: `komodo/${alert._id?.$oid}`,
+      id: `komodo/${alert.data.type}/${alert.target.id}${path}`,
       source: "komodo",
       machineId: machine?.id,
       appId: names.apps.get(alert.target.id)?.id,
-      ...(alert.data.type === "ServerUnreachable" && { offline: true }),
-      level: alert.level === "CRITICAL" ? "critical" : "warning",
+      ...(isUnreachable && { offline: true }),
+      level:
+        alert.level === "CRITICAL" && !isUnreachable ? "critical" : "warning",
       since: new Date(alert.ts).toISOString(),
       ...describe(alert, machine?.name ?? "A machine", names),
     };
@@ -41,7 +45,8 @@ function describe(
   switch (alert.type) {
     case "ServerUnreachable":
       return {
-        title: `${machine} is offline`,
+        title: `Couldn't load the apps on ${machine}`,
+        text: "Komodo can't reach it. Restart the machine if this lasts.",
       };
     case "ServerDockerUnavailable":
       return {

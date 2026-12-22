@@ -61,13 +61,11 @@ export function findProblems({
   const found: FoundProblem[] = [];
   for (const { id, name } of machines) {
     if (!offline.has(id)) continue;
-    const alert = offline.get(id);
     found.push({
       id: `offline ${id}`,
-      level: alert?.level ?? "critical",
-      title: alert?.title ?? `${name} is offline`,
-      text: alert?.text,
-      since: alert?.since,
+      level: "critical",
+      title: `${name} is offline`,
+      since: offline.get(id)?.since,
       machineId: id,
       href: machinePath(id),
     });

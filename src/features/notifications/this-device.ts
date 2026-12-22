@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Problem } from "@/core/drivers.ts";
 import { load, send } from "@/web/api.ts";
+import { forgetId, keepId } from "./kept-id.ts";
 import { deviceId, type NewDevice, type PushDevice } from "./shared.ts";
 
 export type Ability =
@@ -62,8 +63,14 @@ export async function readOwnId(): Promise<string | undefined> {
   const subscription = await readSubscription();
   if (!subscription) return undefined;
   const id = await deviceId(subscription.endpoint);
-  localStorage.setItem(storageKey, id);
+  await rememberId(id);
   return id;
+}
+
+async function rememberId(id: string): Promise<void> {
+  localStorage.setItem(storageKey, id);
+  // Without it, notifications work until the browser changes the subscription.
+  await keepId(id).catch(() => {});
 }
 
 /**
@@ -80,7 +87,7 @@ export async function turnOn(): Promise<PushDevice | undefined> {
     subscription: subscription.toJSON(),
     replaces,
   } satisfies NewDevice);
-  localStorage.setItem(storageKey, device.id);
+  await rememberId(device.id);
   // It keeps the switch that it had before, which may have been off.
   if (device.push) return device;
   return send<PushDevice>(`${path}/change`, { id: device.id, push: true });
@@ -104,6 +111,7 @@ async function subscribe(key: string): Promise<PushSubscription> {
 /** Stops the messages in the browser itself. Taking it out of the list is a separate step. */
 export async function forgetSubscription(): Promise<void> {
   localStorage.removeItem(storageKey);
+  await forgetId().catch(() => {});
   await (await readSubscription())?.unsubscribe();
 }
 

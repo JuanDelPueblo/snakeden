@@ -4,6 +4,7 @@
 //   TRUENAS_KEY=... bun scripts/check-truenas.ts https://nas.example.com
 import { parseArgs } from "node:util";
 import type { DriverUpdate } from "../src/core/drivers.ts";
+import { openTestDatabase } from "../src/core/test-database.ts";
 import { createReader, statistics } from "../src/drivers/truenas/reader.ts";
 import { type Call, connect, login } from "../src/drivers/truenas/rpc.ts";
 import { socketUrl } from "../src/drivers/truenas/socket.ts";
@@ -170,6 +171,7 @@ async function main() {
       "truenas:truenas",
       machine,
       values.username,
+      openTestDatabase(),
       (update) => void Object.assign(seen, update),
     );
     const live = Promise.withResolvers<unknown>();

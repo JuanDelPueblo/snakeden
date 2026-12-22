@@ -151,7 +151,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     // Komodo waits a few seconds before it sends an alert.
     for (const title of [
       "Komodo doesn't know Attic",
-      "Cloud server is offline",
+      "Couldn't load the apps on Cloud server",
       "Server in Photos isn't healthy",
     ]) {
       await until(`the alert "${title}"`, async () =>

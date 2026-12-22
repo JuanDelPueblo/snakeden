@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import type { DriverUpdate } from "../../core/drivers.ts";
 import { logError } from "../../core/log.ts";
 import type { Machine, Pool } from "../../core/types.ts";
@@ -60,6 +61,7 @@ export function createReader(
   source: string,
   machine: { id: string; name: string },
   username: string,
+  database: Database,
   report: (update: DriverUpdate) => void,
 ) {
   const facts: Pick<Machine, "id"> & Partial<Machine> = {
@@ -74,8 +76,10 @@ export function createReader(
   let pools: Pool[] = [];
   let reported: AlertReply[] = [];
   let taskAlerts: TaskAlert[] = [];
-  const checkTasks = createTaskWatch();
+  const checkTasks = createTaskWatch(database, source);
   const failed = new Map<Part, { reason: string; since: string }>();
+  /** The parts whose alerts nobody knows, because they were never read. */
+  const unknown = new Set<Part>(["tasks", "alerts"]);
 
   const read: Record<Part, (call: Call) => Promise<void>> = {
     async facts(call) {
@@ -198,6 +202,7 @@ export function createReader(
         try {
           await readInTurn(name, call);
           failed.delete(name);
+          unknown.delete(name);
         } catch (error) {
           if (error instanceof ConnectionLost) throw error;
           if (sessionEnded(error)) throw new ConnectionLost();
@@ -232,6 +237,7 @@ export function createReader(
           level: "warning" as const,
           title: `Couldn't load ${parts[name]} on ${machine.name}`,
           text: `What is shown may be old. ${reason}`,
+          ...(unknown.has(name) && { hidesOthers: true as const }),
           since,
         })),
       ],

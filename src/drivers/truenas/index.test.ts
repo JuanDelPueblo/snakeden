@@ -1,5 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type { DriverUpdate } from "../../core/drivers.ts";
+import { openTestDatabase } from "../../core/test-database.ts";
 import { hideInLog } from "../../core/log.ts";
 import { makeCertificate } from "./fake-certificates.ts";
 import {
@@ -54,6 +55,7 @@ function startDriver(
       url: server.url,
       key: "1-correct-key",
       certificateSha256: certificate.sha256,
+      database: openTestDatabase(),
       ...changes,
     },
     pace,
@@ -251,6 +253,19 @@ test("a failed backup shows up once, and not at all after it was dismissed", asy
   await connected();
   expect(seen.alerts?.map((entry) => entry.text)).toEqual(["No space left."]);
 
+  // TrueNAS keeps its alert until a run succeeds, so it is still the same failure.
+  const [failure] = seen.alerts!;
+  const job = (server.state.cloudBackups as { job: { state: string } }[])[0]!
+    .job;
+  job.state = "RUNNING";
+  server.dropConnections();
+  await until(() => seen.alerts?.[0]?.title === "Failed");
+  expect(seen.alerts).toMatchObject([{ id: failure!.id, level: "critical" }]);
+  job.state = "FAILED";
+  server.dropConnections();
+  await until(() => seen.alerts?.[0]?.title !== "Failed");
+  expect(seen.alerts).toEqual([failure!]);
+
   own.dismissed = true;
   server.emit("alert.list", {});
   await until(() => seen.alerts?.length === 0);
@@ -268,8 +283,26 @@ test("one part that can't be read becomes an alert and leaves the rest alone", a
     {
       title: "Couldn't load backup tasks on Home server",
       text: "What is shown may be old. Database is locked.",
+      hidesOthers: true,
     },
   ]);
+});
+
+test("alerts that were read before are still known when reading them fails", async () => {
+  const server = startServer();
+  server.state.alerts = [alert("Disk", "CRITICAL", "Disk sda is failing.")];
+  const { seen, connected } = startDriver(server);
+  await connected();
+  server.methods["alert.list"] = () => {
+    throw new FakeError("EFAULT", "Not ready");
+  };
+  server.emit("alert.list", {});
+  await until(() => seen.alerts?.length === 2);
+  expect(seen.alerts?.map(({ title }) => title)).toEqual([
+    "Disk sda is failing",
+    "Couldn't load alerts on Home server",
+  ]);
+  expect(seen.alerts?.some(({ hidesOthers }) => hidesOthers)).toBe(false);
 });
 
 test("the replies never contain a password that isn't needed", async () => {

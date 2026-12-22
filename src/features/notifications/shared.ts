@@ -70,6 +70,8 @@ export type NewDevice = {
   name?: string;
   /** The id of the device that this subscription continues. */
   replaces?: string;
+  /** The browser changed the subscription by itself. That doesn't add a device that was removed. */
+  isRenewal?: true;
 };
 
 /** What travels to a device, encrypted. */

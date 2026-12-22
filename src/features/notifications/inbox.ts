@@ -11,6 +11,8 @@ export type Content = Omit<
   silent?: boolean;
   /** It is about a change that still runs, whose end is news of its own. */
   isOngoing?: boolean;
+  /** No device heard about it, so none needs to hear that it is over. */
+  isUntold?: boolean;
 };
 
 export type NewEntry = Content & {
@@ -22,7 +24,7 @@ export type NewEntry = Content & {
 };
 
 export type Entry = Notification &
-  Pick<NewEntry, "key" | "silent" | "isOngoing">;
+  Pick<NewEntry, "key" | "silent" | "isOngoing" | "isUntold">;
 
 /** Whether the devices hear about a change, and with a sound or without one. */
 export type Push = "loud" | "quiet" | "none";
@@ -166,6 +168,16 @@ export class Inbox {
     return row ? toEntry(row) : undefined;
   }
 
+  /** When the last problem with this key was over, in milliseconds. */
+  lastEnd(key: string): number | undefined {
+    const row = this.database
+      .query<{ end: number | null }, [string]>(
+        "SELECT max(resolved_at) AS end FROM notifications WHERE key = ?",
+      )
+      .get(key);
+    return row?.end ?? undefined;
+  }
+
   read(id: number): Entry | undefined {
     const row = this.database
       .query<Row, [number]>("SELECT * FROM notifications WHERE id = ?")
@@ -233,9 +245,10 @@ export class Inbox {
   }
 
   private pushAndTell(id: number, push: Push): void {
-    // An entry that is older than all others in a full inbox is already gone.
-    const entry = push === "none" ? undefined : this.read(id);
-    if (entry) this.listener.push(entry, push === "quiet");
+    const entry = this.read(id);
+    // One that is older than all others in a full inbox is already gone, so nothing has changed.
+    if (!entry) return;
+    if (push !== "none") this.listener.push(entry, push === "quiet");
     this.changed();
   }
 
@@ -261,7 +274,7 @@ function toEntry(row: Row): Entry {
 }
 
 function toNotification(entry: Entry): Notification {
-  const { key: _, silent: __, isOngoing: ___, ...rest } = entry;
+  const { key: _, silent: __, isOngoing: ___, isUntold: ____, ...rest } = entry;
   return rest;
 }
 
