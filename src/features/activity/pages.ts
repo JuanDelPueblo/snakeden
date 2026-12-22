@@ -19,7 +19,7 @@ export function usePages<T, Cursor>({
   load,
 }: {
   version: string;
-  revision?: number;
+  revision?: number | string;
   enabled: boolean;
   load: (after?: Cursor) => Promise<Page<T, Cursor>>;
 }) {

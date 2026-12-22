@@ -1,4 +1,5 @@
-import { expect, logIn, test, title } from "./app.ts";
+import type { Operation } from "../src/core/types.ts";
+import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
 test("a problem leads to the place where it can be looked into", async ({
   page,
@@ -34,4 +35,41 @@ test("older entries of the history can be loaded", async ({ page }) => {
   await expect
     .poll(() => history.getByRole("listitem").count())
     .toBeGreaterThan(before);
+});
+
+/** A change that failed, the first one at midnight and each later one a minute after the last. */
+const change = (index: number): Operation => {
+  const at = new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString();
+  return {
+    id: `change-${String(index).padStart(3, "0")}`,
+    action: "restart",
+    title: `Restart app ${index}`,
+    target: { kind: "app", id: `home-server/app-${index}`, name: `${index}` },
+    status: "failed",
+    steps: [],
+    startedAt: at,
+    finishedAt: at,
+  };
+};
+
+test("the history has no gaps when it stays open for long", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  let count = 1;
+  const newestFirst = () =>
+    Array.from({ length: count }, (_, i) => change(i)).reverse();
+  await page.route("**/api/operations?*", (route) =>
+    route.fulfill({ json: { operations: newestFirst(), more: false } }),
+  );
+  await logIn(page, "/activity/history");
+  const rows = page.getByRole("main").getByText(/^Couldn't restart app \d+$/);
+  while (count < 30) {
+    count += 1;
+    // The live state only has the newest ones.
+    await say("/api/events", "state", {
+      operations: newestFirst().slice(0, 20),
+    });
+  }
+  await expect(rows).toHaveCount(30);
 });
