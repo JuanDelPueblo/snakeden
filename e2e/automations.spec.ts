@@ -24,6 +24,8 @@ test("an automation that can do harm asks first, and says why it failed", async 
   await expect(row.getByRole("button")).toBeDisabled();
   await expect(row).toContainText("Failed just now", { timeout: 10_000 });
   await expect(row).toContainText("Workshop server is offline");
+  // The row says it all, and a failure in a message would stay in the way until it is closed.
+  await expect(page.getByLabel("Close message")).toHaveCount(0);
 });
 
 test("a harmless automation starts at once", async ({ page, isMobile }) => {

@@ -35,7 +35,7 @@ A screen does not deal with lost connections. The shell says that the connection
 - `load(path)` reads what isn't part of the live state, such as older operations.
 - `send(path, body)` is for everything else. It throws a `Problem` with a sentence for people.
 
-When the reply is an operation, a toast tells how it ended, whatever screen the person is on. Only the page of the app or VM itself shows the result in its place. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `StateCard` or `OperationProgress` to show the steps, and disable the buttons meanwhile. `describeChange(operation)` says how a change ended, in the same words everywhere.
+When the reply is an operation, a toast tells how it ended, whatever screen the person is on. Only the page of the app or VM itself and the list of automations show the result in its place. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `StateCard` or `OperationProgress` to show the steps, and disable the buttons meanwhile. `describeChange(operation)` says how a change ended, in the same words everywhere.
 
 ## Choose a component
 
