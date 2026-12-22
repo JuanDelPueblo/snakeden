@@ -130,6 +130,7 @@ Every event has a key. News with the same key changes the entry in the inbox and
 - A system that does not answer cannot end its alerts.
 - A resolved problem is marked as read, and its notification changes without a sound. Only the return of a machine makes one.
 - A change that fails within 30 seconds goes only to the inbox, because whoever started it has seen it fail.
+- While an app is being changed, and for three minutes after that, no alert about it counts. If the change failed, an alert that began by then goes only to the inbox, because it has the same cause.
 - When the clock jumps, everything starts to last anew. A new time neither makes an outage look long nor hides one.
 
 The inbox is on disk, so a restart repeats nothing.

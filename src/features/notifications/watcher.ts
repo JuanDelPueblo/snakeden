@@ -12,7 +12,7 @@ const minute = 60 * second;
 
 /** Power and internet at home come and go, so a short outage is nobody's business. */
 const outageMs = 3 * minute;
-/** After a machine comes back, its apps need a moment before their problems count. */
+/** After a machine comes back or an app was changed, what is wrong there needs a moment to count. */
 const settleMs = 3 * minute;
 /** Hides alerts that come and go, and those that arrive just before their machine counts as offline. */
 const alertMs = 30 * second;
@@ -22,7 +22,11 @@ const noticedMs = 30 * second;
 const newsMs = 24 * 60 * minute;
 
 /** Something that is wrong now, and for how long it must be before it counts. */
-type Problem = Omit<NewEntry, "at"> & { holdMs: number };
+type Problem = Omit<NewEntry, "at"> & {
+  holdMs: number;
+  /** Something else has told people about the cause. */
+  isToldAlready?: boolean;
+};
 
 /**
  * Turns the live state into entries of the inbox. It looks at the state every few seconds, compares
@@ -32,7 +36,7 @@ type Problem = Omit<NewEntry, "at"> & { holdMs: number };
 export class Watcher {
   /** Since when a difference between the state and the inbox exists, by key. */
   private readonly since = new Map<string, number>();
-  /** Until when nothing on a machine counts, by machine id. */
+  /** Until when nothing on a machine or about an app counts, by the id of either. */
   private readonly settling = new Map<string, number>();
   private lookedAt = 0;
 
@@ -54,6 +58,10 @@ export class Watcher {
         this.settling.set(id, now + settleMs);
       }
     }
+    for (const { status, target } of state.operations) {
+      if (status !== "running" || target.kind !== "app") continue;
+      this.settling.set(target.id, now + settleMs);
+    }
 
     const problems = this.problems(state, now);
     const differences = new Set<string>();
@@ -63,11 +71,14 @@ export class Watcher {
       return now - this.since.get(key)! >= ms;
     };
 
-    for (const [key, { holdMs, ...problem }] of problems) {
+    for (const [key, { holdMs, isToldAlready, ...problem }] of problems) {
       const entry = open.get(key);
       if (!entry) {
         if (lasts(key, holdMs)) {
-          this.inbox.save({ ...problem, at: this.since.get(key)! }, "loud");
+          this.inbox.save(
+            { ...problem, at: this.since.get(key)! },
+            isToldAlready ? "none" : "loud",
+          );
           // The opposite change starts to count from its own beginning.
           this.since.delete(key);
         }
@@ -100,7 +111,7 @@ export class Watcher {
     state: Readonly<DenState>,
     now: number,
   ): Map<string, Problem> {
-    const { machines, connections, alerts } = state;
+    const { machines, connections, alerts, operations } = state;
     const problems = [
       ...machines.filter(({ online }) => online === false).map(machineProblem),
       ...connections
@@ -111,8 +122,14 @@ export class Watcher {
         )
         .flatMap((connection) => this.connectionProblem(connection, machines)),
       ...alerts
-        .filter(({ machineId }) => !this.isSettling(machineId, now))
-        .map(alertProblem),
+        .filter(
+          ({ machineId, appId }) =>
+            !this.isSettling(machineId, now) && !this.isSettling(appId, now),
+        )
+        .map((alert) => ({
+          ...alertProblem(alert),
+          isToldAlready: followsFailure(alert, operations),
+        })),
     ];
     return new Map(problems.map((problem) => [problem.key, problem]));
   }
@@ -139,7 +156,7 @@ export class Watcher {
 
   /** Whether a problem that the state no longer has is really over, and not just out of sight. */
   private canTell(
-    { key, machineId }: Entry,
+    { key, machineId, appId }: Entry,
     { machines, connections }: Readonly<DenState>,
     now: number,
   ): boolean {
@@ -148,7 +165,9 @@ export class Watcher {
     if (kind === "machine") {
       return machines.find(({ id }) => id === rest)?.online !== null;
     }
-    if (this.isSettling(machineId, now)) return false;
+    if (this.isSettling(machineId, now) || this.isSettling(appId, now)) {
+      return false;
+    }
     if (kind === "connection") {
       const connection = connections.find(({ id }) => id === rest);
       return !connection || connection.state === "connected";
@@ -185,8 +204,8 @@ export class Watcher {
     }
   }
 
-  private isSettling(machineId: string | undefined, now: number): boolean {
-    return (this.settling.get(machineId ?? "") ?? 0) > now;
+  private isSettling(id: string | undefined, now: number): boolean {
+    return (this.settling.get(id ?? "") ?? 0) > now;
   }
 
   private report(operation: Operation, now: number): void {
@@ -222,6 +241,20 @@ export class Watcher {
       );
     }
   }
+}
+
+/** Whether an app has a problem because the last change to it failed, which is news by itself. */
+function followsFailure(
+  { appId, since }: Alert,
+  operations: Operation[],
+): boolean {
+  // Newest first
+  const last = operations.find(
+    ({ target }) => target.kind === "app" && target.id === appId,
+  );
+  if (last?.status !== "failed" && last?.status !== "interrupted") return false;
+  const end = Date.parse(last.finishedAt ?? last.startedAt);
+  return Date.parse(since) <= end + settleMs;
 }
 
 const machineKey = (id: string) => `machine:${id}`;

@@ -278,6 +278,42 @@ test("only changes that took long or failed unseen are news, and only once", () 
   expect(page()).toHaveLength(4);
 });
 
+test("an app that doesn't get well after a failed change is one cause", () => {
+  const app = "home-server/wiki";
+  const unhealthy = () =>
+    alert({ source: "komodo", appId: app, title: "Wiki isn't healthy" });
+  // It is expected to be down for a while in the middle of a change.
+  state.operations = [operation(app, "running", 0)];
+  state.alerts = [unhealthy()];
+  pass(minutes(2));
+  expect(heard).toEqual([]);
+  // The person watched it fail.
+  state.operations = [operation(app, "failed", 10)];
+  pass(minutes(10));
+  expect(heard).toEqual([]);
+  expect(page()).toHaveLength(2);
+
+  // Later trouble has a cause of its own.
+  state.alerts = [];
+  pass(minutes(5));
+  heard = [];
+  state.alerts = [unhealthy()];
+  pass(minutes(1));
+  expect(heard).toEqual(["Wiki isn't healthy"]);
+});
+
+test("an app that is still unhealthy after a change that worked is news", () => {
+  const app = "home-server/wiki";
+  state.operations = [operation(app, "running", 0)];
+  state.alerts = [alert({ source: "komodo", appId: app })];
+  pass(minutes(1));
+  state.operations = [operation(app, "succeeded", 60)];
+  pass(minutes(2));
+  expect(heard).toEqual([]);
+  pass(minutes(2));
+  expect(heard).toEqual(["A pool needs you"]);
+});
+
 test("a clock that gets set neither invents an outage nor hides one", () => {
   setOnline(false);
   pass(10);
