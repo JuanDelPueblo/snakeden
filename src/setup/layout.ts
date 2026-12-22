@@ -14,18 +14,22 @@ export const versions = {
 };
 
 /** The network in which Traefik finds the apps. */
-export const proxyNetwork = "proxy";
+export const appNetwork = "proxy";
+/**
+ * The den and Komodo are in a network of their own with Traefik. An app that could reach the den
+ * directly could make up the address of its visitors, and guess the password without waiting.
+ */
 export const ownProxy: Proxy = {
   entrypoint: "websecure",
-  network: proxyNetwork,
+  network: "snakeden",
 };
 export const ownKomodo = (container: string): KomodoPlace => ({
   core: container,
   url: "http://komodo-core:9120",
-  network: proxyNetwork,
+  network: ownProxy.network,
 });
 
-/** The files for secrets, below `folder`. Komodo's Periphery sees only what is in `apps`. */
+/** The files for secrets, below `folder`. An app mounts its own file from `apps`. */
 export const secretFiles = {
   traefik: "secrets/traefik.env",
   komodo: "secrets/komodo.env",
@@ -65,7 +69,7 @@ ${lines(
     "--ping=true",
     "--providers.docker=true",
     "--providers.docker.exposedbydefault=false",
-    `--providers.docker.network=${proxyNetwork}`,
+    `--providers.docker.network=${appNetwork}`,
     "--entrypoints.web.address=:80",
     "--entrypoints.web.http.redirections.entrypoint.to=websecure",
     "--entrypoints.websecure.address=:443",
@@ -75,6 +79,12 @@ ${lines(
     "--certificatesresolvers.cloudflare.acme.storage=/certificates/acme.json",
     "--certificatesresolvers.cloudflare.acme.dnschallenge.provider=cloudflare",
     `--certificatesresolvers.cloudflare.acme.dnschallenge.resolvers=${resolvers ?? "1.1.1.1:53,1.0.0.1:53"}`,
+    // Traefik would also ask the domain's own name servers on port 53, which are out of reach when
+    // someone names others.
+    resolvers &&
+      "--certificatesresolvers.cloudflare.acme.dnschallenge.propagation.disableanschecks=true",
+    resolvers &&
+      "--certificatesresolvers.cloudflare.acme.dnschallenge.propagation.requireallrns=true",
     acmeServer &&
       `--certificatesresolvers.cloudflare.acme.caserver=${acmeServer}`,
     acmeCa &&
@@ -96,14 +106,19 @@ ${cloudflareApi ? `      CLOUDFLARE_BASE_URL: ${cloudflareApi}\n` : ""}    healt
 ${lines([`"${at}80:80"`, `"${at}443:443"`], 6)}    volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - certificates:/certificates
-${acmeCa ? `      - ${acmeCa}:/acme-ca.pem:ro\n` : ""}    networks: [proxy]
+${acmeCa ? `      - ${acmeCa}:/acme-ca.pem:ro\n` : ""}    networks: [apps, snakeden]
+    labels:
+      # Komodo leaves it running when somebody stops all containers.
+      komodo.skip: ""
 
 volumes:
   certificates:
 
 networks:
-  proxy:
-    name: ${proxyNetwork}
+  apps:
+    name: ${appNetwork}
+  snakeden:
+    name: ${ownProxy.network}
 `;
 }
 
@@ -130,6 +145,13 @@ services:
     volumes:
       - mongo-data:/data/db
       - mongo-config:/data/configdb
+    networks:
+      default:
+        # Core is in a network with other apps too, where "mongo" could be another database.
+        aliases: [komodo-mongo]
+    labels:
+      # Komodo leaves it running when somebody stops all containers.
+      komodo.skip: ""
 
   core:
     image: ghcr.io/moghtech/komodo-core:${version}
@@ -143,7 +165,7 @@ services:
     environment:
       TZ: ${timezone}
       KOMODO_HOST: https://komodo.${answers.domain}
-      KOMODO_DATABASE_ADDRESS: mongo:27017
+      KOMODO_DATABASE_ADDRESS: komodo-mongo:27017
       # Works without IPv6 too.
       KOMODO_BIND_IP: 0.0.0.0
       KOMODO_LOCAL_AUTH: "true"
@@ -162,7 +184,7 @@ services:
 ${routerLabels("komodo", `komodo.${answers.domain}`, 9120, proxy)}
   periphery:
     image: ghcr.io/moghtech/komodo-periphery:${version}
-${peripheryBody(folder)}    environment:
+${peripheryBody}    environment:
       TZ: ${timezone}
       PERIPHERY_CORE_ADDRESS: ws://core:9120
       PERIPHERY_CONNECT_AS: ${JSON.stringify(answers.machine)}
@@ -191,7 +213,7 @@ name: komodo
 services:
   periphery:
     image: ghcr.io/moghtech/komodo-periphery:${version}
-${peripheryBody(folder)}    env_file:
+${peripheryBody}    env_file:
       - path: ${folder}/${secretFiles.periphery}
         format: raw
     environment:
@@ -205,7 +227,7 @@ volumes:
 `;
 }
 
-const peripheryBody = (folder: string) => `    init: true
+const peripheryBody = `    init: true
     restart: unless-stopped
     volumes:
       - keys:/config/keys
@@ -213,7 +235,6 @@ const peripheryBody = (folder: string) => `    init: true
       - /proc:/proc
       # Docker opens the files of an app at the same path on the machine.
       - /etc/komodo:/etc/komodo
-      - ${folder}/secrets/apps:${folder}/secrets/apps:ro
 `;
 
 export function denFile(
@@ -231,16 +252,19 @@ export function denFile(
     tmpfs: /tmp
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    # Holds the password, the session key and the keys for Komodo and GitHub.
-    env_file:
-      - path: ${folder}/${secretFiles.den}
-        format: raw
     environment:
       DEN_URL: https://den.${answers.domain}
       KOMODO_URL: ${komodo.url}
+      # Holds the password, the session key and the keys for Komodo and GitHub.
+      DEN_SECRETS: /run/secrets/snakeden.env
     volumes:
       # SnakeDen reads this file only when it starts. Restart it after a change.
       - ./machines.toml:/config/machines.toml:ro
+      - type: bind
+        source: ${folder}/${secretFiles.den}
+        target: /run/secrets/snakeden.env
+        read_only: true
+        bind: { create_host_path: false }
       - data:/data
     networks: [${networks.join(", ")}]
     labels:

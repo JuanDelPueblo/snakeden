@@ -1,5 +1,6 @@
 import { accessSync, constants, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { parseValues } from "./values.ts";
 import {
   type GithubConfig,
   type MachineConfig,
@@ -47,6 +48,7 @@ export function readSettings(
   readFile: (path: string) => string = (path) => readFileSync(path, "utf8"),
 ): Settings {
   const mistakes: string[] = [];
+  environment = { ...readSecretsFile(), ...environment };
   const development = environment.NODE_ENV === "development";
   const read = (name: string) => environment[name]?.trim() || undefined;
   const need = (name: string, fix: string): string => {
@@ -178,6 +180,19 @@ export function readSettings(
 
   if (mistakes.length > 0) throw new SettingsError(mistakes);
   return settings;
+
+  function readSecretsFile(): Environment {
+    const path = environment.DEN_SECRETS?.trim();
+    if (!path) return {};
+    try {
+      return parseValues(readFile(path));
+    } catch {
+      mistakes.push(
+        `DEN_SECRETS points to ${path}, which can't be read. Put the file with the secrets there, and let user ${process.getuid?.()} read it.`,
+      );
+      return {};
+    }
+  }
 
   function readSample(): SampleKind | undefined {
     const value = read("SAMPLE");

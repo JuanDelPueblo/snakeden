@@ -70,3 +70,11 @@ await Bun.build({
   // Only the development server imports the page.
   external: ["*.html"],
 });
+
+// The second half of setup. Only the image for setup starts it.
+await Bun.build({
+  entrypoints: ["src/setup/main.ts"],
+  target: "bun",
+  outdir: "dist",
+  naming: "setup.js",
+});

@@ -81,6 +81,8 @@ The den reads its settings from environment variables. The machine list is a TOM
 | `NTFY_URL`, `NTFY_TOKEN`, `NTFY_TOPICS`     | The ntfy server, a read-only token and the topics to follow, separated by commas                                                                         |
 | `GITHUB_TOKEN`                              | A fine-grained token for the repository under `[github]` in the machine list. See [New versions from Git](#new-versions-from-git).                       |
 
+Any of them can also stand in a file, one `NAME=value` on each line without quotes. `DEN_SECRETS` is the path of that file. A variable in the environment wins. Use this for secrets: Komodo shows the environment of a container, also what comes from an `env_file`, to everyone who may see the app there, but it doesn't show the content of a mounted file.
+
 `bun dev` needs none of them. It uses the sample system and the password `snakeden`, and listens only on `localhost`. `SAMPLE` chooses the pretend homelab: `homelab`, `calm` (no problems) or `empty` (a machine with nothing on it).
 
 ## First start

@@ -1,0 +1,233 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Problem } from "../core/drivers.ts";
+import {
+  askTakeOver,
+  readAnswers,
+  saveAnswers,
+  type Sources,
+  toAnswers,
+} from "./answers.ts";
+import { secretFiles } from "./layout.ts";
+import { readSecrets } from "./secrets.ts";
+
+let folder: string;
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), "snakeden-answers-"));
+});
+afterEach(() => rmSync(folder, { recursive: true }));
+
+const complete = {
+  SNAKEDEN_MODE: "new",
+  SNAKEDEN_DOMAIN: "example.com",
+  SNAKEDEN_CLOUDFLARE_TOKEN: "cloudflare-token",
+  SNAKEDEN_REPO: "example/homelab",
+  SNAKEDEN_REPO_TOKEN: "repo-token",
+  SNAKEDEN_PASSWORD: "a long password ",
+};
+const read = (sources: Partial<Sources> = {}) =>
+  readAnswers({
+    environment: {},
+    folder,
+    hostName: "server.example",
+    hasTailscale: false,
+    ...sources,
+  });
+/** Answers in this order, and remembers the questions. */
+function person(...answers: string[]) {
+  const questions: { text: string; secret: boolean }[] = [];
+  const ask: Sources["ask"] = async (text, { secret = false } = {}) => {
+    questions.push({ text, secret });
+    const answer = answers.shift();
+    if (answer === undefined) throw new Error(`Nobody answers: ${text}`);
+    return answer;
+  };
+  return { ask, questions };
+}
+async function mistakeIn(values: Record<string, string>): Promise<string> {
+  try {
+    await read({ environment: { ...complete, ...values } });
+  } catch (error) {
+    if (error instanceof Problem) return error.message;
+    throw error;
+  }
+  return "";
+}
+
+test("the environment wins over the file, and the file over the last run", async () => {
+  await saveAnswers(folder, {
+    SNAKEDEN_DOMAIN: "saved.example.com",
+    SNAKEDEN_REPO: "saved/repo",
+    SNAKEDEN_REPO_TOKEN: "saved-token",
+  }).apply();
+  const values = await read({
+    environment: {
+      SNAKEDEN_MODE: "new",
+      SNAKEDEN_DOMAIN: "Environment.example.com",
+      SNAKEDEN_CLOUDFLARE_TOKEN: "token",
+      SNAKEDEN_PASSWORD: "",
+    },
+    file: "SNAKEDEN_DOMAIN=file.example.com\r\nSNAKEDEN_REPO=file/repo\r\n",
+  });
+  expect(toAnswers(values)).toMatchObject({
+    domain: "environment.example.com",
+    repo: "file/repo",
+    repoToken: "saved-token",
+    machine: "server.example",
+    listen: "everyone",
+    password: undefined,
+  });
+});
+
+test("without a terminal, everything that is wrong or missing is told at once", async () => {
+  const problem = read({
+    environment: { SNAKEDEN_DOMAIN: "no domain" },
+    file: "SNAKEDEN_DOMIAN=example.com",
+  });
+  await expect(problem).rejects.toThrow(Problem);
+  const text = await problem.catch((error: Error) => error.message);
+  for (const name of [
+    "SNAKEDEN_DOMIAN in the answers file",
+    "SNAKEDEN_DOMAIN isn't",
+    "SNAKEDEN_MODE: ",
+    "SNAKEDEN_CLOUDFLARE_TOKEN: ",
+    "SNAKEDEN_REPO: ",
+    "SNAKEDEN_REPO_TOKEN: ",
+  ]) {
+    expect(text).toContain(name);
+  }
+  expect(text).not.toContain("SNAKEDEN_MACHINE");
+  expect(text).not.toContain("SNAKEDEN_PASSWORD");
+  expect(text).not.toContain("SNAKEDEN_ACME_SERVER");
+  expect(text).not.toContain("SNAKEDEN_ONBOARDING_KEY");
+});
+
+test("a person is asked for the rest, and again after a mistake", async () => {
+  const { ask, questions } = person(
+    "join",
+    "",
+    "example/homelab",
+    "repo-token",
+    "komodo.example.com",
+    "https://komodo.example.com/",
+    "onboarding-key",
+  );
+  expect(toAnswers(await read({ ask }))).toEqual({
+    mode: "join",
+    machine: "server.example",
+    repo: "example/homelab",
+    repoToken: "repo-token",
+    komodoUrl: "https://komodo.example.com",
+    onboardingKey: "onboarding-key",
+  });
+  expect(questions[5]!.text).toStartWith("That isn't a web address");
+  expect(questions.map(({ secret }) => secret)).toEqual([
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    true,
+  ]);
+});
+
+test("the next run reads everything back, asks nothing and writes nothing", async () => {
+  const environment = {
+    ...complete,
+    SNAKEDEN_ACME_SERVER: "https://192.0.2.1:14000/dir",
+  };
+  const values = await read({ environment });
+  const step = saveAnswers(folder, values);
+  expect(await step.needed()).toHaveLength(2);
+  await step.apply();
+  expect(await step.needed()).toEqual([]);
+
+  const again = await read();
+  expect(again).toEqual(values);
+  expect(await saveAnswers(folder, again).needed()).toEqual([]);
+
+  const plain = await Bun.file(join(folder, "answers.env")).text();
+  expect(plain).toContain("SNAKEDEN_DOMAIN=example.com");
+  expect(plain).not.toMatch(/token|password/i);
+  expect(await readSecrets(folder, secretFiles.traefik)).toEqual({
+    CF_DNS_API_TOKEN: "cloudflare-token",
+  });
+  expect(await readSecrets(folder, secretFiles.repo)).toEqual({
+    REPO_TOKEN: "repo-token",
+  });
+  expect(await readSecrets(folder, secretFiles.den)).toEqual({
+    DEN_PASSWORD: "a long password ",
+  });
+});
+
+test("nobody is asked again for a password that setup should make", async () => {
+  const environment = { ...complete, SNAKEDEN_PASSWORD: "" };
+  await saveAnswers(folder, await read({ environment })).apply();
+  expect(await readSecrets(folder, secretFiles.den)).toEqual({});
+  expect(toAnswers(await read())).toMatchObject({ password: undefined });
+});
+
+test("an empty value takes back an answer that nobody needs", async () => {
+  const name = "SNAKEDEN_KOMODO_VERSION";
+  const saved = await read({ environment: { ...complete, [name]: "2.3.4" } });
+  await saveAnswers(folder, saved).apply();
+  const values = await read({ environment: { [name]: "" } });
+  expect(toAnswers(values)).toMatchObject({ versions: { komodo: undefined } });
+  expect(await saveAnswers(folder, values).needed()).toHaveLength(1);
+});
+
+test.each([
+  ["SNAKEDEN_MACHINE", 'Home"server'],
+  ["SNAKEDEN_MACHINE", "Home\nserver"],
+  ["SNAKEDEN_MACHINE", "..."],
+  ["SNAKEDEN_DOMAIN", "localhost"],
+  ["SNAKEDEN_DOMAIN", "https://example.com"],
+  ["SNAKEDEN_DOMAIN", "*.example.com"],
+  ["SNAKEDEN_DOMAIN", "192.0.2.1"],
+  ["SNAKEDEN_REPO", "homelab"],
+  ["SNAKEDEN_REPO", "example/.."],
+  ["SNAKEDEN_REPO", "https://user:pass@git.example.com/a/b"],
+  ["SNAKEDEN_REPO", "ssh://git.example.com/a/b"],
+  ["SNAKEDEN_REPO", "https://git.example.com/a b"],
+  ["SNAKEDEN_CLOUDFLARE_TOKEN", "two words"],
+  ["SNAKEDEN_PASSWORD", "too short"],
+  ["SNAKEDEN_LISTEN", "nobody"],
+  ["SNAKEDEN_KOMODO_ADMIN", "--help"],
+  ["SNAKEDEN_ACME_SERVER", "https://192.0.2.1/${HOME}"],
+  ["SNAKEDEN_ACME_CA", "/root/ca.pem:/etc"],
+  ["SNAKEDEN_DNS_RESOLVERS", "192.0.2.1"],
+  ["SNAKEDEN_KOMODO_VERSION", "latest"],
+])("%s can't be %j", async (name, value) => {
+  expect(await mistakeIn({ [name]: value })).toContain(`- ${name} `);
+});
+
+test.each([
+  ["example/homelab", "example/homelab"],
+  ["https://github.com/example/homelab.git", "example/homelab"],
+  ["http://192.0.2.1:3000/home/config", "http://192.0.2.1:3000/home/config"],
+])("the repository %s is read as %s", async (given, repo) => {
+  const environment = { ...complete, SNAKEDEN_REPO: given };
+  expect(toAnswers(await read({ environment }))).toMatchObject({ repo });
+});
+
+test("a takeover is asked only for what setup didn't install", async () => {
+  const values = await read({ environment: complete });
+  const traefik = {
+    part: "traefik" as const,
+    ours: true,
+    files: [],
+    services: [],
+  };
+  const { ask, questions } = person("yes");
+  expect(await askTakeOver(values, { traefik }, ask)).toEqual(values);
+  const foreign = { traefik: { ...traefik, ours: false } };
+  // Without a terminal, setup uses what is there and may ask next time.
+  expect(await askTakeOver(values, foreign)).toEqual(values);
+  const decided = await askTakeOver(values, foreign, ask);
+  expect(toAnswers(decided)).toMatchObject({ takeOver: true });
+  expect(await askTakeOver(decided, foreign, ask)).toEqual(decided);
+  expect(questions).toHaveLength(1);
+});
