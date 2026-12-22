@@ -273,6 +273,7 @@ export class Watcher {
     if (status === "succeeded" && tookMs < longOperationMs) return;
     const key = operationKey(id);
     const told = this.inbox.find(key);
+    if (operation.automatic && !told) return;
     // Whoever heard that it is stuck also hears how it ended, however old it is.
     if (told ? !told.isOngoing : age > newsMs) return;
 

@@ -1,11 +1,15 @@
 import { readFileSync } from "node:fs";
-import { Connection, denAddress } from "./connection.ts";
+import { Connection, denAddress, sleep } from "./connection.ts";
 import { join, Usage } from "./join.ts";
 import {
   appsProblem,
   offeredPeripheryKey,
+  needsRepair,
+  peripheryVersion,
   removePeriphery,
+  repairPeriphery,
   startPeriphery,
+  updatePeriphery,
   usePeripheryKey,
 } from "./periphery.ts";
 import {
@@ -92,6 +96,7 @@ const machine: Machine = {
     };
     await updateProgram(program, options, step);
   },
+  updatePeriphery: (step) => updatePeriphery(step),
   removePeriphery: () => removePeriphery(),
   async leave() {
     if (!(await leave(store))) throw new Error("Something is still here.");
@@ -121,6 +126,7 @@ async function runService(): Promise<number> {
         ...found,
         helperVersion,
         architecture,
+        periphery: await peripheryVersion(),
         jobs: requests.list(),
       });
     },
@@ -156,6 +162,7 @@ async function runService(): Promise<number> {
         .catch((error) => console.error("Couldn't report:", error)),
   });
 
+  void finishRepair(stopping.signal);
   try {
     const watching = requests.watch(stopping.signal);
     await connection.keep(stopping.signal);
@@ -165,6 +172,23 @@ async function runService(): Promise<number> {
     if (!(error instanceof HelperProblem)) throw error;
     console.error(error.message);
     return cannotRun;
+  }
+}
+
+/** Ends an update of Periphery that a power failure or a restart has cut off. */
+async function finishRepair(signal: AbortSignal): Promise<void> {
+  while (needsRepair() && !signal.aborted) {
+    // One that is still running does it itself.
+    if (!jobs.list().some(({ status }) => status === "running")) {
+      try {
+        await repairPeriphery();
+        return;
+      } catch (error) {
+        // Docker may still be starting.
+        console.error("Couldn't repair Periphery:", error);
+      }
+    }
+    await sleep(15_000, signal);
   }
 }
 

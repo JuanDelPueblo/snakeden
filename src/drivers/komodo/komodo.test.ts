@@ -41,7 +41,9 @@ import {
   type Place,
   peripheryKey,
   removePeriphery,
+  peripheryVersion,
   startPeriphery,
+  updatePeriphery,
   usePeripheryKey,
 } from "../../helper/periphery.ts";
 import { komodoDriver } from "./index.ts";
@@ -905,6 +907,85 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       await client.write("DeleteStack", { id: "loft-app" });
     } finally {
       await den.stop();
+      await rm(folder, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  test("the program on a machine follows Komodo, and the old one comes back when it can't connect", async () => {
+    const { client } = komodo;
+    const { version } = await client.read("GetVersion", {});
+    // There has to be an older one to start with.
+    if (version === "2.3.4") return;
+    const folder = await mkdtemp(join(tmpdir(), "dentest-"));
+    const place: Place = {
+      root: join(folder, "komodo"),
+      container: "dentest-older",
+      certificates: join(folder, "certificates"),
+      patienceMs: 15_000,
+      besideOthers: true,
+    };
+    const { public_key } = await client.read("GetCoreInfo", {});
+    // Both this test and the container reach Core there.
+    const address = (
+      await $`docker inspect --format ${"{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"} dentest-komodo-core-1`.text()
+    ).trim();
+    await client.write("CreateServer", {
+      name: "cellar",
+      config: { enabled: true },
+      public_key: await peripheryKey(place),
+    });
+    const containerId = () =>
+      $`docker ps -q --no-trunc --filter name=^dentest-older$`.text();
+    /** Lets the next container into Komodo's network, which only this test needs. */
+    const letIn = async (started: Promise<void>, before: string) => {
+      await until(
+        "its container",
+        async () => !["", before].includes(await containerId()),
+      );
+      await $`docker network connect ${komodoNetwork} dentest-older`.quiet();
+      await started;
+    };
+    const isOk = async () =>
+      (await client.read("GetServerState", { server: "cellar" })).status ===
+      "Ok";
+    try {
+      const old = {
+        coreUrl: `http://${address}:9120`,
+        version: "2.3.4",
+        server: "cellar",
+        corePublicKey: public_key.split(".")[0]!,
+      };
+      await letIn(startPeriphery(old, place), "");
+      await until("the machine", isOk, 30);
+      const compose = Buffer.from(
+        "name: dentest-cellar\nservices:\n  web:\n    image: python:3-alpine\n    init: true\n    command: python -m http.server 80\n",
+      );
+      await $`docker compose -f - up -d < ${compose}`.quiet();
+      const appStart = () =>
+        $`docker inspect --format ${"{{.State.StartedAt}}"} dentest-cellar-web-1`.text();
+      const before = await appStart();
+
+      // Outside of the network, the new one can't connect. The old one was there before.
+      const oldId = await containerId();
+      await expect(updatePeriphery(() => {}, place)).rejects.toThrow(
+        "The new version couldn't connect to Komodo, so the old one is back.",
+      );
+      expect(await containerId()).toBe(oldId);
+      expect(await peripheryVersion(place)).toBe("2.3.4");
+      await until("the old one again", isOk, 30);
+
+      await letIn(
+        updatePeriphery(() => {}, place),
+        oldId,
+      );
+      expect(await peripheryVersion(place)).toBe(version);
+      await until("the new one", isOk, 30);
+      await $`docker restart --timeout 2 dentest-older`.quiet();
+      await until("it after a restart", isOk, 30);
+      expect(await appStart()).toBe(before);
+    } finally {
+      await removePeriphery(place);
+      await client.write("DeleteServer", { id: "cellar" });
       await rm(folder, { recursive: true, force: true });
     }
   }, 180_000);

@@ -72,6 +72,14 @@ export function findProblems({
       )
       .map(({ target }) => target.id),
   );
+  /** The program that starts apps there is just being updated, and the apps go on. */
+  const isReplaced = (machineId?: string) =>
+    operations.some(
+      ({ status, action, target }) =>
+        status === "running" &&
+        action === "update-periphery" &&
+        target.id === machineId,
+    );
   for (const { id, name } of machines) {
     if (!offline.has(id) || restarting.has(id)) continue;
     found.push({
@@ -121,7 +129,12 @@ export function findProblems({
       if (alert.offline || !isOlder(alert)) continue;
     }
     // The system with its apps needs a moment to notice that it's back.
-    if (alert.offline && restarting.has(machineId ?? "")) continue;
+    if (
+      alert.offline &&
+      (restarting.has(machineId ?? "") || isReplaced(machineId))
+    ) {
+      continue;
+    }
     const app = apps.find((one) => one.id === alert.appId);
     const pool = pools.find((one) => one.id === alert.poolId);
     const subject = app?.id ?? pool?.id;

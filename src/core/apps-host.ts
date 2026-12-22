@@ -8,6 +8,8 @@ export interface AppsHost {
    * `Problem` when that isn't possible.
    */
   prepare(server: string, publicKey: string): Promise<AppsAccess>;
+  /** The version of the system itself. Throws a `Problem` when it doesn't answer. */
+  version(): Promise<string>;
   /** "stays" when there is one of that name that wasn't made here. */
   remove(server: string): Promise<"gone" | "stays">;
 }

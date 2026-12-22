@@ -11,11 +11,12 @@ import {
   text,
   whole,
 } from "./shape.ts";
+import { plainVersion } from "./versions.ts";
 
 /** Goes up when a den and a helper of different versions can't understand each other anymore. */
 export const protocolVersion = 1;
 /** Raise it with every change to the helper. Otherwise no machine gets the change. */
-export const helperVersion = 1;
+export const helperVersion = 2;
 
 export const longestDelayMs = 60_000;
 
@@ -119,6 +120,8 @@ const requests = {
     kind: oneOf("update-helper"),
     program: signedRelease,
   }),
+  /** It names no version, so that the den can't choose one. The machine asks Komodo itself. */
+  "update-periphery": object({ kind: oneOf("update-periphery") }),
   leave: object({ kind: oneOf("leave") }),
   // The request that updates Traefik and Komodo on a machine gets its place here.
 };
@@ -250,6 +253,8 @@ export const parseReport = object({
   fileSystems: list(fileSystem, 200),
   pools: list(pool, 50),
   updates: optional(updates),
+  /** The version of the Periphery that the helper has started. Missing when there is none. */
+  periphery: optional(text(20, plainVersion)),
   /** Set when the machine needs a restart, with the moment since when. */
   restartNeededSince: optional(date),
   /** The system before the last update, when the machine can go back to it. */

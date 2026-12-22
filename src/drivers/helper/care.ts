@@ -26,6 +26,7 @@ import { hashOf, type KeyPair } from "../../helper/seal.ts";
 import type { Doorman } from "./door.ts";
 import { copiedAdvice } from "./alerts.ts";
 import { copiedProblem, helperDriver } from "./driver.ts";
+import { keepKomodoEqual } from "./komodo-updates.ts";
 import { type Followed, type Line, Link } from "./link.ts";
 import type { Pace } from "./pace.ts";
 import type { FindRelease } from "./releases.ts";
@@ -75,11 +76,13 @@ const jobs: Partial<Record<RequestKind, { title: string; timeoutMs: number }>> =
       title: "Update SnakeDen's program on",
       timeoutMs: 10 * minute,
     },
+    "update-periphery": { title: "Update Komodo on", timeoutMs: 30 * minute },
   };
 
 export function helperCare(options: CareOptions): {
   care: MachineCare;
   doorman: Doorman;
+  updatesKomodo: (machineId: string) => boolean;
 } {
   const { store, machines, appsHost, findRelease, pace, now } = options;
   type Kept = { link: Link; takeOut: () => void };
@@ -177,14 +180,47 @@ export function helperCare(options: CareOptions): {
 
   /** Shows a job that began under another den as a change. */
   function takeOver(link: Link, { id, kind }: Job): void {
+    const run = (progress: Progress) =>
+      link.follow(id, changing(link, progress)).done;
+    if (kind === "update-periphery") {
+      void updateKomodo(link, run);
+      return;
+    }
     const { title, timeoutMs } = jobs[kind]!;
-    startOperation(
+    startOperation(link, kind, `${title} ${link.name}`, timeoutMs, run);
+  }
+
+  /** Nobody asked for this, so only an alert tells about a failure. */
+  function updateKomodo(
+    link: Link,
+    run: (progress: Progress) => Promise<void>,
+  ): Promise<"updated" | "failed" | "busy"> {
+    const kind = "update-periphery";
+    const { title, timeoutMs } = jobs[kind]!;
+    const { promise, resolve } = Promise.withResolvers<
+      "updated" | "failed" | "busy"
+    >();
+    const hasStarted = startOperation(
       link,
       kind,
       `${title} ${link.name}`,
       timeoutMs,
-      (progress) => link.follow(id, changing(link, progress)).done,
+      async (progress) => {
+        const before = link.report?.periphery;
+        try {
+          await run(progress);
+          link.stuckOn = undefined;
+          resolve("updated");
+        } catch (error) {
+          link.stuckOn = before;
+          resolve("failed");
+          throw error;
+        }
+      },
+      true,
     );
+    if (!hasStarted) resolve("busy");
+    return promise;
   }
 
   function startOperation(
@@ -193,15 +229,19 @@ export function helperCare(options: CareOptions): {
     title: string,
     timeoutMs: number,
     run: (progress: Progress) => Promise<void>,
-  ): void {
+    automatic?: true,
+  ): boolean {
+    const target = { kind: "machine" as const, id, name };
     try {
       running().den.operations.start(
-        { title, action, target: { kind: "machine", id, name }, timeoutMs },
+        { title, action, target, timeoutMs, automatic },
         (progress) => unlessExpelled(id, run(progress)),
       );
+      return true;
     } catch (error) {
       // Another change on this machine is already shown.
       if (!(error instanceof Problem)) throw error;
+      return false;
     }
   }
 
@@ -532,6 +572,26 @@ export function helperCare(options: CareOptions): {
         const link = keep(machine);
         if (restarting) resumeRestart(link, restarting);
       }
+      if (!appsHost) return;
+      void keepKomodoEqual(
+        {
+          den,
+          appsHost,
+          links: () => [...kept.values()].map(({ link }) => link),
+          isFree: ({ id }) =>
+            !leaving.includes(id) &&
+            !preparing.has(id) &&
+            machines.find(id)?.joined === true,
+          update: (link) =>
+            updateKomodo(link, (progress) =>
+              send(link, progress, "Asking Komodo for its version", {
+                kind: "update-periphery",
+              }),
+            ),
+          pace,
+        },
+        signal,
+      );
     },
 
     async invite(wanted) {
@@ -881,7 +941,18 @@ export function helperCare(options: CareOptions): {
     }
   }
 
-  return { care, doorman };
+  return {
+    care,
+    doorman,
+    updatesKomodo(id) {
+      const link = kept.get(id)?.link;
+      return (
+        machines.find(id)?.joined === true &&
+        link?.isReady === true &&
+        link.report?.periphery !== undefined
+      );
+    },
+  };
 }
 
 const beingRemoved = (name: string) =>

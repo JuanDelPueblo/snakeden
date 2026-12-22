@@ -45,6 +45,13 @@ const parts: Record<
     what: "the apps",
     at: "on",
   },
+  "update-periphery": {
+    plain: "update",
+    doing: "Updating",
+    done: "Updated",
+    what: "Komodo",
+    at: "on",
+  },
   "update-helper": {
     plain: "update",
     doing: "Updating",

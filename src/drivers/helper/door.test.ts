@@ -75,6 +75,7 @@ test("a machine joins, connects and shows its state", async () => {
   const prepared: string[][] = [];
   const den = start({
     appsHost: {
+      version: async () => "2.4.0",
       problem: async () => undefined,
       prepare: async (server, publicKey) => {
         prepared.push([server, publicKey]);
@@ -119,6 +120,7 @@ test("a machine that can't run apps gets no place for them until it can", async 
   const prepared: string[] = [];
   const den = start({
     appsHost: {
+      version: async () => "2.4.0",
       problem: async () => undefined,
       prepare: async (server, publicKey) => {
         prepared.push(publicKey);
@@ -150,6 +152,7 @@ test("a machine that can't run apps gets no place for them until it can", async 
 test("a machine still joins when nothing can run its apps", async () => {
   const den = start({
     appsHost: {
+      version: async () => "2.4.0",
       problem: async () => "Komodo is too old.",
       prepare: async () => {
         throw new Error("secret details");

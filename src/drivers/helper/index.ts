@@ -34,11 +34,16 @@ export function machineCare(
     ownBootId?: string;
     releaseKey?: string;
   } = {},
-): { care: MachineCare; door: MachineDoor } {
+): {
+  care: MachineCare;
+  door: MachineDoor;
+  /** Whether Komodo on this machine is kept at the right version by itself. */
+  updatesKomodo: (machineId: string) => boolean;
+} {
   const pace = { ...realPace, ...forTests.pace };
   let keys: KeyPair | undefined;
   const store = new MachineStore(database);
-  const { care, doorman } = helperCare({
+  const { care, doorman, updatesKomodo } = helperCare({
     store,
     keys: () => (keys ??= denKeys(dataFolder, store)),
     origin: url.origin,
@@ -49,7 +54,11 @@ export function machineCare(
     pace,
     now: forTests.now ?? Date.now,
   });
-  return { care, door: machineDoor(doorman, helperFolder, pace) };
+  return {
+    care,
+    door: machineDoor(doorman, helperFolder, pace),
+    updatesKomodo,
+  };
 }
 
 /** A container has that of its machine. */

@@ -238,6 +238,9 @@ test("a machine that someone restarts isn't a problem, and neither is what follo
   };
   expect(titles({ ...back, operations: [restart] })).toEqual([]);
   expect(titles(back)).toHaveLength(2);
+  // While Komodo is updated there, only its own silence is expected.
+  const update = { ...restart, action: "update-periphery" };
+  expect(titles({ ...back, operations: [update] })).toHaveLength(1);
 });
 
 test("a disk problem leads to the page that shows the disk", () => {
