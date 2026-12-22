@@ -4,8 +4,6 @@ import { Mark } from "@/web/components/mark.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { useDen } from "@/web/live.ts";
 
-const isMac = navigator.platform.startsWith("Mac");
-
 export function Header({ onSearch }: { onSearch: () => void }) {
   return (
     <header className="mx-auto flex h-14 w-full max-w-6xl items-center gap-2 px-4 md:px-8">
@@ -20,13 +18,16 @@ export function Header({ onSearch }: { onSearch: () => void }) {
       <button
         type="button"
         onClick={onSearch}
-        aria-keyshortcuts="Control+K Meta+K"
+        aria-keyshortcuts="/ Control+K Meta+K"
         className="hidden h-9 w-72 items-center gap-2 rounded-lg border bg-card px-3 text-muted-foreground transition-colors hover:border-input md:flex"
       >
         <SearchIcon aria-hidden className="size-4" />
         Search
-        <kbd aria-hidden className="ml-auto font-sans text-xs">
-          {isMac ? "⌘K" : "Ctrl K"}
+        <kbd
+          aria-hidden
+          className="ml-auto rounded-sm bg-muted px-1.5 py-0.5 font-sans text-xs"
+        >
+          /
         </kbd>
       </button>
       <div className="ml-auto flex items-center gap-1">
