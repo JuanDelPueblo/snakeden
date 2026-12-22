@@ -24,7 +24,8 @@ RUN set -eux; \
       > /usr/share/anaconda/snakeden.ks; \
     cp /usr/share/anaconda/snakeden.ks /usr/share/anaconda/interactive-defaults.ks
 
-# The rest is what Anaconda needs to be the only program of a system.
+# The rest is what Anaconda needs to be the only program of a system. The link to
+# anaconda.target has to be written exactly like this: a program compares it.
 # https://osbuild.org/docs/developer-guide/projects/image-builder/advanced/bootc/isos/
 RUN set -eux; \
     echo 'install:x:0:0:root:/root:/usr/libexec/anaconda/run-anaconda' >> /etc/passwd; \
@@ -33,7 +34,7 @@ RUN set -eux; \
     mkdir --parents "$(realpath /root)"; \
     mv /usr/share/anaconda/list-harddrives-stub /usr/bin/list-harddrives; \
     mv /etc/yum.repos.d /etc/anaconda.repos.d; \
-    ln -sf /usr/lib/systemd/system/anaconda.target /etc/systemd/system/default.target; \
+    ln -sf /lib/systemd/system/anaconda.target /etc/systemd/system/default.target; \
     ln -sf /usr/lib/systemd/system/anaconda-shell@.service /usr/lib/systemd/system/autovt@.service; \
     rm /usr/lib/systemd/system-generators/systemd-gpt-auto-generator; \
     systemctl mask bootc-fetch-apply-updates.timer bootc-generic-growpart.service; \

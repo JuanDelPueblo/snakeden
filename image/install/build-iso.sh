@@ -2,6 +2,8 @@
 # build-iso.sh IMAGE TARGET FOLDER: makes FOLDER/snakeden-os.iso, which installs
 # IMAGE without needing the network. The machine asks TARGET for updates.
 # Run it as root on a computer with podman. It needs about 15 GB for a while.
+# On Ubuntu, AppArmor forbids what this does. Before: apparmor_parser --remove
+# /etc/apparmor.d/bwrap-userns-restrict
 set -euo pipefail
 image="$1"; target="$2"; folder="$(realpath "$3")"
 cd "$(dirname "$0")/../.."

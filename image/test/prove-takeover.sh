@@ -12,11 +12,11 @@ curl -fsSL --retry 5 -o "$WORK/debian.qcow2" "$debian"
 echo "$sum  $WORK/debian.qcow2" | sha512sum --check
 printf '#cloud-config\ndisable_root: false\nssh_authorized_keys:\n  - %s\n' "$(cat "$WORK/key.pub")" > "$WORK/user-data"
 cloud-localds "$WORK/seed.img" "$WORK/user-data"
-tag first
 
 for firmware in uefi bios; do
   export FIRMWARE="$firmware"
   say "Start Debian with $firmware"
+  tag first
   rm -f "$WORK/system.raw"
   qemu-img convert -O raw "$WORK/debian.qcow2" "$WORK/system.raw"; truncate -s 20G "$WORK/system.raw"
   vm_start "takeover-$firmware" $(disk "$WORK/system.raw" system) \
@@ -41,7 +41,7 @@ for firmware in uefi bios; do
 
   say "Look at it"
   on '. /etc/os-release; echo "$PRETTY_NAME"; uname -r; getenforce; lsblk -f; df -h /sysroot /boot; findmnt /sysroot; cat /proc/cmdline
-    systemctl --failed; ls -laZ /root/.ssh; ls -la /sysroot; bootc status' | tee "$answers/after-$firmware.txt" || true
+    systemctl --failed; journalctl -b --no-pager -u bootloader-update -u snakeden-hostid; ls -laZ /root/.ssh; ls -la /sysroot; bootc status' | tee "$answers/after-$firmware.txt" || true
   on bootc status --json > "$answers/status-takeover-$firmware.json"
   source="$(jq -r .status.booted.image.image.image "$answers/status-takeover-$firmware.json")"
   [ "$source" = "$image:stable" ] || fail "Updates would come from $source"
@@ -53,8 +53,16 @@ for firmware in uefi bios; do
   on 'df --output=used -BM /sysroot | tail -1' | tee "$answers/used-$firmware.txt"
   on 'unshare --mount bash -c "mount -o remount,rw /sysroot && find /sysroot -xdev -mindepth 1 -maxdepth 1 ! -name boot ! -name ostree ! -name .bootc-aleph.json ! -name lost+found -exec rm -r --one-file-system {} +"'
   on 'df --output=used -BM /sysroot | tail -1; ls -la /sysroot' | tee -a "$answers/used-$firmware.txt"
-  vm_reboot
-  on 'systemctl --failed; bootc status' || true
   result "Used on the disk before and after removing Debian ($firmware)" "$(grep -E '^ *[0-9]+M' "$answers/used-$firmware.txt" | xargs)"
+
+  say "Update it"
+  tag second
+  printf '[[registry]]\nlocation = "10.0.2.2:5000"\ninsecure = true\n' | on 'cat > /etc/containers/registries.conf.d/50-test.conf'
+  old="$(on uname -r)"
+  on bootc upgrade --quiet
+  vm_reboot
+  on 'systemctl --failed; bootc status; journalctl -b --no-pager -u bootloader-update -u snakeden-hostid; ls /sysroot' | tee "$answers/updated-$firmware.txt" || true
+  [ "$(on uname -r)" != "$old" ] || fail "The update did not start"
+  result "Updated and started with $firmware after Debian was removed" "$old, then $(on uname -r)"
   vm_stop
 done
