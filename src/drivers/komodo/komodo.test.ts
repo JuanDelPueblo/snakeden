@@ -905,10 +905,6 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       await client.write("DeleteStack", { id: "loft-app" });
     } finally {
       await den.stop();
-      // Periphery runs as root, so its files belong to root.
-      await $`docker run --rm -v ${folder}:/left python:3-alpine sh -c "rm -rf /left/*"`
-        .quiet()
-        .nothrow();
       await rm(folder, { recursive: true, force: true });
     }
   }, 180_000);
