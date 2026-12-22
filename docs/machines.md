@@ -26,6 +26,8 @@ Nothing here is active until somebody adds a machine. Machines in `machines.toml
 
 If the answer in step 4 gets lost, the same command works again on the same machine: a used key still counts for the public key that used it, until its 30 minutes are over. It never works for another one.
 
+A machine without Docker, or with a Periphery that somebody else set up, joins without step 5. The den shows everything about it except apps. After Docker was installed, "Set up apps" on its page gives another command.
+
 ### What Komodo needs for this
 
 It works the same in Komodo 2.3 and 2.4. The den's user in Komodo needs one more right: open Settings, then Users, then `snakeden`, and turn on "Create Server Permission". Komodo must not have `KOMODO_DISABLE_NON_ADMIN_CREATE` set. The machine must reach Komodo's Core at the address in Komodo's own setting `KOMODO_HOST`. If something of this is missing, the page says so before the command is run, and the machine can still join. It then has everything except apps.
