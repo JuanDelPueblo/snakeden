@@ -11,6 +11,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { KomodoClient, Types } from "komodo_client";
+import { noGitConfig } from "../src/drivers/github/fake-github.ts";
 
 const version = process.env.KOMODO_VERSION || "2.4.0";
 const image = "python:3-alpine";
@@ -332,6 +333,7 @@ export async function pushConfig(extra = "") {
   const git = (...args: string[]) =>
     $`git -c user.name=Test -c user.email=test@example.com -c init.defaultBranch=main ${args}`
       .cwd(folder)
+      .env({ ...process.env, ...noGitConfig })
       .quiet();
   try {
     await git("init");

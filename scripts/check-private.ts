@@ -1,8 +1,14 @@
-// Fails if a tracked file, a commit message or a line that any commit in the
+// Fails if a tracked file, a commit message, the author of a commit or a line that any commit in the
 // history added contains a private term, such as a real domain or address. Terms come from the PRIVATE_TERMS variable or the
 // ignored file .private-terms, one per line. Logs are public, so a match is
 // reported by its place and never by the term itself.
 import { $ } from "bun";
+
+/**
+ * GitHub writes the account's name and email into a merge. Commits from before this time are public
+ * already, so only a rewritten history could change them.
+ */
+const authorsCheckedFrom = "2026-12-22T18:00:00Z";
 
 export type Source = { name: string; content: string };
 
@@ -70,18 +76,24 @@ if (import.meta.main) {
   const files = await Promise.all(
     names.map(async (name) => ({ name, content: await Bun.file(name).text() })),
   );
-  const commits = (await $`git log -z --format=%h%n%B`.text())
-    .split("\0")
-    .filter(Boolean)
-    .map((entry) => {
-      const [hash = "", ...message] = entry.split("\n");
-      return { name: `commit ${hash}`, content: message.join("\n") };
-    });
+  const readLog = (label: string, log: string) =>
+    log
+      .split("\0")
+      .filter(Boolean)
+      .map((entry) => {
+        const [hash = "", ...rest] = entry.split("\n");
+        return { name: `${label} ${hash}`, content: rest.join("\n") };
+      });
+  const commits = readLog("commit", await $`git log -z --format=%h%n%B`.text());
+  const authors = readLog(
+    "author or committer of commit",
+    await $`git log -z --since=${authorsCheckedFrom} --format=%h%n%an%x20%ae%x20%cn%x20%ce`.text(),
+  );
   const history =
     await $`git -c core.quotePath=false log --patch --cc --unified=0 --text --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ --format=%x00%h`.text();
 
   const matches = [
-    ...findMatches([...files, ...commits], terms),
+    ...findMatches([...files, ...commits, ...authors], terms),
     ...findInHistory(history, terms),
   ];
   if (matches.length > 0) {
