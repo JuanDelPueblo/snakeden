@@ -89,7 +89,9 @@ export function connect(api: string, repo: string, token: string) {
       status === 429 ||
         (status === 403 &&
           (headers.has("retry-after") ||
-            headers.get("x-ratelimit-remaining") === "0")),
+            headers.get("x-ratelimit-remaining") === "0" ||
+            // The second limit may have only this text.
+            /rate limit/i.test(reply?.message ?? ""))),
     );
   }
   type Options = { accept?: string; method?: string; body?: string };

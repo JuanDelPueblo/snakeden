@@ -479,4 +479,16 @@ test("a wrong token, missing rights and a missing repository are explained", asy
   expect((await startDriver().connection())?.problem).toContain(
     "fewer requests",
   );
+  // The second limit has no such header, only its text.
+  github.intercept(() =>
+    Promise.resolve(
+      Response.json(
+        { message: "You have exceeded a secondary rate limit." },
+        { status: 403, headers: { "x-ratelimit-remaining": "4000" } },
+      ),
+    ),
+  );
+  expect((await startDriver().connection())?.problem).toContain(
+    "fewer requests",
+  );
 });
