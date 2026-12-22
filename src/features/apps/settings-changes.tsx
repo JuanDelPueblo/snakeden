@@ -10,7 +10,7 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { parseDiff } from "@/web/diff.ts";
 import type { Mistake } from "./compose-check.ts";
 import { fileName, type Review } from "./review.ts";
-import { OtherChangesNote } from "./updates.tsx";
+import { OtherChangesNote, Versions } from "./updates.tsx";
 
 export const changesId = "changes";
 
@@ -45,6 +45,10 @@ export function ChangesCard({
     [changed, review.isSingle],
   );
   const { otherChanges } = app.settingsInGit ?? {};
+  /** Versions that Git has already, so the app starts with them too. */
+  const accepted = (app.updates ?? []).filter(
+    (update) => update.accepted && !update.settings,
+  );
   const isWrong = missing.length > 0 || mistakes.length > 0;
 
   if (operation) {
@@ -105,6 +109,16 @@ export function ChangesCard({
             {left.length === 1 ? "folder" : "folders"}.
           </ProblemNote>
         )}
+        {lines.length > 0 &&
+          accepted.map((update) => (
+            <ProblemNote
+              key={update.id}
+              level={update.major ? "warning" : "info"}
+              title="Saving also installs the new version"
+            >
+              <Versions update={update} />
+            </ProblemNote>
+          ))}
         {lines.length > 0 && otherChanges && (
           <OtherChangesNote changes={otherChanges} className="" />
         )}

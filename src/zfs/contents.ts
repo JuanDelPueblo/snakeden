@@ -1,4 +1,4 @@
-import type { Pool } from "../../core/types.ts";
+import type { Pool } from "../core/types.ts";
 
 type Size = { parsed: number | null };
 
@@ -17,7 +17,7 @@ export type Dataset = {
   children: Dataset[];
 };
 
-/** The properties to ask for, so that TrueNAS doesn't read the 25 others of each dataset. */
+/** The properties to ask for. Each dataset has 25 others. */
 export const datasetProperties = [
   "used",
   "available",
@@ -28,7 +28,7 @@ export const datasetProperties = [
   "reservation",
 ];
 
-/** What other parts of TrueNAS know about datasets. */
+/** What the rest of the system knows about datasets. */
 export type Meanings = {
   /** The name of the virtual machine that uses a volume, by the path of the volume. */
   vmDisks: Map<string, string>;
@@ -57,7 +57,7 @@ const minimumBytes = 1024 ** 2;
 
 type Entry = Pool["contents"][number];
 
-/** The numbers that the TrueNAS storage page shows: space for files, after what the layout costs. */
+/** Space for files, after what the layout costs. */
 export function poolUsage(root: Dataset): Pool["usage"] {
   const usedBytes = root.used.parsed ?? 0;
   return { usedBytes, totalBytes: usedBytes + (root.available.parsed ?? 0) };
@@ -132,7 +132,7 @@ export function poolContents(
           : own,
       );
     }
-    // TrueNAS leaves out its own datasets, such as the one with all app images.
+    // Those that belong to the system aren't in the tree, such as the one with all app images.
     const hidden = (dataset.usedbychildren.parsed ?? 0) - children;
     add("App images and system files", Math.max(0, hidden));
   }
@@ -142,7 +142,7 @@ export function poolContents(
     .filter((entry) => entry.bytes >= minimumBytes || entry.appId)
     .sort((a, b) => b.bytes - a.bytes);
 
-  // TrueNAS reads the numbers one after the other, so they can disagree a little during writes.
+  // ZFS reads the numbers one after the other, so they can disagree a little during writes.
   let excess =
     list.reduce((sum, entry) => sum + entry.bytes, 0) - (root.used.parsed ?? 0);
   for (const entry of list) {

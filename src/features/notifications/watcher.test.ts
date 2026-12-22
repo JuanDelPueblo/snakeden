@@ -6,7 +6,7 @@ import type {
   DenState,
   Operation,
 } from "../../core/types.ts";
-import { Inbox } from "./inbox.ts";
+import { Inbox, mostEntries } from "./inbox.ts";
 import { Watcher } from "./watcher.ts";
 
 const home = "home-server";
@@ -21,10 +21,13 @@ let now: number;
 let history: Operation[];
 /** What the devices heard. A quiet change is in brackets. */
 let heard: string[];
+/** How often the inbox said that it changed. */
+let changes: number;
 
 beforeEach(() => {
   now = start;
   heard = [];
+  changes = 0;
   history = [];
   state = {
     connections: [
@@ -53,7 +56,9 @@ beforeEach(() => {
   };
   const database = openTestDatabase();
   inbox = new Inbox(database, {
-    changed: () => {},
+    changed: () => {
+      changes += 1;
+    },
     push: ({ title, resolvedAt }, quiet) => {
       const text = resolvedAt ? `over: ${title}` : title;
       heard.push(quiet ? `(${text})` : text);
@@ -178,8 +183,9 @@ test("a machine that is down speaks for everything on it", () => {
   pass(minutes(20));
   expect(heard.slice(2)).toEqual([
     "Home server is offline",
-    "over: Home server is back online",
     "A pool needs you",
+    // It was offline twice in a short time, so this waits until it stays online.
+    "over: Home server is back online",
   ]);
 });
 
@@ -475,4 +481,188 @@ test("a clock that gets set neither invents an outage nor hides one", () => {
   now -= 60 * 60 * 1000;
   pass(minutes(4));
   expect(heard).toEqual(["Home server is offline"]);
+});
+
+test("a change that failed while the clock was ahead explains no later alert", () => {
+  const app = "home-server/wiki";
+  now += minutes(60 * 24) * 1000;
+  const failed = operation(app, "failed", 10);
+  now = start;
+  state.operations = [failed, operation(app, "succeeded", 10)];
+  state.alerts = [
+    alert({ source: "komodo", appId: app, title: "Wiki isn't healthy" }),
+  ];
+  pass(minutes(10));
+  expect(heard).toEqual(["Wiki isn't healthy"]);
+});
+
+test("a machine that never stays online long enough is news, but not each time", () => {
+  state.alerts = [alert()];
+  const flap = (hours: number) => {
+    for (let turn = 0; turn < hours * 15; turn++) {
+      setOnline(false);
+      pass(90);
+      setOnline(true);
+      pass(150);
+    }
+  };
+  flap(24);
+  const told = [
+    "Home server is offline",
+    "over: Home server is back online",
+    "Home server is offline",
+  ];
+  expect(heard).toEqual(told);
+  expect(page()[0]).toMatchObject({ title: "Home server is offline" });
+  expect(page()[0]!.resolvedAt).toBeUndefined();
+
+  pass(minutes(20));
+  expect(heard.slice(3)).toEqual([
+    "A pool needs you",
+    "over: Home server is back online",
+  ]);
+});
+
+test("trouble on a machine that came back again isn't kept until the machine is steady", () => {
+  for (let turn = 0; turn < 2; turn++) {
+    setOnline(false);
+    pass(minutes(5));
+    setOnline(true);
+    pass(minutes(1));
+  }
+  heard = [];
+  state.alerts = [alert({ level: "critical", title: "A pool has failed" })];
+  pass(minutes(4));
+  expect(heard).toEqual(["A pool has failed"]);
+});
+
+test("a machine that is gone for a moment again and again doesn't hide what is wrong on it", () => {
+  const blip = () => {
+    setOnline(false);
+    pass(60);
+    setOnline(true);
+    pass(minutes(8));
+  };
+  setOnline(false);
+  pass(minutes(5));
+  setOnline(true);
+  pass(minutes(5));
+  setOnline(false);
+  pass(minutes(5));
+  heard = [];
+  state.alerts = [alert({ level: "critical", title: "A pool has failed" })];
+  for (let turn = 0; turn < 20; turn++) blip();
+  expect(heard).toEqual(["A pool has failed"]);
+});
+
+test("a machine that restarts twice in a row is nobody's business", () => {
+  for (let turn = 0; turn < 2; turn++) {
+    setOnline(false);
+    pass(90);
+    setOnline(true);
+    pass(60);
+  }
+  pass(minutes(20));
+  expect(heard).toEqual([]);
+});
+
+test("a connection that works for seconds in between is still broken", () => {
+  for (let turn = 0; turn < 20; turn++) {
+    setConnection(0, "failed");
+    pass(170);
+    setConnection(0, "connected");
+    pass(10);
+  }
+  expect(heard).toEqual(["Couldn't load apps"]);
+});
+
+test("an app that goes back and forth is told twice, and then once it is well for good", () => {
+  for (let turn = 0; turn < 20; turn++) {
+    state.alerts = [alert({ title: "Wiki isn't healthy" })];
+    pass(90);
+    state.alerts = [];
+    pass(90);
+  }
+  const twice = [
+    "Wiki isn't healthy",
+    "(over: Wiki isn't healthy)",
+    "Wiki isn't healthy",
+  ];
+  expect(heard).toEqual(twice);
+  pass(minutes(10));
+  expect(heard).toEqual([...twice, "(over: Wiki isn't healthy)"]);
+});
+
+test("one system that can't reach a machine gets as long as the machine itself", () => {
+  // Another system says that the machine is online.
+  state.alerts = [alert({ source: "komodo", offline: true })];
+  pass(minutes(2));
+  expect(heard).toEqual([]);
+  pass(minutes(2));
+  expect(heard).toEqual(["A pool needs you"]);
+});
+
+test("a system that can't say yet what is wrong doesn't end anything", () => {
+  state.alerts = [alert()];
+  pass(minutes(1));
+  heard = [];
+  watcher = newWatcher();
+  const unread = alert({
+    id: "unread",
+    title: "Couldn't load alerts",
+    hidesOthers: true,
+  });
+  state.alerts = [unread];
+  pass(minutes(5));
+  state.alerts = [alert()];
+  pass(minutes(5));
+  expect(heard).toEqual([
+    "Couldn't load alerts",
+    "(over: Couldn't load alerts)",
+  ]);
+});
+
+test("the end of trouble that no device heard about stays in the inbox", () => {
+  const app = "home-server/wiki";
+  const unhealthy = alert({ source: "komodo", appId: app });
+  state.operations = [operation(app, "failed", 10)];
+  state.alerts = [unhealthy];
+  pass(minutes(5));
+  state.alerts = [{ ...unhealthy, text: "It still isn't." }];
+  pass(minutes(1));
+  expect(page()[0]).toMatchObject({ text: "It still isn't." });
+  expect(page()[0]).not.toHaveProperty("isUntold");
+  state.alerts = [];
+  pass(minutes(1));
+  expect(page()[0]!.resolvedAt).toBeString();
+  expect(heard).toEqual([]);
+
+  // Once it gets worse, the devices know about it.
+  state.alerts = [unhealthy];
+  pass(minutes(1));
+  state.alerts = [{ ...unhealthy, level: "critical" }];
+  pass(minutes(1));
+  state.alerts = [];
+  pass(minutes(11));
+  expect(heard).toEqual(["A pool needs you", "(over: A pool needs you)"]);
+});
+
+test("a failure that has no place in a full inbox changes nothing", () => {
+  state.operations = [operation("wiki", "failed", 2)];
+  pass(10);
+  for (let count = 1; count <= mostEntries; count++) {
+    inbox.save(
+      {
+        key: `topic:chat ${count}`,
+        source: "topic:chat",
+        level: "info",
+        title: "Hello",
+        at: now + count,
+      },
+      "none",
+    );
+  }
+  changes = 0;
+  pass(minutes(5));
+  expect(changes).toBe(0);
 });

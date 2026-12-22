@@ -577,3 +577,21 @@ test("settings can be changed only where Git and the app allow it", () => {
     { file: "by-hand", others: ["Another app"] },
   ]);
 });
+
+test("the work of a report grows with the number of apps, not with its square", () => {
+  const readsWith = (count: number) => {
+    const apps = Array.from({ length: count }, (_, n) => app(`app-${n}`));
+    let reads = 0;
+    const appFiles = apps.map(({ id }) => ({
+      appId: id,
+      get files() {
+        reads += 1;
+        return [`${id}/compose.yaml`];
+      },
+    }));
+    const { state } = setUp();
+    state.report("one", { connection: connected, apps, appFiles });
+    return reads;
+  };
+  expect(readsWith(100)).toBeLessThanOrEqual(10 * readsWith(10));
+});

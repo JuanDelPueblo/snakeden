@@ -3,6 +3,7 @@ import { navigate } from "wouter/use-browser-location";
 
 let path = location.pathname;
 let navigated = false;
+let wentBack = false;
 /** The page that led to this one, as long as going back leads there. */
 let cameFrom: string | undefined;
 
@@ -13,6 +14,7 @@ for (const type of ["pushState", "replaceState", "popstate"]) {
     cameFrom = type === "pushState" ? path : undefined;
     path = location.pathname;
     navigated = true;
+    wentBack = type === "popstate";
     // The browser itself restores the place when a person goes back.
     if (type === "pushState") scrollTo(0, 0);
   });
@@ -24,6 +26,9 @@ export function takeNavigation(): boolean {
   navigated = false;
   return taken;
 }
+
+/** Whether this page came up with Back or Forward. It needs its full height at once to be in its place. */
+export const cameWithBack = (): boolean => wentBack;
 
 /**
  * Goes back in the history if that leads to this page, which then is as the person left it, with its

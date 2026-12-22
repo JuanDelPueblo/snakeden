@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { startDen } from "./den.ts";
 import type { Driver, Report } from "./drivers.ts";
+import { MachineList } from "./machine-list.ts";
 import { openTestDatabase } from "./test-database.ts";
 import type { App } from "./types.ts";
 
@@ -25,7 +26,7 @@ test("each look at the proposed versions also looks at the files of their apps",
   ];
   const stop = new AbortController();
   startDen(
-    { machines: [], drivers, database: openTestDatabase() },
+    { machines: new MachineList(), drivers, database: openTestDatabase() },
     stop.signal,
   );
   const [reportApps, reportUpdates] = reports;
@@ -81,7 +82,7 @@ test("the driver learns when an app was started after settings were saved, until
   const stop = new AbortController();
   startDen(
     {
-      machines: [],
+      machines: new MachineList(),
       drivers: [driver("apps", { checkFiles: async () => {} }), updates],
       database: openTestDatabase(),
     },

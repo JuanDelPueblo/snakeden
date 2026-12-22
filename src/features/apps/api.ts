@@ -1,5 +1,6 @@
 import type { Den } from "../../core/den.ts";
 import {
+  alsoInstalled,
   moreChanges,
   type NewVersion,
   Problem,
@@ -91,12 +92,8 @@ export function appsApi(den: Den, installs?: Context): Api {
         if (!app.actions.includes(action) && !version?.update.settings) {
           throw new Problem(`${app.name} can't be updated right now.`, 409);
         }
-        const { otherChanges } = app;
-        if (
-          action === "update" &&
-          otherChanges &&
-          otherChanges.id !== body.otherChanges
-        ) {
+        const otherChanges = alsoInstalled(app, action);
+        if (otherChanges && otherChanges.id !== body.otherChanges) {
           throw moreChanges(app.name);
         }
         if (action === "update") {

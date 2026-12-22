@@ -146,6 +146,33 @@ test("logging out turns notifications off on this device", async ({ page }) => {
   await expect(title(page, "Log in to SnakeDen")).toBeVisible();
 });
 
+test("logging out clears the screen although the browser can't turn notifications off", async ({
+  page,
+}) => {
+  await pretendPush(page);
+  await page.addInitScript(() => {
+    ServiceWorkerRegistration.prototype.getNotifications = async () =>
+      [
+        { close: () => sessionStorage.setItem("closed", "yes") },
+      ] as unknown as Notification[];
+  });
+  await logIn(page, "/settings");
+  await page.getByRole("button", { name: "Turn on notifications" }).click();
+  await expect(page.getByText("This device, added just now")).toBeVisible();
+  await page.getByLabel("Close message").click();
+  await page.evaluate(async () => {
+    const { pushManager } = await navigator.serviceWorker.ready;
+    Object.assign((await pushManager.getSubscription())!, {
+      unsubscribe: () => Promise.reject(new DOMException("No", "AbortError")),
+    });
+  });
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("closed"))).toBe(
+    "yes",
+  );
+});
+
 test("a browser that blocks notifications is explained until it is allowed", async ({
   page,
 }) => {
@@ -270,4 +297,78 @@ test("the switch of a source stays where it was put", async ({
   await source.click();
   await expect(source).toBeChecked();
   await expect(source).toBeEnabled();
+});
+
+test("a message isn't called missing while the app still connects", async ({
+  page,
+}) => {
+  await page.route("**/api/notifications/one?*", (route) =>
+    route.fulfill({
+      json: {
+        id: 1,
+        source: "alerts",
+        level: "warning",
+        title: "A pool needs you",
+        at: new Date().toISOString(),
+        read: true,
+      },
+    }),
+  );
+  await logIn(page);
+  await expect(page.getByText("Jellyfin").first()).toBeVisible();
+  await page.route("**/api/events", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue();
+  });
+  await page.addInitScript(() => {
+    const look = () => {
+      if (document.body?.innerText.includes("without a connection")) {
+        Object.assign(globalThis, { warned: true });
+      }
+    };
+    new MutationObserver(look).observe(document, {
+      childList: true,
+      subtree: true,
+    });
+  });
+  await page.goto("/notifications/1");
+  await expect(title(page, "Notification")).toBeVisible();
+  await expect(title(page, "A pool needs you")).toBeVisible();
+  expect(await page.evaluate(() => "warned" in globalThis)).toBe(false);
+
+  // It does say so when the connection stays away.
+  await page.unroute("**/api/events");
+  await page.route("**/api/events", () => {});
+  await page.goto("/notifications/1");
+  await expect(page.getByText("without a connection")).toBeVisible();
+});
+
+test("a log-out that can't reach the den leaves notifications on", async ({
+  page,
+  context,
+}) => {
+  await pretendPush(page);
+  await logIn(page, "/settings");
+  await page.getByRole("button", { name: "Turn on notifications" }).click();
+  await expect(page.getByText("This device, added just now")).toBeVisible();
+  await page.getByLabel("Close message").click();
+  const isOn = () =>
+    page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.ready;
+      return (await registration.pushManager.getSubscription()) !== null;
+    });
+
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page.getByText("Couldn't reach the server.")).toBeVisible();
+  await expect(page.getByText("may still get notifications")).toHaveCount(0);
+  await expect(title(page, "Settings")).toBeVisible();
+  expect(await isOn()).toBe(true);
+
+  await context.setOffline(false);
+  await expect(page.getByText("Not connected.")).toBeHidden();
+  await page.getByLabel("Close message").first().click();
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+  expect(await isOn()).toBe(false);
 });

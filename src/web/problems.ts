@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { describeChange, lowerFirst, upperFirst } from "@/core/change-words.ts";
 import type {
   Alert,
@@ -8,9 +8,10 @@ import type {
   Level,
   Pool,
 } from "@/core/types.ts";
+import { fullDisk } from "@/features/notifications/shared.ts";
 import { serviceLabel } from "@/web/apps.ts";
 import { lastResult } from "@/web/last-result.ts";
-import { useDen } from "@/web/live.ts";
+import { readDen, subscribe, useDen } from "@/web/live.ts";
 import { appPath, machinePath, poolPath, targetPath } from "@/web/paths.ts";
 
 /** Something that is wrong now, with the page where a person can do something about it. */
@@ -40,6 +41,7 @@ export function findProblems({
   machines = [],
   operations = [],
   pools = [],
+  notifications,
 }: Partial<DenState>): FoundProblem[] {
   const offline = new Map(
     machines
@@ -59,15 +61,24 @@ export function findProblems({
 
   // What takes the place of other entries comes first.
   const found: FoundProblem[] = [];
+  /** Someone wanted these to go away for a moment. If it takes too long, the change says so. */
+  const restarting = new Set(
+    operations
+      .filter(
+        ({ status, action, target }) =>
+          status === "running" &&
+          action === "restart" &&
+          target.kind === "machine",
+      )
+      .map(({ target }) => target.id),
+  );
   for (const { id, name } of machines) {
-    if (!offline.has(id)) continue;
-    const alert = offline.get(id);
+    if (!offline.has(id) || restarting.has(id)) continue;
     found.push({
       id: `offline ${id}`,
-      level: alert?.level ?? "critical",
-      title: alert?.title ?? `${name} is offline`,
-      text: alert?.text,
-      since: alert?.since,
+      level: "critical",
+      title: `${name} is offline`,
+      since: offline.get(id)?.since,
       machineId: id,
       href: machinePath(id),
     });
@@ -88,6 +99,18 @@ export function findProblems({
     });
   }
 
+  /** Such a machine shows its disks and file systems on its own page. */
+  const hasOwnDisks = (machineId?: string) =>
+    machines.some(({ id, system }) => id === machineId && system);
+  if (notifications?.diskIsFull) {
+    found.push({
+      id: "full disk",
+      level: "critical",
+      ...fullDisk,
+      href: "/activity",
+    });
+  }
+
   const others: FoundProblem[] = [];
   /** The apps and pools that already have an entry. */
   const covered = new Set<string>();
@@ -97,6 +120,8 @@ export function findProblems({
     if (machineId && offline.has(machineId)) {
       if (alert.offline || !isOlder(alert)) continue;
     }
+    // The system with its apps needs a moment to notice that it's back.
+    if (alert.offline && restarting.has(machineId ?? "")) continue;
     const app = apps.find((one) => one.id === alert.appId);
     const pool = pools.find((one) => one.id === alert.poolId);
     const subject = app?.id ?? pool?.id;
@@ -115,7 +140,7 @@ export function findProblems({
         ? appPath(app.id)
         : pool
           ? poolPath(pool.id)
-          : alert.isAboutStorage
+          : alert.isAboutStorage && !hasOwnDisks(machineId)
             ? "/storage"
             : machineId && machines.some((one) => one.id === machineId)
               ? machinePath(machineId)
@@ -126,6 +151,8 @@ export function findProblems({
     const { id, machineId, state } = app;
     if (state !== "unhealthy" && state !== "partial") continue;
     if (covered.has(id) || offline.has(machineId)) continue;
+    // Apps come back one part after the other.
+    if (restarting.has(machineId)) continue;
     others.push({
       id: `app ${id}`,
       level: "warning",
@@ -303,6 +330,7 @@ export function useProblems(): FoundProblem[] {
   const machines = useDen("machines");
   const operations = useDen("operations");
   const pools = useDen("pools");
+  const notifications = useDen("notifications");
   return useMemo(
     () =>
       findProblems({
@@ -314,6 +342,7 @@ export function useProblems(): FoundProblem[] {
         machines,
         operations,
         pools,
+        notifications,
       }),
     [
       alerts,
@@ -324,12 +353,21 @@ export function useProblems(): FoundProblem[] {
       machines,
       operations,
       pools,
+      notifications,
     ],
   );
 }
 
 export function useAppsOutdated(): Outdated | undefined {
   return findAppsOutdated(useDen("connections"));
+}
+
+/** For a row in a long list, which is drawn again only when this answer changes. */
+export function useAreAppsOutdated(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => findAppsOutdated(readDen().connections) !== undefined,
+  );
 }
 
 export function useOutdated(machineId: string): Outdated | undefined {

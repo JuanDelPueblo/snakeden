@@ -20,19 +20,22 @@ When a system stops answering, its driver reports the failed connection and noth
 
 An operation that takes too long stays open and says so. It ends when the driver knows the result, because a change that was sent can't be called back, and a second one on top of it could do harm.
 
-If the den restarts during an operation, it marks the operation as interrupted and does not resume it. It shows the real state again before anyone can retry. The exception is a step that restarts the den itself, such as an update of SnakeDen. The driver marks it with `restartsDen`, and the den that starts next knows that it worked.
+If the den restarts during an operation, it marks the operation as interrupted and does not resume it. It shows the real state again before anyone can retry. The exception is a step that restarts the den itself, such as an update of SnakeDen. The driver marks it with `restartsDen`, and the den that starts next takes it as done.
 
 ## Folders
 
-| Folder                 | What it holds                                                                 |
-| ---------------------- | ----------------------------------------------------------------------------- |
-| `src/main.ts`          | Reads the settings and starts the den                                         |
-| `src/start.ts`         | Puts the parts of the den together                                            |
-| `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.           |
-| `src/drivers/<system>` | Everything that knows a vendor. `sample` is a pretend system for development. |
-| `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                    |
-| `src/web`              | The app shell, the shared components, the live state and the service worker   |
-| `e2e`                  | Tests in a real browser, run against the sample system                        |
+| Folder                 | What it holds                                                                                        |
+| ---------------------- | ---------------------------------------------------------------------------------------------------- |
+| `src/main.ts`          | Reads the settings and starts the den                                                                |
+| `src/start.ts`         | Puts the parts of the den together                                                                   |
+| `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.                                  |
+| `src/drivers/<system>` | Everything that knows a vendor. `sample` is a pretend system for development.                        |
+| `src/zfs`              | How a ZFS pool becomes a `Pool`. TrueNAS and the helper share it.                                    |
+| `src/helper`           | The program that runs on a machine that joined. See [Machines that join by themselves](machines.md). |
+| `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                           |
+| `src/setup`            | What `setup.sh` starts. [How setup works](setup-internals.md) explains it.                           |
+| `src/web`              | The app shell, the shared components, the live state and the service worker                          |
+| `e2e`                  | Tests in a real browser, run against the sample system                                               |
 
 Features may import from `src/core` and `src/web`, never from each other or from a driver. The one exception is the activity page, which shows the inbox of the notifications. The shell imports from the notifications too, for the settings page and the service worker. Code moves to a shared folder when a second feature needs it.
 
@@ -56,12 +59,20 @@ Every path except the login and the app shell needs a session. A failed request 
 | `POST /api/automations/run`                                                                    | `{ id }`, answers with the `Operation`                                                                                                                                                                                                                    |
 | `POST /api/config/check`                                                                       | `{ id }` of a config source, answers 204 when the check is done                                                                                                                                                                                           |
 | `POST /api/config/apply`                                                                       | `{ id, commit, seen }`, answers with the `Operation`. `commit` is the id of the commit that the person saw. `seen` is the list of changes that the person agreed to, as `{ id, kind }`. The den refuses if the source holds another one by now.           |
+| `POST /api/machines/invite`                                                                    | `{ name }` of a new machine or `{ id }` of one with `canGetHelper`, answers with an `Invitation`. Only this answer has the command.                                                                                                                       |
+| `POST /api/machines/updates/check`                                                             | `{ id }`, answers 204 when the machine has looked for system updates                                                                                                                                                                                      |
+| `POST /api/machines/updates/install`                                                           | `{ id, seen }`, answers with the `Operation`. `seen` is the id of the updates that the person saw. This and the next ones fail if the machine has something else by now.                                                                                  |
+| `POST /api/machines/restart`                                                                   | `{ id, seen, apps }`, answers with the `Operation`. `seen` is the `bootId`, and `apps` the ids of the apps that the question named.                                                                                                                       |
+| `POST /api/machines/go-back`                                                                   | `{ id, seen }`, answers with the `Operation`. `seen` is the id of the previous system.                                                                                                                                                                    |
+| `POST /api/machines/disks/test`                                                                | `{ id, disk, length }` with `short` or `long`, answers 204 when the test has begun                                                                                                                                                                        |
+| `POST /api/machines/update-helper`                                                             | `{ id }`, answers with the `Operation`                                                                                                                                                                                                                    |
+| `POST /api/machines/remove`                                                                    | `{ id }`, answers with the `Operation`. Only for a machine that was added in the app. The den refuses while apps run there, unless the machine is offline.                                                                                                |
 | `POST /api/profile`                                                                            | `{ name }`, saves the name that Home greets for every device. An empty one removes it                                                                                                                                                                     |
 | `GET /api/operations?before=&target=&kind=&failed`                                             | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have.                                                                                                                                                   |
 | `/api/install/…`, `/api/apps/undo`, `/api/apps/removal`, `/api/apps/remove`, `/api/apps/allow` | See [Installing apps](installing.md#requests)                                                                                                                                                                                                             |
 | `/api/notifications` and below                                                                 | See [Notifications](#notifications)                                                                                                                                                                                                                       |
 
-Both streams send a `heartbeat` event every 20 seconds. A browser that hears nothing for longer has lost the connection and should open a new one. The log stream finishes with an `end` event, or with a `problem` event that holds `{ problem }`. The browser must close it then, because it reconnects otherwise.
+Both streams close when the session ends, and after a day at the latest, so that the login is checked again. Both send a `heartbeat` event every 20 seconds. A browser that hears nothing for longer has lost the connection and should open a new one. The log stream finishes with an `end` event, or with a `problem` event that holds `{ problem }`. The browser must close it then, because it reconnects otherwise.
 
 Ids travel in the body or the query because they contain a slash.
 
@@ -74,7 +85,7 @@ The den reads its settings from environment variables. The machine list is a TOM
 | `DEN_URL`                                   | The address that people open, for example `https://den.example.com`. It must use HTTPS, except on `localhost`.                                           |
 | `DEN_PASSWORD`                              | The login password, at least 12 characters                                                                                                               |
 | `DEN_SESSION_KEY`                           | At least 32 random characters. Signs sessions.                                                                                                           |
-| `DEN_DATA`                                  | The folder for the database and keys. Default `/data`.                                                                                                   |
+| `DEN_DATA`                                  | The folder for the database and keys. Default `/data`. With `SAMPLE`, the den uses the folder `sample` in it.                                            |
 | `PORT`                                      | The port to listen on. Default `4400`.                                                                                                                   |
 | `DEN_MACHINES`                              | The machine list. Default `/config/machines.toml`.                                                                                                       |
 | `KOMODO_URL`, `KOMODO_KEY`, `KOMODO_SECRET` | Komodo's address and an API key. With `http://`, anyone on the network between the den and Komodo can read the key, so use that only inside one machine. |
@@ -82,14 +93,18 @@ The den reads its settings from environment variables. The machine list is a TOM
 | `NTFY_URL`, `NTFY_TOKEN`, `NTFY_TOPICS`     | The ntfy server, a read-only token and the topics to follow, separated by commas                                                                         |
 | `GITHUB_TOKEN`                              | A fine-grained token for the repository under `[github]` in the machine list. See [New versions from Git](#new-versions-from-git).                       |
 
+Any of them can also stand in a file, one `NAME=value` on each line without quotes. `DEN_SECRETS` is the path of that file. A variable in the environment wins. Use this for secrets: Komodo shows the environment of a container, also what comes from an `env_file`, to everyone who may see the app there, but it doesn't show the content of a mounted file.
+
 `bun dev` needs none of them. It uses the sample system and the password `snakeden`, and listens only on `localhost`. `SAMPLE` chooses the pretend homelab: `homelab`, `calm` (no problems) or `empty` (a machine with nothing on it).
 
 ## First start
 
+[Set up SnakeDen](setup.md) installs SnakeDen, Komodo and Traefik on a Debian machine with one command. The steps below are the manual way. Use them if your machine or your reverse proxy is a different one. After setup, you only need steps 4 to 6, to add TrueNAS or ntfy. Write the settings from those steps into `/etc/snakeden/secrets/apps/snakeden.env`, and run setup again.
+
 You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that belongs to SnakeDen alone.
 
 1. In Komodo, open Settings, then Users, and create a service user named `snakeden`. To install and remove apps, make it an admin, because Komodo lets only admins store passwords. Whoever has its key then controls everything in Komodo. Without installs, it does not need to be an admin.
-2. Skip this step for an admin. Otherwise, on the page of that user, set "Base Permissions on Resource Types" to Execute for Server, Stack, Deployment, Swarm, Procedure, Action, Repo and ResourceSync. Also give it the specific permissions Inspect and Logs for Server, Stack and Deployment, and Processes for Server. Without Inspect, apps have only their names from Komodo, no icons or links, and SnakeDen does not offer to stop them.
+2. Skip this step for an admin. Otherwise, on the page of that user, set "Base Permissions on Resource Types" to Execute for Server, Stack, Deployment, Swarm, Procedure, Action, Repo and ResourceSync. Also give it the specific permissions Inspect and Logs for Server, Stack and Deployment, and Processes for Server. Without Inspect, apps have only their names from Komodo, no icons or links, and SnakeDen does not offer to stop them. It then also takes a part that ended without an error for a finished job, and shows the app as running. To [add machines in SnakeDen](machines.md#what-komodo-needs-for-this), also turn on "Create Server Permission".
 3. Create an API key on the same page. Komodo shows the secret once. These are `KOMODO_KEY` and `KOMODO_SECRET`.
 4. For each TrueNAS machine, create a user named `snakeden` in TrueNAS and an API key for it. The roles Readonly Admin and VM Write are enough to show everything and to control VMs. To install, undo and remove apps there, also add Dataset Write, Dataset Delete, Snapshot Write and Snapshot Delete. TrueNAS can't limit these four to the folder of the apps: whoever has the key can delete any dataset or snapshot on the machine and export the keys of encrypted ones. This is `TRUENAS_KEY`.
 5. If TrueNAS uses its own certificate, read the fingerprint for `certificate_sha256` on a computer in the same network:
@@ -106,36 +121,56 @@ You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that b
 Keep these things in mind:
 
 - Komodo 2.3 has no alert for an app that fails its own health check. SnakeDen then shows the app as unhealthy, but sends no notification. Komodo 2.4 has one.
-- SnakeDen reads the machine list only when it starts. A deploy does not restart it when only `machines.toml` has changed, so restart the app after a change.
+- Machines that join with "Add machine" are in the database and not in `machines.toml`. [Machines that join by themselves](machines.md) explains them.
+- Komodo 2.3 reports nothing when the Docker of a machine doesn't answer. It says that the machine has no containers and that its apps are down. SnakeDen notices this because Docker always has networks, keeps the apps in an unknown state, and shows an alert. Komodo 2.4 reports the error itself.
+- An update of an app in a swarm counts as done when the swarm has accepted it, because Komodo does not wait for the new version to start. The page of the app shows whether it runs.
+- SnakeDen reads the machine list only when it starts. A deploy does not restart it when only `machines.toml` has changed, so restart the app after a change. With the stack that setup creates, every deploy restarts SnakeDen.
 - The image runs as user 1000. If you choose another one with `user`, the volume at `/data` must belong to that user.
 - "Apply changes" does what a resource sync does. It writes new config into Komodo, but Komodo starts an app again with it only if the app has `deploy = true` in the sync file. Without that, the app keeps its old config until someone updates it.
 - If Komodo or ntfy have a certificate from an authority of your own, mount the certificate of that authority and set `NODE_EXTRA_CA_CERTS` to its path.
 
 ## Deploying a change
 
-GitHub builds an image for every commit on `main` and names it after the commit. GitHub cannot reach a Komodo that is only on a private network, so your computer does the last step. Put `KOMODO_URL`, `KOMODO_KEY` and `KOMODO_SECRET` into the ignored file `.env`, then run:
+GitHub builds an image for every commit on `main` and names it after the commit. GitHub cannot reach a Komodo that is only on a private network, so your computer does the last step.
+
+Prepare this once:
+
+1. In the Compose file of SnakeDen, set the image to `ghcr.io/juandelpueblo/snakeden:${SNAKEDEN_COMMIT}`.
+2. In Komodo, add this line to the Environment of the stack `snakeden`. Komodo doesn't give its variables to a stack that doesn't name them. The values that start with `$` in the Compose file must be in the Environment too. As soon as it has a line, Komodo no longer uses a file named `.env` next to the Compose file.
+
+   ```
+   SNAKEDEN_COMMIT=[[SNAKEDEN_COMMIT]]
+   ```
+
+3. In Komodo, create an API key for your own account, which must be an admin. Komodo lets only admins change variables, so the key of the service user from "First start" doesn't work here. Leave that one in the den, which needs no admin.
+4. On your computer, put `KOMODO_URL` and the new `KOMODO_KEY` and `KOMODO_SECRET` into the ignored file `.env` in this repository. `bun dev` still shows the sample system, unless `DEN_URL` is set too.
+
+Then run this for each deploy:
 
 ```bash
 bun run deploy
 ```
 
-The command waits for the checks, writes the commit into the Komodo variable `SNAKEDEN_COMMIT` and deploys the stack `snakeden`. Its image must be `ghcr.io/juandelpueblo/snakeden:${SNAKEDEN_COMMIT}`. `bun run deploy COMMIT_ID` deploys an older commit.
+The command waits for the checks, writes the commit into the Komodo variable `SNAKEDEN_COMMIT`, deploys the stack and waits until SnakeDen is healthy. If that fails, it writes the previous commit back into the variable and tells you how to run it again. It doesn't start it by itself, because the new version may have changed the database. `bun run deploy COMMIT_ID` deploys an older commit.
 
 ## Security
 
 - The session is a signed token in a cookie that page scripts cannot read. The browser sends it only to the host of `DEN_URL`, never to the names below it, because other apps could live there. A second den with the same `DEN_PASSWORD` and `DEN_SESSION_KEY` accepts the token itself, but the browser doesn't bring it there yet. Sharing the login will get its own setting.
-- The den keeps no list of sessions. A session ends after 30 days without use, and at the latest 180 days after the login. To end all of them at once, change `DEN_PASSWORD` or `DEN_SESSION_KEY`. Logging out removes the cookie from that browser.
+- The den keeps no list of sessions. A session ends after 30 days without use, and at the latest 180 days after the login. To end all of them at once, change `DEN_PASSWORD` or `DEN_SESSION_KEY`. Logging out removes the cookie from that browser. Only the answer of `/api/events` renews a session, because a slow answer could arrive after a log-out and bring the cookie back.
+- A device that gets notifications keeps getting them after such a change, because it needs no session for that. If you lost a device or somebody else knew the password, also remove the devices that you don't trust under Notifications in Settings.
 - Every request that changes something must come from the den's own origin. Other apps on the same domain count as strangers. Their pages can't open the den's streams either.
 - The page may load code only from the den. Bun's development server cannot send that rule for the page, so test anything that loads from another address with `bun run build` and `bun start`.
 - Text from logs, messages and alerts is always shown as text, never as HTML.
 - Keys for Komodo and TrueNAS stay in the den. No reply to the browser contains them.
+- Config changes hide values that can be a password or key if only Komodo has them: every line of an environment, and settings with a name such as `webhook_secret`. The page shows `[hidden]` in their place. What Git has is shown as it is, except for a variable that is marked as secret in Git or in Komodo. The reason why an update failed leaves out the values that Docker Compose repeats from an environment.
 
 ### Wrong passwords
 
-After five wrong passwords, a client has to wait one second. Each further one doubles the wait, up to five minutes. The den counts per client, because a shared count would let a stranger lock everyone out.
+After five wrong passwords, a client has to wait one second. Each further one doubles the wait, up to five minutes. The den counts per client, because a shared count would let a stranger lock everyone out. With IPv6, a whole /48 network counts as one client. One person easily gets that much, and could otherwise use a new address for every guess.
 
-Behind a reverse proxy, every connection comes from the proxy. The den then takes the last address in the `X-Forwarded-For` header, which is the one that the proxy added. Clients can make up every address before it. The den reads the header only when the connection comes from a private address. Two rules follow for the setup:
+Behind a reverse proxy, every connection comes from the proxy. The den then takes the last address in the `X-Forwarded-For` header, which is the one that the proxy added. Clients can make up every address before it. The den reads the header only when the connection comes from a private address. Three rules follow for the setup:
 
+- The reverse proxy must send `X-Forwarded-For`. Otherwise all browsers and all machines that connect count as one client.
 - Let only the reverse proxy reach the den's port. Anyone else in the private network could make up the header and guess without waiting.
 - If a second proxy stands in front of the first, all of its visitors count as one client, unless the first proxy is set up to pass their addresses on as the last entry.
 
@@ -188,7 +223,9 @@ A version counts as major when the first number in its tag changes.
 
 Komodo always deploys the newest commit, so an update also installs whatever else has changed in the files of the app since its last deploy. The page of the app and the question before the update say so. The Komodo driver finds these changes by comparing the files that Komodo noted at the last deploy with those that it found in Git. The den makes it look at Git after each look at the proposed versions, for the apps that have one. When Komodo doesn't know both sides, the den says nothing.
 
-A version that the den accepted itself isn't another change. The page shows it as unfinished.
+An app is started with a deploy when it has no containers left, or one that has never run, as a failed start leaves it. "Start app" then installs these changes too. It asks first, and the den refuses a start from a browser that didn't know of them. All other apps start as they were.
+
+A version that the den accepted itself isn't another change. The page of the app shows it as unfinished, and the settings page says that saving installs it too.
 
 ### When it stops in the middle
 
@@ -196,7 +233,7 @@ After step 3, Git has the version and the app doesn't run it. The den writes the
 
 If the new version runs but isn't healthy, the update fails and says so. The entry is gone then, because the version did arrive.
 
-An update of SnakeDen itself ends the den in step 5. The next den sees its own image and knows that the update worked.
+An update of SnakeDen itself ends the den in step 5. The next den takes the update as done, because it was started again. It does not know which version it is. So if the power fails in this step, or if you go back to the older version with the database from before the update, the history says that the update worked although the older version runs.
 
 ### Limits
 
@@ -232,7 +269,7 @@ A value such as `${NAME}` is stored outside Git, and the form shows only its nam
 
 Saving is one operation. It takes the same path as [an accepted version](#what-an-update-does), with these differences:
 
-1. The den compares each file in Git with the one that the person started from. If somebody else has changed it, nothing is saved. The page keeps what was typed and can put changed rows on top of the new file. A text stays whole, and the comparison shows what it would take back.
+1. The den compares each file in Git with the one that the person started from. If somebody else has changed it, nothing is saved. The page keeps what was typed and can put changed rows on top of the new file. A text stays whole, and so does the form when it can't tell the changed rows apart. The page then warns that this undoes the changes in Git.
 2. Each file is a commit of its own through GitHub's contents API, which gets the id of the old content and refuses if the file has another one. If only some of the files get through, the operation fails and names them.
 3. The Komodo driver waits until Komodo sees the commit, or one that builds on it. It can't compare the files alone, because Komodo hides the secrets that it knows from a user who can't write.
 4. Komodo starts the app again without a download, unless the change names another image. A download could bring a newer version under the same tag.
@@ -244,7 +281,9 @@ An app that is stopped can get new settings too, and starts with them. They may 
 
 ### Settings that Git has and the app doesn't use
 
-If step 3 or 4 fails, or if Komodo started the app from an older commit, the settings stay in the table `accepted_updates` as an `AppUpdate` with `settings`. The page of the app then says that it isn't using its new settings yet, and "Use new settings" continues without another commit. This also works after a restart of the den. The entry ends when the app was started from another commit than before the change, whoever did that, because Komodo always deploys the newest one. A start that had begun before the change can end after it, so the den asks GitHub how the two commits relate, and the entry stays if the app got the older one. An app that starts with the settings and isn't healthy has them, so the operation fails but nothing waits. Correct the settings and save again.
+If step 3 or 4 fails, or if Komodo started the app from an older commit, the settings stay in the table `accepted_updates` as an `AppUpdate` with `settings`. The page of the app then says that it isn't using its new settings yet, and "Use new settings" continues without another commit. This also works after a restart of the den. The entry ends when the app was started from another commit than before the change, whoever did that, because Komodo always deploys the newest one. A start that had begun before the change can end after it, so the den asks GitHub how the two commits relate, and the entry stays if the app got the older one. The entry also ends when Git doesn't have the settings anymore: every file is again what it was before, someone replaced the history of the branch, or the files name another image than the settings did. The den looks for that with each look at GitHub, and before it uses the settings. An app that starts with the settings and isn't healthy has them, so the operation fails but nothing waits. Correct the settings and save again.
+
+A start that failed can leave an app with a container that has never run. "Start app" then deploys the app from Git, because that container can have settings that Git no longer has.
 
 The table holds only Git's ids of the files and never their content. Neither the history nor the log says what was changed.
 
@@ -288,17 +327,23 @@ Every event has a key. News with the same key changes the entry in the inbox and
 `watcher.ts` compares the live state with the inbox every five seconds. These rules keep it quiet:
 
 - A machine or a connection must be gone for three minutes. It then gives one notification, and one when it is back.
+- A problem that comes and goes for 15 minutes, and is never away for three minutes in a row, counts too. Otherwise a machine that keeps restarting would stay unmentioned, and hide every alert on it.
+- A problem that comes back within half an hour of its end is over only after it has been away for ten minutes. So something that goes back and forth gives two notifications and then stays open. The drivers give a problem the same id each time for this.
 - While a machine is offline, and for three minutes after it returns, nothing else on it counts: no alert, no connection, and no end of an alert.
 - An alert must last 30 seconds before it is news, and must be gone for 30 seconds before it is over. An alert that gets worse is news again. A new text alone is not.
-- A system that does not answer cannot end its alerts.
+- An alert that one system can't reach a machine must last three minutes, like an outage. It counts only while another system still reaches the machine.
+- An alert that someone dismisses in TrueNAS is over here too. When the same backup fails again later, it counts again until a run succeeds.
+- A system that does not answer cannot end its alerts. Neither can one whose alerts could not be read since the den started.
 - A resolved problem is marked as read, and its notification changes without a sound. Only the return of a machine makes one.
 - A change that fails within 30 seconds goes only to the inbox, because whoever started it has seen it fail.
 - A change that takes longer than its time limit gives one notification. Its end replaces that one, however old the change is by then.
-- While an app is being changed, and for three minutes after that, no alert about it counts. If the change failed, an alert that began by then goes only to the inbox, because it has the same cause.
+- While an app is being changed, and for three minutes after that, no alert about it counts. If the change failed, an alert that began by then goes only to the inbox, because it has the same cause. Its end does too.
 - An automation gives one notification for each failed run. Failures from before the last 24 hours are left out, so the first start of the den doesn't repeat old ones. A run that was started in SnakeDen is reported as a change instead.
 - When the clock jumps, everything starts to last anew. A new time neither makes an outage look long nor hides one.
 
-The inbox is on disk, so a restart repeats nothing.
+The inbox is on disk, so a restart repeats nothing. TrueNAS does not tell since when a backup is stuck or when an alert was dismissed, so its driver keeps both in the `preferences` table.
+
+A full disk stops the inbox and the queue. When the den can't save news because of that, it sends "SnakeDen's disk is full" to every device without them, and sets `diskIsFull` in the live state, which shows it on Home. News that comes in meanwhile is saved and sent once there is space again, if it is still true then. A device that heard about the full disk also hears when it has been over for 30 seconds. All of this counts as `critical`.
 
 ### Messages from ntfy
 
@@ -314,7 +359,7 @@ The emoji short codes come from [gemoji](https://github.com/github/gemoji) (MIT 
 
 The first start writes a key pair to `vapid.json` in `DEN_DATA`. Every subscription is tied to that pair, so include the file in your backups. A second den can use the same pair: copy the file to its `DEN_DATA` before its first start.
 
-Messages wait in a queue on disk. The den keeps trying for one day, or for three days if the message is critical. A message says what its entry says at the moment of sending, and is dropped if someone has read the entry in the meantime. When the push service answers that a subscription has ended, the den sends nothing more to that device. It stays in the list, or its owner would never learn that it hears nothing, until someone removes it or turns notifications on again there.
+Messages wait in a queue on disk. The den keeps trying for one day, or for three days if the message is critical. A message says what its entry says at the moment of sending, and is dropped if someone has read the entry or switched off its source in the meantime. Each device has its own turn, so a push service that does not answer delays no other device. When the push service answers that a subscription has ended, the den sends nothing more to that device. It stays in the list, or its owner would never learn that it hears nothing, until someone removes it or turns notifications on again there.
 
 The den sends requests to an address that a browser names. So that nobody can point it at the home network, `endpoint.ts` allows only the push services of Google, Mozilla, Microsoft and Apple. If a browser moves to a new one, add it there.
 
@@ -337,9 +382,11 @@ The den sends requests to an address that a browser names. So that nobody can po
 
 Requests without an answer return status 204.
 
-The live state has `notifications: { unread, revision }`. `unread` is for the badge. `revision` grows with every change to the inbox, so a screen that shows the inbox asks for its page again when it changes.
+The live state has `notifications: { unread, revision, diskIsFull? }`. `unread` is for the badge. `revision` grows with every change to the inbox, so a screen that shows the inbox asks for its page again when it changes.
 
 A browser finds itself in the list of devices with `deviceId(subscription.endpoint)`. If it has a subscription but is not in the list, someone removed it from another device, so its notifications are off. It also remembers its last id, because a browser can forget a subscription that has ended.
+
+A browser can replace its subscription by itself. The service worker then tells the den which device the new one continues. Some browsers do not say which subscription they replaced, so the page keeps the id in a cache where the service worker finds it. The den refuses if the device was removed from the list. Only a person can add it again.
 
 ### In the service worker
 
@@ -347,14 +394,19 @@ A browser finds itself in the list of devices with `deviceId(subscription.endpoi
 
 ## The database
 
-`DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file and at `vapid.json`. To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite` and start the den.
+`DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file, at `vapid.json` and at [`helper-key.json`](machines.md#a-lost-key-of-the-den). To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite`, give the copy to the user of the den with `chown 1000:1000 snakeden.sqlite`, and start the den. A `vapid.json` that you copy needs the same owner.
+
+If `snakeden.sqlite` is missing or empty when the den starts, it copies the backup by itself and says so in its log. A new database would soon replace the last good backup. To begin with an empty database, delete the folder `backup` too.
+
+The den also starts and changes apps while the disk is full. If SQLite then has no space for the file through which programs share a database, the den opens the database for itself alone, and other programs can't read it until the next start. An operation that couldn't be saved is saved again every ten seconds. Only a new version that changes the tables needs space to start.
 
 When a new version changes the tables, it first writes `backup/snakeden-before-update.sqlite`. That file stays until another version changes the tables again. An older version of SnakeDen refuses a database that a newer one has changed. To go back to it:
 
 1. Stop the den.
 2. Delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`.
 3. Copy `backup/snakeden-before-update.sqlite` to `snakeden.sqlite`.
-4. Deploy the older version with `bun run deploy COMMIT_ID`.
+4. Give the copy to the user of the den: `chown 1000:1000 snakeden.sqlite`. Otherwise it belongs to root, and the den can't start.
+5. Deploy the older version with `bun run deploy COMMIT_ID`.
 
 The history and the notifications from after the update are lost. The daily backup may already have the new tables, so it does not help here.
 
@@ -362,7 +414,7 @@ To change the tables, add an entry to the end of `migrations` in `src/core/datab
 
 ## The image
 
-`bun run build` writes the server and the app to `dist`, and `bun start` runs them with the settings above. The `Dockerfile` puts the same files into an image. Every commit on `main` gets one at `ghcr.io/juandelpueblo/snakeden`, tagged with the full commit id. There is no `latest` tag, so a server always runs a version that someone chose. [`compose.example.yaml`](../compose.example.yaml) shows how to run it. The file system can be read-only. Only the pinned connection to TrueNAS needs `/tmp`, for a private socket that exists for a moment.
+`bun run build` writes the server and the app to `dist`, and `bun start` runs them with the settings above. The `Dockerfile` puts the same files into an image. The build also collects the licences of the packages that it used in `dist/licenses.txt`, because most of them must be in every copy. If you copy code or data from elsewhere into the sources, add its licence in `scripts/licenses.ts`. Every commit on `main` gets one at `ghcr.io/juandelpueblo/snakeden`, tagged with the full commit id. A second image with the tag `COMMIT_ID-setup` also contains the tools for [setup](setup-internals.md), and only `setup.sh` uses it. There is no `latest` tag, so a server always runs a version that someone chose. [`compose.example.yaml`](../compose.example.yaml) shows how to run it. The file system can be read-only. Only the pinned connection to TrueNAS needs `/tmp`, for a private socket that exists for a moment.
 
 ## Fewer concepts than the tools underneath
 

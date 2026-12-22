@@ -1,0 +1,17 @@
+61 1 0:32 / / ro,relatime shared:1 - overlay composefs ro,seclabel,lowerdir+=/run/ostree/.private/cfsroot-lower,datadir+=/sysroot/ostree/repo/objects,redirect_dir=on,metacopy=on
+62 61 0:21 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+63 61 0:22 / /sys rw,nosuid,nodev,noexec,relatime shared:2 - sysfs sysfs rw
+64 61 0:26 / /run rw,nosuid,nodev shared:11 - tmpfs tmpfs rw,size=1600000k,mode=755
+65 61 8:3 /ostree/deploy/default/deploy/0000000000000000000000000000000000000000000000000000000000000001.0/etc /etc rw,relatime shared:3 - xfs /dev/sda3 rw,attr2,inode64
+66 61 8:3 / /sysroot ro,relatime shared:4 - xfs /dev/sda3 rw,attr2,inode64
+67 61 8:3 /ostree/deploy/default/var /var rw,relatime shared:5 - xfs /dev/sda3 rw,attr2,inode64
+68 61 8:2 / /boot ro,nosuid,nodev,relatime shared:60 - ext4 /dev/sda2 rw
+69 68 8:1 / /boot/efi rw,relatime shared:61 - vfat /dev/sda1 rw,fmask=0077
+70 67 0:51 / /var/lib/docker/overlay2/00/merged rw,relatime - overlay overlay rw
+71 67 8:17 / /var/mnt/data rw,relatime shared:70 - ext4 /dev/sdb1 rw
+72 67 8:17 /music /var/mnt/data/link rw,relatime shared:70 - ext4 /dev/sdb1 rw
+73 67 0:55 / /var/mnt/nas rw,relatime shared:80 - nfs4 192.0.2.10:/data rw,vers=4.2,hard
+74 67 0:56 / /var/mnt/share rw,relatime shared:81 - cifs //192.0.2.10/share rw,vers=3.1.1
+75 67 0:57 / /var/mnt/all rw,relatime shared:82 - fuse.mergerfs a:b rw
+76 61 7:1 / /snap/core/1 ro,nodev,relatime shared:83 - squashfs /dev/loop1 ro
+77 64 8:33 / /run/media/usb\040stick rw,nosuid,nodev,relatime shared:84 - exfat /dev/sdc1 rw

@@ -55,6 +55,14 @@ function startDriver() {
       }
       return state.updates;
     },
+    /** Waits for the end of the first look at GitHub. */
+    connected: async () => {
+      const limit = Date.now() + 4000;
+      while (state.connection?.state !== "connected") {
+        if (Date.now() > limit) throw new Error(JSON.stringify(state));
+        await Bun.sleep(5);
+      }
+    },
     /** Saves files in the way of a person who has just read them. */
     save: async (texts: Record<string, string>, images = {}) => {
       const files = await driver.readFiles(Object.keys(texts).map(nameOf));
@@ -200,6 +208,25 @@ test("settings whose answer got lost count, and a new den knows of them", async 
   expect(saves()).toBe(1);
 });
 
+test("a save that GitHub puts off promises no retry, because none comes", async () => {
+  const { save } = startDriver();
+  github.intercept((name) =>
+    name.startsWith("PUT")
+      ? Promise.resolve(
+          Response.json(
+            { message: "You have exceeded a secondary rate limit." },
+            { status: 403 },
+          ),
+        )
+      : undefined,
+  );
+  await expect(save({ [films]: after })).rejects.toThrow(
+    "GitHub wants fewer requests. Try again in a few minutes.",
+  );
+  await Bun.sleep(100);
+  expect(saves()).toBe(1);
+});
+
 test("an answer that breaks off after the save counts as lost, not as a failure", async () => {
   const { save, until } = startDriver();
   github.intercept((name, go) =>
@@ -252,6 +279,144 @@ test("settings wait on when the app was started from an older commit in the mean
   driver.updateArrived(id);
   await driver.checkSettings(id, older);
   expect(await until((all) => all.length === 0)).toEqual([]);
+});
+
+test("settings that someone has taken back in Git stop waiting, and can't be used anymore", async () => {
+  const { driver, save, until } = startDriver();
+  const id = await save({ [films]: after });
+  const [{ commit }] = (await until((all) => all.length === 1)) as [
+    ProposedUpdate,
+  ];
+  const use = () =>
+    driver.acceptUpdate(
+      { id, commit, files: [nameOf(films)] },
+      { step: () => {} },
+    );
+  // Other changes on top of them take nothing back.
+  await github.push("main", { [films]: `${after}\r\n# more`, "b.yaml": "b" });
+  await use();
+  expect(await until((all) => all.length === 1)).toHaveLength(1);
+  await github.push("main", { [films]: before });
+  await expect(use()).rejects.toThrow(
+    "Git doesn't have these settings anymore",
+  );
+  expect(await until((all) => all.length === 0)).toEqual([]);
+});
+
+/** Moves the time of everything that was saved back by an hour. */
+function passAnHour() {
+  for (const { id, content } of database
+    .query<{ id: string; content: string }, []>(
+      "SELECT id, content FROM accepted_updates",
+    )
+    .all()) {
+    const proposal = JSON.parse(content) as { savedAt: number };
+    proposal.savedAt -= 60 * 60_000;
+    database
+      .query("UPDATE accepted_updates SET content = ? WHERE id = ?")
+      .run(JSON.stringify(proposal), id);
+  }
+}
+
+test("settings that Git has lost stop waiting, unless it has them in another commit", async () => {
+  const first = startDriver();
+  await first.save({ [films]: after });
+  const [{ commit }] = (await first.until((all) => all.length === 1)) as [
+    ProposedUpdate,
+  ];
+  await first.end();
+  // GitHub can show the branch as it was for a moment after a commit.
+  await github.dropCommit();
+  const second = startDriver();
+  await second.connected();
+  expect(await second.until(() => true)).toHaveLength(1);
+  await second.end();
+
+  await github.push("main", { [films]: after });
+  passAnHour();
+  const third = startDriver();
+  const [update] = await third.until(
+    ([one]) => one !== undefined && one.commit !== commit,
+  );
+  expect(await third.driver.findSettings(update!.id, update!.commit)).toBe(
+    "exact",
+  );
+  await third.end();
+
+  await github.dropCommit();
+  await github.push("main", { "other.yaml": "a" });
+  const fourth = startDriver();
+  await fourth.until((all) => all.length === 0);
+});
+
+test("settings with an image stop waiting when Git has another version by now", async () => {
+  const text = (version: string) =>
+    `services:\n  app: { image: "x:${version}" }`;
+  const { save, end } = startDriver();
+  await save({ [films]: text("2") }, { app: "x:2" });
+  await end();
+  await github.push("main", { [films]: `${text("2")}\n# more` });
+  const same = startDriver();
+  await same.connected();
+  expect(await same.until(() => true)).toHaveLength(1);
+  await same.end();
+  await github.push("main", { [films]: text("3") });
+  await startDriver().until((all) => all.length === 0);
+});
+
+test("settings wait on when their image is named in a file that wasn't changed", async () => {
+  // Without the image in the second file, the one in the first counts.
+  const { driver, save, until } = startDriver();
+  await github.push("main", {
+    [films]: `services:\n  app: { image: "x:1" }`,
+    [more]: `services:\n  app: { image: "x:2" }`,
+  });
+  const id = await save(
+    { [more]: `services:\n  app: { restart: always }` },
+    { app: "x:1" },
+  );
+  const [update] = await until((all) => all.length === 1);
+  await driver.acceptUpdate(update!, { step: () => {} });
+  expect(await driver.findSettings(id, update!.commit)).toBe("exact");
+});
+
+test("settings on a branch that is gone don't keep new versions away", async () => {
+  const first = startDriver();
+  await first.save({ [films]: after });
+  await first.until((all) => all.length === 1);
+  await first.end();
+  github.intercept((name) =>
+    name === "GET /commits"
+      ? Promise.resolve(
+          Response.json({ message: "Not Found" }, { status: 404 }),
+        )
+      : undefined,
+  );
+  const second = startDriver();
+  await second.connected();
+  expect(await second.until(() => true)).toHaveLength(1);
+});
+
+test("a question that GitHub refuses isn't taken for a missing commit", async () => {
+  const { driver, save, until } = startDriver();
+  const id = await save({ [films]: after });
+  await until((all) => all.length === 1);
+  const next = await github.push("main", { "other.yaml": "a" });
+  let isDown = true;
+  const refuse = (status: number) =>
+    github.intercept(() =>
+      isDown ? Promise.resolve(Response.json({}, { status })) : undefined,
+    );
+  refuse(401);
+  await expect(driver.findSettings(id, next)).rejects.toThrow("GITHUB_TOKEN");
+  refuse(502);
+  await expect(driver.findSettings(id, next)).rejects.toThrow(
+    "GitHub has a problem of its own",
+  );
+  // A short one doesn't matter.
+  const answer = driver.findSettings(id, next);
+  isDown = false;
+  expect(await answer).toBe("older");
 });
 
 test("when only one of two files got through, it says which", async () => {

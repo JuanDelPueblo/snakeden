@@ -29,7 +29,12 @@ import { useDen, useRunningOperation } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, appSettingsPath, machinePath } from "@/web/paths.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
-import { actionsOf, actionWords, useAppChange } from "./actions.ts";
+import {
+  actionsOf,
+  actionWords,
+  useAppChange,
+  usesSettings,
+} from "./actions.ts";
 import { readImage, serviceRows, updateLabel } from "./describe.ts";
 import { FirstStep } from "./install/first-step.tsx";
 import { InstallPage } from "./install/install-page.tsx";
@@ -280,8 +285,10 @@ function AppState({
   version?: string;
 }) {
   const { change, operation, busy, disabled } = useAppChange(app);
+  const offered = actionsOf(app);
   const actions = useSteadyActions(
-    actionsOf(app),
+    // The note below this card has a button for new settings, which would do the same.
+    offered.filter((one) => one !== "update" || !usesSettings(app)),
     busy || app.state === "starting",
   );
   const isOld = useAppsOutdated() !== undefined;
@@ -337,14 +344,20 @@ function AppState({
             {machine?.name} is offline, so nothing can be done here.
           </ProblemNote>
         ) : (
-          actions.length === 0 &&
+          offered.length === 0 &&
           !busy &&
           !app.undo?.unfinished &&
-          app.state !== "starting" && (
+          app.state !== "starting" &&
+          (app.state === "unknown" ? (
+            <ProblemNote>
+              The state of {app.name} couldn't be loaded, so nothing can be done
+              here.
+            </ProblemNote>
+          ) : (
             <p className="text-muted-foreground">
               This app can't be changed from here.
             </p>
-          )
+          ))
         )
       }
       operation={operation ?? result}

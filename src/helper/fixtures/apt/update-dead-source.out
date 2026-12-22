@@ -1,0 +1,7 @@
+Ign:1 https://nothing.example.com/debian trixie InRelease
+Hit:2 https://deb.debian.org/debian trixie InRelease
+Hit:3 https://deb.debian.org/debian trixie-updates InRelease
+Hit:4 https://deb.debian.org/debian-security trixie-security InRelease
+Err:1 https://nothing.example.com/debian trixie InRelease
+  Invalid response from proxy: HTTP/1.1 502 Bad Gateway  Content-Type: text/plain; charset=utf-8  X-Content-Type-Options: nosniff  Content-Length: 20  Connection: close     [IP: 127.0.0.1 39305]
+Reading package lists...

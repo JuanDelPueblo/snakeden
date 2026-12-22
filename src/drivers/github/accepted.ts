@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { changeForGood } from "../../core/database.ts";
 import type { ProposedUpdate } from "../../core/drivers.ts";
 
 export type Proposal = {
@@ -6,6 +7,8 @@ export type Proposal = {
   notes?: string;
   /** For settings that were changed here: when that began. */
   savedAt?: number;
+  /** For those too: the `contentId` that each file had before, which tells when someone takes them back. */
+  before?: Record<string, string>;
 };
 
 /**
@@ -32,11 +35,13 @@ export class Accepted {
   }
 
   begin(proposal: Proposal): void {
-    this.database
-      .query(
-        "INSERT OR REPLACE INTO accepted_updates (id, content) VALUES (?, ?)",
-      )
-      .run(proposal.update.id, JSON.stringify(proposal));
+    changeForGood(this.database, () =>
+      this.database
+        .query(
+          "INSERT OR REPLACE INTO accepted_updates (id, content) VALUES (?, ?)",
+        )
+        .run(proposal.update.id, JSON.stringify(proposal)),
+    );
   }
 
   merged(id: string): void {

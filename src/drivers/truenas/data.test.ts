@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { AppData, DriverUpdate } from "../../core/drivers.ts";
+import { openTestDatabase } from "../../core/test-database.ts";
 import { makeCertificate } from "./fake-certificates.ts";
 import type { Extras, FakeDataset } from "./fake-data.ts";
 import {
@@ -57,6 +58,7 @@ async function start(
       url: server.url,
       key: "1-correct-key",
       certificateSha256: certificate.sha256,
+      database: openTestDatabase(),
     },
     {
       refreshEveryMs: 60_000,

@@ -2,6 +2,7 @@
  * What the service worker does with notifications. It works on its own: when the den can't be
  * reached, a tap still opens the app, which the browser keeps on the device.
  */
+import { keepId, readKeptId } from "./kept-id.ts";
 import type { NewDevice, PushMessage } from "./shared.ts";
 import { deviceId } from "./shared.ts";
 
@@ -150,9 +151,14 @@ async function renew(
     }));
   const device: NewDevice = {
     subscription: subscription.toJSON(),
-    replaces: before && (await deviceId(before.endpoint)),
+    // The den may never have heard of the one before, if it couldn't be reached at that time.
+    replaces:
+      (await readKeptId().catch(() => undefined)) ??
+      (before && (await deviceId(before.endpoint))),
+    isRenewal: true,
   };
   await post("/api/notifications/devices", device);
+  await keepId(await deviceId(subscription.endpoint));
 }
 
 async function readKey(): Promise<string> {

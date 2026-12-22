@@ -71,7 +71,7 @@ async function ask<T>(path: string, options: RequestInit): Promise<T> {
 
   // The login answers with the same status when the password is wrong.
   if (response.status === 401 && path !== "/api/login") {
-    endSession();
+    endSession(true);
     throw new Problem("Your login has ended. Log in again.", 401);
   }
   if (!response.ok) {

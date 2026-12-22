@@ -72,6 +72,25 @@ const migrations = [
     value TEXT NOT NULL
   ) STRICT;`,
 
+  `CREATE TABLE machines (
+    id TEXT PRIMARY KEY,
+    -- Null for a machine from the machine list, which is here only because of its helper.
+    name TEXT,
+    helper_key TEXT NOT NULL UNIQUE,
+    joined_at INTEGER NOT NULL,
+    -- What runs again after a restart that has begun, as JSON.
+    restarting TEXT
+  ) STRICT;
+  CREATE TABLE invitations (
+    key_hash TEXT PRIMARY KEY,
+    machine_id TEXT NOT NULL UNIQUE,
+    -- Null as above.
+    name TEXT,
+    expires_at INTEGER NOT NULL,
+    -- The public key that used it.
+    used_by TEXT
+  ) STRICT;`,
+
   `-- What the den made for an app. It outlives the app while something of it is left.
   CREATE TABLE app_records (
     app_id TEXT PRIMARY KEY,
@@ -96,18 +115,77 @@ const beforeUpdate = "snakeden-before-update.sqlite";
 
 export function openDatabase(folder: string): Database {
   fs.mkdirSync(folder, { recursive: true });
-  const database = new Database(join(folder, "snakeden.sqlite"), {
-    strict: true,
-  });
-  database.run("PRAGMA journal_mode = WAL");
-  // With NORMAL, a power cut can take the last entries, and one of them may say what was just made.
-  database.run("PRAGMA synchronous = FULL");
+  const path = join(folder, "snakeden.sqlite");
+  const size = fs.statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+  if (size === 0) restore(folder, path);
+  let database: Database;
+  try {
+    database = connect(path, "NORMAL");
+  } catch (error) {
+    const { code = "" } = error as { code?: string };
+    if (/^SQLITE_(NOTADB|CORRUPT)/.test(code)) {
+      throw new Error(
+        `${path} is damaged. Restore backup/snakeden.sqlite as docs/architecture.md describes under "The database".`,
+        { cause: error },
+      );
+    }
+    // On a full disk, SQLite can't create the file through which programs share a database. It does
+    // without that file when it keeps the others out.
+    database = connect(path, "EXCLUSIVE");
+  }
   const version = versionOf(database);
   if (version > 0 && version < migrations.length) {
     backUp(database, folder, beforeUpdate);
   }
   migrate(database);
   return database;
+}
+
+function connect(path: string, lockingMode: "NORMAL" | "EXCLUSIVE"): Database {
+  const database = new Database(path, { strict: true });
+  try {
+    database.run(`PRAGMA locking_mode = ${lockingMode}`);
+    database.run("PRAGMA journal_mode = WAL");
+    database.run("PRAGMA synchronous = NORMAL");
+    // Only now does SQLite open all of its files.
+    versionOf(database);
+    return database;
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+}
+
+/**
+ * Makes a change that is on the disk when this ends. A power cut can undo the last changes otherwise, but
+ * not what another system was told to do right after them.
+ */
+export function changeForGood(database: Database, change: () => void): void {
+  // Inside a transaction, its end decides.
+  if (database.inTransaction) return change();
+  database.run("PRAGMA synchronous = FULL");
+  try {
+    change();
+  } finally {
+    database.run("PRAGMA synchronous = NORMAL");
+  }
+}
+
+/**
+ * Goes on from the daily backup when the database is lost. A new database would replace that backup
+ * within a day, and then nothing would be left.
+ */
+function restore(folder: string, path: string): void {
+  const backup = join(folder, "backup", "snakeden.sqlite");
+  if (!fs.existsSync(backup)) return;
+  // It belongs to the database that is gone, and would damage this one.
+  fs.rmSync(`${path}-wal`, { force: true });
+  const unfinished = `${path}.unfinished`;
+  fs.copyFileSync(backup, unfinished);
+  flush(unfinished);
+  fs.renameSync(unfinished, path);
+  flush(folder);
+  console.error(`${path} was missing or empty. SnakeDen restored its backup.`);
 }
 
 export function migrate(database: Database): void {
@@ -134,7 +212,8 @@ function versionOf(database: Database): number {
 
 /** What to tell people about an error of the database that they can solve, if it is one. */
 export function databaseProblem(error: unknown): string | undefined {
-  return (error as { code?: unknown } | null)?.code === "SQLITE_FULL"
+  const { code } = (error ?? {}) as { code?: unknown };
+  return code === "SQLITE_FULL" || code === "ENOSPC"
     ? "SnakeDen can't save anything, because its disk is full. Free up space on its machine."
     : undefined;
 }

@@ -29,6 +29,7 @@ depends_on: { db: { condition: service_started } }
 secrets: [key, { source: key, target: other }]`,
     "  db: { build: . }\nnetworks: { web: }\nsecrets: { key: { file: ./key } }",
   ),
+  app("ports: !reset null\nenvironment: !reset null\nvolumes: !reset null"),
   `x-base: &base\n  image: a\nservices:\n  one:\n    <<: *base\n`,
 ];
 
@@ -43,6 +44,7 @@ const bad: [string, number | undefined, RegExp][] = [
   [app("environment:\n  A: ${1}"), 5, /needs a name/],
   [app("environment:\n  A: b: c"), 5, /needs quotes/],
   [app("environment:"), 4, /empty/],
+  ["services:\n  app:\n    image: !reset a", 2, /needs an image/],
   [app("volumes:"), 4, /empty/],
   [app("environment:\n  A: [1]"), 5, /text or a number/],
   [app("environment: text"), 4, /list of settings/],

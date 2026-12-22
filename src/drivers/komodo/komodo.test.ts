@@ -1,9 +1,15 @@
 // Runs the driver against a real Komodo in Docker. It takes about two minutes, so it only runs with
 // KOMODO_TEST=1. scripts/test-komodo.ts describes the homelab that these tests expect.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { $ } from "bun";
-import { KomodoClient, Types } from "komodo_client";
+import { KomodoClient } from "komodo_client";
 import {
+  komodoNetwork,
+  limitedKey,
+  publicUrl,
   pushConfig,
   pushShelfImage,
   serveRepo,
@@ -20,6 +26,7 @@ import {
   type ProposedUpdate,
 } from "../../core/drivers.ts";
 import { startDen } from "../../core/den.ts";
+import { MachineList } from "../../core/machine-list.ts";
 import { openTestDatabase } from "../../core/test-database.ts";
 import type { LogLine, Operation } from "../../core/types.ts";
 import { appsApi } from "../../features/apps/api.ts";
@@ -29,7 +36,16 @@ import {
 } from "../../features/apps/settings-api.ts";
 import { fakeGithub, token } from "../github/fake-github.ts";
 import { githubDriver } from "../github/index.ts";
+import {
+  offeredPeripheryKey,
+  type Place,
+  peripheryKey,
+  removePeriphery,
+  startPeriphery,
+  usePeripheryKey,
+} from "../../helper/periphery.ts";
 import { komodoDriver } from "./index.ts";
+import { komodoServers } from "./servers.ts";
 
 const machines = [
   { id: "home-server", name: "Home server", komodoServer: "home" },
@@ -83,45 +99,6 @@ async function problemOf(change: Promise<void>): Promise<string> {
   throw new Error("The change should have failed.");
 }
 
-/** A key with the rights that docs/architecture.md asks for, and no more. */
-async function limitedKey({ client }: TestKomodo) {
-  const user = await client.write("CreateServiceUser", {
-    username: "snakeden",
-    description: "",
-  });
-  const user_id = user._id!.$oid;
-  const { Inspect, Logs, Processes } = Types.SpecificPermission;
-  const specific: Record<string, Types.SpecificPermission[]> = {
-    Server: [Inspect, Logs, Processes],
-    Stack: [Inspect, Logs],
-    Deployment: [Inspect, Logs],
-  };
-  for (const resource_type of [
-    "Server",
-    "Stack",
-    "Deployment",
-    "Swarm",
-    "Procedure",
-    "Action",
-    "Repo",
-    "ResourceSync",
-  ] as const) {
-    await client.write("UpdatePermissionOnResourceType", {
-      user_target: { type: "User", id: user_id },
-      resource_type,
-      permission: {
-        level: Types.PermissionLevel.Execute,
-        specific: specific[resource_type] ?? [],
-      },
-    });
-  }
-  const { key, secret } = await client.write("CreateApiKeyForServiceUser", {
-    user_id,
-    name: "den",
-  });
-  return { key, secret };
-}
-
 describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
   let komodo: TestKomodo;
   let den: ReturnType<typeof watch>;
@@ -151,7 +128,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     // Komodo waits a few seconds before it sends an alert.
     for (const title of [
       "Komodo doesn't know Attic",
-      "Cloud server is offline",
+      "Couldn't load the apps on Cloud server",
       "Server in Photos isn't healthy",
     ]) {
       await until(`the alert "${title}"`, async () =>
@@ -193,7 +170,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     });
     expect(den.app("komodo")?.actions).toEqual(["restart"]);
     expect(den.app("traefik")?.actions).toEqual(["restart", "update"]);
-  });
+  }, 20_000);
 
   test("a change by someone else shows within seconds", async () => {
     await komodo.client.execute("StopStack", { stack: "media" });
@@ -559,7 +536,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     });
     await komodo.client.execute_and_poll("DeployStack", { stack: "desk" });
     // SnakeDen's own user can't write, and Komodo hides secrets from such a user.
-    const key = await limitedKey(komodo);
+    const key = await limitedKey(komodo.client);
     await komodo.client.write("CreateVariable", {
       name: "DESK_PIN",
       value: "pin-4711",
@@ -573,7 +550,9 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       const stop = new AbortController();
       const den = startDen(
         {
-          machines,
+          machines: new MachineList(
+            machines.map((one) => ({ ...one, system: "debian" as const })),
+          ),
           database,
           drivers: [
             komodoDriver({ ...komodo, ...key, machines, repo }),
@@ -797,6 +776,138 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     );
     await den.appIs("komodo", "running", 30);
   }, 90_000);
+
+  test("a machine joins with the limited key, runs an app and leaves", async () => {
+    const { user_id, ...key } = await limitedKey(komodo.client, "joiner");
+    const access = { url: komodo.url, ...key };
+    const host = komodoServers(access);
+    expect(await host.problem()).toBe(
+      'SnakeDen isn\'t allowed to add servers in Komodo. Open Settings, Users and joiner there, and turn on "Create Server Permission".',
+    );
+    await komodo.client.write("UpdateUserBasePermissions", {
+      user_id,
+      create_servers: true,
+    });
+    expect(await host.problem()).toBeUndefined();
+
+    const folder = await mkdtemp(join(tmpdir(), "dentest-"));
+    const place: Place = {
+      root: join(folder, "komodo"),
+      container: "dentest-joined",
+      certificates: join(folder, "certificates"),
+      patienceMs: 60_000,
+    };
+    const list = [...machines];
+    const machine = {
+      id: "loft",
+      name: "Loft",
+      komodoServer: "loft",
+      joined: true as const,
+    };
+    const den = watch(komodoDriver({ ...access, machines: list }));
+    const loft = () => den.state.machines?.find(({ id }) => id === "loft");
+    const aboutLoft = () =>
+      den.state.alerts?.filter(({ title }) => title.includes("Loft"));
+    try {
+      await until("the first answer", async () => den.state.apps !== undefined);
+      // One that is already there belongs to someone else.
+      await expect(host.prepare("cloud", "MCow")).rejects.toThrow(
+        "Komodo has another server called cloud.",
+      );
+      await host.remove("cloud");
+      const names = async () =>
+        (await komodo.client.read("ListServers", {})).map(({ name }) => name);
+      expect(await names()).toContain("cloud");
+
+      list.push(machine);
+      den.driver.machinesChanged?.();
+      const publicKey = await peripheryKey(place);
+      expect(await peripheryKey(place)).toBe(publicKey);
+      const told = await host.prepare("loft", publicKey);
+      expect(told.coreUrl).toBe(publicUrl);
+      // The command ran twice.
+      expect(await host.prepare("loft", publicKey)).toEqual(told);
+      const own = { ...told, coreUrl: "http://core:9120" };
+      await expect(startPeriphery(own, place)).rejects.toThrow(
+        "This machine already has a Periphery in the container dentest-komodo-periphery-1.",
+      );
+      expect(aboutLoft()).toEqual([]);
+      expect(loft()).toBeUndefined();
+
+      const beside = { ...place, besideOthers: true as const };
+      const start = async () => {
+        const before = await containerId();
+        const started = startPeriphery(own, beside);
+        await until("its container", async () => {
+          const id = await containerId();
+          return id !== "" && id !== before;
+        });
+        await $`docker network connect ${komodoNetwork} dentest-joined`.quiet();
+        await started;
+      };
+      const containerId = () =>
+        $`docker ps -q --no-trunc --filter name=^dentest-joined$`.text();
+      await start();
+      await until("the machine", async () => loft()?.online === true, 30);
+      expect(aboutLoft()).toEqual([]);
+
+      // Komodo changes the key, and the machine asks for its place again.
+      await komodo.client.write("RotateServerKeys", { server: "loft" });
+      const nextKey = await peripheryKey(place);
+      expect(nextKey).not.toBe(publicKey);
+      await host.prepare("loft", nextKey);
+      await start();
+      await until("the machine again", async () => loft()?.online === true, 30);
+      await expect(host.prepare("loft", publicKey)).rejects.toThrow(
+        "Another machine is connected to Komodo as loft.",
+      );
+
+      // It was removed here and joins anew, while the old program still runs with the old key.
+      await host.remove("loft");
+      const newKey = await offeredPeripheryKey({ renew: true }, place);
+      expect(newKey).not.toBe(nextKey);
+      await host.prepare("loft", newKey);
+      usePeripheryKey(place);
+      await start();
+      await until("the machine anew", async () => loft()?.online === true, 30);
+
+      const { client } = komodo;
+      await client.write("CreateStack", {
+        name: "loft-app",
+        config: {
+          server_id: "loft",
+          project_name: "dentest-loft",
+          auto_pull: false,
+          file_contents:
+            "services:\n  web:\n    image: python:3-alpine\n    init: true\n    command: python -m http.server 80\n",
+        },
+      });
+      const app = () =>
+        den.state.apps?.find(({ id }) => id === "loft/loft-app");
+      await until("the app", async () => app() !== undefined);
+      await den.driver.changeApp("loft/loft-app", "start", steps());
+      await until("it to run", async () => app()?.state === "running");
+      await den.driver.changeApp("loft/loft-app", "stop", steps());
+
+      await removePeriphery(beside);
+      await removePeriphery(beside);
+      expect(await containerId()).toBe("");
+      await host.remove("loft");
+      expect(await names()).not.toContain("loft");
+      list.pop();
+      den.driver.machinesChanged?.();
+      await until("the app to go", async () => app() === undefined);
+      expect(loft()).toBeUndefined();
+      expect(aboutLoft()).toEqual([]);
+      // Nobody loses the config of an app this way.
+      const stack = await client.read("GetStack", { stack: "loft-app" });
+      expect(stack.config?.server_id).toBe("");
+      await client.write("DeleteStack", { id: "loft-app" });
+    } finally {
+      await den.stop();
+      await rm(folder, { recursive: true, force: true });
+    }
+  }, 180_000);
 
   test("a wrong key and a wrong address are explained", async () => {
     const wrongKey = watch(komodoDriver({ ...komodo, key: "K_no", machines }));

@@ -86,9 +86,15 @@ export function commitOrder(client: Client) {
     const key = `${own} ${commit}`;
     if (known.has(key)) return true;
     // Another commit may have followed at once. GitHub knows whether it builds on this one.
-    const { status } = await client.get<{ status?: string }>(
-      `/compare/${own}...${commit}`,
-    );
+    const { status } = await client
+      .get<{ status?: string }>(`/compare/${own}...${commit}`)
+      .catch((error: unknown) => {
+        // GitHub doesn't know the commit, or finds several that begin like this.
+        const isUnknown =
+          error instanceof RequestError && [404, 422].includes(error.status!);
+        if (isUnknown) return { status: undefined };
+        throw error;
+      });
     if (status !== "ahead" && status !== "identical") return false;
     known.add(key);
     return true;

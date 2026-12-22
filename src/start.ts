@@ -15,6 +15,7 @@ import { Records } from "./features/apps/install/records.ts";
 import { settingsApi } from "./features/apps/settings-api.ts";
 import { automationsApi } from "./features/automations/api.ts";
 import { configApi } from "./features/config/api.ts";
+import { machinesApi } from "./features/machines/api.ts";
 import { notificationsApi } from "./features/notifications/api.ts";
 import { Notifications } from "./features/notifications/notifications.ts";
 import { profileApi } from "./features/profile/api.ts";
@@ -51,6 +52,8 @@ export function start(
   const {
     topics = [],
     addresses = { ask: askAddress, patience: { forMs: 90_000, everyMs: 2000 } },
+    care,
+    door,
     ...systems
   } = connect(database, (event) => notifications.receive(event));
   const den = startDen({ ...systems, database }, stopping.signal);
@@ -58,6 +61,7 @@ export function start(
   const records = new Records(database, den.state);
   records.follow(stopping.signal);
   const installs = { den, records, ...addresses };
+  care?.start(den, stopping.signal);
   const features = [
     () => appsApi(den, installs),
     () => installApi(installs),
@@ -67,12 +71,14 @@ export function start(
     configApi,
     activityApi,
     profileApi(database),
+    ...(care ? [machinesApi(care)] : []),
   ];
   const server = serveDen(
     den,
     settings,
     [...features.map((api) => api(den)), notificationsApi(notifications)],
     app,
+    door,
   );
 
   return {

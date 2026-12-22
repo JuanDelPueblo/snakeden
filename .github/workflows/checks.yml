@@ -38,7 +38,8 @@ jobs:
         with:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile
-      - run: bun run test:komodo
+      # As root, like the helper that the test starts on a machine.
+      - run: sudo env "PATH=$PATH" bun run test:komodo
 
   installs:
     name: Installs in Komodo
@@ -110,6 +111,12 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build --tag "$IMAGE" .
+      # The same version with the tools that setup.sh needs.
+      - run: docker build --target setup --tag "$IMAGE-setup" .
+      - name: Check that it has the licences
+        run: |
+          docker run --rm --entrypoint grep "$IMAGE" -q "GNU GENERAL PUBLIC LICENSE" LICENSE
+          docker run --rm --entrypoint grep "$IMAGE" -q "SIL OPEN FONT LICENSE" dist/licenses.txt
       - name: Check that it starts
         run: |
           docker run --detach --name den \
@@ -131,3 +138,4 @@ jobs:
         run: |
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE"
+          docker push "$IMAGE-setup"

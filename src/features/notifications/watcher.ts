@@ -18,6 +18,11 @@ const outageMs = 3 * minute;
 const settleMs = 3 * minute;
 /** Hides alerts that come and go, and those that arrive just before their machine counts as offline. */
 const alertMs = 30 * second;
+/** A problem that keeps coming back counts after this long, however short each time is. */
+const unsteadyMs = 15 * minute;
+/** One that comes back this soon after its end must stay away for `steadyMs` to be over again. */
+const returnMs = 30 * minute;
+const steadyMs = 10 * minute;
 const longOperationMs = 2 * minute;
 /** Whoever started it has likely seen a failure that came sooner. */
 const noticedMs = 30 * second;
@@ -28,8 +33,6 @@ const clocksMs = minute;
 /** Something that is wrong now, and for how long it must be before it counts. */
 type Problem = Omit<NewEntry, "at"> & {
   holdMs: number;
-  /** Something else has told people about the cause. */
-  isToldAlready?: boolean;
 };
 
 /**
@@ -42,6 +45,8 @@ export class Watcher {
   private readonly since = new Map<string, number>();
   /** Until when nothing on a machine or about an app counts, by the id of either. */
   private readonly settling = new Map<string, number>();
+  /** Since when a problem that isn't in the inbox comes and goes, without a long break, by key. */
+  private readonly unsteady = new Map<string, { from: number; last: number }>();
   /** The automations that ran at the last look. */
   private readonly ran = new Set<string>();
   private lookedAt = 0;
@@ -57,6 +62,7 @@ export class Watcher {
     if (now < this.lookedAt || now - this.lookedAt > minute) {
       this.since.clear();
       this.settling.clear();
+      this.unsteady.clear();
     }
     this.lookedAt = now;
 
@@ -64,7 +70,10 @@ export class Watcher {
       this.inbox.openProblems().map((entry) => [entry.key, entry]),
     );
     for (const { id, online } of state.machines) {
-      if (online === false || (online && open.has(machineKey(id)))) {
+      const key = machineKey(id);
+      // Only from its return on. Its entry can stay open much longer, until the machine is steady.
+      const isBack = online && open.has(key) && !this.since.has(key);
+      if (online === false || isBack) {
         this.settling.set(id, now + settleMs);
       }
     }
@@ -84,36 +93,45 @@ export class Watcher {
       return now - this.since.get(key)! >= ms;
     };
 
-    for (const [key, { holdMs, isToldAlready, ...problem }] of problems) {
+    for (const [key, { holdMs, ...problem }] of problems) {
       const entry = open.get(key);
+      const { isUntold, ...told } = problem;
       if (!entry) {
-        if (lasts(key, holdMs)) {
+        const isUnsteady = this.isUnsteady(key, now);
+        if (lasts(key, holdMs) || isUnsteady) {
           this.inbox.save(
             { ...problem, at: this.since.get(key)! },
-            isToldAlready ? "none" : "loud",
+            isUntold ? "none" : "loud",
           );
           // The opposite change starts to count from its own beginning.
           this.since.delete(key);
+          this.unsteady.delete(key);
         }
       } else if (isWorse(problem.level, entry.level)) {
-        this.inbox.save({ ...problem, at: now }, "loud");
+        this.inbox.save({ ...told, at: now }, "loud");
       } else if (
         problem.title !== entry.title ||
         problem.text !== entry.text ||
         problem.level !== entry.level
       ) {
-        this.inbox.save({ ...problem, at: Date.parse(entry.at) }, "none");
+        this.inbox.save(
+          { ...told, isUntold: entry.isUntold, at: Date.parse(entry.at) },
+          "none",
+        );
       }
     }
     for (const [key, entry] of open) {
       if (problems.has(key) || !this.canTell(entry, state, now)) continue;
-      if (lasts(key, alertMs)) {
+      if (lasts(key, this.hasReturned(entry) ? steadyMs : alertMs)) {
         this.resolve(entry, state, now);
         this.since.delete(key);
       }
     }
     for (const key of this.since.keys()) {
       if (!differences.has(key)) this.since.delete(key);
+    }
+    for (const [key, { last }] of this.unsteady) {
+      if (now - last >= settleMs) this.unsteady.delete(key);
     }
 
     for (const operation of state.operations) this.report(operation, now);
@@ -142,7 +160,8 @@ export class Watcher {
         )
         .map((alert) => ({
           ...alertProblem(alert),
-          isToldAlready: followsFailure(alert, operations),
+          // The failed change has told people about the cause.
+          isUntold: followsFailure(alert, operations, now) || undefined,
         })),
     ];
     return new Map(problems.map((problem) => [problem.key, problem]));
@@ -168,10 +187,23 @@ export class Watcher {
     ];
   }
 
+  /** Whether a problem has come and gone for a while. Call it at every look that sees the problem. */
+  private isUnsteady(key: string, now: number): boolean {
+    const from = this.unsteady.get(key)?.from ?? now;
+    this.unsteady.set(key, { from, last: now });
+    return now - from >= unsteadyMs;
+  }
+
+  /** Whether a problem came back soon after people heard that it was over. */
+  private hasReturned({ key, at }: Entry): boolean {
+    const end = this.inbox.lastEnd(key);
+    return end !== undefined && Date.parse(at) - end < returnMs;
+  }
+
   /** Whether a problem that the state no longer has is really over, and not just out of sight. */
   private canTell(
     { key, machineId, appId }: Entry,
-    { machines, connections }: Readonly<DenState>,
+    { machines, connections, alerts }: Readonly<DenState>,
     now: number,
   ): boolean {
     const [kind] = key.split(":", 1);
@@ -186,17 +218,22 @@ export class Watcher {
       const connection = connections.find(({ id }) => id === rest);
       return !connection || connection.state === "connected";
     }
+    if (
+      alerts.some((one) => one.hidesOthers && rest.startsWith(`${one.source} `))
+    ) {
+      return false;
+    }
     const source = connections.find(({ id }) => rest.startsWith(`${id} `));
     return !source || source.state === "connected";
   }
 
   private resolve(
-    { key, at }: Entry,
+    { key, at, isUntold }: Entry,
     { machines, connections }: Readonly<DenState>,
     now: number,
   ): void {
     if (key.startsWith("alert:")) {
-      this.inbox.resolve(key, now, "quiet");
+      this.inbox.resolve(key, now, isUntold ? "none" : "quiet");
       return;
     }
     const length = duration(this.since.get(key)! - Date.parse(at));
@@ -335,10 +372,14 @@ function isRun(
 function followsFailure(
   { appId, since }: Alert,
   operations: Operation[],
+  now: number,
 ): boolean {
-  // Newest first
+  // Newest first, except that one from a clock that was ahead comes before all others.
   const last = operations.find(
-    ({ target }) => target.kind === "app" && target.id === appId,
+    ({ target, startedAt }) =>
+      target.kind === "app" &&
+      target.id === appId &&
+      Date.parse(startedAt) <= now,
   );
   if (last?.status !== "failed" && last?.status !== "interrupted") return false;
   const end = Date.parse(last.finishedAt ?? last.startedAt);
@@ -371,7 +412,7 @@ function machineProblem({ id, name }: Machine): Problem {
 }
 
 function alertProblem(alert: Alert): Problem {
-  const { level, title, text, machineId, appId } = alert;
+  const { level, title, text, machineId, appId, offline } = alert;
   return {
     key: alertKey(alert),
     source: level === "critical" ? "critical" : "alerts",
@@ -380,7 +421,8 @@ function alertProblem(alert: Alert): Problem {
     text,
     machineId,
     appId,
-    holdMs: alertMs,
+    // Another system reaches the machine, or this wouldn't count at all.
+    holdMs: offline ? outageMs : alertMs,
   };
 }
 

@@ -10,6 +10,7 @@ import {
 import type { Accepted, Proposal } from "./accepted.ts";
 import { type Client, RequestError, requestProblem } from "./api.ts";
 import { isRefusal, placeOf, readText, ruleProblem } from "./git.ts";
+import { imagesIn } from "./versions.ts";
 
 /** After this long, a request that never got an answer won't be carried out anymore. */
 const longestDelay = 10 * 60_000;
@@ -51,6 +52,19 @@ export function settingsFiles(
     const query = new URLSearchParams({ sha: branch, path, per_page: "1" });
     const [commit] = await client.get<{ sha: string }[]>(`/commits?${query}`);
     return { files, commit: commit?.sha ?? "" };
+  }
+
+  /** How a commit relates to another one. Undefined when Git doesn't have both anymore. */
+  async function compare(own: string, commit: string) {
+    const { status } = await client
+      .get<{ status?: string }>(`/compare/${own}...${commit}`)
+      .catch((error: unknown) => {
+        if (error instanceof RequestError && error.status === 404) {
+          return { status: undefined };
+        }
+        throw error;
+      });
+    return status;
   }
 
   /** Resolves to the new commit. Git refuses when the file isn't the one that the person saw. */
@@ -95,6 +109,24 @@ export function settingsFiles(
     return undefined;
   }
 
+  /** Finds out whether Git has settings whose saving never got an answer, or was cut off. */
+  async function check(proposal: Proposal): Promise<void> {
+    const { update, savedAt = 0 } = proposal;
+    if (busy.has(update.id)) return;
+    const { files, commit } = await findSaved(update.contents ?? {});
+    // The app may have started with them meanwhile.
+    if (!accepted.get(update.id)) return;
+    const isOver = Date.now() - savedAt > longestDelay;
+    if (files.length < update.files.length && !isOver) return;
+    if (files.length === 0) return accepted.remove(update.id);
+    const images = files.length < update.files.length ? {} : update.images;
+    accepted.begin({
+      ...proposal,
+      update: { ...update, commit, files, images },
+    });
+    accepted.merged(update.id);
+  }
+
   return {
     async read(files: string[]): Promise<FileInGit[]> {
       try {
@@ -120,6 +152,9 @@ export function settingsFiles(
         const saved = files.slice(0, count);
         return {
           savedAt: Date.now(),
+          before: Object.fromEntries(
+            saved.map(({ file, seen }) => [file, seen]),
+          ),
           update: {
             id,
             commit,
@@ -172,18 +207,50 @@ export function settingsFiles(
       return id;
     },
 
-    /** Finds out whether Git has settings whose saving never got an answer, or was cut off. */
-    async check({ update, savedAt = 0 }: Proposal): Promise<void> {
-      if (busy.has(update.id)) return;
-      const { files, commit } = await findSaved(update.contents ?? {});
-      const isOver = Date.now() - savedAt > longestDelay;
-      if (files.length < update.files.length && !isOver) return;
-      if (files.length === 0) return accepted.remove(update.id);
-      const images = files.length < update.files.length ? {} : update.images;
-      accepted.begin({ update: { ...update, commit, files, images }, savedAt });
-      accepted.merged(update.id);
+    check,
+
+    /** Ends the wait for settings that Git doesn't have anymore. */
+    async checkSaved(proposal: Proposal): Promise<void> {
+      const { update, savedAt = 0, before } = proposal;
+      const { branch } = placeOf(update.files[0]!);
+      const query = new URLSearchParams({ sha: branch, per_page: "1" });
+      const [head] = await client
+        .get<{ sha: string }[]>(`/commits?${query}`)
+        .catch((error: unknown) => {
+          // The branch is gone. The app may still get the settings from another one.
+          if (error instanceof RequestError && error.status === 404) return [];
+          throw error;
+        });
+      if (!head) return;
+      if (!(await hasCommit(update.commit, head.sha))) {
+        // Someone has replaced the history, or GitHub still shows the branch as it was before the save.
+        if (Date.now() - savedAt > longestDelay) await check(proposal);
+        return;
+      }
+      const images: Record<string, string>[] = [];
+      let isTakenBack = true;
+      for (const file of update.files) {
+        const now = await client
+          .content(placeOf(file).path, head.sha)
+          .catch((error: unknown) => {
+            if (error instanceof RequestError && error.status === 404) return;
+            throw error;
+          });
+        if (now?.sha !== before?.[file]) isTakenBack = false;
+        const text = Buffer.from(now?.content ?? "", "base64").toString();
+        images.push(imagesIn(text));
+      }
+      // The image can also be in a file of the app that wasn't changed, and then none is named here.
+      const hasOtherVersion = Object.entries(update.images).some(
+        ([service, image]) => {
+          const named = images.flatMap((one) => one[service] ?? []);
+          return named.length > 0 && !named.includes(image);
+        },
+      );
+      if (isTakenBack || hasOtherVersion) accepted.remove(update.id);
     },
 
+    /** Throws when GitHub doesn't tell. */
     async findIn(
       id: string,
       commit: string,
@@ -191,27 +258,23 @@ export function settingsFiles(
       const own = accepted.get(id)?.update.commit;
       if (!own || !/^[0-9a-f]{7,}$/.test(commit)) return undefined;
       if (own.startsWith(commit)) return "exact";
-      const isIn = await hasCommit(own, commit).catch((error: unknown) => {
-        if (error instanceof RequestError) return false;
-        throw error;
-      });
-      return isIn ? "older" : undefined;
+      // Another commit may have followed at once. GitHub knows whether it builds on this one.
+      for (let tries = 1; ; tries++) {
+        try {
+          return (await hasCommit(own, commit)) ? "older" : undefined;
+        } catch (error) {
+          const isLost = error instanceof RequestError && error.isLost;
+          if (!isLost || tries === 5) throw requestProblem(error, repo);
+          await sleep(pause);
+        }
+      }
     },
 
     /** Whether a commit is from before these settings. Throws when GitHub doesn't tell. */
     async isBefore(id: string, commit: string): Promise<boolean> {
       const own = accepted.get(id)?.update.commit;
       if (!own || !/^[0-9a-f]{7,}$/.test(commit)) return false;
-      const { status } = await client
-        .get<{ status?: string }>(`/compare/${own}...${commit}`)
-        .catch((error: unknown) => {
-          // Someone has replaced the history, so there is no before.
-          if (error instanceof RequestError && error.status === 404) {
-            return { status: undefined };
-          }
-          throw error;
-        });
-      return status === "behind";
+      return (await compare(own, commit)) === "behind";
     },
   };
 }

@@ -1,4 +1,4 @@
-import { InfoIcon, MonitorIcon, ServerIcon } from "lucide-react";
+import { InfoIcon, MonitorIcon, PlusIcon, ServerIcon } from "lucide-react";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -22,7 +22,8 @@ import {
 import { useDen } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
 import { open as openAddress, useCloseOnBack } from "@/web/navigation.ts";
-import { appPath, machinePath, vmPath } from "@/web/paths.ts";
+import { addMachinePath, appPath, machinePath, vmPath } from "@/web/paths.ts";
+import { findAppsOutdated, findOutdated } from "@/web/problems.ts";
 import { isOff, type Tile, tilesOf } from "@/web/tiles.ts";
 import {
   configSection,
@@ -197,11 +198,20 @@ function useEntries(): Group[] {
   const apps = useDen("apps");
   const bookmarks = useDen("bookmarks");
   const configSources = useDen("configSources");
+  const connections = useDen("connections");
   const machines = useDen("machines");
   const vms = useDen("vms");
   return useMemo(
-    () => listEntries({ apps, bookmarks, configSources, machines, vms }),
-    [apps, bookmarks, configSources, machines, vms],
+    () =>
+      listEntries({
+        apps,
+        bookmarks,
+        configSources,
+        connections,
+        machines,
+        vms,
+      }),
+    [apps, bookmarks, configSources, connections, machines, vms],
   );
 }
 
@@ -209,6 +219,7 @@ function listEntries({
   apps = [],
   bookmarks = [],
   configSources = [],
+  connections = [],
   machines = [],
   vms = [],
 }: Partial<DenState>) {
@@ -238,7 +249,11 @@ function listEntries({
             !isOffline(app.machineId) ? (
               <span className="hidden sm:inline">{machine}</span>
             ) : (
-              <StateBadge state={state} isOffline={isOffline(app.machineId)} />
+              <StateBadge
+                state={state}
+                isOffline={isOffline(app.machineId)}
+                isOld={findAppsOutdated(connections) !== undefined}
+              />
             ),
           href: link && !isDead(state) ? link : details,
           details: link && !isDead(state) ? details : undefined,
@@ -277,7 +292,11 @@ function listEntries({
         words: ["vm", machineName(vm.machineId)],
         icon: <MonitorIcon aria-hidden className="mx-1" />,
         hint: (
-          <StateBadge state={vm.state} isOffline={isOffline(vm.machineId)} />
+          <StateBadge
+            state={vm.state}
+            isOffline={isOffline(vm.machineId)}
+            isOld={findOutdated(vm.machineId, { connections }) !== undefined}
+          />
         ),
         href: vmPath(vm.id),
       })),
@@ -288,6 +307,7 @@ function listEntries({
         ...visibleSections(machines),
         ...(configSources.length > 0 ? [configSection] : []),
         settingsSection,
+        { href: addMachinePath, label: "Add machine", icon: PlusIcon },
       ].map(({ href, label, icon: Icon }) => ({
         key: `page ${href}`,
         name: label,

@@ -5,11 +5,14 @@ import fs, {
   readdirSync,
   readlinkSync,
   rmSync,
+  symlinkSync,
   utimesSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { backUpDaily, openDatabase } from "./database.ts";
+import { backUpDaily, changeForGood, openDatabase } from "./database.ts";
+import { openTestDatabase } from "./test-database.ts";
 
 test("the backup is one complete file, replaced after a day", () => {
   const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
@@ -109,4 +112,72 @@ test("a backup is on the disk before it replaces the last one", () => {
   ]);
   database.close();
   rmSync(folder, { recursive: true });
+});
+
+test("a damaged database names the backup to restore", () => {
+  const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
+  writeFileSync(join(folder, "snakeden.sqlite"), "not a database".repeat(100));
+  expect(() => openDatabase(folder)).toThrow(
+    "is damaged. Restore backup/snakeden.sqlite",
+  );
+  rmSync(folder, { recursive: true });
+});
+
+test("a database that was lost comes back from its backup", () => {
+  const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
+  const path = join(folder, "snakeden.sqlite");
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const first = openDatabase(folder);
+  first.run("INSERT INTO preferences VALUES ('name', 'Alex')");
+  backUpDaily(first, folder);
+  first.close();
+
+  const lose = [
+    () => rmSync(path),
+    // This is what a damaged file system can leave.
+    () => writeFileSync(path, ""),
+  ];
+  for (const one of lose) {
+    one();
+    writeFileSync(`${path}-wal`, "of the lost database");
+    const database = openDatabase(folder);
+    expect(database.query("SELECT * FROM preferences").all()).toEqual([
+      { key: "name", value: "Alex" },
+    ]);
+    database.close();
+  }
+  expect(log).toHaveBeenCalledTimes(2);
+  log.mockRestore();
+  rmSync(folder, { recursive: true });
+});
+
+test("a disk without space for SQLite's own files doesn't stop the den", () => {
+  const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
+  openDatabase(folder).close();
+  // SQLite can't create the file behind this link.
+  symlinkSync(
+    join(folder, "missing", "file"),
+    join(folder, "snakeden.sqlite-shm"),
+  );
+  const database = openDatabase(folder);
+  database.run("INSERT INTO preferences VALUES ('name', 'Alex')");
+  expect(database.query("SELECT * FROM preferences").all()).toHaveLength(1);
+  database.close();
+  rmSync(folder, { recursive: true });
+});
+
+test("a change for good waits for the disk, also as one of several", () => {
+  const database = openTestDatabase();
+  database.run("PRAGMA synchronous = NORMAL");
+  const level = () => database.query("PRAGMA synchronous").values()[0]![0];
+  const seen: unknown[] = [];
+  changeForGood(database, () => {
+    database.transaction(() =>
+      changeForGood(database, () => seen.push(level())),
+    )();
+    seen.push(level());
+  });
+  // 2 is FULL and 1 is NORMAL.
+  expect(seen).toEqual([2, 2]);
+  expect(level()).toBe(1);
 });

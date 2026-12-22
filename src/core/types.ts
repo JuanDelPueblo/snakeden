@@ -26,6 +26,82 @@ export type Machine = {
   disks?: { name: string; usage: Usage }[];
   /** When the machine started, as an ISO date. */
   startedAt?: string;
+  /** It was added here and not in the machine list, so it can also be removed here. */
+  joined?: true;
+  /** What the helper on it says. Missing on a machine without one. */
+  system?: MachineSystem;
+  /** It has no helper but can get one. */
+  canGetHelper?: true;
+  /** It was added here and runs without a place for apps, but another command can give it one. */
+  canGetApps?: true;
+};
+
+/** What only a program on the machine itself can know. It stays as it was while that is silent. */
+export type MachineSystem = {
+  /** For example "Debian GNU/Linux 13 (trixie)". */
+  name: string;
+  /** Names one run of the machine, from its start to its end. */
+  bootId: string;
+  disks: SystemDisk[];
+  fileSystems: {
+    path: string;
+    usage: Usage;
+    readOnly?: boolean;
+    /** Set while there is an alert that it's almost full. */
+    level?: Level;
+  }[];
+  /** Missing until the helper has looked for the first time. */
+  updates?: SystemUpdates;
+  /** Since when a restart is needed, as an ISO date. */
+  restartNeededSince?: string;
+  /** The whole system is one image, so an update is a new version of it and starts with a restart. */
+  isImage?: true;
+  /** The system before the last update, when the machine can go back to it. */
+  previous?: { id: string; name: string };
+  /** The den has a newer helper for it. */
+  helperUpdate?: true;
+  /** Set while it can't be changed here, for example because two machines use its key. */
+  problem?: string;
+};
+
+export type SystemUpdates = {
+  /** Names exactly these updates, so that nobody agrees to others. */
+  id: string;
+  /** ISO date */
+  checkedAt?: string;
+  /** Why the last look for updates failed. */
+  problem?: string;
+  count: number;
+  securityCount: number;
+  /** The first of them, those for security first. */
+  items: { name: string; from?: string; to?: string; security?: boolean }[];
+};
+
+/** A disk as the machine sees it, whether or not it is part of a pool. */
+export type SystemDisk = {
+  id: string;
+  /** For example "sda". */
+  name: string;
+  model?: string;
+  serial?: string;
+  sizeBytes: number;
+  kind: Disk["kind"];
+  condition: "healthy" | "failing" | "unknown";
+  /** What is wrong with it, set when it's failing. */
+  problem?: string;
+  temperatureC?: number;
+  hoursOn?: number;
+  canTest?: boolean;
+  /** The newest self-test, or the one that runs. */
+  selfTest?: {
+    length: "short" | "long" | "other";
+    /** From 0 to 1, while it runs. */
+    progress?: number;
+    /** Missing while it runs or when it was cancelled. */
+    passed?: boolean;
+    /** ISO date */
+    at?: string;
+  };
 };
 
 export type Usage = { usedBytes: number; totalBytes: number };
@@ -68,6 +144,8 @@ export type App = {
    * Git has for the app.
    */
   settingsInGit?: { otherChanges?: OtherChanges };
+  /** Nothing is left of it, or a part has never run, so "start" makes it from what Git has now. */
+  startInstalls?: true;
   /** The actions that make sense for this app. SnakeDen never offers to stop what it depends on. */
   actions: AppAction[];
   /** How much space the app's data takes, where the machine can tell. */
@@ -226,8 +304,8 @@ export type Pool = {
   /** How many more disks can fail from now on without losing data. */
   toleratesFailures: number;
   disks: Disk[];
-  /** The last full check for damaged data, as an ISO date. */
-  checkedAt?: string;
+  /** The last full check for damaged data, as an ISO date. Null when there was none, missing when unknown. */
+  checkedAt?: string | null;
   /**
    * What takes the space, largest first. Nothing counts twice. A storage driver doesn't know which apps
    * exist, so it makes `appId` from the machine and the folder name. The den removes an `appId` that no
@@ -256,8 +334,15 @@ export type Alert = {
   appId?: string;
   /** The pool that it is about. */
   poolId?: string;
-  /** Set when it says that the whole machine doesn't answer. */
+  /** The disk that it is about, one of `MachineSystem.disks`. */
+  diskId?: string;
+  /**
+   * Set when a system can't reach the whole machine. While the machine is offline, its own entry takes
+   * the place of this alert, so the words are for when another system still reaches it.
+   */
   offline?: true;
+  /** Set when other alerts of its source may be missing because nobody could read them yet. */
+  hidesOthers?: true;
   /** Set when it is about pools, disks or backups. */
   isAboutStorage?: boolean;
   source: ConnectionId;
@@ -289,6 +374,7 @@ export type Automation = {
 
 /** One difference between Git and what the servers run. */
 export type ConfigChange = {
+  /** Names exactly this change, so that nobody agrees to another. */
   id: string;
   kind: "add" | "change" | "remove";
   /** What changes, for example "Jellyfin on Home server". */
@@ -309,7 +395,7 @@ export type ConfigSource = {
   problem?: string;
 };
 
-/** "komodo", "ntfy" or "truenas:<machine id>" */
+/** "komodo", "ntfy", "truenas:<machine id>" or "helper:<machine id>" */
 export type ConnectionId = string;
 
 /** The state of one system that SnakeDen reads from. */
@@ -351,9 +437,11 @@ export type NotificationCount = {
   unread: number;
   /** Goes up with every change to the inbox. A screen that shows it then asks again. */
   revision: number;
+  /** Set while the disk of the den is full, so it can't save or send any news. */
+  diskIsFull?: true;
 };
 
-export type TargetKind = "app" | "vm" | "automation" | "config";
+export type TargetKind = "app" | "vm" | "automation" | "config" | "machine";
 
 /** One change that SnakeDen made or is making. Every change goes through this. */
 export type Operation = {
@@ -371,6 +459,8 @@ export type Operation = {
    * this takes too long.
    */
   problem?: string;
+  /** Takes the place of the usual words when it failed only in part. */
+  outcome?: string;
 };
 
 export type OperationStep = {

@@ -29,6 +29,7 @@ import {
   Problem,
 } from "../../core/drivers.ts";
 import type { Api } from "../../core/http.ts";
+import { MachineList } from "../../core/machine-list.ts";
 import { openTestDatabase } from "../../core/test-database.ts";
 import type { Operation } from "../../core/types.ts";
 import { appsApi } from "../../features/apps/api.ts";
@@ -153,7 +154,9 @@ async function startHouse(
   );
   const den = startDen(
     {
-      machines,
+      machines: new MachineList(
+        machines.map((one) => ({ ...one, system: "debian" })),
+      ),
       drivers: [apps, git, ...(storage ? [storage] : [])],
       database,
     },

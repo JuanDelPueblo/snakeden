@@ -1,6 +1,12 @@
 import { cn } from "cn";
 import { BoxesIcon, PlusIcon } from "lucide-react";
-import { useDeferredValue, useState } from "react";
+import {
+  startTransition,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { Link, useSearchParams } from "wouter";
 import type { App } from "@/core/types.ts";
 import { partsOf } from "@/web/apps.ts";
@@ -20,6 +26,7 @@ import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { useDen } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
 import { installPath } from "@/web/paths.ts";
+import { cameWithBack } from "@/web/navigation.ts";
 import { AppRow } from "./app-row.tsx";
 import { needsAttention } from "./describe.ts";
 import { Leftovers } from "./install/leftovers.tsx";
@@ -39,6 +46,9 @@ const views = {
   },
 };
 type View = keyof typeof views;
+
+/** More than fit on a screen. A phone can need a second for hundreds, so the others follow. */
+const firstRows = 30;
 
 export default function AppsScreen() {
   const apps = useDen("apps");
@@ -85,6 +95,7 @@ function AppList({ apps }: { apps: App[] }) {
   const [filters, setFilters] = useSearchParams();
   const search = filters.get("q") ?? "";
   const wanted = useDeferredValue(search.trim());
+  const pattern = useMemo(() => searchPattern(wanted), [wanted]);
   const machineId = filters.get("machine") ?? "";
   const show = filters.get("show") ?? "";
   const view = Object.hasOwn(views, show) ? views[show as View] : undefined;
@@ -93,8 +104,12 @@ function AppList({ apps }: { apps: App[] }) {
   const [kept, setKept] = useState({ show, ids: new Set<string>() });
   if (kept.show !== show) setKept({ show, ids: new Set() });
 
-  const machineName = (id: string) =>
-    machines.find((machine) => machine.id === id)?.name ?? id;
+  const [isWhole, setIsWhole] = useState(cameWithBack);
+  useEffect(() => startTransition(() => setIsWhole(true)), []);
+
+  const machineOf = (app: App) =>
+    machines.find(({ id }) => id === app.machineId);
+  const machineName = (app: App) => machineOf(app)?.name ?? app.machineId;
 
   function setFilter(name: string, value: string) {
     setFilters(
@@ -121,7 +136,7 @@ function AppList({ apps }: { apps: App[] }) {
         ...parts,
         app.group ?? "",
         app.description ?? "",
-        machineName(app.machineId),
+        machineName(app),
       ];
       return wanted === "" || match(wanted, words) > 0;
     })
@@ -191,12 +206,13 @@ function AppList({ apps }: { apps: App[] }) {
       <Card>
         {shown.length > 0 ? (
           <List label="Apps">
-            {shown.map((app) => (
+            {(isWhole ? shown : shown.slice(0, firstRows)).map((app) => (
               <AppRow
                 key={app.id}
                 app={app}
-                machine={machines.find(({ id }) => id === app.machineId)}
-                pattern={searchPattern(wanted)}
+                machineName={machineName(app)}
+                isOffline={machineOf(app)?.online === false}
+                pattern={pattern}
                 explainsUpdate={show === "updates"}
               />
             ))}

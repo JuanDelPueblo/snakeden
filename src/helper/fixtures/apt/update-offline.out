@@ -1,0 +1,16 @@
+Ign:1 https://deb.debian.org/debian trixie InRelease
+Ign:2 https://deb.debian.org/debian trixie-updates InRelease
+Ign:3 https://deb.debian.org/debian-security trixie-security InRelease
+Ign:3 https://deb.debian.org/debian-security trixie-security InRelease
+Ign:2 https://deb.debian.org/debian trixie-updates InRelease
+Ign:1 https://deb.debian.org/debian trixie InRelease
+Ign:1 https://deb.debian.org/debian trixie InRelease
+Ign:2 https://deb.debian.org/debian trixie-updates InRelease
+Ign:3 https://deb.debian.org/debian-security trixie-security InRelease
+Err:3 https://deb.debian.org/debian-security trixie-security InRelease
+  Temporary failure resolving 'deb.debian.org'
+Err:2 https://deb.debian.org/debian trixie-updates InRelease
+  Temporary failure resolving 'deb.debian.org'
+Err:1 https://deb.debian.org/debian trixie InRelease
+  Temporary failure resolving 'deb.debian.org'
+Reading package lists...

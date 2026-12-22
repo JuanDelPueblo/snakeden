@@ -9,7 +9,7 @@ import {
   type FakeDataset,
 } from "./fake-data.ts";
 import { FakeError, FakeMistake } from "./fake-errors.ts";
-import type { PoolReply, Vdev } from "./pools.ts";
+import type { PoolReply, Vdev } from "../../zfs/pools.ts";
 import type { VmReply } from "./vms.ts";
 
 /**

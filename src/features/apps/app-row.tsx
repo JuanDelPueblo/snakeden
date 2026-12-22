@@ -5,8 +5,9 @@ import {
   EllipsisVerticalIcon,
   ScrollTextIcon,
 } from "lucide-react";
+import { memo } from "react";
 import { doing } from "@/core/change-words.ts";
-import type { App, Machine } from "@/core/types.ts";
+import type { App } from "@/core/types.ts";
 import { describeApp, partsOf } from "@/web/apps.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { ListRow } from "@/web/components/list.tsx";
@@ -22,20 +23,29 @@ import {
 } from "@/web/components/ui/dropdown-menu.tsx";
 import { open } from "@/web/navigation.ts";
 import { appPath } from "@/web/paths.ts";
-import { actionsOf, actionWords, useAppChange } from "./actions.ts";
+import { useAreAppsOutdated } from "@/web/problems.ts";
+import {
+  actionsOf,
+  actionWords,
+  settingsWords,
+  useAppChange,
+  usesSettings,
+} from "./actions.ts";
 import { nextUpdate, updateLabel } from "./describe.ts";
 import { Marked } from "./marked.tsx";
 import { Versions } from "./updates.tsx";
 
-/** One app in the list of all apps. */
-export function AppRow({
+/** One app in the list of all apps, which can be long. Give it only what it shows. */
+export const AppRow = memo(function AppRow({
   app,
-  machine,
+  machineName,
+  isOffline,
   pattern,
   explainsUpdate = false,
 }: {
   app: App;
-  machine?: Machine;
+  machineName: string;
+  isOffline: boolean;
   /** What to highlight. */
   pattern?: RegExp;
   /** Also say why an update is on hold. */
@@ -45,20 +55,22 @@ export function AppRow({
   const parts = partsOf(app);
   const links = parts.length > 0 ? parts : app.links.slice(0, 1);
   const description = describeApp(app);
-  const machineName = machine?.name ?? app.machineId;
-  const isOffline = machine?.online === false;
   const actions = actionsOf(app);
-  const { icon: UpdateIcon } = actionWords.update;
+  const hasNewSettings = usesSettings(app);
+  const { verb: updateVerb, icon: UpdateIcon } = hasNewSettings
+    ? settingsWords
+    : actionWords.update;
   const update = nextUpdate(app) ?? app.updates?.[0];
 
-  const isQuiet = app.state === "running" && !operation && !isOffline;
+  const isOld = useAreAppsOutdated();
+  const isQuiet = app.state === "running" && !operation && !isOffline && !isOld;
   const state = operation ? (
     <span className="inline-flex items-center gap-1.5 text-muted-foreground">
       <Spinner className="text-primary" />
       {doing(operation)}
     </span>
   ) : (
-    <StateBadge state={app.state} isOffline={isOffline} />
+    <StateBadge state={app.state} isOffline={isOffline} isOld={isOld} />
   );
 
   return (
@@ -114,11 +126,15 @@ export function AppRow({
                 size="sm"
                 disabled={disabled}
                 focusableWhenDisabled
-                aria-label={`Update ${app.name}`}
+                aria-label={
+                  hasNewSettings
+                    ? `Use the new settings of ${app.name}`
+                    : `Update ${app.name}`
+                }
                 onClick={() => change("update")}
               >
                 <UpdateIcon />
-                <span className="max-[25rem]:hidden">Update</span>
+                <span className="max-[25rem]:hidden">{updateVerb}</span>
               </Button>
             ) : (
               // On two lines where the name of the machine would have no room.
@@ -155,6 +171,7 @@ export function AppRow({
               </DropdownMenuItem>
               {actions.length > 0 && <DropdownMenuSeparator />}
               {actions.map((action) => {
+                const isSettings = action === "update" && hasNewSettings;
                 const { verb, icon: Icon } = actionWords[action];
                 return (
                   <DropdownMenuItem
@@ -162,8 +179,8 @@ export function AppRow({
                     disabled={disabled}
                     onClick={() => change(action)}
                   >
-                    <Icon />
-                    {verb} app
+                    {isSettings ? <UpdateIcon /> : <Icon />}
+                    {isSettings ? settingsWords.label : `${verb} app`}
                   </DropdownMenuItem>
                 );
               })}
@@ -173,4 +190,4 @@ export function AppRow({
       }
     />
   );
-}
+});

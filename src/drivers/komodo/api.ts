@@ -17,23 +17,35 @@ export function connect(url: string, key: string, secret: string): Client {
     type: "api-key",
     params: { key, secret },
   });
-  const request = (path: string) => (type: string, params: unknown) =>
-    MoghAuth.fetchJson(`${url.replace(/\/+$/, "")}/${path}/${type}`, {
-      method: "POST",
+  const send = (path: string, method: "GET" | "POST", params?: unknown) =>
+    MoghAuth.fetchJson(`${url.replace(/\/+$/, "")}/${path}`, {
+      method,
       headers: {
         "Content-Type": "application/json",
         "X-Api-Key": key,
         "X-Api-Secret": secret,
       },
-      body: JSON.stringify(params),
+      body: params === undefined ? undefined : JSON.stringify(params),
       signal: AbortSignal.timeout(requestTimeout),
     });
+  const request = (path: string) => (type: string, params: unknown) =>
+    send(`${path}/${type}`, "POST", params);
   return {
     ...client,
+    getUser: () => send("user", "GET") as ReturnType<Client["getUser"]>,
     read: request("read") as Client["read"],
     write: request("write") as Client["write"],
     execute: request("execute") as Client["execute"],
   };
+}
+
+export function checkVersion(version: string) {
+  const [major = 0, minor = 0] = version.split(".").map(Number);
+  if (major < 2 || (major === 2 && minor < 3)) {
+    throw new Problem(
+      `Komodo ${version} is too old for SnakeDen. Update it to 2.3 or later.`,
+    );
+  }
 }
 
 /** Komodo's client rejects with an object that isn't an `Error`. */
@@ -50,6 +62,8 @@ export function isPassing(error: unknown): boolean {
   const { status, server } = requestError(error);
   return (
     status === 1 ||
+    // The answer was cut off, or something in front of Komodo sent a page of its own.
+    status === 200 ||
     // Traefik says this for a Komodo that restarts.
     (status === 404 && !server) ||
     // Komodo 2.4 says this while it can't reach the machine.

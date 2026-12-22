@@ -13,6 +13,7 @@ import {
   type UpdatesDriver,
 } from "../../../core/drivers.ts";
 import type { Api } from "../../../core/http.ts";
+import { MachineList } from "../../../core/machine-list.ts";
 import { openTestDatabase } from "../../../core/test-database.ts";
 import type { App, Install, Operation } from "../../../core/types.ts";
 import { configApi } from "../../config/api.ts";
@@ -639,7 +640,9 @@ export function startSession(
   const { apps, git, storage } = systems.connect();
   const den = startDen(
     {
-      machines: [machine],
+      machines: new MachineList([
+        { ...machine, system: "debian", komodoServer: "home" },
+      ]),
       drivers: [
         apps,
         git,

@@ -16,7 +16,7 @@ const loadPalette = () => import("@/web/palette.tsx");
 const Palette = lazy(() => loadPart(loadPalette));
 
 export function App() {
-  const { session } = useLive();
+  const session = useLive("session");
   useEffect(startServiceWorker, []);
   return (
     <Toaster limit={3}>
@@ -34,6 +34,12 @@ function isTyping(target: EventTarget | null): boolean {
     (target.isContentEditable || target.matches("input, textarea, select"))
   );
 }
+
+/** Another dialog keeps the keyboard to itself. A toast has the same role, but covers nothing. */
+const isCovered = () =>
+  document.querySelector(
+    ":is([role=dialog], [role=alertdialog]):not([data-slot=toast])",
+  ) !== null;
 
 function Shell() {
   const [searching, setSearching] = useState(false);
@@ -56,8 +62,7 @@ function Shell() {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "/" && !isTyping(event.target)) {
-        // Another dialog keeps the keyboard to itself.
-        if (document.querySelector("[role=dialog], [role=alertdialog]")) return;
+        if (isCovered()) return;
         event.preventDefault();
         setSearching(true);
         return;
@@ -67,7 +72,7 @@ function Shell() {
       }
       if (!event.metaKey && !event.ctrlKey) return;
       event.preventDefault();
-      setSearching((open) => !open);
+      setSearching((open) => !open && !isCovered());
     }
     addEventListener("keydown", onKeyDown);
     return () => removeEventListener("keydown", onKeyDown);

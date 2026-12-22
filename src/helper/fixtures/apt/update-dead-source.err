@@ -1,0 +1,2 @@
+E: Failed to fetch https://nothing.example.com/debian/dists/trixie/InRelease  Invalid response from proxy: HTTP/1.1 502 Bad Gateway  Content-Type: text/plain; charset=utf-8  X-Content-Type-Options: nosniff  Content-Length: 20  Connection: close     [IP: 127.0.0.1 39305]
+E: Some index files failed to download. They have been ignored, or old ones used instead.

@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
   type DriverUpdate,
   gitFile,
@@ -299,6 +299,41 @@ test("accepting merges exactly the commit that the person saw", async () => {
   while (looks().length < 2) await Bun.sleep(5);
   await Bun.sleep(100);
   expect(den.state.updates).toEqual([]);
+});
+
+test("a version is on the disk before GitHub hears of it", async () => {
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  database.run("PRAGMA synchronous = NORMAL");
+  database.run("CREATE TEMP TABLE levels (level INTEGER)");
+  database.run(
+    `CREATE TEMP TRIGGER watch AFTER INSERT ON accepted_updates
+    BEGIN INSERT INTO levels SELECT synchronous FROM pragma_synchronous; END`,
+  );
+  await den.accept(id, commit);
+  // 2 is FULL, the first level that waits for the disk.
+  expect(database.query("SELECT level FROM levels").all()).toEqual([
+    { level: 2 },
+  ]);
+  expect(database.query("PRAGMA synchronous").get()).toEqual({
+    synchronous: 1,
+  });
+});
+
+test("a full disk doesn't turn an update that worked into a failure", async () => {
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  await den.accept(id, commit);
+  database.run(
+    `CREATE TEMP TRIGGER full BEFORE DELETE ON accepted_updates
+    BEGIN SELECT RAISE(ABORT, 'full'); END`,
+  );
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  den.driver.updateArrived(id);
+  expect(log).toHaveBeenCalledTimes(1);
+  log.mockRestore();
 });
 
 test("a commit that came after the person looked isn't accepted", async () => {
@@ -610,7 +645,7 @@ test("a wrong token, missing rights and a missing repository are explained", asy
     ),
   );
   expect((await startDriver().connection())?.problem).toContain(
-    "fewer requests",
+    "SnakeDen asks again in a few minutes",
   );
   // The second limit has no such header, only its text.
   github.intercept(() =>
@@ -622,6 +657,6 @@ test("a wrong token, missing rights and a missing repository are explained", asy
     ),
   );
   expect((await startDriver().connection())?.problem).toContain(
-    "fewer requests",
+    "SnakeDen asks again in a few minutes",
   );
 });

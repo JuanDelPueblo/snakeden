@@ -6,7 +6,12 @@ import {
   type Driver,
   Problem,
 } from "../../core/drivers.ts";
-import { appFoldersIn, appName, lastPart, undoSuffix } from "./contents.ts";
+import {
+  appFoldersIn,
+  appName,
+  lastPart,
+  undoSuffix,
+} from "../../zfs/contents.ts";
 import { copyTargets } from "./reader.ts";
 import {
   AnswerLate,

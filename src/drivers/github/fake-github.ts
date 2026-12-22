@@ -38,6 +38,12 @@ type Run = {
 
 export const token = "github_pat_only_for_tests";
 
+/** Keeps the Git settings of whoever runs the tests out of them. Signing, for one, can ask for a key. */
+export const noGitConfig = {
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+};
+
 export async function fakeGithub(
   repo: string,
   files: Record<string, string>,
@@ -51,7 +57,11 @@ export async function fakeGithub(
     (
       await $`git -c user.name=Test -c user.email=test@example.com -c init.defaultBranch=main ${args}`
         .cwd(folder)
-        .env({ ...process.env, GIT_COMMITTER_DATE: committedAt })
+        .env({
+          ...process.env,
+          ...noGitConfig,
+          GIT_COMMITTER_DATE: committedAt,
+        })
         .quiet()
     ).text();
   const commitOf = async (name: string) =>
@@ -504,9 +514,11 @@ export async function fakeGithub(
           );
     }
     if (path === "/commits") {
-      const [ref, file] = [query.get("sha") ?? "main", query.get("path") ?? ""];
+      const ref = query.get("sha") ?? "main";
+      const file = query.get("path");
       const count = query.get("per_page") ?? "30";
-      const ids = await git("log", "-n", count, "--format=%H", ref, "--", file);
+      const paths = file ? ["--", file] : [];
+      const ids = await git("log", "-n", count, "--format=%H", ref, ...paths);
       return Response.json(
         ids
           .split("\n")

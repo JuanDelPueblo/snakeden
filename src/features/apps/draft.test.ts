@@ -7,6 +7,7 @@ import {
   openDraft,
   rebase,
   rowProblems,
+  takesBack,
   textOf,
   toForm,
   toText,
@@ -153,6 +154,49 @@ test("on a newer file, a row changes only what a person changed in it", () => {
       ),
     ),
   ).toContain("volumes: [/b:/films]");
+});
+
+test("a look at the whole file doesn't change what a newer file keeps", () => {
+  const newer = file(compose.replace("films:1.0", "films:2.0"), "2");
+  const draft = change(openDraft(file(compose)), set("A", "9"));
+  const looked = toForm(toText(draft)!)!;
+  expect(takesBack(looked, newer)).toBe(false);
+  expect(textOf(rebase(looked, newer))).toBe(
+    newer.text.replace("A: 1", "A: 9"),
+  );
+  // The other way round too: first the text, then a change in the form.
+  const opened = toForm(toText(openDraft(file(compose)))!)!;
+  const later = change(opened, set("A", "9"));
+  expect(takesBack(later, newer)).toBe(false);
+});
+
+test("it is known beforehand when keeping a change takes back what somebody else did", () => {
+  const newer = file(compose.replace("films:1.0", "films:2.0"), "2");
+  const draft = change(openDraft(file(compose)), set("A", "9"));
+  // Typed as text, and shown as a form again.
+  const typed = withText(
+    toText(draft)!,
+    textOf(draft)!.replace("B: 2", "B: 8"),
+  );
+  expect(takesBack(typed, newer)).toBe(true);
+  expect(takesBack(toForm(typed)!, newer)).toBe(true);
+  // The form has no place anymore for the row that was changed.
+  const merged = newer.text
+    .replace("services:", "x-e: &e { X: 1 }\nservices:")
+    .replace("environment:\n", "environment:\n      <<: *e\n");
+  expect(takesBack(draft, file(merged, "3"))).toBe(true);
+  expect(takesBack(openDraft(file(compose)), newer)).toBe(false);
+});
+
+test("a folder that the app may only read stays one on a newer file", () => {
+  const moved: [Kind, Partial<Row>] = ["folders", { left: "/a2" }];
+  const lines = "volumes: [/a:/b:ro, /x:/y]";
+  const keep = (newer: string) => textOf(mergeRow(lines, moved, newer));
+  expect(keep("volumes: [/a:/c:ro, /x:/y]")).toContain(
+    "volumes: [/a2:/c:ro, /x:/y]",
+  );
+  // Somebody has removed it.
+  expect(keep("volumes: [/x:/y]")).toContain("volumes: [/x:/y, /a2:/b:ro]");
 });
 
 test("a new address of somebody else stays next to one's own", () => {

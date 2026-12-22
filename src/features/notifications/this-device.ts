@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import { Problem } from "@/core/drivers.ts";
 import { load, send } from "@/web/api.ts";
+import { recall, remember } from "@/web/storage.ts";
+import { forgetId, keepId } from "./kept-id.ts";
 import { deviceId, type NewDevice, type PushDevice } from "./shared.ts";
 
 export type Ability =
@@ -55,15 +57,21 @@ async function readSubscription(): Promise<PushSubscription | undefined> {
 
 /** The last id that this browser had, because a browser can forget its subscription when that ends. */
 const storageKey = "push-device";
-export const readLastId = () => localStorage.getItem(storageKey) ?? undefined;
+export const readLastId = () => recall(storageKey);
 
 /** The id that this browser has in the list of devices, if it could be in there. */
 export async function readOwnId(): Promise<string | undefined> {
   const subscription = await readSubscription();
   if (!subscription) return undefined;
   const id = await deviceId(subscription.endpoint);
-  localStorage.setItem(storageKey, id);
+  await rememberId(id);
   return id;
+}
+
+async function rememberId(id: string): Promise<void> {
+  remember(storageKey, id);
+  // Without it, notifications work until the browser changes the subscription.
+  await keepId(id).catch(() => {});
 }
 
 /**
@@ -80,7 +88,7 @@ export async function turnOn(): Promise<PushDevice | undefined> {
     subscription: subscription.toJSON(),
     replaces,
   } satisfies NewDevice);
-  localStorage.setItem(storageKey, device.id);
+  await rememberId(device.id);
   // It keeps the switch that it had before, which may have been off.
   if (device.push) return device;
   return send<PushDevice>(`${path}/change`, { id: device.id, push: true });
@@ -103,7 +111,8 @@ async function subscribe(key: string): Promise<PushSubscription> {
 
 /** Stops the messages in the browser itself. Taking it out of the list is a separate step. */
 export async function forgetSubscription(): Promise<void> {
-  localStorage.removeItem(storageKey);
+  remember(storageKey);
+  await forgetId().catch(() => {});
   await (await readSubscription())?.unsubscribe();
 }
 
@@ -116,21 +125,37 @@ async function closeNotifications(): Promise<void> {
 }
 
 /**
- * Takes this browser out of the list before a log-out, which doesn't stop notifications by itself.
- * It never fails, because a person must be able to log out in any case. It returns what is left to
+ * Takes this browser out of the list before a log-out, which doesn't stop notifications by itself. It
+ * never fails, because a person must be able to log out in any case. It returns whether it worked.
+ */
+export async function leaveDevices(): Promise<boolean> {
+  try {
+    const id = (await readOwnId()) ?? readLastId();
+    if (id !== undefined) {
+      await send("/api/notifications/devices/remove", { id });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The part of a log-out that happens in the browser. It comes after the den has agreed, because without
+ * a connection the person stays logged in and still wants the notifications. It returns what is left to
  * do, in words.
  */
-export async function leaveDevices(): Promise<string | undefined> {
+export async function clearNotifications(
+  hasLeft: boolean,
+): Promise<string | undefined> {
   try {
-    await closeNotifications();
-    const id = (await readOwnId()) ?? readLastId();
-    if (id === undefined) return undefined;
-    // The browser stops first, because that works without a connection.
-    await forgetSubscription();
-    await send("/api/notifications/devices/remove", { id });
+    // What is on screen has to go in any case.
+    await forgetSubscription().finally(closeNotifications);
     return undefined;
   } catch {
-    return "This device may still get notifications. Remove it in Settings on another device.";
+    return hasLeft
+      ? undefined
+      : "This device may still get notifications. Remove it in Settings on another device.";
   }
 }
 

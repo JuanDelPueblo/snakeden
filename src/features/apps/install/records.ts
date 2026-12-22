@@ -1,5 +1,7 @@
 import type { Database } from "bun:sqlite";
+import { changeForGood } from "../../../core/database.ts";
 import type { AppData } from "../../../core/drivers.ts";
+import { logError } from "../../../core/log.ts";
 import { type LiveState, sameImage } from "../../../core/state.ts";
 import type { App, AppUndo, Install } from "../../../core/types.ts";
 import { catalog } from "./catalog.ts";
@@ -139,7 +141,13 @@ export class Records {
   /** Follows the live state, because what other systems do can end the offer to go back. */
   follow(signal: AbortSignal): void {
     const stop = this.state.subscribe((json) => {
-      if (json.includes('"apps":')) this.publish();
+      if (!json.includes('"apps":')) return;
+      try {
+        this.publish();
+      } catch (error) {
+        // On a full disk, for example. The next news tries again.
+        logError("Couldn't note what an app runs", error);
+      }
     });
     signal.addEventListener("abort", stop);
   }
@@ -159,22 +167,27 @@ export class Records {
   }
 
   save(record: AppRecord): void {
-    this.database
-      .query(
-        "INSERT OR REPLACE INTO app_records (app_id, content) VALUES (?, ?)",
-      )
-      .run(record.id, JSON.stringify(record));
+    this.change(
+      "INSERT OR REPLACE INTO app_records (app_id, content) VALUES (?, ?)",
+      record.id,
+      JSON.stringify(record),
+    );
     this.publish();
   }
 
   remove(id: string): void {
-    this.database.query("DELETE FROM app_records WHERE app_id = ?").run(id);
+    this.change("DELETE FROM app_records WHERE app_id = ?", id);
     this.publish();
+  }
+
+  /** What is noted here has to be there before another system does anything about it. */
+  private change(sql: string, ...values: string[]): void {
+    changeForGood(this.database, () => this.database.query(sql).run(...values));
   }
 
   /** All or none of these changes. */
   together(change: () => void): void {
-    this.database.transaction(change)();
+    changeForGood(this.database, () => this.database.transaction(change)());
   }
 
   /** Newest first. */
@@ -188,26 +201,28 @@ export class Records {
   }
 
   saveNote(note: UndoNote): void {
-    this.database
-      .query(
-        "INSERT OR REPLACE INTO app_undo (id, app_id, content) VALUES (?, ?, ?)",
-      )
-      .run(note.id, note.appId, JSON.stringify(note));
+    this.change(
+      "INSERT OR REPLACE INTO app_undo (id, app_id, content) VALUES (?, ?, ?)",
+      note.id,
+      note.appId,
+      JSON.stringify(note),
+    );
     this.publish();
   }
 
   removeNote(id: string): void {
-    this.database.query("DELETE FROM app_undo WHERE id = ?").run(id);
+    this.change("DELETE FROM app_undo WHERE id = ?", id);
     this.publish();
   }
 
   block(appId: string, images: Record<string, string>): void {
     for (const [service, image] of Object.entries(images)) {
-      this.database
-        .query(
-          "INSERT OR IGNORE INTO blocked_versions (app_id, service, image) VALUES (?, ?, ?)",
-        )
-        .run(appId, service, image);
+      this.change(
+        "INSERT OR IGNORE INTO blocked_versions (app_id, service, image) VALUES (?, ?, ?)",
+        appId,
+        service,
+        image,
+      );
     }
     this.publish();
   }

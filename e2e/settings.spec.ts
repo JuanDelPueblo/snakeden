@@ -133,6 +133,75 @@ test("a file that somebody else has changed keeps both changes", async ({
   await expect(title(page, "Forgejo")).toBeVisible({ timeout: 15_000 });
 });
 
+test("the form says it too when keeping a change takes back what somebody else did", async ({
+  page,
+}) => {
+  await logIn(page, "/apps/home-server/jellyfin/settings");
+  await field(page, "TZ").fill("Etc/UTC");
+  await page.route("**/api/apps/settings", (route) =>
+    route.fulfill({ status: 409, json: { problem: "Not now." } }),
+  );
+  await page.route("**/api/apps/settings?*", async (route) => {
+    const answer = await route.fetch();
+    const { files } = await answer.json();
+    files[0].version = "newer";
+    files[0].text = files[0].text.replace("10.11.4", "10.11.9");
+    await route.fulfill({ json: { files } });
+  });
+  // Somebody who only looks at the whole file still keeps both changes.
+  await page.getByRole("button", { name: "Show whole file" }).click();
+  await page.getByRole("button", { name: "Show form" }).click();
+  await save(page).click();
+  const keep = page.getByRole("button", { name: "Keep my changes" });
+  const warning = page.getByText("Keeping your changes undoes the ones in Git");
+  await expect(keep).toBeVisible();
+  await expect(warning).toBeHidden();
+
+  await page.getByRole("button", { name: "Show whole file" }).click();
+  await expect(warning).toBeVisible();
+  const text = field(page, "Text of compose.yaml");
+  await text.fill((await text.inputValue()).replace("# Films", "# All films"));
+  await page.getByRole("button", { name: "Show form" }).click();
+  await expect(field(page, "TZ")).toHaveValue("Etc/UTC");
+  await expect(warning).toBeVisible();
+});
+
+test("a version that Git has already is named before new settings install it too", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/apps/home-server/jellyfin/settings");
+  const app: App = {
+    id: "home-server/jellyfin",
+    machineId: "home-server",
+    name: "Jellyfin",
+    state: "running",
+    services: [],
+    links: [],
+    updateAvailable: true,
+    updates: [
+      {
+        id: "example/homelab#7",
+        commit: "abc",
+        url: "https://github.com/example/homelab/pull/7",
+        changes: [{ service: "jellyfin", from: "10.11.4", to: "11.0.0" }],
+        major: true,
+        hasNotes: false,
+        accepted: true,
+      },
+    ],
+    settingsInGit: {},
+    actions: ["restart", "update"],
+  };
+  await say("/api/events", "state", { apps: [app] });
+  await field(page, "TZ").fill("Etc/UTC");
+  await expect(changes(page)).toContainText(
+    "Saving also installs the new version",
+  );
+  await expect(changes(page)).toContainText("11.0.0");
+  await expect(changes(page)).toContainText("Major version");
+});
+
 test("nothing leaves the page without a question", async ({ page }) => {
   await logIn(page, "/apps/home-server/immich");
   await page.getByRole("link", { name: "Change settings" }).click();

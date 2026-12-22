@@ -3,10 +3,12 @@ import { cp, exists, rm } from "node:fs/promises";
 import { relative } from "node:path";
 import tailwind from "bun-plugin-tailwind";
 import { serviceWorker } from "../src/core/web-files.ts";
+import { licensesOf } from "./licenses.ts";
 
 const shared = {
   minify: true,
   define: { "process.env.NODE_ENV": '"production"' },
+  metafile: true,
 };
 
 await rm("dist", { recursive: true, force: true });
@@ -47,6 +49,8 @@ const page = (await pageFile.text()).replace(
 const version = Bun.hash(page).toString(36);
 await pageFile.write(page.replace("<html", `<html data-version="${version}"`));
 
+const builds = [app, firstLoad];
+
 const worker = `src/web/${serviceWorker.source}`;
 if (await exists(worker)) {
   const names = outputs.map(nameOf);
@@ -54,15 +58,18 @@ if (await exists(worker)) {
     version,
     files: ["/", ...names.filter((name) => name.startsWith("/assets/"))],
   };
-  await Bun.build({
-    ...shared,
-    define: { ...shared.define, APP: JSON.stringify(APP) },
-    entrypoints: [worker],
-    outdir: "dist/web",
-  });
+  builds.push(
+    await Bun.build({
+      ...shared,
+      define: { ...shared.define, APP: JSON.stringify(APP) },
+      entrypoints: [worker],
+      outdir: "dist/web",
+    }),
+  );
 }
 
-await Bun.build({
+const server = await Bun.build({
+  metafile: true,
   // Not minified, because the log shows the lines around an error.
   entrypoints: ["src/main.ts"],
   target: "bun",
@@ -70,3 +77,16 @@ await Bun.build({
   // Only the development server imports the page.
   external: ["*.html"],
 });
+
+// The second half of setup. Only the image for setup starts it.
+const setup = await Bun.build({
+  metafile: true,
+  entrypoints: ["src/setup/main.ts"],
+  target: "bun",
+  outdir: "dist",
+  naming: "setup.js",
+});
+builds.push(server, setup);
+
+const files = builds.flatMap(({ metafile }) => Object.keys(metafile!.inputs));
+await Bun.write("dist/licenses.txt", await licensesOf(files));

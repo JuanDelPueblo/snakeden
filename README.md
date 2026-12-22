@@ -2,7 +2,18 @@
 
 SnakeDen is one web app for running every machine in a homelab: apps, virtual machines, storage and notifications, on desktop and mobile. It is for people who use TrueNAS or Debian servers and want one simple place to manage them.
 
-SnakeDen is at an early stage. There is no version to install yet.
+SnakeDen is at an early stage.
+
+## Quick start
+
+You need a machine with Debian or Ubuntu, a domain at Cloudflare and a GitHub account. [Set up SnakeDen](docs/setup.md) says how to prepare them. Then run this on the machine:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/JuanDelPueblo/snakeden/main/setup.sh
+sudo sh setup.sh
+```
+
+Setup asks for what it needs, and shows what it will change before it starts.
 
 ## Quick start for development
 
@@ -19,6 +30,7 @@ Open http://localhost:4400 and log in with the password `snakeden`. It shows a p
 
 ## More
 
+- [Set up SnakeDen](docs/setup.md): every step, updates and troubleshooting.
 - [Example machine list](machines.example.toml): how you tell SnakeDen about your machines.
 - [Architecture](docs/architecture.md): how it works, and every setting.
 - [License](LICENSE): GPL-3.0-or-later.

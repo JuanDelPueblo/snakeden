@@ -25,6 +25,8 @@ export function OperationRow({
 }) {
   const { status, steps, problem, finishedAt, target } = operation;
   const running = status === "running";
+  // Its page is gone too.
+  const wasRemoved = operation.action === "remove" && status === "succeeded";
   const step = steps.findLast((one) => one.status === "running");
   return (
     <ExpandableRow
@@ -39,7 +41,7 @@ export function OperationRow({
         {(finishedAt || !isHere) && (
           <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
             {finishedAt && <span>Took {took(operation)}</span>}
-            {!isHere && (
+            {!isHere && !wasRemoved && (
               <TextLink href={targetPath(target)} className="text-foreground">
                 Open {target.name}
               </TextLink>

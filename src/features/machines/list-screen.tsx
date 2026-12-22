@@ -1,4 +1,4 @@
-import { ChevronRightIcon, ServerIcon } from "lucide-react";
+import { ChevronRightIcon, PlusIcon, ServerIcon } from "lucide-react";
 import { useId } from "react";
 import { Link } from "wouter";
 import type { Machine } from "@/core/types.ts";
@@ -7,8 +7,9 @@ import { EmptyState, LevelIcon } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { Card } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
+import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { useDen } from "@/web/live.ts";
-import { machinePath } from "@/web/paths.ts";
+import { addMachinePath, machinePath } from "@/web/paths.ts";
 import { countProblems, useProblems } from "@/web/problems.ts";
 import { MachineSummary, offlineProblem } from "./summary.tsx";
 
@@ -16,7 +17,15 @@ export default function MachinesScreen() {
   const machines = useDen("machines");
   return (
     <>
-      <PageHeader title="Machines" />
+      <PageHeader
+        title="Machines"
+        actions={
+          <Link href={addMachinePath} className={buttonVariants()}>
+            <PlusIcon />
+            Add machine
+          </Link>
+        }
+      />
       {!machines && <CardSkeleton />}
       {machines?.length === 0 && (
         <Card>

@@ -1,4 +1,4 @@
-import type { Dataset } from "./contents.ts";
+import type { Dataset } from "../../zfs/contents.ts";
 import { FakeError, FakeMistake } from "./fake-errors.ts";
 
 /**

@@ -1,5 +1,5 @@
 import type { Locator } from "@playwright/test";
-import type { Alert, App, DenState, Machine } from "../src/core/types.ts";
+import type { Alert, App, DenState, Machine, Pool } from "../src/core/types.ts";
 import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
 test("a tile opens its app in a new tab, and its details have their own control", async ({
@@ -198,6 +198,43 @@ test("a backup that is stuck is explained where its problem leads", async ({
   await expect(page.getByRole("heading", { level: 2 }).first()).toHaveText(
     "fast",
   );
+});
+
+test("a pool that never opened doesn't claim to be empty or unchecked", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page);
+  const pool: Pool = {
+    id: "home-server/fast",
+    machineId: "home-server",
+    name: "fast",
+    condition: "failed",
+    problem: "Pool fast can't be opened",
+    advice: "Check that all its disks are connected.",
+    usage: { usedBytes: 0, totalBytes: 0 },
+    toleratesFailures: 0,
+    disks: [],
+    contents: [],
+  };
+  await say("/api/events", "state", { pools: [pool] });
+  await expect(page.getByText("fast", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("0 B")).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Storage", exact: true }).click();
+  await expect(title(page, "Storage")).toBeVisible();
+  await expect(page.getByText(pool.problem!)).toBeVisible();
+  await expect(page.getByText("0 B")).toHaveCount(0);
+  await expect(page.getByText("Nothing yet")).toHaveCount(0);
+  await expect(page.getByText(/checked for damage/i)).toHaveCount(0);
+
+  const card = page.getByRole("region", { name: "fast" });
+  await card.getByRole("link", { name: "Home server" }).click();
+  await expect(title(page, "Home server")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "fast", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("0 B")).toHaveCount(0);
 });
 
 test("an app that isn't running opens its details, not its dead address", async ({
