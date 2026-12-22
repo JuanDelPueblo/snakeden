@@ -265,13 +265,16 @@ function operation(
 }
 
 test("only changes that took long or failed unseen are news, and only once", () => {
+  now -= minutes(8 * 24 * 60) * 1000;
+  const lastWeek = operation("last-week", "failed", 90);
+  now = start;
   state.operations = [
     operation("quick", "succeeded", 10),
     operation("long", "succeeded", 200),
     operation("fails-at-once", "failed", 2),
     operation("fails-late", "failed", 90),
     operation("cut-off", "interrupted", 5),
-    operation("last-week", "failed", 8 * 24 * 60 * 60),
+    lastWeek,
   ];
   pass(20);
   watcher = new Watcher(inbox);
@@ -282,6 +285,16 @@ test("only changes that took long or failed unseen are news, and only once", () 
     "long updated",
   ]);
   expect(page()).toHaveLength(4);
+});
+
+test("a change that took longer than a day is still news when it ends", () => {
+  const seconds = 30 * 60 * 60;
+  state.operations = [
+    operation("backup", "failed", seconds, "automation"),
+    operation("copy", "succeeded", seconds, "automation"),
+  ];
+  pass(20);
+  expect(heard.toSorted()).toEqual(["Couldn't update backup", "copy updated"]);
 });
 
 test("an automation that fails on its schedule is news, once per failure", () => {

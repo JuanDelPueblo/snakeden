@@ -220,8 +220,10 @@ export class Watcher {
   private report(operation: Operation, now: number): void {
     const { id, status, startedAt, finishedAt, problem } = operation;
     const started = Date.parse(startedAt);
-    if (status === "running" || now - started > newsMs) return;
     const ended = finishedAt ? Date.parse(finishedAt) : now;
+    // An interrupted change has no end, so only its start tells how old it is.
+    const age = now - (finishedAt ? ended : started);
+    if (status === "running" || age > newsMs) return;
     const tookMs = ended - started;
     if (status === "succeeded" && tookMs < longOperationMs) return;
     const key = `operation:${id}`;
