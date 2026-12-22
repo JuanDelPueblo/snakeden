@@ -165,6 +165,7 @@ function AppList({ apps }: { apps: App[] }) {
                 app={app}
                 machine={machines.find(({ id }) => id === app.machineId)}
                 pattern={searchPattern(wanted)}
+                explainsUpdate={show === "updates"}
               />
             ))}
           </List>

@@ -1,3 +1,4 @@
+import { gitFile, type ProposedUpdate } from "../../core/drivers.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type {
   Alert,
@@ -24,7 +25,10 @@ export type Homelab = {
   storageAlerts: Alert[];
   automations: Automation[];
   configSources: ConfigSource[];
+  /** Versions that were proposed in Git, with their release notes. */
+  proposals: Proposal[];
 };
+export type Proposal = { update: ProposedUpdate; notes?: string };
 
 const GB = 1e9;
 const TB = 1e12;
@@ -54,6 +58,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
       storageAlerts: [],
       automations: [],
       configSources: [],
+      proposals: [],
     };
   }
   const homelab: Homelab = {
@@ -79,6 +84,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
     storageAlerts: storageAlerts(),
     automations: automations(),
     configSources: configSources(),
+    proposals: proposals(),
   };
   return kind === "calm" ? calm(homelab) : homelab;
 }
@@ -105,6 +111,7 @@ function calm(homelab: Homelab): Homelab {
     }
   }
   for (const source of homelab.configSources) source.changes = [];
+  homelab.proposals = [];
   homelab.alerts = [];
   homelab.storageAlerts = [];
   return homelab;
@@ -118,10 +125,17 @@ export function setAppState(app: App, state: RunState): void {
   for (const service of app.services.slice(1)) service.state = "running";
 }
 
+/** Where the config of an app is in Git. */
+export const fileOf = (appId: string) =>
+  gitFile("example/homelab", "main", `${appId}/compose.yaml`);
+
 /** What an app offers depends on its state, and on whether SnakeDen itself needs it. */
-export function withActions(app: App): App {
+export function withActions(app: App, proposals: Proposal[]): App {
   const isNeeded = app.name === "Caddy";
-  const update = app.updateAvailable ? (["update"] as const) : [];
+  const isProposed = proposals.some(({ update }) =>
+    update.files.includes(fileOf(app.id)),
+  );
+  const update = app.updateAvailable || isProposed ? (["update"] as const) : [];
   const actions = {
     running: ["restart", "stop", ...update],
     unhealthy: ["restart", "stop", ...update],
@@ -214,14 +228,9 @@ function app(
 
 function apps(): App[] {
   return [
-    app(
-      home,
-      "Jellyfin",
-      "Media",
-      "Films, series and music",
-      { jellyfin: "jellyfin/jellyfin:10.11.4" },
-      { updateAvailable: true },
-    ),
+    app(home, "Jellyfin", "Media", "Films, series and music", {
+      jellyfin: "jellyfin/jellyfin:10.11.4",
+    }),
     app(home, "Immich", "Media", "Photos and videos from every phone", {
       server: "ghcr.io/immich-app/immich-server:v2.4.1",
       "machine-learning": "ghcr.io/immich-app/immich-machine-learning:v2.4.1",
@@ -246,7 +255,6 @@ function apps(): App[] {
         database: "postgres:18-alpine",
       },
       {
-        updateAvailable: true,
         links: [
           { label: "Open", url: "https://nextcloud.example.com" },
           {
@@ -329,6 +337,72 @@ function apps(): App[] {
       "Runs the 3D printer",
       { octoprint: "octoprint/octoprint:1.11.4" },
       { state: "unknown" },
+    ),
+  ];
+}
+
+function proposals(): Proposal[] {
+  const propose = (
+    number: number,
+    appId: string,
+    images: Record<string, string>,
+    [from, to]: [string, string],
+    more: Partial<ProposedUpdate> & { notes?: string } = {},
+  ): Proposal => {
+    const { notes, ...rest } = more;
+    return {
+      notes,
+      update: {
+        id: `example/homelab#${number}`,
+        commit: `${number}`.repeat(20),
+        url: `https://github.com/example/homelab/pull/${number}`,
+        changes: Object.keys(images).map((service) => ({ service, from, to })),
+        major: false,
+        hasNotes: notes !== undefined,
+        files: [fileOf(appId)],
+        images,
+        ...rest,
+      },
+    };
+  };
+  return [
+    propose(
+      41,
+      `${home}/jellyfin`,
+      { jellyfin: "jellyfin/jellyfin:10.11.5" },
+      ["10.11.4", "10.11.5"],
+      {
+        notes: `10.11.5
+
+- Films with several audio tracks start again on older TVs
+- Subtitles keep their place after seeking
+- Scanning a large library needs less memory`,
+      },
+    ),
+    propose(
+      42,
+      `${home}/nextcloud`,
+      { app: "nextcloud:33-apache", cron: "nextcloud:33-apache" },
+      ["32-apache", "33-apache"],
+      {
+        major: true,
+        notes: `33.0.0
+
+- The files page has a new look
+- Shared calendars show who changed an entry
+- PostgreSQL 13 isn't supported anymore
+
+Before the update
+
+Turn off apps that don't support version 33 yet. The first start converts the database and can take a few minutes.`,
+      },
+    ),
+    propose(
+      43,
+      `${cloud}/miniflux`,
+      { miniflux: "miniflux/miniflux:2.2.16" },
+      ["2.2.15", "2.2.16"],
+      { problem: "One of its checks failed. Look at it before you go on." },
     ),
   ];
 }

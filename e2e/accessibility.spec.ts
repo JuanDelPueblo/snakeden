@@ -5,7 +5,9 @@ import { expect, logIn, test } from "./app.ts";
 const paths = [
   "/",
   "/apps",
+  "/apps?show=updates",
   "/apps/home-server/media",
+  "/apps/cloud-server/miniflux",
   "/apps/workshop-server/octoprint",
   "/storage",
   "/vms",

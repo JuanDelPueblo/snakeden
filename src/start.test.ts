@@ -267,6 +267,62 @@ test("actions that a target doesn't offer are refused", async () => {
   }
 });
 
+test("an update accepts exactly the version that the person saw", async () => {
+  const id = "home-server/jellyfin";
+  const find = ({ apps = [] }: Partial<DenState>, name = id) =>
+    apps.find((app) => app.id === name);
+  const before = await until((state) => Boolean(find(state)?.updates));
+  const { id: update, commit } = find(before)!.updates![0]!;
+  const notes = await get(
+    `/api/apps/notes?${new URLSearchParams({ id, update })}`,
+  );
+  expect(await notes.json()).toEqual({
+    notes: expect.stringContaining("10.11.5"),
+  });
+
+  const action = { id, action: "update" };
+  const other = find(before, "home-server/nextcloud")!.updates![0]!;
+  for (const body of [
+    action,
+    { ...action, update: { id: update } },
+    { ...action, update: { id: update, commit: "0000000" } },
+    { ...action, update: { id: other.id, commit: other.commit } },
+  ]) {
+    const response = await post("/api/apps/action", body);
+    expect([body, response.status]).toEqual([body, 409]);
+  }
+  const failing = find(before, "cloud-server/miniflux")!.updates![0]!;
+  const refused = await post("/api/apps/action", {
+    id: "cloud-server/miniflux",
+    action: "update",
+    update: { id: failing.id, commit: failing.commit },
+  });
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toEqual({
+    problem: expect.stringContaining("One of its checks failed."),
+  });
+
+  const response = await post("/api/apps/action", {
+    ...action,
+    update: { id: update, commit },
+  });
+  const operation = (await response.json()) as Operation;
+  expect(operation.title).toBe("Update Jellyfin to 10.11.5");
+  const after = await until(
+    (state) =>
+      find(state)?.updates === undefined &&
+      state.operations?.find((one) => one.id === operation.id)?.status !==
+        "running",
+  );
+  expect(find(after)).toMatchObject({
+    updateAvailable: false,
+    services: [{ image: "jellyfin/jellyfin:10.11.5" }],
+  });
+  expect(after.operations.find((one) => one.id === operation.id)).toMatchObject(
+    { status: "succeeded" },
+  );
+});
+
 test("config changes from another commit than the person saw aren't applied", async () => {
   const response = await post("/api/config/apply", {
     id: "homelab-config",
