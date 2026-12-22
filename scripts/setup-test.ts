@@ -225,6 +225,9 @@ async function startExisting(on: Machine, world: World) {
       - --certificatesresolvers.letsencrypt.acme.caserver=${world.answers.SNAKEDEN_ACME_SERVER}
       - --certificatesresolvers.letsencrypt.acme.cacertificates=/ca.pem
     env_file: ./traefik.env
+    environment:
+      # Without it, Traefik would ask the real Cloudflare.
+      CLOUDFLARE_BASE_URL: ${world.answers.SNAKEDEN_CLOUDFLARE_API}
     ports: ["80:80", "443:443"]
     networks: [edge]
     volumes:
