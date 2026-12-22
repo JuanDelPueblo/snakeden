@@ -58,8 +58,8 @@ export function startAppBadge() {
 /** What pages and the service worker tell each other. */
 export type FromPage = {
   /**
-   * "started" when a page runs, "waiting" to the service worker of the next version, and "move" once
-   * the person has agreed to it.
+   * "started" once a page has loaded, "waiting" to the service worker of the next version, and "move"
+   * when the person has agreed to it.
    */
   type: "started" | "waiting" | "move";
   /** The version of the page. */
@@ -81,10 +81,6 @@ function tell(worker: ServiceWorker | null, type: FromPage["type"]) {
 export function startServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   const container = navigator.serviceWorker;
-  const started = () => tell(container.controller, "started");
-  started();
-  container.addEventListener("controllerchange", started);
-
   void container
     .register("/service-worker.js", { updateViaCache: "none" })
     .then((registration) => {
@@ -101,6 +97,13 @@ export function startServiceWorker() {
       registration.addEventListener("updatefound", follow);
       follow();
       check();
+      const started = () => {
+        tell(registration.waiting, "started");
+        tell(registration.active, "started");
+      };
+      // By now the page has everything it needs, so the service worker of the version before can go.
+      setTimeout(started, 5000);
+      container.addEventListener("controllerchange", started);
       // An installed app can stay open for weeks.
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") {
@@ -138,10 +141,14 @@ function offer(registration: ServiceWorkerRegistration) {
 export async function loadPart<T>(load: () => Promise<T>): Promise<T> {
   try {
     return await load();
-  } catch (error) {
-    if (!(await isOutdated())) throw error;
-    location.reload();
-    return new Promise(() => {});
+  } catch {
+    if (await isOutdated()) {
+      location.reload();
+      return new Promise(() => {});
+    }
+    // A phone that changes networks breaks off everything that is under way.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return load();
   }
 }
 

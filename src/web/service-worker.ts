@@ -6,8 +6,9 @@
  * files from the version that it came from, until the person moves to the next one.
  *
  * Taking over from the version before can take the browser minutes, because it waits for a moment
- * when the old service worker has nothing to do. So the page doesn't depend on it: from the moment
- * the person agrees, the old service worker hands out the new page too.
+ * when the old service worker has nothing to do. It then ends that one at once, even if a file is
+ * still on its way to a page. So pages don't wait for it: from the moment the person agrees, the old
+ * service worker hands out the new page, and it only has to go once that page has loaded.
  */
 
 import { listenForPush } from "@/features/notifications/push-worker.ts";
@@ -58,17 +59,16 @@ worker.addEventListener("activate", (event) => {
 });
 
 worker.addEventListener("message", (event) => {
-  // What the first versions of the page said instead of "move".
-  const { type, version } =
-    event.data === "activate"
-      ? { type: "move", version: undefined }
-      : event.data;
-  const isSame = version === app?.version;
-  if (type === "move") event.waitUntil(move());
-  // Nobody has to agree to what they already see.
-  if (type === "waiting" && isSame) void worker.skipWaiting();
-  if (type === "waiting" && !isSame) event.source.postMessage("offer");
-  if (type === "started" && isSame) event.waitUntil(removeOthers());
+  const { data } = event;
+  // The first versions of the page say this, and reload when this service worker takes over.
+  if (data === "activate") return void worker.skipWaiting();
+  const isSame = data.version === app?.version;
+  if (data.type === "move") event.waitUntil(move());
+  if (data.type === "waiting" && !isSame) event.source.postMessage("offer");
+  if (data.type === "started" && isSame) {
+    void worker.skipWaiting();
+    event.waitUntil(removeOthers());
+  }
 });
 
 worker.addEventListener("fetch", (event) => {
@@ -105,7 +105,6 @@ async function activate() {
 async function move() {
   const page = await caches.match("/", { cacheName });
   if (page) await (await caches.open(agreed)).put("/", page);
-  void worker.skipWaiting();
   const windows = await worker.clients.matchAll({
     type: "window",
     includeUncontrolled: true,
