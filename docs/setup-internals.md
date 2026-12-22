@@ -67,7 +67,7 @@ Setup starts Traefik and Komodo itself, with Compose and the files in `/etc/snak
 
 Komodo's image contains its command line tool `km`. It writes to the database directly, so `docker exec CORE km create api-key --for admin snakeden-setup` gives an API key without a login. This works the same in Komodo 2.3.4 and 2.4.0. Whoever may use Docker on the machine is root there, so this opens nothing new.
 
-With that key, setup creates the user `snakeden` with the rights from [First start](architecture.md#first-start) and a key for it, registers the token of the config repo, and creates the repo `config` and the stack `snakeden`. If Komodo already has another repo named `config`, the new one is named `snakeden-config`. The first server comes from Komodo's own setting `KOMODO_FIRST_SERVER_NAME`. Core and Periphery trust each other through the public keys in a volume that both use.
+With that key, setup creates the user `snakeden` with the rights from [First start](architecture.md#first-start), including the one to add machines, and a key for it, registers the token of the config repo, and creates the repo `config` and the stack `snakeden`. If Komodo already has another repo named `config`, the new one is named `snakeden-config`. The first server comes from Komodo's own setting `KOMODO_FIRST_SERVER_NAME`. Core and Periphery trust each other through the public keys in a volume that both use.
 
 ## Certificates
 
@@ -101,13 +101,11 @@ Before it stops anything, setup writes down what it is doing in `applied/<part>.
 
 A normal run of setup never changes a version. It starts a part again when other settings in its file have changed, but with the images that it has.
 
-On a machine that joined, the same function updates Periphery. The check is that it stays up and that Komodo lets it in.
-
 Copying the volumes of a stopped database takes a moment in which Komodo is away, but the way back is exact for every database and every version. Komodo 2.4 rewrites its database and its key files at the first start, and Komodo 2.3 can read neither afterwards.
 
-## Joining
+## Other machines
 
-A machine that joins runs only Periphery, which connects out to the Komodo that exists. It needs Komodo's address and an onboarding key from there. Setup asks that Komodo for its version and installs the same one.
+Setup is only for the machine with the den. The others join with "Add machine", which [Machines that join by themselves](machines.md) explains. Setup prepares Komodo for that: the user `snakeden` may create servers, and `KOMODO_HOST` is the address that other machines use, `https://komodo.example.com`. A Komodo that was there before keeps its own `KOMODO_HOST`. If other machines can't use that address, the page with the command says so.
 
 ## Known limits
 

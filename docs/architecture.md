@@ -389,7 +389,7 @@ A browser can replace its subscription by itself. The service worker then tells 
 
 ## The database
 
-`DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file and at `vapid.json`. To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite`, give the copy to the user of the den with `chown 1000:1000 snakeden.sqlite`, and start the den. A `vapid.json` that you copy needs the same owner.
+`DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file, at `vapid.json` and at [`helper-key.json`](machines.md#a-lost-key-of-the-den). To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite`, give the copy to the user of the den with `chown 1000:1000 snakeden.sqlite`, and start the den. A `vapid.json` that you copy needs the same owner.
 
 If `snakeden.sqlite` is missing or empty when the den starts, it copies the backup by itself and says so in its log. A new database would soon replace the last good backup. To begin with an empty database, delete the folder `backup` too.
 

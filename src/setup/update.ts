@@ -85,8 +85,6 @@ type Expected = {
   key: boolean;
   /** The servers that were OK. One of them must be again. */
   servers: string[];
-  /** Whether Periphery was logged in to a Komodo on another machine */
-  login?: boolean;
 };
 
 /** Written down before anything stops, so that the next call can finish what the power interrupted. */
@@ -161,7 +159,7 @@ async function update(
     );
   }
   const oldVersion =
-    part === "komodo" ? await versionOf(host, main) : undefined;
+    part === "komodo" ? await komodoVersion(host, main) : undefined;
   const refusal = refuse(part, containers, next, oldVersion);
   if (refusal) throw new Problem(refusal);
 
@@ -374,12 +372,7 @@ async function copySecrets(folder: string, part: Part, target: string) {
   await mkdir(target, { mode: 0o700 });
   const files = {
     traefik: [secretFiles.traefik],
-    komodo: [
-      secretFiles.komodo,
-      secretFiles.database,
-      secretFiles.komodoAdmin,
-      secretFiles.periphery,
-    ],
+    komodo: [secretFiles.komodo, secretFiles.database, secretFiles.komodoAdmin],
   }[part].map((file) => join(folder, file));
   for (const file of [...files, valuesFile(folder, part)]) {
     if (await exists(file)) await copyFile(file, join(target, basename(file)));
@@ -411,11 +404,7 @@ export function refuse(
   running?: string,
 ): string | undefined {
   const main = mainImage(part, next);
-  const losesCore =
-    mainName(part, next) === "komodo-periphery" &&
-    containers.some((container) => isCore(container));
-  if (!main || losesCore)
-    return `The new Compose file has no ${title[part]} in it.`;
+  if (!main) return `The new Compose file has no ${title[part]} in it.`;
   if (part === "traefik") return undefined;
 
   const wanted = Object.values(next.services)
@@ -454,26 +443,19 @@ export function refuse(
   return undefined;
 }
 
-/** On a machine that joined, Periphery is all there is of Komodo. */
-function mainName(part: Part, { services }: Resolved): string {
-  if (part === "traefik") return "traefik";
-  const hasCore = Object.values(services).some(
-    ({ image }) => parseImage(image ?? "").name === "komodo-core",
-  );
-  return hasCore ? "komodo-core" : "komodo-periphery";
-}
+const mainName: Record<Part, string> = {
+  traefik: "traefik",
+  komodo: "komodo-core",
+};
 
 const mainImage = (part: Part, file: Resolved) =>
   Object.values(file.services).find(
-    ({ image }) => parseImage(image ?? "").name === mainName(part, file),
+    ({ image }) => parseImage(image ?? "").name === mainName[part],
   )?.image;
 
 const isMain = (part: Part, file: Resolved) => (container: Container) =>
-  parseImage(container.Config.Image).name === mainName(part, file) &&
+  parseImage(container.Config.Image).name === mainName[part] &&
   serviceOf(container) in file.services;
-
-const isCore = ({ Config }: Container) =>
-  parseImage(Config.Image).name === "komodo-core";
 
 function numbersOf(version = ""): number[] | undefined {
   const match = /^v?(\d+(?:\.\d+)*)/.exec(version);
@@ -525,9 +507,6 @@ async function whatWorks(
       if (await portAnswers(host, main, port)) ports.push(port);
     }
     return { ...none, ports };
-  }
-  if (!isCore(main)) {
-    return { ...none, login: (await loginProblem(host, main)) === undefined };
   }
   const ok = await okServers(host, main, folder);
   if (!ok) return none;
@@ -589,11 +568,6 @@ async function problemOf(
     return undefined;
   }
 
-  if (!isCore(main)) {
-    if (secondsUp(main) < 15) return "Komodo's Periphery doesn't stay up.";
-    return expected.login ? loginProblem(host, main) : undefined;
-  }
-
   const wanted = version === "old" ? oldVersion : newVersion;
   const answer = await komodoVersion(host, main);
   if (!answer) return "Komodo doesn't answer.";
@@ -614,28 +588,6 @@ async function problemOf(
 
 const secondsUp = ({ State }: Container) =>
   (Date.now() - Date.parse(State.StartedAt)) / 1000;
-
-/** Periphery's log is the only place that says whether the Komodo on another machine let it in. */
-async function loginProblem(
-  host: Host,
-  periphery: Container,
-): Promise<string | undefined> {
-  const { out, error } = await host.run([
-    ...["docker", "logs", "--since", periphery.State.StartedAt],
-    nameOf(periphery),
-  ]);
-  const last = Bun.stripANSI(`${out}\n${error}`)
-    .split("\n")
-    .filter((line) =>
-      /Logged in to Komodo Core|Failed to (connect|login)|Onboarding|onboard|can't connect to Core/.test(
-        line,
-      ),
-    )
-    .at(-1);
-  if (last?.includes("Logged in to Komodo Core")) return undefined;
-  const complaint = last?.replace(/^\S+Z\s+[A-Z]+\s+/, "").slice(0, 500);
-  return `Komodo's Periphery isn't logged in to Komodo.${complaint ? ` It says: ${complaint}` : ""}`;
-}
 
 /** "2" and "2.4" match 2.4.0. */
 function isVersion(answer: string, wanted: string): boolean {
@@ -658,10 +610,6 @@ async function portAnswers(host: Host, container: Container, port: string) {
   ]);
   return code === 0;
 }
-
-/** Periphery has nobody to ask, so its image has to say it. */
-const versionOf = async (host: Host, main: Container) =>
-  isCore(main) ? komodoVersion(host, main) : parseImage(main.Config.Image).tag;
 
 async function komodoVersion(
   host: Host,

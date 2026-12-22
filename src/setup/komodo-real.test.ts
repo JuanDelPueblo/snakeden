@@ -18,7 +18,7 @@ import {
 } from "./layout.ts";
 import { newSecret, readSecrets, writeSecrets } from "./secrets.ts";
 import { apply, plan } from "./steps.ts";
-import type { NewAnswers, Setup } from "./types.ts";
+import type { Answers, Setup } from "./types.ts";
 
 const version = process.env.KOMODO_VERSION || "2.4.0";
 const project = "setuptest-komodo";
@@ -146,13 +146,12 @@ describe.skipIf(!process.env.SETUP_TEST)(`a real Komodo ${version}`, () => {
     folder = await mkdtemp(join(tmpdir(), "setuptest-"));
     setup = {
       answers: {
-        mode: "new",
         machine: "Cloud server",
         domain: "example.com",
         repo: "http://git.example.com/home/config",
         certificates: {},
         versions: { komodo: version },
-      } as NewAnswers,
+      } as Answers,
       folder,
       version: "test",
       timezone: "Etc/UTC",

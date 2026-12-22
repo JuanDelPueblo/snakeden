@@ -1,7 +1,9 @@
 import { hostname } from "node:os";
+import { join } from "node:path";
 import { Problem } from "../core/drivers.ts";
 import { hideInLog, hideSecrets, logError } from "../core/log.ts";
 import {
+  answersFile,
   askTakeOver,
   readAnswers,
   readAnswersFile,
@@ -11,9 +13,9 @@ import {
 import { checkMachine, tailscaleAddress } from "./checks.ts";
 import { findExisting, needsCloudflareToken } from "./existing.ts";
 import { host } from "./host.ts";
-import { joinSteps, newSteps } from "./install.ts";
-import { machineEntry, secretFiles } from "./layout.ts";
-import { protectStep, readSecrets } from "./secrets.ts";
+import { newSteps } from "./install.ts";
+import { secretFiles } from "./layout.ts";
+import { hideSaved, protectStep } from "./secrets.ts";
 import { apply, type Planned, plan } from "./steps.ts";
 import { askInTerminal, hasTerminal } from "./terminal.ts";
 import type { Answers, Finding, Part, Setup, Step } from "./types.ts";
@@ -59,10 +61,26 @@ async function main(words: string[]): Promise<number> {
     if (process.env.SNAKEDEN_DEBUG) logError("Setup failed", error);
     const text = error instanceof Error ? error.message : String(error);
     console.error(
-      printable(`\n${text.trim()}\n\nThen run the same command again.`),
+      printable(
+        `\n${text.trim()}\n${await howToChange(text)}\nThen run the same command again.`,
+      ),
     );
     return 1;
   }
+}
+
+/** Setup doesn't ask for an answer that it has saved, so a message that names one has to say what to do. */
+export async function howToChange(
+  text: string,
+  folder = process.env.SNAKEDEN_FOLDER || "/etc/snakeden",
+): Promise<string> {
+  // The start script sets the others.
+  const [name] =
+    /\bSNAKEDEN_(?!(FOLDER|VERSION|IMAGE|TIMEZONE)\b)[A-Z_]+\b/.exec(text) ??
+    [];
+  const isSaved = await Bun.file(join(folder, answersFile)).exists();
+  if (!name || !isSaved || text.includes("--answers")) return "";
+  return `\nTo change an answer that setup has saved, write ${name}=VALUE into a file and add --answers FILE.\n`;
 }
 
 export function readCommand(words: string[]): Command {
@@ -91,6 +109,7 @@ async function install({
   file,
 }: Extract<Command, { kind: "install" }>): Promise<number> {
   const { folder, version, timezone } = readPlace(process.env);
+  await hideSaved(folder);
   const ask = hasTerminal() ? askInTerminal : undefined;
   let looking: ReturnType<typeof findExisting> | undefined;
   const findParts = () => (looking ??= findExisting(host, folder));
@@ -104,27 +123,27 @@ async function install({
     needsCloudflareToken: async () =>
       needsCloudflareToken(folder, (await findParts()).traefik),
   });
-  const existing = values.SNAKEDEN_MODE === "join" ? {} : await findParts();
+  const existing = await findParts();
   values = await askTakeOver(values, existing, ask);
 
   const answers = toAnswers(values);
-  const shared = { folder, version, timezone, host, say };
-  const setup: Setup<Answers> = { ...shared, answers };
+  const setup: Setup = { folder, version, timezone, host, say, answers };
 
   say("\nChecking this machine");
   const findings = await checkMachine(setup, existing);
   if (findings.length > 0) say(findingsText(findings));
   if (findings.some(({ level }) => level === "problem")) {
-    say("\nNothing was changed. Run setup again when this is solved.");
+    const texts = findings.map(({ text }) => text).join("\n");
+    say(
+      `${await howToChange(texts)}\nNothing was changed. Run setup again when this is solved.`,
+    );
     return 1;
   }
 
   const steps: Step[] = [
     protectStep(folder),
     saveAnswers(folder, values),
-    ...(answers.mode === "join"
-      ? joinSteps({ ...shared, answers })
-      : newSteps({ ...shared, answers }, existing)),
+    ...newSteps(setup, existing),
   ];
   const planned = await plan(steps);
   if (planned.length === 0) {
@@ -148,20 +167,15 @@ async function install({
   say("");
   await apply(steps, say);
   say(`\n${addressText(answers)}`);
-  if (answers.mode === "new") {
-    say(
-      `To see the password, run: sudo grep DEN_PASSWORD ${folder}/${secretFiles.den}`,
-    );
-  }
+  say(
+    `To see the password, run: sudo grep DEN_PASSWORD ${folder}/${secretFiles.den}`,
+  );
   return 0;
 }
 
 async function update(part: Part): Promise<number> {
   const { folder } = readPlace(process.env);
-  // Only so that they never appear in a message.
-  for (const file of Object.values(secretFiles)) {
-    await readSecrets(folder, file);
-  }
+  await hideSaved(folder);
   hideInLog([process.env.SNAKEDEN_REPO_TOKEN ?? ""]);
   const result = await updatePart(part, { folder, host, say });
   say(`\n${updateText(part, result)}`);
@@ -226,10 +240,5 @@ function findingsText(findings: Finding[]): string {
   ].join("\n");
 }
 
-function addressText(answers: Answers): string {
-  return answers.mode === "new"
-    ? `SnakeDen is ready: https://den.${answers.domain}`
-    : `${answers.machine} is in the Komodo at ${answers.komodoUrl}. To see it in SnakeDen, add this to machines.toml in the config repo, then run setup again on the machine with SnakeDen:
-
-${machineEntry(answers.machine, answers.machine).trimEnd()}`;
-}
+const addressText = ({ domain }: Answers) =>
+  `SnakeDen is ready: https://den.${domain}`;

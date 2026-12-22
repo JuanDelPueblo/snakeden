@@ -65,16 +65,15 @@ In Cloudflare, open the DNS records of the domain and add an A record with the n
 
    It checks the machine and offers to install Docker if it is missing.
 
-3. Answer the questions. A value in square brackets is the default, and Enter accepts it. What you type for a token or a password stays hidden. Setup asks for these things, in this order:
-   1. Whether to set up everything (`new`) or add this machine to an existing Komodo (`join`)
-   2. A name for the machine
-   3. The domain
-   4. Who can open the apps
-   5. The Cloudflare token, unless Traefik is there already
-   6. The config repo
-   7. The token of the config repo
-   8. A password for SnakeDen, which can be empty
-   9. Whether to move Traefik and Komodo into the config repo, only if [they are there already](#if-traefik-or-komodo-are-there-already)
+3. Answer the questions. A value in square brackets is the default, and Enter accepts it. What you type or paste for a token or a password stays invisible. Setup asks for these things, in this order:
+   1. A name for the machine
+   2. The domain
+   3. Who can open the apps
+   4. The Cloudflare token, unless Traefik is there already
+   5. The config repo
+   6. The token of the config repo
+   7. A password for SnakeDen, which can be empty
+   8. Whether to move Traefik and Komodo into the config repo, only if [they are there already](#if-traefik-or-komodo-are-there-already)
 
 4. Read the plan. Setup has changed nothing until here, except for Docker if you agreed to it.
 5. Answer `y` to go on. The end looks like this:
@@ -104,7 +103,6 @@ sudo nano answers
 Fill it in, one answer on each line. Write every value as it is, without quotes around it:
 
 ```text
-SNAKEDEN_MODE=new
 SNAKEDEN_MACHINE=Cloud server
 SNAKEDEN_DOMAIN=example.com
 SNAKEDEN_CLOUDFLARE_TOKEN=...
@@ -123,7 +121,6 @@ sudo rm answers
 
 | Answer                      | Meaning                                                                                                                                               |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SNAKEDEN_MODE`             | `new` for a new setup, `join` to add this machine to one that exists. No default.                                                                     |
 | `SNAKEDEN_MACHINE`          | The name of this machine. Its folder in the config repo has the same name in lower case, with dashes instead of spaces. Default: the host name.       |
 | `SNAKEDEN_DOMAIN`           | SnakeDen gets the name `den` below it, and Komodo the name `komodo`                                                                                   |
 | `SNAKEDEN_LISTEN`           | `tailscale` if only devices in your Tailscale network can open the apps, otherwise `everyone`. Default: `tailscale` if Tailscale runs on the machine. |
@@ -131,8 +128,6 @@ sudo rm answers
 | `SNAKEDEN_REPO`             | The config repo as `owner/name`, or the full address of a repository that isn't on GitHub                                                             |
 | `SNAKEDEN_REPO_TOKEN`       | The token from step 2                                                                                                                                 |
 | `SNAKEDEN_PASSWORD`         | The password for SnakeDen, at least 12 characters. Setup makes one if it is missing.                                                                  |
-| `SNAKEDEN_KOMODO_URL`       | Only with `join`: the address of the Komodo that exists                                                                                               |
-| `SNAKEDEN_ONBOARDING_KEY`   | Only with `join`: an onboarding key from that Komodo                                                                                                  |
 | `SNAKEDEN_INSTALL_DOCKER`   | `yes` to install Docker if it is missing. `--yes` does the same.                                                                                      |
 | `SNAKEDEN_TAKE_OVER`        | `yes` to move an existing Traefik and Komodo into the config repo. Default: `no`.                                                                     |
 | `SNAKEDEN_KOMODO_ADMIN`     | An administrator of an existing Komodo, if setup can't find one                                                                                       |
@@ -140,7 +135,15 @@ sudo rm answers
 
 The same names work as environment variables. `sudo` removes them unless you use `sudo -E`.
 
-Setup remembers the answers. To change one later, run setup with a file that has only this answer.
+Setup remembers the answers. To change one later, run setup with a file that has only this answer. For example, with a new Cloudflare token, the file `answers` has one line:
+
+```text
+SNAKEDEN_CLOUDFLARE_TOKEN=...
+```
+
+```bash
+sudo sh setup.sh --answers answers
+```
 
 To see the plan without doing it, add `--plan`. The plan needs Docker, but `--plan` never installs it. If it is missing, run `sudo sh setup.sh --only-docker` first, which installs Docker and does nothing else.
 
@@ -156,10 +159,13 @@ Setup doesn't change where such a Traefik listens. If you want only your Tailsca
 
 ## Add another machine
 
-1. In Komodo, open Settings, then Onboarding, and create an onboarding key.
-2. On the new machine, [run setup](#4-run-setup) and answer the first question with `join`. Setup then asks for the name of the machine, the config repo and its token, the address of Komodo and the onboarding key.
-3. In the config repo, add the lines that setup prints to `snakeden/machines.toml` in the folder of the first machine.
-4. On the first machine, run setup again. It starts SnakeDen again with the new list.
+1. In SnakeDen, open Machines and choose Add machine.
+2. Give the machine a name. SnakeDen shows a command.
+3. Run the command on the new machine, which needs Debian. It asks before it installs Docker.
+
+The new machine must be able to open the addresses of SnakeDen and Komodo, here `https://den.example.com` and `https://komodo.example.com`. If they lead to a Tailscale address, set up Tailscale on the new machine first. [Machines that join by themselves](machines.md) explains what the command does.
+
+The page of the first machine shows no disks and system updates at first. To add them, open the page, choose "Show disks and system updates", and run the command that it shows on that machine.
 
 ## Update Traefik and Komodo
 
@@ -173,8 +179,6 @@ sudo sh setup.sh update komodo
 Setup makes a backup, installs the new version and checks it. If the check fails, it goes back to the old version with the old data. Your apps keep running, but Komodo doesn't answer during its update, and no app opens through Traefik during the update of Traefik.
 
 If an update is interrupted, run the same command again. It keeps a version that works, or goes back to the old one.
-
-On a machine that joined, `update komodo` updates the part of Komodo that runs there. Update the machine with Komodo itself first, and then the others to the same version.
 
 ## Update SnakeDen
 
@@ -195,7 +199,16 @@ On a machine that joined, `update komodo` updates the part of Komodo that runs t
 - **"The processor has no AVX, which Komodo's database needs."**: in a virtual machine, set the type of the processor to `host`.
 - **Setup was interrupted**: run the same command again.
 
-Keep a copy of `/etc/snakeden/secrets` outside the machine, for example in your password manager. Without it, the backups of Komodo can't be used on another machine.
+## Back up
+
+Keep a copy of these outside the machine:
+
+- `/etc/snakeden/secrets`. Without it, the backups of Komodo can't be used on another machine.
+- `helper-key.json` and `vapid.json` in `/var/lib/docker/volumes/snakeden_data/_data`. Without the first, every machine that you added has to be set up again. Without the second, every device has to turn on notifications again. `helper-key.json` exists as soon as you add a machine.
+- `backup/snakeden.sqlite` in the same folder, the daily backup of SnakeDen's database.
+- `/etc/snakeden/backups/komodo-daily`, the daily backups of Komodo's database.
+
+Whoever has the secrets or `helper-key.json` can control your machines, so keep the copy in a safe place.
 
 ## Next steps
 

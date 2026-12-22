@@ -14,22 +14,21 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { containersOf, markApplied, up, upToDate } from "./compose.ts";
+import { containersOf, markApplied, upToDate } from "./compose.ts";
 import { findExisting, komodoOf, proxyOf } from "./existing.ts";
 import { host as realHost } from "./host.ts";
 import { startPart } from "./install.ts";
-import { komodoFile, peripheryFile, secretFiles, versions } from "./layout.ts";
+import { komodoFile, secretFiles, versions } from "./layout.ts";
 import { newSecret, readSecrets, writeSecrets } from "./secrets.ts";
 import {
   backupBeforeTakeover,
   checkTakeover,
   takeOverStep,
 } from "./takeover.ts";
-import type { Host, JoinAnswers, NewAnswers, Part, Setup } from "./types.ts";
+import type { Host, Answers, Part, Setup } from "./types.ts";
 import { updatePart } from "./update.ts";
 
 const project = "updatetest-komodo";
-const joinedProject = "updatetest-joined";
 const network = "updatetest-proxy";
 const core = `${project}-core-1`;
 const [oldVersion, newVersion] = ["2.3.4", "2.4.0"];
@@ -65,7 +64,7 @@ function compose(version: string): string {
       domain: "example.com",
       certificates: {},
       versions: { komodo: version },
-    } as unknown as NewAnswers,
+    } as unknown as Answers,
     folder,
     timezone: "Etc/UTC",
   } as Setup;
@@ -158,48 +157,13 @@ async function until(what: string, check: () => Promise<boolean>) {
 }
 
 async function cleanUp() {
-  const ids = [
-    ...(await containersOf(realHost, project)),
-    ...(await containersOf(realHost, joinedProject)),
-  ].map(({ Id }) => Id);
+  const ids = (await containersOf(realHost, project)).map(({ Id }) => Id);
   if (ids.length > 0) await $`docker rm -fv ${ids}`.quiet();
   for (const name of ["keys", "mongo-data", "mongo-config"]) {
     await $`docker volume rm -f ${project}_${name}`.quiet().nothrow();
   }
-  await $`docker volume rm -f ${joinedProject}_keys`.quiet().nothrow();
   await $`docker network rm ${project}_default ${network}`.quiet().nothrow();
 }
-
-/** A machine that has only Periphery, which connects to the Komodo of this test. */
-const joined = {
-  folder: "",
-  path: "",
-  file: (version: string, komodo = core) =>
-    `${peripheryFile(
-      {
-        answers: { machine: "Attic", komodoUrl: `ws://${komodo}:9120` },
-        folder: joined.folder,
-        timezone: "Etc/UTC",
-      } as Setup<JoinAnswers>,
-      version,
-    )
-      .replace("name: komodo\n", `name: ${joinedProject}\n`)
-      .replace("- /etc/komodo:", `- ${joined.folder}/etc-komodo:`)}
-networks:
-  default: { name: ${network}, external: true }
-`,
-  update: (patience: number) =>
-    updatePart("komodo", {
-      folder: joined.folder,
-      host: only(joinedProject),
-      refresh: async () => {},
-      patience,
-    }),
-  works: () =>
-    until("Attic", async () => (await servers()).includes("Attic: Ok")),
-  image: async () =>
-    (await containersOf(realHost, joinedProject))[0]?.Config.Image,
-};
 
 describe.skipIf(!process.env.SETUP_TEST)("a real Komodo", () => {
   beforeAll(async () => {
@@ -252,9 +216,7 @@ describe.skipIf(!process.env.SETUP_TEST)("a real Komodo", () => {
 
   afterAll(async () => {
     await cleanUp();
-    for (const made of [folder, joined.folder]) {
-      if (made) await rm(made, { recursive: true, force: true });
-    }
+    await rm(folder, { recursive: true, force: true });
   }, 120_000);
 
   test("moves into the config repo without a container noticing", async () => {
@@ -366,37 +328,6 @@ describe.skipIf(!process.env.SETUP_TEST)("a real Komodo", () => {
     expect(await lives()).toEqual(before);
   }, 400_000);
 
-  test("a machine that joined goes back when it can't log in", async () => {
-    joined.folder = await mkdtemp(join(tmpdir(), "updatetest-"));
-    joined.path = join(joined.folder, "repo/attic/komodo/compose.yaml");
-    const { private_key } = await ask<{ private_key: string }>(
-      "write",
-      "CreateOnboardingKey",
-      { name: "attic" },
-    );
-    await writeSecrets(joined.folder, "answers.env", {
-      SNAKEDEN_MACHINE: "Attic",
-    });
-    await writeSecrets(joined.folder, secretFiles.periphery, {
-      PERIPHERY_ONBOARDING_KEY: private_key,
-    });
-    await mkdir(dirname(joined.path), { recursive: true });
-    await Bun.write(joined.path, joined.file(oldVersion));
-    await up(realHost, joined.path);
-    await markApplied(joined.folder, "komodo", joined.path);
-    await joined.works();
-
-    await Bun.write(joined.path, joined.file(newVersion, "nobody.invalid"));
-    expect(await joined.update(30)).toEqual({
-      outcome: "undone",
-      from: oldVersion,
-      to: newVersion,
-      reason: expect.stringContaining("Failed to connect"),
-    });
-    expect(await joined.image()).toEndWith(`:${oldVersion}`);
-    await joined.works();
-  }, 400_000);
-
   test("updates and keeps its data", async () => {
     expect(await update()).toEqual({
       outcome: "updated",
@@ -410,14 +341,6 @@ describe.skipIf(!process.env.SETUP_TEST)("a real Komodo", () => {
     expect(await upToDate(host, path)).toBe(true);
     // One from the takeover, and one from each update.
     expect(await readdir(join(folder, "backups/komodo"))).toHaveLength(4);
-  }, 400_000);
-
-  test("then updates the machine that joined", async () => {
-    await joined.works();
-    await Bun.write(joined.path, joined.file(newVersion));
-    expect(await joined.update(90)).toMatchObject({ outcome: "updated" });
-    expect(await joined.image()).toEndWith(`:${newVersion}`);
-    await joined.works();
   }, 400_000);
 
   test("refuses an older version and changes nothing", async () => {

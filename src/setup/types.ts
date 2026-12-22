@@ -1,17 +1,11 @@
 /** What a person decides. `answers.ts` reads them from the environment, a file or a prompt. */
-export type Answers = NewAnswers | JoinAnswers;
-
-type Shared = {
+export type Answers = {
   /** For example "Cloud server". Its folder in the config repo is `machineFolder(name)`. */
   machine: string;
   /** "owner/name" on GitHub, or the full address of a repository elsewhere. */
   repo: string;
   /** Reads and writes the config repo. */
   repoToken: string;
-};
-
-export type NewAnswers = Shared & {
-  mode: "new";
   /** The den gets the name `den` below it. */
   domain: string;
   /** Only for a Traefik that setup installs. Any other one has certificates of its own. */
@@ -41,16 +35,9 @@ export type NewAnswers = Shared & {
   versions: { komodo?: string };
 };
 
-export type JoinAnswers = Shared & {
-  mode: "join";
-  /** The address of the Komodo that exists. */
-  komodoUrl: string;
-  onboardingKey: string;
-};
-
 /** Everything a step may use. */
-export type Setup<A extends Answers = NewAnswers> = {
-  answers: A;
+export type Setup = {
+  answers: Answers;
   /** /etc/snakeden. The same path inside the container and on the machine. */
   folder: string;
   /** The commit of SnakeDen that gets installed. */

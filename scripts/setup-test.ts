@@ -4,7 +4,10 @@
 //   bun scripts/setup-test.ts docker   Docker in Docker, which is faster
 //
 // Add "existing" for a machine that has a Traefik and an older Komodo already. Setup first uses
-// them as they are, then takes them over, and then updates Komodo.
+// them as they are, then takes them over, and then updates Komodo. Add "machine" after "vm" to let
+// a second machine join the new den with the command from "Add machine". That one reaches the den at
+// port 443 of this computer, so this user must be allowed to use it:
+//   sudo sysctl net.ipv4.ip_unprivileged_port_start=443
 //
 // Certificates come from Pebble and the config repo from a pretend Git host, both
 // started by setup-world.ts. Nothing reaches Let's Encrypt, Cloudflare or GitHub.
@@ -15,6 +18,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startWorld, stopWorld, type World } from "./setup-world.ts";
+import type { Invitation } from "../src/core/machine-care.ts";
+import type { DenState } from "../src/core/types.ts";
 import { versions } from "../src/setup/layout.ts";
 
 type Machine = {
@@ -30,11 +35,21 @@ type Machine = {
 };
 
 const kind = process.argv[2];
-if (kind !== "vm" && kind !== "docker") {
-  console.error("Use: bun scripts/setup-test.ts vm|docker [existing]");
+const scenario = process.argv[3] || "clean";
+const tests = {
+  clean: testClean,
+  existing: testExisting,
+  machine: testMachine,
+};
+if (
+  (kind !== "vm" && kind !== "docker") ||
+  !(scenario in tests) ||
+  (scenario === "machine" && kind !== "vm")
+) {
+  console.error("Use: bun scripts/setup-test.ts vm|docker [existing|machine]");
   process.exit(1);
 }
-const hasExisting = process.argv[3] === "existing";
+const hasExisting = scenario === "existing";
 
 const version = "0000000000000000000000000000000000000000";
 const den = `ghcr.io/juandelpueblo/snakeden:${version}`;
@@ -42,6 +57,8 @@ const setupImage = `${den}-setup`;
 const komodo = process.env.KOMODO_VERSION || versions.komodo;
 const oldKomodo = "2.3.4";
 const password = "only-for-this-test";
+const vmScript = join(import.meta.dir, "vm/vm.sh");
+const secondVm = "setup-test-attic";
 
 const started = Date.now();
 let failures = 0;
@@ -56,13 +73,14 @@ function expect(what: string, holds: boolean, details = "") {
 }
 
 const folder = await mkdtemp(join(tmpdir(), "setup-test-"));
+const jar = join(folder, "cookies");
 let machine: Machine | undefined;
 try {
   await buildImages();
   machine = kind === "vm" ? await startVm() : await startDocker();
   const world = await startWorld(machine.host);
   const setup = await prepare(machine, world);
-  await (hasExisting ? testExisting : testClean)(machine, world, setup);
+  await tests[scenario as keyof typeof tests](machine, world, setup);
 } catch (error) {
   failures++;
   console.error(error);
@@ -74,6 +92,7 @@ try {
     console.log(out);
   }
   if (!process.env.KEEP) {
+    if (scenario === "machine") await $`${vmScript} down ${secondVm}`.nothrow();
     await machine?.down();
     await stopWorld();
   }
@@ -108,7 +127,6 @@ async function prepare(on: Machine, world: World): Promise<RunSetup> {
     answers,
     Object.entries({
       ...world.answers,
-      SNAKEDEN_MODE: "new",
       SNAKEDEN_MACHINE: "Cloud server",
       SNAKEDEN_DOMAIN: "example.com",
       SNAKEDEN_LISTEN: "everyone",
@@ -394,6 +412,91 @@ async function testExisting(on: Machine, world: World, setup: RunSetup) {
   await nothingToDo("after the update");
 }
 
+async function waitFor(check: () => Promise<boolean>): Promise<boolean> {
+  for (let i = 0; i < 60; i++) {
+    if (await check()) return true;
+    await Bun.sleep(3000);
+  }
+  return false;
+}
+
+/** A second machine joins the den, as somebody would do it by hand. */
+async function testMachine(on: Machine, world: World, setup: RunSetup) {
+  const first = await setup("--yes --answers /root/test/answers");
+  expect("setup works", first.code === 0);
+  if (first.code !== 0) return;
+  await openDen(on, world);
+
+  say("Starting a second machine");
+  const settings = {
+    ca_certs: { trusted: [await Bun.file(world.root).text()] },
+  };
+  const userData = join(folder, "user-data");
+  await Bun.write(userData, `#cloud-config\n${JSON.stringify(settings)}\n`);
+  await $`${vmScript} up ${secondVm}`.env({
+    ...process.env,
+    VM_MEMORY: "2048",
+    VM_USER_DATA: userData,
+  });
+  const inSecond = async (script: string) => {
+    const { exitCode, stdout, stderr } =
+      await $`${vmScript} ssh ${secondVm} -- ${script}`.quiet().nothrow();
+    return { code: exitCode, out: `${stdout}${stderr}` };
+  };
+  // Its containers need a name server too, because /etc/hosts is only for the machine itself.
+  const dns = `listen-address=10.0.2.15
+bind-interfaces
+no-resolv
+server=10.0.2.3
+address=/example.com/${on.host}`;
+  const names = await inSecond(`set -e
+mkdir -p /etc/dnsmasq.d /etc/docker
+echo '${dns}' > /etc/dnsmasq.d/test.conf
+echo '{"dns":["10.0.2.15"]}' > /etc/docker/daemon.json
+echo '${on.host} den.example.com komodo.example.com' >> /etc/hosts
+apt-get -qq update
+apt-get -qq install -y dnsmasq >/dev/null`);
+  if (names.code !== 0) throw new Error(names.out);
+
+  const invited = await browser(on, world)(
+    "/api/machines/invite",
+    ...["-b", jar, "-H", "Origin: https://den.example.com"],
+    ...["-H", "Content-Type: application/json"],
+    ...["-d", JSON.stringify({ name: "Attic" })],
+  );
+  const { command, appsProblem } = JSON.parse(
+    invited.stdout.toString(),
+  ) as Invitation;
+  expect(
+    "a new machine will be able to run apps",
+    command !== undefined && appsProblem === undefined,
+    invited.stdout.toString().replace(/"command":"[^"]*"/, ""),
+  );
+  const joined = await inSecond(`${command} --yes`);
+  console.log(joined.out);
+  expect("the command from the den works", joined.code === 0);
+  const attic = async () =>
+    (await denState(on, world)).machines.find(({ id }) => id === "attic");
+  const isReady = await waitFor(async () => {
+    const machine = await attic();
+    return Boolean(
+      machine?.online &&
+      machine.system &&
+      machine.capabilities.includes("apps"),
+    );
+  });
+  expect(
+    "the den shows the machine, and it can run apps",
+    isReady,
+    JSON.stringify(await attic(), null, 2),
+  );
+  const again = await setup("--yes");
+  expect(
+    "another run of setup finds nothing to do",
+    again.out.includes("Nothing to do"),
+  );
+}
+
 /** Everything that a second run must leave alone. */
 async function snapshot(on: Machine): Promise<string> {
   const { out } = await on.run(
@@ -419,12 +522,29 @@ function difference(before: string, after: string): string {
   ].join("\n");
 }
 
-async function openDen(on: Machine, world: World) {
-  const { address, port } = on.https;
-  const ask = (path: string, ...options: string[]) =>
-    $`curl -sS --max-time 10 --noproxy '*' --cacert ${world.root} --connect-to ::${address}:${port} ${options} https://den.example.com${path}`
+/** Asks the den the way a browser does. */
+function browser(
+  { https: { address, port } }: Machine,
+  { root }: World,
+): (path: string, ...options: string[]) => Promise<$.ShellOutput> {
+  return (path, ...options) =>
+    $`curl -sS --max-time 10 --noproxy '*' --cacert ${root} --connect-to ::${address}:${port} ${options} https://den.example.com${path}`
       .quiet()
       .nothrow();
+}
+
+/** The first message of the stream. It never ends, so curl gives up after a while. */
+async function denState(on: Machine, world: World): Promise<DenState> {
+  const { stdout } = await browser(on, world)(
+    "/api/events",
+    ...["-b", jar, "-N", "--max-time", "4"],
+  );
+  const data = /^data: (.*)$/m.exec(stdout.toString())?.[1];
+  return JSON.parse(data ?? '{"machines":[]}') as DenState;
+}
+
+async function openDen(on: Machine, world: World) {
+  const ask = browser(on, world);
   let health = await ask("/api/health");
   // After a restart, Traefik answers before SnakeDen does.
   const isUp = () => health.stdout.toString().includes('"ok":true');
@@ -437,7 +557,6 @@ async function openDen(on: Machine, world: World) {
     isUp(),
     health.stderr.toString() + health.stdout.toString(),
   );
-  const jar = join(folder, "cookies");
   const login = await ask(
     "/api/login",
     ...["-c", jar, "-H", "Origin: https://den.example.com"],
@@ -449,20 +568,15 @@ async function openDen(on: Machine, world: World) {
     /20[04]$/.test(login.stdout.toString()),
     login.stdout.toString(),
   );
-  // The stream never ends, so curl gives up after a while and still has the first message.
-  let state = "";
-  for (let i = 0; i < 20; i++) {
-    state = (
-      await ask("/api/events", "-b", jar, "-N", "--max-time", "4")
-    ).stdout.toString();
-    if (/"name":"Cloud server"/.test(state) && /"online":true/.test(state))
-      break;
-    await Bun.sleep(3000);
-  }
+  const isOnline = await waitFor(async () =>
+    (await denState(on, world)).machines.some(
+      ({ name, online }) => name === "Cloud server" && online,
+    ),
+  );
   expect(
     "the den sees the machine through Komodo",
-    /"name":"Cloud server"/.test(state) && /"online":true/.test(state),
-    state.slice(0, 3000),
+    isOnline,
+    JSON.stringify((await denState(on, world)).machines, null, 2),
   );
 }
 
@@ -483,9 +597,9 @@ async function pipeImages(images: string[], into: string[]) {
 
 async function startVm(): Promise<Machine> {
   say("Starting a clean Debian");
-  const vm = join(import.meta.dir, "vm/vm.sh");
+  const vm = vmScript;
   const name = "setup-test";
-  const port = 24443;
+  const port = scenario === "machine" ? 443 : 24443;
   await $`${vm} up ${name}`.env({
     ...process.env,
     VM_FORWARD: `${port}:443`,

@@ -17,7 +17,7 @@ import {
 import { findExisting } from "./existing.ts";
 import { container, fakeDocker } from "./fake-docker.ts";
 import { host as realHost } from "./host.ts";
-import type { Answers, Host, NewAnswers, Setup } from "./types.ts";
+import type { Answers, Host, Setup } from "./types.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "snakeden-checks-"));
 const token = "the-right-cloudflare-token";
@@ -47,8 +47,7 @@ const host: Host = {
   },
 };
 const cloudflareAt = (port: number) => `http://127.0.0.1:${port}/client/v4`;
-const answers: NewAnswers = {
-  mode: "new",
+const answers: Answers = {
   machine: "Test",
   repo: `http://127.0.0.1:${git.port}/home/config`,
   repoToken: "repo-token",
@@ -71,7 +70,7 @@ const check = (
       answers: { ...answers, ...changes },
       folder: join(folder, "not/there"),
       host,
-    } as Setup<Answers>,
+    } as Setup,
     existing,
     machine,
   );
@@ -325,28 +324,6 @@ test("GitHub tells whether the token can write", async () => {
     expect(await check({ repo: "someone/config" })).toMatchObject([
       { level: "warning" },
     ]);
-  } finally {
-    await stop();
-  }
-});
-
-test("a machine that joins needs a Komodo that is new enough", async () => {
-  let version = "2.4.0";
-  const { url, stop } = answering({ "/version": () => new Response(version) });
-  const join = {
-    mode: "join" as const,
-    komodoUrl: url.replace("http", "ws"),
-    onboardingKey: "key",
-  };
-  // Its own ports and processor don't matter.
-  await proc("net/tcp", row("00000000:01BB"));
-  await proc("cpuinfo", "flags\t\t: fpu\n");
-  try {
-    expect(await texts(join)).toEqual([]);
-    version = "2.2.9";
-    expect((await texts(join))[0]).toContain("has version 2.2.9");
-    version = "<html>";
-    expect((await texts(join))[0]).toStartWith("Komodo doesn't answer at");
   } finally {
     await stop();
   }

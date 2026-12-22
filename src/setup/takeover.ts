@@ -1,3 +1,4 @@
+import { isSecretName } from "./secrets.ts";
 import {
   copyFile,
   exists,
@@ -40,7 +41,7 @@ import {
 } from "./compose.ts";
 import { mainContainer, readInside, traefikSettings } from "./existing.ts";
 import { readRepoFile, repoStep } from "./repo.ts";
-import type { Existing, Host, NewAnswers, Part, Setup, Step } from "./types.ts";
+import type { Existing, Host, Part, Setup, Step } from "./types.ts";
 
 export type Target = {
   host: Host;
@@ -63,7 +64,7 @@ const title: Record<Part, string> = { traefik: "Traefik", komodo: "Komodo" };
 
 /** Moves a part that's there into the config repo. No container notices. */
 export function takeOverStep(
-  setup: Setup<NewAnswers>,
+  setup: Setup,
   existing: Existing,
   file: string,
 ): Step {
@@ -326,11 +327,6 @@ function findUnsupported(document: Document): string | undefined {
   return found;
 }
 
-const secretName =
-  /(PASS(WORD|WD|PHRASE|KEY)?S?$|PASSWORD|PASSWD|PASSKEY|SECRET|TOKEN|API_?KEY|CREDENTIAL|(^|[^A-Z])(KEY|PWD)S?$|(BASIC|DIGEST)AUTH\.USERS$|AUTHORIZATION$)/;
-/** These names say where a secret is, or that it isn't one. */
-const harmlessName = /(_FILE|_PATH|PUBLIC_?KEYS?|_TTL|_EXPIRY)$/;
-
 /** The name of the first secret whose value is written in the file, also in a comment. */
 export function findSecret(content: string): string | undefined {
   let found: string | undefined;
@@ -390,8 +386,7 @@ export function findSecret(content: string): string | undefined {
 }
 
 function isSecret(name: string, value: unknown): boolean {
-  const upper = name.toUpperCase();
-  if (!secretName.test(upper) || harmlessName.test(upper)) return false;
+  if (!isSecretName(name)) return false;
   if (value === null || typeof value === "boolean") return false;
   const text = String(value).trim();
   if (/^(file:|\/run\/secrets\/)/.test(text)) return false;

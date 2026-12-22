@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { emptyRepository, gitHost } from "../../scripts/setup-world.ts";
 import { host as realHost } from "./host.ts";
-import { joinSteps } from "./install.ts";
 import { secretFiles } from "./layout.ts";
 import {
   pullRepo,
@@ -16,7 +15,7 @@ import {
   repoStep,
 } from "./repo.ts";
 import { writeSecrets } from "./secrets.ts";
-import type { Answers, Host, JoinAnswers, Setup } from "./types.ts";
+import type { Answers, Host, Setup } from "./types.ts";
 
 const root = mkdtempSync(join(tmpdir(), "snakeden-repo-test-"));
 const folder = join(root, "etc");
@@ -48,7 +47,7 @@ const setupWith = (answers: Partial<Answers>) =>
     answers: { repo: url, repoToken: token, ...answers },
     folder,
     host,
-  }) as Setup<Answers>;
+  }) as Setup;
 const files = async () => ({ "README.md": "ours\n", "a/x.yaml": "x: 1\n" });
 const step = repoStep(setupWith({}), files, "Set up the test");
 const git = (...args: string[]) =>
@@ -233,17 +232,6 @@ test("an update gets the newest state with the saved token", async () => {
   await change("new", "1");
   await pullRepo({ folder, host });
   expect(await readRepoFile({ folder }, "new")).toBe("1");
-});
-
-test("a machine that joins can't have the name of the one with SnakeDen", async () => {
-  await step.apply();
-  await change("debian/komodo/compose.yaml", "services: { core: {} }");
-  await change("debian/snakeden/compose.yaml", "services: { snakeden: {} }");
-  const answers = { mode: "join" as const, machine: "Debian" };
-  const [first] = joinSteps(setupWith(answers) as Setup<JoinAnswers>);
-  await expect(first!.needed()).rejects.toThrow(
-    "Set SNAKEDEN_MACHINE to another name",
-  );
 });
 
 test("a repository that isn't on GitHub yet is created as a private one", async () => {

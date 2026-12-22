@@ -7,7 +7,7 @@ import { appliedFile, updateMarker } from "./compose.ts";
 import { container, fakeDocker } from "./fake-docker.ts";
 import { startPart } from "./install.ts";
 import { checkTakeover } from "./takeover.ts";
-import type { Host, NewAnswers, Setup } from "./types.ts";
+import type { Host, Answers, Setup } from "./types.ts";
 
 let folder: string;
 beforeEach(async () => {
@@ -17,10 +17,10 @@ afterEach(() => rm(folder, { recursive: true, force: true }));
 
 const file = "attic/komodo/compose.yaml";
 const compose = (version: string) =>
-  `name: komodo\nservices:\n  periphery:\n    image: ghcr.io/moghtech/komodo-periphery:${version}\n`;
-const periphery = (running = true) =>
-  container("komodo-periphery-1", {
-    image: "ghcr.io/moghtech/komodo-periphery:2.3.4",
+  `name: komodo\nservices:\n  core:\n    image: ghcr.io/moghtech/komodo-core:${version}\n`;
+const core = (running = true) =>
+  container("komodo-core-1", {
+    image: "ghcr.io/moghtech/komodo-core:2.3.4",
     running,
   });
 const applied = () => Bun.file(appliedFile(folder, "komodo")).text();
@@ -42,33 +42,29 @@ async function interrupted() {
       phase: "copying",
       backup,
       project: "komodo",
-      image: "sha256:periphery",
+      image: "sha256:core",
       sources: [],
       from: "2.3.4",
       to: "2.4.0",
       expected: {
-        services: ["periphery"],
+        services: ["core"],
         ports: [],
         key: false,
         servers: [],
-        login: true,
       },
     }),
   );
 }
 
 /** The config repo has 2.4.0. `started` gets every file that Compose starts. */
-async function stepWith(containers = [periphery()]) {
+async function stepWith(containers = [core()]) {
   await write(join(folder, "repo", file), compose("2.4.0"));
   const docker = fakeDocker(containers);
   const started: string[] = [];
   const host: Host = {
     async run(command, options) {
-      if (command[1] === "logs") {
-        const out =
-          "INFO Logged in to Komodo Core komodo.example.com websocket";
-        return { code: 0, out, error: "" };
-      }
+      if (command[1] === "exec")
+        return { code: 0, out: "2.3.4\n200", error: "" };
       if (command[1] !== "compose") return docker.run(command, options);
       const text = await Bun.file(
         command[command.indexOf("--file") + 1]!,
@@ -78,7 +74,7 @@ async function stepWith(containers = [periphery()]) {
     },
   };
   const setup: Setup = {
-    answers: {} as NewAnswers,
+    answers: {} as Answers,
     folder,
     host,
     timezone: "Etc/UTC",
@@ -106,7 +102,7 @@ test("a normal run repairs an interrupted update and doesn't start the new versi
 });
 
 test("a stopped part starts with the images that it had", async () => {
-  const { step, started } = await stepWith([periphery(false)]);
+  const { step, started } = await stepWith([core(false)]);
   await step.apply();
   expect(started).toEqual([compose("2.3.4")]);
   expect(await applied()).toBe(compose("2.3.4"));

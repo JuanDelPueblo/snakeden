@@ -223,6 +223,9 @@ export function komodoSteps(
         }
         return [
           ...(user.enabled ? [] : [`Enable the user "${den}" in Komodo`]),
+          ...(user.create_server_permissions
+            ? []
+            : [`Let the user "${den}" in Komodo add machines`]),
           ...missingRights(user).map(
             ({ type }) =>
               `Give the user "${den}" in Komodo its rights for ${type}`,
@@ -243,11 +246,13 @@ export function komodoSteps(
             }),
           ));
         const user_id = idOf(user);
-        if (!user.enabled) {
+        if (!user.enabled || !user.create_server_permissions) {
           await ask(
             client.write("UpdateUserBasePermissions", {
               user_id,
               enabled: true,
+              // "Add machine" needs it.
+              create_servers: true,
             }),
           );
         }

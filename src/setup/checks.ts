@@ -15,15 +15,7 @@ import {
   repoLogin,
   repoPlace,
 } from "./repo.ts";
-import type {
-  Answers,
-  Existing,
-  Finding,
-  Host,
-  JoinAnswers,
-  NewAnswers,
-  Setup,
-} from "./types.ts";
+import type { Answers, Existing, Finding, Host, Setup } from "./types.ts";
 
 type Address = { name: string; address: string; family: string };
 
@@ -66,7 +58,7 @@ type Found = { traefik?: Existing; komodo?: Existing };
 
 /** Everything that would make setup fail later, at once. Changes nothing. */
 export async function checkMachine(
-  setup: Setup<Answers>,
+  setup: Setup,
   existing?: Found,
   machine: Machine = thisMachine,
 ): Promise<Finding[]> {
@@ -80,20 +72,16 @@ export async function checkMachine(
     checkFolder(folder),
     checkRepo(setup, machine.githubApi),
   ];
-  if (answers.mode === "join") {
-    checks.push(checkKomodo(answers));
-  } else {
-    if (!found.traefik) {
-      checks.push(checkPorts(answers, works ? host : undefined, machine));
-    } else if (!(await needsCloudflareToken(folder, found.traefik))) {
-      // Setup didn't write its settings, so the answer doesn't change where it listens.
-      checks.push(checkListening(answers, found.traefik, host, machine));
-    }
-    if (!found.komodo) checks.push(checkProcessor(machine));
-    checks.push(checkMemory(machine), checkNames(answers, machine));
-    const { cloudflareToken } = answers;
-    if (cloudflareToken) checks.push(checkCloudflare(answers, cloudflareToken));
+  if (!found.traefik) {
+    checks.push(checkPorts(answers, works ? host : undefined, machine));
+  } else if (!(await needsCloudflareToken(folder, found.traefik))) {
+    // Setup didn't write its settings, so the answer doesn't change where it listens.
+    checks.push(checkListening(answers, found.traefik, host, machine));
   }
+  if (!found.komodo) checks.push(checkProcessor(machine));
+  checks.push(checkMemory(machine), checkNames(answers, machine));
+  const { cloudflareToken } = answers;
+  if (cloudflareToken) checks.push(checkCloudflare(answers, cloudflareToken));
   return [...docker, ...(await Promise.all(checks)).flat()];
 }
 
@@ -159,7 +147,7 @@ export function listeners(text: string): Listener[] {
 }
 
 async function checkPorts(
-  answers: NewAnswers,
+  answers: Answers,
   host: Host | undefined,
   { proc, addresses }: Machine,
 ): Promise<Finding[]> {
@@ -212,7 +200,7 @@ async function checkPorts(
 
 /** Whether a Traefik that's there already opens the den to more people than the answer says. */
 async function checkListening(
-  { listen }: NewAnswers,
+  { listen }: Answers,
   traefik: Existing,
   host: Host,
   { addresses }: Machine,
@@ -312,7 +300,7 @@ async function checkMemory({ proc }: Machine): Promise<Finding[]> {
 }
 
 async function checkNames(
-  { domain, listen }: NewAnswers,
+  { domain, listen }: Answers,
   { addresses, resolve }: Machine,
 ): Promise<Finding[]> {
   const names = [`den.${domain}`, `komodo.${domain}`];
@@ -378,7 +366,7 @@ function mainAddress(own: Address[]): string | undefined {
 }
 
 async function checkCloudflare(
-  { domain, certificates }: NewAnswers,
+  { domain, certificates }: Answers,
   cloudflareToken: string,
 ): Promise<Finding[]> {
   hideInLog([cloudflareToken]);
@@ -441,7 +429,7 @@ async function checkCloudflare(
 }
 
 async function checkRepo(
-  { answers, host }: Setup<Answers>,
+  { answers, host }: Setup,
   api: string,
 ): Promise<Finding[]> {
   const place = repoPlace(answers.repo);
@@ -532,34 +520,6 @@ function unencrypted(what: string, secret: string, url: string): Finding[] {
           `The way to ${what} isn't encrypted, so others in the network can read ${secret}. Use an address with https:// if there is one.`,
         ),
       ];
-}
-
-async function checkKomodo({ komodoUrl }: JoinAnswers): Promise<Finding[]> {
-  const url = `${komodoUrl.replace(/\/+$/, "").replace(/^ws/, "http")}/version`;
-  let version = "";
-  try {
-    const response = await fetch(url, {
-      signal: AbortSignal.timeout(patience),
-    });
-    if (response.ok) version = (await response.text()).trim();
-  } catch {
-    // The same as an answer from something else
-  }
-  const [, major, minor] = /^v?(\d+)\.(\d+)\.\d+/.exec(version) ?? [];
-  if (!major) {
-    return [
-      problem(
-        `Komodo doesn't answer at ${komodoUrl}. Check SNAKEDEN_KOMODO_URL and that this machine can reach it.`,
-      ),
-    ];
-  }
-  return Number(major) < 2 || (major === "2" && Number(minor) < 3)
-    ? [
-        problem(
-          `The Komodo at ${komodoUrl} has version ${version}. Update it to 2.3 or newer first.`,
-        ),
-      ]
-    : unencrypted("Komodo", "the onboarding key", url);
 }
 
 function withTimeout<T>(promise: Promise<T>): Promise<T> {

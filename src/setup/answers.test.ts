@@ -22,7 +22,6 @@ beforeEach(() => {
 afterEach(() => rmSync(folder, { recursive: true }));
 
 const complete = {
-  SNAKEDEN_MODE: "new",
   SNAKEDEN_DOMAIN: "example.com",
   SNAKEDEN_CLOUDFLARE_TOKEN: "cloudflare-token",
   SNAKEDEN_REPO: "example/homelab",
@@ -67,7 +66,6 @@ test("the environment wins over the file, and the file over the last run", async
   }).apply();
   const values = await read({
     environment: {
-      SNAKEDEN_MODE: "new",
       SNAKEDEN_DOMAIN: "Environment.example.com",
       SNAKEDEN_CLOUDFLARE_TOKEN: "token",
       SNAKEDEN_PASSWORD: "",
@@ -94,7 +92,6 @@ test("without a terminal, everything that is wrong or missing is told at once", 
   for (const name of [
     "SNAKEDEN_DOMIAN in the answers file",
     "SNAKEDEN_DOMAIN isn't",
-    "SNAKEDEN_MODE: ",
     "SNAKEDEN_CLOUDFLARE_TOKEN: ",
     "SNAKEDEN_REPO: ",
     "SNAKEDEN_REPO_TOKEN: ",
@@ -104,7 +101,6 @@ test("without a terminal, everything that is wrong or missing is told at once", 
   expect(text).not.toContain("SNAKEDEN_MACHINE");
   expect(text).not.toContain("SNAKEDEN_PASSWORD");
   expect(text).not.toContain("SNAKEDEN_ACME_SERVER");
-  expect(text).not.toContain("SNAKEDEN_ONBOARDING_KEY");
 });
 
 test.each([
@@ -126,8 +122,8 @@ test.each([
 
 test("an invisible mark at the start of the file changes nothing", async () => {
   const path = join(folder, "answers");
-  await Bun.write(path, "\uFEFFSNAKEDEN_MODE=join\n");
-  expect(await readAnswersFile(path)).toBe("SNAKEDEN_MODE=join\n");
+  await Bun.write(path, "\uFEFFSNAKEDEN_REPO=example/homelab\n");
+  expect(await readAnswersFile(path)).toBe("SNAKEDEN_REPO=example/homelab\n");
 });
 
 test("a password that is too short doesn't garble what comes after it", async () => {
@@ -140,30 +136,35 @@ test("a password that is too short doesn't garble what comes after it", async ()
 
 test("a person is asked for the rest, and again after a mistake", async () => {
   const { ask, questions } = person(
-    "join",
     "",
+    "no domain",
+    "example.com",
+    "",
+    "cloudflare-token",
     "example/homelab",
     "repo-token",
-    "komodo.example.com",
-    "https://komodo.example.com/",
-    "onboarding-key",
+    "a long password",
   );
-  expect(toAnswers(await read({ ask }))).toEqual({
-    mode: "join",
+  expect(toAnswers(await read({ ask }))).toMatchObject({
     machine: "server.example",
+    domain: "example.com",
+    listen: "everyone",
+    cloudflareToken: "cloudflare-token",
     repo: "example/homelab",
     repoToken: "repo-token",
-    komodoUrl: "https://komodo.example.com",
-    onboardingKey: "onboarding-key",
+    password: "a long password",
   });
-  expect(questions[5]!.text).toStartWith("That isn't a web address");
+  expect(questions[2]!.text).toStartWith("That isn't a domain");
+  const invisible = questions.map(({ text }) => text.includes("invisible"));
+  expect(invisible).toEqual(questions.map(({ secret }) => secret));
   expect(questions.map(({ secret }) => secret)).toEqual([
+    false,
     false,
     false,
     false,
     true,
     false,
-    false,
+    true,
     true,
   ]);
 });

@@ -5,7 +5,7 @@ import { Problem } from "../core/drivers.ts";
 import { hideInLog, hideSecrets } from "../core/log.ts";
 import { secretFiles } from "./layout.ts";
 import { readSecrets } from "./secrets.ts";
-import type { Answers, Host, Setup, Step } from "./types.ts";
+import type { Host, Setup, Step } from "./types.ts";
 
 export const githubApi = "https://api.github.com";
 
@@ -437,7 +437,7 @@ async function push(
  * that is there already wins. `files` gets the paths of all files that are there.
  */
 export function repoStep(
-  { answers, folder, host }: Setup<Answers>,
+  { answers, folder, host }: Setup,
   files: (there: Set<string>) => Promise<Record<string, string>>,
   message: string,
   api = githubApi,

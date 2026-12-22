@@ -14,7 +14,7 @@ import {
 import { secretFiles } from "./layout.ts";
 import { readSecrets, writeSecrets } from "./secrets.ts";
 import { apply, plan } from "./steps.ts";
-import type { NewAnswers, Setup } from "./types.ts";
+import type { Answers, Setup } from "./types.ts";
 
 const id = (value: string) => ({ _id: { $oid: value } });
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -84,6 +84,7 @@ function startKomodo() {
         ...id("u2"),
         username,
         enabled: true,
+        create_server_permissions: false,
         config: { type: "Service" },
         all: {},
       };
@@ -94,8 +95,11 @@ function startKomodo() {
       state.users[1]!.all[resource_type] = permission;
       return {};
     },
-    UpdateUserBasePermissions({ enabled }) {
-      state.users[1]!.enabled = enabled;
+    UpdateUserBasePermissions({ enabled, create_servers }) {
+      Object.assign(state.users[1]!, {
+        enabled,
+        create_server_permissions: create_servers,
+      });
       return {};
     },
     CreateApiKeyForServiceUser: () => newKey("snakeden"),
@@ -230,7 +234,7 @@ const place = async () => ({
   network: "proxy",
 });
 
-const setup = (answers: Partial<NewAnswers> = {}) =>
+const setup = (answers: Partial<Answers> = {}) =>
   ({
     answers: {
       machine: "Cloud server",
@@ -242,11 +246,11 @@ const setup = (answers: Partial<NewAnswers> = {}) =>
     host: { run: async (command: string[]) => komodo.run(command) },
   }) as unknown as Setup;
 
-const steps = (answers?: Partial<NewAnswers>) =>
+const steps = (answers?: Partial<Answers>) =>
   komodoSteps(setup(answers), place, {
     file: "cloud-server/snakeden/compose.yaml",
   });
-const run = (answers?: Partial<NewAnswers>) => apply(steps(answers), () => {});
+const run = (answers?: Partial<Answers>) => apply(steps(answers), () => {});
 
 test("sets everything up, and has nothing to do afterwards", async () => {
   const { state } = komodo;
@@ -337,6 +341,13 @@ test("adds only the right that is missing", async () => {
     level: "Write",
     specific: ["Terminal", "Inspect", "Logs"],
   });
+
+  // Without it, "Add machine" can't set up apps on another machine.
+  user.create_server_permissions = false;
+  komodo.state.changes = [];
+  await run();
+  expect(komodo.state.changes).toEqual(["UpdateUserBasePermissions"]);
+  expect(user.create_server_permissions).toBe(true);
 });
 
 test("saves a new token of the config repo", async () => {

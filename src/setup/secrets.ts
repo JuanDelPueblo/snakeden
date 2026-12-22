@@ -8,6 +8,7 @@ import {
   rename,
   rm,
   stat,
+  readdir,
 } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { hideInLog } from "../core/log.ts";
@@ -63,6 +64,36 @@ export async function writeSecrets(
     ...changed.map(([name, value]) => `${name}=${value}`),
   ];
   await replaceFile(path, `${lines.join("\n")}\n`);
+}
+
+const secretName =
+  /(PASS(WORD|WD|PHRASE|KEY)?S?$|PASSWORD|PASSWD|PASSKEY|SECRET|TOKEN|API_?KEY|CREDENTIAL|(^|[^A-Z])(KEY|PWD)S?$|(BASIC|DIGEST)AUTH\.USERS$|AUTHORIZATION$)/;
+/** These names say where a secret is, or that it isn't one. */
+const harmlessName = /(_FILE|_PATH|PUBLIC_?KEYS?|_TTL|_EXPIRY)$/;
+
+export function isSecretName(name: string): boolean {
+  const upper = name.toUpperCase();
+  return secretName.test(upper) && !harmlessName.test(upper);
+}
+
+/** So that no message shows them, whoever wrote it. */
+export async function hideSaved(folder: string): Promise<void> {
+  for (const file of Object.values(secretFiles)) {
+    await readSecrets(folder, file);
+  }
+  const names = await readdir(join(folder, "secrets")).catch(() => []);
+  // The .env of a part that setup took over. It holds ordinary settings too.
+  for (const name of names.filter((name) => name.endsWith(".compose.env"))) {
+    const text = await readText(join(folder, "secrets", name));
+    const values = Object.entries(
+      parseValues(text.replace(/^\s*export\s+/gm, "")),
+    )
+      .filter(([name]) => isSecretName(name))
+      .flatMap(([, value]) => [value, value.replace(/^(["'])(.*)\1.*$/, "$2")]);
+    hideInLog(
+      values.map((value) => value.trim()).filter((value) => value.length >= 6),
+    );
+  }
 }
 
 /** Letters and digits only, so that it fits into every file and address. */

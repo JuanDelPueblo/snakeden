@@ -2,9 +2,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { answersFit, peripheryProblem, renovateFiles } from "./install.ts";
+import { answersFit, renovateFiles } from "./install.ts";
 import { traefikFile } from "./layout.ts";
-import type { JoinAnswers, NewAnswers, Setup } from "./types.ts";
+import type { Answers, Setup } from "./types.ts";
 
 let folder = "";
 const path = "cloud-server/traefik/compose.yaml";
@@ -15,7 +15,7 @@ beforeAll(async () => {
 });
 afterAll(() => rm(folder, { recursive: true, force: true }));
 
-const setupFor = (answers: Partial<NewAnswers>) =>
+const setupFor = (answers: Partial<Answers>) =>
   ({
     folder,
     timezone: "UTC",
@@ -29,7 +29,7 @@ const setupFor = (answers: Partial<NewAnswers>) =>
   }) as Setup;
 
 const fit = async (
-  answers: Partial<NewAnswers>,
+  answers: Partial<Answers>,
   file: string,
   news: string[] = [],
 ) => {
@@ -74,21 +74,4 @@ test("Renovate's settings are found wherever they can be", () => {
     expect(renovateFiles.test(file)).toBe(true);
   }
   expect(renovateFiles.test("cloud-server/renovate/compose.yaml")).toBe(false);
-});
-
-test("the last thing that Periphery says about Komodo counts", async () => {
-  const problemIn = (...lines: string[]) =>
-    peripheryProblem({
-      host: {
-        run: async () => ({ code: 0, out: lines.join("\n"), error: "" }),
-      },
-    } as unknown as Setup<JoinAnswers>);
-  const failed = "WARN Failed to login | the key isn't right";
-  const connected = "INFO Logged in to Komodo Core example.com websocket";
-  await expect(problemIn(failed)).resolves.toBe(failed);
-  await expect(problemIn(failed, connected)).resolves.toBeUndefined();
-  await expect(problemIn(connected, failed)).resolves.toBe(failed);
-  await expect(
-    problemIn(connected, "WARN Failed to resolve host public ip"),
-  ).resolves.toBeUndefined();
 });

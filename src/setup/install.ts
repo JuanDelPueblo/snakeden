@@ -19,7 +19,6 @@ import {
   machinesFile,
   ownKomodo,
   ownProxy,
-  peripheryFile,
   readmeFile,
   renovateFile,
   secretFiles,
@@ -31,10 +30,9 @@ import { newSecret, readSecrets, writeSecrets } from "./secrets.ts";
 import { takeOverStep } from "./takeover.ts";
 import {
   type Existing,
-  type JoinAnswers,
   type KomodoPlace,
   machineFolder,
-  type NewAnswers,
+  type Answers,
   type Part,
   type Setup,
   type Step,
@@ -44,7 +42,7 @@ import { updatePart } from "./update.ts";
 type Found = { traefik?: Existing; komodo?: Existing };
 
 /** Everything between a clean machine and a den that opens. */
-export function newSteps(setup: Setup<NewAnswers>, found: Found): Step[] {
+export function newSteps(setup: Setup, found: Found): Step[] {
   const { answers, host } = setup;
   const machine = machineFolder(answers.machine);
   const { github } = repoPlace(answers.repo);
@@ -138,11 +136,7 @@ export const renovateFiles =
   /^((\.github|\.gitlab)\/)?renovate\.json5?$|^\.renovaterc(\.json5?)?$/;
 
 /** The files in the config repo win over the answers, so a new answer alone would do nothing. */
-export function answersFit(
-  setup: Setup<NewAnswers>,
-  path: string,
-  repo: Step,
-): Step {
+export function answersFit(setup: Setup, path: string, repo: Step): Step {
   const { answers } = setup;
   async function mistake(): Promise<string | undefined> {
     const file = await readRepoFile(setup, path);
@@ -178,101 +172,8 @@ export function answersFit(
   };
 }
 
-/** Only Periphery, which connects to the Komodo on another machine. */
-export function joinSteps(setup: Setup<JoinAnswers>): Step[] {
-  const { answers } = setup;
-  const machine = machineFolder(answers.machine);
-  const file = `${machine}/komodo/compose.yaml`;
-  const start = startPart(setup, "komodo", file, "Start Komodo's Periphery");
-  return [
-    repoStep(
-      setup,
-      async (there) => {
-        // The files that are there win, so this machine would start the Komodo of the other one.
-        if (there.has(`${machine}/snakeden/compose.yaml`)) {
-          throw new Problem(
-            `The folder ${machine} in the config repo belongs to the machine with SnakeDen. Set SNAKEDEN_MACHINE to another name for this machine.`,
-          );
-        }
-        return {
-          [file]: peripheryFile(setup, await versionOf(answers.komodoUrl)),
-        };
-      },
-      `Add ${answers.machine}`,
-    ),
-    {
-      ...start,
-      needed: async () => {
-        const starting = await start.needed();
-        return starting.length > 0 || !(await peripheryProblem(setup))
-          ? starting
-          : [`Connect to the Komodo at ${answers.komodoUrl}`];
-      },
-      apply: async () => {
-        // Since 2.4, Periphery is healthy only once Komodo let it in, but only its log says why not.
-        const failure = await start.apply().then(
-          () => undefined,
-          (error: unknown) => error,
-        );
-        // It tries every few seconds and complains about the first failure.
-        if (!failure) await Bun.sleep(12_000);
-        const complaint = await peripheryProblem(setup);
-        if (complaint) {
-          throw new Problem(
-            `${refusal(complaint, answers.komodoUrl)} Periphery says: ${complaint}`,
-          );
-        }
-        if (failure) throw failure;
-      },
-    },
-  ];
-}
-
-export async function versionOf(komodoUrl: string): Promise<string> {
-  const url = `${komodoUrl.replace(/\/+$/, "").replace(/^ws/, "http")}/version`;
-  const answer = await fetch(url, { signal: AbortSignal.timeout(15_000) })
-    .then((response) => (response.ok ? response.text() : ""))
-    .catch(() => "");
-  const version = answer.trim().replace(/^v/, "");
-  if (!/^\d+\.\d+\.\d+$/.test(version)) {
-    throw new Problem(
-      `Komodo doesn't answer at ${komodoUrl}. Check SNAKEDEN_KOMODO_URL and that this machine can reach it.`,
-    );
-  }
-  return version;
-}
-
-/** Its log is the only place that says whether Komodo let it in. The last word counts. */
-export async function peripheryProblem({
-  host,
-}: Setup<JoinAnswers>): Promise<string | undefined> {
-  const { out, error } = await host.run([
-    ...["docker", "logs", "--tail", "500", "komodo-periphery-1"],
-  ]);
-  // It warns about much that has nothing to do with Komodo, such as the address of the machine.
-  const last = plainLines(out + error)
-    .filter(
-      (line) =>
-        isConnected.test(line) ||
-        /\b(WARN|ERROR)\b.*(login|websocket|onboard)/i.test(line),
-    )
-    .at(-1);
-  return last && !isConnected.test(last) ? last : undefined;
-}
-
-function refusal(complaint: string, komodoUrl: string): string {
-  if (/validate Core public key/i.test(complaint)) {
-    return "This machine belonged to another Komodo before. To let it join a new one, remove the files in /etc/komodo/keys whose names start with core.";
-  }
-  return /websocket/i.test(complaint)
-    ? `Periphery can't connect to the Komodo at ${komodoUrl}. Check that containers on this machine can reach it.`
-    : "Komodo didn't let this machine in. Check the onboarding key in Komodo.";
-}
-
-const isConnected = /Logged in to Komodo Core|onboarding flow .* successful/i;
-
 /** The secrets that nobody has to know. */
-function madeSecrets(setup: Setup<NewAnswers>, komodoPath?: string): Step {
+function madeSecrets(setup: Setup, komodoPath?: string): Step {
   const { folder, host } = setup;
   /** A Komodo that was taken over has its secrets elsewhere. */
   async function needsKomodo() {
@@ -376,7 +277,7 @@ function newPassword(): string {
 }
 
 /** The den refuses to start with a GitHub token that its machine list doesn't mention, or without one that it does. */
-function denSecrets(setup: Setup<NewAnswers>, machines: string): Step {
+function denSecrets(setup: Setup, machines: string): Step {
   const { folder, answers } = setup;
   const wantsToken = async () => {
     const list = await readRepoFile(setup, machines);
@@ -400,7 +301,7 @@ function denSecrets(setup: Setup<NewAnswers>, machines: string): Step {
   };
 }
 
-function listenAddress({ listen }: NewAnswers): string | undefined {
+function listenAddress({ listen }: Answers): string | undefined {
   if (listen === "everyone") return undefined;
   const address = tailscaleAddress();
   if (address) return address;
@@ -410,7 +311,7 @@ function listenAddress({ listen }: NewAnswers): string | undefined {
 }
 
 /** Docker starts before Tailscale has its address, and gives up on a port of an address that isn't there. */
-function bindEarly(setup: Setup<NewAnswers>, path: string): Step {
+function bindEarly(setup: Setup, path: string): Step {
   const { host, answers } = setup;
   const setting = "net.ipv4.ip_nonlocal_bind";
   const file = "/etc/sysctl.d/90-snakeden.conf";
@@ -452,7 +353,7 @@ function bindEarly(setup: Setup<NewAnswers>, path: string): Step {
 }
 
 export function startPart(
-  setup: Setup<NewAnswers> | Setup<JoinAnswers>,
+  setup: Setup,
   part: Part,
   file: string,
   title: string,
@@ -493,7 +394,7 @@ const noCertificate = "Traefik has no certificate for it.";
 
 /** Looks at the den the way a browser does, but through Traefik's address inside Docker, whatever the DNS says. */
 function openDen(
-  setup: Setup<NewAnswers>,
+  setup: Setup,
   traefik: () => Promise<{ container: string; network: string; own: boolean }>,
 ): Step {
   const { answers, host } = setup;

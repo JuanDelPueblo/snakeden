@@ -65,22 +65,8 @@ test("knows the major version of a database whose tag doesn't say it", () => {
   expect(refusal(next, latest("7.0.1"))).toContain("Another major version");
 });
 
-test("a machine that joined has only Periphery", () => {
-  const only = (tag: string): Resolved => ({
-    name: "komodo",
-    services: {
-      periphery: { image: `ghcr.io/moghtech/komodo-periphery:${tag}` },
-    },
-  });
-  const periphery = container("komodo-periphery-1", {
-    image: "ghcr.io/moghtech/komodo-periphery:2.4.0",
-  });
-  const check = (tag: string, containers = [periphery]) =>
-    refuse("komodo", containers, only(tag), "2.4.0");
-  expect(check("2.4.1")).toBeUndefined();
-  expect(check("2.3.4")).toContain("An older Komodo");
-  // A file without Core must not replace a whole Komodo.
-  expect(check("2.4.1", [...running(), periphery])).toContain(
-    "has no Komodo in it",
-  );
+test("a file without Core must not replace a whole Komodo", () => {
+  const { periphery } = file(":2.5.0").services;
+  const next = { name: "komodo", services: { periphery: periphery! } };
+  expect(refusal(next, running())).toContain("has no Komodo in it");
 });

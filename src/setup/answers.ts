@@ -17,8 +17,6 @@ export const answersFile = "answers.env";
 type Rule = {
   /** What it is, for the question and for the list of what is missing. */
   meaning: string;
-  /** Only for one mode. */
-  mode?: Answers["mode"];
   /** Never asked and never missing. */
   optional?: true;
   /** Where the value is kept, by the name that its reader uses. */
@@ -41,12 +39,6 @@ const address = {
 
 /** In the order in which they are asked. */
 const rules = {
-  SNAKEDEN_MODE: {
-    meaning:
-      '"new" to install everything here, or "join" to add this machine to the Komodo on another one',
-    read: matching(/^(new|join)$/),
-    mistake: 'must be "new" or "join".',
-  },
   SNAKEDEN_MACHINE: {
     meaning: "A name for this machine, for example Cloud server",
     read: (value) =>
@@ -57,21 +49,18 @@ const rules = {
       "can have only letters, digits, spaces, dots, dashes and underscores, and at most 63 of them.",
   },
   SNAKEDEN_DOMAIN: {
-    mode: "new",
     meaning:
       "Your domain at Cloudflare. With example.com, SnakeDen opens at den.example.com",
     read: domain,
     mistake: "isn't a domain. Write it like example.com.",
   },
   SNAKEDEN_LISTEN: {
-    mode: "new",
     meaning:
       'Who can open your apps: "everyone" who can reach this machine, or "tailscale" for only the devices in your Tailscale network',
     read: matching(/^(everyone|tailscale)$/),
     mistake: 'must be "everyone" or "tailscale".',
   },
   SNAKEDEN_CLOUDFLARE_TOKEN: {
-    mode: "new",
     meaning:
       "A Cloudflare API token that can edit the DNS records of your domain",
     secret: { file: secretFiles.traefik, name: "CF_DNS_API_TOKEN" },
@@ -90,7 +79,6 @@ const rules = {
     ...token,
   },
   SNAKEDEN_PASSWORD: {
-    mode: "new",
     meaning:
       "A password for SnakeDen with at least 12 characters. Leave it empty, and setup makes one",
     secret: { file: secretFiles.den, name: "DEN_PASSWORD" },
@@ -98,22 +86,7 @@ const rules = {
       value.trim().length >= 12 && !/\p{Cc}/u.test(value) ? value : undefined,
     mistake: "must have at least 12 characters.",
   },
-  SNAKEDEN_KOMODO_URL: {
-    mode: "join",
-    meaning:
-      "The address of your Komodo, for example https://komodo.example.com",
-    read: (value) => webAddress(value, "https?|wss?"),
-    mistake: address.mistake,
-  },
-  SNAKEDEN_ONBOARDING_KEY: {
-    mode: "join",
-    meaning:
-      "An onboarding key, which you create in Komodo under Settings, Onboarding",
-    secret: { file: secretFiles.periphery, name: "PERIPHERY_ONBOARDING_KEY" },
-    ...token,
-  },
   SNAKEDEN_TAKE_OVER: {
-    mode: "new",
     optional: true,
     meaning:
       "Whether setup moves the Compose files of Traefik and Komodo into the config repo",
@@ -122,7 +95,6 @@ const rules = {
     mistake: 'must be "yes" or "no".',
   },
   SNAKEDEN_KOMODO_ADMIN: {
-    mode: "new",
     optional: true,
     meaning: "An administrator of the Komodo on this machine",
     // It must not look like an option of Komodo's command line.
@@ -130,40 +102,34 @@ const rules = {
     mistake: "isn't a user name in Komodo.",
   },
   SNAKEDEN_KOMODO_SERVER: {
-    mode: "new",
     optional: true,
     meaning: "The name that the Komodo on this machine has for it",
     read: matching(/^[^\p{Cc}"'`$\\]{1,100}$/u),
     mistake: "isn't the name of a server in Komodo.",
   },
   SNAKEDEN_ACME_SERVER: {
-    mode: "new",
     optional: true,
     meaning: "Another certificate authority",
     ...address,
   },
   SNAKEDEN_ACME_CA: {
-    mode: "new",
     optional: true,
     meaning: "The certificate of that authority",
     read: matching(/^(\/[\w-][\w.-]*)+$/),
     mistake: "isn't the full path of a file on this machine.",
   },
   SNAKEDEN_CLOUDFLARE_API: {
-    mode: "new",
     optional: true,
     meaning: "Another address for Cloudflare's API",
     ...address,
   },
   SNAKEDEN_DNS_RESOLVERS: {
-    mode: "new",
     optional: true,
     meaning: "The name servers that Traefik asks",
     read: matching(/^[A-Za-z0-9.-]+:\d{1,5}(,[A-Za-z0-9.-]+:\d{1,5})*$/),
     mistake: "isn't a list of name servers. Write it like 192.0.2.1:53.",
   },
   SNAKEDEN_KOMODO_VERSION: {
-    mode: "new",
     optional: true,
     meaning: "The version of Komodo for a new installation",
     read: matching(/^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$/),
@@ -189,7 +155,6 @@ export type Sources = {
   ask?: Ask;
   hostName: string;
   hasTailscale: boolean;
-  /** Asked only when setup installs everything here. */
   needsCloudflareToken: () => Promise<boolean>;
 };
 
@@ -223,7 +188,6 @@ export async function readAnswers({
   const values: Values = {};
   const missing: AnswerName[] = [];
   const defaults: Values = {
-    SNAKEDEN_MODE: "new",
     SNAKEDEN_MACHINE: hostName,
     SNAKEDEN_LISTEN: hasTailscale ? "tailscale" : "everyone",
     // Setup makes one.
@@ -234,7 +198,6 @@ export async function readAnswers({
     if (secret) {
       hideInLog(sources.map((source) => source[name] ?? ""));
     }
-    if (!applies(name, values)) continue;
     if (name === "SNAKEDEN_CLOUDFLARE_TOKEN" && !(await needsCloudflareToken()))
       continue;
     const found = sources.map((source) => source[name]);
@@ -251,16 +214,10 @@ export async function readAnswers({
       if (read === undefined) mistakes.push(`${name} ${ruleOf(name).mistake}`);
       else values[name] = read;
     }
-    // Everything after it depends on the mode.
-    if (name === "SNAKEDEN_MODE" && missing.includes(name) && ask) {
-      values[name] = await askFor(name, ask, defaults[name]);
-      missing.length = 0;
-    }
   }
 
   if (!ask) {
     for (const name of [...missing]) {
-      if (name === "SNAKEDEN_MODE") continue;
       const value = readValue(name, defaults[name] ?? "");
       if (value === undefined) continue;
       values[name] = value;
@@ -312,22 +269,10 @@ export function toAnswers(values: Values): Answers {
     throw new Problem(explain([], [name]));
   };
   const maybe = (name: AnswerName) => values[name] || undefined;
-  const shared = {
+  return {
     machine: need("SNAKEDEN_MACHINE"),
     repo: need("SNAKEDEN_REPO"),
     repoToken: need("SNAKEDEN_REPO_TOKEN"),
-  };
-  if (values.SNAKEDEN_MODE === "join") {
-    return {
-      ...shared,
-      mode: "join",
-      komodoUrl: need("SNAKEDEN_KOMODO_URL"),
-      onboardingKey: need("SNAKEDEN_ONBOARDING_KEY"),
-    };
-  }
-  return {
-    ...shared,
-    mode: "new",
     domain: need("SNAKEDEN_DOMAIN"),
     cloudflareToken: maybe("SNAKEDEN_CLOUDFLARE_TOKEN"),
     listen: need("SNAKEDEN_LISTEN") === "tailscale" ? "tailscale" : "everyone",
@@ -414,12 +359,6 @@ async function readSaved(folder: string): Promise<Values> {
   return saved;
 }
 
-/** While the mode is missing, "new" is as good as any for telling what else is. */
-function applies(name: AnswerName, values: Values): boolean {
-  const { mode } = ruleOf(name);
-  return mode === undefined || mode === (values.SNAKEDEN_MODE ?? "new");
-}
-
 function canBeEmpty(name: AnswerName): boolean {
   return name === "SNAKEDEN_PASSWORD" || ruleOf(name).optional === true;
 }
@@ -439,7 +378,11 @@ async function askFor(
 ): Promise<string> {
   const { secret, mistake } = ruleOf(name);
   const fallback = suggestion && readValue(name, suggestion);
-  const hint = fallback ? ` [${fallback}]` : "";
+  const hint = secret
+    ? " (what you type stays invisible)"
+    : fallback
+      ? ` [${fallback}]`
+      : "";
   let problem = "";
   for (;;) {
     const answer = await ask(`${problem}${question}${hint}:`, {
@@ -483,10 +426,9 @@ function domain(value: string): string | undefined {
 }
 
 /** Without anything that YAML, Compose or a URL could read as something else. */
-function webAddress(value: string, schemes = "https?"): string | undefined {
-  const pattern = new RegExp(
-    `^(${schemes})://([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+\\])(:\\d{1,5})?(/[\\w.~%/-]*)?$`,
-  );
+function webAddress(value: string): string | undefined {
+  const pattern =
+    /^https?:\/\/([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:\d{1,5})?(\/[\w.~%/-]*)?$/;
   if (!pattern.test(value) || !URL.canParse(value)) return undefined;
   return value.replace(/\/+$/, "");
 }

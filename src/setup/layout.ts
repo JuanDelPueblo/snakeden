@@ -1,10 +1,4 @@
-import type {
-  JoinAnswers,
-  KomodoPlace,
-  NewAnswers,
-  Proxy,
-  Setup,
-} from "./types.ts";
+import type { KomodoPlace, Answers, Proxy, Setup } from "./types.ts";
 
 /** What a new installation starts with. Afterwards the config repo decides. */
 export const versions = {
@@ -36,15 +30,13 @@ export const secretFiles = {
   database: "secrets/komodo-database.env",
   /** The key that setup itself uses. No container gets it. */
   komodoAdmin: "secrets/komodo-admin.env",
-  /** The onboarding key of a machine that joins. */
-  periphery: "secrets/periphery.env",
   repo: "secrets/repo.env",
   den: "secrets/apps/snakeden.env",
 };
 
 /** `address` is where Traefik listens. Undefined means everywhere. */
 export function traefikFile(
-  { answers, folder, timezone }: Setup<NewAnswers>,
+  { answers, folder, timezone }: Setup,
   address?: string,
 ): string {
   const { acmeServer, acmeCa, cloudflareApi, resolvers } = answers.certificates;
@@ -123,7 +115,7 @@ networks:
 }
 
 export function komodoFile(
-  { answers, folder, timezone }: Setup<NewAnswers>,
+  { answers, folder, timezone }: Setup,
   proxy: Proxy,
 ): string {
   const version = answers.versions.komodo ?? versions.komodo;
@@ -203,30 +195,6 @@ networks:
 `;
 }
 
-/** Periphery alone, for a machine that joins. */
-export function peripheryFile(
-  { answers, folder, timezone }: Setup<JoinAnswers>,
-  version: string,
-): string {
-  return `# Komodo's Periphery starts the apps on this machine for the Komodo on another one.
-name: komodo
-services:
-  periphery:
-    image: ghcr.io/moghtech/komodo-periphery:${version}
-${peripheryBody}    env_file:
-      - path: ${folder}/${secretFiles.periphery}
-        format: raw
-    environment:
-      TZ: ${timezone}
-      PERIPHERY_CORE_ADDRESS: ${answers.komodoUrl}
-      PERIPHERY_CONNECT_AS: ${JSON.stringify(answers.machine)}
-      PERIPHERY_INCLUDE_DISK_MOUNTS: /etc/hostname
-
-volumes:
-  keys:
-`;
-}
-
 const peripheryBody = `    init: true
     restart: unless-stopped
     volumes:
@@ -238,7 +206,7 @@ const peripheryBody = `    init: true
 `;
 
 export function denFile(
-  { answers, folder, version }: Setup<NewAnswers>,
+  { answers, folder, version }: Setup,
   proxy: Proxy,
   komodo: KomodoPlace,
 ): string {
@@ -308,7 +276,7 @@ komodo_server = ${JSON.stringify(server)}
 }
 
 export function machinesFile(
-  answers: NewAnswers,
+  answers: Answers,
   server: string,
   /** "owner/name" when the config repo is on GitHub. */
   github?: string,
