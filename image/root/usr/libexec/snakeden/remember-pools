@@ -4,7 +4,9 @@
 set -eu
 # A version that doesn't work may have failed to open the pools.
 /usr/libexec/snakeden/version worked || exit 0
-zpool list -H -o name > /var/lib/snakeden/pools.new
+# "none" means that somebody opened the pool only for now. It won't be opened at
+# the next start, and must not be missed then.
+zpool get -H -o name,value cachefile | awk '$2 != "none" { print $1 }' > /var/lib/snakeden/pools.new
 mv /var/lib/snakeden/pools.new /var/lib/snakeden/pools
 if [ -s /etc/zfs/zpool.cache ]; then
   cp --preserve=timestamps /etc/zfs/zpool.cache /var/lib/snakeden/zpool.cache

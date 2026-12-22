@@ -66,6 +66,7 @@ result "Download for the update" "$((($(received) - before) / 1000000)) MB in $(
 status update-staged
 write_note
 result "Restart into the update until SSH answers" "$(vm_reboot)"
+vm_settled
 healthy 2
 [ "$(kernel)" != "$old_kernel" ] || fail "The kernel is the same"
 status updated

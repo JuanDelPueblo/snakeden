@@ -67,6 +67,15 @@ vm_reboot() {
   fi
   echo "back after $((SECONDS - start)) seconds"
 }
+# A new version may be reachable for a moment and then go back. This waits until
+# greenboot is content with whatever runs.
+vm_settled() {
+  local limit=$((SECONDS + 240))
+  until on systemctl is-active --quiet greenboot-healthcheck.service 2>/dev/null; do
+    [ "$SECONDS" -lt "$limit" ] || { on journalctl -b -u greenboot-healthcheck --no-pager; fail "greenboot is not content"; }
+    sleep 1
+  done
+}
 vm_wait_new_boot() {
   local limit=$((SECONDS + $2)) now
   while :; do

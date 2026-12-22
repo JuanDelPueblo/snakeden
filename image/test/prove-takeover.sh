@@ -63,7 +63,7 @@ for firmware in uefi bios; do
   printf '[[registry]]\nlocation = "10.0.2.2:5000"\ninsecure = true\n' | on 'cat > /etc/containers/registries.conf.d/50-test.conf'
   old="$(on uname -r)"
   on bootc upgrade --quiet
-  vm_reboot
+  vm_reboot; vm_settled
   on 'systemctl --failed; bootc status; journalctl -b --no-pager -u bootloader-update -u snakeden-hostid; ls /sysroot' | tee "$answers/updated-$firmware.txt" || true
   [ "$(on uname -r)" != "$old" ] || fail "The update did not start"
   result "Updated and started with $firmware after Debian was removed" "$old, then $(on uname -r)"
