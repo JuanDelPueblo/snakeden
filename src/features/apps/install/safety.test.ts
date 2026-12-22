@@ -347,6 +347,172 @@ test("data that wasn't touched yet can be kept, and a refusal after that costs n
   second.session.stop();
 });
 
+test("nobody takes down what the den or other apps need, whatever its state", async () => {
+  const { systems, session } = await updated();
+  const seen = session.app(id)!.undo!.id;
+  const removal = await session.get("/api/apps/removal", { id });
+  systems.needed.add(id);
+  systems.changed();
+  expect(session.app(id)).not.toHaveProperty("removable");
+  const answers = [
+    await session.get("/api/apps/removal", { id }),
+    await session.post("/api/apps/remove", {
+      id,
+      seen: removal.id,
+      deleteData: false,
+    }),
+    await session.post("/api/apps/undo", { id, undo: seen }),
+    await session.post("/api/apps/action", { id, action: "stop" }),
+  ];
+  for (const { problem, code } of answers) {
+    expect(problem).toContain("SnakeDen or other apps need it");
+    expect(code).toBe(409);
+  }
+  await Bun.sleep(150);
+  expect(session.app(id)?.undo).toBeUndefined();
+
+  // The system can also say so only after the start.
+  systems.needed.clear();
+  systems.changed();
+  const { installs } = session.den.state.findInstaller("home")!;
+  const { fetchImages } = installs;
+  installs.fetchImages = async (...all) => {
+    await fetchImages(...all);
+    systems.needed.add(id);
+    systems.changed();
+  };
+  const failed = await session.run("/api/apps/undo", { id, undo: seen });
+  expect(failed.status).toBe("failed");
+  expect(failed.problem).toContain("SnakeDen or other apps need it");
+  expect(systems.calls).not.toContain("takeDown");
+  session.stop();
+});
+
+test("a disk that is away never counts as deleted data", async () => {
+  const { systems, session } = await installed();
+  systems.broken.set("deleteData", new Problem("The connection broke.", 504));
+  expect((await remove(session, true)).status).toBe("failed");
+  expect(session.context.records.get(id)?.removal?.isDeleting).toBe(true);
+  systems.broken.clear();
+  const away = new Problem("The disk with the folder isn't there.", 503);
+  systems.broken.set("measureData", away);
+  const seen = await session.get("/api/apps/removal", { id });
+  expect(seen.data?.keptBecause).toContain("isn't there");
+  expect((await remove(session, true)).code).toBe(409);
+  const goOn = await session.post("/api/install/continue", { id });
+  expect(goOn.code).toBe(409);
+
+  // It can also go away after the last look.
+  systems.broken.clear();
+  const { installs } = session.den.state.findInstaller("home")!;
+  const { findSecrets } = installs;
+  installs.findSecrets = async (...all) => {
+    systems.broken.set("measureData", away);
+    return findSecrets(...all);
+  };
+  const now = await session.get("/api/apps/removal", { id });
+  systems.broken.clear();
+  systems.calls = [];
+  const failed = await session.run("/api/apps/remove", {
+    id,
+    seen: now.id,
+    deleteData: true,
+  });
+  expect(failed.status).toBe("failed");
+  expect(systems.calls).not.toContain("deleteData");
+  expect(systems.calls).not.toContain("removeSecrets");
+  expect(systems.secrets.size).toBe(2);
+  expect(session.install(id)?.has).toEqual(["secrets", "data"]);
+
+  installs.findSecrets = findSecrets;
+  systems.broken.clear();
+  expect((await remove(session, true)).status).toBe("succeeded");
+  expect(systems.secrets.size + systems.datasets.size).toBe(0);
+  session.stop();
+});
+
+test("a removal that leaves a file with passwords works, and says where it is", async () => {
+  const text =
+    "Delete /etc/komodo/stacks/miniflux/.env on Home server by hand. It has the app's old passwords.";
+  for (const deleteData of [true, false]) {
+    const { systems, session } = await installed();
+    systems.leftover = "/etc/komodo/stacks/miniflux/.env";
+    if (deleteData) {
+      // It is still known after a removal that stopped in between.
+      systems.broken.set("deleteData", new Problem("Not now."));
+      const failed = await remove(session, true);
+      expect(failed.steps.map(({ title }) => title)).not.toContain(text);
+      systems.broken.clear();
+    }
+    const done = await remove(session, deleteData);
+    expect(done.status).toBe("succeeded");
+    expect(done.problem).toBeUndefined();
+    expect(done.steps.at(-1)).toEqual({ title: text, status: "succeeded" });
+    expect(session.install(id)?.state).toBe(deleteData ? undefined : "kept");
+    session.stop();
+  }
+  const { session } = await installed();
+  const done = await remove(session, true);
+  expect(done.steps.at(-1)?.title).toBe("Deleting its passwords");
+  session.stop();
+});
+
+test("an app that only has the name of an install is never touched", async () => {
+  const systems = new Systems();
+  const session = startSession(systems);
+  const { git, installs } = session.den.state.findInstaller("home")!;
+  const { commit } = git;
+  // Somebody makes an app with this name by hand while the install runs.
+  const { site } = installs;
+  installs.site = async (machineId) => ({
+    ...(await site(machineId)),
+    composeFile: (name) => file(`apps/${name}/compose.yaml`),
+  });
+  git.commit = async (...all) => {
+    const made = await commit(...all);
+    systems.files.set(composeFile, "services:\n  other:\n    image: other:1\n");
+    systems.start(id);
+    return made;
+  };
+  const failed = await install(session);
+  git.commit = commit;
+  expect(failed.problem).toContain("another app named miniflux");
+  expect(session.install(id)?.has).not.toContain("app");
+  expect(session.context.records.get(id)?.images).toBeUndefined();
+  systems.calls = [];
+  const seen = await session.get("/api/apps/removal", { id });
+  expect(seen.files.toSorted()).toEqual([
+    "apps/miniflux/app.toml",
+    "apps/miniflux/compose.yaml",
+  ]);
+  expect((await remove(session, true)).status).toBe("succeeded");
+  expect(systems.calls).not.toContain("takeDown");
+  expect(systems.calls).not.toContain("forget");
+  expect(systems.apps.get(id)).toMatchObject({ isDown: false });
+  expect(systems.files.has(composeFile)).toBe(true);
+  expect(session.install(id)).toBeUndefined();
+  session.stop();
+});
+
+test("a removal leaves an app alone that came after a start that failed", async () => {
+  const systems = new Systems();
+  const session = startSession(systems);
+  systems.broken.set("add", new Problem("The machine is away."));
+  await install(session);
+  systems.broken.clear();
+  expect(session.install(id)?.has).toContain("app");
+  // The files of the install are gone, and somebody's own app has the name.
+  systems.files.clear();
+  systems.apps.set(id, { images: { other: "other:1" }, isDown: false });
+  systems.changed();
+  systems.calls = [];
+  expect((await remove(session, true)).status).toBe("succeeded");
+  expect(systems.calls).not.toContain("takeDown");
+  expect(systems.calls).not.toContain("forget");
+  expect(systems.apps.get(id)).toMatchObject({ isDown: false });
+  session.stop();
+});
+
 // Folders
 
 test("the data of one app can't go into, onto or around that of another", async () => {
@@ -678,6 +844,27 @@ test("what the machine wants people to know is in the plan", async () => {
   const session = startSession(systems);
   const plan = await session.plan(miniflux);
   expect(plan.notes).toContain("The install sets something up.");
+  session.stop();
+});
+
+test("the address of an install that isn't finished is taken", async () => {
+  const systems = new Systems();
+  const session = startSession(systems);
+  systems.broken.set("add", new Problem("The machine is away."));
+  await install(session);
+  systems.broken.clear();
+  const compose = "services:\n  a:\n    image: a:1\n";
+  const opens = { service: "a", port: 80 };
+  const same = await session.plan(
+    own(compose, { opens, address: "News.example.com" }),
+  );
+  expect(same.mistakes).toEqual([
+    { field: "address", text: "Miniflux has this address already." },
+  ]);
+  const other = await session.plan(
+    own(compose, { opens, address: "other.example.com" }),
+  );
+  expect(other.mistakes).toBeUndefined();
   session.stop();
 });
 

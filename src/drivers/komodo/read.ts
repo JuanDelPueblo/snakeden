@@ -138,6 +138,7 @@ export function createReader(
           containers: _containers,
           runsKomodo: _runsKomodo,
           runsDen: _runsDen,
+          needed: _needed,
           ...app
         }) => app,
       ),
@@ -160,7 +161,7 @@ export function createReader(
           if (files.length === 0 || stack.template) return [];
           // An app that the den doesn't show still uses its files.
           const appId = app?.id ?? stack.id;
-          const { canDeploy, state } =
+          const { canDeploy, state, needed } =
             apps.find(({ id }) => id === app?.id) ?? {};
           // While a machine is off, nothing can be started there either. But that ends by itself.
           const isLocked = canDeploy === false && state !== "unknown";
@@ -172,6 +173,7 @@ export function createReader(
               // Komodo sends null for one that never started, whatever its types say.
               runs: stack.info.deployed_hash ?? undefined,
               ...(isLocked && { locked: true }),
+              ...(needed && { needed: true }),
             },
           ];
         }),

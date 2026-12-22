@@ -69,6 +69,10 @@ export class Systems {
   usedBytes = 1000;
   freeBytes = 1e12;
   otherUsers: string[] = [];
+  /** A file with passwords that can't be deleted with an app. */
+  leftover?: string;
+  /** The apps that nobody may take down. */
+  needed = new Set<string>();
   /** The folder in Git with the folders of new apps, with a slash at its end. */
   parent = "";
   siteNotes: string[] = [];
@@ -262,9 +266,13 @@ export class Systems {
           await this.call("start", () => this.start(id));
           progress.step("Checking its health");
         }),
-      planRemoval: (id, read) =>
+      planRemoval: (id, read, composeFile) =>
         this.call("planRemoval", () => {}).then(async () => {
-          const found = await Promise.all(this.filesOf(id).map(read));
+          const folder = composeFile?.replace(/[^/]*$/, "");
+          const files = folder
+            ? [...this.files.keys()].filter((name) => name.startsWith(folder))
+            : this.filesOf(id);
+          const found = await Promise.all(files.map(read));
           return found.flatMap((one) =>
             one ? [{ file: one.file, seen: one.version }] : [],
           );
@@ -278,8 +286,10 @@ export class Systems {
       forget: (id) =>
         this.call("forget", () => {
           if (this.filesOf(id).length > 0) this.crimes.push("forgot too early");
-          this.apps.delete(id);
+          // Once it's forgotten, nobody knows about the file anymore.
+          const isKnown = this.apps.delete(id);
           this.changed();
+          return isKnown ? this.leftover : undefined;
         }),
       foldersOf: (id) =>
         this.call("foldersOf", () => ({
@@ -346,6 +356,7 @@ export class Systems {
             appId,
             files: this.filesOf(appId).filter((one) => one.endsWith(".yaml")),
             runs: this.commits.at(-1),
+            ...(this.needed.has(appId) && { needed: true as const }),
             ...(this.undeployed && {
               undeployed: {
                 files: [],

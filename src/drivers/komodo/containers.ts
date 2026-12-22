@@ -1,3 +1,4 @@
+import { normalize } from "node:path/posix";
 import type { Types } from "komodo_client";
 import { Problem } from "../../core/drivers.ts";
 import { type Client, isMissing, requestProblem } from "./api.ts";
@@ -38,6 +39,12 @@ export function containerLooks(
   /** Refuses a machine that Komodo can't reach now. */
   reach: (machineId: string) => Promise<JobServer>,
   knownApps: () => KnownApp[],
+  /** Which of the paths lead to the folder or into it. Only the machine itself knows its links. */
+  findUsers: (
+    server: JobServer,
+    path: string,
+    sources: string[],
+  ) => Promise<string[]>,
 ) {
   const findApp = (id: string) => knownApps().find((app) => app.id === id);
 
@@ -179,30 +186,24 @@ export function containerLooks(
       const isExcepted = exceptAppId
         ? await partsFilter(exceptAppId)
         : () => false;
-      const users = new Set<string>();
-      const behind = new Map<string, string | undefined>();
-      for (const container of await inspectAll(server)) {
-        const name = nameIn(container);
-        const isOwn = isHelper(projectOf(container)) || isHelper(name);
-        if (isOwn || isExcepted(container)) continue;
-        for (const { Type, Name, Source } of container.Mounts ?? []) {
-          let folder = Source;
-          if (Type === "volume" && Name) {
-            if (!behind.has(Name)) {
-              behind.set(Name, await folderBehind(server.id, Name));
-            }
-            folder = behind.get(Name);
-          }
-          if (!folder || !isInside(folder, path)) continue;
-          const app = knownApps().find(
-            (one) =>
-              one.machineId === server.machineId &&
-              one.containers.some((own) => own.name === name),
-          );
-          users.add(app?.name ?? name);
+      // Komodo's list of containers can be 15 seconds old, but making the job that follows links renews it.
+      for (let tries = 0; tries < 3; tries++) {
+        const containers = await inspectAll(server);
+        const users = await usersAmong(containers, server, path, isExcepted);
+        const known = new Set(containers.map(({ Id }) => Id));
+        const now = await client
+          .read("ListContainers", { server: server.id })
+          .catch((error: unknown) => {
+            throw requestProblem(error);
+          });
+        if (now.every(({ id, name }) => known.has(id) || isHelper(name))) {
+          return users;
         }
       }
-      return [...users].sort();
+      throw new Problem(
+        `Something keeps starting new apps, so nobody can tell what uses ${path}. Try again.`,
+        409,
+      );
     },
 
     async foldersOf(
@@ -234,6 +235,62 @@ export function containerLooks(
       };
     },
   };
+
+  /** The names of those containers that have the folder or one below it open. */
+  async function usersAmong(
+    containers: Container[],
+    server: JobServer,
+    path: string,
+    isExcepted: (one: Container) => boolean,
+  ): Promise<string[]> {
+    const opened = new Map<string, Set<string>>();
+    const behind = new Map<string, string | undefined>();
+    for (const container of containers) {
+      const name = nameIn(container);
+      const isOwn = isHelper(projectOf(container)) || isHelper(name);
+      if (isOwn || isExcepted(container)) continue;
+      const folders = new Set<string>();
+      for (const { Type, Name, Source } of container.Mounts ?? []) {
+        let folder = Source;
+        if (Type === "volume" && Name) {
+          if (!behind.has(Name)) {
+            behind.set(Name, await folderBehind(server.id, Name));
+          }
+          folder = behind.get(Name);
+        }
+        if (!folder) continue;
+        if (!folder.startsWith("/")) {
+          throw new Problem(
+            `Nobody can tell which folder ${name} uses, because Docker only calls it ${folder}.`,
+            409,
+          );
+        }
+        folders.add(folder);
+      }
+      opened.set(name, folders);
+    }
+    const wanted = normalize(path);
+    const isPlainly = (folder: string) => isInside(normalize(folder), wanted);
+    // One folder is enough to count, so only the others have to be looked at.
+    const open = [...opened.values()].filter(
+      (folders) => ![...folders].some(isPlainly),
+    );
+    const unclear = [...new Set(open.flatMap((folders) => [...folders]))];
+    const linked = new Set(await findUsers(server, wanted, unclear));
+    const users = [...opened]
+      .filter(([, folders]) =>
+        [...folders].some((one) => isPlainly(one) || linked.has(one)),
+      )
+      .map(([name]) => {
+        const app = knownApps().find(
+          (one) =>
+            one.machineId === server.machineId &&
+            one.containers.some((own) => own.name === name),
+        );
+        return app?.name ?? name;
+      });
+    return [...new Set(users)].sort();
+  }
 }
 
 /** The folders that the parts of each project write to. */

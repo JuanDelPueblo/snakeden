@@ -176,8 +176,9 @@ test("a restart of a machine shows even when nobody saw it offline", async () =>
 
 test("an app has files in Git only while its linked repository follows the newest commit", async () => {
   const linked = { _id: { $oid: "r1" }, name: "apps", config: { commit: "" } };
-  const { reader } = setUp(
-    async () => ({}),
+  const labels: Record<string, string> = {};
+  const { reader, ids } = setUp(
+    async () => ({ ...labels }),
     {
       ListStacks: () => [
         {
@@ -212,6 +213,11 @@ test("an app has files in Git only while its linked repository follows the newes
       files: ["example/homelab@main:films/compose.yaml"],
     },
   ]);
+  // Another container with the label for "never stop this".
+  labels["komodo.skip"] = "";
+  ids.films = "3";
+  await files();
+  expect(await files()).toMatchObject([{ needed: true }]);
   linked.config.commit = "abc";
   expect(await files()).toEqual([]);
 });
@@ -224,7 +230,7 @@ test("a file that an app on an unlisted machine uses too has two owners", async 
     info: {
       server_id: server,
       swarm_id: "",
-      state: "running",
+      state: "down",
       services: [],
       git_provider: "github.com",
       repo: "example/homelab",

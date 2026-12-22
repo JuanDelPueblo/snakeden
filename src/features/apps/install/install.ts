@@ -7,6 +7,7 @@ import { hideInLog, logError } from "../../../core/log.ts";
 import type { Operation } from "../../../core/types.ts";
 import {
   type Context,
+  findApp,
   needRecord,
   oneLine,
   refuseBusy,
@@ -213,12 +214,20 @@ async function install(
   change("files", { commit });
 
   const steps = startSteps(progress, title);
+  const app = findApp(context, id);
+  if (app && records.isForeign(needInstall(context, id), app)) {
+    throw new Problem(
+      `There's another app named ${name} by now, which SnakeDen didn't make. Remove this install and choose another name.`,
+      409,
+    );
+  }
   change("app");
   await installs.add(
     { machineId, name },
     (other) => git.hasCommit(commit, other),
     steps,
   );
+  change("app", { hasStarted: true });
   records.save({
     ...needInstall(context, id),
     stage: "installed",

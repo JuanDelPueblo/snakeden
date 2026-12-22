@@ -14,6 +14,7 @@ import {
   oneLine,
   refuseBusy,
   refuseDuringConfig,
+  refuseNeeded,
   startFor,
 } from "./context.ts";
 import { refuseOverlap } from "./folders.ts";
@@ -52,6 +53,10 @@ async function findFacts(context: Context, id: string): Promise<Facts> {
     icon: app!.icon,
   };
   const isLeft = record !== undefined && records.isLeft(record);
+  const isForeign = isOther(context, record);
+  if (app && !isForeign && (!record || record.has.includes("app"))) {
+    refuseNeeded(context, { id, title });
+  }
   if (app && !app.removable && (!record || record.stage === "installed")) {
     throw new Problem(
       `${title} can't be removed here, because its files don't belong to it alone or something else needs it.`,
@@ -92,6 +97,12 @@ async function findFacts(context: Context, id: string): Promise<Facts> {
     data,
     secrets,
   };
+}
+
+/** Whether the app with this name isn't the one that the entry is about. */
+function isOther(context: Context, record: AppRecord | undefined): boolean {
+  const app = record && findApp(context, record.id);
+  return app !== undefined && context.records.isForeign(record!, app);
 }
 
 /** What a removal would take away. */
@@ -188,15 +199,12 @@ async function findChanges(
   made: Made | undefined,
 ): Promise<GitChange[]> {
   const read = readOnce(git);
-  const changes = await installs.planRemoval(id, read);
-  if (!made || changes.some(({ file }) => file === made.composeFile)) {
-    return changes;
+  if (made && !made.commit) {
+    // Nobody knows whether the commit has arrived. Another file at this place belongs to someone else.
+    const own = await read(made.composeFile);
+    if (own && own.text !== made.compose) return [];
   }
-  // An app that never started may be unknown to the system that would start it.
-  const own = await read(made.composeFile);
-  return own?.text === made.compose
-    ? [...changes, { file: own.file, seen: own.version }]
-    : changes;
+  return installs.planRemoval(id, read, made?.composeFile);
 }
 
 /** Undefined when there is no data, or none anymore. */
@@ -220,7 +228,7 @@ async function findDataFacts(
         "SnakeDen didn't install this app, so it doesn't know what else is in its folders.",
     };
   }
-  const { made, machineId, has, removal } = record;
+  const { made, machineId, has } = record;
   if (!made.data || !has.includes("data")) return undefined;
   let bytes: number | undefined;
   try {
@@ -236,8 +244,6 @@ async function findDataFacts(
       return { bytes, keptBecause: error.message };
     }
     if (!(error instanceof Problem)) throw error;
-    // A deletion that was cut off has moved the folder away already.
-    if (removal?.isDeleting) return undefined;
     return {
       keptBecause: `SnakeDen can't tell how much there is now. ${error.message}`,
     };
@@ -254,7 +260,10 @@ async function findDataFacts(
 const usedBy = (users: string[]) =>
   `${users.join(", ")} ${users.length === 1 ? "uses" : "use"} the same folder.`;
 
-/** Undefined when the data is gone. */
+/**
+ * Undefined when the data is surely gone. A disk that is away or a system that doesn't answer gives another
+ * problem, and then neither the passwords nor the entry may go.
+ */
 async function measure(
   { den }: Context,
   installs: AppInstalls,
@@ -347,7 +356,8 @@ export async function startRemoval(
     throw new Problem(`Only the data of ${title} is left.`, 409);
   }
   const app = findApp(context, id);
-  const images = app && runningImages(app);
+  const images =
+    app && !isOther(context, record) ? runningImages(app) : undefined;
   records.together(() => {
     // The app can't go back to an older version anymore.
     records.endNotes(id);
@@ -360,6 +370,10 @@ export async function startRemoval(
       // Without an entry of its own, the den didn't make any of it.
       has: ["files", "app"],
       ...record,
+      ...(record?.made &&
+        record.stage === "installed" && {
+          made: { ...record.made, hasStarted: true },
+        }),
       // The install stopped before it made any.
       ...(record?.made &&
         !record.made.data?.isMade &&
@@ -483,8 +497,10 @@ async function remove(
     records.save({ ...record, has: record.has.filter((all) => all !== one) });
   };
 
+  if (has("app") && isOther(context, needRemoval(context, id))) isGone("app");
   if (has("app")) {
     progress.step(`Stopping ${title}`);
+    refuseNeeded(context, { id, title });
     await installs.takeDown(id);
   }
 
@@ -508,8 +524,13 @@ async function remove(
 
   if (has("app")) {
     progress.step(`Removing ${title}`);
-    await installs.forget(id);
+    const leftover = await installs.forget(id);
     records.together(() => {
+      if (leftover) {
+        // Kept until the end, because the removal can stop before it.
+        const record = needRemoval(context, id);
+        records.save({ ...record, removal: { ...record.removal, leftover } });
+      }
       isGone("app");
       isGone("files");
     });
@@ -536,6 +557,16 @@ async function remove(
     isGone("secrets");
   }
 
+  const { leftover } = needRemoval(context, id).removal;
+  if (leftover) {
+    const machine = den.state
+      .read()
+      .machines.find((one) => one.id === machineId);
+    // Nothing is left to do here, so this is only the last thing that the list of steps says.
+    progress.step(
+      `Delete ${leftover} on ${machine?.name ?? machineId} by hand. It has the app's old passwords.`,
+    );
+  }
   records.together(() => {
     records.allow(id);
     const { removal: _, ...record } = needRemoval(context, id);
@@ -560,16 +591,13 @@ async function deleteData(
   const { machineId, title, made, removal } = record;
   const { mark, data } = made!;
   const { path, place } = data!;
-  let bytes: number | undefined;
-  // Nobody can measure what was deleted halfway.
-  if (!removal.isDeleting) {
-    bytes = await measure(context, installs, record);
-    if (bytes !== undefined && hasGrown(bytes, removal.bytes ?? 0)) {
-      throw new Problem(
-        `${title} has more data now than when you looked, so it wasn't deleted. Look at it again.`,
-        409,
-      );
-    }
+  // Also after a deletion that was cut off. On a disk that is away, a second one would find nothing to do.
+  const bytes = await measure(context, installs, record);
+  if (bytes !== undefined && hasGrown(bytes, removal.bytes ?? 0)) {
+    throw new Problem(
+      `${title} has more data now than when you looked, so it wasn't deleted. Look at it again.`,
+      409,
+    );
   }
   const users = await installs.usersOf(machineId, path);
   if (users.length > 0) {

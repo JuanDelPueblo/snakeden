@@ -48,6 +48,11 @@ export type AppFiles = {
   runs?: string;
   /** The app can't be started again from its files, for example because it runs Komodo itself. */
   locked?: true;
+  /**
+   * The den or the way to the other apps depends on it, or someone has said that nothing may stop it. It is
+   * set whatever state the app is in, and nobody can stop it, remove it or take its updates back here.
+   */
+  needed?: true;
 };
 
 /**
@@ -171,12 +176,23 @@ export interface AppInstalls {
     has: (commit: string) => Promise<boolean>,
     progress: Progress,
   ): Promise<void>;
-  /** What stands in Git for an app and for no other one, and what the files are without it. */
-  planRemoval(appId: string, read: ReadGit): Promise<GitChange[]>;
+  /**
+   * What stands in Git for an app and for no other one, and what the files are without it. With
+   * `composeFile`, as `gitFile` writes it, the app is the one that is made from this file, whatever else has
+   * its name by now. Without it, the app is the one that runs.
+   */
+  planRemoval(
+    appId: string,
+    read: ReadGit,
+    composeFile?: string,
+  ): Promise<GitChange[]>;
   /** Stops the app and removes everything but its files. It is fine if that has happened already. */
   takeDown(appId: string): Promise<void>;
-  /** Makes Komodo and the like forget an app that isn't in Git anymore. */
-  forget(appId: string): Promise<void>;
+  /**
+   * Makes Komodo and the like forget an app that isn't in Git anymore. Resolves to the full path of a file
+   * with the app's passwords that couldn't be deleted, if there is one.
+   */
+  forget(appId: string): Promise<string | undefined>;
   /**
    * What the parts of an app can write to: folders of the machine, and the names of places that Docker
    * manages, which nobody can copy or delete here.

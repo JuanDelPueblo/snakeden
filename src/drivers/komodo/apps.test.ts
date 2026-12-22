@@ -113,6 +113,44 @@ test("the den never offers to stop what it depends on", () => {
   expect(actions({ image: `${komodo}-periphery:2` })).toEqual([]);
 });
 
+test("what the den depends on is needed, whatever state it is in", () => {
+  const needed = (
+    part: Part,
+    state?: string,
+    more: Record<string, Part> = {},
+  ) => only(world({ a: part, ...more }, state)).needed;
+  const states: [Part, string, Record<string, Part>?][] = [
+    [{}, "running"],
+    [{ status: "Up 2 hours (unhealthy)" }, "unhealthy"],
+    [{ status: "Up 2 seconds (health: starting)" }, "running"],
+    [{ state: "exited", status: "Exited (1) 2 hours ago" }, "stopped"],
+    [{}, "running", { b: { state: "exited", status: "Exited (1)" } }],
+    [{}, "deploying"],
+    [{}, "unknown"],
+  ];
+  for (const [part, state, more] of states) {
+    for (const image of [
+      "traefik:v3",
+      "ghcr.io/someone/snakeden@sha256:0a",
+      "ghcr.io/moghtech/komodo-core:2",
+      "ghcr.io/moghtech/komodo-periphery:2",
+    ]) {
+      expect(needed({ ...part, image }, state, more)).toBe(true);
+    }
+    const labels = { "komodo.skip": "" };
+    expect(needed({ ...part, labels }, state, more)).toBe(true);
+    expect(needed(part, state, more)).toBe(false);
+  }
+  // Nobody has told the labels yet, with a container and without one.
+  const unknown = world({ a: {} });
+  unknown.details.clear();
+  expect(only(unknown).needed).toBe(true);
+  const down = world({ a: { missing: true } }, "down");
+  expect(only(down).needed).toBe(true);
+  down.configLabels.set("a1", {});
+  expect(only(down).needed).toBe(false);
+});
+
 test("the image is the one that the container was made from", () => {
   const { services } = only(
     world({ a: { image: "jellyfin:10" }, b: { image: "sha256:0a" } }),

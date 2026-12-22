@@ -302,6 +302,7 @@ export function appInstalls(
       homelab.down.delete(appId);
       failed.delete(appId);
       reportApps();
+      return undefined;
     },
 
     async foldersOf(appId) {

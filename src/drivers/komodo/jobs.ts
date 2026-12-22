@@ -35,14 +35,20 @@ const isDifferent = 26;
 const common = `
 set -euo pipefail
 
+# The path $1 from the list of mounts without its escapes, as $plain.
+unescape() {
+  plain=\${1//'\\040'/ }
+  plain=\${plain//'\\011'/$'\\t'}
+  plain=\${plain//'\\012'/$'\\n'}
+  plain=\${plain//'\\134'/\\\\}
+}
+
 # What is mounted at the folder $1 (with "at") or anywhere inside of it. Nothing here goes into that.
 refuse_mounts() {
   local at rest
   while read -r _ _ _ _ at rest; do
-    at=\${at//'\\040'/ }
-    at=\${at//'\\011'/$'\\t'}
-    at=\${at//'\\012'/$'\\n'}
-    at=\${at//'\\134'/\\\\}
+    unescape "$at"
+    at=$plain
     if [ "$2" = at ] && [ "$at" = "$1" ]; then exit ${refusals.mount}; fi
     if [[ "$at" == "$1"/* ]]; then exit ${refusals.mount}; fi
   done < /proc/self/mountinfo
@@ -112,10 +118,94 @@ done
 report "$own"
 `;
 
-/** Sees the folder as /folder. */
+/** Sees the folder's own parent as /parent, because a folder isn't gone when the disk around it is away. */
 const measure = `${common}
-[ -d /folder ] || exit ${isGone}
-report /folder
+own="/parent/$NAME"
+[ ! -L "$own" ] || exit ${refusals.link}
+[ -e "$own" ] || exit ${isGone}
+[ -d "$own" ] || exit ${refusals.file}
+report "$own"
+`;
+
+/**
+ * Sees the whole machine as /host and changes nothing. It says which of the paths that it gets lead to the
+ * folder $FOLDER or into it, with the place of each in the list. Only the root of the machine shows where
+ * links lead, because Docker follows them without telling.
+ */
+const findUsers = `${common}
+devices=(); roots=(); points=()
+while read -r _ _ device root point _; do
+  devices+=("$device")
+  unescape "$root"
+  roots+=("\${plain%/}")
+  unescape "$point"
+  points+=("\${plain%/}")
+done < /proc/self/mountinfo
+
+# Where the path $1 leads after every link, as $place, and where that is on its disk, as $disk.
+resolve() {
+  local left=$1 part to links=0 i best=-1
+  place=
+  while [ -n "$left" ]; do
+    part=\${left%%/*}
+    if [ "$part" = "$left" ]; then left=; else left=\${left#*/}; fi
+    case "$part" in
+      '' | .) continue ;;
+      ..) place=\${place%/*}; continue ;;
+    esac
+    # Nobody can tell what is in a folder that is closed even for root, as on some shares.
+    if [ -d "/host$place" ] && [ ! -x "/host$place" ]; then exit ${refusals.link}; fi
+    if [ -L "/host$place/$part" ]; then
+      links=$((links + 1))
+      [ "$links" -le 40 ] || exit ${refusals.link}
+      to=$(readlink -- "/host$place/$part" && echo .)
+      to=\${to%$'\\n'.}
+      case "$to" in /*) place= ;; esac
+      left="$to/$left"
+    else
+      place="$place/$part"
+    fi
+  done
+  # The last of several disks at the same place hides the others.
+  full="/host$place"
+  for i in "\${!points[@]}"; do
+    if [[ "$full/" == "\${points[i]}"/* ]] && [ "\${#points[i]}" -ge "$best" ]; then
+      best=\${#points[i]}
+      disk="\${devices[i]}:\${roots[i]}\${full#"\${points[i]}"}"
+    fi
+  done
+}
+
+resolve "$FOLDER"
+folder=$place
+folder_disk=$disk
+found=
+i=0
+for path in "$@"; do
+  resolve "$path"
+  if [[ "$place/" == "$folder"/* || "$disk/" == "$folder_disk"/* ]]; then found="$found $i"; fi
+  i=$((i + 1))
+done
+echo "snakeden in$found"
+`;
+
+/** Sees the folder in which Komodo starts an app as /folder. Komodo writes the passwords into this one file. */
+const deleteEnv = `${common}
+# The folder can have another name in here, but not when one of the links to it leads somewhere else.
+root=
+while read -r _ _ _ from at _; do
+  if [ "$at" = /folder ]; then root=$from; fi
+done < /proc/self/mountinfo
+unescape "$root"
+[[ "$plain" == */"$ENDING" ]] || exit ${refusals.link}
+file=/folder/.env
+[ ! -L "$file" ] || exit ${refusals.link}
+if [ -e "$file" ]; then
+  [ -f "$file" ] || exit ${refusals.file}
+  rm -f -- "$file"
+  sync -- /folder
+fi
+echo 'snakeden deleted'
 `;
 
 /** Sees the folder's own parent as /parent. The mark is the last thing to go. */
@@ -257,8 +347,15 @@ fi
 if says "$done" "$ID"; then echo 'snakeden replaced'; else echo 'snakeden untouched'; fi
 `;
 
-/** The last one is only for \`stopCopy\` of \`AppInstalls\`. */
-export type Task = FolderJob | { kind: "stop-copy"; path: string };
+/** Everything that a job can do. */
+export type Task =
+  | FolderJob
+  /** For `stopCopy` of `AppInstalls`. */
+  | { kind: "stop-copy"; path: string }
+  /** Says which of the `sources` are the folder or in it. */
+  | { kind: "find-users"; path: string; sources: string[] }
+  /** Deletes the file .env in the folder `path`, which has to end with the folder of the app in Git. */
+  | { kind: "delete-env"; path: string; ending: string };
 
 type Bind = {
   source: string;
@@ -277,32 +374,66 @@ type Work = {
 const systemFolder =
   /^\/(bin|boot|dev|etc|lib|lib32|lib64|proc|run|sbin|sys|usr)(\/|$)/;
 
+/** Whether it has only one spelling, which says where it is. */
+const isPlain = (path: string) =>
+  path.startsWith("/") &&
+  join(path) === path &&
+  !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(path);
+
+/** Whether a folder can hold the data of an app, going by its name. */
+export const isDataFolder = (folder: string): boolean =>
+  isPlain(folder) &&
+  dirname(folder) !== "/" &&
+  folder !== "/" &&
+  !systemFolder.test(folder);
+
 /** The one spelling of a folder. Anything that isn't plainly a folder for data is refused. */
 export function checkFolder(path: string): string {
   const folder = path.replace(/(?<=.)\/+$/, "");
-  const isPlain =
-    folder.startsWith("/") &&
-    join(folder) === folder &&
-    !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(folder) &&
-    dirname(folder) !== "/" &&
-    folder !== "/" &&
-    !systemFolder.test(folder);
-  if (isPlain) return folder;
+  if (isDataFolder(folder)) return folder;
   throw new Problem(
     `${path} can't be a folder for data. Choose one inside of another folder, such as /srv/apps/films.`,
     409,
   );
 }
 
+const impossible = () =>
+  new Problem("The den asked for work that it can't do itself.", 500);
+
 function checked(value: string, pattern: RegExp): string {
   if (pattern.test(value)) return value;
-  throw new Problem("The den asked for work that it can't do itself.", 500);
+  throw impossible();
 }
 
 const markPattern = /^[\w-]{1,100}$/;
 
 /** What a job sees and does. Everything that differs goes in as a mount or a value, never as code. */
 function workOf(id: string, job: Task): Work {
+  if (job.kind === "find-users") {
+    return {
+      script: findUsers,
+      capabilities: ["DAC_READ_SEARCH"],
+      binds: [{ source: "/", target: "/host", isReadOnly: true }],
+      values: { FOLDER: checked(job.path, /^\/\P{Cc}*$/u) },
+      names: job.sources.map((source) => checked(source, /^\/\P{Cc}*$/u)),
+    };
+  }
+  if (job.kind === "delete-env") {
+    const { path, ending } = job;
+    const isOwn =
+      isPlain(path) &&
+      isPlain(`/${ending}`) &&
+      ending !== "" &&
+      path.length > ending.length + 1 &&
+      path.endsWith(`/${ending}`);
+    if (!isOwn) throw impossible();
+    return {
+      script: deleteEnv,
+      capabilities: ["DAC_OVERRIDE", "FOWNER"],
+      binds: [{ source: path, target: "/folder" }],
+      values: { ENDING: ending },
+    };
+  }
   const path = checkFolder(job.path);
   const parent: Bind = { source: dirname(path), target: "/parent" };
   const NAME = basename(path);
@@ -329,7 +460,8 @@ function workOf(id: string, job: Task): Work {
       return {
         script: measure,
         capabilities: ["DAC_READ_SEARCH"],
-        binds: [{ source: path, target: "/folder", isReadOnly: true }],
+        binds: [{ ...parent, isReadOnly: true }],
+        values: { NAME },
       };
     case "copy-back": {
       const from = checkFolder(job.from);
@@ -434,8 +566,13 @@ export function folderJobs(
     id: string,
     job: Task,
   ): Promise<string> {
-    const path = checkFolder(job.path);
-    const name = nameOf(server.machineId, path);
+    const isAboutData = job.kind !== "find-users" && job.kind !== "delete-env";
+    const path = isAboutData ? checkFolder(job.path) : job.path;
+    // Everybody may ask who uses a folder at any time, also the job that is about to delete it.
+    const name = nameOf(
+      server.machineId,
+      isAboutData ? path : `${job.kind}\n${id}`,
+    );
     const file = jobFile(id, job);
     const other = running.get(name);
     if (other) {
@@ -499,8 +636,13 @@ export function folderJobs(
       await removeHelper(client, name).catch(() => {});
       const missing = missingFolder.exec(text)?.[1];
       if (!missing) throw error;
-      // The folder can't be there either when the one around it isn't.
-      if (job.kind === "delete") return "0 0";
+      // These look at the folder from the one around it. When a disk is away, nothing on it is gone.
+      if (job.kind === "delete" || job.kind === "measure") {
+        throw new Problem(
+          `The folder ${missing} isn't there, so nobody can tell what became of ${job.path}. If it's on another disk or share, connect that and try again.`,
+          409,
+        );
+      }
       throw gone(missing);
     }
     return end(server, name, job);
@@ -562,6 +704,22 @@ export function folderJobs(
     async stopCopy(server: JobServer, id: string, path: string) {
       const result = await run(server, id, { kind: "stop-copy", path });
       return result === "replaced" ? "replaced" : "untouched";
+    },
+    /** Resolves to those of the paths that are the folder or in it, by whatever name. */
+    async findUsers(
+      server: JobServer,
+      path: string,
+      sources: string[],
+    ): Promise<string[]> {
+      const job = { kind: "find-users", path, sources } as const;
+      const result = await run(server, crypto.randomUUID(), job);
+      const [, ...places] = result.split(" ");
+      return places.map((place) => sources[Number(place)]!);
+    },
+    /** Deletes the file with the passwords that Komodo has written. It's fine if that is gone already. */
+    async deleteEnv(server: JobServer, path: string, ending: string) {
+      const job = { kind: "delete-env", path, ending } as const;
+      await run(server, crypto.randomUUID(), job);
     },
     /** Takes away what an earlier den has left. Work that still runs stays, because someone may ask for it. */
     async tidy(): Promise<void> {
@@ -669,6 +827,12 @@ function jobProblem(
   said: string,
 ): Problem {
   const { path, kind } = job;
+  if (kind === "find-users" && code === refusals.link) {
+    return new Problem(
+      `SnakeDen can't follow all the links to the folders that apps use, so it can't tell what uses ${path}.`,
+      409,
+    );
+  }
   switch (code) {
     case refusals.link:
       return new Problem(

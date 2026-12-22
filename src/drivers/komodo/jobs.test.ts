@@ -92,9 +92,38 @@ test("a job sees only the folders that it needs and has few rights", () => {
     cap_add: ["DAC_READ_SEARCH"],
     security_opt: ["no-new-privileges:true"],
     volumes: [
-      { source: path, read_only: true, bind: { create_host_path: false } },
+      {
+        source: "/srv/apps",
+        target: "/parent",
+        read_only: true,
+        bind: { create_host_path: false },
+      },
     ],
   });
+});
+
+test("only the file .env in the folder of the app itself can be named", () => {
+  const work = (folder: string, ending = "home/films") =>
+    serviceOf("1", { kind: "delete-env", path: folder, ending });
+  const { volumes, environment } = work("/etc/komodo/repos/a b/home/films");
+  expect(volumes).toMatchObject([
+    { source: "/etc/komodo/repos/a b/home/films", target: "/folder" },
+  ]);
+  expect(environment).toEqual({ ENDING: "home/films" });
+  for (const [folder, ending] of [
+    ["/etc/komodo/repos/a/home/other", "home/films"],
+    ["/etc/komodo/repos/a/myhome/films", "home/films"],
+    ["/home/films", "home/films"],
+    ["/etc/komodo/../home/films", "home/films"],
+    ["/etc/komodo/home/films/", "home/films"],
+    ["/etc/komodo", ""],
+    ["/etc/komodo/a", "."],
+    ["/etc/komodo/a/..", ".."],
+    ["etc/home/films", "home/films"],
+    ["/etc/a\nb/home/films", "home/films"],
+  ] as const) {
+    expect(() => work(folder, ending)).toThrow("can't do itself");
+  }
 });
 
 /**
@@ -336,13 +365,78 @@ umount /parent/films`);
 
   test("measuring counts what is there", async () => {
     const { out } = await shell(`${asFunction("1", { kind: "measure", path })}
-job 0; echo $?
-mkdir /folder; head -c 3000000 /dev/zero > /folder/x; job 0`);
-    const [code, result = ""] = out.trim().split("\n");
-    expect(code).toBe("25");
+rm -rf /parent /elsewhere; mkdir /parent /elsewhere; job 0; echo $?
+ln -s /elsewhere /parent/films; job 0; echo $?; rm /parent/films
+touch /parent/films; job 0; echo $?; rm /parent/films
+mkdir /parent/films; head -c 3000000 /dev/zero > /parent/films/x; job 0`);
+    const [code, link, file, result = ""] = out.trim().split("\n");
+    expect([code, link, file]).toEqual(["25", "20", "21"]);
     const [, used, free] = /^snakeden (\d+) (\d+)$/.exec(result) ?? [];
     expect(Number(used)).toBeWithin(2_900_000, 3_200_000);
     expect(Number(free)).toBeGreaterThan(1e6);
+  }, 60_000);
+
+  test("whoever uses a folder is found behind links and folders that are mounted twice", async () => {
+    const find = (called: string, folder: string, sources: string[]) =>
+      asFunction("1", { kind: "find-users", path: folder, sources }, called);
+    const sources = [
+      "/srv/apps/films/config",
+      "/srv/apps/films2",
+      "/srv/link/films/config",
+      "/srv/around/a b/x",
+      "/srv/twice/films/deep",
+      "/srv/apps/films/disk/inside",
+      "/srv/other",
+      "/srv/apps/films/gone/below",
+      "/srv/up/films",
+      "/srv/apps",
+      "/var/run/docker.sock",
+      "/srv/disk-link",
+      "/srv/new\\\\040name/x",
+    ];
+    const { out } = await shell(`${find("job", "/srv/apps/films", sources)}
+${find("linked", "/srv/link/films", sources)}
+${find("twice", "/srv/twice/films", sources)}
+${find("spaced", "/srv/new\\\\040name", sources)}
+${find("circle", "/srv/apps/films", ["/srv/circle/x"])}
+rm -rf /host; mkdir -p /host/srv/apps/films/config /host/srv/apps/films/deep /host/srv/apps/films/disk /host/srv/other /host/srv/twice /host/run "/host/srv/new\\\\040name" "/host/srv/far a"
+touch /host/run/docker.sock; ln -s /run /host/var-run; mkdir /host/var; ln -s ../run /host/var/run
+ln -s /srv/apps /host/srv/link; ln -s "far a" /host/srv/around; ln -s ../link/films "/host/srv/far a/a b"
+ln -s ./other/../apps/ /host/srv/up; ln -s circle /host/srv/circle
+mount --bind /host/srv/apps /host/srv/twice
+mount -t tmpfs none /host/srv/apps/films/disk; mkdir /host/srv/apps/films/disk/inside; ln -s /srv/apps/films/disk/inside /host/srv/disk-link
+for one in job linked twice spaced circle; do $one 0; echo "$?"; done
+umount /host/srv/apps/films/disk /host/srv/twice`);
+    expect(out.trim().split("\n")).toEqual([
+      ...["snakeden in 0 2 3 4 5 7 8 11", "0"],
+      ...["snakeden in 0 2 3 4 5 7 8 11", "0"],
+      ...["snakeden in 0 2 3 4 7 8", "0"],
+      ...["snakeden in 12", "0"],
+      "20",
+    ]);
+  }, 60_000);
+
+  test("the file with the passwords is deleted, and nothing else", async () => {
+    const task: Task = {
+      kind: "delete-env",
+      path: "/etc/komodo/repos/a/home/films",
+      ending: "home/films",
+    };
+    const { out } = await shell(`${asFunction("1", task)}
+mkdir -p /copy/home/films /copy/home/other /folder
+try() { rm -rf /copy/home/*/.env /outside; mkdir /outside; echo kept > /outside/x; mount --bind "/copy/home/\${2:-films}" /folder; touch /folder/compose.yaml; eval "$1"; job 0; echo "$? $(ls -A /folder | tr '\\n' ' ')$(cat /outside/x)"; umount /folder; }
+try 'echo secret > /folder/.env; chown 7:7 /folder/.env; chmod 400 /folder/.env'
+try ''
+try 'ln -s /outside/x /folder/.env'
+try 'mkdir /folder/.env'
+try 'echo secret > /folder/.env' other`);
+    expect(out.trim().split("\n")).toEqual([
+      ...["snakeden deleted", "0 compose.yaml kept"],
+      ...["snakeden deleted", "0 compose.yaml kept"],
+      "20 .env compose.yaml kept",
+      "21 .env compose.yaml kept",
+      "20 .env compose.yaml kept",
+    ]);
   }, 60_000);
 });
 

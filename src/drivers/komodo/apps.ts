@@ -40,6 +40,8 @@ export type KnownApp = App & {
   runsKomodo: boolean;
   /** This app is SnakeDen itself, so some changes to it end the den. */
   runsDen: boolean;
+  /** As in `AppFiles`: nothing here may stop it, whatever state it is in. */
+  needed: boolean;
 };
 
 export type AppsWorld = {
@@ -112,6 +114,7 @@ export function buildApps(world: AppsWorld): KnownApp[] {
     const labels = world.configLabels.get(stack.id) ?? {};
     apps.push(
       describe({
+        labelsKnown: own.length > 0 || world.configLabels.has(stack.id),
         source: "stack",
         komodoName: stack.name,
         machineId,
@@ -216,11 +219,13 @@ function describe(found: {
   containers: ContainerView[];
   /** What Komodo expects to run. Containers replace the entries of the same name. */
   services: Service[];
+  /** Missing when only the containers can tell. */
+  labelsKnown?: boolean;
   busy: boolean;
   unreachable: boolean;
   updateAvailable: boolean;
 }): KnownApp {
-  const { containers, source } = found;
+  const { containers, source, labelsKnown = true } = found;
   const byService = Map.groupBy(containers, ({ service }) => service);
   const imageFor = (name: string) =>
     found.services.find((service) => service.name === name)?.image ?? "";
@@ -258,6 +263,11 @@ function describe(found: {
   const runsPeriphery = images.some((image) =>
     isImage(image, "komodo-periphery"),
   );
+  const mustKeepRunning =
+    images.some((image) => isImage(image, "traefik", "snakeden")) ||
+    services.some(({ labels }) => "komodo.skip" in labels) ||
+    containers.some((one) => "komodo.skip" in one.labels || !one.labelsKnown) ||
+    !labelsKnown;
 
   return {
     id: `${found.machineId}/${found.komodoName}`,
@@ -276,10 +286,7 @@ function describe(found: {
       swarm: found.swarm,
       runsKomodo,
       runsPeriphery,
-      mustKeepRunning:
-        images.some((image) => isImage(image, "traefik", "snakeden")) ||
-        services.some(({ labels }) => "komodo.skip" in labels) ||
-        containers.some(({ labelsKnown }) => !labelsKnown),
+      mustKeepRunning,
     }),
     source,
     komodoName: found.komodoName,
@@ -297,6 +304,7 @@ function describe(found: {
     })),
     runsKomodo,
     runsDen: images.some((image) => isImage(image, "snakeden")),
+    needed: runsKomodo || runsPeriphery || mustKeepRunning,
   };
 }
 

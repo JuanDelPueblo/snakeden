@@ -1,4 +1,5 @@
 import { basename, dirname, join } from "node:path/posix";
+import { isDataFolder } from "./jobs.ts";
 
 /** Where an app takes its files from, in the words of a `[stack.config]`. */
 export type Source =
@@ -119,6 +120,10 @@ const plain = (path: string) => join(path).replace(/^\.?\/?|\/$/g, "");
 const isIn = (path: string, folder: string) =>
   folder === "" || `${path}/`.startsWith(`${folder}/`);
 
+/** The single files that Komodo reads by their names, so it complains when one of them is gone. */
+export const namedFiles = ({ resourcePath }: SyncPlace): string[] =>
+  resourcePath.filter(isFile).map(plain);
+
 /** Where the declaration of a new app goes: a file of its own, or the end of one that is there. */
 export type DeclarationPlace = { file: string } | { shared: string[] };
 
@@ -143,7 +148,7 @@ export function placeDeclaration(
     return { file: join(folder, file) };
   }
   if (folders.length > 0) return { file: join(folders[0]!, `${name}.toml`) };
-  const files = sync.resourcePath.filter(isFile).map(plain);
+  const files = namedFiles(sync);
   return files.length > 0 ? { shared: files } : undefined;
 }
 
@@ -189,6 +194,48 @@ export function chooseSync(
   };
 }
 
+/** A config that deletes from Komodo what it doesn't have itself. */
+export type RemovingSync = {
+  id: string;
+  /** It only deletes what has all of these. */
+  tags: string[];
+  isDeleting: boolean;
+  isManaged: boolean;
+  /** What it reads, when that comes from the repository of the apps. */
+  place?: SyncPlace;
+};
+
+/** Why a new app that `chosen` reads wouldn't last, because another config deletes it again. */
+export function removalProblem(
+  syncs: RemovingSync[],
+  chosen: SyncPlace,
+  layout: Layout,
+): string | undefined {
+  const declared = placeDeclaration(chosen, layout, "app");
+  if (!declared) return undefined;
+  const paths = "file" in declared ? [declared.file] : declared.shared;
+  const reads = ({ branch, resourcePath }: SyncPlace) =>
+    branch === layout.branch &&
+    paths.every((path) =>
+      resourcePath.some((one) =>
+        isFile(one) ? plain(one) === path : isIn(path, plain(one)),
+      ),
+    );
+  const other = syncs.find(
+    ({ id, tags, isDeleting, isManaged, place }) =>
+      id !== chosen.id &&
+      (isDeleting || isManaged) &&
+      tags.every((tag) => chosen.tags.includes(tag)) &&
+      !(place && reads(place)),
+  );
+  if (!other) return undefined;
+  const switches = [
+    other.isManaged && "Managed",
+    other.isDeleting && "Delete Unmatched Resources",
+  ].filter(Boolean);
+  return `The config "${other.id}" in Komodo deletes every app that isn't in its own files, so it would delete a new one. Open it in Komodo and turn off ${switches.join(" and ")}, or choose a tag under Match Tags that only its own apps have.`;
+}
+
 /**
  * The folder in which most apps have a folder with their own name. `folders` are the ones that an app
  * writes to.
@@ -201,8 +248,9 @@ export function findDataFolder(
       const parents = folders.flatMap((path) => {
         const parts = path.replace(/\/+$/, "").split("/");
         const at = parts.lastIndexOf(name);
-        // The root of the machine is no place for the data of apps.
-        return at > 1 ? [parts.slice(0, at).join("/")] : [];
+        // The root of the machine is no place for the data of apps, and neither is /etc with Komodo's files.
+        const own = parts.slice(0, at + 1).join("/");
+        return at > 1 && isDataFolder(own) ? [dirname(own)] : [];
       });
       return [...new Set(parents)];
     }),

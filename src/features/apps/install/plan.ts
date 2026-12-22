@@ -250,7 +250,7 @@ export async function makePlan(
     }
   }
 
-  const address = checkAddress(den, machine, site, request, wrong);
+  const address = checkAddress(den, records, machine, site, request, wrong);
   const source = template
     ? takeTemplate(
         template,
@@ -504,6 +504,7 @@ async function findPlace(
 
 function checkAddress(
   { state }: Den,
+  records: Records,
   machine: { id: string; name: string },
   site: InstallSite,
   { address, number, compose, opens }: InstallRequest,
@@ -512,11 +513,21 @@ function checkAddress(
   const host = address.toLowerCase();
   // An app that only works in the background has no address.
   if (compose !== undefined && !opens) return { host, notes: [] };
-  const { apps } = state.read();
-  const addresses = apps.flatMap((app) =>
-    app.links.flatMap(({ url }) =>
-      URL.canParse(url) ? [{ app, url: new URL(url) }] : [],
-    ),
+  const addresses = [
+    ...state
+      .read()
+      .apps.flatMap(({ name, machineId, links }) =>
+        links.map(({ url }) => ({ app: { name, machineId }, url })),
+      ),
+    // An install that isn't finished has no app yet, and still wants its address.
+    ...records.all().flatMap((one) => {
+      const { title: name, machineId, made } = one;
+      return made?.url && !records.isLeft(one)
+        ? [{ app: { name, machineId }, url: made.url }]
+        : [];
+    }),
+  ].flatMap(({ app, url }) =>
+    URL.canParse(url) ? [{ app, url: new URL(url) }] : [],
   );
   // Something like 10.0.0.256 looks like a name, and 10.1 would become another address.
   const isHost =

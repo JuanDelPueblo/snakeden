@@ -38,6 +38,17 @@ const find = (name: string) =>
 const install = (id: string) =>
   den.state.read().installs.find((one) => one.id === id);
 
+test("the app that leads to all others can't be removed", async () => {
+  const { apps } = den.state.read();
+  const caddy = apps.find(({ name }) => name === "Caddy")!;
+  expect(caddy.removable).toBeUndefined();
+  expect(find("immich")?.removable).toBe(true);
+  const request = new Request(`http://den?id=${caddy.id}`);
+  const answer = (async () =>
+    api["/api/apps/removal"]!.GET!(request, undefined as never))();
+  await expect(answer).rejects.toThrow("SnakeDen or other apps need it");
+});
+
 async function until(matches: () => unknown) {
   for (let tries = 0; !matches(); tries++) {
     if (tries > 2000) throw new Error("This never happened.");

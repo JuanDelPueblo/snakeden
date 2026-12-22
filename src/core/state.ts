@@ -420,12 +420,15 @@ export class LiveState {
   private withRemovable(app: App, driver: Driver): App {
     if (!("installs" in driver) || !driver.installs) return app;
     const git = this.findFiles(app);
-    // Nobody offers to stop what the den itself needs, and removing it would be worse.
-    const isNeeded = app.state === "running" && !app.actions.includes("stop");
-    if (!git || isNeeded || git.files.length === 0) return app;
+    if (!git || this.isNeeded(app.id) || git.files.length === 0) return app;
     return git.files.every(({ others }) => others.length === 0)
       ? { ...app, removable: true }
       : app;
+  }
+
+  /** Whether nothing here may take this app down, whatever state it is in. */
+  isNeeded(appId: string): boolean {
+    return this.filesOf(appId)?.needed === true;
   }
 
   /** What makes apps on this machine from files in Git, or undefined when nothing does. */
@@ -531,6 +534,11 @@ export class LiveState {
 
   hasBlocked(appId: string): boolean {
     return (this.records.blocked.get(appId) ?? []).length > 0;
+  }
+
+  /** The names of the files in Git that an app is made from, also when they can't be changed. */
+  filesBehind(appId: string): string[] {
+    return this.filesOf(appId)?.files ?? [];
   }
 
   private filesOf(appId: string): AppFiles | undefined {

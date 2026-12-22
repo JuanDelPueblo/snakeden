@@ -1,4 +1,4 @@
-import { join } from "node:path/posix";
+import { basename, dirname, join } from "node:path/posix";
 import type { Types } from "komodo_client";
 import {
   type AppInstalls,
@@ -14,6 +14,8 @@ import {
   isLost,
   isMissing,
   isPassing,
+  plainText,
+  QuotedProblem,
   requestProblem,
 } from "./api.ts";
 import type { KnownApp } from "./apps.ts";
@@ -23,7 +25,6 @@ import {
   longestArrival,
   StartedOlder,
   startWithNews,
-  usefulPart,
   waitUntilHealthy,
 } from "./changes.ts";
 import {
@@ -58,8 +59,11 @@ import {
   findLayout,
   type Layout,
   layoutAt,
+  namedFiles,
   type Neighbour,
   placeDeclaration,
+  removalProblem,
+  type RemovingSync,
   type Source,
   type SyncPlace,
 } from "./layout.ts";
@@ -79,6 +83,7 @@ type Site = {
   neighbours: RepoApp[];
   others: RepoApp[];
   syncs: SyncPlace[];
+  removing: RemovingSync[];
 };
 
 /** Makes apps from files in Git by way of Komodo, and takes them away again. */
@@ -92,9 +97,14 @@ export function appInstalls(
   onChange: () => void,
 ): AppInstalls & { tidy: () => Promise<void> } {
   const { name: repoName, provider = "github.com" } = repo;
-  const looks = containerLooks(client, reach, knownApps);
+  // A job that deletes asks who uses the folder, and only another job can follow the links of a machine.
+  const jobs = folderJobs(client, (server, path) =>
+    looks.usersOf(server, path),
+  );
+  const looks = containerLooks(client, reach, knownApps, jobs.findUsers);
   const { inspectAll, partsOf, komodoNameOf } = looks;
-  const jobs = folderJobs(client, looks.usersOf);
+  /** The files with passwords of the apps that were taken down, by app. */
+  const envFiles = new Map<string, string>();
   const findStack = (name: string) => findStackIn(client, name);
 
   async function asked<T>(question: Promise<T>): Promise<T> {
@@ -177,11 +187,135 @@ export function appInstalls(
         files: filesOf(info),
       } satisfies SyncPlace;
     });
-    return { stacks, syncs, apps, sources };
+    const removing = syncs.flatMap(({ name, config, template }) =>
+      !template && config?.include_resources
+        ? {
+            id: name,
+            tags: config.match_tags ?? [],
+            isDeleting: config.delete ?? false,
+            isManaged: config.managed ?? false,
+            place: sources.find(({ id }) => id === name),
+          }
+        : [],
+    );
+    return { stacks, syncs, repos, apps, sources, removing };
+  }
+
+  /** Whether an entry in Git makes its app from this Compose file. */
+  function leadsTo(
+    { config = {} }: Declaration,
+    repos: Types.Repo[],
+    composeFile: string,
+  ): boolean {
+    const { linked_repo } = config;
+    const linked = repos.find(({ name }) => name === linked_repo);
+    // Komodo may have lost its entry for the repository. The path has to be enough then.
+    const isUnknown = Boolean(linked_repo) && !linked;
+    const from = linked?.config ?? config;
+    const {
+      branch = "main",
+      git_provider = "github.com",
+      repo: own = "",
+    } = isUnknown
+      ? {
+          branch: /@([^:]*):/.exec(composeFile)?.[1],
+          git_provider: provider,
+          repo: repoName,
+        }
+      : from;
+    return (
+      git_provider === provider &&
+      filesFrom(config).some(
+        (path) => gitFile(own, branch, path) === composeFile,
+      )
+    );
+  }
+
+  /**
+   * Whether Komodo's entry is the app whose files are in the repository, and not another one with the same
+   * name. `declared` is what Git says about the app.
+   */
+  async function isOwn(
+    server: Server,
+    { name, config }: Types.Stack,
+    declared?: Declaration[],
+  ): Promise<boolean> {
+    const { apps, sources } = await readRepo();
+    const entries =
+      declared ??
+      sources
+        .flatMap(({ files }) => files)
+        .flatMap(({ text }) => declaredApps(text))
+        .filter((one) => one.name === name);
+    const files = filesFrom(config);
+    return (
+      apps.some((one) => one.name === name && one.server_id === server.id) &&
+      (entries.length === 0 ||
+        entries.some((one) => Bun.deepEquals(filesFrom(one.config), files)))
+    );
+  }
+
+  /** Where Komodo has written the passwords of an app. Undefined when it hasn't. */
+  async function findEnvFile(
+    { _id, name, config, info }: Types.Stack,
+    parts: Types.Container[],
+  ): Promise<string | undefined> {
+    if (!config?.environment?.trim()) return undefined;
+    const ending = `/${basename(config.env_file_path || ".env")}`;
+    const label = "com.docker.compose.project.environment_file";
+    const [known] = parts
+      .flatMap(({ Config }) => Config?.Labels?.[label]?.split(",") ?? [])
+      .filter((path) => path.startsWith("/") && path.endsWith(ending));
+    if (known) return known;
+    // Without a container, Komodo's own notes about the last start have it.
+    const { updates } = await client.read("ListUpdates", {
+      query: { "target.type": "Stack", "target.id": _id?.$oid },
+    });
+    for (const { id } of updates.slice(0, 20)) {
+      const { logs } = await client.read("GetUpdate", { id });
+      const [, path] =
+        /^Environment file written to "(\/.+)"$/m.exec(
+          logs.map(({ stdout }) => plainText(stdout)).join("\n"),
+        ) ?? [];
+      if (path) return path;
+    }
+    if (!info?.deployed_hash) return undefined;
+    // They are gone after a while. This is where it is on most machines.
+    const linked = config.linked_repo
+      ? await client.read("GetRepo", { repo: config.linked_repo })
+      : undefined;
+    const copy = linked ? join("repos", linked.name) : join("stacks", name);
+    return join("/etc/komodo", copy, config.run_directory ?? "", ending);
+  }
+
+  /** Deletes the file with the passwords, and resolves to its path when it's still there. */
+  async function deleteEnvFile(
+    server: Server,
+    { name, config }: Types.Stack,
+    path: string,
+  ): Promise<string | undefined> {
+    try {
+      const folder = pathInRepo(config ?? {}, "");
+      const stacks = await client.read("ListFullStacks", all);
+      const isShared = stacks.some(
+        (one) =>
+          one.name !== name &&
+          one.config?.server_id === server.id &&
+          Boolean(config?.linked_repo) &&
+          one.config?.linked_repo === config?.linked_repo &&
+          pathInRepo(one.config ?? {}, "") === folder,
+      );
+      if (isShared || basename(path) !== ".env") return path;
+      await jobs.deleteEnv(server, dirname(path), folder.replace(/\/$/, ""));
+      return undefined;
+    } catch {
+      // The app is gone all the same, and a person can delete one file.
+      return path;
+    }
   }
 
   async function look(machineId: string): Promise<Site> {
-    const [server, { stacks, apps, sources }] = await Promise.all([
+    const [server, { stacks, apps, sources, removing }] = await Promise.all([
       reach(machineId),
       readRepo(),
     ]);
@@ -193,7 +327,14 @@ export function appInstalls(
       neighbours: apps.filter(isHere),
       others: apps.filter((app) => !isHere(app)),
       syncs: sources,
+      removing,
     };
+  }
+
+  /** Refuses to make an app that another config in Komodo would delete at its next run. */
+  function refuseRemoval(site: Site, chosen: SyncPlace, layout: Layout) {
+    const problem = removalProblem(site.removing, chosen, layout);
+    if (problem) throw new Problem(problem, 409);
   }
 
   /** Where the files of a new app go, or a `Problem` that says what is missing for that. */
@@ -231,7 +372,9 @@ export function appInstalls(
    * is deleted because it isn't in Git, and passwords and people aren't its business.
    */
   async function makeSync(machineId: string): Promise<void> {
-    const { layout, sync } = needPlace(await look(machineId));
+    const site = await look(machineId);
+    const { layout, sync } = needPlace(site);
+    refuseRemoval(site, sync, layout);
     const { id, resourcePath: resource_path, missing } = sync;
     if (!missing) return;
     const syncs = await asked(client.read("ListFullResourceSyncs", all));
@@ -352,14 +495,8 @@ export function appInstalls(
             "Komodo doesn't see the new files in Git yet. Check its Git account and try again.",
         );
     if (existing) {
-      const { apps } = await readRepo();
-      const isOurs = apps.some(
-        (one) => one.name === name && one.server_id === server.id,
-      );
-      const isSame =
-        !entry ||
-        Bun.deepEquals(filesFrom(entry.config), filesFrom(existing.config));
-      if (!isOurs || !isSame) throw taken();
+      const declared = entry ? [entry] : [];
+      if (!(await isOwn(server, existing, declared))) throw taken();
     } else {
       const { server: declared, ...config } = entry!.config ?? {};
       if (declared !== server.machine.komodoServer) throw taken();
@@ -401,18 +538,19 @@ export function appInstalls(
     name: string,
     has: (commit: string) => Promise<boolean>,
   ): Promise<string[]> {
-    let said = "";
     return waitFor(
       async () => {
         await client.write("RefreshStackCache", { stack: name });
         const { info } = await client.read("GetStack", { stack: name });
-        said = usefulPart(info?.remote_errors?.[0]?.contents ?? "");
         const commit = info?.latest_hash;
-        if (said || !commit || !(await has(commit))) return undefined;
-        return (info.latest_services ?? []).flatMap(({ image }) => image || []);
+        const isBroken = (info?.remote_errors?.length ?? 0) > 0;
+        if (isBroken || !commit || !(await has(commit))) return undefined;
+        return (info?.latest_services ?? []).flatMap(
+          ({ image }) => image || [],
+        );
       },
       () =>
-        `Komodo doesn't see the files in Git. ${said ? `It says: ${said}` : "Check its Git account and try again."}`,
+        "Komodo doesn't see the files in Git. Check its Git account and try again.",
     );
   }
 
@@ -437,8 +575,8 @@ export function appInstalls(
       const images = await waitForFiles(name, has);
       if (!isLoaded && (await missingImages(server, images)).length > 0) {
         progress.step("Downloading it");
-        await finish(client, () =>
-          client.execute("PullStack", { stack: name }),
+        await quietly("download", name, () =>
+          finish(client, () => client.execute("PullStack", { stack: name })),
         );
       }
       isLoaded = true;
@@ -494,6 +632,24 @@ export function appInstalls(
     }
   }
 
+  /** Keeps back what Komodo says about a failure, because that can repeat the passwords of the app. */
+  async function quietly<T>(
+    what: "start" | "stop" | "download",
+    name: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      const problem = requestProblem(error);
+      if (!(problem instanceof QuotedProblem)) throw problem;
+      throw new Problem(
+        `Komodo couldn't ${what} it. Open ${readableName(name)} in Komodo to see why.`,
+        problem.status,
+      );
+    }
+  }
+
   async function changing<T>(work: () => Promise<T>): Promise<T> {
     try {
       return await work();
@@ -514,6 +670,7 @@ export function appInstalls(
         await needAdmin();
         const site = await look(machineId);
         const { layout, sync } = needPlace(site);
+        refuseRemoval(site, sync, layout);
         const { parent, branch, fileName } = layout;
         const [containers, deployments, everywhere] = await Promise.all([
           // One container that nobody can look at could be the den, whose network no app may get.
@@ -525,7 +682,8 @@ export function appInstalls(
           containers.map((one) => ({
             app: projectOf(one) ?? nameIn(one),
             image: one.Config?.Image ?? "",
-            labels: one.State?.Running ? (one.Config?.Labels ?? {}) : {},
+            labels: one.Config?.Labels ?? {},
+            ...(!one.State?.Running && { isStopped: true }),
             networks: Object.keys(one.NetworkSettings?.Networks ?? {}),
           })),
         );
@@ -586,6 +744,7 @@ export function appInstalls(
           409,
         );
       }
+      refuseRemoval(site, sync, layout);
       const text = writeDeclaration({
         name,
         server: site.server.machine.komodoServer,
@@ -688,18 +847,25 @@ export function appInstalls(
       return changing(async () => {
         const server = await reach(machineId);
         const { name: own } = komodoNameOf(`${machineId}/${name}`);
-        await makeStack(server, own, has);
-        await startApp(server, own, has, progress);
+        await quietly("start", own, async () => {
+          await makeStack(server, own, has);
+          await startApp(server, own, has, progress);
+        });
         await refreshSyncs().catch(() => {
           // The next look at the config does the same.
         });
       });
     },
 
-    async planRemoval(appId, read) {
-      const { machineId, name } = komodoNameOf(appId);
-      const { apps, sources, syncs } = await readRepo();
-      const own = apps.find((app) => app.name === name);
+    async planRemoval(appId, read, composeFile) {
+      // The app that has this name now can be another one than the one with these files.
+      const [, machineId = "", ownName = ""] =
+        /^([^/]*)\/(.*)$/s.exec(appId) ?? [];
+      const name = composeFile ? ownName : komodoNameOf(appId).name;
+      const { apps, sources, syncs, repos } = await readRepo();
+      const isIt = (entry: Declaration) =>
+        entry.name === name &&
+        (!composeFile || leadsTo(entry, repos, composeFile));
       const usedByOthers = new Set(
         apps
           .filter((app) => app.name !== name)
@@ -707,15 +873,20 @@ export function appInstalls(
             paths.map((path) => gitFile(repoName, branch, path)),
           ),
       );
+      const own = composeFile
+        ? [composeFile]
+        : apps
+            .filter((app) => app.name === name)
+            .flatMap(({ paths, branch }) =>
+              paths.map((path) => gitFile(repoName, branch, path)),
+            );
       const changes: GitChange[] = [];
-      for (const path of own?.paths ?? []) {
-        const file = gitFile(repoName, own!.branch, path);
+      for (const file of own) {
         const now = usedByOthers.has(file) ? undefined : await read(file);
         if (now) changes.push({ file, seen: now.version });
       }
 
-      const isDeclaredIn = (text: string) =>
-        declaredApps(text).some((one) => one.name === name);
+      const isDeclaredIn = (text: string) => declaredApps(text).some(isIt);
       const elsewhere = syncs.find(
         (sync) =>
           !sources.some(({ id }) => id === sync.name) &&
@@ -728,18 +899,30 @@ export function appInstalls(
         );
       }
       const known = sources.flatMap(filesInGit);
+      const named = new Set(
+        sources.flatMap((sync) =>
+          namedFiles(sync).map((path) => gitFile(repoName, sync.branch, path)),
+        ),
+      );
       const files = new Set([
         ...known
           .filter(({ text }) => isDeclaredIn(text))
           .map((one) => one.file),
         // Komodo may not have seen the commit that added it.
-        ...(await plannedFiles(machineId, name)),
+        ...(await plannedFiles(machineId, name, composeFile)),
       ]);
       const texts = await Promise.all([...files].map(read));
-      const waiting = [
+      const all = [
         ...texts,
         ...known.filter(({ file }) => !files.has(file)),
-      ].flatMap((one) => (one ? waitingFor(one.text, name) : []));
+      ].flatMap((one) => one?.text ?? []);
+      // They wait for a name, and another app with the same one stays.
+      const isStillThere = all
+        .flatMap(declaredApps)
+        .some((one) => one.name === name && !isIt(one));
+      const waiting = isStillThere
+        ? []
+        : all.flatMap((text) => waitingFor(text, name));
       if (waiting.length > 0) {
         throw new Problem(
           `${waiting.join(", ")} ${waiting.length === 1 ? "starts" : "start"} only after this app. Take ${name} out of "after" in the config first.`,
@@ -749,7 +932,7 @@ export function appInstalls(
       for (const one of texts) {
         if (!one || !isDeclaredIn(one.text)) continue;
         const { file, text, version } = one;
-        const next = cutDeclaration(text, name);
+        const next = cutDeclaration(text, isIt);
         if (next === undefined) {
           throw new Problem(
             `SnakeDen can't take the app out of ${file.replace(/^[^:]*:/, "")} without changing something else in it. Remove its entry there by hand and try again.`,
@@ -760,10 +943,14 @@ export function appInstalls(
         const isEmpty = next
           .split("\n")
           .every((line) => /^\s*(#.*)?$/.test(line));
+        const left =
+          next.trim() === ""
+            ? "# Komodo reads from here which apps there are.\n"
+            : next;
         changes.push(
-          isEmpty
+          isEmpty && !named.has(file)
             ? { file, seen: version }
-            : { file, seen: version, text: next },
+            : { file, seen: version, text: left },
         );
       }
       return changes;
@@ -775,9 +962,14 @@ export function appInstalls(
         const stack = await findStack(name);
         if (!stack) return;
         const server = await reach(machineId);
-        if (stack.config?.server_id !== server.id) return;
-        await finish(client, () =>
-          client.execute("DestroyStack", { stack: name, services: [] }),
+        if (!(await isOwn(server, stack))) return;
+        // The containers know best where it is, and they are gone afterwards.
+        const envFile = await findEnvFile(stack, await partsOf(server, stack));
+        if (envFile) envFiles.set(appId, envFile);
+        await quietly("stop", name, () =>
+          finish(client, () =>
+            client.execute("DestroyStack", { stack: name, services: [] }),
+          ),
         );
         const left = await partsOf(server, stack);
         if (left.length > 0) {
@@ -793,9 +985,9 @@ export function appInstalls(
       return changing(async () => {
         const { machineId, name } = komodoNameOf(appId);
         const stack = await findStack(name);
-        if (!stack) return;
+        if (!stack) return undefined;
         const server = await reach(machineId);
-        if (stack.config?.server_id !== server.id) return;
+        if (!(await isOwn(server, stack))) return undefined;
         const parts = await partsOf(server, stack);
         if (parts.some(({ State }) => State?.Running)) {
           throw new Problem(
@@ -803,14 +995,20 @@ export function appInstalls(
             409,
           );
         }
+        // Komodo doesn't delete this file, and forgets where it is together with the app.
+        const envFile =
+          envFiles.get(appId) ?? (await findEnvFile(stack, parts));
+        const left = envFile && (await deleteEnvFile(server, stack, envFile));
         try {
           await client.write("DeleteStack", { id: name });
         } catch (error) {
           if (!isLost(error) || (await findStack(name))) throw error;
         }
+        envFiles.delete(appId);
         await refreshSyncs().catch(() => {
           // The next look at the config does the same.
         });
+        return left;
       });
     },
 
@@ -871,9 +1069,11 @@ export function appInstalls(
   async function plannedFiles(
     machineId: string,
     name: string,
+    composeFile = "",
   ): Promise<string[]> {
     try {
-      const { layout, sync } = needPlace(await look(machineId));
+      const { layout: usual, sync } = needPlace(await look(machineId));
+      const layout = layoutAt(usual, composeFile) ?? usual;
       const place = placeDeclaration(sync, layout, name)!;
       const paths = "file" in place ? [place.file] : place.shared;
       return paths.map((path) => gitFile(repoName, layout.branch, path));

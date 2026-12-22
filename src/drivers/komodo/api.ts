@@ -109,18 +109,26 @@ export function connectionProblem(error: unknown): string {
 }
 
 /**
+ * A problem that repeats what Komodo or a program behind it wrote. That can hold anything, for example every
+ * password of an app when Komodo 2.3 can't fill one in.
+ */
+export class QuotedProblem extends Problem {}
+
+/**
  * Says why Komodo refused one request. `failure` is a sentence about what was tried, for a place that
  * doesn't name it.
  */
 export function requestProblem(error: unknown, failure = ""): Problem {
   if (error instanceof Problem) return error;
   const { status, result, server } = requestError(error);
-  const reason = !server
+  const own = !server
     ? "Komodo doesn't answer. Check that it's running."
     : status === 401 || status === 403
       ? "The API key isn't allowed to do this. Give its user more rights in Komodo."
-      : plainText(result?.error ?? "");
-  return new Problem(`${failure} ${reason}`.trim(), 502, { cause: error });
+      : undefined;
+  const reason = own ?? plainText(result?.error ?? "");
+  const Kind = own ? Problem : QuotedProblem;
+  return new Kind(`${failure} ${reason}`.trim(), 502, { cause: error });
 }
 
 /** Komodo writes its own messages as HTML, and programs colour theirs for a terminal. */

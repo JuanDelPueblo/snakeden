@@ -58,6 +58,8 @@ export type Made = {
     /** Names the job that makes the folders, so that a second try finds it. */
     job: string;
   };
+  /** The app was started from its files once, so the one with its name is this one. */
+  hasStarted?: true;
   /** The commit that has its files. */
   commit?: string;
   url?: string;
@@ -74,6 +76,8 @@ export type RemovalRecord = {
   isDeleting?: true;
   /** The data was refused to be deleted at least once. */
   hasFailed?: true;
+  /** The path of a file with the app's passwords that is still on the machine. */
+  leftover?: string;
 };
 
 /** One update that the den made, with what is needed to take it back. */
@@ -285,9 +289,7 @@ export class Records {
           return image !== undefined && image !== to && image !== from;
         },
       );
-      // A running part that the den itself needs can't be taken down.
-      const isNeeded = app.state === "running" && !app.actions.includes("stop");
-      return isReplaced || isNeeded ? undefined : note;
+      return isReplaced || this.state.isNeeded(app.id) ? undefined : note;
     }
     return undefined;
   }
@@ -381,6 +383,7 @@ export class Records {
     const images = runningImages(app);
     if (
       record?.made &&
+      !this.isForeign(record, app) &&
       images &&
       ["installing", "installed"].includes(record.stage) &&
       !Bun.deepEquals(images, record.images)
@@ -399,6 +402,16 @@ export class Records {
         this.write({ ...note, isOver: true });
       }
     }
+  }
+
+  /**
+   * Whether an app only has the name of an install that never got to its start. Somebody else made it then,
+   * so nothing about the install may touch it.
+   */
+  isForeign({ made, stage }: AppRecord, app: App): boolean {
+    if (!made || made.hasStarted || stage === "installed") return false;
+    const files = this.state.filesBehind(app.id);
+    return !files.includes(made.composeFile);
   }
 
   private isGone(appId: string): boolean {

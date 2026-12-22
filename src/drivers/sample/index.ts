@@ -18,6 +18,7 @@ import {
   cleanUpProblem,
   home,
   type Homelab,
+  isNeededApp,
   setAppState,
   startsBadly,
   stubbornVm,
@@ -70,11 +71,13 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
   const reportApps = () =>
     report({
       apps: homelab.apps.map((app) => withActions(app, homelab.reported)),
-      appFiles: homelab.apps.map(({ id }) => ({
-        appId: id,
-        files: homelab.files.get(id)!,
-        undeployed: homelab.undeployed.get(id) ?? newImages(homelab, id),
-        runs: homelab.runs.get(id),
+      appFiles: homelab.apps.map((app) => ({
+        appId: app.id,
+        files: homelab.files.get(app.id)!,
+        undeployed:
+          homelab.undeployed.get(app.id) ?? newImages(homelab, app.id),
+        runs: homelab.runs.get(app.id),
+        ...(isNeededApp(app) && { needed: true as const }),
       })),
       alerts: homelab.alerts,
     });

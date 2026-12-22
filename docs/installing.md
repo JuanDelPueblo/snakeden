@@ -59,7 +59,13 @@ Each app that the den installs has one folder, and everything that it writes is 
 
 No two apps share such a folder. The den refuses a place that is inside, around or the same as the data of another entry, or as a folder that another app writes to. A folder that holds those of several apps, as a tool for backups opens it, doesn't count as the folder of that tool. The den checks this again right before it deletes or replaces anything. It also doesn't count data as made by an install when something else was there first.
 
-Work with files is done by a job: a container that Komodo starts, that has no network and sees only the folders it needs, and that ends after one piece of work. There are four kinds, `make`, `measure`, `copy-back` and `delete`. The den writes the whole job. Nothing in it comes from Git or a browser except a checked folder name. A folder has one job at a time. A den that restarts in the middle finds the job that still runs and waits for it. A job that copies back or deletes is refused while a container uses the folder.
+Work with files is done by a job: a container that Komodo starts, that has no network and sees only the folders it needs, and that ends after one piece of work. There are four kinds that a feature can ask for, `make`, `measure`, `copy-back` and `delete`, and three that belong to them:
+
+- `stop-copy` gives up a copy that isn't complete yet.
+- `find-users` tells which containers use a folder, also through a link. It can read the names of all folders on the machine, because links can't be followed otherwise, but it can't change anything and answers only with the numbers of the containers.
+- `delete-env` deletes the file `.env` that Komodo writes next to the Compose file, because it holds the passwords in plain text and Komodo leaves it behind.
+
+The den writes the whole job. Nothing in it comes from Git or a browser except a checked folder name. A folder has one job at a time. A den that restarts in the middle finds the job that still runs and waits for it. A job that copies back or deletes is refused while a container uses the folder.
 
 ### What can delete data
 
@@ -113,7 +119,7 @@ The browser first asks what a removal would take away. The answer has an id, and
 
 1. The app is stopped and its containers are removed.
 2. One commit removes its files and its declaration from Git. A declaration in a file with other apps is cut out of the text, and the den checks that everything else in the file reads the same as before.
-3. Komodo forgets the app.
+3. Komodo forgets the app. If a file with its passwords can't be deleted from the machine, the removal still works, and its last step says which file to delete by hand.
 4. If the data goes too, it's deleted, and after that the secrets. If the data stays, so do the secrets, because a database can't be opened without its password. Both stay in the list on the Apps page.
 
 A removal that keeps the data is refused while an undo has swapped only half of the files, because the data would stay as a mix. A removal that deletes the data may go on.

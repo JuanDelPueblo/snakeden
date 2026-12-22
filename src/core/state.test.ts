@@ -414,8 +414,10 @@ test("an app can be removed only when its files belong to it alone", () => {
     app("photos", { actions }),
     app("music", { actions }),
     app("komodo", { actions }),
-    app("den"),
-    app("old", { state: "stopped" }),
+    app("den", { state: "starting", actions }),
+    app("proxy", { state: "unhealthy", actions }),
+    // Nobody can do anything with it at the moment, and that says nothing about who needs it.
+    app("old"),
     app("by-hand", { actions }),
   ];
   const appFiles = [
@@ -423,7 +425,8 @@ test("an app can be removed only when its files belong to it alone", () => {
     { appId: "home-server/photos", files: ["shared"] },
     { appId: "home-server/music", files: ["music", "shared"] },
     { appId: "home-server/komodo", files: ["komodo"], locked: true as const },
-    { appId: "home-server/den", files: ["den"] },
+    { appId: "home-server/den", files: ["den"], needed: true as const },
+    { appId: "home-server/proxy", files: ["proxy"], needed: true as const },
     { appId: "home-server/old", files: ["old"] },
   ];
   const removable = (...drivers: Driver[]) => {

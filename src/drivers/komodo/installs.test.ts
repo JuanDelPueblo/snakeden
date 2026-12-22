@@ -8,6 +8,7 @@ import {
   addSetup,
   diaryFile,
   houseFiles,
+  peripheryFiles,
   pushDiaryImage,
   serveRepo,
   setupFiles,
@@ -54,6 +55,14 @@ const machines = [{ id: "home", name: "Home server", komodoServer: "home" }];
 const files = "dentest-files";
 const shell = async (script: string) =>
   (await $`docker exec ${files} sh -c ${script}`.quiet()).stdout
+    .toString()
+    .trim();
+
+/** The files that Komodo has on the machine belong to root too. */
+const onKomodo = async (script: string) =>
+  (
+    await $`docker exec dentest-komodo-periphery-1 sh -c ${script}`.quiet()
+  ).stdout
     .toString()
     .trim();
 
@@ -346,6 +355,25 @@ describe.skipIf(!process.env.KOMODO_TEST)("the first app of all", () => {
         places: [{ path: "/srv/apps" }],
       });
       expect(form.problem).toBeUndefined();
+      // Someone lets Komodo delete whatever isn't in a config of their own. That would hit the new app.
+      const own = "dentest-own";
+      await client.write("CreateResourceSync", {
+        name: own,
+        config: { delete: true, file_contents: '[[server]]\nname = "home"\n' },
+      });
+      const problem = async () => (await house.installs.site("home")).problem;
+      expect(await problem()).toContain(`"${own}"`);
+      const answers = { PASSWORD: secret };
+      const early = { ...diary, place: `${testData}/apps`, answers };
+      expect(
+        (await house.ask<InstallPlan>("/api/install/plan", early)).problem,
+      ).toContain(`"${own}"`);
+      await client.write("UpdateResourceSync", {
+        id: own,
+        config: { delete: false, managed: true, match_tags: ["mine"] },
+      });
+      expect(await problem()).toBeUndefined();
+      await client.write("DeleteResourceSync", { id: own });
       // Looking and planning make nothing.
       expect(await client.read("ListResourceSyncs", { limit: 0 })).toEqual([]);
 
@@ -462,9 +490,15 @@ describe.skipIf(!process.env.KOMODO_TEST)("installs in a real Komodo", () => {
       expect(site.dataFolder).toBe(`${testData}/apps`);
       expect(site.address?.networks).toEqual(["dentest-shared"]);
 
-      // Komodo couldn't hide this one, so it refuses it. Nothing but the entry of the den exists then.
+      // Komodo couldn't hide this one, so the plan refuses it.
       const request = { ...diary, place: "tank" };
       const bad = { ...request, answers: { PASSWORD: "it's $HOME" } };
+      expect(await house.ask("/api/install/plan", bad)).toMatchObject({
+        mistakes: [{ field: "PASSWORD" }],
+      });
+      // Without that look, storing it fails, and nothing but the entry of the den exists then.
+      const { secretProblem } = house.installs;
+      delete house.installs.secretProblem;
       const plan = await house.ask<InstallPlan>("/api/install/plan", bad);
       expect(plan.files.map(({ path }) => path)).toEqual([
         composePath,
@@ -491,6 +525,7 @@ PASSWORD='[[DENTEST_DIARY_PASSWORD]]'
         status: "failed",
         problem: expect.stringContaining("passwords couldn't be saved"),
       });
+      house.installs.secretProblem = secretProblem;
       expect(await komodo.client.read("ListVariables", {})).toEqual([]);
       expect(house.install(id)).toMatchObject({
         state: "unfinished",
@@ -660,6 +695,8 @@ PASSWORD='[[DENTEST_DIARY_PASSWORD]]'
       expect(await house.installs.findSecrets(["DENTEST_DIARY_PASSWORD"], "x")) //
         .toEqual(new Map([["DENTEST_DIARY_PASSWORD", false]]));
 
+      const passwords = `${peripheryFiles}/repos/single/home/dentest-diary/.env`;
+      expect(await onKomodo(`cat ${passwords}`)).toContain(secret);
       const removal = await house.ask<Removal>(`/api/apps/removal?id=${id}`);
       expect(removal.data?.bytes).toBeGreaterThan(0);
       expect(removal.data?.keptBecause).toBeUndefined();
@@ -673,9 +710,12 @@ PASSWORD='[[DENTEST_DIARY_PASSWORD]]'
       expect(await shell(`ls -A ${place}`)).not.toContain("diary");
       expect(await shell(`ls -A ${place}`)).toContain("dentest-single-reader");
       expect(await komodo.client.read("ListVariables", {})).toEqual([]);
+      expect(await onKomodo(`grep -rl long ${peripheryFiles} || true`)).toBe(
+        "",
+      );
       expect(await othersOnMachine("dentest-diary")).toEqual(others);
 
-      // A file that belongs to another app too stays, and so does everything else in it.
+      // Komodo reads this file by its name, so it stays when nothing is in it anymore.
       const reader = "home/dentest-single-reader";
       const changes = await house.installs.planRemoval(reader, async (file) => {
         const text = await house.file(file.replace(/^[^:]*:/, ""));
@@ -690,8 +730,140 @@ PASSWORD='[[DENTEST_DIARY_PASSWORD]]'
           ),
           seen: "v",
         },
-        { file: gitFile("home/single", "main", "komodo/apps.toml"), seen: "v" },
+        {
+          file: gitFile("home/single", "main", "komodo/apps.toml"),
+          seen: "v",
+          text: expect.stringMatching(/^# Every app of this house\n[^[]*$/),
+        },
       ]);
+    } finally {
+      await house.stop();
+    }
+  }, 600_000);
+
+  test("another app with the same name is left alone, and an empty config file can be used again", async () => {
+    const house = await startHouse(komodo, "other", "all apps");
+    const { client } = komodo;
+    const { installs } = house;
+    const place = `${testData}/apps`;
+    const remove = async (appId: string, deleteData: boolean) => {
+      const removal = await house.ask<Removal>(`/api/apps/removal?id=${appId}`);
+      expect(removal).toMatchObject({ id: expect.any(String) });
+      const { id: seen } = removal;
+      return house.run("/api/apps/remove", { id: appId, seen, deleteData });
+    };
+    const foreign = "dentest-diary-mine-1";
+    const add = installs.add.bind(installs);
+    try {
+      // Komodo 2.3 repeats all passwords when it can't fill them in.
+      installs.add = async (...args) => {
+        await client.write("UpdateVariableValue", {
+          name: "DENTEST_DIARY_PASSWORD",
+          value: "Tq8[[vR2!secret",
+        });
+        return add(...args);
+      };
+      const { done: failed } = await install(house, place);
+      expect(failed.problem).toMatch(
+        /^Komodo couldn't (download|start) it\. Open Dentest diary in Komodo to see why\.$/,
+      );
+      expect(house.sent()).not.toContain("vR2");
+      expect((await remove(id, true)).problem).toBeUndefined();
+
+      installs.add = async (...args) => {
+        await client.write("CreateStack", {
+          name: "dentest-diary",
+          config: {
+            server_id: "home",
+            file_contents:
+              "services: { mine: { image: 'python:3-alpine', init: true, command: sleep infinity } }",
+          },
+        });
+        await client.execute_and_poll("DeployStack", {
+          stack: "dentest-diary",
+        });
+        return add(...args);
+      };
+      const { done: refused } = await install(house, place);
+      expect(refused.problem).toContain("something else with the name");
+      const started = await inspect(foreign, "{{.State.StartedAt}}");
+      expect(started).not.toBe("");
+      expect((await remove(id, true)).problem).toBeUndefined();
+      expect(await inspect(foreign, "{{.State.StartedAt}}")).toBe(started);
+      const stacks = await client.read("ListStacks", { limit: 0 });
+      expect(stacks.map(({ name }) => name)).toContain("dentest-diary");
+      await client.execute_and_poll("DestroyStack", {
+        stack: "dentest-diary",
+        services: [],
+      });
+      await client.write("DeleteStack", { id: "dentest-diary" });
+      installs.add = add;
+
+      // Also one from the same repository, when its files are others than Git says.
+      const reader = "dentest-other-reader";
+      const run_directory = `home/${reader}`;
+      const readerStarted = await inspect(
+        `${reader}-reader-1`,
+        "{{.State.StartedAt}}",
+      );
+      await client.write("UpdateStack", {
+        id: reader,
+        config: { run_directory: "home/elsewhere" },
+      });
+      await installs.takeDown(`home/${reader}`);
+      expect(await installs.forget(`home/${reader}`)).toBeUndefined();
+      expect(await inspect(`${reader}-reader-1`, "{{.State.StartedAt}}")).toBe(
+        readerStarted,
+      );
+      await client.write("UpdateStack", {
+        id: reader,
+        config: { run_directory },
+      });
+
+      // An app that no config declares keeps the folder of the machine known.
+      await client.write("CreateStack", {
+        name: "dentest-by-hand",
+        config: {
+          server_id: "home",
+          linked_repo: "other",
+          run_directory: "home/dentest-by-hand",
+        },
+      });
+      await until(
+        "the reader",
+        async () => house.app(`home/${reader}`)?.removable === true,
+        60,
+      );
+      expect((await remove(`home/${reader}`, false)).problem).toBeUndefined();
+      const left = await house.file("komodo/apps.toml");
+      expect(left).toStartWith("# Every app of this house\n");
+      expect(left).not.toContain("[[stack]]");
+      const readSync = async () =>
+        (await client.write("RefreshResourceSyncPending", { sync: "other" }))
+          .info;
+      expect((await readSync())?.remote_errors ?? []).toEqual([]);
+
+      const { plan, done } = await install(house, place);
+      expect(done.problem).toBeUndefined();
+      expect(plan.files[1]).toMatchObject({ path: "komodo/apps.toml" });
+      expect(plan.files[1]!.text).toStartWith(left!);
+      expect((await readSync())?.resource_updates).toEqual([]);
+
+      // Another den finds the file with the passwords too, but it's not the one that Komodo wrote.
+      const passwords = `${peripheryFiles}/repos/other/home/dentest-diary/.env`;
+      const outside = `${peripheryFiles}/outside`;
+      await onKomodo(
+        `echo kept > ${outside}; rm ${passwords}; ln -s ${outside} ${passwords}`,
+      );
+      const next = komodoDriver({
+        ...komodo,
+        machines,
+        repo: { name: "home/other", provider: "git" },
+      }).installs!;
+      await installs.takeDown(id);
+      expect(await next.forget(id)).toBe(passwords);
+      expect(await onKomodo(`cat ${outside}`)).toBe("kept");
+      expect(await helpersLeft(komodo)).toEqual({ stacks: [], containers: "" });
     } finally {
       await house.stop();
     }
@@ -770,10 +942,55 @@ PASSWORD='[[DENTEST_DIARY_PASSWORD]]'
       await installs.runFolderJob("home", "e", right);
       expect(await shell(`ls -A ${testData}/jobs`)).toBe("");
       await installs.runFolderJob("home", "e", right);
-      await installs.runFolderJob("home", "f", {
-        ...right,
-        path: `${testData}/none/films`,
-      });
+      // A disk that is away isn't a deleted folder, whether something deletes it or only looks.
+      const away = `${testData}/none/films`;
+      for (const job of [
+        { ...right, path: away },
+        { kind: "measure", path: away },
+      ] as FolderJob[]) {
+        const problem = await installs
+          .runFolderJob("home", crypto.randomUUID(), job)
+          .catch((error: Problem) => error);
+        expect(problem).toMatchObject({
+          status: 409,
+          message: expect.stringContaining(`${testData}/none isn't there`),
+        });
+      }
+      expect(await helpersLeft(komodo)).toEqual({ stacks: [], containers: "" });
+    }, 120_000);
+
+    test("a folder that something uses by another name isn't deleted", async () => {
+      await installs.runFolderJob("home", "linked", make);
+      const link = `${testData}/link`;
+      await shell(`ln -s ${testData}/jobs ${link}`);
+      const volume = "dentest-odd";
+      const odd = `${testData}/./jobs//films/db/`;
+      const user = (name: string, mount: string) =>
+        $`docker run -d --init --name ${name} -v ${mount}:/data python:3-alpine sleep infinity`.quiet();
+      const isRefused = async (name: string) => {
+        expect(await installs.usersOf("home", folder)).toEqual([name]);
+        expect(await installs.usersOf("home", `${link}/films`)).toEqual([name]);
+        const deletion: FolderJob = { kind: "delete", path: folder, mark };
+        expect(
+          await problemOf(
+            installs.runFolderJob("home", crypto.randomUUID(), deletion),
+          ),
+        ).toContain(`${name} still uses ${folder}`);
+        expect(await shell(`ls ${folder}`)).toBe("config\ndb");
+        await $`docker rm -f ${name}`.quiet();
+      };
+      try {
+        await user("dentest-linked", `${link}/films/config`);
+        await isRefused("dentest-linked");
+        await $`docker volume create --opt type=none --opt o=bind --opt device=${odd} ${volume}`.quiet();
+        await user("dentest-volume", volume);
+        await isRefused("dentest-volume");
+        expect(await installs.usersOf("home", folder)).toEqual([]);
+      } finally {
+        await $`docker rm -f dentest-linked dentest-volume`.quiet().nothrow();
+        await $`docker volume rm ${volume}`.quiet().nothrow();
+        await shell(`rm -rf ${link} ${folder}`);
+      }
       expect(await helpersLeft(komodo)).toEqual({ stacks: [], containers: "" });
     }, 120_000);
 

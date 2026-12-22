@@ -11,6 +11,8 @@ import {
   type Neighbour,
   ownSync,
   placeDeclaration,
+  removalProblem,
+  type RemovingSync,
   type SyncPlace,
 } from "./layout.ts";
 
@@ -171,6 +173,35 @@ test("the config is read by what has the other apps, and otherwise by one that t
   expect(choose(own, folder).id).toBe("folder");
 });
 
+test("a config that would remove the new app again is named", () => {
+  const chosen = { ...sync(["home"]), id: "chosen", tags: ["home", "den"] };
+  const other: RemovingSync = {
+    id: "other",
+    tags: [],
+    isDeleting: true,
+    isManaged: false,
+  };
+  const find = (more: Partial<RemovingSync>, by: SyncPlace = chosen) =>
+    removalProblem([{ ...other, ...more }], by, layout);
+  expect(find({})).toContain('"other"');
+  expect(find({})).toContain("turn off Delete Unmatched Resources");
+  expect(find({ isDeleting: false, isManaged: true })).toContain(
+    "turn off Managed",
+  );
+  expect(find({ tags: ["den"] })).toBeDefined();
+  expect(find({ tags: ["den", "cloud"] })).toBeUndefined();
+  expect(find({ tags: ["den"] }, { ...chosen, tags: [] })).toBeUndefined();
+  expect(find({ isDeleting: false })).toBeUndefined();
+  expect(find({ id: "chosen" })).toBeUndefined();
+  // It finds the new app in Git too.
+  expect(find({ place: sync(["."]) })).toBeUndefined();
+  expect(find({ place: sync(["attic"]) })).toBeDefined();
+  expect(find({ place: { ...sync(["."]), branch: "live" } })).toBeDefined();
+  const file = { ...sync(["a.toml"]), id: "chosen" };
+  expect(find({ place: sync(["./a.toml"]) }, file)).toBeUndefined();
+  expect(find({ place: sync(["b.toml"]) }, file)).toBeDefined();
+});
+
 test("data goes where most apps have a folder of their own", () => {
   expect(
     findDataFolder([
@@ -181,6 +212,10 @@ test("data goes where most apps have a folder of their own", () => {
     ]),
   ).toBe("/srv/apps");
   expect(findDataFolder([{ name: "a", folders: ["/data/b"] }])).toBe(undefined);
+  // Komodo has its own files there, in every setup.
+  expect(
+    findDataFolder([{ name: "komodo", folders: ["/etc/komodo"] }]),
+  ).toBeUndefined();
 });
 
 const routed = (
@@ -294,6 +329,49 @@ test("a new app never gets the network of the den or of Komodo", () => {
     "snakeden",
   ]);
   expect(networksOf(den, wrong, traefikIn("snakeden", "web"))).toEqual(["web"]);
+});
+
+test("a network of Traefik's own is taken only when nothing else is in it that has no address", () => {
+  const sockets: Reachable = {
+    app: "sockets",
+    image: "tecnativa/docker-socket-proxy:0.3",
+    labels: {},
+    networks: ["a-socket"],
+  };
+  const dashboard = {
+    ...routed("traefik", {}, ["a-socket", "proxy", "snakeden"]),
+    image: "traefik:3.5",
+  };
+  for (const one of [traefikIn("a-socket", "proxy", "snakeden"), dashboard]) {
+    for (const app of ["sockets", "traefik"]) {
+      const other = { ...sockets, app };
+      const networksWith = (...more: Reachable[]) =>
+        learnAddress([den, core, one, other, ...more]).address?.networks;
+      expect(networksWith()).toEqual(["proxy"]);
+      const database = { ...sockets, app: "database", networks: ["proxy"] };
+      expect(networksWith(database)).toBeUndefined();
+      const { notes } = learnAddress([den, core, one, other, database]);
+      expect(notes).toEqual([
+        expect.stringContaining("must not reach those directly"),
+      ]);
+      // An app that is off now still has its address, and Traefik still leads there.
+      const off = {
+        ...routed("films", {}, ["proxy"]),
+        isStopped: true as const,
+      };
+      expect(networksWith(off)).toEqual(["proxy"]);
+      expect(networksWith(routed("films", {}, ["proxy"]))).toEqual(["proxy"]);
+    }
+  }
+  // A dashboard isn't another app that could reach the den already.
+  const alone = { ...dashboard, networks: ["snakeden"] };
+  expect(learnAddress([den, core, alone]).address).toBeUndefined();
+  // An app with an address that uses the socket too doesn't make that one a network for everybody.
+  const home = routed("home", {}, ["a-socket", "proxy"]);
+  expect(
+    learnAddress([traefikIn("a-socket", "proxy"), sockets, home]).address
+      ?.networks,
+  ).toEqual(["proxy"]);
 });
 
 test("a network that other apps share with the den already is better than none", () => {

@@ -222,9 +222,12 @@ export const startsBadly = (app: App, action: AppAction): boolean =>
       (image === paperless && action !== "start" && action !== "stop"),
   );
 
+/** The way to all other apps leads through this one, so nothing here may stop or remove it. */
+export const isNeededApp = ({ name }: App): boolean => name === "Caddy";
+
 /** What an app offers depends on its state, and on whether SnakeDen itself needs it. */
 export function withActions(app: App, proposals: Proposal[]): App {
-  const isNeeded = app.name === "Caddy";
+  const isNeeded = isNeededApp(app);
   const isProposed = proposals.some(({ update }) =>
     update.files.includes(fileOf(app.id)),
   );

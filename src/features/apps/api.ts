@@ -74,6 +74,12 @@ export function appsApi(den: Den, installs?: Context): Api {
           ...app.actions,
           ...(waits ? (["update"] as const) : []),
         ].find((one) => one === body.action);
+        if (action === "stop" && state.isNeeded(app.id)) {
+          throw new Problem(
+            `${app.name} can't be stopped here, because SnakeDen or other apps need it.`,
+            409,
+          );
+        }
         if (!action) {
           throw new Problem(
             `${app.name} can't do that right now. Check its state and try again.`,

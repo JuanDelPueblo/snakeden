@@ -63,6 +63,8 @@ test("a password that Komodo would change is refused without repeating it", () =
     ["it's-secret", "Leave out ', $ and \\."],
     ["se$cret", "Leave out ', $ and \\."],
     ["se\\cret", "Leave out ', $ and \\."],
+    ["Tq8[[vR2", "Leave out [[ and ]]."],
+    ["Tq8]]vR2", "Leave out [[ and ]]."],
     ["secret #1", "Leave out the space before #."],
     [" secret", "Leave out the spaces at the start and the end."],
     ["sec\tret", "Leave out line breaks and tabs."],
@@ -70,10 +72,15 @@ test("a password that Komodo would change is refused without repeating it", () =
   ] as const) {
     expect(secretProblem(value)).toBe(text);
   }
-  for (const value of ["aB3", 'my "long" one', "a#b", "ä/%{}"]) {
+  for (const value of ["aB3", 'my "long" one', "a#b", "ä/%{}", "a[b][c]"]) {
     expect(secretProblem(value)).toBeUndefined();
   }
 });
+
+const called =
+  (name: string) =>
+  (one: { name: string }): boolean =>
+    one.name === name;
 
 /** Everything that makes it hard to tell where an entry starts and ends. */
 const hard = `# The apps of this house
@@ -125,7 +132,7 @@ test("an entry goes to the end, and every other byte stays", () => {
       ...declaredApps(text).map(({ name }) => name),
       "notes",
     ]);
-    const back = cutDeclaration(next, "notes")!;
+    const back = cutDeclaration(next, called("notes"))!;
     expect(back.trimEnd()).toBe(text.trimEnd());
     expect(text.endsWith("\n") && text !== "\n" ? back : text).toBe(text);
   }
@@ -145,22 +152,22 @@ test("an entry is cut out of any place, with the comments of its neighbours left
   const start = hard.indexOf('[[stack]]\nname = "films"');
   const photos = hard.indexOf("  # Photos");
   const night = hard.indexOf("# What runs at night");
-  expect(cutDeclaration(hard, "films")).toBe(
+  expect(cutDeclaration(hard, called("films"))).toBe(
     hard.slice(0, start) + hard.slice(photos),
   );
-  expect(cutDeclaration(hard, "photos")).toBe(
+  expect(cutDeclaration(hard, called("photos"))).toBe(
     hard.slice(0, hard.indexOf("  [[ stack ]]")) + hard.slice(night),
   );
 });
 
 test("an entry isn't cut when nobody can prove that the rest stays the same", () => {
-  expect(cutDeclaration(hard, "night")).toBe(undefined);
-  expect(cutDeclaration(hard, "not an entry")).toBe(undefined);
+  expect(cutDeclaration(hard, called("night"))).toBe(undefined);
+  expect(cutDeclaration(hard, called("not an entry"))).toBe(undefined);
   const inline = 'stack = [{ name = "films" }, { name = "photos" }]\n';
-  expect(cutDeclaration(inline, "films")).toBe(undefined);
+  expect(cutDeclaration(inline, called("films"))).toBe(undefined);
   const twice = block + block;
-  expect(cutDeclaration(twice, "notes")).toBe(undefined);
-  expect(cutDeclaration(`${block}broken = [`, "notes")).toBe(undefined);
+  expect(cutDeclaration(twice, called("notes"))).toBe(undefined);
+  expect(cutDeclaration(`${block}broken = [`, called("notes"))).toBe(undefined);
 });
 
 test("an app that others wait for is found", () => {

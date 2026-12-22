@@ -3,7 +3,7 @@ import { isImage } from "./apps.ts";
 import { type Labels, traefikLinks } from "./labels.ts";
 import { mostCommon } from "./layout.ts";
 
-/** A running container, as far as its address is concerned. */
+/** A container, as far as its address is concerned. */
 export type Reachable = {
   /** What it belongs to. An app with many parts counts once for each address. */
   app: string;
@@ -11,6 +11,8 @@ export type Reachable = {
   labels: Labels;
   /** The names that Docker has for its networks. */
   networks: string[];
+  /** Nobody learns from this one, but Traefik leads to it again once it runs. */
+  isStopped?: true;
 };
 
 type Pattern = {
@@ -41,7 +43,7 @@ const isGuarded = ({ image }: Reachable) =>
 export function learnAddress(
   containers: Reachable[],
 ): Pick<InstallSite, "address"> & { notes: string[] } {
-  const all = containers.flatMap(routesOf);
+  const all = containers.flatMap((one) => (one.isStopped ? [] : routesOf(one)));
   const ofApps = all.filter((one) => !isGuarded(one));
   const found = ofApps.length > 0 ? ofApps : all;
   const pattern = mostCommon(found.map((one) => one.pattern));
@@ -51,7 +53,7 @@ export function learnAddress(
   if (!networks) {
     return {
       notes: [
-        "Traefik shares no network with this machine's apps besides the one of SnakeDen and Komodo, and a new app must not reach those directly. So it gets a number behind the machine's address and no name of its own. Give Traefik a network for apps to change that.",
+        "Every network of Traefik on this machine also has SnakeDen, Komodo or something without an address of its own in it, and a new app must not reach those directly. So it gets a number behind the machine's address and no name of its own. Give Traefik a network for apps to change that.",
       ],
     };
   }
@@ -95,17 +97,24 @@ export function learnAddress(
   };
 }
 
+const labelOf = ({ labels }: Reachable, name: string) =>
+  Object.entries(labels).find(
+    ([key]) => key.toLowerCase() === name.toLowerCase(),
+  )?.[1];
+
+/** The names of the rules by which Traefik leads to a container. */
+const routersOf = (one: Reachable): string[] =>
+  labelOf(one, "traefik.enable")?.toLowerCase() === "false"
+    ? []
+    : Object.keys(one.labels).flatMap(
+        (key) =>
+          key.match(/^traefik\.http\.routers\.([^.]+)\.rule$/i)?.[1] ?? [],
+      );
+
 /** The addresses of a container that a browser opens with https. */
 function routesOf(one: Reachable): Route[] {
-  const label = (name: string) =>
-    Object.entries(one.labels).find(
-      ([key]) => key.toLowerCase() === name.toLowerCase(),
-    )?.[1];
-  if (label("traefik.enable")?.toLowerCase() === "false") return [];
-  const routers = Object.keys(one.labels).flatMap(
-    (key) => key.match(/^traefik\.http\.routers\.([^.]+)\.rule$/i)?.[1] ?? [],
-  );
-  return routers.flatMap((router) => {
+  const label = (name: string) => labelOf(one, name);
+  return routersOf(one).flatMap((router) => {
     const of = (name: string) =>
       label(`traefik.http.routers.${router}.${name}`);
     const start = `traefik.http.routers.${router}.`.toLowerCase();
@@ -135,13 +144,15 @@ function routesOf(one: Reachable): Route[] {
 }
 
 /**
- * The network in which Traefik finds a new app. Empty when it needs none, and undefined when the only
- * one left is that of the den or of Komodo.
+ * The network in which Traefik finds a new app. Empty when it needs none, and undefined when each one that
+ * is left has something in it that a new app must not reach.
  */
 function findNetworks(
   containers: Reachable[],
-  ofApps: Route[],
+  routes: Route[],
 ): string[] | undefined {
+  // Traefik's own page says nothing about where apps are.
+  const ofApps = routes.filter((one) => !isTraefik(one));
   const forbidden = new Set(
     containers.filter(isGuarded).flatMap(({ networks }) => networks),
   );
@@ -156,19 +167,26 @@ function findNetworks(
         .filter(({ networks }) => networks.includes(network))
         .map(({ app }) => app),
     ).size;
+  // Something without an address is there for Traefik alone, such as a way to control Docker.
+  const isForApps = (network: string) =>
+    containers
+      .filter(({ networks }) => networks.includes(network))
+      .every((one) => isTraefik(one) || routersOf(one).length > 0);
 
   const named = ofApps.flatMap(({ network }) => network ?? []);
   // The network that an app has for itself isn't shared.
   const shared = ofApps
     .flatMap(({ networks }) => networks)
     .filter((name) => !builtIn.has(name) && usersOf(name) > 1)
-    .filter((name) => ofTraefik.length === 0 || ofTraefik.includes(name));
+    .filter((name) => ofTraefik.length === 0 || ofTraefik.includes(name))
+    // The first of several with the same number of apps wins.
+    .toSorted((a, b) => Number(isForApps(b)) - Number(isForApps(a)));
   const known = [
     mostCommon(named.filter(isFree)),
     mostCommon(shared.filter(isFree)),
   ];
   const own = ofTraefik
-    .filter(isFree)
+    .filter((name) => isFree(name) && isForApps(name))
     .toSorted((a, b) => usersOf(b) - usersOf(a));
   const [best] = [
     ...known,

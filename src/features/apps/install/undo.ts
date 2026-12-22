@@ -14,6 +14,7 @@ import {
   oneLine,
   refuseBusy,
   refuseDuringConfig,
+  refuseNeeded,
   startFor,
   startSteps,
 } from "./context.ts";
@@ -43,6 +44,7 @@ export function startUndo(
   if (records.get(appId)?.stage === "removing") {
     throw new Problem(`${app.name} is being removed. Finish that first.`, 409);
   }
+  refuseNeeded(context, { id: appId, title: app.name });
   const note = records.offered(app);
   const offer = note && records.describeUndo(app, note);
   if (!note?.images || !offer || offer.id !== seen) {
@@ -140,6 +142,7 @@ async function undo(
     progress.step(`Stopping ${app.name}`);
     // In one go with the hold, because config that began during the check could start the app again.
     refuseDuringConfig(context);
+    refuseNeeded(context, { id: app.id, title: app.name });
     change({ isDown: true });
     // Also when it was down before, because something else may have started it since.
     await installs.takeDown(app.id);

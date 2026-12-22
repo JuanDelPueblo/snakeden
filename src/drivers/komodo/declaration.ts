@@ -28,6 +28,8 @@ function readToml(text: string): Table {
  */
 export function secretProblem(value: string): string | undefined {
   if (/['$\\]/.test(value)) return "Leave out ', $ and \\.";
+  // Komodo looks for the name of another password between these.
+  if (/\[\[|\]\]/.test(value)) return "Leave out [[ and ]].";
   if (value.includes(" #")) return "Leave out the space before #.";
   if (value.trim() !== value) {
     return "Leave out the spaces at the start and the end.";
@@ -106,16 +108,25 @@ export function addDeclaration(
   const start = text === "" ? "" : text.endsWith("\n") ? "\n" : "\n\n";
   const next = `${text}${start}${block}`;
   const [added] = declaredApps(block);
-  return added && isSameBesides(next, text, added.name) ? next : undefined;
+  const others = declaredApps(text);
+  if (!added || others.some(({ name }) => name === added.name)) {
+    return undefined;
+  }
+  return isSameBesides(next, text, others.length) ? next : undefined;
 }
 
 /**
- * Takes the entry of an app out of the text of a file and leaves the rest as it is, byte for byte.
- * Undefined when that can't be proven, for example because the entry is written in an unusual way.
+ * Takes the one entry that `isWanted` out of the text of a file and leaves the rest as it is, byte for byte.
+ * Undefined when that can't be proven, for example because the entry is written in an unusual way, or when
+ * there are several.
  */
-export function cutDeclaration(text: string, name: string): string | undefined {
-  const index = declaredApps(text).findIndex((one) => one.name === name);
-  if (index < 0) return undefined;
+export function cutDeclaration(
+  text: string,
+  isWanted: (entry: Declaration) => boolean,
+): string | undefined {
+  const entries = declaredApps(text);
+  const index = entries.findIndex(isWanted);
+  if (index < 0 || entries.filter(isWanted).length > 1) return undefined;
   const headers = findHeaders(text);
   const starts = headers.filter(({ key }) => key === "[[stack]]");
   const start = starts[index]?.at;
@@ -137,15 +148,15 @@ export function cutDeclaration(text: string, name: string): string | undefined {
     before = before.replace(/\n(?:[ \t]*\r?\n)+$/, "\n");
   }
   const next = before + text.slice(end);
-  return isSameBesides(text, next, name) ? next : undefined;
+  return isSameBesides(text, next, index) ? next : undefined;
 }
 
-/** Whether a file reads like another one that has exactly one more entry, the one of this app. */
-function isSameBesides(more: string, less: string, name: string): boolean {
+/** Whether `more` reads like `less` with exactly one more entry, the one at this place in its list. */
+function isSameBesides(more: string, less: string, index: number): boolean {
   try {
     const [a, b] = [readToml(more), readToml(less)];
     const [all, others] = [listOf(a, "stack"), listOf(b, "stack")];
-    const rest = all.filter((one) => one.name !== name);
+    const rest = all.filter((_, at) => at !== index);
     delete a.stack;
     delete b.stack;
     return (

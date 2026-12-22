@@ -65,6 +65,18 @@ export function refuseDuringConfig({ den }: Context): void {
   }
 }
 
+/** Asked again right before something is taken down, because a system can say so only then. */
+export function refuseNeeded(
+  { den }: Context,
+  { id, title }: { id: string; title: string },
+): void {
+  if (!den.state.isNeeded(id)) return;
+  throw new Problem(
+    `${title} can't be stopped here, because SnakeDen or other apps need it.`,
+    409,
+  );
+}
+
 export function needRecord({ records }: Context, id: string): AppRecord {
   const record = records.get(id);
   if (!record) throw new Problem("There's nothing left of this app.", 404);

@@ -15,6 +15,7 @@ import {
   isLost,
   isPassing,
   plainText,
+  QuotedProblem,
   requestProblem,
   statusOf,
 } from "./api.ts";
@@ -533,10 +534,12 @@ function updateProblem(update: Types.Update): Problem {
       409,
     );
   }
-  return new Problem(
-    usefulPart(text) ||
-      "Komodo gave no reason. Look for this change on the Komodo page.",
-  );
+  const reason = usefulPart(text);
+  return reason
+    ? new QuotedProblem(reason)
+    : new Problem(
+        "Komodo gave no reason. Look for this change on the Komodo page.",
+      );
 }
 
 /** Finds the lines of a long command log that say what went wrong. */

@@ -18,6 +18,11 @@ const registry = "127.0.0.1:25055";
 const clockImage = `${registry}/dentest-clock:latest`;
 const project = "dentest-komodo";
 const password = "only-for-tests";
+/**
+ * Where Komodo keeps its copies of the files from Git. As in Komodo's own setup, the machine has them at the
+ * same path, so that a container can be given one of them.
+ */
+export const peripheryFiles = "/tmp/dentest-periphery";
 
 const infrastructure = `
 services:
@@ -60,7 +65,9 @@ services:
       PERIPHERY_CONNECT_AS: home
       PERIPHERY_CORE_PUBLIC_KEYS: file:/config/keys/core.pub
       PERIPHERY_INCLUDE_DISK_MOUNTS: /etc/hostname
+      PERIPHERY_ROOT_DIRECTORY: ${peripheryFiles}
     volumes:
+      - ${peripheryFiles}:${peripheryFiles}
       - keys:/config/keys
       - /var/run/docker.sock:/var/run/docker.sock
       - /proc:/proc
@@ -274,6 +281,10 @@ export async function stopKomodo(): Promise<void> {
   for (const id of networks.filter(Boolean)) {
     await $`docker network rm ${id}`.quiet().nothrow();
   }
+  // They belong to root.
+  await $`docker run --rm -v /tmp:/host ${image} rm -rf ${peripheryFiles.replace("/tmp", "/host")}`
+    .quiet()
+    .nothrow();
   const shelves = (
     await $`docker images --filter reference=${shelfImage} --format ${"{{.Repository}}:{{.Tag}}"}`.text()
   ).split("\n");
