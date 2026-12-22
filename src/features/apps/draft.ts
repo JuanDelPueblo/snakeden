@@ -13,17 +13,19 @@ import type { SettingsFile } from "./settings-api.ts";
 export type Draft = {
   /** The file in Git that this will be compared with and replaces. */
   git: SettingsFile;
-  /** The text itself, or the rows of a form that was read from `start`. */
-  edit:
-    | { by: "text"; text: string }
-    | { by: "form"; start: string; form: ComposeForm; rows: Rows };
+  /**
+   * The text itself, with the form that it came from while nobody has typed in it. Or the rows of a form
+   * that was read from `start`.
+   */
+  edit: { by: "text"; text: string; form?: FormEdit } | FormEdit;
 };
+type FormEdit = { by: "form"; start: string; form: ComposeForm; rows: Rows };
 
 export function openDraft(git: SettingsFile): Draft {
   return { git, edit: editForm(git.text) ?? { by: "text", text: git.text } };
 }
 
-function editForm(start: string): Draft["edit"] | undefined {
+function editForm(start: string): FormEdit | undefined {
   const form = readForm(start);
   if (!form || form.parts.every(isClosed)) return undefined;
   const rows: Rows = {};
@@ -72,13 +74,17 @@ export const isChanged = (draft: Draft) =>
 /** Undefined while a row is wrong in a way that the text can't show. */
 export function toText(draft: Draft): Draft | undefined {
   const text = textOf(draft);
-  return text === undefined
-    ? undefined
-    : { ...draft, edit: { by: "text", text } };
+  if (text === undefined) return undefined;
+  const form = draft.edit.by === "form" ? draft.edit : draft.edit.form;
+  return { ...draft, edit: { by: "text", text, form } };
 }
 
 /** Undefined when the text can't be shown as a form. */
 export function toForm(draft: Draft): Draft | undefined {
+  // The form still knows which rows differ from Git. One that is read anew from this text wouldn't.
+  if (draft.edit.by === "text" && draft.edit.form) {
+    return { ...draft, edit: draft.edit.form };
+  }
   const text = textOf(draft);
   const edit = text === undefined ? undefined : editForm(text);
   return edit && { ...draft, edit };
@@ -219,11 +225,7 @@ export function rebase(draft: Draft, git: SettingsFile): Draft {
   const { edit } = draft;
   const next = editForm(git.text);
   // Rows that were read from a text of one's own don't say what was different in Git.
-  if (
-    edit.by !== "form" ||
-    edit.start !== draft.git.text ||
-    next?.by !== "form"
-  ) {
+  if (edit.by !== "form" || edit.start !== draft.git.text || !next) {
     return whole;
   }
   const rows: Rows = { ...next.rows };
@@ -241,6 +243,12 @@ export function rebase(draft: Draft, git: SettingsFile): Draft {
   return text !== undefined && textOf(rebased) === undefined ? whole : rebased;
 }
 
+/** Whether `rebase` keeps the whole text, and so takes back what somebody else has changed. */
+export function takesBack(draft: Draft, git: SettingsFile): boolean {
+  const { edit } = rebase(draft, git);
+  return (edit.by === "form" ? edit.start : edit.text) !== git.text;
+}
+
 function rebaseRows(old: Row[], mine: Row[], theirs: Row[], kind: Kind): Row[] {
   /** What a row is about, which stays the same when its value changes. */
   const about = (row: Row) => (kind === "settings" ? row.left : row.right);
@@ -253,7 +261,10 @@ function rebaseRows(old: Row[], mine: Row[], theirs: Row[], kind: Kind): Row[] {
   const pairs = new Map<Row, Row>();
   const paired = new Set<Row>();
   const isSame = (a: Row, b: Row) => a.left === b.left && a.right === b.right;
-  for (const fits of [isSame, (a: Row, b: Row) => about(a) === about(b)]) {
+  const rules = [isSame, (a: Row, b: Row) => about(a) === about(b)];
+  // A folder that leads to another place in the app by now is still the same one, with its options.
+  if (kind === "folders") rules.push((a, b) => a.left === b.left);
+  for (const fits of rules) {
     for (const row of theirs) {
       if (pairs.has(row)) continue;
       const before = old.find((one) => !paired.has(one) && fits(one, row));
