@@ -29,7 +29,7 @@ A screen does not deal with lost connections. The shell says that the connection
 ## Change something
 
 - `useAction(path)` is for a plain button. It gives `run(body)` and `pending`, and shows a toast when the den refuses.
-- `confirm({ title, action, run })` asks first. Pass `run` a plain `send(path, body)`. The dialog waits for it and shows its problem.
+- `confirm({ title, action, run })` asks first. An app is asked about when the action interrupts it while it runs, so starting never asks. Pass `run` a plain `send(path, body)`. The dialog waits for it and shows its problem.
 - `send(path, body)` is for everything else. It throws a `Problem` with a sentence for people.
 
 When the reply is an operation, a toast tells how it ended, whatever screen the person is on. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `OperationProgress` to show the steps, and disable the buttons meanwhile.
@@ -61,6 +61,8 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 - Screens work from 320 px wide. The sidebar gives way to the bottom bar below 768 px. Check long names and 200% zoom.
 - Everything works with the keyboard. A button with only an icon has an `aria-label` that names what it acts on.
 
+A panel that stays open next to the page, like the logs of an app, sets the CSS variable `--docked-panel` on the root element to its width. The shell then leaves that room free.
+
 The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `src/web/components/mark.tsx` and run `bun scripts/make-icons.ts`.
 
 ## Write text
@@ -70,7 +72,7 @@ The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `s
 - Name a button with a verb and an object: "Restart app". In a row of actions for one named thing the verb is enough, if the accessible name has the object.
 - Start a toast with the fact and add one useful detail: "Jellyfin restarted", "Took 12 sec."
 - In an error, say what failed and the one thing to do. Do not list causes.
-- Ask a question in a dialog and let the button name the action: "Stop Jellyfin?", "Stop app". Add a sentence only when the action cannot be undone.
+- Ask a question in a dialog and let the button name the action: "Stop Jellyfin?", "Stop app". Add a sentence only when the action cannot be undone or takes something else along.
 - In an empty state, say that it is empty and offer the action that fills it, if there is one.
 - Describe a setting in one sentence.
 - Do not reassure, and do not explain how things work inside.
@@ -86,3 +88,14 @@ While developing, the service worker runs but keeps nothing. Use `bun run build`
 ## Tests in a browser
 
 `bun run test:e2e` starts its own servers with the sample system and runs `e2e` on a desktop and a phone size. The tests for offline use and updates run against the built app. Install the browser once with `bunx playwright install chromium`.
+
+## The logs of an app
+
+An app can write hundreds of lines per second, so the log view follows four rules:
+
+- New lines are drawn five times per second at most, however many messages arrive.
+- Lines are kept in chunks of a hundred. New lines only change the last chunk, and the browser skips the chunks that are out of sight. A list that draws only the visible lines would be a little faster, but the browser's own search and text selection would miss the rest.
+- The page keeps the newest 5,000 lines. While a person reads further up, the page does not change at all. New lines wait outside, also 5,000 at most.
+- A log line has no number. After a lost connection, the page asks for the last lines again and leaves out the ones it has, by time, service and text.
+
+`bun scripts/measure-logs.ts` builds the app and measures the log view with 500 new lines per second, on a desktop and on a phone with a processor that is four times slower. Pass another number of lines as the first argument.
