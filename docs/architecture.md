@@ -213,6 +213,15 @@ A browser finds itself in the list of devices with `deviceId(subscription.endpoi
 
 `DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file and at `vapid.json`. To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite` and start the den.
 
+When a new version changes the tables, it first writes `backup/snakeden-before-update.sqlite`. That file stays until another version changes the tables again. An older version of SnakeDen refuses a database that a newer one has changed. To go back to it:
+
+1. Stop the den.
+2. Delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`.
+3. Copy `backup/snakeden-before-update.sqlite` to `snakeden.sqlite`.
+4. Deploy the older version with `bun run deploy COMMIT_ID`.
+
+The history and the notifications from after the update are lost. The daily backup may already have the new tables, so it does not help here.
+
 To change the tables, add an entry to the end of `migrations` in `src/core/database.ts`.
 
 ## The image

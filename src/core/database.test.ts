@@ -42,3 +42,39 @@ test("the backup is one complete file, replaced after a day", () => {
   database.close();
   rmSync(folder, { recursive: true });
 });
+
+test("the database from before an update stays until the next update", () => {
+  const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
+  const kept = join(folder, "backup", "snakeden-before-update.sqlite");
+  const versionOf = (path: string) => {
+    using copy = new Database(path, { readonly: true });
+    return copy.query("PRAGMA user_version").get();
+  };
+  openDatabase(folder).close();
+  // There is nothing to go back to from the first version.
+  expect(readdirSync(folder)).not.toContain("backup");
+
+  // This is what the first version wrote.
+  rmSync(join(folder, "snakeden.sqlite"));
+  const old = new Database(join(folder, "snakeden.sqlite"));
+  old.run(`CREATE TABLE operations (
+    id TEXT PRIMARY KEY,
+    target_kind TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    operation TEXT NOT NULL
+  ) STRICT`);
+  old.run("PRAGMA user_version = 1");
+  old.close();
+
+  const database = openDatabase(folder);
+  backUpDaily(database, folder);
+  database.close();
+  expect(versionOf(join(folder, "snakeden.sqlite"))).not.toEqual({
+    user_version: 1,
+  });
+  expect(versionOf(kept)).toEqual({ user_version: 1 });
+  openDatabase(folder).close();
+  expect(versionOf(kept)).toEqual({ user_version: 1 });
+  rmSync(folder, { recursive: true });
+});
