@@ -181,6 +181,7 @@ export function komodoDriver(
     async checkConfig(sync) {
       try {
         await refreshSync(sync);
+        reader.configChecked(sync);
       } finally {
         readSoon("config");
       }
@@ -199,6 +200,7 @@ export function komodoDriver(
           () => client.execute("RunSync", { sync }),
           `Couldn't apply ${readableName(sync)}.`,
         );
+        reader.configChecked(sync);
       } finally {
         parts.forEach(readSoon);
       }

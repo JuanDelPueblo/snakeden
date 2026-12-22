@@ -20,6 +20,7 @@ export function activityApi({ operations }: Den): Api {
             before: query.get("before") ?? undefined,
             targetId: query.get("target") ?? undefined,
             targetKind,
+            failed: query.has("failed"),
           }),
         );
       },

@@ -36,6 +36,20 @@ export function configApi({ state, operations }: Den): Api {
             409,
           );
         }
+        // Between the look and the click, a commit can add a change that removes something.
+        const seen = new Set(
+          (Array.isArray(body.seen) ? body.seen : []).map(
+            (change) => `${change?.kind} ${change?.id}`,
+          ),
+        );
+        if (
+          !source.changes.every(({ id, kind }) => seen.has(`${kind} ${id}`))
+        ) {
+          throw new Problem(
+            "There are other changes by now. Look at them, then apply again.",
+            409,
+          );
+        }
         const operation = operations.start(
           {
             title: `Apply changes from ${source.name}`,

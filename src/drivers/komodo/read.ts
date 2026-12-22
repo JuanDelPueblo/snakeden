@@ -11,6 +11,7 @@ import {
   type KnownApp,
 } from "./apps.ts";
 import { translateAutomations } from "./automations.ts";
+import { lastFailure } from "./changes.ts";
 import { type ConfigNames, translateSync } from "./config.ts";
 import type { Labels } from "./labels.ts";
 
@@ -34,6 +35,9 @@ export function createReader(
   let automations: Automation[] = [];
   let servers: Types.ServerListItem[] = [];
   const appsByKomodoId = new Map<string, { id: string; name: string }>();
+  /** Why the last run of an automation failed, by its id and the time of that run. */
+  const failures = new Map<string, string | undefined>();
+  const checkedAt = new Map<string, string>();
 
   /** What each server's Docker had when it last answered, by server id. */
   const remembered = new Map<
@@ -362,7 +366,33 @@ export function createReader(
       ...translateAutomations("procedure", procedures, fullProcedures),
       ...translateAutomations("action", actions, fullActions),
     ];
+    await readFailures([...procedures, ...actions]);
     return automations;
+  }
+
+  /** The list only says that a run failed. The reason is in the record of the run. */
+  async function readFailures(items: { id: string; name: string }[]) {
+    const known = new Map(failures);
+    failures.clear();
+    const failed = automations.filter(({ lastRun }) => !lastRun?.succeeded);
+    await inTurns(failed, async ({ id, lastRun }) => {
+      if (!lastRun) return;
+      const key = `${id} ${lastRun.at}`;
+      const [kind, name] = id.split(/\/(.*)/s);
+      const type = kind === "action" ? "Action" : "Procedure";
+      const item = items.find((one) => one.name === name);
+      try {
+        failures.set(
+          key,
+          known.has(key) || !item
+            ? known.get(key)
+            : await lastFailure(client, type, item.id),
+        );
+      } catch {
+        // The next look tries again. The rest of the list is worth showing without it.
+      }
+      lastRun.problem = failures.get(key);
+    });
   }
 
   async function readConfigSources() {
@@ -375,13 +405,20 @@ export function createReader(
     };
     return syncs
       .filter(({ template }) => !template)
-      .map((sync) => translateSync(sync, names));
+      .map((sync) => ({
+        ...translateSync(sync, names),
+        checkedAt: checkedAt.get(sync.name),
+      }));
   }
 
   return {
     apps: readApps,
     automations: readAutomations,
     configSources: readConfigSources,
+    /** Komodo doesn't say when it last asked Git, so this counts only the times that the den knows. */
+    configChecked(sync: string) {
+      checkedAt.set(sync, new Date().toISOString());
+    },
     knownApps: () => apps,
     automationName(id: string) {
       const found = automations.find((automation) => automation.id === id);

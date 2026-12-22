@@ -7,6 +7,8 @@
  * ever asks for a script that an update has removed.
  */
 
+import { listenForPush } from "@/features/notifications/push-worker.ts";
+
 type Extendable = { waitUntil: (work: Promise<unknown>) => void };
 type Fetching = Extendable & {
   request: Request;
@@ -62,6 +64,8 @@ worker.addEventListener("fetch", (event) => {
   const key = request.mode === "navigate" ? "/" : pathname;
   event.respondWith(answer(request, key));
 });
+
+listenForPush();
 
 async function install() {
   if (!app) return;

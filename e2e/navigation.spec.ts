@@ -73,6 +73,9 @@ test("no page scrolls sideways, even at 200% zoom", async ({
     "/storage",
     "/vms",
     "/machines/home-server",
+    "/automations",
+    "/config",
+    "/activity",
     "/settings",
     "/dev/components",
   ]) {

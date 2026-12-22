@@ -238,12 +238,17 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
         name: "Nightly restart",
         schedule: "Every day at 04:00",
         nextRunAt: expect.stringContaining("T04:00:00"),
+        disruptive: true,
       }),
     );
     expect(den.state.automations).toContainEqual(
       expect.objectContaining({
         id: "action/check-certificates",
-        lastRun: { at: expect.any(String), succeeded: false },
+        lastRun: {
+          at: expect.any(String),
+          succeeded: false,
+          problem: "The certificate ends in 3 days",
+        },
       }),
     );
 
@@ -295,6 +300,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       await problemOf(den.driver.applyConfig("home-config", commit, steps())),
     ).toStartWith("Git has newer changes.");
     await den.driver.checkConfig("home-config");
+    expect(source()?.checkedAt).toBeDefined();
     await until("the variable", async () =>
       Boolean(
         source()?.changes.some(({ title }) => title === "Variable COLOUR"),

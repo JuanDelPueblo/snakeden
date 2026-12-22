@@ -11,6 +11,9 @@ const sample = (port: number) => ({
   DEN_SESSION_KEY: "only for tests, never for a real homelab",
   DEN_DATA: `.data/e2e-${port}`,
   SAMPLE: "homelab",
+  // Nothing listens there, so the notifications for made-up devices never leave this computer.
+  HTTPS_PROXY: "http://127.0.0.1:9",
+  https_proxy: "http://127.0.0.1:9",
 });
 
 export default defineConfig({

@@ -79,10 +79,13 @@ export class Operations {
     before,
     targetId,
     targetKind,
+    failed = false,
   }: {
     before?: string;
     targetId?: string;
     targetKind?: TargetKind;
+    /** Only those that failed or were interrupted. */
+    failed?: boolean;
   }): { operations: Operation[]; more: boolean } {
     const rows = this.database
       .query<Row, Record<string, string | number | null>>(
@@ -90,12 +93,14 @@ export class Operations {
         WHERE ($before IS NULL OR id < $before)
           AND ($targetId IS NULL OR target_id = $targetId)
           AND ($targetKind IS NULL OR target_kind = $targetKind)
+          AND ($failed = 0 OR status IN ('failed', 'interrupted'))
         ORDER BY id DESC LIMIT $limit`,
       )
       .all({
         before: before ?? null,
         targetId: targetId ?? null,
         targetKind: targetKind ?? null,
+        failed: Number(failed),
         limit: pageSize + 1,
       });
     return {

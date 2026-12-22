@@ -4,12 +4,14 @@ import {
   newerChanges,
   Problem,
   type Report,
+  type TopicEvent,
   type VmsDriver,
 } from "../../core/drivers.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type { AppAction, LogLine, Machine } from "../../core/types.ts";
 import {
   buildHomelab,
+  cleanUpProblem,
   home,
   type Homelab,
   setAppState,
@@ -18,6 +20,7 @@ import {
   withVmActions,
 } from "./homelab.ts";
 import { logLine } from "./logs.ts";
+import { messagesDriver, sampleTopics } from "./messages.ts";
 
 /**
  * A pretend homelab for development and tests. `pace` stretches or shortens every wait, so that
@@ -26,12 +29,22 @@ import { logLine } from "./logs.ts";
 export function sampleHomelab(
   kind: SampleKind,
   pace = 1,
-): { machines: Pick<Machine, "id" | "name">[]; drivers: Driver[] } {
+  receive: (event: TopicEvent) => void = () => {},
+): {
+  machines: Pick<Machine, "id" | "name">[];
+  drivers: Driver[];
+  topics: string[];
+} {
   const homelab = buildHomelab(kind);
   const wait = (ms: number) => Bun.sleep(ms * pace);
   return {
     machines: homelab.machines.map(({ id, name }) => ({ id, name })),
-    drivers: [appsDriver(homelab, wait), storageDriver(homelab, wait)],
+    drivers: [
+      appsDriver(homelab, wait),
+      storageDriver(homelab, wait),
+      ...(kind === "empty" ? [] : [messagesDriver(kind, receive, wait)]),
+    ],
+    topics: kind === "empty" ? [] : sampleTopics,
   };
 }
 
@@ -170,17 +183,18 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
       automation.lastRun = {
         at: new Date().toISOString(),
         succeeded: !fails,
+        problem: fails ? cleanUpProblem : undefined,
       };
       reportAutomations();
       if (fails) {
-        throw new Problem(
-          "Workshop server is offline, so its old images are still there. Turn it on and run this again.",
-        );
+        throw new Problem(cleanUpProblem);
       }
     },
 
-    async checkConfig() {
+    async checkConfig(sourceId) {
       await wait(1200);
+      const source = homelab.configSources.find((one) => one.id === sourceId);
+      if (source) source.checkedAt = new Date().toISOString();
       reportConfig();
     },
 
@@ -190,6 +204,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
       progress.step("Looking for newer changes");
       await wait(1000);
       if (source.commit?.id !== commit) throw newerChanges();
+      source.checkedAt = new Date().toISOString();
       for (const change of [...source.changes]) {
         const verb = { add: "Adding", change: "Changing", remove: "Removing" };
         progress.step(`${verb[change.kind]} ${change.title}`);

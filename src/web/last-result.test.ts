@@ -1,0 +1,37 @@
+import { expect, test } from "bun:test";
+import type { Automation, Operation } from "@/core/types.ts";
+import { lastResult } from "@/web/last-result.ts";
+
+const backup: Automation = { id: "backup", name: "Backup", running: false };
+const at = (hour: number) => `2026-05-30T0${hour}:00:00.000Z`;
+
+const run = (
+  status: Operation["status"],
+  finishedAt?: string,
+  problem?: string,
+): Operation => ({
+  id: "1",
+  action: "run",
+  title: "Run Backup",
+  target: { kind: "automation", id: "backup", name: "Backup" },
+  status,
+  steps: [],
+  startedAt: at(1),
+  finishedAt,
+  problem,
+});
+
+test("the newer of a run from here and any other run counts", () => {
+  const worked = { ...backup, lastRun: { at: at(3), succeeded: true } };
+  // Komodo couldn't be reached, so it doesn't know about this run.
+  expect(lastResult(worked, [run("failed", at(4), "No answer.")])).toEqual({
+    at: at(4),
+    succeeded: false,
+    problem: "No answer.",
+  });
+  expect(lastResult(worked, [run("failed", at(2), "No answer.")])).toEqual(
+    worked.lastRun,
+  );
+  expect(lastResult(worked, [run("interrupted")])).toEqual(worked.lastRun);
+  expect(lastResult(backup, [])).toBeUndefined();
+});

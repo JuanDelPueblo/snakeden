@@ -25,7 +25,9 @@ const screens: Record<string, Screen> = {
   "/storage": () => import("@/features/storage/screen.tsx"),
   "/vms/:machine?/:name?": () => import("@/features/vms/screen.tsx"),
   "/automations": () => import("@/features/automations/screen.tsx"),
-  "/activity": () => import("@/features/activity/screen.tsx"),
+  "/activity/:view?": () => import("@/features/activity/screen.tsx"),
+  "/notifications/:id?": () =>
+    import("@/features/notifications/notification-screen.tsx"),
   "/config": () => import("@/features/config/screen.tsx"),
   "/settings": () => import("@/web/settings.tsx"),
 };
@@ -60,7 +62,12 @@ const sections: Section[] = [
   },
   { href: "/vms", label: "VMs", icon: MonitorIcon, needs: "vms" },
   { href: "/automations", label: "Automations", icon: WorkflowIcon },
-  { href: "/activity", label: "Activity", icon: ActivityIcon },
+  {
+    href: "/activity",
+    label: "Activity",
+    icon: ActivityIcon,
+    also: "/notifications",
+  },
 ];
 
 export const settingsSection: Section = {
@@ -84,7 +91,6 @@ export function visibleSections(machines: Machine[] | undefined): Section[] {
 export function isCurrent({ href, also }: Section, path: string): boolean {
   const within = (start: string) =>
     path === start || path.startsWith(`${start}/`);
-  return href === "/"
-    ? path === "/" || (also !== undefined && within(also))
-    : within(href);
+  if (also !== undefined && within(also)) return true;
+  return href === "/" ? path === "/" : within(href);
 }

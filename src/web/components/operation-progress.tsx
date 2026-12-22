@@ -33,28 +33,39 @@ export function OperationProgress({ operation }: { operation: Operation }) {
           )}
         </span>
       </p>
-      {steps.length > 0 && (
-        <ol className="flex flex-col gap-2 pl-0.5">
-          {steps.map((step, index) => (
-            <li key={index} className="flex items-start gap-2">
-              <StepIcon status={step.status} />
-              <span
-                className={cn(
-                  "min-w-0",
-                  step.status !== "running" &&
-                    step.status !== "failed" &&
-                    "text-muted-foreground",
-                )}
-              >
-                {step.title}
-                <span className="sr-only">, {words[step.status]}</span>
-              </span>
-            </li>
-          ))}
-        </ol>
+      <OperationSteps steps={steps} />
+      {/* While it runs, this says that it takes longer than expected. */}
+      {problem && (
+        <ProblemNote level={running ? "warning" : "critical"}>
+          {problem}
+        </ProblemNote>
       )}
-      {problem && <ProblemNote level="critical">{problem}</ProblemNote>}
     </div>
+  );
+}
+
+/** The steps alone, for a place that already names the change. */
+export function OperationSteps({ steps }: Pick<Operation, "steps">) {
+  if (steps.length === 0) return null;
+  return (
+    <ol className="flex flex-col gap-2 pl-0.5">
+      {steps.map((step, index) => (
+        <li key={index} className="flex items-start gap-2">
+          <StepIcon status={step.status} />
+          <span
+            className={cn(
+              "min-w-0",
+              step.status !== "running" &&
+                step.status !== "failed" &&
+                "text-muted-foreground",
+            )}
+          >
+            {step.title}
+            <span className="sr-only">, {words[step.status]}</span>
+          </span>
+        </li>
+      ))}
+    </ol>
   );
 }
 
