@@ -3,7 +3,7 @@ import type { Vm } from "@/core/types.ts";
 import { useAction } from "@/web/api.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
-import { OutdatedNote } from "@/web/components/outdated-note.tsx";
+import { NothingFrom, OutdatedNote } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
@@ -35,9 +35,11 @@ export function VmList() {
           </SectionCard>
         )}
         {vms?.length === 0 && (
-          <div className="rounded-2xl border border-dashed">
-            <EmptyState icon={<MonitorIcon />} title="No VMs" />
-          </div>
+          <NothingFrom capability="vms">
+            <div className="rounded-2xl border border-dashed">
+              <EmptyState icon={<MonitorIcon />} title="No VMs" />
+            </div>
+          </NothingFrom>
         )}
         {groups.map(({ id, name, members }) => (
           <MachineVms key={id} id={id} name={name} vms={members} />

@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { PoolCard } from "./pool-card.tsx";
 import type { Machine } from "@/core/types.ts";
 import { EmptyState } from "@/web/components/notes.tsx";
-import { OutdatedNote } from "@/web/components/outdated-note.tsx";
+import { NothingFrom, OutdatedNote } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { useDen } from "@/web/live.ts";
@@ -25,9 +25,11 @@ export default function StorageScreen() {
       <PageHeader title="Storage" />
       {!pools && <CardSkeleton />}
       {pools?.length === 0 && (
-        <div className="rounded-2xl border border-dashed">
-          <EmptyState icon={<HardDriveIcon />} title="No storage to show" />
-        </div>
+        <NothingFrom capability="storage">
+          <div className="rounded-2xl border border-dashed">
+            <EmptyState icon={<HardDriveIcon />} title="No storage to show" />
+          </div>
+        </NothingFrom>
       )}
       <div className="flex flex-col gap-4">
         {machines
