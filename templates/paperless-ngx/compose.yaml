@@ -12,6 +12,8 @@ services:
       PAPERLESS_TIME_ZONE: "{{time_zone}}"
       PAPERLESS_OCR_LANGUAGE: "{{language}}"
       PAPERLESS_SECRET_KEY: ${SECRET_KEY}
+      # Otherwise it doesn't start on a machine without IPv6.
+      PAPERLESS_BIND_ADDR: 0.0.0.0
       # These two only count until the account exists.
       PAPERLESS_ADMIN_USER: "{{admin_user}}"
       PAPERLESS_ADMIN_PASSWORD: ${ADMIN_PASSWORD}

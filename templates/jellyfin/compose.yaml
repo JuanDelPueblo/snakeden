@@ -11,9 +11,12 @@ services:
       - "{{data}}/cache:/cache"
       - "{{media}}:/media"
     healthcheck:
-      # Jellyfin already answers at /health while it is still starting.
+      # While it is still starting, Jellyfin answers with "Degraded".
       test:
-        ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8096/web/"]
+        [
+          "CMD-SHELL",
+          "curl -fsS http://localhost:8096/health | grep -qx Healthy",
+        ]
       interval: 30s
       timeout: 10s
       retries: 3

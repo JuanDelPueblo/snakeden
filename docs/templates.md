@@ -212,11 +212,12 @@ The image runs as a user that may not write to the folders. Find out which user 
 docker run --rm --entrypoint id example/notes:1.4.2
 ```
 
-**The test says that a network or a port is already in use**
+**An earlier test was interrupted**
 
-An earlier test was interrupted. Remove what it left behind, then start the test again:
+It left its containers and its folder behind. Remove them:
 
 ```bash
 docker compose -p dentest-tpl-notes down --volumes
 docker network rm dentest-tpl-outside
+sudo rm -r /tmp/dentest-tpl-notes-*
 ```
