@@ -4,7 +4,7 @@ import type { Settings } from "../core/settings.ts";
 import type { Machine } from "../core/types.ts";
 import { komodoDriver } from "./komodo/index.ts";
 import { ntfyDriver } from "./ntfy/index.ts";
-import { writeHistory } from "./sample/history.ts";
+import { writeDevices, writeHistory } from "./sample/history.ts";
 import { sampleHomelab } from "./sample/index.ts";
 import { trueNasDriver } from "./truenas/index.ts";
 
@@ -22,7 +22,10 @@ export function connectSystems(
   receive: (event: TopicEvent) => void,
 ): Systems {
   if (settings.sample) {
-    if (settings.sample !== "empty") writeHistory(database, settings.sample);
+    if (settings.sample !== "empty") {
+      writeHistory(database, settings.sample);
+      writeDevices(database);
+    }
     return sampleHomelab(settings.sample, 1, receive);
   }
 

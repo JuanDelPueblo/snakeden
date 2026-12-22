@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Connection } from "@/core/types.ts";
+import { NotificationSettings } from "@/features/notifications/notification-settings.tsx";
+import { leaveDevices } from "@/features/notifications/this-device.ts";
 import { useAction } from "@/web/api.ts";
 import { List } from "@/web/components/list.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
@@ -19,6 +21,7 @@ import { SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
+import { toast } from "@/web/components/ui/toast.tsx";
 import { endSession, useDen } from "@/web/live.ts";
 import { isInstalled, useInstall } from "@/web/pwa.ts";
 import { setTheme, type Theme, useTheme } from "@/web/theme.ts";
@@ -32,6 +35,7 @@ export default function SettingsScreen() {
         <SectionCard title="Theme">
           <ThemePicker />
         </SectionCard>
+        <NotificationSettings />
         <SectionCard title="Connections" padded={false}>
           <Connections />
         </SectionCard>
@@ -46,6 +50,9 @@ export default function SettingsScreen() {
                 variant="outline"
                 disabled={logOut.pending}
                 onClick={async () => {
+                  // Whoever has this browser next must not get messages about the homelab.
+                  const leftOver = await leaveDevices();
+                  if (leftOver) toast.add({ type: "warning", title: leftOver });
                   if (await logOut.run()) endSession();
                 }}
               >

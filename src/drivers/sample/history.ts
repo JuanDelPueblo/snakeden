@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { createECDH, randomBytes } from "node:crypto";
 import type { SampleKind } from "../../core/settings.ts";
 import type { Operation, OperationStep, TargetKind } from "../../core/types.ts";
 
@@ -92,6 +93,49 @@ const past: Past[] = [
 ];
 
 const count = 70;
+
+/**
+ * Browsers that get notifications. Nothing answers at their addresses. The second one is paused, so
+ * the den doesn't even try.
+ */
+export function writeDevices(database: Database): void {
+  const { known } = database
+    .query<{ known: number }, []>("SELECT count(*) AS known FROM push_devices")
+    .get()!;
+  if (known > 0) return;
+  // Made up once, and only good for encrypting messages that nobody can read.
+  const keys = {
+    p256dh: createECDH("prime256v1").generateKeys("base64url"),
+    auth: randomBytes(16).toString("base64url"),
+  };
+  const insert = database.query(
+    `INSERT INTO push_devices (id, name, push, subscription, created_at, problem)
+    VALUES ($id, $name, $push, $subscription, $at, $problem)`,
+  );
+  const devices = [
+    { name: "Chrome on Android", days: 84, push: 1, problem: null },
+    {
+      name: "Kitchen tablet",
+      days: 200,
+      push: 0,
+      problem: "The last notification didn't get through in time.",
+    },
+  ];
+  for (const { name, days, push, problem } of devices) {
+    const id = name.toLowerCase().replaceAll(" ", "-");
+    insert.run({
+      id,
+      name,
+      push,
+      problem,
+      subscription: JSON.stringify({
+        endpoint: `https://push.example.com/${id}`,
+        keys,
+      }),
+      at: Date.now() - days * 24 * hour,
+    });
+  }
+}
 
 /** Gives a new pretend homelab a past, so that lists of what happened aren't empty. */
 export function writeHistory(database: Database, kind: SampleKind): void {
