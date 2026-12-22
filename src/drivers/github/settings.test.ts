@@ -200,6 +200,25 @@ test("settings whose answer got lost count, and a new den knows of them", async 
   expect(saves()).toBe(1);
 });
 
+test("a save that GitHub puts off promises no retry, because none comes", async () => {
+  const { save } = startDriver();
+  github.intercept((name) =>
+    name.startsWith("PUT")
+      ? Promise.resolve(
+          Response.json(
+            { message: "You have exceeded a secondary rate limit." },
+            { status: 403 },
+          ),
+        )
+      : undefined,
+  );
+  await expect(save({ [films]: after })).rejects.toThrow(
+    "GitHub wants fewer requests. Try again in a few minutes.",
+  );
+  await Bun.sleep(100);
+  expect(saves()).toBe(1);
+});
+
 test("an answer that breaks off after the save counts as lost, not as a failure", async () => {
   const { save, until } = startDriver();
   github.intercept((name, go) =>

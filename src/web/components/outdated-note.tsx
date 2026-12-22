@@ -12,12 +12,13 @@ import {
 /** Says that what follows is how it was, and since when. */
 export function OutdatedNote({
   machine,
-  outdated: { reason, seenAt, problem },
+  outdated,
 }: {
   /** Leave it out for what comes from no single machine, such as the list of all apps. */
   machine?: string;
   outdated: Outdated;
 }) {
+  const { reason, problem } = outdated;
   return (
     <ProblemNote
       title={
@@ -26,17 +27,15 @@ export function OutdatedNote({
           : `Couldn't load what is new${machine ? ` on ${machine}` : ""}`
       }
     >
-      {problem}{" "}
-      {seenAt ? (
-        <>
-          This is from <RelativeTime at={seenAt} />.
-        </>
-      ) : (
-        "This may be old."
-      )}
+      {problem} <LastSeen outdated={outdated} />.
     </ProblemNote>
   );
 }
+
+/** The same in words that also fit below a heading. */
+export const LastSeen = ({ outdated: { seenAt } }: { outdated: Outdated }) => (
+  <>Last seen {seenAt ? <RelativeTime at={seenAt} /> : "a while ago"}</>
+);
 
 /** The same for everything that comes with the apps. */
 export function AppsOutdatedNote({ className }: { className?: string }) {
@@ -94,7 +93,7 @@ export function NothingFrom({
       title={
         reason === "offline"
           ? `${name} is offline`
-          : `Couldn't read anything from ${name}`
+          : `Couldn't load anything from ${name}`
       }
     >
       {problem ?? "Check its power and network."}

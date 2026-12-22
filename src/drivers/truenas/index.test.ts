@@ -334,14 +334,16 @@ test("an expired key and a login limit have their own messages", async () => {
   expect(limited.seen.connection?.problem).toContain("too many");
 });
 
-test("a user without enough rights is told so", async () => {
+test("a user without enough rights is told which ones it needs, and no more", async () => {
   const server = startServer();
   server.methods["pool.query"] = () => {
     throw new FakeError("EACCES", "Not authorized");
   };
   const { seen, failed } = startDriver(server);
   await failed();
-  expect(seen.connection?.problem).toContain("full admin rights");
+  expect(seen.connection?.problem).toContain(
+    "Give it the roles Readonly Admin and VM Write",
+  );
 });
 
 test("a changed certificate stops the driver before it sends the key", async () => {

@@ -539,7 +539,7 @@ test("a wrong token, missing rights and a missing repository are explained", asy
     ),
   );
   expect((await startDriver().connection())?.problem).toContain(
-    "fewer requests",
+    "SnakeDen asks again in a few minutes",
   );
   // The second limit has no such header, only its text.
   github.intercept(() =>
@@ -551,6 +551,6 @@ test("a wrong token, missing rights and a missing repository are explained", asy
     ),
   );
   expect((await startDriver().connection())?.problem).toContain(
-    "fewer requests",
+    "SnakeDen asks again in a few minutes",
   );
 });

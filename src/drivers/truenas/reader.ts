@@ -203,7 +203,7 @@ export function createReader(
           if (sessionEnded(error)) throw new ConnectionLost();
           if (error instanceof RpcError && error.errname === "EACCES") {
             throw new LoginRefused(
-              `The user "${username}" isn't allowed to read everything on ${machine.name}. Give it full admin rights on the TrueNAS page.`,
+              `The user "${username}" isn't allowed to read everything on ${machine.name}. Give it the roles Readonly Admin and VM Write in TrueNAS.`,
             );
           }
           const since = failed.get(name)?.since ?? new Date().toISOString();

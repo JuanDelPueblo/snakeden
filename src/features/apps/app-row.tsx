@@ -22,7 +22,14 @@ import {
 } from "@/web/components/ui/dropdown-menu.tsx";
 import { open } from "@/web/navigation.ts";
 import { appPath } from "@/web/paths.ts";
-import { actionsOf, actionWords, useAppChange } from "./actions.ts";
+import { useAppsOutdated } from "@/web/problems.ts";
+import {
+  actionsOf,
+  actionWords,
+  settingsWords,
+  useAppChange,
+  usesSettings,
+} from "./actions.ts";
 import { nextUpdate, updateLabel } from "./describe.ts";
 import { Marked } from "./marked.tsx";
 import { Versions } from "./updates.tsx";
@@ -48,17 +55,21 @@ export function AppRow({
   const machineName = machine?.name ?? app.machineId;
   const isOffline = machine?.online === false;
   const actions = actionsOf(app);
-  const { icon: UpdateIcon } = actionWords.update;
+  const hasNewSettings = usesSettings(app);
+  const { verb: updateVerb, icon: UpdateIcon } = hasNewSettings
+    ? settingsWords
+    : actionWords.update;
   const update = nextUpdate(app) ?? app.updates?.[0];
 
-  const isQuiet = app.state === "running" && !operation && !isOffline;
+  const isOld = useAppsOutdated() !== undefined;
+  const isQuiet = app.state === "running" && !operation && !isOffline && !isOld;
   const state = operation ? (
     <span className="inline-flex items-center gap-1.5 text-muted-foreground">
       <Spinner className="text-primary" />
       {doing(operation)}
     </span>
   ) : (
-    <StateBadge state={app.state} isOffline={isOffline} />
+    <StateBadge state={app.state} isOffline={isOffline} isOld={isOld} />
   );
 
   return (
@@ -114,11 +125,15 @@ export function AppRow({
                 size="sm"
                 disabled={disabled}
                 focusableWhenDisabled
-                aria-label={`Update ${app.name}`}
+                aria-label={
+                  hasNewSettings
+                    ? `Use the new settings of ${app.name}`
+                    : `Update ${app.name}`
+                }
                 onClick={() => change("update")}
               >
                 <UpdateIcon />
-                <span className="max-[25rem]:hidden">Update</span>
+                <span className="max-[25rem]:hidden">{updateVerb}</span>
               </Button>
             ) : (
               <span className="text-muted-foreground">{updateLabel(app)}</span>
@@ -152,6 +167,7 @@ export function AppRow({
               </DropdownMenuItem>
               {actions.length > 0 && <DropdownMenuSeparator />}
               {actions.map((action) => {
+                const isSettings = action === "update" && hasNewSettings;
                 const { verb, icon: Icon } = actionWords[action];
                 return (
                   <DropdownMenuItem
@@ -159,8 +175,8 @@ export function AppRow({
                     disabled={disabled}
                     onClick={() => change(action)}
                   >
-                    <Icon />
-                    {verb} app
+                    {isSettings ? <UpdateIcon /> : <Icon />}
+                    {isSettings ? settingsWords.label : `${verb} app`}
                   </DropdownMenuItem>
                 );
               })}
