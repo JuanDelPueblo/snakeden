@@ -120,6 +120,7 @@ test("a failed backup says why, without the code", () => {
       text: "Wrong password for the repository.",
       since: "2026-06-15T04:00:00.000Z",
       sameAs: "CloudBackupTaskFailed/3",
+      failedAt: now - 8 * hours,
     },
   ]);
 });
@@ -153,6 +154,29 @@ test("a task that never runs is reported once two runs should have happened", ()
   expect(check(never, watch, now + 20 * hours)).toEqual([]);
   expect(check(never, watch, now + 41 * hours)[0]?.title).toBe(
     'Cloud backup "Photos" never ran',
+  );
+});
+
+test("a task that was off, or had another schedule, missed nothing during that time", () => {
+  const job = { state: "SUCCESS", time_started: ago(40 * days) };
+  const monthly = { ...nightly, dom: "1", month: "1" };
+  for (const changes of [{ enabled: false }, { schedule: monthly }]) {
+    const watch = createTaskWatch();
+    expect(check({ cloudBackups: [cloud(job, changes)] }, watch)).toEqual([]);
+    const on = { cloudBackups: [cloud(job)] };
+    expect(check(on, watch)).toEqual([]);
+    expect(check(on, watch, now + 20 * hours)).toEqual([]);
+    expect(check(on, watch, now + 41 * hours)[0]?.title).toBe(
+      'Cloud backup "Photos" hasn\'t run for 41 days',
+    );
+  }
+});
+
+test("a schedule that Bun can't read doesn't end the watch on the other tasks", () => {
+  const lastDay = snapshot({ schedule: { ...nightly, dom: "L" } });
+  const running = cloud({ state: "RUNNING", time_started: ago(14 * days) });
+  expect(check({ snapshots: [lastDay], cloudBackups: [running] })).toHaveLength(
+    1,
   );
 });
 

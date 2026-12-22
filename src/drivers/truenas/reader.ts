@@ -72,7 +72,11 @@ export function createReader(
   let titles: Map<string, string> | null = null;
   let copies = new Map<string, "local" | "remote">();
   let pools: Pool[] = [];
+  let disks = new Map<string, DiskReply>();
+  let temperatures: Temperatures = {};
+  let vmDisks = new Map<string, string>();
   let reported: AlertReply[] = [];
+  let dismissals = new Map<string, number>();
   let taskAlerts: TaskAlert[] = [];
   const checkTasks = createTaskWatch();
   const failed = new Map<Part, { reason: string; since: string }>();
@@ -96,58 +100,88 @@ export function createReader(
     },
 
     async storage(call) {
-      const [poolReplies, disks, temperatures, datasets, devices] =
-        await Promise.all([
-          call<PoolReply[]>("pool.query", [
-            [],
-            {
-              select: [
-                "name",
-                "status",
-                "healthy",
-                "status_code",
-                "scan",
-                "topology",
-              ],
+      // One of these can take a minute on a busy machine, or when a disk is dying. That must not hide
+      // what `pool.query` says about the pool.
+      const details = Promise.allSettled([
+        call<Dataset[]>("pool.dataset.query", [
+          [],
+          {
+            extra: {
+              flat: false,
+              properties: datasetProperties,
+              retrieve_user_props: false,
             },
-          ]),
-          call<DiskReply[]>("disk.query", [
-            [],
-            { select: ["name", "model", "size", "type"] },
-          ]),
-          // TrueNAS keeps these for five minutes, so asking doesn't wake sleeping disks more often.
-          call<Temperatures>("disk.temperatures").catch((error: unknown) => {
+          },
+        ]),
+        call<DiskReply[]>("disk.query", [
+          [],
+          { select: ["name", "model", "size", "type"] },
+        ]).then((all) => {
+          disks = new Map(all.map((disk) => [disk.name, disk]));
+        }),
+        // TrueNAS keeps these for five minutes, so asking doesn't wake sleeping disks more often.
+        call<Temperatures>("disk.temperatures")
+          .catch((error: unknown) => {
             if (error instanceof RpcError) return {};
             throw error;
+          })
+          .then((all) => {
+            temperatures = all;
           }),
-          call<Dataset[]>("pool.dataset.query", [
-            [],
-            {
-              extra: {
-                flat: false,
-                properties: datasetProperties,
-                retrieve_user_props: false,
-              },
-            },
-          ]),
-          readVmDisks(call),
-        ]);
+        readVmDisks(call).then((all) => {
+          vmDisks = all;
+        }),
+      ]);
+      const replies = await call<PoolReply[]>("pool.query", [
+        [],
+        {
+          select: [
+            "name",
+            "status",
+            "healthy",
+            "status_code",
+            "scan",
+            "topology",
+          ],
+        },
+      ]);
 
-      const known = new Map(disks.map((disk) => [disk.name, disk]));
-      const roots = new Map(datasets.map((dataset) => [dataset.id, dataset]));
-      pools = poolReplies.map((reply) => {
-        const root = roots.get(reply.name);
-        return {
-          id: `${machine.id}/${reply.name}`,
-          machineId: machine.id,
-          ...translatePool(reply, known, temperatures),
-          usage: root ? poolUsage(root) : { usedBytes: 0, totalBytes: 0 },
-          contents: root
-            ? poolContents(root, machine.id, { vmDisks: devices, copies })
-            : [],
-        };
-      });
-      report({ pools });
+      const show = (datasets: Dataset[]) => {
+        const roots = new Map(datasets.map((dataset) => [dataset.id, dataset]));
+        pools = replies.map((reply) => {
+          const id = `${machine.id}/${reply.name}`;
+          const root = roots.get(reply.name);
+          const translated = translatePool(reply, disks, temperatures);
+          // What TrueNAS doesn't say now stays as it was, such as the size of a pool that can't be opened.
+          const before = pools.find((pool) => pool.id === id);
+          return {
+            id,
+            machineId: machine.id,
+            ...translated,
+            checkedAt:
+              translated.checkedAt === undefined
+                ? before?.checkedAt
+                : translated.checkedAt,
+            usage: root
+              ? poolUsage(root)
+              : (before?.usage ?? { usedBytes: 0, totalBytes: 0 }),
+            contents: root
+              ? poolContents(root, machine.id, { vmDisks, copies })
+              : (before?.contents ?? []),
+          };
+        });
+        report({ pools });
+      };
+      // The first time, the sizes are worth waiting for.
+      if (pools.length > 0) {
+        show([]);
+        reportAlerts();
+      }
+      const [datasets, ...others] = await details;
+      show(datasets.status === "fulfilled" ? datasets.value : []);
+      for (const detail of [datasets, ...others]) {
+        if (detail.status === "rejected") throw detail.reason;
+      }
     },
 
     async vms(call) {
@@ -164,7 +198,18 @@ export function createReader(
           ),
         );
       }
+      const before = new Map(reported.map((alert) => [alert.uuid, alert]));
       reported = await call<AlertReply[]>("alert.list");
+      dismissals = new Map(
+        reported.flatMap(({ uuid, dismissed }) => {
+          if (!dismissed) return [];
+          const at =
+            before.get(uuid)?.dismissed === false
+              ? Date.now()
+              : dismissals.get(uuid);
+          return at === undefined ? [] : [[uuid, at] as const];
+        }),
+      );
     },
   };
 
@@ -224,6 +269,7 @@ export function createReader(
           taskAlerts,
           titles ?? new Map(),
           pools,
+          dismissals,
         ),
         ...[...failed].map(([name, { reason, since }]) => ({
           id: `${source}/unread/${name}`,

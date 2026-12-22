@@ -134,7 +134,14 @@ function Pools({ pools, seen }: { pools: Pool[]; seen: ReactNode }) {
                   />
                 )
               }
-              title={<UsageBar label={pool.name} usage={pool.usage} />}
+              title={
+                // A pool that could not be opened since the den started has no size.
+                pool.usage.totalBytes > 0 ? (
+                  <UsageBar label={pool.name} usage={pool.usage} />
+                ) : (
+                  pool.name
+                )
+              }
             />
           );
         })}
