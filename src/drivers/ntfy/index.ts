@@ -8,6 +8,7 @@ import {
 } from "../../core/drivers.ts";
 import { databaseProblem } from "../../core/database.ts";
 import { logError } from "../../core/log.ts";
+import { certificateProblem } from "../certificates.ts";
 import { type NtfyMessage, translate } from "./messages.ts";
 import { Received } from "./received.ts";
 
@@ -48,7 +49,12 @@ export function ntfyDriver(options: NtfyOptions): Driver {
           const problem =
             error instanceof Problem
               ? error.message
-              : (databaseProblem(error) ?? unreachable);
+              : (databaseProblem(error) ??
+                certificateProblem(
+                  "ntfy",
+                  (error as { code?: unknown }).code,
+                ) ??
+                unreachable);
           report({ connection: { state: "failed", problem } });
         }
         if (Date.now() - startedAt > longestWaitMs) failures = 0;

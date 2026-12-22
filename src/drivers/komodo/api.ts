@@ -1,5 +1,6 @@
 import { KomodoClient, type RequestError } from "komodo_client";
 import { Problem } from "../../core/drivers.ts";
+import { certificateProblem } from "../certificates.ts";
 
 export type Client = ReturnType<typeof KomodoClient>;
 
@@ -64,7 +65,7 @@ export function isRefusal(error: unknown): boolean {
 /** Says why the den can't read from Komodo at all. */
 export function connectionProblem(error: unknown): string {
   if (error instanceof Problem) return error.message;
-  const { status, server, result } = requestError(error);
+  const { status, server, result, error: cause } = requestError(error);
   switch (status) {
     case undefined:
       return "Komodo gave an answer that SnakeDen doesn't understand. Check for an update of SnakeDen.";
@@ -83,7 +84,10 @@ export function connectionProblem(error: unknown): string {
       if (server) {
         return `Komodo has a problem of its own. It says: ${plainText(result?.error ?? "")}`;
       }
-      return "Komodo doesn't answer. Check that it's running and that KOMODO_URL is right.";
+      return (
+        certificateProblem("Komodo", (cause as { code?: unknown })?.code) ??
+        "Komodo doesn't answer. Check that it's running and that KOMODO_URL is right."
+      );
   }
 }
 

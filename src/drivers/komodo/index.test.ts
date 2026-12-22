@@ -1,12 +1,16 @@
 import { expect, spyOn, test } from "bun:test";
+import { makeCertificate } from "../truenas/fake-certificates.ts";
 import { connect } from "./api.ts";
 import type { KnownApp } from "./apps.ts";
 import { changeApp } from "./changes.ts";
 import { komodoDriver } from "./index.ts";
 
 /** What the driver reports first when the server at KOMODO_URL answers everything like this. */
-async function firstReport(answer: () => Response) {
-  using server = Bun.serve({ port: 0, fetch: answer });
+async function firstReport(answer: (() => Response) | Bun.Server<undefined>) {
+  using server =
+    typeof answer === "function"
+      ? Bun.serve({ port: 0, fetch: answer })
+      : answer;
   const stop = new AbortController();
   const { promise, resolve } = Promise.withResolvers<unknown>();
   const run = komodoDriver({
@@ -42,6 +46,18 @@ test("a login page in front of Komodo isn't taken for a wrong key", async () => 
       Response.json({ error: "Invalid", trace: [] }, { status: 401 }),
     ),
   ).toEqual(failed("Komodo doesn't accept the key."));
+});
+
+test("a certificate that isn't trusted isn't called silence", async () => {
+  const { cert, key } = makeCertificate();
+  using server = Bun.serve({
+    port: 0,
+    tls: { cert, key },
+    fetch: () => Response.json({}),
+  });
+  expect(await firstReport(server)).toEqual(
+    failed("The certificate of Komodo isn't trusted."),
+  );
 });
 
 /** A Komodo that answers with what `replies` says about a request, and with "no such thing" otherwise. */
