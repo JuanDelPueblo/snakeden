@@ -21,3 +21,11 @@ url = "https://nas.example.com:444"
 # The SHA-256 fingerprint of the TrueNAS certificate. Leave this out if the
 # certificate comes from a public authority such as Let's Encrypt.
 certificate_sha256 = "00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF"
+
+# A repository on GitHub with your Compose files, in which a bot such as Renovate
+# proposes new versions. It needs GITHUB_TOKEN. docs/architecture.md, "New versions
+# from Git", explains the setup.
+# [github]
+# repo = "example/homelab"
+# The account of the bot, if it isn't "renovate[bot]".
+# bot = "my-bot"
