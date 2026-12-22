@@ -1,0 +1,409 @@
+import type { Database } from "bun:sqlite";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import {
+  type DriverUpdate,
+  gitFile,
+  type ProposedUpdate,
+} from "../../core/drivers.ts";
+import { openTestDatabase } from "../../core/test-database.ts";
+import { fakeGithub, token } from "./fake-github.ts";
+import { githubDriver } from "./index.ts";
+
+const repo = "Example/homelab";
+const compose = (image: string) =>
+  `services:\n  app:\n    image: ${image}\n    restart: always\n`;
+const films = "films/compose.yaml";
+const photos = "photos/compose.yaml";
+
+let github: Awaited<ReturnType<typeof fakeGithub>>;
+let database: Database;
+let stops: (() => Promise<void>)[];
+
+beforeEach(async () => {
+  stops = [];
+  database = openTestDatabase();
+  github = await fakeGithub(repo, {
+    [films]: compose("jellyfin/jellyfin:10.11.4"),
+    [photos]: compose("example/photos:v2.4.1"),
+    "README.md": "Homelab\n",
+  });
+});
+
+afterEach(async () => {
+  for (const stop of stops) await stop();
+  await github.stop();
+});
+
+/** Starts a den's driver. A second one with the same database is the den after a restart. */
+function startDriver(options: { token?: string } = {}) {
+  const driver = githubDriver(
+    {
+      repo,
+      token,
+      bot: "renovate[bot]",
+      database,
+      api: github.api,
+      ...options,
+    },
+    5,
+  );
+  const state: DriverUpdate = {};
+  const stop = new AbortController();
+  const done = driver.run((update) => {
+    Object.assign(state, update);
+  }, stop.signal);
+  const end = async () => {
+    stop.abort();
+    await done;
+  };
+  stops.push(end);
+  const until = async (check: (updates: ProposedUpdate[]) => boolean) => {
+    const limit = Date.now() + 4000;
+    while (!check(state.updates ?? []) || !state.connection) {
+      if (Date.now() > limit) {
+        throw new Error(`Still ${JSON.stringify(state, null, 2)}`);
+      }
+      await Bun.sleep(5);
+    }
+    return state.updates ?? [];
+  };
+  const steps: string[] = [];
+  return {
+    driver,
+    state,
+    until,
+    steps,
+    end,
+    connection: async () => {
+      while (!state.connection) await Bun.sleep(5);
+      return state.connection;
+    },
+    accept: (
+      id: string,
+      commit: string,
+      files = state.updates?.find((one) => one.id === id)?.files ?? [],
+    ) =>
+      driver.acceptUpdate(
+        { id, commit, files },
+        { step: (title) => steps.push(title) },
+      ),
+  };
+}
+
+const proposeFilms = (version = "10.11.5", more = {}) =>
+  github.propose(12, {
+    files: { [films]: compose(`jellyfin/jellyfin:${version}`) },
+    ...more,
+  });
+const id = `${repo}#12`;
+
+test("a proposal is described by its files, whatever it says about itself", async () => {
+  const commit = await proposeFilms("11.0.0", {
+    title: "Update example/photos to v3",
+    body: "### Release Notes\n\n### v11\n\n- New look\n",
+  });
+  const den = startDriver();
+  const [update] = await den.until((all) => all.length > 0);
+  expect(update).toEqual({
+    id,
+    commit,
+    url: "https://github.com/Example/homelab/pull/12",
+    changes: [{ service: "app", from: "10.11.4", to: "11.0.0" }],
+    major: true,
+    hasNotes: true,
+    files: ["example/homelab@main:films/compose.yaml"],
+    images: { app: "jellyfin/jellyfin:11.0.0" },
+  });
+  expect(den.driver.updateNotes(id)).toBe("v11\n\n- New look");
+});
+
+test("only the bot can propose, and only in the repository itself", async () => {
+  await proposeFilms("10.11.5", { author: "someone" });
+  await github.propose(13, {
+    files: { [photos]: compose("example/photos:v2.4.2") },
+    from: "someone/homelab",
+  });
+  // Also from the bot, but not about the version of an app.
+  await github.propose(14, { files: { "README.md": "Home\n" } });
+  const den = startDriver();
+  expect(await den.connection()).toEqual({ state: "connected" });
+  expect(den.state.updates).toEqual([]);
+});
+
+test("what speaks against a proposal is said before anyone tries, and refused again", async () => {
+  const completed = { workflow_id: 1, event: "push", status: "completed" };
+  const cases: [string, () => Promise<string>][] = [
+    [
+      "One of its checks failed.",
+      async () => {
+        const commit = await proposeFilms();
+        github.setRuns(commit, [
+          { ...completed, run_number: 1, conclusion: "success" },
+          { ...completed, run_number: 2, conclusion: "failure" },
+        ]);
+        return commit;
+      },
+    ],
+    [
+      "One of its checks failed.",
+      async () => {
+        const commit = await proposeFilms();
+        github.setStatuses(commit, [{ context: "ci", state: "error" }]);
+        return commit;
+      },
+    ],
+    [
+      "Its checks are still running.",
+      async () => {
+        const commit = await proposeFilms();
+        github.setStatuses(commit, [
+          { context: "renovate/stability-days", state: "pending" },
+        ]);
+        return commit;
+      },
+    ],
+    [
+      "It conflicts with a newer change in Git.",
+      async () => {
+        const commit = await proposeFilms();
+        await github.push("main", {
+          [films]: compose("jellyfin/jellyfin:10.12.0"),
+        });
+        return commit;
+      },
+    ],
+    ["It's still a draft.", () => proposeFilms("10.11.5", { draft: true })],
+    [
+      "It changes more than versions",
+      () =>
+        proposeFilms("10.11.5", {
+          files: {
+            [films]: compose("jellyfin/jellyfin:10.11.5"),
+            "films/setup.sh": "rm -rf /\n",
+          },
+        }),
+    ],
+  ];
+  for (const [problem, propose] of cases) {
+    const commit = await propose();
+    const den = startDriver();
+    const [update] = await den.until((all) => all.length > 0);
+    expect(update?.problem).toStartWith(problem);
+    await expect(den.accept(id, commit)).rejects.toThrow(problem);
+    expect(github.mergeBodies).toEqual([]);
+    await den.end();
+    await github.stop();
+    github = await fakeGithub(repo, {
+      [films]: compose("jellyfin/jellyfin:10.11.4"),
+    });
+  }
+}, 20_000);
+
+test("a check that no list shows still keeps a version out", async () => {
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  github.intercept((name, go) => {
+    if (name !== "GET /pulls/12") return undefined;
+    return go().then(async (response) =>
+      Response.json({
+        ...((await response.json()) as object),
+        mergeable: true,
+        mergeable_state: "unstable",
+      }),
+    );
+  });
+  await expect(den.accept(id, commit)).rejects.toThrow("hasn't passed");
+  expect(github.mergeBodies).toEqual([]);
+});
+
+test("accepting merges exactly the commit that the person saw", async () => {
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  await den.accept(id, commit);
+  expect(den.steps).toEqual([
+    "Checking the new version",
+    "Accepting the new version",
+  ]);
+  expect(github.mergeBodies).toEqual([{ sha: commit, merge_method: "squash" }]);
+  expect(await github.file(films)).toContain("10.11.5");
+  expect(den.state.updates).toMatchObject([{ id, accepted: true }]);
+
+  den.driver.updateArrived(id);
+  expect(den.state.updates).toEqual([]);
+  // The next look at GitHub must not bring it back.
+  const looks = () => github.requests.filter((one) => one === "GET /pulls");
+  while (looks().length < 2) await Bun.sleep(5);
+  await Bun.sleep(100);
+  expect(den.state.updates).toEqual([]);
+});
+
+test("a commit that came after the person looked isn't accepted", async () => {
+  const seen = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  const next = { [films]: compose("jellyfin/jellyfin:10.11.6") };
+  await github.push(12, next);
+  await expect(den.accept(id, seen)).rejects.toThrow("has changed since");
+
+  const [now] = await den.until(([one]) => one?.commit !== seen);
+  const elsewhere = [gitFile(repo, "test", films)];
+  await expect(den.accept(id, now!.commit, elsewhere)).rejects.toThrow(
+    "has changed since",
+  );
+
+  // It can also arrive after the last look and before the merge. Then GitHub refuses.
+  let pushed = false;
+  github.intercept((name, go) => {
+    if (!name.startsWith("PUT") || pushed) return undefined;
+    pushed = true;
+    return github
+      .push(12, { [films]: compose("jellyfin/jellyfin:10.11.7") })
+      .then(go);
+  });
+  await expect(den.accept(id, now!.commit)).rejects.toThrow(
+    "has changed since",
+  );
+  expect(await github.file(films)).toContain("10.11.4");
+  await den.until((all) => all.every(({ accepted }) => !accepted));
+});
+
+test("a merge whose answer got lost counts, and a new den knows of it", async () => {
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  github.intercept((name, go) =>
+    name.startsWith("PUT")
+      ? go().then(() => new Response("Bad gateway", { status: 502 }))
+      : undefined,
+  );
+  await den.accept(id, commit);
+  expect(den.state.updates).toMatchObject([{ id, accepted: true }]);
+  await den.end();
+
+  // Trying again must work without GitHub, because everything it has to do is done.
+  github.intercept(() => Promise.resolve(new Response("", { status: 503 })));
+  const next = startDriver();
+  const [update] = await next.until((all) => all.length > 0);
+  expect(update).toMatchObject({
+    accepted: true,
+    images: { app: "jellyfin/jellyfin:10.11.5" },
+  });
+  await next.accept(id, commit);
+  expect(github.mergeBodies).toHaveLength(1);
+});
+
+test("GitHub that goes silent after the merge is asked again later", async () => {
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  let isSilent = false;
+  github.intercept((name, go) => {
+    const silence = () => new Response("", { status: 503 });
+    if (name.startsWith("PUT")) {
+      isSilent = true;
+      return go().then(silence);
+    }
+    return isSilent ? Promise.resolve(silence()) : undefined;
+  });
+  await expect(den.accept(id, commit)).rejects.toThrow("Check the result");
+  await den.end();
+  isSilent = false;
+  const next = startDriver();
+  await next.until(([update]) => update?.accepted === true);
+});
+
+test("a den that ended during the merge finds out how it went", async () => {
+  const commit = await proposeFilms();
+  await github.propose(13, {
+    files: { [photos]: compose("example/photos:v2.4.2") },
+  });
+  const den = startDriver();
+  const updates = await den.until((all) => all.length === 2);
+  await den.end();
+  // What the den had written when it ended: GitHub merged one, and never heard of the other.
+  for (const update of updates) {
+    database.run("INSERT INTO accepted_updates (id, content) VALUES (?, ?)", [
+      update.id,
+      JSON.stringify({ update }),
+    ]);
+  }
+  await fetch(`${github.api}/repos/${repo}/pulls/12/merge`, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${token}` },
+    body: JSON.stringify({ sha: commit }),
+  });
+  const next = startDriver();
+  const now = await next.until((all) => all.length === 2);
+  expect(now.find((one) => one.id === id)?.accepted).toBe(true);
+  expect(now.find((one) => one.id !== id)?.accepted).toBeUndefined();
+});
+
+test("a version that Git doesn't have anymore stops waiting", async () => {
+  const commit = await proposeFilms();
+  const den = startDriver();
+  await den.until((all) => all.length > 0);
+  await den.accept(id, commit);
+  await den.end();
+  await github.push("main", { [films]: compose("jellyfin/jellyfin:10.11.4") });
+  database.run("UPDATE accepted_updates SET merged_at = 1");
+  const next = startDriver();
+  await next.until(
+    (all) => all.length === 0 && next.state.updates !== undefined,
+  );
+});
+
+test("two versions for one repository can be accepted at the same time", async () => {
+  const first = await proposeFilms();
+  const second = await github.propose(13, {
+    files: { [photos]: compose("example/photos:v2.4.2") },
+  });
+  const den = startDriver();
+  await den.until((all) => all.length === 2);
+  let refused = false;
+  github.intercept((name) => {
+    if (!name.startsWith("PUT") || refused) return undefined;
+    refused = true;
+    return Promise.resolve(
+      Response.json(
+        {
+          message: "Base branch was modified. Review and try the merge again.",
+        },
+        { status: 405 },
+      ),
+    );
+  });
+  await Promise.all([den.accept(id, first), den.accept(`${repo}#13`, second)]);
+  expect(await github.file(films)).toContain("10.11.5");
+  expect(await github.file(photos)).toContain("v2.4.2");
+});
+
+test("a wrong token, missing rights and a missing repository are explained", async () => {
+  const wrong = startDriver({ token: "wrong" });
+  expect((await wrong.connection())?.problem).toContain("GITHUB_TOKEN");
+
+  for (const [status, text] of [
+    [403, "Contents (read and write)"],
+    [404, `can't see ${repo}`],
+    [500, "problem of its own"],
+  ] as const) {
+    github.intercept(() =>
+      Promise.resolve(Response.json({ message: "No" }, { status })),
+    );
+    const den = startDriver();
+    expect((await den.connection())?.problem).toContain(text);
+  }
+
+  github.intercept(() =>
+    Promise.resolve(
+      Response.json(
+        { message: "API rate limit exceeded" },
+        { status: 403, headers: { "x-ratelimit-remaining": "0" } },
+      ),
+    ),
+  );
+  expect((await startDriver().connection())?.problem).toContain(
+    "fewer requests",
+  );
+});

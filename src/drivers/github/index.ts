@@ -1,0 +1,386 @@
+import type { Database } from "bun:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+  gitFile,
+  Problem,
+  type Progress,
+  type ProposedUpdate,
+  type Report,
+  type UpdatesDriver,
+} from "../../core/drivers.ts";
+import { logError } from "../../core/log.ts";
+import { Accepted, type Proposal } from "./accepted.ts";
+import {
+  type Comparison,
+  connect,
+  type Pull,
+  type PullDetails,
+  RequestError,
+  requestProblem,
+} from "./api.ts";
+import { findObjection } from "./checks.ts";
+import { releaseNotes } from "./notes.ts";
+import { type ImageChange, imageChanges, imagesIn } from "./versions.ts";
+
+export type GithubOptions = {
+  /** "owner/name" */
+  repo: string;
+  token: string;
+  /** The account that proposes new versions. Proposals of anyone else are ignored. */
+  bot: string;
+  database: Database;
+  /** Only tests change it. */
+  api?: string;
+};
+
+const readInterval = 5 * 60_000;
+/** Something that isn't finished yet, such as a check, is worth another look sooner. */
+const waitingInterval = 2 * 60_000;
+const longestWait = 5 * 60_000;
+/** GitHub can show a file as it was for a moment after a merge. */
+const settlingTime = 10 * 60_000;
+/** A version changes one line in one or two files. Anything longer isn't one. */
+const mostFiles = 10;
+
+/** What a pull request changes. */
+type Content = {
+  files: string[];
+  changes: ImageChange[];
+  /** It changes versions of images and nothing else. */
+  isPure: boolean;
+};
+
+/** The version that a person agreed to. */
+type Seen = Pick<ProposedUpdate, "id" | "commit" | "files">;
+
+const contentKey = ({ head, base }: Pull) => `${head.sha} ${base.ref}`;
+
+const newerVersion = () =>
+  new Problem(
+    "This version has changed since you looked at it. Look at it and update again.",
+    409,
+  );
+
+export function githubDriver(
+  options: GithubOptions,
+  /** How long to wait between two tries of the same thing. Only tests change this. */
+  pause = 2000,
+): UpdatesDriver {
+  const { repo, bot, api = "https://api.github.com" } = options;
+  const client = connect(api, repo, options.token);
+  const accepted = new Accepted(options.database);
+  /** By id. */
+  let proposals = new Map<string, Proposal>();
+  /** By commit and target branch, which decide everything about it. */
+  let contents = new Map<string, Content>();
+  /** A look at GitHub that began before the end of a merge must not bring back what was merged. */
+  const done = new Set<string>();
+  let report: Report = () => {};
+  let pausing = new AbortController();
+  let isDue = false;
+  function readSoon() {
+    isDue = true;
+    pausing.abort();
+  }
+
+  const idOf = (number: number) => `${repo}#${number}`;
+  const numberOf = (id: string) => Number(id.slice(repo.length + 1));
+
+  const isFromBot = ({ user, head }: Pull) =>
+    user?.login.toLowerCase() === bot.toLowerCase() &&
+    // A copy of the repository belongs to someone else.
+    head.repo?.full_name.toLowerCase() === repo.toLowerCase();
+
+  async function read() {
+    const pulls: Pull[] = [];
+    for (let page = 1; ; page++) {
+      const more = await client.get<Pull[]>(
+        `/pulls?state=open&per_page=100&page=${page}`,
+      );
+      pulls.push(...more);
+      if (more.length < 100) break;
+    }
+    const found = new Map<string, Proposal>();
+    const known = contents;
+    contents = new Map();
+    for (const pull of pulls.filter(isFromBot)) {
+      const content = known.get(contentKey(pull));
+      if (content) contents.set(contentKey(pull), content);
+      const details = await readPull(pull.number);
+      // It may have been merged or changed hands since the list.
+      if (details.state !== "open") continue;
+      const proposal = await describe(details);
+      if (proposal) found.set(proposal.update.id, proposal);
+    }
+    for (const id of done) found.delete(id);
+    proposals = found;
+    await checkAccepted();
+  }
+
+  /** Waits a moment for GitHub to work out whether it can be merged. The first request starts that. */
+  async function readPull(number: number): Promise<PullDetails> {
+    for (let tries = 1; ; tries++) {
+      const pull = await client.get<PullDetails>(`/pulls/${number}`);
+      const isKnown = pull.mergeable !== null || pull.state !== "open";
+      if (isKnown || tries === 4) return pull;
+      await sleep(pause);
+    }
+  }
+
+  /** Undefined when it isn't about the version of an image. */
+  async function describe(pull: PullDetails): Promise<Proposal | undefined> {
+    const { files, changes, isPure } = await readContent(pull);
+    if (changes.length === 0) return undefined;
+    const objection = isPure
+      ? await findObjection(client, pull)
+      : { problem: "It changes more than versions, so look at it first." };
+    const notes = releaseNotes(pull.body);
+    return {
+      notes,
+      update: {
+        id: idOf(pull.number),
+        commit: pull.head.sha,
+        url: pull.html_url,
+        changes: changes.map(({ service, from, to }) => ({
+          service,
+          from,
+          to,
+        })),
+        major: changes.some(({ major }) => major),
+        hasNotes: notes !== undefined,
+        files,
+        images: Object.fromEntries(
+          changes.map(({ service, image }) => [service, image]),
+        ),
+        ...objection,
+      },
+    };
+  }
+
+  async function readContent(pull: Pull): Promise<Content> {
+    const { head, base } = pull;
+    const known = contents.get(contentKey(pull));
+    if (known) return known;
+    const comparison = await client.get<Comparison>(
+      `/compare/${encodeURIComponent(base.ref)}...${head.sha}`,
+    );
+    const changed = comparison.files ?? [];
+    const changes: ImageChange[] = [];
+    let isPure = changed.length <= mostFiles;
+    for (const { filename, status } of changed.slice(0, mostFiles)) {
+      const found =
+        status === "modified" && /\.ya?ml$/.test(filename)
+          ? imageChanges(
+              await client.file(filename, comparison.merge_base_commit.sha),
+              await client.file(filename, head.sha),
+            )
+          : undefined;
+      if (found) changes.push(...found);
+      else isPure = false;
+    }
+    const content = {
+      files: changed.map(({ filename }) => gitFile(repo, base.ref, filename)),
+      changes,
+      isPure,
+    };
+    contents.set(contentKey(pull), content);
+    return content;
+  }
+
+  /** Finds out how the versions are doing that were accepted, also by a den that ended in the middle. */
+  async function checkAccepted() {
+    for (const { update, mergedAt } of accepted.all()) {
+      const { id, commit } = update;
+      if (!id.startsWith(`${repo}#`)) continue;
+      if (mergedAt === null) {
+        const { head, merged, state } = await readPull(numberOf(id));
+        // While it's open, a merge whose answer got lost can still come.
+        if (head.sha !== commit) accepted.remove(id);
+        else if (merged) accepted.merged(id);
+        else if (state === "closed") accepted.remove(id);
+      } else if (Date.now() - mergedAt > settlingTime) {
+        // Someone may have put another version into Git since then.
+        if (!(await isInGit(update))) accepted.remove(id);
+      }
+    }
+  }
+
+  async function isInGit({ files, images }: Proposal["update"]) {
+    const found: Record<string, string> = {};
+    for (const file of files) {
+      const [, branch = "", path = ""] = /@([^:]*):(.*)$/s.exec(file) ?? [];
+      const text = await client.file(path, branch).catch((error: unknown) => {
+        if (error instanceof RequestError && error.status === 404) return "";
+        throw error;
+      });
+      Object.assign(found, imagesIn(text));
+    }
+    return Object.entries(images).every(
+      ([service, image]) => found[service] === image,
+    );
+  }
+
+  /** Everything that waits, with what is in Git already but not running yet. */
+  function current(): Map<string, Proposal> {
+    const all = new Map(proposals);
+    for (const { update, notes, mergedAt } of accepted.all()) {
+      if (mergedAt === null || !update.id.startsWith(`${repo}#`)) continue;
+      const { problem: _, waiting: __, ...rest } = update;
+      all.set(update.id, { notes, update: { ...rest, accepted: true } });
+    }
+    return all;
+  }
+
+  const reportUpdates = () =>
+    report({ updates: [...current().values()].map(({ update }) => update) });
+
+  /** Resolves when the version is in Git for sure. */
+  async function merge({ id, commit, files }: Seen, progress: Progress) {
+    const number = numberOf(id);
+    for (let tries = 1; ; tries++) {
+      if (tries === 1) progress.step("Checking the new version");
+      const pull = await readPull(number);
+      if (pull.head.sha !== commit) throw newerVersion();
+      if (pull.merged) {
+        const known = accepted.get(id) ?? proposals.get(id);
+        if (!known) throw newerVersion();
+        accepted.begin(known);
+        accepted.merged(id);
+        return;
+      }
+      if (pull.state !== "open" || !isFromBot(pull)) {
+        throw new Problem(
+          "This version isn't proposed anymore. Look for a newer one.",
+          409,
+        );
+      }
+      const proposal = await describe(pull);
+      // With another target branch, the same commit would end up somewhere else.
+      if (!proposal || String(proposal.update.files) !== String(files)) {
+        throw newerVersion();
+      }
+      const { problem } = proposal.update;
+      if (problem) throw new Problem(problem, 409);
+      const { allow_squash_merge, allow_merge_commit } = await client.get<{
+        allow_squash_merge?: boolean;
+        allow_merge_commit?: boolean;
+      }>("");
+      if (tries === 1) progress.step("Accepting the new version");
+      accepted.begin(proposal);
+      try {
+        await client.put(`/pulls/${number}/merge`, {
+          // GitHub refuses when the branch has moved on since the check above.
+          sha: commit,
+          merge_method:
+            allow_squash_merge !== false
+              ? "squash"
+              : allow_merge_commit !== false
+                ? "merge"
+                : "rebase",
+        });
+      } catch (error) {
+        if (!(error instanceof RequestError)) throw error;
+        if (error.isLost) {
+          if (await wasMerged(number)) return accepted.merged(id);
+          throw new Problem(
+            "GitHub stopped answering. Check the result before you try again.",
+            504,
+            { cause: error },
+          );
+        }
+        accepted.remove(id);
+        if (error.status === 409) throw newerVersion();
+        // Another version was accepted a moment ago. GitHub has to look at this one again.
+        const isBusy = error.status === 405 && /modified/i.test(error.message);
+        if (!isBusy || tries === 5) throw error;
+        await sleep(pause);
+        continue;
+      }
+      accepted.merged(id);
+      return;
+    }
+  }
+
+  /** The answer to a merge got lost, so the pull request itself has to tell. */
+  async function wasMerged(number: number): Promise<boolean> {
+    for (let tries = 0; tries < 5; tries++) {
+      await sleep(pause);
+      const pull = await readPull(number).catch(() => undefined);
+      if (pull?.merged) return true;
+    }
+    return false;
+  }
+
+  return {
+    id: "github",
+    name: "Updates",
+
+    async run(send, signal) {
+      report = send;
+      // A version that was accepted and isn't running must be seen before GitHub answers.
+      if (current().size > 0) reportUpdates();
+      let wait = 5000;
+      while (!signal.aborted) {
+        let next = readInterval;
+        isDue = false;
+        try {
+          await read();
+          if (signal.aborted) return;
+          report({ connection: { state: "connected" } });
+          reportUpdates();
+          wait = 5000;
+          if ([...proposals.values()].some(({ update }) => update.waiting)) {
+            next = waitingInterval;
+          }
+        } catch (error) {
+          if (signal.aborted) return;
+          report({
+            connection: { state: "failed", problem: readProblem(error, repo) },
+          });
+          next = wait;
+          wait = Math.min(wait * 2, longestWait);
+          if (error instanceof RequestError && !error.isLost) {
+            next = longestWait;
+          }
+        }
+        pausing = new AbortController();
+        await sleep(isDue ? 0 : next, undefined, {
+          signal: AbortSignal.any([signal, pausing.signal]),
+        }).catch(() => {});
+      }
+    },
+
+    async acceptUpdate(update, progress) {
+      const { id, commit } = update;
+      const before = accepted.get(id);
+      if (before?.mergedAt && before.update.commit === commit) return;
+      try {
+        await merge(update, progress);
+        done.add(id);
+        proposals.delete(id);
+      } catch (error) {
+        throw requestProblem(error, repo);
+      } finally {
+        reportUpdates();
+        // Others may conflict now.
+        readSoon();
+      }
+    },
+
+    updateArrived(id) {
+      accepted.remove(id);
+      reportUpdates();
+    },
+
+    updateNotes: (id) => current().get(id)?.notes,
+  };
+}
+
+function readProblem(error: unknown, repo: string): string {
+  try {
+    return requestProblem(error, repo).message;
+  } catch {
+    logError("An answer from GitHub couldn't be understood", error);
+    return "GitHub gave an answer that SnakeDen doesn't understand. Check for an update of SnakeDen.";
+  }
+}
