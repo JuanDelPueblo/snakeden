@@ -252,6 +252,19 @@ export function startFakeTrueNas(certificate: Certificate) {
         );
       }
     },
+    /** What TrueNAS sends when the source of a subscription fails. */
+    endSubscriptions(collection: string) {
+      const message = {
+        jsonrpc: "2.0",
+        method: "notify_unsubscribed",
+        params: { collection, error: null },
+      };
+      for (const client of clients) {
+        if (client.data.subscriptions.delete(collection)) {
+          client.send(JSON.stringify(message));
+        }
+      }
+    },
     dropConnections() {
       for (const client of clients) client.terminate();
     },

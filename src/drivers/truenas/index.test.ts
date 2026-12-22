@@ -15,6 +15,8 @@ import {
 } from "./fake-truenas.ts";
 import { trueNasDriver } from "./index.ts";
 import { statistics } from "./reader.ts";
+import { connect, login } from "./rpc.ts";
+import { socketUrl } from "./socket.ts";
 
 const certificate = makeCertificate();
 const machine = { id: "home-server", name: "Home server" };
@@ -144,6 +146,33 @@ test("live statistics count the file cache as free memory", async () => {
   expect(seen.machines?.[0]).toMatchObject({
     cpuUse: 0.125,
     memory: { usedBytes: 20, totalBytes: 100 },
+  });
+});
+
+test("live statistics come back even when TrueNAS first refuses to send them again", async () => {
+  const server = startServer();
+  const target = {
+    name: machine.name,
+    url: socketUrl(server.url),
+    certificateSha256: certificate.sha256,
+  };
+  const stop = new AbortController();
+  cleanups.push(() => stop.abort());
+  const rpc = await connect(target, stop.signal, 20);
+  await login(rpc.call, machine.name, "snakeden", "1-correct-key");
+  let events = 0;
+  await rpc.subscribe(statistics, () => events++);
+
+  const working = server.methods["core.subscribe"]!;
+  let refusals = 0;
+  server.methods["core.subscribe"] = () => {
+    if (++refusals === 2) server.methods["core.subscribe"] = working;
+    throw new FakeError("EFAULT", "Netdata isn't ready");
+  };
+  server.endSubscriptions(statistics);
+  await until(() => {
+    server.emit(statistics, {});
+    return events > 0;
   });
 });
 

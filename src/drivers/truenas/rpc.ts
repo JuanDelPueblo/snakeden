@@ -57,12 +57,12 @@ const callTimeoutMs = 60_000;
 /** Shorter than the 60 seconds after which nginx on TrueNAS ends a silent connection. */
 const pingEveryMs = 30_000;
 const pingTimeoutMs = 10_000;
-const resubscribeAfterMs = 60_000;
 
 /** Speaks JSON-RPC 2.0 as in middlewared/api/base/server/ws_handler/rpc.py. */
 export async function connect(
   target: Target,
   signal: AbortSignal,
+  resubscribeAfterMs = 60_000,
 ): Promise<Rpc> {
   const socket = await openSocket(
     target,
@@ -117,12 +117,20 @@ export async function connect(
       listeners.get(collection)?.(message.params?.fields);
     } else if (message.method === "notify_unsubscribed") {
       // A source such as the live statistics ends its subscriptions when it fails.
-      const timer = setTimeout(() => {
-        timers.delete(timer);
-        call("core.subscribe", [collection]).catch(() => {});
-      }, resubscribeAfterMs);
-      timers.add(timer);
+      subscribeAgain(collection);
     }
+  }
+
+  function subscribeAgain(collection: string) {
+    if (over) return;
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      // Without another try, the last numbers would stay on screen as if they were new.
+      call("core.subscribe", [collection]).catch(() =>
+        subscribeAgain(collection),
+      );
+    }, resubscribeAfterMs);
+    timers.add(timer);
   }
 
   socket.addEventListener("close", close);
