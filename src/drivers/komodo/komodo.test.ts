@@ -860,6 +860,14 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       await host.prepare("loft", nextKey);
       await start();
       await until("the machine again", async () => loft()?.online === true, 30);
+      // The den can still show what it knew before, and Komodo takes a moment to notice the new line.
+      const { client: admin } = komodo;
+      await until(
+        "Komodo to see it",
+        async () =>
+          (await admin.read("GetServerState", { server: "loft" })).status ===
+          "Ok",
+      );
       await expect(host.prepare("loft", publicKey)).rejects.toThrow(
         "Another machine is connected to Komodo as loft.",
       );
