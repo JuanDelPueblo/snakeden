@@ -73,6 +73,7 @@ export function LoadMore({
         variant="ghost"
         className="w-full text-muted-foreground"
         disabled={loading}
+        focusableWhenDisabled
         onClick={loadMore}
       >
         {loading && <Spinner />}

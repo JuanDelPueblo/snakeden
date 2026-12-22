@@ -116,6 +116,7 @@ export function ConfirmDialog() {
           <Button
             variant={last?.destructive ? "destructive" : "default"}
             disabled={pending}
+            focusableWhenDisabled
             onClick={run}
           >
             {pending && <Spinner />}

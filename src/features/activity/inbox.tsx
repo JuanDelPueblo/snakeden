@@ -54,6 +54,7 @@ export function Inbox() {
         <Button
           variant="ghost"
           disabled={!hasUnread || readAll.pending}
+          focusableWhenDisabled
           onClick={() => readAll.run(source ? { source } : {})}
           className="-mr-2"
         >

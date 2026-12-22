@@ -148,6 +148,7 @@ function Source({ source }: { source: ConfigSource }) {
             <Button
               variant="outline"
               disabled={busy}
+              focusableWhenDisabled
               onClick={() => check.run({ id })}
               aria-label={`Check for changes in ${name}`}
             >
@@ -157,6 +158,7 @@ function Source({ source }: { source: ConfigSource }) {
             {canApply && (
               <Button
                 disabled={busy}
+                focusableWhenDisabled
                 onClick={() => askToApply(source)}
                 aria-label={`Apply changes from ${name}`}
               >

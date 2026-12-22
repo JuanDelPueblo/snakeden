@@ -30,3 +30,15 @@ test("config changes are looked at, agreed to and applied", async ({
   await expect(page.getByText("Checked just now")).toBeVisible();
   await expect(page.getByRole("link", { name: /config change/ })).toBeHidden();
 });
+
+test("the keyboard keeps its place while the config is checked", async ({
+  page,
+}) => {
+  await logIn(page, "/config");
+  const check = page.getByRole("button", { name: "Check for changes" });
+  await check.focus();
+  await page.keyboard.press("Enter");
+  await expect(check).toBeDisabled();
+  await expect(check).toBeEnabled();
+  await expect(check).toBeFocused();
+});
