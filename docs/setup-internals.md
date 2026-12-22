@@ -112,7 +112,7 @@ A machine that joins runs only Periphery, which connects out to the Komodo that 
 ## Known limits
 
 - **Traefik holds Docker's socket.** It needs it to find the apps, and mounting the socket read-only doesn't limit what Docker does. Whoever breaks into Traefik is root on the machine. A second container that passes on only harmless requests would prevent that. It isn't built yet.
-- **An existing Traefik that stays shares one network with every app.** The den joins that network, so an app there can reach the den without Traefik and guess the password without waiting. The Traefik that setup installs doesn't have this problem.
+- **An existing Traefik that stays shares one network with every app.** The den joins that network, so an app there can reach the den without Traefik and guess the password without waiting. The Traefik that setup installs doesn't have this problem, unless an existing Komodo is only in networks that it shares with apps.
 - **`SNAKEDEN_LISTEN=tailscale` isn't a firewall.** Traefik listens only on the Tailscale address. A machine in the same local network segment can still send packets for that address to this machine, and Docker passes them on. Add a firewall rule if you don't trust the machines in that segment.
 - **A list of names decides what looks like a secret.** A takeover refuses a Compose file with a value behind a name such as `PASSWORD`, `TOKEN` or `API_KEY`. It can't recognise a secret with a harmless name, so read the file before you agree.
 

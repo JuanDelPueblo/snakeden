@@ -225,6 +225,7 @@ test("finds the address of Komodo", async () => {
   const komodo = async (
     more: Parameters<typeof container>[1],
     files: Record<string, string> = {},
+    apart = false,
   ) => {
     const core = container("komodo-core-1", {
       image: "ghcr.io/moghtech/komodo-core:2.4.0",
@@ -232,7 +233,7 @@ test("finds the address of Komodo", async () => {
       ...more,
     });
     const host = fakeDocker([core], files);
-    return komodoOf((await findExisting(host, folder)).komodo!, host);
+    return komodoOf((await findExisting(host, folder)).komodo!, host, apart);
   };
   expect(await komodo({})).toEqual({
     core: "komodo-core-1",
@@ -245,6 +246,12 @@ test("finds the address of Komodo", async () => {
       { "/config/config.toml": "port = 8000\n" },
     ),
   ).toMatchObject({ url: "http://komodo-core-1:8000", network: "proxy" });
+  // The apps are in "proxy", and the den isn't yet.
+  for (const network of ["komodo_default", "snakeden"]) {
+    expect(
+      await komodo({ networks: { proxy: [], [network]: [] } }, {}, true),
+    ).toMatchObject({ network });
+  }
   // Started from the config repo
   expect(
     await komodo({

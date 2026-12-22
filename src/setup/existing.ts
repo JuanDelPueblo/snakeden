@@ -422,10 +422,14 @@ const networksOf = ({ NetworkSettings }: Container) =>
     (name) => !["bridge", "host", "none"].includes(name),
   );
 
-/** Where the den finds a Komodo that's there already. */
+/**
+ * Where the den finds a Komodo that's there already. `apart` is true when the den is in no network with
+ * apps yet, so that Komodo isn't the reason that it gets into one.
+ */
 export async function komodoOf(
   existing: Existing,
   host: Host,
+  apart = false,
 ): Promise<KomodoPlace> {
   const container = await mainContainer(existing, host);
   const core = nameOf(container);
@@ -443,9 +447,14 @@ export async function komodoOf(
   }
   const port = environment.KOMODO_PORT ?? text(get(settings, "port")) ?? "9120";
   const networks = networksOf(container);
-  // The network of the project is only for its own containers, so another one is better.
+  // The network of the project is only for its own containers, so another one is better. But apps can
+  // be in that one, and could then reach the den without Traefik.
+  const project = `${existing.project}_default`;
   const network =
-    networks.find((name) => name !== `${existing.project}_default`) ??
+    networks.find((name) =>
+      apart ? name === ownProxy.network : name !== project,
+    ) ??
+    networks.find((name) => name === project) ??
     networks[0];
   if (!network) {
     throw new Problem(

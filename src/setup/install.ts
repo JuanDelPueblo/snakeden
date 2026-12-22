@@ -55,7 +55,7 @@ export function newSteps(setup: Setup<NewAnswers>, found: Found): Step[] {
     found.traefik ? proxyOf(found.traefik, host) : ownProxy;
   const komodo = async (): Promise<KomodoPlace> =>
     found.komodo
-      ? komodoOf(found.komodo, host)
+      ? komodoOf(found.komodo, host, own("traefik"))
       : // It joins the network of Traefik, whoever that belongs to.
         { ...ownKomodo("komodo-core-1"), network: (await proxy()).network };
   const files: Record<Part, string> = {
