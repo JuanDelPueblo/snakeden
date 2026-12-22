@@ -52,6 +52,7 @@ Every path except the login and the app shell needs a session. A failed request 
 | `POST /api/config/check`                    | `{ id }` of a config source, answers 204 when the check is done                                         |
 | `POST /api/config/apply`                    | `{ id }` of a config source, answers with the `Operation`                                               |
 | `GET /api/operations?before=&target=&kind=` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have. |
+| `/api/notifications` and below              | See [Notifications](#notifications)                                                                     |
 
 Both streams send a `heartbeat` event every 20 seconds. A browser that hears nothing for longer has lost the connection and should open a new one. The log stream finishes with an `end` event, or with a `problem` event that holds `{ problem }`. The browser must close it then, because it reconnects otherwise.
 
@@ -93,9 +94,81 @@ Behind a reverse proxy, every connection comes from the proxy. The den then take
 - Let only the reverse proxy reach the den's port. Anyone else in the private network could make up the header and guess without waiting.
 - If a second proxy stands in front of the first, all of its visitors count as one client, unless the first proxy is set up to pass their addresses on as the last entry.
 
+## Notifications
+
+The den collects news in an inbox and sends it to the browsers that asked for it, also when the app is closed. The code is in `src/features/notifications`. The types that the browser needs are in its `shared.ts`.
+
+### What becomes a notification
+
+| Source         | What it reports                                                         |
+| -------------- | ----------------------------------------------------------------------- |
+| `critical`     | Critical alerts from any system                                         |
+| `alerts`       | All other alerts                                                        |
+| `machines`     | Machines that go offline or return, and connections that fail or return |
+| `operations`   | Changes that failed, and changes that took two minutes or more          |
+| `topic:<name>` | Every message on that topic                                             |
+
+Every event has a key. News with the same key changes the entry in the inbox and replaces the notification on the device. The inbox keeps 2000 entries, and all problems that still exist.
+
+`watcher.ts` compares the live state with the inbox every five seconds. These rules keep it quiet:
+
+- A machine or a connection must be gone for three minutes. It then gives one notification, and one when it is back.
+- While a machine is offline, and for three minutes after it returns, nothing else on it counts: no alert, no connection, and no end of an alert.
+- An alert must last 30 seconds before it is news, and must be gone for 30 seconds before it is over. An alert that gets worse is news again. A new text alone is not.
+- A system that does not answer cannot end its alerts.
+- A resolved problem is marked as read, and its notification changes without a sound. Only the return of a machine makes one.
+- A change that fails within 30 seconds goes only to the inbox, because whoever started it has seen it fail.
+
+The inbox is on disk, so a restart repeats nothing.
+
+### Messages from ntfy
+
+`src/drivers/ntfy` follows all topics through one connection. It stores the id of every message in the same transaction that changes the inbox. After an interruption it continues from a message that is a minute older than the newest one, and skips what it knows. Continuing from the newest would miss some delayed messages, because ntfy sends those a few seconds after the time that they carry.
+
+Messages from before the den first followed a topic are marked as read and not sent to devices.
+
+Priority 5 is critical, 4 is a warning, and 1 and 2 make no sound. When someone clears a message, its entry is marked as read. When someone deletes it, its entry disappears. A notification that is already on a device stays there, because closing it needs a push that shows nothing, and browsers withdraw the permission from sites that send those. Action buttons of the type `view` become links. The other types are left out, because they make the browser send requests to other systems.
+
+The emoji short codes come from [gemoji](https://github.com/github/gemoji) (MIT licence, Copyright (c) 2019 GitHub, Inc.), as in ntfy.
+
+### Sending to devices
+
+The first start writes a key pair to `vapid.json` in `DEN_DATA`. Every subscription is tied to that pair, so include the file in your backups. A second den can use the same pair: copy the file to its `DEN_DATA` before its first start.
+
+Messages wait in a queue on disk. The den keeps trying for one day, or for three days if the message is critical. A message says what its entry says at the moment of sending, and is dropped if someone has read the entry in the meantime. A device disappears from the list when its push service answers that the subscription has ended.
+
+The den sends requests to an address that a browser names. So that nobody can point it at the home network, `endpoint.ts` allows only the push services of Google, Mozilla, Microsoft and Apple. If a browser moves to a new one, add it there.
+
+### Requests
+
+| Request                                         | What it does                                                                                  |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `GET /api/notifications?source=&unread&before=` | A `NotificationPage` with up to 50 entries. Pass its `next` as `before` to get the next page. |
+| `GET /api/notifications/one?id=`                | One `Notification`                                                                            |
+| `POST /api/notifications/read`                  | `{ ids }`, marks entries as read                                                              |
+| `POST /api/notifications/read-all`              | `{ source? }`, marks all entries as read, or those of one source                              |
+| `GET /api/notifications/sources`                | Every `NotificationSource`                                                                    |
+| `POST /api/notifications/sources`               | `{ id, push }`, answers with every `NotificationSource`                                       |
+| `GET /api/notifications/key`                    | `{ key }`, the `applicationServerKey` for the browser                                         |
+| `GET /api/notifications/devices`                | Every `PushDevice`                                                                            |
+| `POST /api/notifications/devices`               | A `NewDevice`, adds or refreshes it and answers with the `PushDevice`                         |
+| `POST /api/notifications/devices/change`        | `{ id, name?, push? }`, answers with the `PushDevice`                                         |
+| `POST /api/notifications/devices/remove`        | `{ id }`                                                                                      |
+| `POST /api/notifications/devices/test`          | `{ id }`, sends a test message now and fails if it can't                                      |
+
+Requests without an answer return status 204.
+
+The live state has `notifications: { unread, revision }`. `unread` is for the badge. `revision` grows with every change to the inbox, so a screen that shows the inbox asks for its page again when it changes.
+
+A browser finds itself in the list of devices with `deviceId(subscription.endpoint)`. If it has a subscription but is not in the list, someone removed it from another device, so its notifications are off.
+
+### In the service worker
+
+Call `listenForPush()` from `push-worker.ts` while the service worker starts. A tap opens the address that the sender chose, or `/notifications/<id>`. It uses a window that is already open, or opens a new one. This also works without the den, because the app itself is on the device. The icons are `/icons/icon-192.png` and `/icons/badge-96.png`.
+
 ## The database
 
-`DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file. To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite` and start the den.
+`DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file and at `vapid.json`. To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite` and start the den.
 
 To change the tables, add an entry to the end of `migrations` in `src/core/database.ts`.
 

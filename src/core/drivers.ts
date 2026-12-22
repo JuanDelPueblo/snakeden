@@ -6,6 +6,8 @@ import type {
   Bookmark,
   ConfigSource,
   Connection,
+  Level,
+  Link,
   LogLine,
   Machine,
   Pool,
@@ -69,6 +71,39 @@ export interface AppsDriver extends Driver {
 export interface VmsDriver extends Driver {
   changeVm(vmId: string, action: VmAction, progress: Progress): Promise<void>;
 }
+
+/**
+ * What happened to one message on a topic of a messages system. Topic and id together name the
+ * message. A later message with the same id replaces it.
+ */
+export type TopicEvent = { topic: string; id: string } & (
+  | {
+      kind: "message";
+      message: TopicMessage;
+      /** Set when it was sent before the den followed the topic, so it isn't news. */
+      old?: boolean;
+    }
+  | { kind: "read" }
+  | { kind: "deleted" }
+);
+
+export type TopicMessage = {
+  /** ISO date */
+  at: string;
+  level: Level;
+  /** The sender doesn't want it to make a sound. */
+  silent: boolean;
+  title?: string;
+  text: string;
+  tags: string[];
+  /** What a tap on the message opens. */
+  url?: string;
+  /** More things to open. */
+  links: Link[];
+  attachment?: Link;
+  /** A full address of an image. */
+  icon?: string;
+};
 
 /** An error whose message is written for the person who uses SnakeDen. */
 export class Problem extends Error {

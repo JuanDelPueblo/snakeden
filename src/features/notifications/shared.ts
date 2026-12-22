@@ -1,0 +1,101 @@
+/** What the server, the screens and the service worker say to each other about notifications. */
+import type { Level, Link } from "../../core/types.ts";
+
+/** One entry of the inbox. */
+export type Notification = {
+  id: number;
+  /** The id of a `NotificationSource`. */
+  source: string;
+  level: Level;
+  title: string;
+  text?: string;
+  /** When it happened or was last updated, as an ISO date. */
+  at: string;
+  read: boolean;
+  /** Set when the problem is over, as an ISO date. */
+  resolvedAt?: string;
+  /** The machine that it is about. */
+  machineId?: string;
+  /** What the sender of a message wants a tap to open. */
+  url?: string;
+  /** More things to open, as the sender named them. */
+  links?: Link[];
+  attachment?: Link;
+  tags?: string[];
+  /** A full address of an image. */
+  icon?: string;
+};
+
+/** Newest first. Without `next` there are no older ones. */
+export type NotificationPage = {
+  notifications: Notification[];
+  /** Goes into `before` to get the next page. */
+  next?: string;
+};
+
+/**
+ * Where notifications come from: "critical", "alerts", "machines", "operations" or "topic:<name>".
+ * An alert moves from "alerts" to "critical" when it gets worse.
+ */
+export type NotificationSource = {
+  id: string;
+  name: string;
+  /** Whether it reaches the devices, or only the inbox. */
+  push: boolean;
+};
+
+/** A browser that receives notifications. */
+export type PushDevice = {
+  /** What `deviceId` makes from the subscription, so a browser can find itself in the list. */
+  id: string;
+  /** For example "Chrome on Android". */
+  name: string;
+  /** Whether notifications reach it, or only the inbox. */
+  push: boolean;
+  /** ISO date */
+  addedAt: string;
+  /** Set when the last notification didn't reach it. */
+  problem?: string;
+};
+
+export type NewDevice = {
+  /** `subscription.toJSON()` */
+  subscription: PushSubscriptionJSON;
+  /** Without a name, the den makes one from the browser and the system. */
+  name?: string;
+  /** The id of the device that this subscription continues. */
+  replaces?: string;
+};
+
+/** What travels to a device, encrypted. */
+export type PushMessage = {
+  title: string;
+  body?: string;
+  level: Level;
+  /** When it happened, in milliseconds. */
+  at: number;
+  /** A notification with the same tag replaces the one on screen. */
+  tag: string;
+  /** Changes the notification without a sound. */
+  quiet: boolean;
+  /** The page of the app, or the web address, that a tap opens. */
+  open: string;
+  links?: Link[];
+  icon?: string;
+  /** The entry to mark as read when the person taps. A test message has none. */
+  id?: number;
+  unread: number;
+};
+
+/** The page that shows one entry of the inbox. */
+export const notificationPath = (id: number) => `/notifications/${id}`;
+
+export async function deviceId(endpoint: string): Promise<string> {
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(endpoint),
+  );
+  return Array.from(new Uint8Array(hash, 0, 16), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}

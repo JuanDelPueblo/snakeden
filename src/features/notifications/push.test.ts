@@ -1,0 +1,258 @@
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import type { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LiveState } from "../../core/state.ts";
+import { openTestDatabase } from "../../core/test-database.ts";
+import { isPushService } from "./endpoint.ts";
+import { fakePushService } from "./fake-push-service.ts";
+import type { NewEntry } from "./inbox.ts";
+import { Notifications } from "./notifications.ts";
+import { deviceId } from "./shared.ts";
+import { vapidKeys } from "./vapid.ts";
+
+const folder = mkdtempSync(join(tmpdir(), "snakeden-push-"));
+const service = fakePushService();
+let database: Database;
+let den: Notifications;
+let stopping: AbortController;
+
+beforeEach(() => {
+  database = openTestDatabase();
+  service.deliveries.length = 0;
+  service.answers.clear();
+  startDen();
+});
+afterEach(() => stopping.abort());
+afterAll(async () => {
+  await service.stop();
+  rmSync(folder, { recursive: true });
+});
+
+function startDen() {
+  stopping = new AbortController();
+  den = new Notifications({
+    database,
+    folder,
+    url: new URL("https://den.example.com"),
+    isPushService: service.isPushService,
+  });
+  den.start({ state: new LiveState([], []) }, ["backups"], stopping.signal);
+}
+
+function entry(more: Partial<NewEntry> = {}): NewEntry {
+  return {
+    key: "alert:nas pool",
+    source: "alerts",
+    level: "warning",
+    title: "A pool needs you",
+    at: Date.now(),
+    ...more,
+  };
+}
+
+async function until(check: () => unknown) {
+  for (let turn = 0; !check(); turn++) {
+    if (turn > 300) throw new Error("It didn't happen.");
+    await Bun.sleep(10);
+  }
+}
+
+const waiting = () => database.query("SELECT * FROM push_queue").all();
+const titles = () => service.deliveries.map(({ message }) => message.title);
+
+test("a device can read what the den encrypts and signs", async () => {
+  const device = await den.push.register(
+    service.subscribe("phone"),
+    "Chrome on Android",
+  );
+  den.inbox.save(
+    entry({
+      text: "Disk “3” failed 🔥",
+      level: "critical",
+      source: "critical",
+      links: [{ label: "Open", url: "https://example.com" }],
+    }),
+    "loud",
+  );
+  await until(() => service.deliveries.length === 1);
+
+  const { message, headers } = service.deliveries[0]!;
+  expect(message).toMatchObject({
+    title: "A pool needs you",
+    body: "Disk “3” failed 🔥",
+    level: "critical",
+    tag: "alert:nas pool",
+    open: "/notifications/1",
+    links: [{ label: "Open", url: "https://example.com" }],
+    quiet: false,
+    unread: 1,
+  });
+  expect(headers.get("urgency")).toBe("high");
+  expect(Number(headers.get("ttl"))).toBeWithin(259_190, 259_201);
+  expect(headers.get("topic")).toMatch(/^[\w-]{32}$/);
+  await until(() => waiting().length === 0);
+  expect(den.push.devices()).toEqual([device]);
+
+  den.inbox.resolve("alert:nas pool", Date.now(), "quiet");
+  await until(() => service.deliveries.length === 2);
+  const second = service.deliveries[1]!;
+  expect(second.message).toMatchObject({
+    title: "Resolved: A pool needs you",
+    tag: message.tag,
+    quiet: true,
+    unread: 0,
+  });
+  expect(second.headers.get("topic")).toBe(headers.get("topic"));
+});
+
+test("a message survives a failure and a restart, and then tells the newest", async () => {
+  await den.push.register(service.subscribe("phone"), "Phone");
+  let calls = 0;
+  service.answers.set("phone", () => {
+    calls += 1;
+    return new Response(null, { status: 503 });
+  });
+  den.inbox.save(entry(), "loud");
+  den.inbox.save(entry({ key: "read-elsewhere", title: "Seen" }), "loud");
+  await until(() => calls === 2);
+  await until(() =>
+    waiting().every((job) => (job as { attempts: number }).attempts === 1),
+  );
+  stopping.abort();
+
+  service.answers.clear();
+  database.run("UPDATE push_queue SET due_at = 0");
+  startDen();
+  den.inbox.markKeyRead("read-elsewhere");
+  den.inbox.save(entry({ title: "The pool has failed" }), "quiet");
+  await until(() => waiting().length === 0);
+  expect(titles()).toEqual(["The pool has failed"]);
+  // The first message never made a sound, so this one does.
+  expect(service.deliveries[0]!.message.quiet).toBe(false);
+});
+
+test("an expired device disappears, and the others still get their message", async () => {
+  await den.push.register(service.subscribe("phone"), "Phone");
+  await den.push.register(service.subscribe("laptop"), "Laptop");
+  service.unsubscribe("phone");
+  den.inbox.save(entry(), "loud");
+  await until(() => waiting().length === 0);
+  expect(den.push.devices().map(({ name }) => name)).toEqual(["Laptop"]);
+  expect(service.deliveries.map(({ device }) => device)).toEqual(["laptop"]);
+});
+
+test("a refused message is not sent again and shows on the device", async () => {
+  const { id } = await den.push.register(service.subscribe("phone"), "Phone");
+  let calls = 0;
+  service.answers.set("phone", () => {
+    calls += 1;
+    return new Response("wrong key", { status: 403 });
+  });
+  den.inbox.save(entry(), "loud");
+  await until(() => waiting().length === 0);
+  expect(calls).toBe(1);
+  expect(den.push.devices()[0]!.problem).toBeString();
+
+  service.answers.clear();
+  await den.push.test(id);
+  expect(titles()).toEqual(["Test notification"]);
+  expect(den.push.devices()[0]!.problem).toBeUndefined();
+});
+
+test("the switches of sources and devices keep news in the inbox", async () => {
+  const phone = await den.push.register(service.subscribe("phone"), "Phone");
+  await den.push.register(service.subscribe("laptop"), "Laptop");
+  den.push.change(phone.id, { push: false });
+  den.sources.setPush("topic:backups", false);
+  const event = {
+    topic: "backups",
+    id: "a",
+    kind: "message" as const,
+    message: {
+      at: new Date().toISOString(),
+      level: "info" as const,
+      silent: false,
+      text: "Done",
+      tags: [],
+      links: [],
+    },
+  };
+  den.receive(event);
+  den.sources.setPush("topic:backups", true);
+  den.receive({ ...event, id: "b", old: true });
+  den.receive({ ...event, id: "c" });
+  await until(() => service.deliveries.length > 0 && waiting().length === 0);
+  expect(service.deliveries).toHaveLength(1);
+  expect(service.deliveries[0]).toMatchObject({
+    device: "laptop",
+    message: { title: "backups", body: "Done", tag: "topic:backups c" },
+  });
+  const { notifications } = den.inbox.page({ source: "topic:backups" });
+  expect(notifications.map(({ read }) => read)).toEqual([false, true, false]);
+});
+
+test("a renewed subscription keeps the name and the switch of its device", async () => {
+  const first = service.subscribe("phone");
+  const { id } = await den.push.register(first, "Chrome on Android");
+  den.push.change(id, { name: "My phone", push: false });
+  await den.push.register(first, "Chrome on Android");
+  const next = service.subscribe("phone-2");
+  const device = await den.push.register(next, "Chrome on Android", id);
+  expect(device).toMatchObject({
+    id: await deviceId(next.endpoint),
+    name: "My phone",
+    push: false,
+  });
+  expect(den.push.devices()).toHaveLength(1);
+});
+
+test("only the push services of browsers are accepted", async () => {
+  for (const endpoint of [
+    "https://fcm.googleapis.com/fcm/send/abc:def",
+    "https://updates.push.services.mozilla.com/wpush/v2/abc",
+    "https://wns2-par02p.notify.windows.com/w/?token=abc",
+    "https://web.push.apple.com/abc",
+  ]) {
+    expect([endpoint, isPushService(endpoint)]).toEqual([endpoint, true]);
+  }
+  for (const endpoint of [
+    "http://fcm.googleapis.com/fcm/send/abc",
+    "https://192.0.2.1/abc",
+    "https://localhost/abc",
+    "https://fcm.googleapis.com.example.com/abc",
+    "https://fcm.googleapis.com@192.0.2.1/abc",
+    "https://192.0.2.1#fcm.googleapis.com",
+    "https://192.0.2.1\\.notify.windows.com/abc",
+    "https://fcm.googleapis.com:8443/abc",
+    "https://examplenotify.windows.com/abc",
+    "https://fcm.googleapis.com./abc",
+    "file:///etc/passwd",
+    "",
+  ]) {
+    expect([endpoint, isPushService(endpoint)]).toEqual([endpoint, false]);
+  }
+  const elsewhere = {
+    ...service.subscribe("x"),
+    endpoint: "http://192.0.2.1/",
+  };
+  await expect(den.push.register(elsewhere, "x")).rejects.toThrow("Use Chrome");
+  const broken = service.subscribe("x");
+  broken.keys.p256dh = Buffer.alloc(65, 4).toString("base64url");
+  await expect(den.push.register(broken, "x")).rejects.toThrow("broken");
+  expect(den.push.devices()).toEqual([]);
+});
+
+test("the key pair stays the same, is private, and is never replaced silently", async () => {
+  const path = join(folder, "vapid.json");
+  expect(statSync(path).mode & 0o777).toBe(0o600);
+  expect(vapidKeys(folder)).toEqual(den.keys);
+  const other = mkdtempSync(join(tmpdir(), "snakeden-keys-"));
+  await Bun.write(
+    join(other, "vapid.json"),
+    JSON.stringify({ ...den.keys, publicKey: "x" }),
+  );
+  expect(() => vapidKeys(other)).toThrow("damaged");
+  rmSync(other, { recursive: true });
+});

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { createECDH, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,10 @@ import { type Settings, readSettings } from "./core/settings.ts";
 import type { DenState, LogLine, Operation } from "./core/types.ts";
 import { builtApp } from "./core/web-files.ts";
 import { sampleHomelab } from "./drivers/sample/index.ts";
+import type {
+  NotificationPage,
+  PushDevice,
+} from "./features/notifications/shared.ts";
 import { start } from "./start.ts";
 
 const origin = "https://den.example.com";
@@ -29,7 +34,7 @@ beforeAll(async () => {
   };
   den = start(
     settings,
-    () => sampleHomelab("homelab", 0.01),
+    (_, receive) => sampleHomelab("homelab", 0.01, receive),
     await builtApp(join(folder, "web")),
   );
   const login = await post("/api/login", { password });
@@ -274,4 +279,70 @@ test("logging out ends the session in this browser", async () => {
   for (const value of response.headers.getSetCookie()) {
     expect(value).toContain("snakeden_session=; Max-Age=0");
   }
+});
+
+test("notifications have a live count, pages and switches", async () => {
+  const before = await until(({ notifications }) => notifications!.unread > 0);
+  const page = await get("/api/notifications?unread&source=topic:cameras");
+  const { notifications } = (await page.json()) as NotificationPage;
+  expect(notifications).toMatchObject([
+    { title: "Someone is at the front door", read: false },
+  ]);
+  const { id } = notifications[0]!;
+  expect((await get(`/api/notifications/one?id=${id}`)).status).toBe(200);
+  expect((await get("/api/notifications/one?id=x")).status).toBe(404);
+  expect((await get("/api/notifications", {})).status).toBe(401);
+
+  expect((await post("/api/notifications/read", { ids: [id] })).status).toBe(
+    204,
+  );
+  const after = await until(
+    (state) =>
+      state.notifications!.revision > before.notifications.revision &&
+      state.notifications!.unread < before.notifications.unread,
+  );
+  expect(after.notifications.unread).toBe(before.notifications.unread - 1);
+  expect((await post("/api/notifications/read-all", {})).status).toBe(204);
+
+  const change = { id: "topic:cameras", push: false };
+  const sources = await post("/api/notifications/sources", change);
+  expect(await sources.json()).toContainEqual({ name: "cameras", ...change });
+  expect(
+    (await post("/api/notifications/sources", { id: "x", push: true })).status,
+  ).toBe(404);
+});
+
+test("a browser gets a name that people recognise, and only its own push service", async () => {
+  const curve = createECDH("prime256v1");
+  const subscription = {
+    endpoint: "https://fcm.googleapis.com/fcm/send/test",
+    keys: {
+      p256dh: curve.generateKeys("base64url"),
+      auth: randomBytes(16).toString("base64url"),
+    },
+  };
+  const add = (subscription: unknown, more = {}) =>
+    post(
+      "/api/notifications/devices",
+      { subscription, ...more },
+      {
+        "user-agent":
+          "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36",
+      },
+    );
+  const device = (await (await add(subscription)).json()) as PushDevice;
+  expect(device).toMatchObject({ name: "Chrome on Android", push: true });
+  const elsewhere = { ...subscription, endpoint: "https://192.0.2.1/" };
+  expect((await add(elsewhere)).status).toBe(400);
+  expect((await add({ endpoint: subscription.endpoint })).status).toBe(400);
+  expect((await add(subscription, { name: " " })).status).toBe(400);
+
+  const { id } = device;
+  const path = "/api/notifications/devices";
+  const renamed = await post(`${path}/change`, { id, name: "My phone" });
+  expect(await renamed.json()).toEqual({ ...device, name: "My phone" });
+  expect(await (await get(path)).text()).not.toContain("googleapis");
+  expect((await post(`${path}/remove`, { id })).status).toBe(204);
+  expect(await (await get(path)).json()).toEqual([]);
+  expect((await post(`${path}/test`, { id })).status).toBe(404);
 });

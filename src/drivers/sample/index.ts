@@ -3,6 +3,7 @@ import {
   type Driver,
   Problem,
   type Report,
+  type TopicEvent,
   type VmsDriver,
 } from "../../core/drivers.ts";
 import type { SampleKind } from "../../core/settings.ts";
@@ -16,6 +17,7 @@ import {
   withVmActions,
 } from "./homelab.ts";
 import { logLine } from "./logs.ts";
+import { messagesDriver, sampleTopics } from "./messages.ts";
 
 /**
  * A pretend homelab for development and tests. `pace` stretches or shortens every wait, so that
@@ -24,12 +26,22 @@ import { logLine } from "./logs.ts";
 export function sampleHomelab(
   kind: SampleKind,
   pace = 1,
-): { machines: Pick<Machine, "id" | "name">[]; drivers: Driver[] } {
+  receive: (event: TopicEvent) => void = () => {},
+): {
+  machines: Pick<Machine, "id" | "name">[];
+  drivers: Driver[];
+  topics: string[];
+} {
   const homelab = buildHomelab(kind);
   const wait = (ms: number) => Bun.sleep(ms * pace);
   return {
     machines: homelab.machines.map(({ id, name }) => ({ id, name })),
-    drivers: [appsDriver(homelab, wait), storageDriver(homelab, wait)],
+    drivers: [
+      appsDriver(homelab, wait),
+      storageDriver(homelab, wait),
+      ...(kind === "homelab" ? [messagesDriver(receive, wait)] : []),
+    ],
+    topics: kind === "homelab" ? sampleTopics : [],
   };
 }
 
