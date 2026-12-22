@@ -69,6 +69,8 @@ export class Push {
   private timer: Timer | undefined;
   private sending = false;
   private stopped = false;
+  /** Jobs that were sent, but can't leave the queue yet because the disk is full. */
+  private readonly sent = new Set<string>();
 
   constructor(private readonly options: PushOptions) {}
 
@@ -303,13 +305,19 @@ export class Push {
       this.options.inbox().unread(),
       job.quiet === 1,
     );
-    const outcome = await this.send(device, message, leftMs);
+    const name = `${job.device_id} ${job.queued_at} ${job.key}`;
+    const outcome: Outcome = this.sent.has(name)
+      ? { kind: "sent" }
+      : await this.send(device, message, leftMs);
     // The database may be closed by now.
     if (this.stopped) return;
     switch (outcome.kind) {
       case "sent":
+        this.sent.add(name);
         this.setProblem(device.id, null);
-        return this.finish(job);
+        this.finish(job);
+        this.sent.delete(name);
+        return;
       case "gone":
         return this.remove(device.id);
       case "refused":

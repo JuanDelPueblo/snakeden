@@ -44,6 +44,8 @@ export class Watcher {
   private readonly settling = new Map<string, number>();
   /** The automations that ran at the last look. */
   private readonly ran = new Set<string>();
+  /** The last run of an automation that a change here has told about, by the automation's id. */
+  private readonly toldAsChange = new Map<string, number>();
   private lookedAt = 0;
 
   constructor(private readonly inbox: Inbox) {}
@@ -64,9 +66,12 @@ export class Watcher {
         this.settling.set(id, now + settleMs);
       }
     }
-    for (const { status, target } of state.operations) {
-      if (status !== "running" || target.kind !== "app") continue;
-      this.settling.set(target.id, now + settleMs);
+    for (const { status, target, finishedAt = "" } of state.operations) {
+      if (target.kind !== "app") continue;
+      // A quick change can start and end between two looks.
+      const end = status === "running" ? now : Date.parse(finishedAt);
+      const until = Math.max(this.settling.get(target.id) ?? 0, end + settleMs);
+      if (end <= now) this.settling.set(target.id, until);
     }
 
     const problems = this.problems(state, now);
@@ -220,8 +225,10 @@ export class Watcher {
   private report(operation: Operation, now: number): void {
     const { id, status, startedAt, finishedAt, problem } = operation;
     const started = Date.parse(startedAt);
-    if (status === "running" || now - started > newsMs) return;
     const ended = finishedAt ? Date.parse(finishedAt) : now;
+    // An interrupted change has no end, so only its start tells how old it is.
+    const age = now - (finishedAt ? ended : started);
+    if (status === "running" || age > newsMs) return;
     const tookMs = ended - started;
     if (status === "succeeded" && tookMs < longOperationMs) return;
     const key = `operation:${id}`;
@@ -269,7 +276,11 @@ export class Watcher {
     const key = `automation:${id}`;
     const told = this.inbox.find(key);
     if (told && Date.parse(told.at) === at) return;
-    if (operations.some((operation) => isRunOf(operation, id, at, now))) return;
+    // The change itself is soon pushed out of the state by others.
+    if (operations.some((operation) => isRunOf(operation, id, at, now))) {
+      this.toldAsChange.set(id, at);
+    }
+    if (this.toldAsChange.get(id) === at) return;
     this.inbox.save(
       {
         key,
@@ -284,7 +295,10 @@ export class Watcher {
   }
 }
 
-/** Whether an operation is the run of an automation that another system dates to `at`. */
+/**
+ * Whether an operation is the run of an automation that another system dates to `at`, and has told how
+ * it ended. After a restart of the den in the middle, only the other system can tell that.
+ */
 function isRunOf(
   { target, status, startedAt, finishedAt = startedAt }: Operation,
   automationId: string,
@@ -295,6 +309,7 @@ function isRunOf(
   return (
     target.kind === "automation" &&
     target.id === automationId &&
+    status !== "interrupted" &&
     at >= Date.parse(startedAt) - clocksMs &&
     at <= end + clocksMs
   );

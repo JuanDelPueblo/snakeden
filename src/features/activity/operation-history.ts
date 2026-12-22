@@ -38,6 +38,8 @@ export function useOperationHistory(failedOnly: boolean) {
   const { connected } = useLive();
   const pages = usePages<Operation, string>({
     version: String(failedOnly),
+    // The live state soon drops an operation again, so the pages have to have it by then.
+    revision: live?.[0]?.id,
     enabled: connected,
     load: async (before) => {
       const { operations, more } = await loadPage(failedOnly, before);

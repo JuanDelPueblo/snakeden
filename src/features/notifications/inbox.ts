@@ -63,6 +63,11 @@ export class Inbox {
    * News is unread. A change that isn't worth a push leaves that as it was.
    */
   save(entry: NewEntry, push: Push, read?: boolean): void {
+    // Together, or a full disk could keep an entry whose push was never queued.
+    this.database.transaction(() => this.saveAndPush(entry, push, read))();
+  }
+
+  private saveAndPush(entry: NewEntry, push: Push, read?: boolean): void {
     const { key, source, at, ...content } = entry;
     const before = this.find(key);
     const isChange = before !== undefined && !before.resolvedAt;
@@ -111,14 +116,16 @@ export class Inbox {
   ): void {
     const entry = this.find(key);
     if (!entry || entry.resolvedAt) return;
-    this.database
-      .query(
-        `UPDATE notifications SET resolved_at = $at, read = 1,
-          content = json_patch(content, $change)
-        WHERE id = $id`,
-      )
-      .run({ at, id: entry.id, change: JSON.stringify(change ?? {}) });
-    this.pushAndTell(entry.id, push);
+    this.database.transaction(() => {
+      this.database
+        .query(
+          `UPDATE notifications SET resolved_at = $at, read = 1,
+            content = json_patch(content, $change)
+          WHERE id = $id`,
+        )
+        .run({ at, id: entry.id, change: JSON.stringify(change ?? {}) });
+      this.pushAndTell(entry.id, push);
+    })();
   }
 
   remove(key: string): void {

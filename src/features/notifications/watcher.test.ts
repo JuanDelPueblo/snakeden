@@ -265,13 +265,16 @@ function operation(
 }
 
 test("only changes that took long or failed unseen are news, and only once", () => {
+  now -= minutes(8 * 24 * 60) * 1000;
+  const lastWeek = operation("last-week", "failed", 90);
+  now = start;
   state.operations = [
     operation("quick", "succeeded", 10),
     operation("long", "succeeded", 200),
     operation("fails-at-once", "failed", 2),
     operation("fails-late", "failed", 90),
     operation("cut-off", "interrupted", 5),
-    operation("last-week", "failed", 8 * 24 * 60 * 60),
+    lastWeek,
   ];
   pass(20);
   watcher = new Watcher(inbox);
@@ -282,6 +285,16 @@ test("only changes that took long or failed unseen are news, and only once", () 
     "long updated",
   ]);
   expect(page()).toHaveLength(4);
+});
+
+test("a change that took longer than a day is still news when it ends", () => {
+  const seconds = 30 * 60 * 60;
+  state.operations = [
+    operation("backup", "failed", seconds, "automation"),
+    operation("copy", "succeeded", seconds, "automation"),
+  ];
+  pass(20);
+  expect(heard.toSorted()).toEqual(["Couldn't update backup", "copy updated"]);
 });
 
 test("an automation that fails on its schedule is news, once per failure", () => {
@@ -325,10 +338,29 @@ test("a run that was started here isn't told a second time as an automation", ()
   state.automations = [{ ...backup, lastRun }];
   pass(minutes(5));
   expect(heard).toEqual(["Couldn't update backup"]);
+  // The state only has the newest changes, so others push it out.
+  state.operations = [operation("quick", "succeeded", 10)];
+  pass(minutes(5));
+  expect(heard).toHaveLength(1);
 
   // The next one failed on its schedule.
   lastRun.at = new Date(now).toISOString();
   pass(5);
+  expect(heard.slice(1)).toEqual(["Backup failed"]);
+});
+
+test("a run that goes on after the den restarted is news when it fails", () => {
+  const backup: Automation = { id: "backup", name: "Backup", running: true };
+  const interrupted = operation("backup", "interrupted", 60, "automation");
+  state.operations = [interrupted];
+  state.automations = [backup];
+  pass(minutes(10));
+  expect(heard).toEqual(["Updating backup didn't finish"]);
+
+  // Komodo dates the run by its start, which was in SnakeDen.
+  const lastRun = { at: interrupted.startedAt, succeeded: false };
+  state.automations = [{ ...backup, running: false, lastRun }];
+  pass(minutes(10));
   expect(heard.slice(1)).toEqual(["Backup failed"]);
 });
 
@@ -362,6 +394,20 @@ test("an app that is still unhealthy after a change that worked is news", () => 
   state.alerts = [alert({ source: "komodo", appId: app })];
   pass(minutes(1));
   state.operations = [operation(app, "succeeded", 60)];
+  pass(minutes(2));
+  expect(heard).toEqual([]);
+  pass(minutes(2));
+  expect(heard).toEqual(["A pool needs you"]);
+});
+
+test("an app gets time to settle after a change that was over between two looks", () => {
+  const app = "home-server/wiki";
+  const older = operation(app, "succeeded", 3);
+  pass(minutes(1));
+  now += 4000;
+  state.operations = [operation(app, "succeeded", 3), older];
+  now -= 4000;
+  state.alerts = [alert({ source: "komodo", appId: app })];
   pass(minutes(2));
   expect(heard).toEqual([]);
   pass(minutes(2));
