@@ -60,7 +60,7 @@ Every path except the login and the app shell needs a session. A failed request 
 | `GET /api/operations?before=&target=&kind=&failed` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have.                                                                                                                                                   |
 | `/api/notifications` and below                     | See [Notifications](#notifications)                                                                                                                                                                                                                       |
 
-Both streams send a `heartbeat` event every 20 seconds. A browser that hears nothing for longer has lost the connection and should open a new one. The log stream finishes with an `end` event, or with a `problem` event that holds `{ problem }`. The browser must close it then, because it reconnects otherwise.
+Both streams close when the session ends, and after a day at the latest, so that the login is checked again. Both send a `heartbeat` event every 20 seconds. A browser that hears nothing for longer has lost the connection and should open a new one. The log stream finishes with an `end` event, or with a `problem` event that holds `{ problem }`. The browser must close it then, because it reconnects otherwise.
 
 Ids travel in the body or the query because they contain a slash.
 
@@ -137,7 +137,8 @@ The command waits for the checks, writes the commit into the Komodo variable `SN
 ## Security
 
 - The session is a signed token in a cookie that page scripts cannot read. The browser sends it only to the host of `DEN_URL`, never to the names below it, because other apps could live there. A second den with the same `DEN_PASSWORD` and `DEN_SESSION_KEY` accepts the token itself, but the browser doesn't bring it there yet. Sharing the login will get its own setting.
-- The den keeps no list of sessions. A session ends after 30 days without use, and at the latest 180 days after the login. To end all of them at once, change `DEN_PASSWORD` or `DEN_SESSION_KEY`. Logging out removes the cookie from that browser.
+- The den keeps no list of sessions. A session ends after 30 days without use, and at the latest 180 days after the login. To end all of them at once, change `DEN_PASSWORD` or `DEN_SESSION_KEY`. Logging out removes the cookie from that browser. Only the answer of `/api/events` renews a session, because a slow answer could arrive after a log-out and bring the cookie back.
+- A device that gets notifications keeps getting them after such a change, because it needs no session for that. If you lost a device or somebody else knew the password, also remove the devices that you don't trust under Notifications in Settings.
 - Every request that changes something must come from the den's own origin. Other apps on the same domain count as strangers. Their pages can't open the den's streams either.
 - The page may load code only from the den. Bun's development server cannot send that rule for the page, so test anything that loads from another address with `bun run build` and `bun start`.
 - Text from logs, messages and alerts is always shown as text, never as HTML.
@@ -145,7 +146,7 @@ The command waits for the checks, writes the commit into the Komodo variable `SN
 
 ### Wrong passwords
 
-After five wrong passwords, a client has to wait one second. Each further one doubles the wait, up to five minutes. The den counts per client, because a shared count would let a stranger lock everyone out.
+After five wrong passwords, a client has to wait one second. Each further one doubles the wait, up to five minutes. The den counts per client, because a shared count would let a stranger lock everyone out. With IPv6, a whole /48 network counts as one client. One person easily gets that much, and could otherwise use a new address for every guess.
 
 Behind a reverse proxy, every connection comes from the proxy. The den then takes the last address in the `X-Forwarded-For` header, which is the one that the proxy added. Clients can make up every address before it. The den reads the header only when the connection comes from a private address. Two rules follow for the setup:
 

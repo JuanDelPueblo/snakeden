@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Sessions } from "./core/session.ts";
 import { type Settings, readSettings } from "./core/settings.ts";
 import type { DenState, LogLine, Operation } from "./core/types.ts";
 import { builtApp } from "./core/web-files.ts";
@@ -14,8 +15,10 @@ import type {
 } from "./features/notifications/shared.ts";
 import { start } from "./start.ts";
 
+const day = 24 * 60 * 60 * 1000;
 const origin = "https://den.example.com";
 const password = "a long password";
+const sessionKey = "k".repeat(32);
 const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
 let den: ReturnType<typeof start>;
 let cookie: string;
@@ -27,7 +30,7 @@ beforeAll(async () => {
     ...readSettings({
       DEN_URL: origin,
       DEN_PASSWORD: password,
-      DEN_SESSION_KEY: "k".repeat(32),
+      DEN_SESSION_KEY: sessionKey,
       SAMPLE: "homelab",
       DEN_DATA: join(folder, "data"),
     }),
@@ -59,6 +62,12 @@ function post(path: string, body: unknown, headers = {}) {
     headers: { origin, ...(cookie && { cookie }), ...headers },
     body: JSON.stringify(body),
   });
+}
+
+/** The cookie of somebody who logged in that long ago and hasn't been back since. */
+function cookieFrom(ageMs: number): string {
+  const sessions = new Sessions({ url: new URL(origin), password, sessionKey });
+  return sessions.create(Date.now() - ageMs).split(";")[0]!;
 }
 
 /** Reads a stream as a browser would, and closes it when the caller stops reading. */
@@ -467,6 +476,31 @@ test("logging out ends the session in this browser", async () => {
   for (const value of response.headers.getSetCookie()) {
     expect(value).toContain("snakeden_session=; Max-Age=0");
   }
+});
+
+test("only the state stream renews a session, so a slow answer can't undo a log-out", async () => {
+  const old = { cookie: cookieFrom(2 * day) };
+  const stream = await get("/api/events", old);
+  expect(stream.headers.get("set-cookie")).toContain("snakeden_session=");
+  await stream.body?.cancel();
+
+  const check = await post("/api/config/check", { id: "homelab-config" }, old);
+  expect(check.status).toBe(204);
+  expect(check.headers.get("set-cookie")).toBeNull();
+});
+
+test("every stream ends with the session that opened it", async () => {
+  const ending = { cookie: cookieFrom(30 * day - 1500) };
+  const paths = ["/api/events", "/api/apps/logs?id=home-server/immich"];
+  const ends = await Promise.all(
+    paths.map(async (path) => {
+      const response = await get(path, ending);
+      expect(response.status).toBe(200);
+      const ended = response.text().then(() => "ended");
+      return Promise.race([ended, Bun.sleep(3500).then(() => "still open")]);
+    }),
+  );
+  expect(ends).toEqual(["ended", "ended"]);
 });
 
 test("notifications have a live count, pages and switches", async () => {
