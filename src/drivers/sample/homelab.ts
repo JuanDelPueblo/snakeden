@@ -111,6 +111,9 @@ function calm(homelab: Homelab): Homelab {
 export function setAppState(app: App, state: RunState): void {
   app.state = state;
   for (const service of app.services) service.state = state;
+  // One broken service is enough to make the whole app unhealthy.
+  if (state !== "unhealthy") return;
+  for (const service of app.services.slice(1)) service.state = "running";
 }
 
 /** What an app offers depends on its state, and on whether SnakeDen itself needs it. */
@@ -189,7 +192,7 @@ function app(
   const links: AppLink[] = [
     { label: "Open", url: `https://${slug}.example.com` },
   ];
-  return {
+  const app: App = {
     id: `${machineId}/${slug}`,
     machineId,
     name,
@@ -203,6 +206,8 @@ function app(
     actions: [],
     ...rest,
   };
+  setAppState(app, state);
+  return app;
 }
 
 function apps(): App[] {
@@ -227,26 +232,7 @@ function apps(): App[] {
     app(home, "Navidrome", "Media", "Music on every device", {
       navidrome: "deluan/navidrome:0.59.0",
     }),
-    app(
-      home,
-      "Downloads",
-      "Media",
-      "Finds and sorts films and series",
-      {
-        sonarr: "ghcr.io/home-operations/sonarr:4.0.16",
-        radarr: "ghcr.io/home-operations/radarr:6.0.4",
-      },
-      {
-        links: [
-          ["Sonarr", "sonarr", "New episodes of series"],
-          ["Radarr", "radarr", "New films"],
-        ].map(([label = "", service = "", description]) => ({
-          label,
-          url: `https://${service}.example.com`,
-          tile: { service, description, icon: icon(service), group: "Media" },
-        })),
-      },
-    ),
+    mediaApp(),
     app(
       home,
       "Nextcloud",
@@ -343,6 +329,40 @@ function apps(): App[] {
       { state: "unknown" },
     ),
   ];
+}
+
+/** One app whose parts people know by their own names. The app itself has no page to open. */
+function mediaApp(): App {
+  const parts = [
+    ["Sonarr", "Finds and sorts series", "4.0.16"],
+    ["Radarr", "Finds and sorts films", "6.0.4"],
+    ["Prowlarr", "Knows where to search", "2.3.0"],
+  ] as const;
+  const service = (label: string) => label.toLowerCase();
+  return {
+    id: `${home}/media`,
+    machineId: home,
+    name: "Media",
+    group: "Media",
+    state: "partial",
+    services: parts.map(([label, , version]) => ({
+      name: service(label),
+      image: `ghcr.io/hotio/${service(label)}:release-${version}`,
+      state: label === "Prowlarr" ? "stopped" : "running",
+    })),
+    links: parts.map(([label, description]) => ({
+      label,
+      url: `https://${service(label)}.example.com`,
+      tile: {
+        service: service(label),
+        description,
+        icon: icon(service(label)),
+        group: "Media",
+      },
+    })),
+    updateAvailable: true,
+    actions: [],
+  };
 }
 
 function vms(): Vm[] {
@@ -450,6 +470,7 @@ function pools(): Pool[] {
           appId: `${home}/paperless-ngx`,
         },
         { label: "Grafana", bytes: 31 * GB, appId: `${home}/grafana` },
+        { label: "Media", bytes: 3.1 * GB, appId: `${home}/media` },
         { label: "Mealie", bytes: 2.4 * GB, appId: `${home}/mealie` },
       ].sort((a, b) => b.bytes - a.bytes),
     },

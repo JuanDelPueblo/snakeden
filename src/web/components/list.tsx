@@ -94,7 +94,11 @@ export function ListRow({
         ) : (
           <ChevronRightIcon
             aria-hidden
-            className="size-4 shrink-0 text-muted-foreground"
+            className={cn(
+              "size-4 shrink-0 text-muted-foreground",
+              // The narrowest phones need the room for the name.
+              actions && "max-[25rem]:hidden",
+            )}
           />
         ))}
     </li>

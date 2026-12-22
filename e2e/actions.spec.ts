@@ -12,5 +12,9 @@ test("a change shows its steps and then its result", async ({
   await question.getByRole("button", { name: "Stop app" }).click();
   await expect(question).toBeHidden();
   await expect(page.getByText(`Stop ${name}`, { exact: true })).toBeVisible();
-  await expect(page.getByText(`${name} stopped`)).toBeVisible();
+  // On the page itself, and in a message for whoever has gone elsewhere by now.
+  await expect(page.getByText(`${name} stopped in`)).toBeVisible();
+  await expect(
+    page.getByText(`${name} stopped`, { exact: true }),
+  ).toBeVisible();
 });
