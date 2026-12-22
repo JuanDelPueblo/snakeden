@@ -1,5 +1,6 @@
 import type { Types } from "komodo_client";
 import { type DriverUpdate, Problem } from "../../core/drivers.ts";
+import { logError } from "../../core/log.ts";
 import type { Alert, Automation, Machine } from "../../core/types.ts";
 import { translateAlerts } from "./alerts.ts";
 import { type Client, isPassing } from "./api.ts";
@@ -21,7 +22,14 @@ const gib = 1024 ** 3;
 const all = { limit: 0 };
 
 /** Reads from Komodo and remembers what is expensive to ask for or gone when a machine is off. */
-export function createReader(client: Client, machines: MachineEntry[]) {
+export function createReader(
+  client: Client,
+  machines: MachineEntry[],
+  /** Called when details of apps or machines arrive after a report that lacked them. */
+  onNews: () => void,
+  /** Details that arrive within this time are in the first report, so that no name changes on screen. */
+  patienceMs = 3000,
+) {
   let apps: KnownApp[] = [];
   let automations: Automation[] = [];
   let servers: Types.ServerListItem[] = [];
@@ -33,6 +41,11 @@ export function createReader(client: Client, machines: MachineEntry[]) {
     { containers: Types.ContainerListItem[]; services: Types.StackService[] }
   >();
   const details = new Map<string, Details>();
+  /** The containers whose details still are those of the one that they replaced. */
+  const borrowed = new Set<string>();
+  /** One question about details that runs, because a machine that hangs must not get more of them. */
+  let asking: Promise<unknown> | undefined;
+  let lastContainers: Types.ContainerListItem[] = [];
   const configLabels = new Map<string, Record<string, Labels>>();
   const crashedAt = new Map<string, number>();
   const stats = new Map<string, MachineStats>();
@@ -65,11 +78,14 @@ export function createReader(client: Client, machines: MachineEntry[]) {
       crashing: new Set(),
     };
     keepWhatIsOffline(world);
-    await Promise.all([
-      readDetails(world.containers),
-      readConfigLabels(stacks, world),
-      readStats(),
-    ]);
+    keepDetails(world.containers);
+    await askInTime(() =>
+      Promise.all([
+        readDetails(world.containers),
+        readConfigLabels(stacks, world),
+        readStats(),
+      ]),
+    );
     world.crashing = findCrashing(world.containers);
 
     apps = buildApps(world);
@@ -135,16 +151,57 @@ export function createReader(client: Client, machines: MachineEntry[]) {
     }
   }
 
-  /** Komodo leaves labels out of its lists. They can't change, so each container is asked once. */
-  async function readDetails(containers: Types.ContainerListItem[]) {
+  /** Waits for the details, but not for ever: a single container that hangs would hold up everything. */
+  async function askInTime(ask: () => Promise<unknown>) {
+    if (asking) return;
+    let late = false;
+    asking = ask()
+      .catch((error: unknown) => {
+        if (!late) throw error;
+        logError("Details from Komodo couldn't be understood", error);
+      })
+      .finally(() => {
+        asking = undefined;
+        if (late) onNews();
+      });
+    await Promise.race([
+      asking,
+      Bun.sleep(patienceMs).then(() => (late = true)),
+    ]);
+  }
+
+  /** Forgets containers that are gone. A new one looks like the one that it replaced at first. */
+  function keepDetails(containers: Types.ContainerListItem[]) {
+    const placeOf = ({ server_id, name }: Types.ContainerListItem) =>
+      `${server_id}/${name}`;
+    const known = new Map<string, Details>();
+    for (const container of lastContainers) {
+      const found = details.get(container.id ?? "");
+      if (found) known.set(placeOf(container), found);
+    }
+    lastContainers = containers;
+    for (const container of containers) {
+      const last = known.get(placeOf(container));
+      if (!container.id || !last || details.has(container.id)) continue;
+      details.set(container.id, last);
+      borrowed.add(container.id);
+    }
     const ids = new Set(containers.map(({ id }) => id));
     for (const id of details.keys()) if (!ids.has(id)) details.delete(id);
+    for (const id of borrowed) if (!ids.has(id)) borrowed.delete(id);
+  }
+
+  /** Komodo leaves labels out of its lists. They can't change, so each container is asked once. */
+  async function readDetails(containers: Types.ContainerListItem[]) {
     const listed = machinesById();
     const unknown = containers.filter(
       ({ id, state, server_id }) =>
-        id && state && !details.has(id) && listed.has(server_id ?? ""),
+        id &&
+        state &&
+        (!details.has(id) || borrowed.has(id)) &&
+        listed.has(server_id ?? ""),
     );
-    await inTurns(unknown, async ({ id, name, server_id }) => {
+    const ask = async ({ id, name, server_id }: Types.ContainerListItem) => {
       const container = await client
         .read("InspectContainer", { server: server_id!, container: name })
         // If the key may not look inside, asking again won't help. The app keeps a plain name.
@@ -157,7 +214,13 @@ export function createReader(client: Client, machines: MachineEntry[]) {
         labels: container.Config?.Labels ?? {},
         restartPolicy: container.HostConfig?.RestartPolicy?.Name ?? "",
       });
-    });
+      borrowed.delete(id!);
+    };
+    // Each machine has its own turns, so that one that hangs doesn't hold up the others.
+    const byMachine = Map.groupBy(unknown, ({ server_id }) => server_id);
+    await Promise.all(
+      [...byMachine.values()].map((containers) => inTurns(containers, ask)),
+    );
   }
 
   /** Without containers, and in a swarm, the config that was deployed last has the labels. */
@@ -180,8 +243,11 @@ export function createReader(client: Client, machines: MachineEntry[]) {
         (info.state === "down" || info.swarm_id !== ""),
     );
     await inTurns(unknown, async ({ id }) => {
-      const { info } = await client.read("GetStack", { stack: id });
-      configLabels.set(id, labelsInConfig(info?.deployed_config));
+      const config = await client
+        .read("GetStack", { stack: id })
+        .then(({ info }) => info?.deployed_config ?? "")
+        .catch((error) => (isPassing(error) ? undefined : ""));
+      if (config !== undefined) configLabels.set(id, labelsInConfig(config));
     });
   }
 

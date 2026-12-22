@@ -2,9 +2,11 @@ import type { Types } from "komodo_client";
 import {
   type AppsDriver,
   type DriverUpdate,
+  newerChanges,
   Problem,
   type Report,
 } from "../../core/drivers.ts";
+import { logError } from "../../core/log.ts";
 import {
   type Client,
   connect,
@@ -35,28 +37,31 @@ const intervals = { apps: 30_000, automations: 300_000, config: 300_000 };
 type Part = keyof typeof intervals;
 const parts = Object.keys(intervals) as Part[];
 
-/** While something starts, a look every few seconds shows when it's ready. */
-const startingInterval = 5000;
 /** For this long after Komodo's own start, it may still wait for its machines to connect. */
 const settlingTime = 60_000;
 /** One change in Komodo sends several messages within moments. */
 const settleTime = 300;
 const longestWait = 60_000;
 
-export function komodoDriver(options: Options): AppsDriver {
+export function komodoDriver(
+  options: Options,
+  /** While something starts, a look every few seconds shows when it's ready. Only tests change this. */
+  startingInterval = 5000,
+): AppsDriver {
   const client = connect(options.url, options.key, options.secret);
-  const reader = createReader(client, options.machines);
+  const reader = createReader(client, options.machines, () => readSoon("apps"));
+  /** In the time of `performance.now()`, because the clock of a computer can be set back. */
   const due: Record<Part, number> = { apps: 0, automations: 0, config: 0 };
   let wake = () => {};
 
   function readSoon(part: Part) {
-    due[part] = Math.min(due[part], Date.now() + settleTime);
+    due[part] = Math.min(due[part], performance.now() + settleTime);
     wake();
   }
 
   /** Reads and reports until something fails. */
   async function stayConnected(report: Report, signal: AbortSignal) {
-    const connectedAt = Date.now();
+    const connectedAt = performance.now();
     checkVersion((await client.read("GetVersion", {})).version);
     for (const part of parts) due[part] = 0;
     const socket = openSocket(client, {
@@ -67,9 +72,10 @@ export function komodoDriver(options: Options): AppsDriver {
     });
     try {
       while (!signal.aborted) {
-        const now = parts.filter((part) => due[part] <= Date.now());
+        const now = parts.filter((part) => due[part] <= performance.now());
         if (now.length > 0) {
-          for (const part of now) due[part] = Date.now() + intervals[part];
+          for (const part of now)
+            due[part] = performance.now() + intervals[part];
           // Alerts and config use the names of apps, so apps go first.
           const update: DriverUpdate = { connection: { state: "connected" } };
           if (now.includes("apps")) Object.assign(update, await reader.apps());
@@ -87,10 +93,10 @@ export function komodoDriver(options: Options): AppsDriver {
           report(update);
           if (
             update.apps?.some(({ state }) => state === "starting") ||
-            (Date.now() - connectedAt < settlingTime &&
+            (performance.now() - connectedAt < settlingTime &&
               update.machines?.some(({ online }) => !online))
           ) {
-            due.apps = Math.min(due.apps, Date.now() + startingInterval);
+            due.apps = Math.min(due.apps, performance.now() + startingInterval);
           }
           socket.reopenIfClosed();
         }
@@ -98,7 +104,7 @@ export function komodoDriver(options: Options): AppsDriver {
         wake = () => pause.abort();
         const next = Math.min(...parts.map((part) => due[part]));
         await sleep(
-          Math.max(0, next - Date.now()),
+          Math.max(0, next - performance.now()),
           AbortSignal.any([signal, pause.signal]),
         );
       }
@@ -111,6 +117,18 @@ export function komodoDriver(options: Options): AppsDriver {
     const app = reader.knownApps().find((app) => app.id === id);
     if (!app) throw new Problem("This app isn't there any more.", 404);
     return app;
+  }
+
+  /** Komodo answers from its last look at Git when that is less than five seconds old. */
+  async function refreshSync(sync: string) {
+    try {
+      return await client.write("RefreshResourceSyncPending", { sync });
+    } catch (error) {
+      throw requestProblem(
+        error,
+        `Couldn't check ${readableName(sync)} for changes.`,
+      );
+    }
   }
 
   return {
@@ -129,6 +147,10 @@ export function komodoDriver(options: Options): AppsDriver {
         } catch (error) {
           if (signal.aborted) return;
           const problem = connectionProblem(error);
+          // Komodo's client never throws an error of its own, so this one is a mistake in here.
+          if (error instanceof Error && !(error instanceof Problem)) {
+            logError("An answer from Komodo couldn't be understood", error);
+          }
           report({ connection: { state: "failed", problem } });
           if (isRefusal(error)) wait = longestWait;
           await sleep(wait, signal);
@@ -156,23 +178,22 @@ export function komodoDriver(options: Options): AppsDriver {
       }
     },
 
-    // Komodo answers from its last look at Git when that is less than five seconds old.
     async checkConfig(sync) {
       try {
-        await client.write("RefreshResourceSyncPending", { sync });
-      } catch (error) {
-        throw requestProblem(
-          error,
-          `Couldn't check ${readableName(sync)} for changes.`,
-        );
+        await refreshSync(sync);
       } finally {
         readSoon("config");
       }
     },
 
-    async applyConfig(sync, progress) {
-      progress.step("Applying the changes");
+    async applyConfig(sync, commit, progress) {
       try {
+        progress.step("Looking for newer changes");
+        const { info } = await refreshSync(sync);
+        if (info?.pending_hash && info.pending_hash !== commit) {
+          throw newerChanges();
+        }
+        progress.step("Applying the changes");
         await finish(
           client,
           () => client.execute("RunSync", { sync }),
@@ -210,7 +231,7 @@ function openSocket(
   let openedAt = 0;
   let socket = open();
   function open() {
-    openedAt = Date.now();
+    openedAt = performance.now();
     return client.get_update_websocket({
       on_login: on.onOpen,
       on_update: ({ target }) => on.onChange(target.type),
@@ -222,7 +243,8 @@ function openSocket(
   return {
     reopenIfClosed() {
       const closed = socket.readyState === WebSocket.CLOSED;
-      if (closed && Date.now() - openedAt > intervals.apps) socket = open();
+      if (closed && performance.now() - openedAt > intervals.apps)
+        socket = open();
     },
     close() {
       stopped = true;

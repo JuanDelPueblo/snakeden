@@ -177,13 +177,19 @@ export class LiveState {
   }
 
   private joinMachines(): Machine[] {
+    // The last value wins. What a system said before it went silent must not hide a fresh one.
+    const answers = ({ connection }: Source) =>
+      Number(connection.state === "connected");
+    const sources = [...this.sources.values()].sort(
+      (a, b) => answers(a) - answers(b),
+    );
     return this.machines.map(({ id, name }) => {
       const machine: Machine = { id, name, online: null, capabilities: [] };
       const capabilities = new Set<Machine["capabilities"][number]>();
       const online: boolean[] = [];
       const onlineBefore: boolean[] = [];
 
-      for (const { connection, known } of this.sources.values()) {
+      for (const { connection, known } of sources) {
         const part = known.machines?.find((entry) => entry.id === id);
         if (!part) continue;
         for (const [key, value] of Object.entries(part)) {

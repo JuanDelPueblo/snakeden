@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import type { Types } from "komodo_client";
-import { TailReader } from "./logs.ts";
+import type { Client } from "./api.ts";
+import type { KnownApp } from "./apps.ts";
+import { followLogs, TailReader } from "./logs.ts";
 
 /** Pretends to be Docker: keeps all lines and gives the last ones. */
 function fakeLog() {
@@ -65,4 +67,29 @@ test("a burst beyond what Komodo gives leaves a note about the gap", async () =>
   expect(burst).toHaveLength(5001);
   expect(burst[0]?.text).toStartWith("Some lines are missing here");
   expect(await reader.next(source, 100)).toEqual([]);
+});
+
+test("one container that can't be read for a moment doesn't cost the lines of another", async () => {
+  const logs = { web: fakeLog(), worker: fakeLog() };
+  let broken = false;
+  const client = {
+    read: async (_: string, { container, tail }: Types.GetContainerLog) => {
+      if (container === "worker" && broken) throw { status: 503, result: {} };
+      return logs[container as keyof typeof logs].source.read(tail!);
+    },
+  } as unknown as Client;
+  const containers = ["web", "worker"].map((name) => ({ name, service: name }));
+  const app = { name: "Example", containers } as KnownApp;
+  const leaving = new AbortController();
+  const batches = followLogs(client, () => app, 100, leaving.signal, 10);
+
+  logs.web.write(line(1, "one"));
+  expect((await batches.next()).value).toMatchObject([{ text: "one" }]);
+  broken = true;
+  logs.web.write(line(2, "two"));
+  expect((await batches.next()).value).toMatchObject([{ text: "two" }]);
+  broken = false;
+  logs.worker.write(line(3, "three"));
+  expect((await batches.next()).value).toMatchObject([{ text: "three" }]);
+  leaving.abort();
 });

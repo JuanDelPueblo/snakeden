@@ -272,7 +272,14 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       "+    labels: { homepage.name: Paperless }",
     );
 
-    await den.driver.applyConfig("home-config", steps());
+    const commit = source()?.commit?.id;
+    expect(
+      await problemOf(
+        den.driver.applyConfig("home-config", "0000000", steps()),
+      ),
+    ).toStartWith("Git has newer changes.");
+    expect(source()?.changes).toHaveLength(2);
+    await den.driver.applyConfig("home-config", commit, steps());
     await until("no changes", async () => source()?.changes.length === 0);
     await until("bookmarks", async () => den.app("bookmarks") !== undefined);
 
@@ -283,6 +290,10 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     });
     // Komodo answers from its last look at Git when that is less than five seconds old.
     await Bun.sleep(5000);
+    // The commit that everybody saw until now is no longer the newest one.
+    expect(
+      await problemOf(den.driver.applyConfig("home-config", commit, steps())),
+    ).toStartWith("Git has newer changes.");
     await den.driver.checkConfig("home-config");
     await until("the variable", async () =>
       Boolean(

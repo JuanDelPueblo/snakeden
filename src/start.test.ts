@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Settings, readSettings } from "./core/settings.ts";
@@ -109,6 +110,24 @@ test("nothing but the login and the app is there for strangers", async () => {
   expect((await get("/api/health", {})).status).toBe(200);
 });
 
+test("a broken address is refused without filling the log", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  for (const host of ["[", "x/api/health?"]) {
+    const reply = await new Promise<string>((resolve) => {
+      const client = connect(den.server.port!, "localhost", () => {
+        client.write(`GET /api/events HTTP/1.1\r\nHost: ${host}\r\n\r\n`);
+      });
+      client.once("data", (data) => {
+        resolve(String(data));
+        client.destroy();
+      });
+    });
+    expect(reply).toStartWith("HTTP/1.1 400");
+  }
+  expect(log).not.toHaveBeenCalled();
+  log.mockRestore();
+});
+
 test("only the den's own origin may change something", async () => {
   const action = { id: "home-server/jellyfin", action: "stop" };
   for (const stranger of [
@@ -134,6 +153,21 @@ test("only the den's own origin may change something", async () => {
       headers: { cookie },
     });
     expect(response.status).toBe(403);
+  }
+});
+
+test("a page of another app on the domain can't open streams either", async () => {
+  // The browser adds the cookie there, and a log makes the den ask Komodo every two seconds.
+  const path = "/api/apps/logs?id=home-server/immich";
+  for (const site of ["same-site", "cross-site"]) {
+    const response = await get(path, { cookie, "sec-fetch-site": site });
+    expect(response.status).toBe(403);
+    await response.body?.cancel();
+  }
+  for (const site of ["same-origin", "none"]) {
+    const response = await get(path, { cookie, "sec-fetch-site": site });
+    expect(response.status).toBe(200);
+    await response.body?.cancel();
   }
 });
 
@@ -225,11 +259,31 @@ test("actions that a target doesn't offer are refused", async () => {
   }
 });
 
+test("config changes from another commit than the person saw aren't applied", async () => {
+  const response = await post("/api/config/apply", {
+    id: "homelab-config",
+    commit: "0000000",
+  });
+  const { id } = (await response.json()) as Operation;
+  const state = await until(({ operations = [] }) =>
+    operations.some((one) => one.id === id && one.status !== "running"),
+  );
+  expect(state.operations.find((one) => one.id === id)).toMatchObject({
+    status: "failed",
+    problem: "Git has newer changes. Look at them and apply again.",
+  });
+  expect(state.configSources[0]?.changes).not.toEqual([]);
+});
+
 test("virtual machines, automations and config changes reach their driver", async () => {
+  const { configSources } = await until((state) =>
+    Boolean(state.configSources?.length),
+  );
+  const commit = configSources[0]?.commit?.id;
   const requests = [
     post("/api/vms/action", { id: "home-server/debian-test", action: "start" }),
     post("/api/automations/run", { id: "clean-up-images" }),
-    post("/api/config/apply", { id: "homelab-config" }),
+    post("/api/config/apply", { id: "homelab-config", commit }),
   ];
   const ids = await Promise.all(
     requests.map(async (request) => {

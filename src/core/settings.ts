@@ -79,6 +79,11 @@ export function readSettings(
       "DEN_URL has something after the host name. Remove it, because SnakeDen needs a host name of its own.",
     );
   }
+  if (isWebAddress(url) && !isPrivateLine(new URL(url))) {
+    mistakes.push(
+      "DEN_URL must start with https://. Without it, anyone on the way can read the password.",
+    );
+  }
   need("DEN_PASSWORD", "Choose one with at least 12 characters.");
   // Spaces at the ends may be part of it.
   const password = environment.DEN_PASSWORD ?? "";
@@ -199,6 +204,14 @@ export function secretsOf(settings: Settings): string[] {
     settings.ntfy?.token,
     ...settings.trueNasKeys.values(),
   ].filter((value) => value !== undefined);
+}
+
+/** Whether nobody can listen: with encryption, or when nothing leaves this computer. */
+function isPrivateLine({ protocol, hostname }: URL): boolean {
+  return (
+    protocol === "https:" ||
+    /^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname)
+  );
 }
 
 function isWebAddress(value: string): boolean {

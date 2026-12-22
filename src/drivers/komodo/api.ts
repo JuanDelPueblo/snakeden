@@ -49,6 +49,13 @@ export function isPassing(error: unknown): boolean {
   );
 }
 
+/** Whether no answer came although the request may have arrived, so nobody knows what it did. */
+export function isLost(error: unknown): boolean {
+  const { server, error: cause } = requestError(error);
+  const { code = "" } = (cause ?? {}) as { code?: string };
+  return isPassing(error) && !server && !/refused/i.test(code);
+}
+
 /** Komodo blocks an address for a while after a few wrong keys, so these need a long pause. */
 export function isRefusal(error: unknown): boolean {
   return [401, 403, 429].includes(statusOf(error) ?? 0);
@@ -59,6 +66,8 @@ export function connectionProblem(error: unknown): string {
   if (error instanceof Problem) return error.message;
   const { status, server, result } = requestError(error);
   switch (status) {
+    case undefined:
+      return "Komodo gave an answer that SnakeDen doesn't understand. Check for an update of SnakeDen.";
     case 401:
     case 403:
       // Only Komodo's own answer says something about the key.

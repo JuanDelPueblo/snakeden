@@ -83,19 +83,29 @@ test("a failure frees the target and hides unexpected errors from people", async
   log.mockRestore();
 });
 
-test("an operation that takes too long fails and ignores what comes later", async () => {
+test("an operation that takes too long says so, and still runs until it is done", async () => {
   const { operations, latest } = setUp();
-  operations.start(restart(undefined, 20), async (progress) => {
-    await Bun.sleep(40);
-    progress.step("Too late");
-    throw new Error("Also too late");
+  const { promise, resolve } = Promise.withResolvers<void>();
+  operations.start(restart(undefined, 10), async (progress) => {
+    await promise;
+    progress.step("Starting");
   });
-  await Bun.sleep(30);
-  const timedOut = structuredClone(latest());
-  expect(timedOut?.status).toBe("failed");
-  expect(timedOut?.problem).toContain("taking too long");
-  await Bun.sleep(30);
-  expect(latest()).toEqual(timedOut);
+  await Bun.sleep(20);
+  expect(latest()?.status).toBe("running");
+  expect(latest()?.problem).toContain("longer than usual");
+  // A second change on top of the first could break the app.
+  expect(() => operations.start(restart(), async () => {})).toThrow(
+    "still running",
+  );
+
+  resolve();
+  await Bun.sleep(5);
+  expect(latest()).toMatchObject({
+    status: "succeeded",
+    steps: [{ title: "Starting", status: "succeeded" }],
+  });
+  expect(latest()).not.toHaveProperty("problem");
+  operations.start(restart(), async () => {});
 });
 
 test("a restart of the den marks what was running as interrupted", async () => {

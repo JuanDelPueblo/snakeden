@@ -3,6 +3,7 @@ import { Problem, type Progress } from "../../core/drivers.ts";
 import type { AppAction } from "../../core/types.ts";
 import {
   type Client,
+  isLost,
   isPassing,
   plainText,
   requestProblem,
@@ -111,10 +112,12 @@ async function restartKomodo(client: Client, app: KnownApp, failure: string) {
   // For its first seconds, Core doesn't know the state of anything.
   const end = Date.now() + longestSilence;
   while (Date.now() < end) {
-    const { status } = await client.read("GetServerState", {
-      server: app.server,
-    });
-    if (status === "Ok") return;
+    const state = await client
+      .read("GetServerState", { server: app.server })
+      .catch((error: unknown) => {
+        if (!isPassing(error)) throw error;
+      });
+    if (state?.status === "Ok") return;
     await Bun.sleep(1000);
   }
   throw new Problem("Komodo is back, but it can't reach its machine.");
@@ -150,8 +153,10 @@ async function follow(
   failure: string,
   onNews?: (update: Types.Update) => void,
 ): Promise<Types.Update> {
+  let sent = false;
   try {
     let update = await start();
+    sent = true;
     const id = update._id?.$oid ?? "";
     let answeredAt = Date.now();
     while (update.status !== "Complete") {
@@ -167,6 +172,13 @@ async function follow(
     }
     return update;
   } catch (error) {
+    if (isLost(error) || (sent && isPassing(error))) {
+      throw new Problem(
+        "Komodo stopped answering in the middle of this. Check the result before you try again.",
+        504,
+        { cause: error },
+      );
+    }
     throw requestProblem(error, failure);
   }
 }
@@ -223,7 +235,8 @@ export function usefulPart(log: string): string {
  * to 15 seconds old.
  */
 async function checkKeepsRunning(client: Client, app: KnownApp) {
-  const names = await containerNames(client, app);
+  const names = await containerNames(client, app).catch(unknown);
+  if (!names) return;
   const restarts = new Map<string, number>();
   for (const wait of [1000, 3000, 4000]) {
     await Bun.sleep(wait);
@@ -265,15 +278,18 @@ async function containerNames(
   return services.flatMap(({ container }) => container?.name ?? []);
 }
 
-/** Without the right to look inside, the check passes: the change itself did work. */
 async function inspect(client: Client, server: string, container: string) {
-  try {
-    return await client.read("InspectContainer", { server, container });
-  } catch (error) {
-    const status = statusOf(error);
-    if (status === 403 || status === 404 || isPassing(error)) return undefined;
-    throw error;
-  }
+  return client.read("InspectContainer", { server, container }).catch(unknown);
+}
+
+/**
+ * Without the right to look, or when Komodo has a problem of its own, the check passes: the change
+ * itself did work.
+ */
+function unknown(error: unknown): undefined {
+  const status = statusOf(error);
+  if (status === 403 || status === 404 || isPassing(error)) return undefined;
+  throw error;
 }
 
 async function crashProblem(

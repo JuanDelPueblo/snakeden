@@ -6,7 +6,7 @@ export class ConnectionLost extends Error {
   override name = "ConnectionLost";
 }
 
-/** TrueNAS answered with an error, or not in time. */
+/** TrueNAS answered with an error. */
 export class RpcError extends Error {
   override name = "RpcError";
   constructor(
@@ -16,6 +16,11 @@ export class RpcError extends Error {
   ) {
     super(message);
   }
+}
+
+/** No answer came in time. What was asked for may still happen. */
+export class AnswerLate extends RpcError {
+  override name = "AnswerLate";
 }
 
 /** The key or the user was refused. Trying again soon would only use up login attempts. */
@@ -52,12 +57,12 @@ const callTimeoutMs = 60_000;
 /** Shorter than the 60 seconds after which nginx on TrueNAS ends a silent connection. */
 const pingEveryMs = 30_000;
 const pingTimeoutMs = 10_000;
-const resubscribeAfterMs = 60_000;
 
 /** Speaks JSON-RPC 2.0 as in middlewared/api/base/server/ws_handler/rpc.py. */
 export async function connect(
   target: Target,
   signal: AbortSignal,
+  resubscribeAfterMs = 60_000,
 ): Promise<Rpc> {
   const socket = await openSocket(
     target,
@@ -91,7 +96,7 @@ export async function connect(
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         answers.delete(id);
-        reject(new RpcError("TrueNAS took too long to answer."));
+        reject(new AnswerLate("TrueNAS took too long to answer."));
       }, timeoutMs);
       answers.set(id, (message) => {
         clearTimeout(timer);
@@ -112,12 +117,20 @@ export async function connect(
       listeners.get(collection)?.(message.params?.fields);
     } else if (message.method === "notify_unsubscribed") {
       // A source such as the live statistics ends its subscriptions when it fails.
-      const timer = setTimeout(() => {
-        timers.delete(timer);
-        call("core.subscribe", [collection]).catch(() => {});
-      }, resubscribeAfterMs);
-      timers.add(timer);
+      subscribeAgain(collection);
     }
+  }
+
+  function subscribeAgain(collection: string) {
+    if (over) return;
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      // Without another try, the last numbers would stay on screen as if they were new.
+      call("core.subscribe", [collection]).catch(() =>
+        subscribeAgain(collection),
+      );
+    }, resubscribeAfterMs);
+    timers.add(timer);
   }
 
   socket.addEventListener("close", close);

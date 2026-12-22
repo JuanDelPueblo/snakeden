@@ -1,5 +1,6 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import type { DriverUpdate } from "../../core/drivers.ts";
+import { hideInLog } from "../../core/log.ts";
 import { makeCertificate } from "./fake-certificates.ts";
 import {
   alert,
@@ -14,6 +15,8 @@ import {
 } from "./fake-truenas.ts";
 import { trueNasDriver } from "./index.ts";
 import { statistics } from "./reader.ts";
+import { connect, login } from "./rpc.ts";
+import { socketUrl } from "./socket.ts";
 
 const certificate = makeCertificate();
 const machine = { id: "home-server", name: "Home server" };
@@ -27,6 +30,7 @@ const pace = {
   reconnectMs: 500,
   startMs: 200,
   stopMarginMs: 100,
+  answerMs: 100,
 };
 
 const cleanups: (() => void)[] = [];
@@ -142,6 +146,33 @@ test("live statistics count the file cache as free memory", async () => {
   expect(seen.machines?.[0]).toMatchObject({
     cpuUse: 0.125,
     memory: { usedBytes: 20, totalBytes: 100 },
+  });
+});
+
+test("live statistics come back even when TrueNAS first refuses to send them again", async () => {
+  const server = startServer();
+  const target = {
+    name: machine.name,
+    url: socketUrl(server.url),
+    certificateSha256: certificate.sha256,
+  };
+  const stop = new AbortController();
+  cleanups.push(() => stop.abort());
+  const rpc = await connect(target, stop.signal, 20);
+  await login(rpc.call, machine.name, "snakeden", "1-correct-key");
+  let events = 0;
+  await rpc.subscribe(statistics, () => events++);
+
+  const working = server.methods["core.subscribe"]!;
+  let refusals = 0;
+  server.methods["core.subscribe"] = () => {
+    if (++refusals === 2) server.methods["core.subscribe"] = working;
+    throw new FakeError("EFAULT", "Netdata isn't ready");
+  };
+  server.endSubscriptions(statistics);
+  await until(() => {
+    server.emit(statistics, {});
+    return events > 0;
   });
 });
 
@@ -451,7 +482,7 @@ test("a request that got lost is not sent again", async () => {
   const { connected, change } = startDriver(server);
   await connected();
   await expect(change("stop")).rejects.toThrow(
-    "The connection to Home server was lost before debian could shut down. Try again.",
+    "Home server stopped answering before debian could shut down. Try again.",
   );
   expect(server.callsTo("vm.stop")).toHaveLength(1);
 });
@@ -468,4 +499,66 @@ test("an action ends with a clear message when the connection stays away", async
     "Check whether debian is running before you try again.",
   );
   await expect(change("start")).rejects.toThrow("can't be reached right now");
+});
+
+test("a slow answer can't bring an old state back, and events don't pile up requests", async () => {
+  const server = startServer();
+  const { seen, connected } = startDriver(server);
+  await connected();
+
+  let open = 0;
+  let mostOpen = 0;
+  let delay = 200;
+  server.methods["alert.list"] = async () => {
+    const answer = structuredClone(server.state.alerts);
+    open++;
+    mostOpen = Math.max(mostOpen, open);
+    await Bun.sleep(delay);
+    open--;
+    return answer;
+  };
+  server.state.alerts = [alert("Old", "WARNING", "Old problem")];
+  server.emit("alert.list", {});
+  await until(() => open === 1);
+  delay = 10;
+  server.state.alerts = [];
+  for (let i = 0; i < 5; i++) {
+    server.emit("alert.list", {});
+    await Bun.sleep(20);
+  }
+  await Bun.sleep(300);
+  expect(seen.alerts).toEqual([]);
+  expect(mostOpen).toBe(1);
+});
+
+for (const action of ["start", "stop"] as const) {
+  test(`${action} looks at the guest when TrueNAS takes too long to answer`, async () => {
+    const server = startServer();
+    const before = action === "start" ? "STOPPED" : "RUNNING";
+    const after = action === "start" ? "RUNNING" : "STOPPED";
+    server.state.vms = [vm(7, "debian", before)];
+    server.methods[`vm.${action}`] = () => {
+      setTimeout(() => (server.state.vms = [vm(7, "debian", after)]), 80);
+      return new Promise(() => {});
+    };
+    const { connected, change } = startDriver(server);
+    await connected();
+    await change(action);
+    expect(server.callsTo(`vm.${action}`)).toHaveLength(1);
+  });
+}
+
+test("an error that repeats the key doesn't bring it into the log", async () => {
+  const server = startServer();
+  const key = "1-key-that-nobody-may-see";
+  hideInLog([key]);
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  server.methods["auth.login_ex"] = () => {
+    throw new FakeError("EINVAL", `api_key: ${key} is not valid`);
+  };
+  const { failed } = startDriver(server, { key });
+  await failed();
+  expect(log).toHaveBeenCalled();
+  expect(Bun.inspect(log.mock.calls)).not.toContain(key);
+  log.mockRestore();
 });

@@ -7,7 +7,6 @@ import { sleep } from "./time.ts";
 
 /** Komodo never gives more lines than this. */
 const longestTail = 5000;
-const pollEvery = 2000;
 const usualTail = 200;
 
 /** One place that Komodo can read a log from: a container, or a service in a swarm. */
@@ -32,33 +31,39 @@ export async function* followLogs(
   findApp: () => KnownApp,
   lines: number,
   signal: AbortSignal,
+  /** Only tests change this. */
+  pollEvery = 2000,
 ): AsyncGenerator<LogLine[]> {
   const readers = new Map<string, TailReader>();
   let failingSince = 0;
   for (let first = true; !signal.aborted; first = false) {
     const app = findApp();
-    try {
-      const batches = await untilAborted(
-        Promise.all(
-          sourcesOf(client, app).map((source) => {
-            let reader = readers.get(source.key);
-            if (!reader) readers.set(source.key, (reader = new TailReader()));
-            return reader.next(source, lines);
-          }),
-        ),
-        signal,
+    const reads = await untilAborted(
+      Promise.allSettled(
+        sourcesOf(client, app).map((source) => {
+          let reader = readers.get(source.key);
+          if (!reader) readers.set(source.key, (reader = new TailReader()));
+          return reader.next(source, lines);
+        }),
+      ),
+      signal,
+    );
+    if (!reads) return;
+
+    // The others have moved on and won't give these lines again, so one failure can't discard them.
+    const failure = reads.find((read) => read.status === "rejected");
+    const batch = reads
+      .flatMap((read) => (read.status === "fulfilled" ? read.value : []))
+      .sort((a, b) => (a.stamp < b.stamp ? -1 : a.stamp > b.stamp ? 1 : 0));
+    if (batch.length > 0 || (first && !failure)) {
+      yield (first ? batch.slice(-lines) : batch).map(
+        ({ stamp: _, ...line }) => line,
       );
-      if (!batches) return;
-      failingSince = 0;
-      const batch = batches
-        .flat()
-        .sort((a, b) => (a.stamp < b.stamp ? -1 : a.stamp > b.stamp ? 1 : 0));
-      if (first || batch.length > 0) {
-        yield (first ? batch.slice(-lines) : batch).map(
-          ({ stamp: _, ...line }) => line,
-        );
-      }
-    } catch (error) {
+    }
+
+    if (!failure) failingSince = 0;
+    else {
+      const error: unknown = failure.reason;
       failingSince ||= Date.now();
       if (first || !isPassing(error) || Date.now() - failingSince > 60_000) {
         throw requestProblem(error, `Couldn't read the log of ${app.name}.`);

@@ -4,9 +4,11 @@ import {
   type Report,
   type VmsDriver,
 } from "../../core/drivers.ts";
+import { logError } from "../../core/log.ts";
 import type { VmAction } from "../../core/types.ts";
 import { createReader, statistics } from "./reader.ts";
 import {
+  AnswerLate,
   connect,
   ConnectionLost,
   login,
@@ -48,6 +50,7 @@ const realPace: Pace = {
   reconnectMs: 2 * 60_000,
   startMs: 30_000,
   stopMarginMs: 15_000,
+  answerMs: 180_000,
 };
 
 /** A connection that lasted this long worked, so the next pause starts short again. */
@@ -93,9 +96,11 @@ export function trueNasDriver(
             ? `The connection to ${machine.name} was lost.`
             : error instanceof Problem
               ? error.message
-              : `${machine.name} gave an answer that SnakeDen doesn't understand. Check for an update of SnakeDen.`;
+              : error instanceof AnswerLate
+                ? `${machine.name} takes too long to answer. Restart it if this lasts.`
+                : `${machine.name} gave an answer that SnakeDen doesn't understand. Check for an update of SnakeDen.`;
         if (!(error instanceof ConnectionLost || error instanceof Problem)) {
-          console.error(`${id}:`, error);
+          logError(`An answer from ${id} couldn't be understood`, error);
         }
         report({ connection: { state: "failed", problem } });
       }

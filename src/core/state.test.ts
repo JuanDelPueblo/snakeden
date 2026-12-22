@@ -77,6 +77,21 @@ test("a system that stopped answering can't keep a machine online", () => {
   expect(state.read().machines[0]?.online).toBe(true);
 });
 
+test("a system that stopped answering can't overwrite what another one says", () => {
+  const { state } = setUp();
+  const use = (cpuUse: number) => [{ id: machine.id, cpuUse }];
+  const failed = { state: "failed", problem: "Gone." } as const;
+  state.report("two", { connection: connected, machines: use(0.9) });
+  state.report("one", { connection: connected, machines: use(0.1) });
+  // While both answer, the later driver wins.
+  expect(state.read().machines[0]?.cpuUse).toBe(0.9);
+
+  state.report("two", { connection: failed });
+  expect(state.read().machines[0]?.cpuUse).toBe(0.1);
+  state.report("one", { connection: failed });
+  expect(state.read().machines[0]?.cpuUse).toBe(0.9);
+});
+
 test("a driver replaces only its own entries, and owns them", () => {
   const { state } = setUp();
   state.report("one", { apps: [app("a"), app("shared", { name: "first" })] });
