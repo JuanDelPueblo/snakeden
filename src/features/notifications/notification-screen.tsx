@@ -24,6 +24,19 @@ export default function NotificationScreen() {
   return <NotificationPage key={id} id={id} />;
 }
 
+/** Resolves once someone can see the page. In the background, nobody has read it. */
+function isVisible(): Promise<void> {
+  return new Promise((resolve) => {
+    function check() {
+      if (document.visibilityState !== "visible") return;
+      document.removeEventListener("visibilitychange", check);
+      resolve();
+    }
+    document.addEventListener("visibilitychange", check);
+    check();
+  });
+}
+
 function NotificationPage({ id }: { id: string }) {
   const revision = useDen("notifications")?.revision;
   const { connected } = useLive();
@@ -42,6 +55,8 @@ function NotificationPage({ id }: { id: string }) {
         setNotification(found);
         setProblem(undefined);
         if (!found.read) {
+          await isVisible();
+          if (left) return;
           await send("/api/notifications/read", { ids: [found.id] });
         }
       } catch (error) {

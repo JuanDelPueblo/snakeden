@@ -154,6 +154,42 @@ test("a message shows its whole text with links, also on its own page", async ({
   await expect(title(page, "Activity")).toBeVisible();
 });
 
+test("a page in the background doesn't mark its message as read", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(document, "visibilityState", {
+      get: () => sessionStorage.getItem("visibility") ?? "hidden",
+    });
+  });
+  const notification = {
+    id: 1,
+    source: "alerts",
+    level: "warning",
+    title: "A pool needs you",
+    at: new Date().toISOString(),
+    read: false,
+  };
+  await page.route("**/api/notifications/one?*", (route) =>
+    route.fulfill({ json: notification }),
+  );
+  const marked: string[] = [];
+  await page.route("**/api/notifications/read", (route) => {
+    marked.push(route.request().postData() ?? "");
+    return route.fulfill({ status: 204 });
+  });
+  await logIn(page, "/notifications/1");
+  await expect(title(page, "A pool needs you")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(marked).toEqual([]);
+
+  await page.evaluate(() => {
+    sessionStorage.setItem("visibility", "visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(() => marked).toEqual(['{"ids":[1]}']);
+});
+
 test("the switch of a source stays where it was put", async ({
   page,
   isMobile,
