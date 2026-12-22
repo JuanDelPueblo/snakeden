@@ -17,6 +17,7 @@ import { useDen } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
 import { open as openAddress } from "@/web/navigation.ts";
 import { appPath, machinePath, vmPath } from "@/web/paths.ts";
+import { type Tile, tilesOf } from "@/web/tiles.ts";
 import { settingsSection, visibleSections } from "@/web/routes.tsx";
 
 type Entry = {
@@ -157,23 +158,30 @@ function listEntries({
   const groups: { heading: string; entries: Entry[] }[] = [
     {
       heading: "Apps",
-      entries: apps.map((app) => {
+      entries: apps.flatMap((app) => {
         const machine = machineName(app.machineId);
-        const link = app.links[0]?.url;
-        const quiet = app.state === "running" || app.state === "unknown";
-        return {
-          key: `app ${app.id}`,
-          name: app.name,
-          words: [machine, app.group ?? "", app.description ?? ""],
-          icon: <AppIcon name={app.name} src={app.icon} size="sm" />,
-          hint: quiet ? (
-            <span className="hidden sm:inline">{machine}</span>
-          ) : (
-            <StateBadge state={app.state} />
-          ),
-          href: link ?? appPath(app.id),
-          details: link && appPath(app.id),
-        };
+        const details = appPath(app.id);
+        const entry = (
+          { name, icon, group, description, state = "unknown" }: Partial<Tile>,
+          link?: string,
+        ): Entry => ({
+          key: `app ${app.id} ${link}`,
+          name: name ?? app.name,
+          words: [machine, app.name, group ?? "", description ?? ""],
+          icon: <AppIcon name={name ?? app.name} src={icon} size="sm" />,
+          hint:
+            state === "running" || state === "unknown" ? (
+              <span className="hidden sm:inline">{machine}</span>
+            ) : (
+              <StateBadge state={state} />
+            ),
+          href: link ?? details,
+          details: link && details,
+        });
+        const tiles = tilesOf(app);
+        const opened = tiles.map((tile) => entry(tile, tile.url));
+        const hasOwnTile = tiles.some(({ name }) => name === app.name);
+        return hasOwnTile ? opened : [entry(app), ...opened];
       }),
     },
     {

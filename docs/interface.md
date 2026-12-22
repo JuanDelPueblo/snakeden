@@ -26,6 +26,8 @@ Use `useParams` from wouter for the parts of an address. Use `appPath`, `vmPath`
 
 A screen does not deal with lost connections. The shell says that the connection is lost and how old the values are.
 
+`useProblems()` lists what is wrong now, most serious first. One cause gives one entry: an offline machine takes the place of everything that follows from it, and an alert takes the place of the state it is about. Use it wherever problems are shown or counted, so that all pages agree.
+
 ## Change something
 
 - `useAction(path)` is for a plain button. It gives `run(body)` and `pending`, and shows a toast when the den refuses.
@@ -45,6 +47,9 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 | A moment                                  | `RelativeTime`                                                  |
 | The picture of an app or bookmark         | `AppIcon`                                                       |
 | Something wrong, next to what it is about | `ProblemNote`                                                   |
+| Everything that is wrong now              | `ProblemList` with `useProblems()`                              |
+| Values that nothing reads anymore         | `OutdatedNote` with `useOutdated(machineId)`                    |
+| A list that can get long                  | `ShowMore`                                                      |
 | The result of something the person did    | `toast.add`                                                     |
 | A list with nothing in it                 | `EmptyState`                                                    |
 | Details without leaving the page          | `SidePanel`, which comes up from the bottom on a phone          |

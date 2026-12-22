@@ -12,6 +12,7 @@ import {
   home,
   type Homelab,
   setAppState,
+  stubbornVm,
   withActions,
   withVmActions,
 } from "./homelab.ts";
@@ -234,6 +235,12 @@ function storageDriver(homelab: Homelab, wait: Wait): VmsDriver {
       if (action !== "start") {
         progress.step("Shutting down");
         await wait(3000);
+        if (vm.name === stubbornVm) {
+          throw new Problem(
+            `${vm.name} didn't shut down within 90 seconds and is still running. Shut it down from inside, or try again.`,
+            504,
+          );
+        }
         vm.state = "stopped";
         reportVms();
       }

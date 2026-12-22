@@ -8,7 +8,7 @@ export type ConfigNames = {
   /** From Komodo's server names to names for people. */
   machines: Map<string, string>;
   /** By the id of a Komodo stack or deployment. */
-  apps: Map<string, string>;
+  apps: Map<string, { name: string }>;
 };
 
 export function translateSync(
@@ -57,7 +57,7 @@ function changes(
   );
   for (const { target } of info.pending_deploys ?? []) {
     if (changed.has(target.id)) continue;
-    const app = names.apps.get(target.id) ?? readableName(target.id);
+    const app = names.apps.get(target.id)?.name ?? readableName(target.id);
     found.push({
       id: `restart/${target.type}/${target.id}`,
       kind: "change",
@@ -95,7 +95,7 @@ function change(
 
   let title = `${kinds[type] ?? type} ${readableName(name)}`;
   if (type === "Stack" || type === "Deployment") {
-    title = names.apps.get(targetId) ?? readableName(name);
+    title = names.apps.get(targetId)?.name ?? readableName(name);
     const server = entry.config?.server ?? entry.config?.server_id;
     if (server) title += ` on ${names.machines.get(server) ?? server}`;
   }

@@ -95,12 +95,16 @@ function describe(
   alert: AlertReply,
   titles: Map<string, string>,
   pools: Pool[],
-): Pick<Alert, "title" | "text"> {
+): Pick<Alert, "title" | "text" | "poolId"> {
   const text = withoutJargon(plainText(alert.formatted ?? alert.text));
   if (alert.klass === "VolumeStatus") {
     const { volume } = alert.args as { volume: string };
-    const problem = pools.find((pool) => pool.name === volume)?.problem;
-    return { title: `Pool ${volume} has a problem`, text: problem ?? text };
+    const pool = pools.find(({ name }) => name === volume);
+    return {
+      title: `Pool ${volume} has a problem`,
+      text: pool?.problem ?? text,
+      poolId: pool?.id,
+    };
   }
   const title = titles.get(alert.klass);
   if (!title) return { title: text.split("\n")[0] ?? "TrueNAS alert" };

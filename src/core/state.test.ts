@@ -161,3 +161,19 @@ test("browsers get whole keys, once per burst and only when they changed", async
   await afterBurst();
   expect(messages).toHaveLength(2);
 });
+
+test("a machine that goes offline keeps the values it had", () => {
+  const { state } = setUp();
+  const disk = { usedBytes: 1, totalBytes: 2 };
+  const report = (online: boolean, more: object) =>
+    state.report("one", {
+      connection: connected,
+      machines: [{ id: machine.id, online, ...more }],
+    });
+  report(true, { disk, startedAt: "2026-01-01T00:00:00.000Z" });
+  report(false, { disk: undefined });
+  expect(state.read().machines[0]).toMatchObject({ online: false, disk });
+
+  report(true, {});
+  expect(state.read().machines[0]).not.toHaveProperty("disk");
+});

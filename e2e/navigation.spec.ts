@@ -67,7 +67,15 @@ test("no page scrolls sideways, even at 200% zoom", async ({
 }) => {
   if (!isMobile) await page.setViewportSize({ width: 720, height: 450 });
   await logIn(page);
-  for (const path of ["/", "/apps", "/settings", "/dev/components"]) {
+  for (const path of [
+    "/",
+    "/apps",
+    "/storage",
+    "/vms",
+    "/machines/home-server",
+    "/settings",
+    "/dev/components",
+  ]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     const extra = await page.evaluate(

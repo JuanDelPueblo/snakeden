@@ -198,10 +198,16 @@ export class LiveState {
 
       // A system that no longer answers can't outvote one that does.
       const votes = online.length > 0 ? online : onlineBefore;
+      const isOnline = votes.length > 0 ? votes.includes(true) : null;
+      // Drivers stop measuring a machine that is off, but how full it was is still worth knowing.
+      const before = isOnline
+        ? undefined
+        : this.current?.machines.find((entry) => entry.id === id);
       return {
+        ...before,
         ...machine,
         name,
-        online: votes.length > 0 ? votes.includes(true) : null,
+        online: isOnline,
         capabilities: [...capabilities],
       };
     });

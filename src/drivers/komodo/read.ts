@@ -25,7 +25,7 @@ export function createReader(client: Client, machines: MachineEntry[]) {
   let apps: KnownApp[] = [];
   let automations: Automation[] = [];
   let servers: Types.ServerListItem[] = [];
-  const appNames = new Map<string, string>();
+  const appsByKomodoId = new Map<string, { id: string; name: string }>();
 
   /** What each server's Docker had when it last answered, by server id. */
   const remembered = new Map<
@@ -73,12 +73,12 @@ export function createReader(client: Client, machines: MachineEntry[]) {
     world.crashing = findCrashing(world.containers);
 
     apps = buildApps(world);
-    appNames.clear();
+    appsByKomodoId.clear();
     for (const { id, name } of [...stacks, ...deployments]) {
       const app = apps.find(
         ({ komodoName, source }) => komodoName === name && source !== "outside",
       );
-      if (app) appNames.set(id, app.name);
+      if (app) appsByKomodoId.set(id, app);
     }
     return {
       machines: describeMachines(),
@@ -97,7 +97,7 @@ export function createReader(client: Client, machines: MachineEntry[]) {
         ...missingMachines(),
         ...translateAlerts(alerts, {
           machines: machinesById(),
-          apps: appNames,
+          apps: appsByKomodoId,
         }),
       ],
     };
@@ -302,7 +302,7 @@ export function createReader(client: Client, machines: MachineEntry[]) {
   async function readConfigSources() {
     const syncs = await client.read("ListFullResourceSyncs", all);
     const names: ConfigNames = {
-      apps: appNames,
+      apps: appsByKomodoId,
       machines: new Map(
         machines.map(({ komodoServer, name }) => [komodoServer, name]),
       ),

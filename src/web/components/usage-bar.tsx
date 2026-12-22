@@ -17,10 +17,13 @@ type Amount =
 /** How much of something is in use, always with the numbers next to the bar. */
 export function UsageBar({
   label,
+  compact = false,
   className,
   ...amount
 }: {
   label: string;
+  /** Only the percentage, for a place with little room. */
+  compact?: boolean;
   className?: string;
 } & Amount) {
   const bytes = amount.usage ?? amount.memory;
@@ -29,11 +32,18 @@ export function UsageBar({
   const level =
     !amount.usage || value < 0.85 ? "fine" : value < 0.95 ? "high" : "full";
   return (
-    <div className={cn("min-w-0", className)}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+    <div className={cn("min-w-0", compact && "text-xs", className)}>
+      <div
+        className={cn(
+          "flex items-baseline justify-between",
+          compact
+            ? "gap-x-1 whitespace-nowrap max-[22rem]:flex-col"
+            : "flex-wrap gap-x-3",
+        )}
+      >
         <span className="text-muted-foreground">{label}</span>
         <span>
-          {bytes && (
+          {bytes && !compact && (
             <>
               {format(bytes.usedBytes)}
               <span className="text-muted-foreground">
@@ -56,7 +66,10 @@ export function UsageBar({
       </div>
       <div
         aria-hidden
-        className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-foreground/10"
+        className={cn(
+          compact ? "mt-1 h-1" : "mt-1.5 h-1.5",
+          "overflow-hidden rounded-full bg-foreground/10",
+        )}
       >
         <div
           className={cn(
