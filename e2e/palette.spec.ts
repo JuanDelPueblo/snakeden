@@ -95,3 +95,25 @@ test("the search waits until a question is answered", async ({
   await page.keyboard.press("Control+k");
   await expect(search).toBeHidden();
 });
+
+test("the search opens while a message is on screen", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile);
+  await page.route("**/api/apps/action", (route) =>
+    route.fulfill({ status: 409, json: { problem: "Not now." } }),
+  );
+  await logIn(page, "/apps/home-server/mealie");
+  await page.getByRole("button", { name: "Start app" }).click();
+  const message = page.locator("[data-slot=toast]");
+  await expect(message).toContainText("Not now.");
+  const search = page.getByPlaceholder("Search apps");
+  for (const key of ["Control+k", "/"]) {
+    await page.keyboard.press(key);
+    await expect(search).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(search).toBeHidden();
+  }
+  await expect(message).toBeVisible();
+});
