@@ -3,6 +3,9 @@
 //   bun scripts/setup-test.ts vm       a Debian 13 in QEMU, as in the checks on GitHub
 //   bun scripts/setup-test.ts docker   Docker in Docker, which is faster
 //
+// Add "existing" for a machine that has a Traefik and an older Komodo already. Setup first uses
+// them as they are, then takes them over, and then updates Komodo.
+//
 // Certificates come from Pebble and the config repo from a pretend Git host, both
 // started by setup-world.ts. Nothing reaches Let's Encrypt, Cloudflare or GitHub.
 // KEEP=1 leaves everything running. PRELOAD=1 copies the images into the VM instead
@@ -28,14 +31,16 @@ type Machine = {
 
 const kind = process.argv[2];
 if (kind !== "vm" && kind !== "docker") {
-  console.error("Use: bun scripts/setup-test.ts vm|docker");
+  console.error("Use: bun scripts/setup-test.ts vm|docker [existing]");
   process.exit(1);
 }
+const hasExisting = process.argv[3] === "existing";
 
 const version = "0000000000000000000000000000000000000000";
 const den = `ghcr.io/juandelpueblo/snakeden:${version}`;
 const setupImage = `${den}-setup`;
 const komodo = process.env.KOMODO_VERSION || versions.komodo;
+const oldKomodo = "2.3.4";
 const password = "only-for-this-test";
 
 const started = Date.now();
@@ -56,7 +61,8 @@ try {
   await buildImages();
   machine = kind === "vm" ? await startVm() : await startDocker();
   const world = await startWorld(machine.host);
-  await test(machine, world);
+  const setup = await prepare(machine, world);
+  await (hasExisting ? testExisting : testClean)(machine, world, setup);
 } catch (error) {
   failures++;
   console.error(error);
@@ -76,7 +82,10 @@ try {
 say(failures === 0 ? "Everything works." : `${failures} checks failed.`);
 process.exit(failures === 0 ? 0 : 1);
 
-async function test(on: Machine, world: World) {
+type RunSetup = (options: string) => Promise<{ code: number; out: string }>;
+
+/** Everything that the machine needs before setup runs. */
+async function prepare(on: Machine, world: World): Promise<RunSetup> {
   await on.loadImages(
     kind === "docker" || process.env.PRELOAD
       ? [
@@ -84,8 +93,10 @@ async function test(on: Machine, world: World) {
           setupImage,
           `traefik:${versions.traefik}`,
           `mongo:${versions.mongo}`,
-          `ghcr.io/moghtech/komodo-core:${komodo}`,
-          `ghcr.io/moghtech/komodo-periphery:${komodo}`,
+          ...[komodo, ...(hasExisting ? [oldKomodo] : [])].flatMap((tag) => [
+            `ghcr.io/moghtech/komodo-core:${tag}`,
+            `ghcr.io/moghtech/komodo-periphery:${tag}`,
+          ]),
         ]
       : [den, setupImage],
   );
@@ -108,13 +119,17 @@ async function test(on: Machine, world: World) {
       .join(""),
   );
   await on.copy(answers, "/root/test/answers");
-  const setup = (options: string) =>
-    on.run(
+  return async (options) => {
+    const result = await on.run(
       `cd /root/test && SNAKEDEN_VERSION=${version} sh setup.sh ${options} </dev/null 2>&1`,
     );
+    console.log(result.out);
+    return result;
+  };
+}
 
+async function testClean(on: Machine, world: World, setup: RunSetup) {
   const plan = await setup("--plan --yes --answers /root/test/answers");
-  console.log(plan.out);
   expect("the plan works", plan.code === 0);
   const untouched = await on.run(
     "docker ps -aq; ls -A /etc/snakeden 2>/dev/null",
@@ -125,9 +140,20 @@ async function test(on: Machine, world: World) {
     untouched.out,
   );
 
+  say("A run that is interrupted while Komodo starts");
+  const interrupted = setup("--yes --answers /root/test/answers");
+  await on.run(
+    `for i in $(seq 180); do
+       if docker ps --format '{{.Names}}' | grep -q komodo-core; then
+         docker kill $(docker ps -q --filter ancestor=${setupImage}); break
+       fi
+       sleep 1
+     done`,
+  );
+  expect("an interrupted run fails", (await interrupted).code !== 0);
+
   say("First run");
   const first = await setup("--yes --answers /root/test/answers");
-  console.log(first.out);
   expect("the first run works", first.code === 0);
   expect(
     "it prints the address",
@@ -146,7 +172,6 @@ async function test(on: Machine, world: World) {
   const before = await snapshot(on);
   say("Second run");
   const second = await setup("--yes");
-  console.log(second.out);
   expect("the second run works", second.code === 0);
   expect("it finds nothing to do", second.out.includes("Nothing to do"));
   const after = await snapshot(on);
@@ -181,6 +206,191 @@ async function test(on: Machine, world: World) {
   );
 }
 
+/** A Traefik and a Komodo the way somebody else may have set them up. */
+async function startExisting(on: Machine, world: World) {
+  const traefik = `services:
+  proxy:
+    image: traefik:${versions.traefik}
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.http.address=:80
+      - --entrypoints.https.address=:443
+      - --certificatesresolvers.letsencrypt.acme.storage=/acme/acme.json
+      - --certificatesresolvers.letsencrypt.acme.dnschallenge.provider=cloudflare
+      - --certificatesresolvers.letsencrypt.acme.dnschallenge.resolvers=${world.answers.SNAKEDEN_DNS_RESOLVERS}
+      - --certificatesresolvers.letsencrypt.acme.dnschallenge.propagation.disableanschecks=true
+      - --certificatesresolvers.letsencrypt.acme.dnschallenge.propagation.requireallrns=true
+      - --certificatesresolvers.letsencrypt.acme.caserver=${world.answers.SNAKEDEN_ACME_SERVER}
+      - --certificatesresolvers.letsencrypt.acme.cacertificates=/ca.pem
+    env_file: ./traefik.env
+    ports: ["80:80", "443:443"]
+    networks: [edge]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./acme:/acme
+      - ${world.answers.SNAKEDEN_ACME_CA}:/ca.pem:ro
+networks:
+  edge: { name: edge }
+`;
+  // Like the one in Komodo's documentation.
+  const komodoFile = `services:
+  mongo:
+    image: mongo:${versions.mongo}
+    restart: unless-stopped
+    command: --quiet --wiredTigerCacheSizeGB 0.25
+    volumes: [mongo-data:/data/db, mongo-config:/data/configdb]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: \${KOMODO_DATABASE_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: \${KOMODO_DATABASE_PASSWORD}
+  core:
+    image: ghcr.io/moghtech/komodo-core:${oldKomodo}
+    init: true
+    restart: unless-stopped
+    depends_on: [mongo]
+    ports: [9120:9120]
+    env_file: ./compose.env
+    environment:
+      KOMODO_DATABASE_ADDRESS: mongo:27017
+    volumes: [keys:/config/keys, ./backups:/backups]
+  periphery:
+    image: ghcr.io/moghtech/komodo-periphery:${oldKomodo}
+    init: true
+    restart: unless-stopped
+    depends_on: [core]
+    env_file: ./compose.env
+    volumes:
+      - keys:/config/keys
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /proc:/proc
+      - /etc/komodo:/etc/komodo
+volumes: { mongo-data: {}, mongo-config: {}, keys: {} }
+`;
+  const settings = `KOMODO_DATABASE_USERNAME=owner
+KOMODO_DATABASE_PASSWORD=only-for-this-database
+KOMODO_BIND_IP=0.0.0.0
+KOMODO_HOST=https://komodo.example.com
+KOMODO_PERIPHERY_PUBLIC_KEY=file:/config/keys/periphery.pub
+KOMODO_LOCAL_AUTH=true
+KOMODO_INIT_ADMIN_USERNAME=owner
+KOMODO_INIT_ADMIN_PASSWORD=only-for-this-person
+KOMODO_JWT_SECRET=only-for-this-token-only-for-this-token
+KOMODO_FIRST_SERVER_NAME=vps
+PERIPHERY_CORE_ADDRESS=ws://core:9120
+PERIPHERY_CONNECT_AS=vps
+PERIPHERY_CORE_PUBLIC_KEYS=file:/config/keys/core.pub
+`;
+  const place = {
+    "/opt/traefik/compose.yaml": traefik,
+    "/opt/traefik/traefik.env": `CF_DNS_API_TOKEN=${world.answers.SNAKEDEN_CLOUDFLARE_TOKEN}\n`,
+    "/opt/komodo/compose.yaml": komodoFile,
+    "/opt/komodo/compose.env": settings,
+  };
+  await on.run("mkdir -p /opt/traefik /opt/komodo");
+  for (const [path, text] of Object.entries(place)) {
+    const file = join(folder, "file");
+    await Bun.write(file, text);
+    await on.copy(file, path);
+  }
+  // The image of setup has Compose, whatever the machine has.
+  const compose = (options: string) =>
+    on.run(
+      `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v /opt:/opt --entrypoint docker ${setupImage} compose ${options} 2>&1`,
+    );
+  for (const options of [
+    "-p web -f /opt/traefik/compose.yaml up -d",
+    "-p my-komodo --env-file /opt/komodo/compose.env -f /opt/komodo/compose.yaml up -d",
+  ]) {
+    const { code, out } = await compose(options);
+    if (code !== 0) throw new Error(out);
+  }
+  await on.run(
+    "for i in $(seq 60); do docker logs my-komodo-periphery-1 2>&1 | grep -q 'Logged in' && break; sleep 1; done",
+  );
+}
+
+async function testExisting(on: Machine, world: World, setup: RunSetup) {
+  await startExisting(on, world);
+  /** What the containers of the two are, and since when they run. */
+  const theirs = async () =>
+    (
+      await on.run(
+        "for p in web my-komodo; do docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}' $(docker ps -q --filter label=com.docker.compose.project=$p); done | sort",
+      )
+    ).out;
+  const nothingToDo = async (when: string) => {
+    const before = await snapshot(on);
+    const { out } = await setup("--yes");
+    const after = await snapshot(on);
+    expect(
+      `another run ${when} changes nothing`,
+      out.includes("Nothing to do") && before === after,
+      difference(before, after),
+    );
+  };
+  const before = await theirs();
+
+  say("Setup uses them as they are");
+  const used = await setup("--yes --answers /root/test/answers");
+  expect("setup works", used.code === 0);
+  if (used.code !== 0) return;
+  expect("it leaves their containers alone", (await theirs()) === before);
+  await openDen(on, world);
+  await nothingToDo("with what was there");
+
+  say("Setup takes them over");
+  const taken = await on.run(
+    `cd /root/test && SNAKEDEN_TAKE_OVER=yes SNAKEDEN_VERSION=${version} sh setup.sh --yes </dev/null 2>&1`,
+  );
+  console.log(taken.out);
+  expect("the takeover works", taken.code === 0);
+  expect("it leaves their containers alone", (await theirs()) === before);
+  const kept = await on.run(
+    "cd /etc/snakeden && cat repo/cloud-server/traefik/compose.yaml repo/cloud-server/komodo/compose.yaml && find backups -type f | head -50",
+  );
+  expect(
+    "both are in the config repo and Komodo has a backup",
+    /my-komodo/.test(kept.out) &&
+      /\bweb\b/.test(kept.out) &&
+      /core\.key/.test(kept.out),
+    kept.out,
+  );
+  expect(
+    "the config repo has no secret",
+    !/only-for-this|CF_DNS_API_TOKEN=/.test(kept.out),
+  );
+  await nothingToDo("after the takeover");
+
+  say("Update of Komodo");
+  const clone = join(folder, "clone");
+  const { port } = new URL(world.answers.SNAKEDEN_REPO!);
+  const git = (...options: string[]) =>
+    $`git -c user.name=Test -c user.email=test@example.com -c ${`http.extraHeader=Authorization: Basic ${Buffer.from(`x-access-token:${world.answers.SNAKEDEN_REPO_TOKEN}`).toString("base64")}`} ${options}`
+      .env({ ...process.env, NO_PROXY: "127.0.0.1" })
+      .quiet();
+  await git("clone", `http://127.0.0.1:${port}/home/config`, clone);
+  const path = join(clone, "cloud-server/komodo/compose.yaml");
+  const text = await Bun.file(path).text();
+  await Bun.write(
+    path,
+    text.replaceAll(`:${oldKomodo}`, `:${versions.komodo}`),
+  );
+  await git("-C", clone, "commit", "-am", "Update Komodo");
+  await git("-C", clone, "push");
+  const updated = await setup("update komodo");
+  expect("the update works", updated.code === 0);
+  const images = await on.run("docker ps --format '{{.Image}}'");
+  expect(
+    "the new version runs",
+    images.out.includes(`komodo-core:${versions.komodo}`) &&
+      !images.out.includes(oldKomodo),
+    images.out,
+  );
+  await openDen(on, world);
+  await nothingToDo("after the update");
+}
+
 /** Everything that a second run must leave alone. */
 async function snapshot(on: Machine): Promise<string> {
   const { out } = await on.run(
@@ -190,7 +400,7 @@ async function snapshot(on: Machine): Promise<string> {
       "docker volume ls -q | sort",
       "docker network ls --no-trunc --format '{{.ID}} {{.Name}}' | sort",
       "docker image ls --no-trunc -q | sort -u",
-      "find /etc/snakeden /etc/sysctl.d -type f -not -path '*/.git/*' -not -path '*/komodo-daily/*' -exec sha256sum {} + | sort -k2",
+      "find /etc/snakeden /etc/sysctl.d /opt -type f -not -path '*/.git/*' -not -path '*/komodo-daily/*' -exec sha256sum {} + | sort -k2",
       "find /etc/snakeden -not -path '*/.git*' -not -path '*/komodo-daily*' -printf '%p %m %U %T@\\n' | sort",
       "cat /etc/snakeden/repo/.git/refs/heads/*",
     ].join("; "),
