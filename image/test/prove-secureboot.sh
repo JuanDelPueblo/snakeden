@@ -7,8 +7,12 @@ export OVMF_CODE=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd OVMF_VARS=/usr/share/OV
 sudo apt-get install -q -y --no-install-recommends sbsigntool socat > /dev/null
 
 # signed_like_a_release VERSION: the same image, with the modules signed by one
-# lasting key. The key is made here and only for this run.
+# lasting key. The key is made here and only for this run. It cannot sign other
+# certificates, and the long number says that it is only for modules: shim then
+# refuses a bootloader or a kernel that is signed with it.
 openssl req -new -x509 -newkey rsa:3072 -noenc -days 30 -subj '/CN=SnakeDen test key/' \
+  -addext basicConstraints=critical,CA:FALSE -addext keyUsage=digitalSignature \
+  -addext extendedKeyUsage=codeSigning,1.3.6.1.4.1.2312.16.1.2 \
   -keyout "$WORK/module.key" -out "$WORK/module.pem" 2> /dev/null
 signed_like_a_release() {
   local folder="$WORK/signed-$1" from="$REGISTRY/$NAME:$1" container kernel
@@ -31,8 +35,9 @@ signed_like_a_release() {
   sudo podman push --quiet --tls-verify=false "$REGISTRY/$NAME:signed-$1"
 }
 
-press() { echo "sendkey $1" | sudo socat - "unix-connect:$WORK/monitor" > /dev/null; sleep 0.3; }
-seen_until=0
+monitor() { echo "$1" | sudo socat - "unix-connect:$WORK/monitor" > /dev/null; sleep 0.3; }
+press() { monitor "sendkey $1"; }
+seen_until=0; screens=0
 # on_console TEXT: waits until the console shows it, after what it showed before.
 on_console() {
   local limit=$((SECONDS + 180))
@@ -42,6 +47,26 @@ on_console() {
   done
   sleep 1
   seen_until="$(sudo stat -c %s "$WORK/safe.log")"
+  screens=$((screens + 1)); monitor "screendump $answers/secureboot-screen-$screens.png -f png"
+}
+# ask_to_enroll FILE: what a person types on the machine. The password is only
+# for the blue screen after the next start.
+ask_to_enroll() {
+  printf 'snakeden\nsnakeden\n' | on mokutil --import "$1"
+  on mokutil --list-new | grep -E 'Subject|SHA1' || fail "The key does not wait for the next start"
+}
+# enroll_on_console: what a person does in the blue screen after the start.
+enroll_on_console() {
+  on_console 'Press any key'; press ret
+  on_console 'Enroll MOK'; press down; press ret
+  on_console '[Enroll MOK]'; press down; press ret
+  on_console 'Yes'; press down; press ret
+  on_console 'Password'; for key in s n a k e d e n ret; do press "$key"; done
+  on_console 'Reboot'; press ret
+}
+start_safe() {
+  # shellcheck disable=SC2046
+  vm_start safe $(disk "$1" system) -global driver=cfi.pflash01,property=secure,value=on
 }
 
 say "Two versions, signed with one key"
@@ -51,36 +76,46 @@ tag signed-first
 install_disk signed-first "$WORK/system.raw"
 
 say "Start with Secure Boot"
-# shellcheck disable=SC2046
-vm_start safe $(disk "$WORK/system.raw" system) -global driver=cfi.pflash01,property=secure,value=on
+start_safe "$WORK/system.raw"
 vm_wait
 on mokutil --sb-state | tee "$answers/secureboot-state.txt" | grep -q 'SecureBoot enabled' || fail "Secure Boot is off"
 on 'modprobe zfs' 2>&1 | tee "$answers/secureboot-refused.txt" || true
 on 'cat /sys/kernel/security/lockdown; dmesg | grep -iE "lockdown|module|x509|integrity|zfs"' | tee -a "$answers/secureboot-refused.txt" || true
 if on zpool version 2> /dev/null | grep -q zfs-kmod; then fail "ZFS is loaded without the key"; fi
 on 'systemctl --failed --no-pager; systemctl is-active docker sshd tailscaled snakeden-firewall; docker version --format {{.Server.Version}}' | tee "$answers/secureboot-without-zfs.txt" || true
+before="$(boot_id)"
+sleep 60
+on 'journalctl -b -u "greenboot*" -u snakeden-hostid -u "zfs*" --no-pager; journalctl --list-boots --no-pager; grub2-editenv - list' | tee "$answers/secureboot-greenboot-without-key.txt" || true
+[ "$(boot_id)" = "$before" ] || fail "The machine restarts by itself without the key"
+result "Without the key, the first installation stays up with SSH and Docker" "$(on 'systemctl is-active sshd docker | xargs; systemctl --failed --plain --no-legend | cut -d" " -f1 | xargs echo failed:' | xargs)"
 result "Proof 7, Secure Boot refuses ZFS before the key is enrolled" "$(tail -1 <<< "$(grep -i 'could not insert' "$answers/secureboot-refused.txt")")"
 
 say "Enroll the key like a person"
-printf 'snakeden\nsnakeden\n' | on mokutil --import /usr/share/snakeden/module-signing.der
-on mokutil --list-new | grep -E 'Subject|SHA1'
+ask_to_enroll /usr/share/snakeden/module-signing.der
 seen_until="$(sudo stat -c %s "$WORK/safe.log")"
 before="$(boot_id)"
 on systemctl reboot || true
-on_console 'Press any key'; press ret
-on_console 'Enroll MOK'; press down; press ret
-on_console 'Continue'; press down; press ret
-on_console 'Yes'; press down; press ret
-on_console 'Password'; for key in s n a k e d e n ret; do press "$key"; done
-on_console 'Reboot'; press ret
+enroll_on_console
 vm_wait_new_boot "$before" 300
 on zfs version | grep zfs-kmod || { on 'dmesg | grep -iE "x509|MOK|zfs|module"'; fail "ZFS does not load with the key"; }
 on 'mokutil --sb-state; mokutil --list-enrolled | grep Subject:; cat /sys/kernel/security/lockdown; cat /proc/keys | grep -iE "machine|platform|SnakeDen"; systemctl --failed --no-pager' | tee "$answers/secureboot-enrolled.txt"
 result "Proof 7, ZFS loads with Secure Boot after the key was enrolled" yes
 
 say "An app and its network work under lockdown"
-on docker run --rm --publish 8080:80 mirror.gcr.io/library/alpine:3 true
-on 'systemctl is-active tailscaled; ls -l /dev/net/tun; ip link show tailscale0' || true
+on docker run --detach --name web --publish 8080:8080 mirror.gcr.io/library/busybox:1.37 sh -c '"echo works > /index.html; httpd -f -p 8080 -h /"'
+on docker run --detach --name periphery --volume /var/run/docker.sock:/var/run/docker.sock --volume /proc:/proc \
+  ghcr.io/moghtech/komodo-periphery:2.4.0@sha256:f7bc1821f469c3e689411467685d210a785e6a76cc51337113dbced26a5ddef3
+sleep 5
+on truncate -s 1G /var/tmp/test.raw
+{
+  on curl -fsS http://127.0.0.1:8080/index.html &&
+  on docker exec web nslookup mirror.gcr.io &&
+  on docker exec periphery docker ps --format '{{.Names}}' &&
+  on 'systemctl is-active tailscaled && ip -details link show tailscale0' &&
+  on 'zpool create -R /mnt -o cachefile=none test /var/tmp/test.raw && zpool list && zpool destroy test' &&
+  on 'dmesg | grep -i lockdown'
+} 2>&1 | tee "$answers/secureboot-lockdown.txt" || fail "Something does not work under lockdown"
+result "Docker, Periphery, the device of Tailscale and a pool work with Secure Boot" yes
 
 say "An update that is signed with the same key needs nobody"
 printf '[[registry]]\nlocation = "10.0.2.2:5000"\ninsecure = true\n' | on 'cat > /etc/containers/registries.conf.d/50-test.conf'
@@ -104,5 +139,23 @@ until [ "$(on bootc status --json 2> /dev/null | jq -r .status.booted.image.imag
   sleep 5
 done
 on zfs version | grep zfs-kmod
+on 'journalctl --no-pager | grep -iE "greenboot|key was rejected|unavailable key|not permitted"' > "$answers/secureboot-other-key.txt" || true
 result "Proof 7, an update signed with another key goes back by itself" "yes, after $((SECONDS - start)) seconds"
+
+say "Ask from another system on the same machine, before the installation"
+# The request is in the memory of the mainboard and not on the disk, so any Linux
+# on the machine can make it, such as the installer. This key is also of the plain
+# kind that openssl makes without options.
+sudo podman run --rm "$REGISTRY/$NAME:second" cat /usr/share/snakeden/module-signing.der > "$WORK/second.der"
+on 'cat > /run/second.der' < "$WORK/second.der"
+ask_to_enroll /run/second.der
+vm_stop
+install_disk second "$WORK/again.raw"
+seen_until=0
+start_safe "$WORK/again.raw"
+enroll_on_console
+vm_wait
+on zfs version | grep zfs-kmod || fail "ZFS does not load at the first start"
+on 'mokutil --list-enrolled | grep Subject:; dmesg | grep -i x509; keyctl list %:.machine; keyctl list %:.platform; systemctl --failed --no-pager' | tee "$answers/secureboot-before-installing.txt" || true
+result "Proof 7, a key that was asked for before the installation works from the first start" yes
 vm_stop
