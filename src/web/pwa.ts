@@ -58,11 +58,15 @@ export function startAppBadge() {
 /** Starts what `service-worker.ts` does, and offers a new version of the app when there is one. */
 export function startServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
-  const hadVersion = navigator.serviceWorker.controller !== null;
+  let hadVersion = navigator.serviceWorker.controller !== null;
   let reloading = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     // The first visit also gets a controller, but it already runs the newest version.
-    if (!hadVersion || reloading) return;
+    if (!hadVersion) {
+      hadVersion = true;
+      return;
+    }
+    if (reloading) return;
     reloading = true;
     location.reload();
   });

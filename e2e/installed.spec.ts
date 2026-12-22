@@ -126,8 +126,8 @@ test("a new version waits for the person and then replaces everything", async ({
   let server = await start();
   try {
     await logIn(page, `http://localhost:${port}/`);
+    // This is the first visit, so no older version was here when the page opened.
     await waitUntilKept(page);
-    await page.reload();
     await stop(server);
 
     await change(
