@@ -162,3 +162,51 @@ test("the history comes in pages, newest first, for one target or all", async ()
   const none = operations.page({ targetId: "app-7", targetKind: "vm" });
   expect(none.operations).toHaveLength(0);
 });
+
+test("the end of a change is saved later when the disk was full", async () => {
+  const { database, state } = setUp();
+  const operations = new Operations(database, state, 5);
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const { promise, resolve } = Promise.withResolvers<void>();
+  operations.start(restart(), () => promise);
+  database.run(
+    `CREATE TEMP TRIGGER full BEFORE INSERT ON operations
+    BEGIN SELECT RAISE(ABORT, 'full'); END`,
+  );
+  resolve();
+  await Bun.sleep(30);
+  expect(state.read().operations[0]?.status).toBe("succeeded");
+  // Once is enough, however often it tries.
+  expect(log).toHaveBeenCalledTimes(1);
+  log.mockRestore();
+
+  database.run("DROP TRIGGER full");
+  await Bun.sleep(30);
+  expect(setUp(database).latest()?.status).toBe("succeeded");
+});
+
+test("a change that fails because of a full disk says so", async () => {
+  const { operations, latest } = setUp();
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  operations.start(restart(), async () => {
+    throw Object.assign(new Error("full"), { code: "SQLITE_FULL" });
+  });
+  await Bun.sleep(5);
+  expect(latest()?.problem).toContain("disk is full");
+  log.mockRestore();
+});
+
+test("an interrupted change is in the live state, however many newer ones there are", async () => {
+  const first = setUp();
+  const { id } = first.operations.start(restart("backup"), () => {
+    return new Promise(() => {});
+  });
+  for (let i = 0; i < 25; i++) {
+    first.operations.start(restart(`app-${i}`), async () => {});
+  }
+  await Bun.sleep(5);
+  const { state } = setUp(first.database);
+  expect(state.read().operations.find((one) => one.id === id)?.status).toBe(
+    "interrupted",
+  );
+});

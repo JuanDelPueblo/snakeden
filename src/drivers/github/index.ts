@@ -415,7 +415,12 @@ export function githubDriver(
     },
 
     updateArrived(id) {
-      accepted.remove(id);
+      try {
+        accepted.remove(id);
+      } catch (error) {
+        // The update did work. The den no longer shows an entry whose app runs it.
+        logError("Couldn't forget a version that has arrived", error);
+      }
       reportUpdates();
     },
 

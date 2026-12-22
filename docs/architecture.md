@@ -20,7 +20,7 @@ When a system stops answering, its driver reports the failed connection and noth
 
 An operation that takes too long stays open and says so. It ends when the driver knows the result, because a change that was sent can't be called back, and a second one on top of it could do harm.
 
-If the den restarts during an operation, it marks the operation as interrupted and does not resume it. It shows the real state again before anyone can retry. The exception is a step that restarts the den itself, such as an update of SnakeDen. The driver marks it with `restartsDen`, and the den that starts next knows that it worked.
+If the den restarts during an operation, it marks the operation as interrupted and does not resume it. It shows the real state again before anyone can retry. The exception is a step that restarts the den itself, such as an update of SnakeDen. The driver marks it with `restartsDen`, and the den that starts next takes it as done.
 
 ## Folders
 
@@ -215,7 +215,7 @@ After step 3, Git has the version and the app doesn't run it. The den writes the
 
 If the new version runs but isn't healthy, the update fails and says so. The entry is gone then, because the version did arrive.
 
-An update of SnakeDen itself ends the den in step 5. The next den sees its own image and knows that the update worked.
+An update of SnakeDen itself ends the den in step 5. The next den takes the update as done, because it was started again. It does not know which version it is. So if the power fails in this step, or if you go back to the older version with the database from before the update, the history says that the update worked although the older version runs.
 
 ### Limits
 
@@ -315,6 +315,8 @@ Every event has a key. News with the same key changes the entry in the inbox and
 
 The inbox is on disk, so a restart repeats nothing.
 
+A full disk stops the inbox and the queue. When the den can't save news because of that, it sends "SnakeDen's disk is full" to every device without them, and sets `diskIsFull` in the live state, which shows it on Home. News that comes in meanwhile is saved and sent once there is space again, if it is still true then. A device that heard about the full disk also hears when it has been over for 30 seconds. All of this counts as `critical`.
+
 ### Messages from ntfy
 
 `src/drivers/ntfy` follows all topics through one connection. It stores the id of every message in the same transaction that changes the inbox. After an interruption it continues from a message that is a minute older than the newest one, and skips what it knows. Continuing from the newest would miss some delayed messages, because ntfy sends those a few seconds after the time that they carry.
@@ -352,7 +354,7 @@ The den sends requests to an address that a browser names. So that nobody can po
 
 Requests without an answer return status 204.
 
-The live state has `notifications: { unread, revision }`. `unread` is for the badge. `revision` grows with every change to the inbox, so a screen that shows the inbox asks for its page again when it changes.
+The live state has `notifications: { unread, revision, diskIsFull? }`. `unread` is for the badge. `revision` grows with every change to the inbox, so a screen that shows the inbox asks for its page again when it changes.
 
 A browser finds itself in the list of devices with `deviceId(subscription.endpoint)`. If it has a subscription but is not in the list, someone removed it from another device, so its notifications are off. It also remembers its last id, because a browser can forget a subscription that has ended.
 
@@ -363,6 +365,10 @@ A browser finds itself in the list of devices with `deviceId(subscription.endpoi
 ## The database
 
 `DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file and at `vapid.json`. To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite`, give the copy to the user of the den with `chown 1000:1000 snakeden.sqlite`, and start the den. A `vapid.json` that you copy needs the same owner.
+
+If `snakeden.sqlite` is missing or empty when the den starts, it copies the backup by itself and says so in its log. A new database would soon replace the last good backup. To begin with an empty database, delete the folder `backup` too.
+
+The den also starts and changes apps while the disk is full. If SQLite then has no space for the file through which programs share a database, the den opens the database for itself alone, and other programs can't read it until the next start. An operation that couldn't be saved is saved again every ten seconds. Only a new version that changes the tables needs space to start.
 
 When a new version changes the tables, it first writes `backup/snakeden-before-update.sqlite`. That file stays until another version changes the tables again. An older version of SnakeDen refuses a database that a newer one has changed. To go back to it:
 

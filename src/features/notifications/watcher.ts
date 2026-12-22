@@ -142,7 +142,7 @@ export class Watcher {
         )
         .map((alert) => ({
           ...alertProblem(alert),
-          isToldAlready: followsFailure(alert, operations),
+          isToldAlready: followsFailure(alert, operations, now),
         })),
     ];
     return new Map(problems.map((problem) => [problem.key, problem]));
@@ -335,10 +335,14 @@ function isRun(
 function followsFailure(
   { appId, since }: Alert,
   operations: Operation[],
+  now: number,
 ): boolean {
-  // Newest first
+  // Newest first, except that one from a clock that was ahead comes before all others.
   const last = operations.find(
-    ({ target }) => target.kind === "app" && target.id === appId,
+    ({ target, startedAt }) =>
+      target.kind === "app" &&
+      target.id === appId &&
+      Date.parse(startedAt) <= now,
   );
   if (last?.status !== "failed" && last?.status !== "interrupted") return false;
   const end = Date.parse(last.finishedAt ?? last.startedAt);
