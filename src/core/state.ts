@@ -210,16 +210,37 @@ export class LiveState {
     const source = this.sources.values().find(savesFiles);
     if (!own || own.locked || !source) return undefined;
     const owners = this.ownersOfFiles();
+    const othersOf = (file: string) => {
+      const ids = owners.get(file) ?? new Set();
+      const names = this.current.apps
+        .filter(({ id }) => id !== app.id && ids.has(id))
+        .map(({ name }) => name);
+      // It can be on a machine that the den doesn't show.
+      return names.length === 0 && ids.size > 1 ? ["Another app"] : names;
+    };
     return {
-      files: own.files.map((file) => ({
-        file,
-        others: this.current.apps
-          .filter(({ id }) => id !== app.id && owners.get(file)?.has(id))
-          .map(({ name }) => name),
-      })),
+      files: own.files.map((file) => ({ file, others: othersOf(file) })),
       driver: source.driver,
       undeployed: own.undeployed?.id,
     };
+  }
+
+  /** The saved settings whose app was started from another commit since then. */
+  startedSettings(): { id: string; runs: string; driver: UpdatesDriver }[] {
+    const sources = [...this.sources.values()];
+    const apps = sources.flatMap(({ known }) => known.appFiles ?? []);
+    return sources.flatMap(({ driver, known }) =>
+      (known.updates ?? []).flatMap(({ id, settings, files, replaces }) =>
+        apps.flatMap(({ files: own, runs }) =>
+          settings &&
+          runs !== undefined &&
+          runs !== replaces &&
+          own.some((file) => files.includes(file))
+            ? [{ id, runs, driver: driver as UpdatesDriver }]
+            : [],
+        ),
+      ),
+    );
   }
 
   read(): Readonly<DenState> {
@@ -418,7 +439,8 @@ export class LiveState {
       const owned = update.files.map((file) => owners.get(file) ?? new Set());
       if (!owned.some((apps) => apps.has(app.id))) return [];
       if (update.accepted) {
-        // An app always starts from the newest commit, so any other one than before has the settings.
+        // An app starts from the newest commit. If that start had begun before the settings were saved,
+        // `checkSettings` finds out and changes `replaces`.
         const isDone = update.settings
           ? commit !== undefined && commit !== update.replaces
           : runs(app, update);

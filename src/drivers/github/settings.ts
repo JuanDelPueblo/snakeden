@@ -14,6 +14,8 @@ import { type Client, RequestError, requestProblem } from "./api.ts";
 const mostBytes = 200_000;
 /** After this long, a request that never got an answer won't be carried out anymore. */
 const longestDelay = 10 * 60_000;
+/** GitHub looks for passwords in what it gets, and calls that a rule too. */
+const secretFound = /secret detected|push protection/i;
 const rules =
   /protected branch|rule violation|pull request|approving review|status check|signed commit|not permitted to push|not authorized to push/i;
 
@@ -96,6 +98,13 @@ export function settingsFiles(
         if (error.isRateLimit || ![403, 409, 422].includes(error.status!)) {
           throw error;
         }
+        if (secretFound.test(error.message)) {
+          throw new Problem(
+            "GitHub found a password or key in the new settings and refused them. Keep it in Komodo and write only its name here, such as ${NAME}.",
+            409,
+            { cause: error },
+          );
+        }
         if (rules.test(error.message)) {
           throw new Problem(
             `The rules of the repository don't let SnakeDen change the branch ${branch}. Allow it on GitHub for the owner of the token, or change the file there.`,
@@ -156,7 +165,8 @@ export function settingsFiles(
             hasNotes: false,
             settings: true,
             files: saved.map(({ file }) => file),
-            images,
+            // Nobody can tell which file names which. Compose downloads what is missing by itself.
+            images: count < files.length ? {} : images,
             contents: Object.fromEntries(
               saved.map(({ file, text }) => [file, contentId(text)]),
             ),
@@ -205,7 +215,8 @@ export function settingsFiles(
       const isOver = Date.now() - savedAt > longestDelay;
       if (files.length < update.files.length && !isOver) return;
       if (files.length === 0) return accepted.remove(update.id);
-      accepted.begin({ update: { ...update, commit, files }, savedAt });
+      const images = files.length < update.files.length ? {} : update.images;
+      accepted.begin({ update: { ...update, commit, files, images }, savedAt });
       accepted.merged(update.id);
     },
 
@@ -228,6 +239,22 @@ export function settingsFiles(
       if (status !== "ahead" && status !== "identical") return undefined;
       known.add(key);
       return "older";
+    },
+
+    /** Whether a commit is from before these settings. Throws when GitHub doesn't tell. */
+    async isBefore(id: string, commit: string): Promise<boolean> {
+      const own = accepted.get(id)?.update.commit;
+      if (!own || !/^[0-9a-f]{7,}$/.test(commit)) return false;
+      const { status } = await client
+        .get<{ status?: string }>(`/compare/${own}...${commit}`)
+        .catch((error: unknown) => {
+          // Someone has replaced the history, so there is no before.
+          if (error instanceof RequestError && error.status === 404) {
+            return { status: undefined };
+          }
+          throw error;
+        });
+      return status === "behind";
     },
   };
 }

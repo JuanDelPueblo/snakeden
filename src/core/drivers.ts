@@ -69,7 +69,7 @@ export type ProposedUpdate = AppUpdate & {
   images: Record<string, string>;
   /** For settings: the `contentId` of each file that was saved. The content itself may hold a secret. */
   contents?: Record<string, string>;
-  /** For settings: what `AppFiles.runs` was before. Any start after that brings the settings. */
+  /** For settings: the newest `AppFiles.runs` that doesn't have them. Any other one does. */
   replaces?: string;
 };
 
@@ -194,6 +194,11 @@ export interface UpdatesDriver extends Driver {
     id: string,
     commit: string,
   ): Promise<"exact" | "older" | undefined>;
+  /**
+   * The app was started from the commit `runs` after these settings were saved. That start may have
+   * begun before, and they wait on then. Rejects when nobody can tell now.
+   */
+  checkSettings(id: string, runs: string): Promise<void>;
 }
 
 export interface VmsDriver extends Driver {
@@ -211,7 +216,7 @@ export function changedInGit(): Problem {
 /** What an update answers when Git has more for an app than the person saw. */
 export function moreChanges(name: string): Problem {
   return new Problem(
-    `Git has other changes for ${name} by now. Look at them and update again.`,
+    `Git has other changes for ${name} by now. Look at them and try again.`,
     409,
   );
 }

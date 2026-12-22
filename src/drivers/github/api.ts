@@ -120,9 +120,11 @@ export function connect(api: string, repo: string, token: string) {
       return whole(response.text());
     },
     content: async (path: string, ref: string) =>
-      (await (
-        await request(`${contents(path)}?${new URLSearchParams({ ref })}`)
-      ).json()) as Content,
+      (await whole(
+        (
+          await request(`${contents(path)}?${new URLSearchParams({ ref })}`)
+        ).json(),
+      )) as Content,
     /** Answers with the id of the new commit. */
     save: async (
       path: string,
@@ -134,7 +136,9 @@ export function connect(api: string, repo: string, token: string) {
         method: "PUT",
         body: JSON.stringify({ ...rest, content }),
       });
-      const { commit } = (await response.json()) as { commit: { sha: string } };
+      const { commit } = (await whole(response.json())) as {
+        commit: { sha: string };
+      };
       return commit.sha;
     },
     put: async <T>(path: string, body: unknown) =>

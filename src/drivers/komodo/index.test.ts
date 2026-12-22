@@ -378,6 +378,14 @@ test("new settings are started only from a commit that has them, and only as the
   expect(
     await install([["1111111", compose("other")], saved], { known: id }),
   ).toMatchObject(works);
+  // Komodo says this when it can't reach Git. What else is there would show only after the save.
+  const lost = { path: "Failed at: Git Fetch", contents: "fatal: not found" };
+  Object.assign(info, { remote_errors: [lost] });
+  expect(await install([old, saved])).toMatchObject({
+    calls: [],
+    problem: expect.stringContaining("fatal: not found"),
+  });
+  Object.assign(info, { remote_errors: [] });
   // Someone changed the same file right after it.
   expect(await install([old, ["bbbbbbb", compose("newer")]])).toMatchObject({
     calls: [accepted],
@@ -388,7 +396,7 @@ test("new settings are started only from a commit that has them, and only as the
   expect(await install([old, saved])).toMatchObject({
     calls: [accepted],
     problem:
-      "Git has the new settings, but Jellyfin doesn't run with them yet. Address in use",
+      "Git has the new settings, but Jellyfin isn't using them yet. Address in use",
   });
   deployWorks = true;
   ownCopy = "1111111";

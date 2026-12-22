@@ -116,5 +116,6 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
     },
 
     findSettings: async () => "exact",
+    checkSettings: async () => {},
   };
 }

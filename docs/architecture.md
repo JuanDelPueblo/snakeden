@@ -177,7 +177,7 @@ A version counts as major when the first number in its tag changes.
 ### What an update does
 
 1. The browser sends the id and the head commit of the version that the person saw.
-2. The Komodo driver makes sure that Komodo answers and that the app may be updated and still uses these files. It also refuses if Git has other changes for the app that the person didn't see. Nothing has been changed until here. An app that offers no update, such as Komodo itself, stops here.
+2. The Komodo driver makes sure that Komodo answers and that the app may be updated and still uses these files. It also refuses if Komodo can't read the files in Git, or if Git has other changes for the app that the person didn't see. Nothing has been changed until here. An app that offers no update, such as Komodo itself, stops here.
 3. The GitHub driver reads the pull request again, checks everything above, and merges it. It passes the head commit to GitHub, which refuses if the branch has moved.
 4. The Komodo driver asks Komodo to look at Git until it sees the new images. It compares images and not the id of the commit, because another commit can follow at once. If Git got anything besides the new version since step 2, the update stops here.
 5. Komodo downloads and starts the new version. The driver then compares the image of the containers, and waits until every health check passes.
@@ -240,7 +240,7 @@ An app that is stopped can get new settings too, and starts with them. They may 
 
 ### Settings that Git has and the app doesn't use
 
-If step 3 or 4 fails, or if Komodo started the app from an older commit, the settings stay in the table `accepted_updates` as an `AppUpdate` with `settings`. The app then says that Git has new settings that it doesn't run with yet, and "Use new settings" continues without another commit. This also works after a restart of the den. The entry ends when the app was started from another commit than before the change, whoever did that, because Komodo always deploys the newest one. An app that starts with the settings and isn't healthy has them, so the operation fails but nothing waits. Correct the settings and save again.
+If step 3 or 4 fails, or if Komodo started the app from an older commit, the settings stay in the table `accepted_updates` as an `AppUpdate` with `settings`. The app then says that Git has new settings that it doesn't run with yet, and "Use new settings" continues without another commit. This also works after a restart of the den. The entry ends when the app was started from another commit than before the change, whoever did that, because Komodo always deploys the newest one. A start that had begun before the change can end after it, so the den asks GitHub how the two commits relate, and the entry stays if the app got the older one. An app that starts with the settings and isn't healthy has them, so the operation fails but nothing waits. Correct the settings and save again.
 
 The table holds only Git's ids of the files and never their content. Neither the history nor the log says what was changed.
 
@@ -249,6 +249,7 @@ Saved settings aren't ["other changes"](#other-changes-in-git). The den recognis
 ### Limits
 
 - The list of keys that a service can have is from Docker Compose 5. The check refuses a newer one, unless the file has it already.
+- Komodo 2.3 can't start an app again without looking for a download. If the tag of an image can move, such as `latest`, new settings can also bring a newer version there. To avoid that, turn off `auto_pull` for the stack in Komodo, or name exact versions.
 - The form shows only the environment, volumes and ports. It names an `env_file` but can't open it.
 - Whoever takes a folder out or names another one has to move the files. The page says that they stay behind.
 - When a service is removed in the text, whether its container goes away depends on Komodo.
