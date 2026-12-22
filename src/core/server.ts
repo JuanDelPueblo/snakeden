@@ -1,4 +1,5 @@
 import type { Server } from "bun";
+import { databaseProblem } from "./database.ts";
 import type { Den } from "./den.ts";
 import { Problem } from "./drivers.ts";
 import {
@@ -147,7 +148,8 @@ export function serveDen(
           } else {
             logError(`${request.method} ${request.url} failed`, error);
             response = problemResponse(
-              "Something unexpected went wrong. The server log has the details.",
+              databaseProblem(error) ??
+                "Something unexpected went wrong. The server log has the details.",
               500,
             );
           }

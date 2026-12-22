@@ -6,6 +6,7 @@ import {
   type Report,
   type TopicEvent,
 } from "../../core/drivers.ts";
+import { databaseProblem } from "../../core/database.ts";
 import { logError } from "../../core/log.ts";
 import { type NtfyMessage, translate } from "./messages.ts";
 import { Received } from "./received.ts";
@@ -45,7 +46,9 @@ export function ntfyDriver(options: NtfyOptions): Driver {
             logError("The connection to ntfy failed", error);
           }
           const problem =
-            error instanceof Problem ? error.message : unreachable;
+            error instanceof Problem
+              ? error.message
+              : (databaseProblem(error) ?? unreachable);
           report({ connection: { state: "failed", problem } });
         }
         if (Date.now() - startedAt > longestWaitMs) failures = 0;

@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { readSettings, SettingsError } from "./settings.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkFolders, readSettings, SettingsError } from "./settings.ts";
 
 const machines = `
 [[machine]]
@@ -101,4 +104,16 @@ test("only development gets the sample system and its simple password by itself"
 
   const mistakes = mistakesIn({ SAMPLE: "calm" });
   expect(mistakes.join()).toContain("DEN_PASSWORD");
+});
+
+test("a data folder that can't be used stops the start with a sentence", () => {
+  const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
+  checkFolders({ dataFolder: join(folder, "new"), machines: [] });
+  // Even root can't make a folder below a file.
+  writeFileSync(join(folder, "file"), "");
+  const dataFolder = join(folder, "file", "data");
+  expect(() => checkFolders({ dataFolder, machines: [] })).toThrow(
+    `DEN_DATA points to ${dataFolder}`,
+  );
+  rmSync(folder, { recursive: true });
 });
