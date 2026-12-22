@@ -37,17 +37,22 @@ Features may import from `src/core` and `src/web`, never from each other or from
 
 Every path except the login and the app shell needs a session. A failed request answers with `{ "problem": "..." }`, a sentence written for people.
 
-| Request                                            | What it does                                      |
-| -------------------------------------------------- | ------------------------------------------------- |
-| `GET /api/session`                                 | Says whether the browser is logged in             |
-| `POST /api/login`, `POST /api/logout`              | Starts and ends a session                         |
-| `GET /api/events`                                  | Streams `state` events with a `Partial<DenState>` |
-| `POST /api/apps/action`                            | `{ id, action }`, answers with the `Operation`    |
-| `GET /api/apps/logs?id=&lines=`                    | Streams `lines` events with `LogLine[]`           |
-| `POST /api/vms/action`                             | `{ id, action }`                                  |
-| `POST /api/automations/run`                        | `{ id }`                                          |
-| `POST /api/config/check`, `POST /api/config/apply` | `{ id }` of a config source                       |
-| `GET /api/operations?before=&target=`              | Older operations, newest first                    |
+| Request                                     | What it does                                                                                            |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`                           | Answers `{ "ok": true }` without a login                                                                |
+| `GET /api/session`                          | Answers `{ "loggedIn": true }` or `false`, without a login                                              |
+| `POST /api/login`                           | `{ password }`, starts a session                                                                        |
+| `POST /api/logout`                          | Ends the session                                                                                        |
+| `GET /api/events`                           | Streams `state` events with a `Partial<DenState>`                                                       |
+| `POST /api/apps/action`                     | `{ id, action }`, answers with the `Operation`                                                          |
+| `GET /api/apps/logs?id=&lines=`             | Streams `lines` events with `LogLine[]`                                                                 |
+| `POST /api/vms/action`                      | `{ id, action }`, answers with the `Operation`                                                          |
+| `POST /api/automations/run`                 | `{ id }`, answers with the `Operation`                                                                  |
+| `POST /api/config/check`                    | `{ id }` of a config source, answers 204 when the check is done                                         |
+| `POST /api/config/apply`                    | `{ id }` of a config source, answers with the `Operation`                                               |
+| `GET /api/operations?before=&target=&kind=` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have. |
+
+Both streams send a `heartbeat` event every 20 seconds. A browser that hears nothing for longer has lost the connection and should open a new one. The log stream finishes with an `end` event, or with a `problem` event that holds `{ problem }`. The browser must close it then, because it reconnects otherwise.
 
 Ids travel in the body or the query because they contain a slash.
 
@@ -66,7 +71,7 @@ The den reads its settings from environment variables. The machine list is a TOM
 | `TRUENAS_KEY`                               | The API key for TrueNAS. With several TrueNAS machines, `TRUENAS_KEY_<MACHINE>` wins, for example `TRUENAS_KEY_HOME_SERVER`. |
 | `NTFY_URL`, `NTFY_TOKEN`, `NTFY_TOPICS`     | The ntfy server, a read-only token and the topics to follow, separated by commas                                             |
 
-`bun dev` needs none of them. It uses the sample system and the password `snakeden`.
+`bun dev` needs none of them. It uses the sample system and the password `snakeden`, and listens only on `localhost`. `PORT` changes the port, which is 4400 otherwise. `SAMPLE` chooses the pretend homelab: `homelab`, `calm` (no problems) or `empty` (a machine with nothing on it).
 
 ## Security
 

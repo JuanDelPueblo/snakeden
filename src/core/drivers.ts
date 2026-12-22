@@ -3,6 +3,7 @@ import type {
   App,
   AppAction,
   Automation,
+  Bookmark,
   ConfigSource,
   Connection,
   LogLine,
@@ -22,6 +23,7 @@ export type DriverUpdate = {
   /** Joined with what other drivers know about the same machine. */
   machines?: (Pick<Machine, "id"> & Partial<Machine>)[];
   apps?: App[];
+  bookmarks?: Bookmark[];
   vms?: Vm[];
   pools?: Pool[];
   alerts?: Alert[];

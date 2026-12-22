@@ -1,0 +1,202 @@
+import { readFileSync } from "node:fs";
+import { type MachineConfig, parseMachines } from "./machine-list.ts";
+
+/** Which pretend homelab to show instead of the real one. */
+export const sampleKinds = ["homelab", "calm", "empty"] as const;
+export type SampleKind = (typeof sampleKinds)[number];
+
+export type Settings = {
+  url: URL;
+  port: number;
+  password: string;
+  sessionKey: string;
+  dataFolder: string;
+  development: boolean;
+  /** When set, everything below it is empty. */
+  sample?: SampleKind;
+  machines: MachineConfig[];
+  komodo?: { url: string; key: string; secret: string };
+  /** By machine id. */
+  trueNasKeys: Map<string, string>;
+  ntfy?: { url: string; token: string; topics: string[] };
+};
+
+type Environment = Record<string, string | undefined>;
+
+/** Lists every mistake at once, so that nobody has to restart the den once per mistake. */
+export class SettingsError extends Error {
+  override name = "SettingsError";
+  constructor(readonly mistakes: string[]) {
+    super(
+      `The settings need a change:\n${mistakes.map((mistake) => `- ${mistake}`).join("\n")}`,
+    );
+  }
+}
+
+const defaultPort = 4400;
+
+export function readSettings(
+  environment: Environment,
+  readFile: (path: string) => string = (path) => readFileSync(path, "utf8"),
+): Settings {
+  const mistakes: string[] = [];
+  const development = environment.NODE_ENV === "development";
+  const read = (name: string) => environment[name]?.trim() || undefined;
+  const need = (name: string, fix: string): string => {
+    const value = read(name);
+    if (value === undefined) mistakes.push(`${name} is missing. ${fix}`);
+    return value ?? "";
+  };
+  const needUrl = (name: string, example: string): string => {
+    const value = need(name, `Set it to an address such as ${example}.`);
+    if (value !== "" && !isWebAddress(value)) {
+      mistakes.push(
+        `${name} isn't a web address. Write it like ${example}, with http:// or https:// in front.`,
+      );
+    }
+    return value;
+  };
+
+  const port = Number(read("PORT") ?? defaultPort);
+  if (!Number.isInteger(port) || port < 0 || port > 65_535) {
+    mistakes.push("PORT isn't a port. Set it to a number such as 4400.");
+  }
+
+  const sample = readSample();
+  if (development && sample) {
+    environment = {
+      DEN_URL: `http://localhost:${port}`,
+      DEN_PASSWORD: "snakeden",
+      DEN_SESSION_KEY: "only for development, never for a real homelab",
+      DEN_DATA: ".data",
+      ...environment,
+    };
+  }
+
+  const url = needUrl("DEN_URL", "https://den.example.com");
+  if (isWebAddress(url) && !/^\/?$/.test(url.replace(/^\w+:\/\/[^/]+/, ""))) {
+    mistakes.push(
+      "DEN_URL has something after the host name. Remove it, because SnakeDen needs a host name of its own.",
+    );
+  }
+  const password = need("DEN_PASSWORD", "Choose one with 12 characters.");
+  if (password !== "" && password.length < 12 && !(development && sample)) {
+    mistakes.push(
+      "DEN_PASSWORD is too short. Choose one with at least 12 characters.",
+    );
+  }
+  const sessionKey = need(
+    "DEN_SESSION_KEY",
+    "Make one with: openssl rand -hex 32",
+  );
+  if (sessionKey !== "" && sessionKey.length < 32) {
+    mistakes.push(
+      "DEN_SESSION_KEY is too short. Make a new one with: openssl rand -hex 32",
+    );
+  }
+
+  const settings: Settings = {
+    url: isWebAddress(url) ? new URL(url) : new URL("http://localhost"),
+    port,
+    password,
+    sessionKey,
+    dataFolder: read("DEN_DATA") ?? "/data",
+    development,
+    machines: [],
+    trueNasKeys: new Map(),
+  };
+  if (sample) {
+    settings.sample = sample;
+  } else {
+    settings.machines = readMachines();
+    settings.komodo = {
+      url: needUrl("KOMODO_URL", "https://komodo.example.com"),
+      key: need("KOMODO_KEY", "Create an API key in Komodo."),
+      secret: need(
+        "KOMODO_SECRET",
+        "Komodo shows it once, when you create the API key.",
+      ),
+    };
+    for (const machine of settings.machines) {
+      if (!machine.truenas) continue;
+      const own = `TRUENAS_KEY_${machine.id.toUpperCase().replaceAll("-", "_")}`;
+      const key = read(own) ?? read("TRUENAS_KEY");
+      if (key) settings.trueNasKeys.set(machine.id, key);
+      else {
+        mistakes.push(
+          `TRUENAS_KEY is missing. Set it, or ${own}, to an API key from ${machine.name}.`,
+        );
+      }
+    }
+    const usesNtfy = ["NTFY_URL", "NTFY_TOKEN", "NTFY_TOPICS"].some(read);
+    if (usesNtfy) {
+      settings.ntfy = {
+        url: needUrl("NTFY_URL", "https://ntfy.example.com"),
+        token: need("NTFY_TOKEN", "Create a read-only token in ntfy."),
+        topics: need(
+          "NTFY_TOPICS",
+          "List the topics to follow, separated by commas.",
+        )
+          .split(",")
+          .map((topic) => topic.trim())
+          .filter(Boolean),
+      };
+    }
+  }
+
+  if (mistakes.length > 0) throw new SettingsError(mistakes);
+  return settings;
+
+  function readSample(): SampleKind | undefined {
+    const value = read("SAMPLE");
+    if (value === undefined) {
+      return development && !read("KOMODO_URL") ? "homelab" : undefined;
+    }
+    const kind = sampleKinds.find((candidate) => candidate === value);
+    if (!kind) {
+      mistakes.push(
+        `SAMPLE has an unknown value. Use ${sampleKinds.join(", ")}, or remove it to manage real machines.`,
+      );
+    }
+    return kind;
+  }
+
+  function readMachines(): MachineConfig[] {
+    const path = read("DEN_MACHINES") ?? "/config/machines.toml";
+    let toml: string;
+    try {
+      toml = readFile(path);
+    } catch {
+      mistakes.push(
+        `DEN_MACHINES points to ${path}, which can't be read. Put your machine list there, or set DEN_MACHINES to its place.`,
+      );
+      return [];
+    }
+    try {
+      return parseMachines(toml);
+    } catch (error) {
+      mistakes.push(
+        `The machine list at ${path} (DEN_MACHINES) has a mistake. ${(error as Error).message}`,
+      );
+      return [];
+    }
+  }
+}
+
+/** Everything that must never show up in the log. */
+export function secretsOf(settings: Settings): string[] {
+  return [
+    settings.password,
+    settings.sessionKey,
+    settings.komodo?.key,
+    settings.komodo?.secret,
+    settings.ntfy?.token,
+    ...settings.trueNasKeys.values(),
+  ].filter((value) => value !== undefined);
+}
+
+function isWebAddress(value: string): boolean {
+  return (
+    URL.canParse(value) && ["http:", "https:"].includes(new URL(value).protocol)
+  );
+}

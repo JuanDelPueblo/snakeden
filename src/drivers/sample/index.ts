@@ -1,0 +1,275 @@
+import {
+  type AppsDriver,
+  type Driver,
+  Problem,
+  type Report,
+  type VmsDriver,
+} from "../../core/drivers.ts";
+import type { SampleKind } from "../../core/settings.ts";
+import type { AppAction, LogLine, Machine } from "../../core/types.ts";
+import {
+  buildHomelab,
+  home,
+  type Homelab,
+  setAppState,
+  withActions,
+  withVmActions,
+} from "./homelab.ts";
+import { logLine } from "./logs.ts";
+
+/**
+ * A pretend homelab for development and tests. `pace` stretches or shortens every wait, so that
+ * tests don't have to sit through them.
+ */
+export function sampleHomelab(
+  kind: SampleKind,
+  pace = 1,
+): { machines: Pick<Machine, "id" | "name">[]; drivers: Driver[] } {
+  const homelab = buildHomelab(kind);
+  const wait = (ms: number) => Bun.sleep(ms * pace);
+  return {
+    machines: homelab.machines.map(({ id, name }) => ({ id, name })),
+    drivers: [appsDriver(homelab, wait), storageDriver(homelab, wait)],
+  };
+}
+
+type Wait = (ms: number) => Promise<void>;
+
+function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
+  let report: Report = () => {};
+  const reportApps = () => report({ apps: homelab.apps.map(withActions) });
+  const reportAutomations = () =>
+    report({ automations: homelab.automations.map((one) => ({ ...one })) });
+  const reportConfig = () =>
+    report({ configSources: homelab.configSources.map((one) => ({ ...one })) });
+
+  function findApp(id: string) {
+    const app = homelab.apps.find((one) => one.id === id);
+    if (!app) throw new Problem("This app doesn't exist anymore.", 404);
+    return app;
+  }
+
+  return {
+    id: "sample-apps",
+    name: "Apps",
+
+    async run(send, signal) {
+      report = send;
+      await wait(400);
+      report({
+        connection: { state: "connected" },
+        // The other driver knows what the storage and the virtual machines add.
+        machines: homelab.machines.map((machine) => ({
+          ...machine,
+          capabilities: ["apps"],
+        })),
+        alerts: homelab.alerts,
+        bookmarks: homelab.bookmarks,
+      });
+      reportApps();
+      reportAutomations();
+      reportConfig();
+
+      while (!signal.aborted) {
+        await wait(2000);
+        for (const machine of homelab.machines) drift(machine);
+        report({
+          machines: homelab.machines
+            .filter((machine) => machine.online !== null)
+            .map(({ capabilities: _, ...machine }) => ({
+              ...machine,
+              capabilities: ["apps"],
+            })),
+        });
+      }
+    },
+
+    async changeApp(appId, action, progress) {
+      const app = findApp(appId);
+      const stop = async () => {
+        progress.step("Stopping");
+        await wait(1500);
+        setAppState(app, "stopped");
+        reportApps();
+      };
+      const start = async () => {
+        progress.step("Starting");
+        setAppState(app, "starting");
+        reportApps();
+        await wait(1500);
+        progress.step("Waiting until it's healthy");
+        await wait(1500);
+        if (app.name === "Paperless-ngx" && action !== "start") {
+          setAppState(app, "unhealthy");
+          reportApps();
+          throw new Problem(
+            "Paperless-ngx started, but it can't reach its database. Look at its logs, then stop it and start it again.",
+          );
+        }
+        setAppState(app, "running");
+        homelab.alerts = homelab.alerts.filter(
+          ({ id }) => !id.endsWith(`/unhealthy/${appId.split("/")[1]}`),
+        );
+        reportApps();
+        report({ alerts: homelab.alerts });
+      };
+
+      const run: Record<AppAction, () => Promise<void>> = {
+        start,
+        stop,
+        restart: async () => {
+          await stop();
+          await start();
+        },
+        update: async () => {
+          const wasStopped = app.state === "stopped";
+          progress.step("Downloading the new version");
+          await wait(3000);
+          app.updateAvailable = false;
+          if (wasStopped) reportApps();
+          else {
+            await stop();
+            await start();
+          }
+        },
+      };
+      await run[action]();
+    },
+
+    async *appLogs(appId, lines, signal) {
+      const app = findApp(appId);
+      const now = Date.now();
+      const old: LogLine[] = Array.from({ length: lines }, (_, index) =>
+        logLine(app, index, new Date(now - (lines - index) * 7000)),
+      );
+      yield old;
+      for (let index = lines; !signal.aborted; index++) {
+        await wait(400 + Math.random() * 1600);
+        if (signal.aborted || app.state === "stopped") return;
+        yield [logLine(app, index, new Date())];
+      }
+    },
+
+    async runAutomation(automationId, progress) {
+      const automation = homelab.automations.find(
+        (one) => one.id === automationId,
+      );
+      if (!automation) {
+        throw new Problem("This automation doesn't exist anymore.", 404);
+      }
+      automation.running = true;
+      reportAutomations();
+      const fails = automation.id === "clean-up-images";
+      progress.step("Getting ready");
+      await wait(1000);
+      progress.step(automation.name);
+      await wait(4000);
+      automation.running = false;
+      automation.lastRun = {
+        at: new Date().toISOString(),
+        succeeded: !fails,
+      };
+      reportAutomations();
+      if (fails) {
+        throw new Problem(
+          "Workshop server is offline, so its old images are still there. Turn it on and run this again.",
+        );
+      }
+    },
+
+    async checkConfig() {
+      await wait(1200);
+      reportConfig();
+    },
+
+    async applyConfig(sourceId, progress) {
+      const source = homelab.configSources.find((one) => one.id === sourceId);
+      if (!source) throw new Problem("This config doesn't exist anymore.", 404);
+      progress.step("Reading the newest config");
+      await wait(1000);
+      for (const change of [...source.changes]) {
+        const verb = { add: "Adding", change: "Changing", remove: "Removing" };
+        progress.step(`${verb[change.kind]} ${change.title}`);
+        await wait(1500);
+        source.changes = source.changes.filter((one) => one !== change);
+        reportConfig();
+      }
+    },
+  };
+}
+
+function storageDriver(homelab: Homelab, wait: Wait): VmsDriver {
+  let report: Report = () => {};
+  const reportVms = () => report({ vms: homelab.vms.map(withVmActions) });
+
+  return {
+    id: `sample-storage:${home}`,
+    name: "Storage on Home server",
+
+    async run(send, signal) {
+      report = send;
+      await wait(900);
+      report({
+        connection: { state: "connected" },
+        machines: [{ id: home, capabilities: ["storage", "vms"] }],
+        alerts: homelab.storageAlerts,
+      });
+      reportVms();
+      while (!signal.aborted) {
+        for (const disk of homelab.pools.flatMap((pool) => pool.disks)) {
+          if (disk.temperatureC === undefined) continue;
+          const change = Math.round(Math.random() * 2 - 1);
+          disk.temperatureC = clamp(disk.temperatureC + change, 33, 46);
+        }
+        report({ pools: homelab.pools });
+        await wait(15_000);
+      }
+    },
+
+    async changeVm(vmId, action, progress) {
+      const vm = homelab.vms.find((one) => one.id === vmId);
+      if (!vm) {
+        throw new Problem("This virtual machine doesn't exist anymore.", 404);
+      }
+      if (action !== "start") {
+        progress.step("Shutting down");
+        await wait(3000);
+        vm.state = "stopped";
+        reportVms();
+      }
+      if (action !== "stop") {
+        progress.step("Starting");
+        vm.state = "starting";
+        reportVms();
+        await wait(2500);
+        vm.state = "running";
+        reportVms();
+      }
+    },
+  };
+}
+
+function drift(machine: Machine): void {
+  if (!machine.online) return;
+  if (machine.cpuUse !== undefined) {
+    // Now and then something needs the processor for a moment.
+    const goal = Math.random() < 0.08 ? 0.8 : 0.12;
+    const next =
+      machine.cpuUse +
+      (goal - machine.cpuUse) * 0.25 +
+      (Math.random() - 0.5) * 0.06;
+    machine.cpuUse = Number(clamp(next, 0.01, 0.98).toFixed(3));
+  }
+  if (machine.memory) {
+    const { usedBytes, totalBytes } = machine.memory;
+    const next = usedBytes + (Math.random() - 0.5) * 0.01 * totalBytes;
+    machine.memory = {
+      totalBytes,
+      usedBytes: Math.round(clamp(next, 0.3 * totalBytes, 0.85 * totalBytes)),
+    };
+  }
+}
+
+function clamp(value: number, low: number, high: number): number {
+  return Math.min(high, Math.max(low, value));
+}

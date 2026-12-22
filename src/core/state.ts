@@ -1,0 +1,231 @@
+import type { AppsDriver, Driver, DriverUpdate, VmsDriver } from "./drivers.ts";
+import type { Connection, DenState, Machine, Operation } from "./types.ts";
+
+const ownedKeys = [
+  "apps",
+  "bookmarks",
+  "vms",
+  "pools",
+  "alerts",
+  "automations",
+  "configSources",
+] as const;
+
+/** Which kind of driver reports the entries of a key, and so can change them. */
+type Owners = {
+  apps: AppsDriver;
+  automations: AppsDriver;
+  configSources: AppsDriver;
+  vms: VmsDriver;
+};
+
+type Source = {
+  driver: Driver;
+  connection: Connection;
+  known: Omit<DriverUpdate, "connection">;
+};
+
+/** Receives a `Partial<DenState>` as JSON. */
+export type Listener = (json: string) => void;
+
+const burstMs = 100;
+
+/** What every browser shows: the reports of all drivers, joined. */
+export class LiveState {
+  private readonly sources = new Map<string, Source>();
+  private readonly listeners = new Set<Listener>();
+  private readonly current: DenState;
+  /** The JSON of each key as the browsers have it. */
+  private readonly sent = new Map<keyof DenState, string>();
+  private readonly touched = new Set<keyof DenState>();
+  private timer: Timer | undefined;
+
+  constructor(
+    private readonly machines: Pick<Machine, "id" | "name">[],
+    drivers: Driver[],
+  ) {
+    for (const driver of drivers) {
+      if (this.sources.has(driver.id)) {
+        throw new Error(`Two drivers have the id ${driver.id}.`);
+      }
+      this.sources.set(driver.id, {
+        driver,
+        connection: { id: driver.id, name: driver.name, state: "connecting" },
+        known: {},
+      });
+    }
+    this.current = {
+      connections: this.joinConnections(),
+      machines: this.joinMachines(),
+      apps: [],
+      bookmarks: [],
+      vms: [],
+      pools: [],
+      alerts: [],
+      automations: [],
+      configSources: [],
+      operations: [],
+    };
+    for (const key of Object.keys(this.current) as (keyof DenState)[]) {
+      this.sent.set(key, JSON.stringify(this.current[key]));
+    }
+  }
+
+  report(driverId: string, update: DriverUpdate): void {
+    const source = this.sources.get(driverId);
+    if (!source) throw new Error(`Unknown driver ${driverId}.`);
+
+    const { connection, ...entries } = update;
+    if (connection) {
+      const { answeredAt } = source.connection;
+      source.connection = {
+        id: driverId,
+        name: source.driver.name,
+        answeredAt,
+        ...connection,
+      };
+    }
+    if (source.connection.state === "connected") {
+      source.connection.answeredAt = new Date().toISOString();
+    }
+    this.set("connections", this.joinConnections());
+
+    for (const [key, value] of Object.entries(entries)) {
+      if (value !== undefined) Object.assign(source.known, { [key]: value });
+    }
+    // The connection also decides whose word counts on whether a machine is online.
+    if (connection || entries.machines) {
+      this.set("machines", this.joinMachines());
+    }
+    for (const key of ownedKeys) {
+      if (entries[key]) this.set(key, this.joinEntries(key));
+    }
+    if (entries.pools && !entries.apps) {
+      this.set("apps", this.joinEntries("apps"));
+    }
+  }
+
+  setOperations(operations: Operation[]): void {
+    this.set("operations", operations);
+  }
+
+  /** Finds an entry together with the driver that reported it. */
+  find<K extends keyof Owners>(
+    key: K,
+    id: string,
+  ): { entry: DenState[K][number]; driver: Owners[K] } | undefined {
+    for (const { driver, known } of this.sources.values()) {
+      if (known[key]?.some((entry) => entry.id === id)) {
+        const entry = (this.current[key] as { id: string }[]).find(
+          (candidate) => candidate.id === id,
+        );
+        return {
+          entry: entry as DenState[K][number],
+          // Only a driver of this kind reports such entries.
+          driver: driver as Owners[K],
+        };
+      }
+    }
+    return undefined;
+  }
+
+  read(): Readonly<DenState> {
+    return this.current;
+  }
+
+  /** Sends the whole state now and every change after it. Returns the function that stops it. */
+  subscribe(listener: Listener): () => void {
+    const keys = [...this.sent].map(([key, json]) => `"${key}":${json}`);
+    listener(`{${keys.join(",")}}`);
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private set<K extends keyof DenState>(key: K, value: DenState[K]): void {
+    this.current[key] = value;
+    this.touched.add(key);
+    this.timer ??= setTimeout(() => this.flush(), burstMs);
+  }
+
+  private flush(): void {
+    this.timer = undefined;
+    const changes: string[] = [];
+    for (const key of this.touched) {
+      const json = JSON.stringify(this.current[key]);
+      if (json === this.sent.get(key)) continue;
+      this.sent.set(key, json);
+      changes.push(`"${key}":${json}`);
+    }
+    this.touched.clear();
+    if (changes.length === 0) return;
+    const message = `{${changes.join(",")}}`;
+    for (const listener of this.listeners) listener(message);
+  }
+
+  private joinConnections(): Connection[] {
+    return [...this.sources.values()].map(({ connection }) => connection);
+  }
+
+  private joinMachines(): Machine[] {
+    return this.machines.map(({ id, name }) => {
+      const machine: Machine = { id, name, online: null, capabilities: [] };
+      const capabilities = new Set<Machine["capabilities"][number]>();
+      const online: boolean[] = [];
+      const onlineBefore: boolean[] = [];
+
+      for (const { connection, known } of this.sources.values()) {
+        const part = known.machines?.find((entry) => entry.id === id);
+        if (!part) continue;
+        for (const [key, value] of Object.entries(part)) {
+          if (value !== undefined) Object.assign(machine, { [key]: value });
+        }
+        for (const one of part.capabilities ?? []) capabilities.add(one);
+        if (typeof part.online === "boolean") {
+          const answers = connection.state === "connected";
+          (answers ? online : onlineBefore).push(part.online);
+        }
+      }
+
+      // A system that no longer answers can't outvote one that does.
+      const votes = online.length > 0 ? online : onlineBefore;
+      return {
+        ...machine,
+        name,
+        online: votes.length > 0 ? votes.includes(true) : null,
+        capabilities: [...capabilities],
+      };
+    });
+  }
+
+  private joinEntries<K extends (typeof ownedKeys)[number]>(
+    key: K,
+  ): DenState[K] {
+    const seen = new Set<string>();
+    const joined: unknown[] = [];
+    for (const { known } of this.sources.values()) {
+      for (const entry of known[key] ?? []) {
+        // The first driver keeps an id that two of them report.
+        if ("id" in entry) {
+          if (seen.has(entry.id)) continue;
+          seen.add(entry.id);
+        }
+        joined.push(key === "apps" ? this.withDataSize(entry) : entry);
+      }
+    }
+    return joined as DenState[K];
+  }
+
+  /** The driver that knows an app often can't see the storage below it, so the pools fill that in. */
+  private withDataSize<T extends object>(app: T): T {
+    if ("dataBytes" in app || !("id" in app)) return app;
+    let dataBytes: number | undefined;
+    for (const { known } of this.sources.values()) {
+      for (const pool of known.pools ?? []) {
+        for (const { appId, bytes } of pool.contents) {
+          if (appId === app.id) dataBytes = (dataBytes ?? 0) + bytes;
+        }
+      }
+    }
+    return dataBytes === undefined ? app : { ...app, dataBytes };
+  }
+}
