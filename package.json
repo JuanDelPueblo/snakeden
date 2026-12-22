@@ -1,0 +1,19 @@
+{
+  "name": "snakeden",
+  "version": "0.0.0",
+  "private": true,
+  "description": "One web app for running every machine in your homelab.",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "scripts": {
+    "check:types": "bun check",
+    "check:lint": "bun lint --no-script --max-warnings=0",
+    "check:format": "bun fmt --no-script --check",
+    "check:private": "bun scripts/check-private.ts",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0"
+  }
+}

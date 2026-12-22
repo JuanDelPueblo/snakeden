@@ -1,0 +1,21 @@
+# The machines that SnakeDen manages.
+# Copy this file into your own private repo and replace the example values.
+
+[[machine]]
+name = "Cloud server"
+system = "debian"
+# The name of this server in Komodo.
+komodo_server = "cloud"
+
+[[machine]]
+name = "Home server"
+system = "truenas"
+komodo_server = "home"
+
+[machine.truenas]
+# The TrueNAS web address. It must use HTTPS, because TrueNAS revokes an API
+# key that is sent without encryption.
+url = "https://nas.example.com:444"
+# The SHA-256 fingerprint of the TrueNAS certificate. Leave this out if the
+# certificate comes from a public authority such as Let's Encrypt.
+certificate_sha256 = "00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF"
