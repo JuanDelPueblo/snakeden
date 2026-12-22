@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { accessSync, constants, mkdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { type MachineConfig, parseMachines } from "./machine-list.ts";
 
 /** Which pretend homelab to show instead of the real one. */
@@ -191,6 +192,39 @@ export function readSettings(
       );
       return [];
     }
+  }
+}
+
+/** Finds folders that the den can't write to, before that breaks something in a confusing way. */
+export function checkFolders({
+  dataFolder,
+  machines,
+}: Pick<Settings, "dataFolder" | "machines">): void {
+  const mistakes: string[] = [];
+  if (!isWritable(dataFolder)) {
+    mistakes.push(
+      `DEN_DATA points to ${dataFolder}, where user ${process.getuid?.()} can't write. Put a volume there that belongs to this user.`,
+    );
+  }
+  // Only the check of a TrueNAS fingerprint needs it.
+  const needsTemporary = machines.some(
+    ({ truenas }) => truenas?.certificateSha256,
+  );
+  if (needsTemporary && !isWritable(tmpdir())) {
+    mistakes.push(
+      `Nothing can be written to ${tmpdir()}, which certificate_sha256 in the machine list needs. Add "tmpfs: /tmp" to the service in your Compose file.`,
+    );
+  }
+  if (mistakes.length > 0) throw new SettingsError(mistakes);
+}
+
+function isWritable(folder: string): boolean {
+  try {
+    mkdirSync(folder, { recursive: true });
+    accessSync(folder, constants.W_OK);
+    return true;
+  } catch {
+    return false;
   }
 }
 

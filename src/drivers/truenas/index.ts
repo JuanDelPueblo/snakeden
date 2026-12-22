@@ -171,7 +171,7 @@ export function trueNasDriver(
     run,
     async changeVm(vmId: string, action: VmAction, progress: Progress) {
       if (!vmId.startsWith(`${machine.id}/`)) {
-        throw new Problem(`${machine.name} has no such virtual machine.`, 404);
+        throw new Problem(`${machine.name} has no such VM.`, 404);
       }
       try {
         await changeVm({

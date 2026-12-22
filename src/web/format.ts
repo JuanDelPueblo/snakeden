@@ -1,4 +1,4 @@
-import type { Usage } from "@/core/types.ts";
+import type { Usage, Vm } from "@/core/types.ts";
 
 /** The device's own English if it has one, so that times look the way the person is used to. */
 const locale = navigator.language?.startsWith("en") ? navigator.language : "en";
@@ -31,6 +31,14 @@ function formatSize(bytes: number, base: number): string {
   }).format(value);
 }
 
+/** For example "2 processors, 4 GB of memory". */
+export function formatVmSize({
+  cpus,
+  memoryBytes,
+}: Pick<Vm, "cpus" | "memoryBytes">): string {
+  return `${cpus} ${cpus === 1 ? "processor" : "processors"}, ${formatMemory(memoryBytes)} of memory`;
+}
+
 /** From 0 to 1, as a whole percentage. */
 export function formatPercent(share: number): string {
   return new Intl.NumberFormat(locale, { style: "percent" }).format(share);
@@ -47,6 +55,58 @@ export function formatDate(iso: string): string {
   }).format(new Date(iso));
 }
 
+export function formatTime(iso: string): string {
+  return new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(
+    new Date(iso),
+  );
+}
+
+/**
+ * A schedule comes in words with a time such as "03:00". This writes the time the way every other one
+ * on the page looks.
+ */
+export function formatSchedule(schedule: string): string {
+  return schedule.replace(/\b([01]\d|2[0-3]):([0-5]\d)\b/g, (time) =>
+    formatTime(`2000-01-01T${time}`),
+  );
+}
+
+/** Whole days from one to the other by the calendar, whatever the time of day. */
+function daysBetween(from: number, to: number): number {
+  const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0);
+  // A day in which the clocks change has 23 or 25 hours.
+  return Math.round((midnight(to) - midnight(from)) / 86_400_000);
+}
+
+/** A heading for everything on one day: "Today", "Yesterday" or "Sunday 20 December". */
+export function formatDay(at: number, now: number): string {
+  const days = daysBetween(at, now);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
+  return new Intl.DateTimeFormat(locale, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: sameYear ? undefined : "numeric",
+  }).format(at);
+}
+
+/** When something is going to happen: "in 12 min", "tomorrow at 03:00" or "on Sunday at 05:00". */
+export function formatUpcoming(at: number, now: number): string {
+  if (at <= now) return "any moment";
+  if (at - now < 3_600_000) return formatRelative(at, now);
+  const days = daysBetween(now, at);
+  const time = formatTime(new Date(at).toISOString());
+  if (days === 0) return `today at ${time}`;
+  if (days === 1) return `tomorrow at ${time}`;
+  const day = new Intl.DateTimeFormat(
+    locale,
+    days < 7 ? { weekday: "long" } : { day: "numeric", month: "long" },
+  ).format(at);
+  return `on ${day} at ${time}`;
+}
+
 const spans = [
   ["day", 86_400_000],
   ["hour", 3_600_000],
@@ -58,10 +118,12 @@ export function formatRelative(at: number, now: number): string {
   const difference = at - now;
   for (const [unit, length] of spans) {
     if (Math.abs(difference) >= length) {
+      const count =
+        unit === "day" ? daysBetween(now, at) : Math.trunc(difference / length);
       return new Intl.RelativeTimeFormat("en-GB", {
         numeric: "auto",
         style: "short",
-      }).format(Math.trunc(difference / length), unit);
+      }).format(count, unit);
     }
   }
   return difference > 0 ? "in a moment" : "just now";

@@ -14,6 +14,10 @@ export type Tile = {
   app?: App;
 };
 
+/** Whether nothing answers at the address of an app or a part, so that its page here helps more. */
+export const isOff = (state: RunState | undefined, isOffline: boolean) =>
+  isOffline || state === "stopped";
+
 /** The tiles of an app. An app without a link has none. */
 export function tilesOf(app: App): Tile[] {
   const parts = app.links.flatMap(({ label, url, tile }): Tile[] => {

@@ -3,16 +3,26 @@ import { useEffect } from "react";
 import { PoolCard } from "./pool-card.tsx";
 import type { Machine } from "@/core/types.ts";
 import { EmptyState } from "@/web/components/notes.tsx";
-import { OutdatedNote } from "@/web/components/outdated-note.tsx";
+import { NothingFrom, OutdatedNote } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
+import { ProblemList } from "@/web/components/problem-list.tsx";
+import { Card } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { useDen } from "@/web/live.ts";
-import { useOutdated } from "@/web/problems.ts";
+import { poolLevel, useOutdated, useProblems } from "@/web/problems.ts";
+
+const here = "/storage";
 
 export default function StorageScreen() {
   const pools = useDen("pools");
   const machines = useDen("machines");
   const known = pools !== undefined;
+  // Those that need a look come first.
+  const sorted = pools?.toSorted(
+    (a, b) => Number(!poolLevel(a)) - Number(!poolLevel(b)),
+  );
+  // Such as a backup that is stuck. No card below has a place for it.
+  const ownProblems = useProblems().filter(({ href }) => href === here);
 
   // The browser looks for the pool in the address before it is on the page.
   useEffect(() => {
@@ -25,9 +35,11 @@ export default function StorageScreen() {
       <PageHeader title="Storage" />
       {!pools && <CardSkeleton />}
       {pools?.length === 0 && (
-        <div className="rounded-2xl border border-dashed">
-          <EmptyState icon={<HardDriveIcon />} title="No storage to show" />
-        </div>
+        <NothingFrom capability="storage">
+          <Card>
+            <EmptyState icon={<HardDriveIcon />} title="No storage" />
+          </Card>
+        </NothingFrom>
       )}
       <div className="flex flex-col gap-4">
         {machines
@@ -35,7 +47,10 @@ export default function StorageScreen() {
           .map((machine) => (
             <MachineNote key={machine.id} machine={machine} />
           ))}
-        {pools?.map((pool) => (
+        {ownProblems.length > 0 && (
+          <ProblemList problems={ownProblems} withHeading={false} here={here} />
+        )}
+        {sorted?.map((pool) => (
           <PoolCard
             key={pool.id}
             pool={pool}

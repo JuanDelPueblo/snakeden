@@ -13,17 +13,50 @@ export async function send<T = unknown>(
   path: string,
   body: unknown = {},
 ): Promise<T> {
-  const response = await fetch(path, {
+  const reply = await ask<T>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-  }).catch(() => {
-    throw new Problem(
-      "Couldn't reach the server. Check your connection and try again.",
-      0,
-    );
+  });
+  if (isOperation(reply)) followOperation(reply.id);
+  return reply;
+}
+
+/**
+ * The den itself gives up on another system after 30 seconds, and its answer says more. A phone can
+ * wait for a broken connection much longer than this, and a dialog can't be closed meanwhile.
+ */
+const patienceMs = 35_000;
+
+/** Reads something that isn't part of the live state. Fails in the same way as `send`. */
+export function load<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return ask<T>(path, { signal });
+}
+
+async function ask<T>(path: string, options: RequestInit): Promise<T> {
+  const waiting = new AbortController();
+  const timer = setTimeout(() => waiting.abort(), patienceMs);
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, waiting.signal])
+    : waiting.signal;
+  const lost = () => {
+    options.signal?.throwIfAborted();
+    const failure = !waiting.signal.aborted
+      ? "Couldn't reach the server. Check your connection and try again."
+      : options.method === "POST"
+        ? "The server didn't answer. Check whether it worked before you try again."
+        : "The server didn't answer. Check your connection and try again.";
+    return new Problem(failure, 0);
+  };
+  const response = await fetch(path, { ...options, signal }).catch(() => {
+    throw lost();
   });
   const reply = await response.json().catch(() => undefined);
+  clearTimeout(timer);
+  // The connection broke in the middle of the answer.
+  if (response.ok && response.status !== 204 && reply === undefined) {
+    throw lost();
+  }
 
   // The login answers with the same status when the password is wrong.
   if (response.status === 401 && path !== "/api/login") {
@@ -36,7 +69,6 @@ export async function send<T = unknown>(
       response.status,
     );
   }
-  if (isOperation(reply)) followOperation(reply.id);
   return reply as T;
 }
 

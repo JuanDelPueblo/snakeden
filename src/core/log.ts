@@ -6,7 +6,9 @@ export function hideInLog(values: string[]): void {
 }
 
 export function logError(what: string, error: unknown): void {
-  let text = `${what}: ${Bun.inspect(error)}`;
+  // Bun puts the lines of the program around the mistake first. The stack below tells the same.
+  const details = Bun.inspect(error).replace(/^ *(\d+ \|.*|\^)\n/gm, "");
+  let text = `${what}: ${details}`;
   for (const secret of secrets) text = text.replaceAll(secret, "[hidden]");
   console.error(text);
 }

@@ -1,0 +1,80 @@
+import { useEffect, useRef, useState } from "react";
+import { Problem } from "@/core/drivers.ts";
+
+export type Page<T, Cursor> = {
+  entries: T[];
+  /** What to load after it. Without this, it is the last page. */
+  next?: Cursor;
+};
+
+/**
+ * A list that the den gives in pages. A new `version` is another list and starts again from its first
+ * page. A new `revision` is the same list with changes: it loads as many pages as are on screen.
+ * What is on screen stays until the answer is there, and also when a page can't be loaded.
+ */
+export function usePages<T, Cursor>({
+  version,
+  revision,
+  enabled,
+  load,
+}: {
+  version: string;
+  revision?: number | string;
+  enabled: boolean;
+  load: (after?: Cursor) => Promise<Page<T, Cursor>>;
+}) {
+  const [shown, setShown] = useState<{
+    version: string;
+    pages: Page<T, Cursor>[];
+  }>();
+  const [loading, setLoading] = useState(false);
+  const [problem, setProblem] = useState<{
+    message: string;
+    retry: () => void;
+  }>();
+  /** Counts the requests, because an answer that another request has overtaken is too late. */
+  const newest = useRef(0);
+  const pages = shown?.version === version ? shown.pages : [];
+  const next = pages.at(-1)?.next;
+
+  async function read(known: Page<T, Cursor>[], count: number) {
+    const asked = ++newest.current;
+    setLoading(true);
+    setProblem(undefined);
+    const loaded = [...known];
+    try {
+      do {
+        loaded.push(await load(loaded.at(-1)?.next));
+        if (newest.current !== asked) return;
+      } while (loaded.length < count && loaded.at(-1)?.next !== undefined);
+      setShown({ version, pages: loaded });
+    } catch (error) {
+      if (newest.current !== asked) return;
+      if (!(error instanceof Problem)) throw error;
+      setProblem({
+        message: error.message,
+        retry: () => void read(known, count),
+      });
+    }
+    setLoading(false);
+  }
+
+  const reload = useRef(() => {});
+  reload.current = () => void read([], pages.length);
+  useEffect(() => {
+    if (enabled) reload.current();
+  }, [version, revision, enabled]);
+
+  return {
+    entries:
+      shown && shown.version === version
+        ? pages.flatMap(({ entries }) => entries)
+        : undefined,
+    loading,
+    problem: problem?.message,
+    /** Loads the next page, if there is one. */
+    loadMore: next === undefined ? undefined : () => void read(pages, 1),
+    /** Loads again what couldn't be loaded. */
+    retry: () => problem?.retry(),
+  };
+}

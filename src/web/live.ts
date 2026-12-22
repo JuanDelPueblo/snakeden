@@ -4,6 +4,7 @@
  */
 import { useSyncExternalStore } from "react";
 import type { DenState, Operation } from "@/core/types.ts";
+import { toast } from "@/web/components/ui/toast.tsx";
 
 export type Live = {
   /** "unknown" until the den has answered for the first time. */
@@ -94,7 +95,10 @@ export function endSession() {
   stream = undefined;
   sent = {};
   shown = sent;
+  // Other tabs only hear of a change, and there may be nothing stored yet.
+  localStorage.setItem(storageKey, "");
   localStorage.removeItem(storageKey);
+  toast.close();
   update({ session: "out", connected: false, heardAt: undefined });
 }
 
@@ -121,11 +125,21 @@ export function keepKnown(
   const { connections = [] } = next;
   if (connections.every(({ answeredAt }) => answeredAt)) return next;
   const waiting = connections.some(({ state }) => state === "connecting");
+  // An alert names its system, so it is over when that one no longer reports it. A system that never
+  // answers must not keep the alerts of all others on screen.
+  const last = {
+    ...before,
+    alerts: before.alerts?.filter(
+      ({ source }) => !connections.find(({ id }) => id === source)?.answeredAt,
+    ),
+  };
   const known: Partial<DenState> = { ...next };
+  const isEmpty = (value: unknown) =>
+    Array.isArray(value) && value.length === 0;
   for (const key of Object.keys(next) as (keyof DenState)[]) {
-    if (next[key]?.length !== 0) continue;
-    if (before[key]?.length || waiting) {
-      Object.assign(known, { [key]: before[key] });
+    if (!isEmpty(next[key])) continue;
+    if ((last[key] && !isEmpty(last[key])) || waiting) {
+      Object.assign(known, { [key]: last[key] });
     }
   }
   return known;
@@ -180,8 +194,10 @@ export function startLive() {
     if (stream && Date.now() - aliveAt > silenceMs) void lose();
   }, 5000);
   window.addEventListener("storage", (event) => {
-    // Another tab logged out.
-    if (event.key === storageKey && event.newValue === null) endSession();
+    if (event.key !== storageKey) return;
+    // Another tab logged out or in.
+    if (event.newValue === null && live.session !== "out") endSession();
+    if (event.newValue && live.session === "out") connect();
   });
 }
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { App, Connection } from "@/core/types.ts";
+import type { Alert, App, Connection } from "@/core/types.ts";
 import { keepKnown } from "@/web/live.ts";
 
 const app = { id: "home-server/jellyfin" } as App;
@@ -27,4 +27,15 @@ test("a list is empty once every system has answered", () => {
 test("a system that never answered doesn't leave the screen loading", () => {
   const next = { connections: [connection("failed")], apps: [] };
   expect(keepKnown(next, {}).apps).toEqual([]);
+});
+
+test("an alert goes away when its system says so, whatever the others do", () => {
+  const alert = (source: string) => ({ id: source, source }) as Alert;
+  const before = { alerts: [alert("komodo"), alert("ntfy")] };
+  const answered = connection("connected", now);
+  for (const state of ["failed", "connecting"] as const) {
+    const other = { ...connection(state), id: "ntfy" };
+    const next = { connections: [answered, other], alerts: [] };
+    expect(keepKnown(next, before).alerts).toEqual([alert("ntfy")]);
+  }
 });

@@ -93,7 +93,7 @@ export function poolContents(
     add("Old versions (snapshots)", old);
     if (dataset.type === "VOLUME") {
       const vm = meanings.vmDisks.get(dataset.id);
-      const label = vm ? `${vm} (virtual machine)` : "Other virtual disks";
+      const label = vm ? `${vm} (VM)` : "Other VM disks";
       return add(label, (dataset.used.parsed ?? 0) - old);
     }
 

@@ -37,9 +37,24 @@ export function translateAutomations(
               succeeded: info.state !== "Failed",
             }
           : undefined,
+        disruptive: config && "stages" in config && isDisruptive(config),
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** What an action does is a script, so only the steps of a procedure tell. */
+function isDisruptive({ stages = [] }: Types.ProcedureConfig): boolean {
+  return stages
+    .filter(({ enabled }) => enabled)
+    .flatMap(({ executions = [] }) => executions)
+    .some(
+      ({ enabled, execution }) =>
+        enabled &&
+        /Deploy|Destroy|Stop|Restart|Pause|Prune|Delete|Remove|RunSync|AutoUpdate/.test(
+          execution.type,
+        ),
+    );
 }
 
 function isoDate(timestamp: number | null | undefined) {

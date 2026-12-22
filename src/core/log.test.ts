@@ -14,5 +14,7 @@ test("a key inside an error or its cause never reaches the log", () => {
   log.mockRestore();
   expect(text).toContain("Reading failed");
   expect(text).toContain("[hidden]");
+  expect(text).toContain("log.test.ts");
+  expect(text).not.toContain("hideInLog(");
   expect(text).not.toContain("very-secret-key");
 });

@@ -8,14 +8,12 @@ test("the start of a name wins over the middle and over other words", () => {
     ["Photografana"],
     ["Charts", "made with grafana"],
     ["Jellyfin"],
-  ].map((words) => match("", "grafana", words));
+  ].map((words) => match("grafana", words));
   expect(scores).toEqual(scores.toSorted((a, b) => b - a));
   expect(new Set(scores).size).toBe(5);
   expect(scores.at(-1)).toBe(0);
 });
 
 test("words can come from the name and the machine together", () => {
-  expect(match("", "jelly home", ["Jellyfin", "Home server"])).toBeGreaterThan(
-    0,
-  );
+  expect(match("jelly home", ["Jellyfin", "Home server"])).toBeGreaterThan(0);
 });

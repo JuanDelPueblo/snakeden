@@ -1,9 +1,15 @@
-import { InfoIcon, ServerIcon } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useMemo, useState } from "react";
-import type { DenState } from "@/core/types.ts";
+import { InfoIcon, MonitorIcon, ServerIcon } from "lucide-react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { DenState, RunState } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
-import { Button } from "@/web/components/ui/button.tsx";
 import {
   Command,
   CommandDialog,
@@ -15,10 +21,14 @@ import {
 } from "@/web/components/ui/command.tsx";
 import { useDen } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
-import { open as openAddress } from "@/web/navigation.ts";
+import { open as openAddress, useCloseOnBack } from "@/web/navigation.ts";
 import { appPath, machinePath, vmPath } from "@/web/paths.ts";
-import { type Tile, tilesOf } from "@/web/tiles.ts";
-import { settingsSection, visibleSections } from "@/web/routes.tsx";
+import { isOff, type Tile, tilesOf } from "@/web/tiles.ts";
+import {
+  configSection,
+  settingsSection,
+  visibleSections,
+} from "@/web/routes.tsx";
 
 type Entry = {
   /** Unique, and what cmdk keeps the selection by. */
@@ -32,6 +42,8 @@ type Entry = {
   href: string;
   /** Its page in this app, when Enter opens something else. */
   details?: string;
+  /** Set when Enter opens that page although one would expect the app itself. */
+  leadsToDetails?: boolean;
 };
 
 export default function Palette({
@@ -41,11 +53,24 @@ export default function Palette({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  useCloseOnBack(open, () => onOpenChange(false));
   const [selected, setSelected] = useState("");
-  const groups = useEntries();
+  const [search, setSearch] = useState("");
+  const all = useEntries();
+  const groups = useMemo(() => findEntries(all, search), [all, search]);
+  const list = useRef<HTMLDivElement>(null);
+  const firstKey = groups[0]?.entries[0]?.key ?? "";
+  // The best match is what Enter opens. The list itself would keep the last selection.
+  useEffect(() => {
+    setSelected(firstKey);
+    list.current?.scrollTo(0, 0);
+  }, [search, firstKey]);
   const current = groups
     .flatMap(({ entries }) => entries)
     .find(({ key }) => key === selected);
+
+  // The next search starts from nothing.
+  if (!open && search !== "") setSearch("");
 
   function go(address: string) {
     onOpenChange(false);
@@ -72,10 +97,15 @@ export default function Palette({
         value={selected}
         onValueChange={setSelected}
         onKeyDown={onKeyDown}
-        filter={match}
+        // It would leave the groups in their order, so that Enter opens something that fits badly.
+        shouldFilter={false}
       >
-        <CommandInput placeholder="Search apps, machines and pages" />
-        <CommandList className="max-h-[min(26rem,60dvh)]">
+        <CommandInput
+          placeholder="Search apps, machines and pages"
+          value={search}
+          onValueChange={setSearch}
+        />
+        <CommandList ref={list} className="max-h-[min(26rem,60dvh)]">
           <CommandEmpty>No matches</CommandEmpty>
           {groups.map(({ heading, entries }) => (
             <CommandGroup key={heading} heading={heading}>
@@ -83,29 +113,32 @@ export default function Palette({
                 <CommandItem
                   key={entry.key}
                   value={entry.key}
-                  keywords={[entry.name, ...entry.words]}
                   onSelect={() => go(entry.href)}
                   className="min-h-10 gap-3 pointer-coarse:min-h-12"
                 >
                   {entry.icon}
                   <span className="min-w-0 truncate font-medium">
+                    {entry.leadsToDetails && (
+                      <span className="sr-only">Details of </span>
+                    )}
                     {entry.name}
                   </span>
                   <span className="ml-auto flex shrink-0 items-center gap-2 text-muted-foreground">
                     {entry.hint}
                     {entry.details && (
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        tabIndex={-1}
-                        aria-label={`Details of ${entry.name}`}
+                      // Not a button, because an option can't hold one. The keyboard has
+                      // Shift+Enter for it.
+                      <span
+                        aria-hidden
+                        title={`Details of ${entry.name}`}
                         onClick={(event) => {
                           event.stopPropagation();
                           go(entry.details!);
                         }}
+                        className="-my-1.5 -mr-1 grid size-9 cursor-pointer place-items-center rounded-lg hover:bg-foreground/10 hover:text-foreground pointer-coarse:size-12"
                       >
                         <InfoIcon />
-                      </Button>
+                      </span>
                     )}
                   </span>
                 </CommandItem>
@@ -128,6 +161,30 @@ export default function Palette({
   );
 }
 
+type Group = { heading: string; entries: Entry[] };
+
+/** What fits, the best first. The group with the best entry comes first too. */
+function findEntries(groups: Group[], search: string): Group[] {
+  if (search.trim() === "") return groups;
+  return groups
+    .map(({ heading, entries }) => {
+      const scored = entries
+        .map((entry) => ({
+          entry,
+          score: match(search, [entry.name, ...entry.words]),
+        }))
+        .filter(({ score }) => score > 0)
+        .sort((a, b) => b.score - a.score);
+      return {
+        heading,
+        entries: scored.map(({ entry }) => entry),
+        best: scored[0]?.score ?? 0,
+      };
+    })
+    .filter(({ best }) => best > 0)
+    .sort((a, b) => b.best - a.best);
+}
+
 function Key({ children }: { children: ReactNode }) {
   return (
     <kbd className="mr-1 rounded-sm bg-muted px-1.5 py-0.5 font-sans text-foreground">
@@ -136,47 +193,55 @@ function Key({ children }: { children: ReactNode }) {
   );
 }
 
-function useEntries(): { heading: string; entries: Entry[] }[] {
+function useEntries(): Group[] {
   const apps = useDen("apps");
   const bookmarks = useDen("bookmarks");
+  const configSources = useDen("configSources");
   const machines = useDen("machines");
   const vms = useDen("vms");
   return useMemo(
-    () => listEntries({ apps, bookmarks, machines, vms }),
-    [apps, bookmarks, machines, vms],
+    () => listEntries({ apps, bookmarks, configSources, machines, vms }),
+    [apps, bookmarks, configSources, machines, vms],
   );
 }
 
 function listEntries({
   apps = [],
   bookmarks = [],
+  configSources = [],
   machines = [],
   vms = [],
 }: Partial<DenState>) {
   const machineName = (id: string) =>
     machines.find((machine) => machine.id === id)?.name ?? id;
-  const groups: { heading: string; entries: Entry[] }[] = [
+  const isOffline = (id: string) =>
+    machines.find((machine) => machine.id === id)?.online === false;
+  const groups: Group[] = [
     {
       heading: "Apps",
       entries: apps.flatMap((app) => {
         const machine = machineName(app.machineId);
         const details = appPath(app.id);
+        const isDead = (state: RunState) =>
+          isOff(state, isOffline(app.machineId));
         const entry = (
           { name, icon, group, description, state = "unknown" }: Partial<Tile>,
           link?: string,
         ): Entry => ({
           key: `app ${app.id} ${link}`,
           name: name ?? app.name,
+          leadsToDetails: isDead(state),
           words: [machine, app.name, group ?? "", description ?? ""],
           icon: <AppIcon name={name ?? app.name} src={icon} size="sm" />,
           hint:
-            state === "running" || state === "unknown" ? (
+            (state === "running" || state === "unknown") &&
+            !isOffline(app.machineId) ? (
               <span className="hidden sm:inline">{machine}</span>
             ) : (
-              <StateBadge state={state} />
+              <StateBadge state={state} isOffline={isOffline(app.machineId)} />
             ),
-          href: link ?? details,
-          details: link && details,
+          href: link && !isDead(state) ? link : details,
+          details: link && !isDead(state) ? details : undefined,
         });
         const tiles = tilesOf(app);
         const opened = tiles.map((tile) => entry(tile, tile.url));
@@ -210,22 +275,26 @@ function listEntries({
         key: `vm ${vm.id}`,
         name: vm.name,
         words: ["vm", machineName(vm.machineId)],
-        icon: <AppIcon name={vm.name} size="sm" />,
-        hint: <StateBadge state={vm.state} />,
+        icon: <MonitorIcon aria-hidden className="mx-1" />,
+        hint: (
+          <StateBadge state={vm.state} isOffline={isOffline(vm.machineId)} />
+        ),
         href: vmPath(vm.id),
       })),
     },
     {
       heading: "Pages",
-      entries: [...visibleSections(machines), settingsSection].map(
-        ({ href, label, icon: Icon }) => ({
-          key: `page ${href}`,
-          name: label,
-          words: ["page"],
-          icon: <Icon aria-hidden className="mx-1" />,
-          href,
-        }),
-      ),
+      entries: [
+        ...visibleSections(machines),
+        ...(configSources.length > 0 ? [configSection] : []),
+        settingsSection,
+      ].map(({ href, label, icon: Icon }) => ({
+        key: `page ${href}`,
+        name: label,
+        words: ["page"],
+        icon: <Icon aria-hidden className="mx-1" />,
+        href,
+      })),
     },
   ];
   return groups.filter(({ entries }) => entries.length > 0);

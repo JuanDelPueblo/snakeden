@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { Alert, App, Machine, Pool } from "@/core/types.ts";
+import type { Alert, App, Machine, Operation, Pool } from "@/core/types.ts";
 import { findOutdated, findProblems } from "@/web/problems.ts";
 
 const machine = (id: string, online: boolean): Machine => ({
@@ -63,7 +63,7 @@ test("an offline machine is one problem, whatever follows from it", () => {
   };
   expect(titles(state)).toEqual([
     "home doesn't answer",
-    "three runs only partly",
+    "three is only partly running",
   ]);
   expect(titles({ ...state, alerts: [] })[0]).toBe("home is offline");
 });
@@ -76,7 +76,9 @@ test("a disk that failed before its machine went offline isn't forgotten", () =>
       machines: [machine("home", false)],
       alerts: [
         alert("offline", { ...home, offline: true, since: at(3) }),
-        alert("disk failed", { ...home, since: at(1) }),
+        alert("disk failed", { ...home, isAboutStorage: true, since: at(1) }),
+        // A machine that is off isn't busy.
+        alert("very busy", { ...home, since: at(1) }),
         alert("app down", { ...home, since: at(4) }),
       ],
     }),
@@ -119,7 +121,11 @@ test("what nobody sent an alert for is still a problem", () => {
         },
       ],
     }),
-  ).toEqual(["tank has a problem", "Couldn't load apps", "Back up failed"]);
+  ).toEqual([
+    "Pool tank has a problem",
+    "Couldn't load apps",
+    "Back up failed",
+  ]);
 });
 
 test("storage is outdated when nothing reads it, and only then", () => {
@@ -136,4 +142,44 @@ test("storage is outdated when nothing reads it, and only then", () => {
   expect(
     findOutdated("home", { ...state, machines: [machine("home", false)] }),
   ).toEqual({ reason: "offline", seenAt: connection.answeredAt });
+});
+
+test("a run that Komodo never heard of is a problem with its reason", () => {
+  const [found] = findProblems({
+    automations: [{ id: "backup", name: "Back up", running: false }],
+    operations: [
+      {
+        id: "1",
+        action: "run",
+        title: "Run Back up",
+        target: { kind: "automation", id: "backup", name: "Back up" },
+        status: "failed",
+        steps: [],
+        startedAt: "2026-05-01T00:00:00.000Z",
+        finishedAt: "2026-05-01T00:01:00.000Z",
+        problem: "Komodo doesn't answer.",
+      },
+    ],
+  });
+  expect(found).toMatchObject({
+    title: "Back up failed",
+    text: "Komodo doesn't answer.",
+  });
+});
+
+test("a change that hangs is a problem, and one that just runs isn't", () => {
+  const change = {
+    id: "1",
+    action: "restart",
+    title: "Restart Jellyfin",
+    target: { kind: "app", id: "home/jellyfin", name: "Jellyfin" },
+    status: "running",
+    steps: [],
+    startedAt: "2026-05-01T00:00:00.000Z",
+  } satisfies Operation;
+  const problem = "This is taking longer than usual. Check Jellyfin.";
+  expect(titles({ operations: [change] })).toEqual([]);
+  expect(titles({ operations: [{ ...change, problem }] })).toEqual([
+    "Restarting Jellyfin is taking long",
+  ]);
 });

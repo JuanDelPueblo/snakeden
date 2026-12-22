@@ -1,7 +1,17 @@
 import { useMemo } from "react";
-import type { Alert, Connection, DenState, Level } from "@/core/types.ts";
+import { describeChange, lowerFirst } from "@/core/change-words.ts";
+import type {
+  Alert,
+  App,
+  Connection,
+  DenState,
+  Level,
+  Pool,
+} from "@/core/types.ts";
+import { joinNames, serviceLabel } from "@/web/apps.ts";
+import { lastResult } from "@/web/last-result.ts";
 import { useDen } from "@/web/live.ts";
-import { appPath, machinePath, poolPath } from "@/web/paths.ts";
+import { appPath, machinePath, poolPath, targetPath } from "@/web/paths.ts";
 
 /** Something that is wrong now, with the page where a person can do something about it. */
 export type FoundProblem = {
@@ -26,6 +36,7 @@ export function findProblems({
   configSources = [],
   connections = [],
   machines = [],
+  operations = [],
   pools = [],
 }: Partial<DenState>): FoundProblem[] {
   const offline = new Map(
@@ -34,9 +45,14 @@ export function findProblems({
       .map(({ id }) => [id, offlineAlert(alerts, id)]),
   );
   /** Nobody can fix a disk in a machine that is off, but it stays true that the disk has failed. */
-  const isOlder = ({ machineId = "", level, since }: Alert) => {
+  const isOlder = ({ machineId = "", level, since, isAboutStorage }: Alert) => {
     const wentOffline = offline.get(machineId)?.since;
-    return level === "critical" && !!wentOffline && since < wentOffline;
+    return (
+      isAboutStorage &&
+      level === "critical" &&
+      !!wentOffline &&
+      since < wentOffline
+    );
   };
 
   // What takes the place of other entries comes first.
@@ -62,7 +78,7 @@ export function findProblems({
     found.push({
       id: `connection ${id}`,
       level: "warning",
-      title: `Couldn't load ${name.charAt(0).toLowerCase()}${name.slice(1)}`,
+      title: `Couldn't load ${lowerFirst(name)}`,
       text: problem,
       since: answeredAt,
       machineId,
@@ -97,12 +113,15 @@ export function findProblems({
         ? appPath(app.id)
         : pool
           ? poolPath(pool.id)
-          : machineId && machines.some((one) => one.id === machineId)
-            ? machinePath(machineId)
-            : "/activity",
+          : alert.isAboutStorage
+            ? "/storage"
+            : machineId && machines.some((one) => one.id === machineId)
+              ? machinePath(machineId)
+              : "/activity",
     });
   }
-  for (const { id, machineId, name, state } of apps) {
+  for (const app of apps) {
+    const { id, machineId, name, state } = app;
     if (state !== "unhealthy" && state !== "partial") continue;
     if (covered.has(id) || offline.has(machineId)) continue;
     others.push({
@@ -110,33 +129,36 @@ export function findProblems({
       level: "warning",
       title:
         state === "partial"
-          ? `${name} runs only partly`
+          ? `${name} is only partly running`
           : `${name} isn't healthy`,
+      text: describeTrouble(app),
       machineId,
       href: appPath(id),
     });
   }
   for (const pool of pools) {
-    const { id, machineId, name, condition, problem } = pool;
-    if (condition === "healthy") continue;
-    if (covered.has(id) || offline.has(machineId)) continue;
-    const isUrgent = condition === "failed" || pool.toleratesFailures === 0;
+    const { id, machineId, name, problem } = pool;
+    const level = poolLevel(pool);
+    if (!level || covered.has(id) || offline.has(machineId)) continue;
     others.push({
       id: `pool ${id}`,
-      level: isUrgent && condition !== "unknown" ? "critical" : "warning",
-      title: `${name} has a problem`,
+      level,
+      title: `Pool ${name} has a problem`,
       text: problem,
       machineId,
       href: poolPath(id),
     });
   }
-  for (const { id, name, running, lastRun } of automations) {
-    if (running || !lastRun || lastRun.succeeded) continue;
+  for (const automation of automations) {
+    const { id, name, running } = automation;
+    const result = lastResult(automation, operations);
+    if (running || !result || result.succeeded) continue;
     others.push({
       id: `automation ${id}`,
       level: "warning",
       title: `${name} failed`,
-      since: lastRun.at,
+      text: result.problem,
+      since: result.at,
       href: "/automations",
     });
   }
@@ -145,12 +167,56 @@ export function findProblems({
     others.push({
       id: `config ${id}`,
       level: "warning",
-      title: `Couldn't read ${name}`,
+      title: `Couldn't load ${name}`,
       text: problem,
       href: "/config",
     });
   }
+  for (const operation of operations) {
+    // While it still runs, this says that it takes too long.
+    if (operation.status !== "running" || !operation.problem) continue;
+    others.push({
+      id: `operation ${operation.id}`,
+      level: "warning",
+      title: `${describeChange(operation)} is taking long`,
+      text: operation.problem,
+      since: operation.startedAt,
+      href: targetPath(operation.target),
+    });
+  }
   return bySeriousness([...found, ...newestFirst(others)]);
+}
+
+/** For example "2 problems need attention". */
+export function countProblems(count: number): string {
+  return count === 1
+    ? "1 problem needs attention"
+    : `${count} problems need attention`;
+}
+
+/** What is wrong with an app that has trouble, where nothing below it says more. */
+export function describeTrouble(app: App): string | undefined {
+  if (app.state === "unhealthy") {
+    return "It runs, but not as it should. Its logs may say why.";
+  }
+  if (app.state !== "partial") return undefined;
+  const stopped = app.services
+    .filter(({ state }) => state === "stopped")
+    .map(({ name }) => serviceLabel(app, name));
+  if (stopped.length === 0) return undefined;
+  return `${joinNames(stopped)} ${stopped.length === 1 ? "is" : "are"} stopped.`;
+}
+
+/** How serious the condition of a pool is. Undefined when all is well. */
+export function poolLevel({
+  condition,
+  toleratesFailures,
+}: Pool): Level | undefined {
+  if (condition === "healthy") return undefined;
+  const isUrgent =
+    condition === "failed" ||
+    (condition === "degraded" && toleratesFailures === 0);
+  return isUrgent ? "critical" : "warning";
 }
 
 export type Outdated = {
@@ -171,6 +237,25 @@ export function findOutdated(
     const seenAt = failed?.answeredAt ?? offlineAlert(alerts, machineId)?.since;
     return { reason: "offline", seenAt };
   }
+  return (
+    failed && {
+      reason: "unreachable",
+      seenAt: failed.answeredAt,
+      problem: failed.problem,
+    }
+  );
+}
+
+/** The apps, the automations and the config all come from one of these. */
+const appsSystems = ["komodo", "sample-apps"];
+
+/** Set when the apps, the automations and the config are shown as they were, for the same reason. */
+export function findAppsOutdated(
+  connections: Connection[] = [],
+): Outdated | undefined {
+  const failed = connections.find(
+    ({ id, state }) => appsSystems.includes(id) && state === "failed",
+  );
   return (
     failed && {
       reason: "unreachable",
@@ -206,6 +291,7 @@ export function useProblems(): FoundProblem[] {
   const configSources = useDen("configSources");
   const connections = useDen("connections");
   const machines = useDen("machines");
+  const operations = useDen("operations");
   const pools = useDen("pools");
   return useMemo(
     () =>
@@ -216,10 +302,24 @@ export function useProblems(): FoundProblem[] {
         configSources,
         connections,
         machines,
+        operations,
         pools,
       }),
-    [alerts, apps, automations, configSources, connections, machines, pools],
+    [
+      alerts,
+      apps,
+      automations,
+      configSources,
+      connections,
+      machines,
+      operations,
+      pools,
+    ],
   );
+}
+
+export function useAppsOutdated(): Outdated | undefined {
+  return findAppsOutdated(useDen("connections"));
 }
 
 export function useOutdated(machineId: string): Outdated | undefined {

@@ -1,8 +1,15 @@
-import type { AppsDriver, Driver, DriverUpdate, VmsDriver } from "./drivers.ts";
+import {
+  type AppsDriver,
+  type Driver,
+  type DriverUpdate,
+  Problem,
+  type VmsDriver,
+} from "./drivers.ts";
 import type {
   Connection,
   DenState,
   Machine,
+  NotificationCount,
   Operation,
   Pool,
 } from "./types.ts";
@@ -24,6 +31,13 @@ type Owners = {
   configSources: AppsDriver;
   vms: VmsDriver;
 };
+/** What a driver of that kind can do. */
+const abilities = {
+  apps: "changeApp",
+  automations: "runAutomation",
+  configSources: "applyConfig",
+  vms: "changeVm",
+} satisfies { [K in keyof Owners]: keyof Owners[K] };
 
 type Source = {
   driver: Driver;
@@ -71,6 +85,7 @@ export class LiveState {
       automations: [],
       configSources: [],
       operations: [],
+      notifications: { unread: 0, revision: 0 },
     };
     for (const key of Object.keys(this.current) as (keyof DenState)[]) {
       this.sent.set(key, JSON.stringify(this.current[key]));
@@ -119,7 +134,14 @@ export class LiveState {
     this.set("operations", operations);
   }
 
-  /** Finds an entry together with the driver that reported it. */
+  setNotifications(notifications: NotificationCount): void {
+    this.set("notifications", notifications);
+  }
+
+  /**
+   * Finds an entry together with the driver that reported it. After a restart, browsers still show
+   * what they knew, so this throws a `Problem` while a system that may have the entry hasn't answered.
+   */
   find<K extends keyof Owners>(
     key: K,
     id: string,
@@ -134,6 +156,15 @@ export class LiveState {
           // Only a driver of this kind reports such entries.
           driver: driver as Owners[K],
         };
+      }
+    }
+    for (const { driver, connection } of this.sources.values()) {
+      if (abilities[key] in driver && !connection.answeredAt) {
+        throw new Problem(
+          connection.problem ??
+            "SnakeDen has just started and is still connecting. Try again in a moment.",
+          503,
+        );
       }
     }
     return undefined;

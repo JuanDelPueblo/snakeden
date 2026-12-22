@@ -1,0 +1,475 @@
+import { beforeEach, expect, test } from "bun:test";
+import { openTestDatabase } from "../../core/test-database.ts";
+import type {
+  Alert,
+  Automation,
+  DenState,
+  Operation,
+} from "../../core/types.ts";
+import { Inbox } from "./inbox.ts";
+import { Watcher } from "./watcher.ts";
+
+const home = "home-server";
+const start = Date.parse("2026-01-01T00:00:00Z");
+const minutes = (count: number) => count * 60;
+
+let state: DenState;
+let inbox: Inbox;
+let watcher: Watcher;
+let now: number;
+/** Changes that the state no longer has. */
+let history: Operation[];
+/** What the devices heard. A quiet change is in brackets. */
+let heard: string[];
+
+beforeEach(() => {
+  now = start;
+  heard = [];
+  history = [];
+  state = {
+    connections: [
+      { id: "komodo", name: "Apps", state: "connected" },
+      {
+        id: `truenas:${home}`,
+        name: "Storage on Home server",
+        state: "connected",
+      },
+    ],
+    machines: [
+      { id: home, name: "Home server", online: true, capabilities: [] },
+      { id: "cloud", name: "Cloud server", online: true, capabilities: [] },
+    ],
+    apps: [],
+    bookmarks: [],
+    vms: [],
+    pools: [],
+    alerts: [],
+    automations: [],
+    configSources: [],
+    operations: [],
+    notifications: { unread: 0, revision: 0 },
+  };
+  const database = openTestDatabase();
+  inbox = new Inbox(database, {
+    changed: () => {},
+    push: ({ title, resolvedAt }, quiet) => {
+      const text = resolvedAt ? `over: ${title}` : title;
+      heard.push(quiet ? `(${text})` : text);
+    },
+  });
+  watcher = newWatcher();
+});
+
+const newWatcher = () =>
+  new Watcher(inbox, (automationId) =>
+    [...state.operations, ...history].filter(
+      ({ target }) =>
+        target.kind === "automation" && target.id === automationId,
+    ),
+  );
+
+/** Lets time pass, with a look at the state every five seconds. */
+function pass(seconds: number) {
+  for (let step = 0; step < seconds; step += 5) {
+    now += 5000;
+    watcher.look(state, now);
+  }
+}
+
+function setOnline(online: boolean | null) {
+  state.machines[0]!.online = online;
+}
+
+function setConnection(index: number, state_: "connected" | "failed") {
+  state.connections[index]!.state = state_;
+}
+
+function alert(more: Partial<Alert> = {}): Alert {
+  return {
+    id: "pool",
+    source: `truenas:${home}`,
+    machineId: home,
+    level: "warning",
+    title: "A pool needs you",
+    since: new Date(now).toISOString(),
+    ...more,
+  };
+}
+
+function page() {
+  return inbox.page({}).notifications;
+}
+
+test("a machine that is offline for a moment is nobody's business", () => {
+  setOnline(false);
+  pass(minutes(2));
+  setOnline(true);
+  pass(minutes(10));
+  setOnline(false);
+  pass(minutes(2));
+  expect(page()).toEqual([]);
+});
+
+test("an outage gives one notification, and one when it is over", () => {
+  setOnline(false);
+  pass(minutes(60));
+  expect(heard).toEqual(["Home server is offline"]);
+  expect(page()).toMatchObject([
+    { level: "critical", machineId: home, read: false },
+  ]);
+
+  setOnline(true);
+  pass(minutes(10));
+  expect(heard).toEqual([
+    "Home server is offline",
+    "over: Home server is back online",
+  ]);
+  expect(page()).toMatchObject([
+    { text: "It was offline for 1 hour.", read: true },
+  ]);
+  expect(page()[0]!.resolvedAt).toBeString();
+
+  setOnline(false);
+  pass(minutes(5));
+  expect(page()).toHaveLength(2);
+});
+
+test("every change must last from its own beginning", () => {
+  setOnline(false);
+  pass(minutes(3) + 5);
+  expect(heard).toHaveLength(1);
+  setOnline(true);
+  pass(30);
+  expect(heard).toHaveLength(1);
+  pass(5);
+  expect(heard).toHaveLength(2);
+  expect(page()).toMatchObject([{ text: "It was offline for 3 minutes." }]);
+  setOnline(false);
+  pass(minutes(3));
+  expect(heard).toHaveLength(2);
+  pass(5);
+  expect(heard).toHaveLength(3);
+});
+
+test("a machine that is down speaks for everything on it", () => {
+  setConnection(1, "failed");
+  pass(30);
+  state.alerts = [alert({ id: "app", source: "komodo" })];
+  pass(20);
+  setOnline(false);
+  pass(minutes(30));
+  expect(heard).toEqual(["Home server is offline"]);
+
+  // Its apps and its storage need a moment after it starts.
+  setOnline(true);
+  pass(minutes(2));
+  setConnection(1, "connected");
+  state.alerts = [];
+  pass(minutes(20));
+  expect(heard).toHaveLength(2);
+
+  // What is still wrong after that counts.
+  setOnline(false);
+  pass(minutes(10));
+  state.alerts = [alert()];
+  setOnline(true);
+  pass(minutes(20));
+  expect(heard.slice(2)).toEqual([
+    "Home server is offline",
+    "over: Home server is back online",
+    "A pool needs you",
+  ]);
+});
+
+test("other machines keep their voice during an outage", () => {
+  setOnline(false);
+  pass(minutes(5));
+  state.alerts = [alert({ machineId: "cloud", source: "komodo" })];
+  pass(minutes(1));
+  expect(heard).toEqual(["Home server is offline", "A pool needs you"]);
+});
+
+test("a connection that keeps failing counts, also while it tries again", () => {
+  const connection = state.connections[0]!;
+  for (let turn = 0; turn < 20; turn++) {
+    connection.state = turn % 2 ? "connecting" : "failed";
+    pass(15);
+  }
+  expect(heard).toEqual(["Couldn't load apps"]);
+  connection.state = "connected";
+  pass(minutes(1));
+  expect(heard.slice(1)).toEqual(["(over: Loading apps works again)"]);
+});
+
+test("an alert is news when it starts, when it gets worse and when it is over", () => {
+  state.alerts = [alert()];
+  pass(20);
+  expect(heard).toEqual([]);
+  pass(20);
+  expect(heard).toEqual(["A pool needs you"]);
+
+  inbox.markAllRead();
+  state.alerts = [alert({ text: "One disk failed." })];
+  pass(20);
+  expect(heard).toHaveLength(1);
+  expect(page()).toMatchObject([{ text: "One disk failed.", read: true }]);
+
+  state.alerts = [alert({ level: "critical", title: "A pool has failed" })];
+  pass(5);
+  expect(heard.slice(1)).toEqual(["A pool has failed"]);
+  expect(page()).toMatchObject([{ source: "critical", read: false }]);
+
+  // A driver that has lost its system can't say that an alert is over.
+  setConnection(1, "failed");
+  state.alerts = [];
+  pass(minutes(2));
+  setConnection(1, "connected");
+  pass(20);
+  expect(heard).toHaveLength(2);
+  pass(20);
+  expect(heard.slice(2)).toEqual(["(over: A pool has failed)"]);
+  expect(page()).toMatchObject([{ read: true }]);
+  expect(page()).toHaveLength(1);
+});
+
+test("a restart repeats nothing", () => {
+  setOnline(false);
+  state.alerts = [alert({ machineId: "cloud", source: "komodo" })];
+  pass(minutes(5));
+  expect(heard).toHaveLength(2);
+
+  // At first the den knows nothing.
+  const { alerts } = state;
+  watcher = newWatcher();
+  setOnline(null);
+  state.alerts = [];
+  state.connections[0]!.state = "connecting";
+  pass(minutes(1));
+  setOnline(false);
+  state.alerts = alerts;
+  state.connections[0]!.state = "connected";
+  pass(minutes(10));
+  expect(heard).toHaveLength(2);
+  expect(page()).toHaveLength(2);
+});
+
+/** A change that ends now. */
+function operation(
+  id: string,
+  status: Operation["status"],
+  seconds: number,
+  kind: Operation["target"]["kind"] = "app",
+): Operation {
+  return {
+    id,
+    status,
+    action: "update",
+    title: `Update ${id}`,
+    target: { kind, id, name: id },
+    steps: [],
+    startedAt: new Date(now - seconds * 1000).toISOString(),
+    finishedAt: ["running", "interrupted"].includes(status)
+      ? undefined
+      : new Date(now).toISOString(),
+    problem: ["running", "succeeded"].includes(status)
+      ? undefined
+      : "Look at the log.",
+  };
+}
+
+test("only changes that took long or failed unseen are news, and only once", () => {
+  now -= minutes(8 * 24 * 60) * 1000;
+  const lastWeek = operation("last-week", "failed", 90);
+  now = start;
+  state.operations = [
+    operation("quick", "succeeded", 10),
+    operation("long", "succeeded", 200),
+    operation("fails-at-once", "failed", 2),
+    operation("fails-late", "failed", 90),
+    operation("cut-off", "interrupted", 5),
+    lastWeek,
+  ];
+  pass(20);
+  watcher = newWatcher();
+  pass(20);
+  expect(heard.toSorted()).toEqual([
+    "Couldn't update fails-late",
+    "Updating cut-off didn't finish",
+    "long updated",
+  ]);
+  expect(page()).toHaveLength(4);
+});
+
+test("a change that is stuck is news once, and so is its end", () => {
+  const app = "home-server/wiki";
+  const seconds = 30 * 60 * 60;
+  const running = operation(app, "running", seconds);
+  state.operations = [running];
+  pass(minutes(5));
+  expect(heard).toEqual([]);
+  running.problem = "This is taking longer than usual. Check Wiki.";
+  pass(minutes(30));
+  watcher = newWatcher();
+  pass(minutes(30));
+  expect(heard).toEqual([
+    "Updating home-server/wiki is taking longer than usual",
+  ]);
+  expect(page()).toMatchObject([
+    { appId: app, text: "Check home-server/wiki.", read: false },
+  ]);
+  expect(page()[0]).not.toHaveProperty("isOngoing");
+
+  // Its end takes the place of that, however old the change is.
+  state.operations = [operation(app, "interrupted", seconds)];
+  pass(minutes(5));
+  watcher = newWatcher();
+  pass(minutes(5));
+  expect(heard.slice(1)).toEqual(["Updating home-server/wiki didn't finish"]);
+  expect(page()).toHaveLength(1);
+});
+
+test("a change that took longer than a day is still news when it ends", () => {
+  const seconds = 30 * 60 * 60;
+  state.operations = [
+    operation("backup", "failed", seconds, "automation"),
+    operation("copy", "succeeded", seconds, "automation"),
+  ];
+  pass(20);
+  expect(heard.toSorted()).toEqual(["Couldn't update backup", "copy updated"]);
+});
+
+test("an automation that fails on its schedule is news, once per failure", () => {
+  const run = (secondsAgo: number, succeeded = false) => ({
+    at: new Date(now - secondsAgo * 1000).toISOString(),
+    succeeded,
+    problem: succeeded ? undefined : "The disk is full.",
+  });
+  const backup: Automation = { id: "backup", name: "Backup", running: false };
+  const old = { ...backup, id: "old", lastRun: run(3 * 24 * 60 * 60) };
+  state.automations = [{ ...backup, lastRun: run(60) }, old];
+  pass(20);
+  watcher = newWatcher();
+  pass(minutes(10));
+  expect(heard).toEqual(["Backup failed"]);
+  expect(page()).toMatchObject([
+    { source: "automations", level: "warning", text: "The disk is full." },
+  ]);
+
+  // Komodo dates a run by its start, and this one takes longer than a day.
+  const started = run(0);
+  state.automations = [{ ...backup, running: true, lastRun: run(0, true) }];
+  pass(5);
+  now += 30 * 60 * 60 * 1000;
+  pass(5);
+  state.automations = [{ ...backup, lastRun: started }];
+  pass(minutes(5));
+  expect(heard).toEqual(["Backup failed", "Backup failed"]);
+  // Like any news about the same thing, it takes the place of the last one.
+  expect(page()).toMatchObject([{ at: started.at, read: false }]);
+
+  state.automations = [{ ...backup, lastRun: run(0, true) }];
+  pass(minutes(5));
+  expect(heard).toHaveLength(2);
+});
+
+test("a run that was started here isn't told a second time as an automation", () => {
+  const backup: Automation = { id: "backup", name: "Backup", running: false };
+  state.operations = [operation("backup", "failed", 90, "automation")];
+  const lastRun = { at: state.operations[0]!.startedAt, succeeded: false };
+  state.automations = [{ ...backup, lastRun }];
+  pass(minutes(5));
+  expect(heard).toEqual(["Couldn't update backup"]);
+  // The state only has the newest changes, so others push it out.
+  history = state.operations;
+  state.operations = [operation("quick", "succeeded", 10)];
+  pass(minutes(5));
+  watcher = newWatcher();
+  pass(minutes(5));
+  expect(heard).toHaveLength(1);
+
+  // The next one failed on its schedule.
+  lastRun.at = new Date(now).toISOString();
+  pass(5);
+  expect(heard.slice(1)).toEqual(["Backup failed"]);
+});
+
+test("a run that goes on after the den restarted is news when it fails", () => {
+  const backup: Automation = { id: "backup", name: "Backup", running: true };
+  const interrupted = operation("backup", "interrupted", 60, "automation");
+  state.operations = [interrupted];
+  state.automations = [backup];
+  pass(minutes(10));
+  expect(heard).toEqual(["Updating backup didn't finish"]);
+
+  // Komodo dates the run by its start, which was in SnakeDen.
+  const lastRun = { at: interrupted.startedAt, succeeded: false };
+  state.automations = [{ ...backup, running: false, lastRun }];
+  pass(minutes(10));
+  expect(heard.slice(1)).toEqual(["Backup failed"]);
+});
+
+test("an app that doesn't get well after a failed change is one cause", () => {
+  const app = "home-server/wiki";
+  const unhealthy = () =>
+    alert({ source: "komodo", appId: app, title: "Wiki isn't healthy" });
+  // It is expected to be down for a while in the middle of a change.
+  state.operations = [operation(app, "running", 0)];
+  state.alerts = [unhealthy()];
+  pass(minutes(2));
+  expect(heard).toEqual([]);
+  // The person watched it fail.
+  state.operations = [operation(app, "failed", 10)];
+  pass(minutes(10));
+  expect(heard).toEqual([]);
+  expect(page()).toHaveLength(2);
+
+  // Later trouble has a cause of its own.
+  state.alerts = [];
+  pass(minutes(5));
+  heard = [];
+  state.alerts = [unhealthy()];
+  pass(minutes(1));
+  expect(heard).toEqual(["Wiki isn't healthy"]);
+});
+
+test("an app that is still unhealthy after a change that worked is news", () => {
+  const app = "home-server/wiki";
+  state.operations = [operation(app, "running", 0)];
+  state.alerts = [alert({ source: "komodo", appId: app })];
+  pass(minutes(1));
+  state.operations = [operation(app, "succeeded", 60)];
+  pass(minutes(2));
+  expect(heard).toEqual([]);
+  pass(minutes(2));
+  expect(heard).toEqual(["A pool needs you"]);
+});
+
+test("an app gets time to settle after a change that was over between two looks", () => {
+  const app = "home-server/wiki";
+  const older = operation(app, "succeeded", 3);
+  pass(minutes(1));
+  now += 4000;
+  state.operations = [operation(app, "succeeded", 3), older];
+  now -= 4000;
+  state.alerts = [alert({ source: "komodo", appId: app })];
+  pass(minutes(2));
+  expect(heard).toEqual([]);
+  pass(minutes(2));
+  expect(heard).toEqual(["A pool needs you"]);
+});
+
+test("a clock that gets set neither invents an outage nor hides one", () => {
+  setOnline(false);
+  pass(10);
+  now += 60 * 60 * 1000;
+  pass(10);
+  setOnline(true);
+  pass(10);
+  expect(heard).toEqual([]);
+
+  setOnline(false);
+  pass(10);
+  now -= 60 * 60 * 1000;
+  pass(minutes(4));
+  expect(heard).toEqual(["Home server is offline"]);
+});

@@ -20,7 +20,7 @@ When a system stops answering, its driver reports the failed connection and noth
 
 An operation that takes too long stays open and says so. It ends when the driver knows the result, because a change that was sent can't be called back, and a second one on top of it could do harm.
 
-If the den restarts during an operation, it marks the operation as interrupted and does not resume it. It shows the real state again before anyone can retry.
+If the den restarts during an operation, it marks the operation as interrupted and does not resume it. It shows the real state again before anyone can retry. The exception is a step that restarts the den itself, such as an update of SnakeDen. The driver marks it with `restartsDen`, and the den that starts next knows that it worked.
 
 ## Folders
 
@@ -34,26 +34,27 @@ If the den restarts during an operation, it marks the operation as interrupted a
 | `src/web`              | The app shell, the shared components, the live state and the service worker   |
 | `e2e`                  | Tests in a real browser, run against the sample system                        |
 
-Features may import from `src/core` and `src/web`, never from each other or from a driver. Code moves to a shared folder when a second feature needs it.
+Features may import from `src/core` and `src/web`, never from each other or from a driver. The one exception is the activity page, which shows the inbox of the notifications. The shell imports from the notifications too, for the settings page and the service worker. Code moves to a shared folder when a second feature needs it.
 
 ## HTTP API
 
 Every path except the login and the app shell needs a session. A failed request answers with `{ "problem": "..." }`, a sentence written for people.
 
-| Request                                     | What it does                                                                                                   |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `GET /api/health`                           | Answers `{ "ok": true }` without a login                                                                       |
-| `GET /api/session`                          | Answers `{ "loggedIn": true }` or `false`, without a login                                                     |
-| `POST /api/login`                           | `{ password }`, starts a session                                                                               |
-| `POST /api/logout`                          | Ends the session                                                                                               |
-| `GET /api/events`                           | Streams `state` events with a `Partial<DenState>`                                                              |
-| `POST /api/apps/action`                     | `{ id, action }`, answers with the `Operation`                                                                 |
-| `GET /api/apps/logs?id=&lines=`             | Streams `lines` events with `LogLine[]`                                                                        |
-| `POST /api/vms/action`                      | `{ id, action }`, answers with the `Operation`                                                                 |
-| `POST /api/automations/run`                 | `{ id }`, answers with the `Operation`                                                                         |
-| `POST /api/config/check`                    | `{ id }` of a config source, answers 204 when the check is done                                                |
-| `POST /api/config/apply`                    | `{ id, commit }` of a config source and the id of the commit that the person saw, answers with the `Operation` |
-| `GET /api/operations?before=&target=&kind=` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have.        |
+| Request                                            | What it does                                                                                                                                                                                                                                    |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`                                  | Answers `{ "ok": true }` without a login                                                                                                                                                                                                        |
+| `GET /api/session`                                 | Answers `{ "loggedIn": true }` or `false`, without a login                                                                                                                                                                                      |
+| `POST /api/login`                                  | `{ password }`, starts a session                                                                                                                                                                                                                |
+| `POST /api/logout`                                 | Ends the session                                                                                                                                                                                                                                |
+| `GET /api/events`                                  | Streams `state` events with a `Partial<DenState>`                                                                                                                                                                                               |
+| `POST /api/apps/action`                            | `{ id, action }`, answers with the `Operation`                                                                                                                                                                                                  |
+| `GET /api/apps/logs?id=&lines=`                    | Streams `lines` events with `LogLine[]`                                                                                                                                                                                                         |
+| `POST /api/vms/action`                             | `{ id, action }`, answers with the `Operation`                                                                                                                                                                                                  |
+| `POST /api/automations/run`                        | `{ id }`, answers with the `Operation`                                                                                                                                                                                                          |
+| `POST /api/config/check`                           | `{ id }` of a config source, answers 204 when the check is done                                                                                                                                                                                 |
+| `POST /api/config/apply`                           | `{ id, commit, seen }`, answers with the `Operation`. `commit` is the id of the commit that the person saw. `seen` is the list of changes that the person agreed to, as `{ id, kind }`. The den refuses if the source holds another one by now. |
+| `GET /api/operations?before=&target=&kind=&failed` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have.                                                                                                                                         |
+| `/api/notifications` and below                     | See [Notifications](#notifications)                                                                                                                                                                                                             |
 
 Both streams send a `heartbeat` event every 20 seconds. A browser that hears nothing for longer has lost the connection and should open a new one. The log stream finishes with an `end` event, or with a `problem` event that holds `{ problem }`. The browser must close it then, because it reconnects otherwise.
 
@@ -76,6 +77,33 @@ The den reads its settings from environment variables. The machine list is a TOM
 | `NTFY_URL`, `NTFY_TOKEN`, `NTFY_TOPICS`     | The ntfy server, a read-only token and the topics to follow, separated by commas                                                                         |
 
 `bun dev` needs none of them. It uses the sample system and the password `snakeden`, and listens only on `localhost`. `SAMPLE` chooses the pretend homelab: `homelab`, `calm` (no problems) or `empty` (a machine with nothing on it).
+
+## First start
+
+You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that belongs to SnakeDen alone.
+
+1. In Komodo, open Settings, then Users, and create a service user named `snakeden`. It does not need to be an admin.
+2. On the page of that user, set "Base Permissions on Resource Types" to Execute for Server, Stack, Deployment, Swarm, Procedure, Action, Repo and ResourceSync. Also give it the specific permissions Inspect and Logs for Server, Stack and Deployment, and Processes for Server. Without Inspect, apps have only their names from Komodo, no icons or links, and SnakeDen does not offer to stop them.
+3. Create an API key on the same page. Komodo shows the secret once. These are `KOMODO_KEY` and `KOMODO_SECRET`.
+4. For each TrueNAS machine, create a user named `snakeden` in TrueNAS and an API key for it. The roles Readonly Admin and VM Write are enough. This is `TRUENAS_KEY`.
+5. If TrueNAS uses its own certificate, read the fingerprint for `certificate_sha256` on a computer in the same network:
+
+   ```bash
+   openssl s_client -connect nas.example.com:443 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
+   ```
+
+6. In ntfy, create a user that can only read, and a token for it. This is `NTFY_TOKEN`. The user needs access to every topic in `NTFY_TOPICS`, because ntfy refuses all of them otherwise.
+7. Copy [`compose.example.yaml`](../compose.example.yaml) and [`machines.example.toml`](../machines.example.toml) into your private repo, and fill them in. `komodo_server` is the name of the server in Komodo.
+8. Deploy it as a stack named `snakeden` in Komodo, and look at its log. If a setting is wrong, SnakeDen stops and lists every mistake there.
+9. Open the address, log in, and look at Connections in Settings. It says for each system whether it answers, and what to do if it doesn't.
+
+Keep these things in mind:
+
+- Komodo 2.3 has no alert for an app that fails its own health check. SnakeDen then shows the app as unhealthy, but sends no notification. Komodo 2.4 has one.
+- SnakeDen reads the machine list only when it starts. A deploy does not restart it when only `machines.toml` has changed, so restart the app after a change.
+- The image runs as user 1000. If you choose another one with `user`, the volume at `/data` must belong to that user.
+- "Apply changes" does what a resource sync does. It writes new config into Komodo, but Komodo starts an app again with it only if the app has `deploy = true` in the sync file. Without that, the app keeps its old config until someone updates it.
+- If Komodo or ntfy have a certificate from an authority of your own, mount the certificate of that authority and set `NODE_EXTRA_CA_CERTS` to its path.
 
 ## Deploying a change
 
@@ -105,15 +133,101 @@ Behind a reverse proxy, every connection comes from the proxy. The den then take
 - Let only the reverse proxy reach the den's port. Anyone else in the private network could make up the header and guess without waiting.
 - If a second proxy stands in front of the first, all of its visitors count as one client, unless the first proxy is set up to pass their addresses on as the last entry.
 
+## Notifications
+
+The den collects news in an inbox and sends it to the browsers that asked for it, also when the app is closed. The code is in `src/features/notifications`. The types that the browser needs are in its `shared.ts`.
+
+### What becomes a notification
+
+| Source         | What it reports                                                         |
+| -------------- | ----------------------------------------------------------------------- |
+| `critical`     | Critical alerts from any system                                         |
+| `alerts`       | All other alerts                                                        |
+| `machines`     | Machines that go offline or return, and connections that fail or return |
+| `operations`   | Changes that failed, took two minutes or more, or are stuck             |
+| `automations`  | Automations that failed when nobody started them in SnakeDen            |
+| `topic:<name>` | Every message on that topic                                             |
+
+Every event has a key. News with the same key changes the entry in the inbox and replaces the notification on the device. The inbox keeps 2000 entries, and all problems that still exist.
+
+`watcher.ts` compares the live state with the inbox every five seconds. These rules keep it quiet:
+
+- A machine or a connection must be gone for three minutes. It then gives one notification, and one when it is back.
+- While a machine is offline, and for three minutes after it returns, nothing else on it counts: no alert, no connection, and no end of an alert.
+- An alert must last 30 seconds before it is news, and must be gone for 30 seconds before it is over. An alert that gets worse is news again. A new text alone is not.
+- A system that does not answer cannot end its alerts.
+- A resolved problem is marked as read, and its notification changes without a sound. Only the return of a machine makes one.
+- A change that fails within 30 seconds goes only to the inbox, because whoever started it has seen it fail.
+- A change that takes longer than its time limit gives one notification. Its end replaces that one, however old the change is by then.
+- While an app is being changed, and for three minutes after that, no alert about it counts. If the change failed, an alert that began by then goes only to the inbox, because it has the same cause.
+- An automation gives one notification for each failed run. Failures from before the last 24 hours are left out, so the first start of the den doesn't repeat old ones. A run that was started in SnakeDen is reported as a change instead.
+- When the clock jumps, everything starts to last anew. A new time neither makes an outage look long nor hides one.
+
+The inbox is on disk, so a restart repeats nothing.
+
+### Messages from ntfy
+
+`src/drivers/ntfy` follows all topics through one connection. It stores the id of every message in the same transaction that changes the inbox. After an interruption it continues from a message that is a minute older than the newest one, and skips what it knows. Continuing from the newest would miss some delayed messages, because ntfy sends those a few seconds after the time that they carry.
+
+Messages from before the den first followed a topic are marked as read and not sent to devices.
+
+Priority 5 is critical, 4 is a warning, and 1 and 2 make no sound. When someone clears a message, its entry is marked as read. When someone deletes it, its entry disappears. A notification that is already on a device stays there, because closing it needs a push that shows nothing, and browsers withdraw the permission from sites that send those. Action buttons of the type `view` become links. The other types are left out, because they make the browser send requests to other systems.
+
+The emoji short codes come from [gemoji](https://github.com/github/gemoji) (MIT licence, Copyright (c) 2019 GitHub, Inc.), as in ntfy.
+
+### Sending to devices
+
+The first start writes a key pair to `vapid.json` in `DEN_DATA`. Every subscription is tied to that pair, so include the file in your backups. A second den can use the same pair: copy the file to its `DEN_DATA` before its first start.
+
+Messages wait in a queue on disk. The den keeps trying for one day, or for three days if the message is critical. A message says what its entry says at the moment of sending, and is dropped if someone has read the entry in the meantime. When the push service answers that a subscription has ended, the den sends nothing more to that device. It stays in the list, or its owner would never learn that it hears nothing, until someone removes it or turns notifications on again there.
+
+The den sends requests to an address that a browser names. So that nobody can point it at the home network, `endpoint.ts` allows only the push services of Google, Mozilla, Microsoft and Apple. If a browser moves to a new one, add it there.
+
+### Requests
+
+| Request                                         | What it does                                                                                  |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `GET /api/notifications?source=&unread&before=` | A `NotificationPage` with up to 50 entries. Pass its `next` as `before` to get the next page. |
+| `GET /api/notifications/one?id=`                | One `Notification`                                                                            |
+| `POST /api/notifications/read`                  | `{ ids }`, marks entries as read                                                              |
+| `POST /api/notifications/read-all`              | `{ source? }`, marks all entries as read, or those of one source                              |
+| `GET /api/notifications/sources`                | Every `NotificationSource`                                                                    |
+| `POST /api/notifications/sources`               | `{ id, push }`, answers with every `NotificationSource`                                       |
+| `GET /api/notifications/key`                    | `{ key }`, the `applicationServerKey` for the browser                                         |
+| `GET /api/notifications/devices`                | Every `PushDevice`                                                                            |
+| `POST /api/notifications/devices`               | A `NewDevice`, adds or refreshes it and answers with the `PushDevice`                         |
+| `POST /api/notifications/devices/change`        | `{ id, name?, push? }`, answers with the `PushDevice`                                         |
+| `POST /api/notifications/devices/remove`        | `{ id }`                                                                                      |
+| `POST /api/notifications/devices/test`          | `{ id }`, sends a test message now and fails if it can't                                      |
+
+Requests without an answer return status 204.
+
+The live state has `notifications: { unread, revision }`. `unread` is for the badge. `revision` grows with every change to the inbox, so a screen that shows the inbox asks for its page again when it changes.
+
+A browser finds itself in the list of devices with `deviceId(subscription.endpoint)`. If it has a subscription but is not in the list, someone removed it from another device, so its notifications are off. It also remembers its last id, because a browser can forget a subscription that has ended.
+
+### In the service worker
+
+`src/web/service-worker.ts` calls `listenForPush()` from `push-worker.ts` while it starts. A tap opens the address that the sender chose, or `/notifications/<id>`. It uses a window that is already open, or opens a new one. This also works without the den, because the app itself is on the device. The icons are `/icons/icon-192.png` and `/icons/badge-96.png`.
+
 ## The database
 
-`DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file. To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite` and start the den.
+`DEN_DATA` holds `snakeden.sqlite`. SQLite spreads a live database over several files, so a copy taken while the den runs can be broken. The den therefore writes `backup/snakeden.sqlite` once a day, as one complete file. Point your backups at that file and at `vapid.json`. To restore it, stop the den, delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`, copy the backup to `snakeden.sqlite` and start the den.
+
+When a new version changes the tables, it first writes `backup/snakeden-before-update.sqlite`. That file stays until another version changes the tables again. An older version of SnakeDen refuses a database that a newer one has changed. To go back to it:
+
+1. Stop the den.
+2. Delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`.
+3. Copy `backup/snakeden-before-update.sqlite` to `snakeden.sqlite`.
+4. Deploy the older version with `bun run deploy COMMIT_ID`.
+
+The history and the notifications from after the update are lost. The daily backup may already have the new tables, so it does not help here.
 
 To change the tables, add an entry to the end of `migrations` in `src/core/database.ts`.
 
 ## The image
 
-`bun run build` writes the server and the app to `dist`, and `bun start` runs them with the settings above. The `Dockerfile` puts the same files into an image. Every commit on `main` gets one at `ghcr.io/juandelpueblo/snakeden`, tagged with the full commit id. There is no `latest` tag, so a server always runs a version that someone chose. [`compose.example.yaml`](../compose.example.yaml) shows how to run it.
+`bun run build` writes the server and the app to `dist`, and `bun start` runs them with the settings above. The `Dockerfile` puts the same files into an image. Every commit on `main` gets one at `ghcr.io/juandelpueblo/snakeden`, tagged with the full commit id. There is no `latest` tag, so a server always runs a version that someone chose. [`compose.example.yaml`](../compose.example.yaml) shows how to run it. The file system can be read-only. Only the pinned connection to TrueNAS needs `/tmp`, for a private socket that exists for a moment.
 
 ## Fewer concepts than the tools underneath
 

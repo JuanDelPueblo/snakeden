@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { Problem } from "@/core/drivers.ts";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import {
@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/web/components/ui/alert-dialog.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
+import { useCloseOnBack } from "@/web/navigation.ts";
 import { Spinner } from "@/web/components/spinner.tsx";
 
 type Question = {
@@ -18,6 +19,8 @@ type Question = {
   title: string;
   /** Only for what can't be undone, or for what else the action changes. */
   description?: string;
+  /** What it is about in detail, such as a list of things that get removed. */
+  details?: ReactNode;
   /** What the button does, for example "Stop app". */
   action: string;
   /** Set this for what stops or deletes something. */
@@ -61,6 +64,10 @@ export function ConfirmDialog() {
     listener();
   }
 
+  useCloseOnBack(current !== undefined, () => {
+    if (!pending) close();
+  });
+
   async function run() {
     if (!current) return;
     setPending(true);
@@ -90,9 +97,18 @@ export function ConfirmDialog() {
             <AlertDialogDescription>{last.description}</AlertDialogDescription>
           )}
         </AlertDialogHeader>
+        {last?.details && (
+          // The keyboard can scroll it only when it takes the focus.
+          <div
+            tabIndex={0}
+            className="-mx-4 max-h-[50dvh] overflow-y-auto overscroll-contain px-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            {last.details}
+          </div>
+        )}
         {problem && (
           <div role="alert">
-            <ProblemNote level="critical">{problem}</ProblemNote>
+            <ProblemNote>{problem}</ProblemNote>
           </div>
         )}
         <AlertDialogFooter>
@@ -100,6 +116,7 @@ export function ConfirmDialog() {
           <Button
             variant={last?.destructive ? "destructive" : "default"}
             disabled={pending}
+            focusableWhenDisabled
             onClick={run}
           >
             {pending && <Spinner />}

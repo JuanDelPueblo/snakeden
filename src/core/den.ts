@@ -43,7 +43,8 @@ async function keepRunning(
       state.report(driver.id, {
         connection: {
           state: "failed",
-          problem: `${driver.name} stopped answering for an unexpected reason. The server log has the details.`,
+          problem:
+            "Something unexpected went wrong. The server log has the details.",
         },
       });
     }

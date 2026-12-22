@@ -1,6 +1,11 @@
 import { join } from "node:path";
 import { hideInLog, logError } from "./core/log.ts";
-import { readSettings, secretsOf, SettingsError } from "./core/settings.ts";
+import {
+  checkFolders,
+  readSettings,
+  secretsOf,
+  SettingsError,
+} from "./core/settings.ts";
 import { appFromSource, builtApp } from "./core/web-files.ts";
 import { connectSystems } from "./drivers/index.ts";
 import { start } from "./start.ts";
@@ -12,6 +17,7 @@ process.on("unhandledRejection", (error) =>
 
 try {
   const settings = readSettings(process.env);
+  checkFolders(settings);
   if (!settings.sample) hideInLog(secretsOf(settings));
 
   const web = join(import.meta.dir, "web");
@@ -20,7 +26,7 @@ try {
     : await builtApp(web);
   const { stop } = start(
     settings,
-    (database) => connectSystems(settings, database),
+    (database, receive) => connectSystems(settings, database, receive),
     app,
   );
   console.log(`SnakeDen is ready at ${settings.url.origin}`);

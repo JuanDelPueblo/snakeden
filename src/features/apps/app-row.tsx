@@ -1,12 +1,13 @@
 import { cn } from "cn";
 import {
   ArrowUpRightIcon,
-  CircleArrowUpIcon,
   CircleCheckIcon,
   EllipsisVerticalIcon,
   ScrollTextIcon,
 } from "lucide-react";
-import type { App } from "@/core/types.ts";
+import { doing } from "@/core/change-words.ts";
+import type { App, Machine } from "@/core/types.ts";
+import { describeApp, partsOf } from "@/web/apps.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { ListRow } from "@/web/components/list.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
@@ -21,8 +22,7 @@ import {
 } from "@/web/components/ui/dropdown-menu.tsx";
 import { open } from "@/web/navigation.ts";
 import { appPath } from "@/web/paths.ts";
-import { actionWords, useAppChange, wordsFor } from "./actions.ts";
-import { joinNames, partsOf } from "./describe.ts";
+import { actionsOf, actionWords, useAppChange } from "./actions.ts";
 import { Marked } from "./marked.tsx";
 
 /** One app in the list of all apps. */
@@ -32,22 +32,27 @@ export function AppRow({
   pattern,
 }: {
   app: App;
-  machine: string;
+  machine?: Machine;
   /** What to highlight. */
   pattern?: RegExp;
 }) {
-  const { change, operation, busy } = useAppChange(app);
-  const parts = partsOf(app).map(({ label }) => label);
-  const links = parts.length > 0 ? partsOf(app) : app.links.slice(0, 1);
+  const { change, operation, busy, disabled } = useAppChange(app);
+  const parts = partsOf(app);
+  const links = parts.length > 0 ? parts : app.links.slice(0, 1);
+  const description = describeApp(app);
+  const machineName = machine?.name ?? app.machineId;
+  const isOffline = machine?.online === false;
+  const actions = actionsOf(app);
+  const { icon: UpdateIcon } = actionWords.update;
 
-  const isQuiet = app.state === "running" && !operation;
+  const isQuiet = app.state === "running" && !operation && !isOffline;
   const state = operation ? (
     <span className="inline-flex items-center gap-1.5 text-muted-foreground">
       <Spinner className="text-primary" />
-      {wordsFor(operation).doing}
+      {doing(operation)}
     </span>
   ) : (
-    <StateBadge state={app.state} />
+    <StateBadge state={app.state} isOffline={isOffline} />
   );
 
   return (
@@ -57,22 +62,19 @@ export function AppRow({
       title={<Marked text={app.name} pattern={pattern} />}
       detail={
         <>
-          {parts.length > 0 ? (
-            <div>
-              <Marked text={joinNames(parts)} pattern={pattern} />
+          {description && (
+            // A narrow row has no room for it, except when it says what is in the app.
+            <div className={cn(parts.length === 0 && "hidden @3xl:block")}>
+              <Marked text={description} pattern={pattern} />
             </div>
-          ) : (
-            app.description && (
-              <div className="hidden md:block">{app.description}</div>
-            )
           )}
           <div
             className={cn(
-              "flex items-start gap-x-2 gap-y-0.5 md:hidden",
+              "flex items-start gap-x-2 gap-y-0.5 @3xl:hidden",
               !isQuiet && "flex-wrap",
             )}
           >
-            {/* A phone has no room to repeat "Running" in nearly every row. */}
+            {/* And none to repeat "Running" on nearly every line. */}
             {isQuiet ? (
               <CircleCheckIcon
                 role="img"
@@ -83,33 +85,32 @@ export function AppRow({
             ) : (
               state
             )}
-            <span className="min-w-0">{machine}</span>
+            <span className="min-w-0">{machineName}</span>
           </div>
         </>
       }
       trailing={
-        <div className="hidden shrink-0 grid-cols-[9rem_9rem] items-center gap-4 md:grid">
-          <span title={machine} className="truncate text-muted-foreground">
-            {machine}
+        <div className="hidden shrink-0 grid-cols-[9rem_9rem] items-center gap-4 @3xl:grid">
+          <span title={machineName} className="truncate text-muted-foreground">
+            {machineName}
           </span>
           <span>{state}</span>
         </div>
       }
       actions={
-        <div className="flex items-center justify-end gap-1 md:w-34">
+        <div className="flex items-center justify-end gap-2 @3xl:w-34">
           {app.updateAvailable &&
-            (app.actions.includes("update") || busy ? (
+            (actions.includes("update") || busy ? (
               <Button
                 variant="outline"
                 size="sm"
-                className="max-[25rem]:px-2"
-                disabled={busy}
+                disabled={disabled}
                 focusableWhenDisabled
                 aria-label={`Update ${app.name}`}
                 onClick={() => change("update")}
               >
+                <UpdateIcon />
                 <span className="max-[25rem]:hidden">Update</span>
-                <CircleArrowUpIcon className="hidden max-[25rem]:block" />
               </Button>
             ) : (
               <span className="text-muted-foreground">Update ready</span>
@@ -141,13 +142,13 @@ export function AppRow({
                 <ScrollTextIcon />
                 Show logs
               </DropdownMenuItem>
-              {app.actions.length > 0 && <DropdownMenuSeparator />}
-              {app.actions.map((action) => {
+              {actions.length > 0 && <DropdownMenuSeparator />}
+              {actions.map((action) => {
                 const { verb, icon: Icon } = actionWords[action];
                 return (
                   <DropdownMenuItem
                     key={action}
-                    disabled={busy}
+                    disabled={disabled}
                     onClick={() => change(action)}
                   >
                     <Icon />

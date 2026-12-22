@@ -20,7 +20,7 @@ export function ShowMore<T>({
   return (
     <>
       {children(all ? items : items.slice(0, limit))}
-      <div className="px-1.5 pt-1.5">
+      <div className="p-1.5">
         <Button
           variant="ghost"
           aria-expanded={all}

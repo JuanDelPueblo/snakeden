@@ -69,7 +69,7 @@ async function openPinned(
     const actual = tls.getPeerCertificate().fingerprint256;
     if (!actual || digits(actual) !== digits(pin)) {
       throw new Problem(
-        `The certificate of ${target.name} has changed. If you renewed it, set certificate_sha256 in the machine list to ${actual ?? "the new fingerprint"}. If you didn't, something else may be answering at this address.`,
+        `The certificate of ${target.name} has changed. If you renewed it, set certificate_sha256 in the machine list to ${actual ?? "the new fingerprint"} and restart SnakeDen. If you didn't, something else may be answering at this address.`,
       );
     }
 

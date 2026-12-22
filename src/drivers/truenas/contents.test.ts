@@ -54,12 +54,12 @@ test("a typical pool becomes a short list in which every byte counts once", () =
     "home-server/immich": 300,
     "Local copies": 260,
     "home-server/jellyfin": 120,
-    "debian (virtual machine)": 100,
+    "debian (VM)": 100,
     "Home folders": 50,
     "App images and system files": 40,
     "Old versions (snapshots)": 17,
     "Other files": 5,
-    "Other virtual disks": 3,
+    "Other VM disks": 3,
     "Other app data": 2,
   });
   const total = Object.values(list).reduce((sum, value) => sum + value, 0);

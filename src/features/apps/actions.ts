@@ -5,46 +5,30 @@ import {
   RotateCwIcon,
   SquareIcon,
 } from "lucide-react";
-import type { App, AppAction, Operation } from "@/core/types.ts";
+import type { App, AppAction } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
 import { useRunningOperation } from "@/web/live.ts";
+import { useAppsOutdated } from "@/web/problems.ts";
 import { alsoAffected, interrupts } from "./describe.ts";
 
 const path = "/api/apps/action";
 
 export const actionWords: Record<
   AppAction,
-  { verb: string; doing: string; done: string; icon: LucideIcon }
+  { verb: string; icon: LucideIcon }
 > = {
-  start: {
-    verb: "Start",
-    doing: "Starting",
-    done: "Started",
-    icon: PlayIcon,
-  },
-  restart: {
-    verb: "Restart",
-    doing: "Restarting",
-    done: "Restarted",
-    icon: RotateCwIcon,
-  },
-  stop: {
-    verb: "Stop",
-    doing: "Stopping",
-    done: "Stopped",
-    icon: SquareIcon,
-  },
-  update: {
-    verb: "Update",
-    doing: "Updating",
-    done: "Updated",
-    icon: CircleArrowUpIcon,
-  },
+  start: { verb: "Start", icon: PlayIcon },
+  restart: { verb: "Restart", icon: RotateCwIcon },
+  stop: { verb: "Stop", icon: SquareIcon },
+  update: { verb: "Update", icon: CircleArrowUpIcon },
 };
 
-export const wordsFor = ({ action }: Operation) =>
-  actionWords[action as AppAction];
+/** The actions that an app offers now, always in the same order. */
+export const actionsOf = (app: App): AppAction[] =>
+  (Object.keys(actionWords) as AppAction[]).filter((action) =>
+    app.actions.includes(action),
+  );
 
 /**
  * Changes an app. It asks first when the action interrupts an app that runs: stopping, restarting and
@@ -70,5 +54,8 @@ export function useAppChange(app: App) {
     });
   }
 
-  return { change, operation, busy: plain.pending || operation !== undefined };
+  const busy = plain.pending || operation !== undefined;
+  // The page says why nothing can be done while the system behind the apps can't be reached.
+  const disabled = useAppsOutdated() !== undefined || busy;
+  return { change, operation, busy, disabled };
 }

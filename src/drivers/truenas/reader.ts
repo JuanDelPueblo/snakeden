@@ -44,11 +44,11 @@ type Statistics = {
 };
 
 const parts = {
-  facts: "Its start time",
-  tasks: "Backup tasks",
-  storage: "Storage",
-  vms: "Virtual machines",
-  alerts: "Alerts",
+  facts: "the start time",
+  tasks: "backup tasks",
+  storage: "storage",
+  vms: "VMs",
+  alerts: "alerts",
 };
 type Part = keyof typeof parts;
 
@@ -62,7 +62,12 @@ export function createReader(
   username: string,
   report: (update: DriverUpdate) => void,
 ) {
-  const facts: Pick<Machine, "id"> & Partial<Machine> = { id: machine.id };
+  const facts: Pick<Machine, "id"> & Partial<Machine> = {
+    id: machine.id,
+    capabilities: ["storage", "vms"],
+  };
+  // Even before the first answer, so that the pages exist and can say why there isn't one.
+  report({ machines: [{ ...facts }] });
   let timeZone = "UTC";
   let titles: Map<string, string> | null = null;
   let copies = new Map<string, "local" | "remote">();
@@ -225,7 +230,7 @@ export function createReader(
           machineId: machine.id,
           source,
           level: "warning" as const,
-          title: `${parts[name]} on ${machine.name} couldn't be read`,
+          title: `Couldn't load ${parts[name]} on ${machine.name}`,
           text: `What is shown may be old. ${reason}`,
           since,
         })),

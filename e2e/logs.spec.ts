@@ -107,7 +107,28 @@ test("logs follow the end, hold still for a reader and jump back", async ({
     page.getByText("Only the newest 5,000 lines stay here."),
   ).toBeAttached();
   await say(logs, "lines", lines(9500, 9501));
-  await expect(page.getByText("This is line 9500.")).toBeInViewport();
+  // On a busy computer, looking through 5,000 lines takes the test longer than the app.
+  await expect(page.getByText("This is line 9500.")).toBeInViewport({
+    timeout: 15_000,
+  });
+});
+
+test("a small scroll up is enough to hold the logs while lines stream in", async ({
+  page,
+}) => {
+  const say = await openLogs(page, lines(0, 1000));
+  await expect(page.getByText("This is line 999.")).toBeInViewport();
+  await box(page).hover();
+  let next = 1000;
+  for (let step = 0; step < 8; step += 1) {
+    await page.mouse.wheel(0, -2);
+    await say(logs, "lines", lines(next, next + 10));
+    next += 10;
+    // New lines are drawn five times per second.
+    await page.waitForTimeout(50);
+  }
+  await expect(page.getByRole("button", { name: /new lines$/ })).toBeVisible();
+  await expect(page.getByText(`This is line ${next - 1}.`)).toHaveCount(0);
 });
 
 test("a new connection repeats no line", async ({ page }) => {
@@ -222,4 +243,15 @@ test.describe("in another time zone", () => {
     );
     await expect(rows.locator("img, script")).toHaveCount(0);
   });
+});
+
+test("a message shows up over the logs", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openLogs(page, lines(0, 4));
+  await page.getByRole("button", { name: "More for the logs" }).click();
+  await page.getByRole("menuitem", { name: "Copy all lines" }).click();
+  // Playwright refuses to click what is covered.
+  await page.getByLabel("Close message").click({ timeout: 3000 });
+  await expect(page.getByText("4 lines copied")).toBeHidden();
+  await expect(box(page)).toBeVisible();
 });

@@ -1,8 +1,8 @@
 /**
- * Scores an entry of the palette for what a person typed, from 0 for no match to 1. A match at the
+ * Scores an entry of a list for what a person typed, from 0 for no match to 1. A match at the
  * start of a word beats one inside a word, and a name beats other words.
  */
-export function match(_key: string, search: string, keywords: string[] = []) {
+export function match(search: string, keywords: string[]): number {
   const wanted = search.trim().toLowerCase();
   const [name = "", ...words] = keywords.map((word) => word.toLowerCase());
   if (name.startsWith(wanted)) return 1;

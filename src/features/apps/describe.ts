@@ -1,24 +1,5 @@
-import type { App, AppAction, AppLink, AppService } from "@/core/types.ts";
-
-/** A link to a part of the app that people know by its own name. */
-export type Part = AppLink & { tile: NonNullable<AppLink["tile"]> };
-
-export function partsOf(app: App): Part[] {
-  return app.links.filter((link): link is Part => link.tile !== undefined);
-}
-
-/** What people call a service: the name of its part, where it has one. */
-export function serviceLabel(app: App, service: string): string {
-  return (
-    partsOf(app).find(({ tile }) => tile.service === service)?.label ?? service
-  );
-}
-
-const together = new Intl.ListFormat("en-GB", { type: "conjunction" });
-
-export function joinNames(names: string[]): string {
-  return together.format(names);
-}
+import type { App, AppAction, AppService } from "@/core/types.ts";
+import { joinNames, type Part, partsOf } from "@/web/apps.ts";
 
 /**
  * What an action does to the parts that people know by other names, for the question before it. A part

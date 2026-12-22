@@ -58,10 +58,14 @@ export class Operations {
     this.publish();
 
     const progress: Progress = {
-      step: (stepTitle) => {
+      step: (stepTitle, { restartsDen } = {}) => {
         if (operation.status !== "running") return;
         finishStep(operation, "succeeded");
-        operation.steps.push({ title: stepTitle, status: "running" });
+        operation.steps.push({
+          title: stepTitle,
+          status: "running",
+          ...(restartsDen && { restartsDen }),
+        });
         this.save(operation);
         this.publish();
       },
@@ -79,10 +83,13 @@ export class Operations {
     before,
     targetId,
     targetKind,
+    failed = false,
   }: {
     before?: string;
     targetId?: string;
     targetKind?: TargetKind;
+    /** Only those that failed or were interrupted. */
+    failed?: boolean;
   }): { operations: Operation[]; more: boolean } {
     const rows = this.database
       .query<Row, Record<string, string | number | null>>(
@@ -90,12 +97,14 @@ export class Operations {
         WHERE ($before IS NULL OR id < $before)
           AND ($targetId IS NULL OR target_id = $targetId)
           AND ($targetKind IS NULL OR target_kind = $targetKind)
+          AND ($failed = 0 OR status IN ('failed', 'interrupted'))
         ORDER BY id DESC LIMIT $limit`,
       )
       .all({
         before: before ?? null,
         targetId: targetId ?? null,
         targetKind: targetKind ?? null,
+        failed: Number(failed),
         limit: pageSize + 1,
       });
     return {
@@ -112,7 +121,7 @@ export class Operations {
     // Nothing can call a change back once it was sent. So the operation stays open until its driver
     // knows the result, and nobody can start a second change on top of it.
     const timer = setTimeout(() => {
-      operation.problem = `"${operation.title}" is taking longer than usual. Check ${operation.target.name}.`;
+      operation.problem = `This is taking longer than usual. Check ${operation.target.name}.`;
       this.save(operation);
       this.publish();
     }, timeoutMs);
@@ -127,7 +136,8 @@ export class Operations {
       if (error instanceof Problem) {
         operation.problem = error.message;
       } else {
-        operation.problem = `"${operation.title}" failed for an unexpected reason. The server log has the details.`;
+        operation.problem =
+          "Something unexpected went wrong. The server log has the details.";
         logError(`${operation.title} failed`, error);
       }
     }
@@ -143,6 +153,15 @@ export class Operations {
       )
       .all();
     for (const operation of rows.map(parse)) {
+      if (operation.steps.at(-1)?.restartsDen) {
+        // It may say that it takes too long.
+        delete operation.problem;
+        finishStep(operation, "succeeded");
+        operation.status = "succeeded";
+        operation.finishedAt = new Date().toISOString();
+        this.save(operation);
+        continue;
+      }
       finishStep(operation, "failed");
       operation.status = "interrupted";
       operation.problem = `SnakeDen restarted in the middle of this. Check ${operation.target.name} before you try again.`;

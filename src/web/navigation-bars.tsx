@@ -14,6 +14,8 @@ import {
   SheetTitle,
 } from "@/web/components/ui/sheet.tsx";
 import { useDen } from "@/web/live.ts";
+import { useCloseOnBack } from "@/web/navigation.ts";
+import { useProblems } from "@/web/problems.ts";
 import {
   isCurrent,
   phoneSections,
@@ -46,7 +48,7 @@ export function Sidebar() {
       <Link
         href="/"
         aria-label="SnakeDen, go to Home"
-        className="mb-3 flex h-9 items-center gap-2.5 rounded-lg px-1.5 text-base font-semibold tracking-tight"
+        className="mb-3 flex h-9 pointer-coarse:h-11 items-center gap-2.5 rounded-lg px-1.5 text-base font-semibold tracking-tight"
       >
         <Mark className="size-6 shrink-0 text-primary" />
         {!narrow && "SnakeDen"}
@@ -62,7 +64,7 @@ export function Sidebar() {
         type="button"
         onClick={toggle}
         aria-expanded={!narrow}
-        className="group relative flex h-9 items-center gap-3 rounded-lg px-2.5 text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+        className="group relative flex h-9 items-center gap-3 rounded-lg px-2.5 text-muted-foreground transition-colors pointer-coarse:h-11 hover:bg-foreground/5 hover:text-foreground"
       >
         <ToggleIcon aria-hidden className="size-4 shrink-0" />
         <Label narrow={narrow}>{narrow ? "Show menu" : "Hide menu"}</Label>
@@ -86,7 +88,7 @@ function SidebarLink({
       href={href}
       aria-current={current ? "page" : undefined}
       className={cn(
-        "group relative flex h-9 items-center gap-3 rounded-lg px-2.5 font-medium transition-colors",
+        "group relative flex h-9 items-center gap-3 rounded-lg px-2.5 font-medium transition-colors pointer-coarse:h-11",
         current
           ? "bg-accent text-accent-foreground"
           : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
@@ -95,7 +97,7 @@ function SidebarLink({
       <Icon aria-hidden className="size-4 shrink-0" />
       <Label narrow={narrow}>{label}</Label>
       {href === "/activity" && (
-        <AlertCount
+        <AttentionCount
           className={
             narrow
               ? "absolute -top-0.5 -right-0.5 ring-2 ring-background"
@@ -117,12 +119,19 @@ function Label({ narrow, children }: { narrow: boolean; children: ReactNode }) {
   );
 }
 
-function AlertCount({ className }: { className?: string }) {
-  const alerts = (useDen("alerts") ?? []).filter(
-    ({ level }) => level !== "info",
-  );
-  if (alerts.length === 0) return null;
-  const critical = alerts.some(({ level }) => level === "critical");
+/** Counts what is wrong, in the same way as Home and Activity. Unread messages only get a dot. */
+function AttentionCount({ className }: { className?: string }) {
+  const found = useProblems();
+  const unread = useDen("notifications")?.unread ?? 0;
+  if (found.length === 0) {
+    if (unread === 0) return null;
+    return (
+      <span className={cn("size-2 rounded-full bg-primary", className)}>
+        <span className="sr-only">has unread messages</span>
+      </span>
+    );
+  }
+  const critical = found.some(({ level }) => level === "critical");
   return (
     <span
       className={cn(
@@ -131,10 +140,10 @@ function AlertCount({ className }: { className?: string }) {
         className,
       )}
     >
-      {alerts.length}
+      {found.length}
       <span className="sr-only">
         {" "}
-        {alerts.length === 1 ? "alert" : "alerts"}
+        {found.length === 1 ? "needs" : "need"} attention
       </span>
     </span>
   );
@@ -143,6 +152,7 @@ function AlertCount({ className }: { className?: string }) {
 export function BottomBar() {
   const [path] = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
+  useCloseOnBack(moreOpen, () => setMoreOpen(false));
   const visible = visibleSections(useDen("machines"));
   const sections = visible.filter(({ href }) => phoneSections.includes(href));
   const more = [
@@ -173,7 +183,7 @@ export function BottomBar() {
               <section.icon aria-hidden className="size-5" />
               {section.label}
               {section.href === "/activity" && (
-                <AlertCount className="absolute top-1 left-1/2 ml-1.5" />
+                <AttentionCount className="absolute top-1 left-1/2 ml-1.5" />
               )}
             </Link>
           );

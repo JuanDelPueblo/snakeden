@@ -1,5 +1,6 @@
 import type { Locator } from "@playwright/test";
-import { expect, logIn, test, title } from "./app.ts";
+import type { Alert, App, DenState, Machine } from "../src/core/types.ts";
+import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
 test("a tile opens its app in a new tab, and its details have their own control", async ({
   page,
@@ -20,7 +21,7 @@ test("a tile opens its app in a new tab, and its details have their own control"
 
   if (isMobile) {
     const box = await details.boundingBox();
-    expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(40);
+    expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(44);
     await details.tap();
   } else {
     await tile.focus();
@@ -64,9 +65,9 @@ test("an offline machine is one problem and says since when", async ({
 }) => {
   await logIn(page);
   await expect(page.getByText(/^\d problems need attention$/)).toBeVisible();
-  const problems = page.getByRole("region", { name: "Problems" });
+  const problems = page.getByRole("list", { name: "Problems" });
   await expect(problems.getByRole("link").first()).toHaveText(
-    "A disk in fast has failed",
+    "Workshop server is offline",
   );
   await expect(problems.getByText("OctoPrint")).toHaveCount(0);
 
@@ -91,7 +92,22 @@ test("a failed disk leads to its place in storage, with what it means", async ({
   await expect(title(page, "Immich")).toBeVisible();
 });
 
+test("a group of apps has its name also for a screen reader", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page);
+  const bookmark = { name: "Router", url: "https://router.example.com" };
+  await say("/api/events", "state", {
+    bookmarks: [{ ...bookmark, group: "At my parents" }],
+  });
+  await expect(
+    page.getByRole("region", { name: "At my parents" }),
+  ).toContainText("Router");
+});
+
 test("nothing moves while values change", async ({ page }) => {
+  const say = await speakForDen(page);
   await logIn(page);
   const machine = page
     .getByRole("listitem")
@@ -107,14 +123,34 @@ test("nothing moves while values change", async ({ page }) => {
         return [x, y, width, height].map(Math.round);
       }),
     );
-  // Other tests may change the state of an app meanwhile, which must not move anything either.
+  // The rest of the state stays as it is, because a new problem may well move things.
+  const machines = await page.evaluate(
+    () =>
+      new Promise<Machine[]>((resolve) => {
+        const stream = new EventSource("/api/events");
+        stream.addEventListener("state", ({ data }) => {
+          stream.close();
+          resolve((JSON.parse(data) as DenState).machines);
+        });
+      }),
+  );
+  await say("/api/events", "state", { machines });
   const everything = page.getByRole("main").getByRole("link");
   const before = await places(everything);
-  const values = await machine.innerText();
-  await expect
-    .poll(() => machine.innerText(), { timeout: 15_000 })
-    .not.toBe(values);
-  expect(await places(everything)).toEqual(before);
+  for (const share of [0.02, 1]) {
+    const changed = machines.map((one) =>
+      one.memory
+        ? {
+            ...one,
+            cpuUse: share,
+            memory: { ...one.memory, usedBytes: share * one.memory.totalBytes },
+          }
+        : one,
+    );
+    await say("/api/events", "state", { machines: changed });
+    await expect(machine).toContainText(share === 1 ? "100%" : "2%");
+    expect(await places(everything)).toEqual(before);
+  }
 });
 
 test("old values aren't passed off as new ones", async ({ page }) => {
@@ -135,4 +171,72 @@ test("old values aren't passed off as new ones", async ({ page }) => {
   await expect(
     page.getByText(/^\d problems needed attention 3 hr ago$/),
   ).toBeVisible();
+});
+
+test("a backup that is stuck is explained where its problem leads", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page);
+  const alert: Alert = {
+    id: "stuck",
+    machineId: "home-server",
+    source: "sample-storage:home-server",
+    isAboutStorage: true,
+    level: "critical",
+    title: "Backup of Photos is stuck",
+    text: "It has been waiting to start for 3 days.",
+    since: "2026-01-01T00:00:00Z",
+  };
+  await say("/api/events", "state", { alerts: [alert] });
+  await page.getByRole("link", { name: alert.title }).click();
+  await expect(title(page, "Storage")).toBeVisible();
+  await expect(page.getByText(alert.text!)).toBeVisible();
+  // What needs a look comes before what is fine.
+  await expect(page.getByRole("heading", { level: 2 }).first()).toHaveText(
+    "fast",
+  );
+});
+
+test("an app that isn't running opens its details, not its dead address", async ({
+  page,
+  isMobile,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page);
+  // Its machine is offline.
+  await expect(
+    page.getByRole("link", { name: "Details of OctoPrint" }),
+  ).toHaveCount(1);
+  await expect(page.getByRole("link", { name: /^OctoPrint/ })).toHaveCount(0);
+  const app = (name: string, state: App["state"]): App => ({
+    id: `home-server/${name.toLowerCase()}`,
+    machineId: "home-server",
+    name,
+    state,
+    services: [],
+    links: [{ label: "Open", url: "https://app.example.com" }],
+    updateAvailable: false,
+    actions: [],
+  });
+  await say("/api/events", "state", {
+    apps: [app("Recipes", "stopped"), app("Letters", "unhealthy")],
+  });
+  await expect(
+    page.getByRole("link", { name: "Letters (opens in a new tab)" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Recipes/ })).toHaveCount(0);
+  await page.getByRole("link", { name: "Details of Recipes" }).click();
+  await expect(title(page, "Recipes")).toBeVisible();
+
+  if (isMobile) return;
+  await page.goto("/");
+  await expect(title(page, "Home")).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search apps")).toBeFocused();
+  await page.keyboard.type("octoprint");
+  const option = page.getByRole("option", { name: /^Details of OctoPrint/ });
+  await expect(option).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(title(page, "OctoPrint")).toBeVisible();
 });

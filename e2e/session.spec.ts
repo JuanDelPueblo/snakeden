@@ -36,13 +36,52 @@ test("an ended session leads to the login and back to the same page", async ({
   await expect(title(page, "Miniflux")).toBeVisible();
 });
 
-test("logging out forgets what the browser knew", async ({ page }) => {
+test.describe("with notifications on screen", () => {
+  test.use({ serviceWorkers: "allow" });
+
+  test("logging out forgets what the browser knew", async ({ page }) => {
+    // Browsers for tests show no notifications.
+    await page.addInitScript(() => {
+      const shown = new Set(["A pool needs you"]);
+      ServiceWorkerRegistration.prototype.getNotifications = async () =>
+        [...shown].map(
+          (title) => ({ close: () => shown.delete(title) }) as never,
+        );
+      Object.assign(globalThis, { shown });
+    });
+    await logIn(page, "/settings");
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.route("**/sources", (route) => route.abort());
+    await page.getByRole("switch", { name: "Critical alerts" }).click();
+    const message = page.getByText("Couldn't reach the server");
+    await expect(message).toBeVisible();
+
+    await page.getByRole("button", { name: "Log out" }).click();
+    await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+    await expect(message).toBeHidden({ timeout: 1000 });
+    expect(
+      await page.evaluate(
+        () => (globalThis as unknown as { shown: Set<string> }).shown.size,
+      ),
+    ).toBe(0);
+    expect(await page.evaluate(() => localStorage.getItem("den"))).toBeNull();
+    await page.reload();
+    await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+  });
+});
+
+test("a login and a log-out count for every tab", async ({ page, context }) => {
   await logIn(page, "/settings");
+  const other = await context.newPage();
+  await other.goto("/apps");
+  await expect(title(other, "Apps")).toBeVisible();
   await page.getByRole("button", { name: "Log out" }).click();
-  await expect(title(page, "Log in to SnakeDen")).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem("den"))).toBeNull();
-  await page.reload();
-  await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+  await expect(title(other, "Log in to SnakeDen")).toBeVisible();
+
+  await page.getByLabel("Password", { exact: true }).fill("snakeden-sample");
+  await page.keyboard.press("Enter");
+  await expect(title(page, "Settings")).toBeVisible();
+  await expect(title(other, "Apps")).toBeVisible({ timeout: 10_000 });
 });
 
 test("a lost connection is mentioned and heals by itself", async ({

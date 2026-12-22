@@ -1,64 +1,71 @@
 import { cn } from "cn";
-import { List, ListRow } from "@/web/components/list.tsx";
+import { List, ListRow, RowTime } from "@/web/components/list.tsx";
 import { LevelIcon } from "@/web/components/notes.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
+import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
-import type { FoundProblem } from "@/web/problems.ts";
+import { countProblems, type FoundProblem } from "@/web/problems.ts";
 
-/** What is wrong, each entry leading to where it can be fixed. */
+/**
+ * What is wrong, each entry leading to where it can be looked into. A phone leaves the explanations to
+ * the page behind the link, so that what comes below stays in reach.
+ */
 export function ProblemList({
   problems,
-  limit = 5,
-  brief = false,
-  /** The page that this list is on. An entry that leads there isn't a link. */
+  withHeading = true,
   here,
 }: {
   problems: FoundProblem[];
-  limit?: number;
-  /** Leaves out the explanations where there is little room. The page behind the link has them. */
-  brief?: boolean;
+  /** Turn this off where the page itself already says how many there are. */
+  withHeading?: boolean;
+  /** The page that this list is on. An entry that leads there isn't a link. */
   here?: string;
 }) {
-  /** Next to the title, where an explanation follows below it. */
-  const atTop = brief ? "@4xl:mt-0.5 @4xl:self-start" : "mt-0.5 self-start";
-  return (
-    <section
-      aria-label="Problems"
-      className="min-w-0 overflow-hidden rounded-2xl border bg-card"
-    >
-      <ShowMore items={problems} limit={limit} what="problems">
-        {(shown) => (
-          <List>
-            {shown.map(({ id, level, title, text, since, href }) => (
+  const list = (
+    <ShowMore items={problems} limit={5} what="problems">
+      {(shown) => (
+        <List label={withHeading ? undefined : "Problems"}>
+          {shown.map(({ id, level, title, text, since, href }) => {
+            const isLink = href !== here;
+            /** Next to the title, where an explanation follows below it. */
+            const atTop = text && (isLink ? "md:self-start" : "self-start");
+            return (
               <ListRow
                 key={id}
-                href={href === here ? undefined : href}
-                icon={<LevelIcon level={level} className={text && atTop} />}
+                href={isLink ? href : undefined}
+                icon={
+                  <LevelIcon
+                    level={level}
+                    className={cn(atTop, atTop && "mt-0.5")}
+                  />
+                }
                 title={title}
                 detail={
                   text && (
-                    <span className={brief ? "hidden @4xl:inline" : undefined}>
+                    <span className={cn(isLink && "hidden md:inline")}>
                       {text}
                     </span>
                   )
                 }
                 trailing={
                   since && (
-                    <span
-                      className={cn(
-                        "text-xs text-muted-foreground",
-                        text && atTop,
-                      )}
-                    >
+                    <RowTime className={cn(atTop)}>
+                      <span className="sr-only">Since </span>
                       <RelativeTime at={since} />
-                    </span>
+                    </RowTime>
                   )
                 }
               />
-            ))}
-          </List>
-        )}
-      </ShowMore>
-    </section>
+            );
+          })}
+        </List>
+      )}
+    </ShowMore>
+  );
+  if (!withHeading) return <Card>{list}</Card>;
+  return (
+    <SectionCard title={countProblems(problems.length)} padded={false}>
+      {list}
+    </SectionCard>
   );
 }

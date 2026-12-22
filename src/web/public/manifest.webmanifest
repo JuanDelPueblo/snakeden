@@ -20,5 +20,29 @@
       "type": "image/png",
       "purpose": "maskable"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "Apps",
+      "url": "/apps",
+      "icons": [
+        {
+          "src": "/icons/shortcut-apps.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Activity",
+      "url": "/activity",
+      "icons": [
+        {
+          "src": "/icons/shortcut-activity.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
   ]
 }

@@ -1,0 +1,51 @@
+import { CloudOffIcon, HistoryIcon } from "lucide-react";
+import { useState } from "react";
+import { FilterButton } from "@/web/components/filter-button.tsx";
+import { EmptyState } from "@/web/components/notes.tsx";
+import { OperationRow } from "@/web/components/operation-row.tsx";
+import { ListSkeleton } from "@/web/components/skeletons.tsx";
+import { useIsLost } from "@/web/connection-note.tsx";
+import { ClockTime, Days, LoadMore } from "./days.tsx";
+import { useOperationHistory } from "./operation-history.ts";
+
+/** Every change that was made here, by day. */
+export function OperationList() {
+  const [failedOnly, setFailedOnly] = useState(false);
+  const history = useOperationHistory(failedOnly);
+  const operations = history.entries;
+  const isLost = useIsLost();
+  return (
+    <>
+      <div className="px-4 pb-3">
+        <FilterButton pressed={failedOnly} onChange={setFailedOnly}>
+          Failed only
+        </FilterButton>
+      </div>
+      {!operations && !isLost && <ListSkeleton />}
+      {!operations && isLost && (
+        <EmptyState
+          icon={<CloudOffIcon />}
+          title="The history needs a connection"
+        />
+      )}
+      {operations?.length === 0 && !history.problem && (
+        <EmptyState
+          icon={<HistoryIcon />}
+          title={failedOnly ? "No failed changes" : "No changes yet"}
+        />
+      )}
+      <Days
+        entries={operations ?? []}
+        at={({ startedAt }) => startedAt}
+        row={(operation) => (
+          <OperationRow
+            key={operation.id}
+            operation={operation}
+            time={<ClockTime at={operation.startedAt} />}
+          />
+        )}
+      />
+      <LoadMore {...history} />
+    </>
+  );
+}

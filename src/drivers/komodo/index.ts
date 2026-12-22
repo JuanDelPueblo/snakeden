@@ -7,6 +7,7 @@ import {
   type Report,
 } from "../../core/drivers.ts";
 import { logError } from "../../core/log.ts";
+import type { ConfigChange, ConfigSource } from "../../core/types.ts";
 import {
   type Client,
   connect,
@@ -16,6 +17,7 @@ import {
 } from "./api.ts";
 import type { KnownApp } from "./apps.ts";
 import { changeApp, finish, runAutomation } from "./changes.ts";
+import { translateSync } from "./config.ts";
 import { readableName } from "./labels.ts";
 import { followLogs } from "./logs.ts";
 import { createReader, type MachineEntry } from "./read.ts";
@@ -39,20 +41,30 @@ const parts = Object.keys(intervals) as Part[];
 
 /** For this long after Komodo's own start, it may still wait for its machines to connect. */
 const settlingTime = 60_000;
+/** For this long after Komodo came back, a machine that seems offline may just not be connected yet. */
+const returningTime = 20_000;
 /** One change in Komodo sends several messages within moments. */
 const settleTime = 300;
 const longestWait = 60_000;
+const noNames = { machines: new Map(), apps: new Map() };
 
 export function komodoDriver(
   options: Options,
-  /** While something starts, a look every few seconds shows when it's ready. Only tests change this. */
+  /** While something starts or runs, a look every few seconds shows its end. Only tests change this. */
   startingInterval = 5000,
 ): AppsDriver {
   const client = connect(options.url, options.key, options.secret);
-  const reader = createReader(client, options.machines, () => readSoon("apps"));
+  const reader = createReader(client, options.machines, () => {
+    readSoon("apps");
+    // Its changes carry the names of apps, which may have been missing.
+    readSoon("config");
+  });
   /** In the time of `performance.now()`, because the clock of a computer can be set back. */
   const due: Record<Part, number> = { apps: 0, automations: 0, config: 0 };
   let wake = () => {};
+  /** Whether the den has shown the apps at least once. */
+  let hasShownApps = false;
+  let shownConfig: ConfigSource[] = [];
 
   function readSoon(part: Part) {
     due[part] = Math.min(due[part], performance.now() + settleTime);
@@ -62,6 +74,7 @@ export function komodoDriver(
   /** Reads and reports until something fails. */
   async function stayConnected(report: Report, signal: AbortSignal) {
     const connectedAt = performance.now();
+    const isReturning = hasShownApps;
     checkVersion((await client.read("GetVersion", {})).version);
     for (const part of parts) due[part] = 0;
     const socket = openSocket(client, {
@@ -78,7 +91,14 @@ export function komodoDriver(
             due[part] = performance.now() + intervals[part];
           // Alerts and config use the names of apps, so apps go first.
           const update: DriverUpdate = { connection: { state: "connected" } };
-          if (now.includes("apps")) Object.assign(update, await reader.apps());
+          const age = performance.now() - connectedAt;
+          const apps = now.includes("apps") ? await reader.apps() : {};
+          const isMissing = apps.machines?.some(({ online }) => !online);
+          // What was known before is closer to the truth than "offline" in these seconds.
+          if (!(isMissing && isReturning && age < returningTime)) {
+            Object.assign(update, apps);
+            hasShownApps ||= now.includes("apps");
+          }
           await Promise.all([
             now.includes("automations") &&
               reader.automations().then((automations) => {
@@ -91,12 +111,19 @@ export function komodoDriver(
           ]);
           if (signal.aborted) return;
           report(update);
+          shownConfig = update.configSources ?? shownConfig;
           if (
-            update.apps?.some(({ state }) => state === "starting") ||
-            (performance.now() - connectedAt < settlingTime &&
-              update.machines?.some(({ online }) => !online))
+            apps.apps?.some(({ state }) => state === "starting") ||
+            (isMissing && age < settlingTime)
           ) {
             due.apps = Math.min(due.apps, performance.now() + startingInterval);
+          }
+          // Its end can be missed, and "Running" would then stay on screen for minutes.
+          if (update.automations?.some(({ running }) => running)) {
+            due.automations = Math.min(
+              due.automations,
+              performance.now() + startingInterval,
+            );
           }
           socket.reopenIfClosed();
         }
@@ -115,7 +142,7 @@ export function komodoDriver(
 
   function findApp(id: string): KnownApp {
     const app = reader.knownApps().find((app) => app.id === id);
-    if (!app) throw new Problem("This app isn't there any more.", 404);
+    if (!app) throw new Problem("This app doesn't exist anymore.", 404);
     return app;
   }
 
@@ -153,7 +180,10 @@ export function komodoDriver(
           }
           report({ connection: { state: "failed", problem } });
           if (isRefusal(error)) wait = longestWait;
-          await sleep(wait, signal);
+          const pause = new AbortController();
+          // A change that has just worked shows that Komodo is back, for example after its restart.
+          if (!isRefusal(error)) wake = () => pause.abort();
+          await sleep(wait, AbortSignal.any([signal, pause.signal]));
           wait = Math.min(wait * 2, longestWait);
         }
       }
@@ -172,7 +202,8 @@ export function komodoDriver(
 
     async runAutomation(id, progress) {
       try {
-        await runAutomation(client, id, reader.automationName(id), progress);
+        reader.needAutomation(id);
+        await runAutomation(client, id, progress);
       } finally {
         readSoon("automations");
       }
@@ -181,30 +212,41 @@ export function komodoDriver(
     async checkConfig(sync) {
       try {
         await refreshSync(sync);
+        reader.configChecked(sync);
       } finally {
         readSoon("config");
       }
     },
 
     async applyConfig(sync, commit, progress) {
+      const source = shownConfig.find(({ id }) => id === sync);
+      const seen = new Set(source?.changes.map(changeKey));
       try {
         progress.step("Looking for newer changes");
-        const { info } = await refreshSync(sync);
-        if (info?.pending_hash && info.pending_hash !== commit) {
-          throw newerChanges();
+        const refreshed = await refreshSync(sync);
+        const { pending_hash } = refreshed.info ?? {};
+        if (pending_hash && pending_hash !== commit) throw newerChanges();
+        // Without Git there is no commit to compare, and Komodo asks Git once more when it applies.
+        const { problem, changes } = translateSync(refreshed, noNames);
+        if (problem) throw new Problem(problem);
+        // Komodo's side can change without a commit, for example when someone makes an app there.
+        if (!changes.every((change) => seen.has(changeKey(change)))) {
+          throw new Problem(
+            "There are other changes by now. Look at them and apply again.",
+            409,
+          );
         }
         progress.step("Applying the changes");
-        await finish(
-          client,
-          () => client.execute("RunSync", { sync }),
-          `Couldn't apply ${readableName(sync)}.`,
-        );
+        await finish(client, () => client.execute("RunSync", { sync }));
+        reader.configChecked(sync);
       } finally {
         parts.forEach(readSoon);
       }
     },
   };
 }
+
+const changeKey = ({ kind, id }: ConfigChange) => `${kind} ${id}`;
 
 function checkVersion(version: string) {
   const [major = 0, minor = 0] = version.split(".").map(Number);

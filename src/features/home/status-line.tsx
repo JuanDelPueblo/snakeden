@@ -3,7 +3,7 @@ import { LevelIcon } from "@/web/components/notes.tsx";
 import { RelativeTime, useNow } from "@/web/components/relative-time.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { useDen, useLive } from "@/web/live.ts";
-import type { FoundProblem } from "@/web/problems.ts";
+import { countProblems, type FoundProblem } from "@/web/problems.ts";
 
 /** A claim about now needs an answer that isn't older than this. */
 const freshMs = 60_000;
@@ -37,9 +37,9 @@ export function StatusLine({ problems }: { problems: FoundProblem[] }) {
         <>
           <LevelIcon level={first.level} className="size-6" />
           <span>
-            {problems.length === 1
-              ? `1 problem ${old ? "needed" : "needs"} attention`
-              : `${problems.length} problems ${old ? "needed" : "need"} attention`}
+            {old
+              ? countProblems(problems.length).replace(/needs?/, "needed")
+              : countProblems(problems.length)}
             {old}
           </span>
         </>

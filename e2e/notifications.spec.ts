@@ -1,0 +1,273 @@
+import type { Page } from "@playwright/test";
+import { expect, logIn, test, title } from "./app.ts";
+
+// They need the service worker.
+test.use({ serviceWorkers: "allow" });
+
+/** Browsers for tests can't reach a push service, so these parts of the browser are made up. */
+async function pretendPush(page: Page) {
+  await page.addInitScript(() => {
+    let permission: NotificationPermission = "default";
+    let subscription: object | null = null;
+    Object.defineProperty(Notification, "permission", {
+      get: () => permission,
+    });
+    Notification.requestPermission = async () => {
+      sessionStorage.setItem("asked", "yes");
+      permission = "granted";
+      return permission;
+    };
+    const base64 = (bytes: ArrayBuffer | Uint8Array<ArrayBuffer>) =>
+      btoa(String.fromCharCode(...new Uint8Array(bytes)))
+        .replaceAll("+", "-")
+        .replaceAll("/", "_")
+        .replaceAll("=", "");
+    Object.assign(PushManager.prototype, {
+      getSubscription: async () => subscription,
+      async subscribe() {
+        const { publicKey } = await crypto.subtle.generateKey(
+          { name: "ECDH", namedCurve: "P-256" },
+          true,
+          ["deriveBits"],
+        );
+        const endpoint = `https://fcm.googleapis.com/fcm/send/${crypto.randomUUID()}`;
+        const keys = {
+          p256dh: base64(await crypto.subtle.exportKey("raw", publicKey)),
+          auth: base64(crypto.getRandomValues(new Uint8Array(16))),
+        };
+        subscription = {
+          endpoint,
+          options: {},
+          toJSON: () => ({ endpoint, keys }),
+          async unsubscribe() {
+            subscription = null;
+            return true;
+          },
+        };
+        return subscription;
+      },
+    });
+  });
+}
+
+test("notifications are asked for after a tap, and a device can be renamed and turned off", async ({
+  page,
+  isMobile,
+}) => {
+  await pretendPush(page);
+  await logIn(page, "/settings");
+  const start = page.getByRole("button", { name: "Turn on notifications" });
+  await expect(start).toBeEnabled();
+  expect(await page.evaluate(() => sessionStorage.getItem("asked"))).toBeNull();
+  await start.click();
+  await expect(page.getByText("Notifications are on")).toBeVisible();
+
+  const own = page.getByRole("listitem").filter({ hasText: "This device" });
+  await own.getByRole("button", { name: /^More for/ }).click();
+  await page.getByRole("menuitem", { name: "Rename device" }).click();
+  const name = isMobile ? "Test phone" : "Test laptop";
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(own).toContainText(name);
+
+  // Its row says all there is to say, so the question whether to turn them on is gone.
+  await expect(start).toBeHidden();
+  const isOn = own.getByRole("switch", { name: `Notifications on ${name}` });
+  await isOn.click();
+  await expect(isOn).not.toBeChecked();
+
+  await own.getByRole("button", { name: `More for ${name}` }).click();
+  await page.getByRole("menuitem", { name: "Remove device" }).click();
+  await page
+    .getByRole("alertdialog", { name: `Remove ${name}?` })
+    .getByRole("button", { name: "Remove device" })
+    .click();
+  await expect(own).toBeHidden();
+  await expect(start).toBeVisible();
+});
+
+test("a device whose notifications ended says so and offers what helps", async ({
+  page,
+}) => {
+  await pretendPush(page);
+  await logIn(page, "/settings");
+  await page.getByRole("button", { name: "Turn on notifications" }).click();
+  const list = page.getByRole("list", { name: "Devices with notifications" });
+  await expect(list).toContainText("This device, added");
+
+  // The browser forgets its subscription, and the push service has told the den.
+  const path = "**/api/notifications/devices";
+  const own = await page.evaluate(() => localStorage.getItem("push-device"));
+  await page.route(path, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const devices = (await response.json()) as { id: string; name: string }[];
+    const ended = ({ id, name }: { id: string; name: string }) =>
+      id === own || name === "Kitchen tablet";
+    await route.fulfill({
+      json: devices.map((one) => (ended(one) ? { ...one, ended: true } : one)),
+    });
+  });
+  await page.reload();
+  const row = list.getByRole("listitem");
+  const here = row.filter({ hasText: "This device no longer gets" });
+  await expect(here).toHaveCount(1);
+  await expect(here.getByRole("switch")).toHaveCount(0);
+  const other = row.filter({ hasText: "Kitchen tablet" });
+  await expect(other).toContainText("No longer gets notifications.");
+  await other.getByRole("button", { name: "Remove Kitchen tablet" }).click();
+  await page
+    .getByRole("alertdialog", { name: "Remove Kitchen tablet?" })
+    .getByRole("button", { name: "Cancel" })
+    .click();
+
+  await here.getByRole("button", { name: "Turn on notifications" }).click();
+  await expect(list).toContainText("This device, added");
+  // The new subscription took the place of the old one. Other tests share the list.
+  const devices = await page.request.get("/api/notifications/devices");
+  const ids = ((await devices.json()) as { id: string }[]).map(({ id }) => id);
+  expect(ids).toContain(
+    await page.evaluate(() => localStorage.getItem("push-device")),
+  );
+  expect(ids).not.toContain(own);
+});
+
+test("logging out turns notifications off on this device", async ({ page }) => {
+  await pretendPush(page);
+  await logIn(page, "/settings");
+  await page.getByRole("button", { name: "Turn on notifications" }).click();
+  await expect(page.getByText("This device, added just now")).toBeVisible();
+  // On a phone it covers the button below, and it stays for as long as the mouse is on it.
+  await page.getByLabel("Close message").click();
+  await expect(page.getByText("Notifications are on")).toBeHidden();
+  const removed = page.waitForResponse("/api/notifications/devices/remove");
+  await page.getByRole("button", { name: "Log out" }).click();
+  expect((await removed).status()).toBe(204);
+  await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+});
+
+test("a browser that blocks notifications is explained until it is allowed", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Notification, "permission", {
+      get: () => sessionStorage.getItem("permission") ?? "denied",
+    });
+  });
+  await logIn(page, "/settings");
+  await expect(page.getByText("This browser blocks")).toBeVisible();
+  await expect(page.getByText("allow notifications.")).toBeVisible();
+
+  // Another window changes the permission, and then the person comes back.
+  await page.evaluate(() => {
+    sessionStorage.setItem("permission", "default");
+    dispatchEvent(new Event("focus"));
+  });
+  await expect(
+    page.getByRole("button", { name: "Turn on notifications" }),
+  ).toBeVisible();
+});
+
+test("a new message arrives by itself and can be marked as read", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "Both sizes share one inbox.");
+  // The pretend homelab sends it 20 seconds after its start.
+  test.setTimeout(60_000);
+  await logIn(page, "/activity");
+  await page.getByRole("button", { name: "Source: all" }).click();
+  await page.getByRole("menuitemradio", { name: "doorbell" }).click();
+  const message = page.getByRole("button", {
+    name: "Unread: Someone is at the front door",
+  });
+  await expect(message).toBeVisible({ timeout: 40_000 });
+  const markAll = page.getByRole("button", { name: "Mark all as read" });
+  await markAll.click();
+  await expect(message).toBeHidden();
+  await expect(markAll).toBeDisabled();
+  await expect(page.getByText("Someone is at the front door")).toBeVisible();
+});
+
+test("a message shows its whole text with links, also on its own page", async ({
+  page,
+}) => {
+  await logIn(page, "/activity");
+  await page.getByRole("button", { name: "Source: all" }).click();
+  await page.getByRole("menuitemradio", { name: "backups" }).click();
+  await page.getByRole("button", { name: /laptop hasn't been/ }).click();
+  const link = page.getByRole("link", { name: /wiki/ });
+  await expect(link).toHaveAttribute(
+    "href",
+    "https://example.com/wiki/Backups_(laptop)",
+  );
+  await expect(link).toHaveAttribute("target", "_blank");
+
+  const id = await page.evaluate(async () => {
+    const response = await fetch("/api/notifications?source=topic:backups");
+    const { notifications } = (await response.json()) as {
+      notifications: { id: number; title: string }[];
+    };
+    return notifications.find(({ title }) => title.includes("laptop"))?.id;
+  });
+  await page.goto(`/notifications/${id}`);
+  await expect(
+    title(page, "The laptop hasn't been backed up for 14 days"),
+  ).toBeVisible();
+  await expect(link).toBeVisible();
+  await page.getByRole("link", { name: "Activity" }).first().click();
+  await expect(title(page, "Activity")).toBeVisible();
+});
+
+test("a page in the background doesn't mark its message as read", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(document, "visibilityState", {
+      get: () => sessionStorage.getItem("visibility") ?? "hidden",
+    });
+  });
+  const notification = {
+    id: 1,
+    source: "alerts",
+    level: "warning",
+    title: "A pool needs you",
+    at: new Date().toISOString(),
+    read: false,
+  };
+  await page.route("**/api/notifications/one?*", (route) =>
+    route.fulfill({ json: notification }),
+  );
+  const marked: string[] = [];
+  await page.route("**/api/notifications/read", (route) => {
+    marked.push(route.request().postData() ?? "");
+    return route.fulfill({ status: 204 });
+  });
+  await logIn(page, "/notifications/1");
+  await expect(title(page, "A pool needs you")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(marked).toEqual([]);
+
+  await page.evaluate(() => {
+    sessionStorage.setItem("visibility", "visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(() => marked).toEqual(['{"ids":[1]}']);
+});
+
+test("the switch of a source stays where it was put", async ({
+  page,
+  isMobile,
+}) => {
+  await logIn(page, "/settings");
+  const name = isMobile ? "Changes" : "Other alerts";
+  const source = page.getByRole("switch", { name });
+  await expect(source).toBeChecked();
+  await source.click();
+  await expect(source).not.toBeChecked();
+  await page.reload();
+  await expect(source).not.toBeChecked();
+  await source.click();
+  await expect(source).toBeChecked();
+  await expect(source).toBeEnabled();
+});

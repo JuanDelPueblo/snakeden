@@ -18,10 +18,7 @@ export function vmsApi({ state, operations }: Den): Api {
         const body = await readBody(request);
         const found = state.find("vms", textField(body, "id"));
         if (!found) {
-          throw new Problem(
-            "This virtual machine doesn't exist anymore. Go back to machines.",
-            404,
-          );
+          throw new Problem("This VM doesn't exist anymore.", 404);
         }
         const { entry: vm, driver } = found;
         const action = vm.actions.find((one) => one === body.action);

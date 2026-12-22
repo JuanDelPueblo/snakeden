@@ -59,6 +59,7 @@ export function joinAlerts(
     ...shownTasks.map(({ sameAs: _, ...task }) => ({
       ...task,
       id: `${source}/${task.id}`,
+      isAboutStorage: true,
     })),
     ...reported
       .filter(
@@ -71,6 +72,8 @@ export function joinAlerts(
         id: `${source}/${alert.uuid}`,
         level: levels[alert.level] ?? "warning",
         ...describe(alert, titles, pools),
+        isAboutStorage:
+          /volume|pool|disk|smart|scrub|quota/i.test(alert.klass) || undefined,
         since: new Date(alert.datetime.$date).toISOString(),
       })),
   ].map((alert) => ({ ...alert, machineId, source }));

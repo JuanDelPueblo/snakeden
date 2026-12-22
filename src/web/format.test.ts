@@ -1,9 +1,13 @@
 import { expect, test } from "bun:test";
 import {
   formatBytes,
+  formatDay,
   formatDuration,
   formatMemory,
   formatRelative,
+  formatSchedule,
+  formatTime,
+  formatUpcoming,
 } from "@/web/format.ts";
 
 test("sizes use the unit that keeps them short", () => {
@@ -23,8 +27,50 @@ test("times are told from the reader's now", () => {
   expect(formatRelative(3 * 60 * minute, 0)).toBe("in 3 hr");
 });
 
+test("yesterday is the day before today, not anything up to 48 hours ago", () => {
+  const at = (day: number, hour: number) =>
+    new Date(2026, 11, day, hour).getTime();
+  expect(formatRelative(at(21, 10), at(23, 9))).toBe("2 days ago");
+  expect(formatRelative(at(22, 10), at(23, 11))).toBe("yesterday");
+  expect(formatRelative(at(23, 10), at(23, 9) - 86_400_000)).toBe("tomorrow");
+  expect(formatRelative(at(25, 8), at(23, 9))).toBe("in 2 days");
+});
+
 test("durations show their two largest units", () => {
   expect(formatDuration(400)).toBe("under a second");
   expect(formatDuration(12_000)).toBe("12 sec");
   expect(formatDuration(3_725_000)).toBe("1 hr 2 min");
+});
+
+test("what comes next is told by the calendar", () => {
+  const at = (day: number, hour: number) =>
+    new Date(2026, 11, day, hour).getTime();
+  const now = at(22, 22);
+  const words = (time: number) =>
+    formatUpcoming(time, now).replace(/ at .*/, "");
+  expect(words(at(22, 23) + 1)).toBe("today");
+  // Only five hours away, but on the next day.
+  expect(words(at(23, 3))).toBe("tomorrow");
+  expect(words(at(27, 5))).toBe("on Sunday");
+  expect(words(at(29, 5))).toBe("on December 29");
+  expect(formatUpcoming(now + 12 * 60_000, now)).toBe("in 12 min");
+  expect(formatUpcoming(now - 1000, now)).toBe("any moment");
+});
+
+test("days are told by the calendar", () => {
+  const now = new Date(2026, 0, 2, 1).getTime();
+  expect(formatDay(now - 3_600_000 / 2, now)).toBe("Today");
+  expect(formatDay(now - 2 * 3_600_000, now)).toBe("Yesterday");
+  expect(formatDay(new Date(2025, 11, 20).getTime(), now)).toBe(
+    "Saturday, December 20, 2025",
+  );
+});
+
+test("a schedule shows its time like the rest of the page", () => {
+  expect(formatSchedule("Every day at 03:00 and 18:30")).toBe(
+    `Every day at ${formatTime("2000-01-01T03:00")} and ${formatTime("2000-01-01T18:30")}`,
+  );
+  expect(formatSchedule("On its own schedule (0 3 * * 1)")).toBe(
+    "On its own schedule (0 3 * * 1)",
+  );
 });

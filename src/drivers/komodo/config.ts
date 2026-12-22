@@ -1,13 +1,13 @@
 import type { Types } from "komodo_client";
 import type { ConfigChange, ConfigSource } from "../../core/types.ts";
-import { plainText } from "./api.ts";
+import { usefulPart } from "./changes.ts";
 import { unifiedDiff } from "./diff.ts";
 import { readableName } from "./labels.ts";
 
 export type ConfigNames = {
   /** From Komodo's server names to names for people. */
   machines: Map<string, string>;
-  /** By the id of a Komodo stack or deployment. */
+  /** By the id of a Komodo stack or deployment, and by its name, which Komodo uses for deploys. */
   apps: Map<string, { name: string }>;
 };
 
@@ -16,7 +16,11 @@ export function translateSync(
   names: ConfigNames,
 ): ConfigSource {
   const commit = info?.pending_hash || info?.last_sync_hash;
-  const error = info?.pending_error || info?.pending_deploy_error;
+  // The error itself only says that there are other errors when Git or a file can't be read.
+  const error =
+    info?.remote_errors?.[0]?.contents ||
+    info?.pending_error ||
+    info?.pending_deploy_error;
   return {
     id: name,
     name: readableName(name),
@@ -31,7 +35,7 @@ export function translateSync(
       : undefined,
     changes: info ? changes(info, names) : [],
     problem: error
-      ? `The config couldn't be read. ${firstLines(plainText(error))}`
+      ? `The config couldn't be read. ${usefulPart(error)}`
       : undefined,
   };
 }
@@ -52,11 +56,9 @@ function changes(
   }
 
   // An app can also be started again without a change of its own, for example after a new commit.
-  const changed = new Set(
-    (info.resource_updates ?? []).map(({ target }) => target.id),
-  );
+  const changed = new Set(found.map(({ id }) => id));
   for (const { target } of info.pending_deploys ?? []) {
-    if (changed.has(target.id)) continue;
+    if (changed.has(`${target.type}/${target.id}`)) continue;
     const app = names.apps.get(target.id)?.name ?? readableName(target.id);
     found.push({
       id: `restart/${target.type}/${target.id}`,
@@ -123,9 +125,4 @@ function parseEntry(toml: string): Entry {
   } catch {
     return {};
   }
-}
-
-function firstLines(text: string): string {
-  const short = text.trim().split("\n").slice(0, 3).join(" ");
-  return short.length > 300 ? `${short.slice(0, 300)}…` : short;
 }

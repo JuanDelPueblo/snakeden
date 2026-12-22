@@ -36,7 +36,7 @@ function MachineState({ machine }: { machine: Machine }) {
   const { online, cpuUse, memory, disk } = machine;
   if (online === false) {
     return (
-      <span className="inline-flex items-center gap-1.5 text-warning">
+      <span className="inline-flex items-center gap-1.5 text-destructive">
         <CloudOffIcon aria-hidden className="size-4" />
         Offline
       </span>

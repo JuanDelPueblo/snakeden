@@ -40,13 +40,13 @@ function describe(
   switch (alert.type) {
     case "ServerUnreachable":
       return {
-        title: `${machine} doesn't answer`,
+        title: `${machine} is offline`,
         text: "Check its power and network.",
       };
     case "ServerDockerUnavailable":
       return {
         title: `The apps on ${machine} can't be seen`,
-        text: "Docker doesn't answer there. Restart the machine if this lasts.",
+        text: "The system that runs them doesn't answer. Restart the machine if this lasts.",
       };
     case "ServerCpu":
       return {
@@ -61,7 +61,8 @@ function describe(
     case "ServerDisk":
       return {
         title: `Space is running out on ${machine}`,
-        text: used(alert.data),
+        // Komodo counts in steps of 1024, and disks are sold in steps of 1000.
+        text: used(alert.data, 1024 ** 3 / 1000 ** 3),
       };
     case "ServerVersionMismatch":
       return {
@@ -77,8 +78,8 @@ function describe(
         title: `${name} isn't healthy`,
         text:
           services.length > 0
-            ? `This part fails its own check: ${services.join(", ")}.`
-            : "It fails its own check.",
+            ? `${services.length === 1 ? "This part isn't" : "These parts aren't"} healthy: ${services.join(", ")}. The logs may say why.`
+            : "It runs, but not as it should. Its logs may say why.",
       };
     }
     case "SwarmUnhealthy":
@@ -96,6 +97,14 @@ function describe(
   }
 }
 
-function used({ used_gb, total_gb }: { used_gb: number; total_gb: number }) {
-  return `${Math.round((used_gb / total_gb) * 100)}% of ${Math.round(total_gb)} GB is used.`;
+function used(
+  { used_gb, total_gb }: { used_gb: number; total_gb: number },
+  scale = 1,
+) {
+  const total = total_gb * scale;
+  const size =
+    total < 1000
+      ? `${Math.round(total)} GB`
+      : `${Number((total / 1000).toFixed(1))} TB`;
+  return `${Math.round((used_gb / total_gb) * 100)}% of ${size} is used.`;
 }

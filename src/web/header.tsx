@@ -1,5 +1,5 @@
 import { GitCompareArrowsIcon, SearchIcon } from "lucide-react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { Mark } from "@/web/components/mark.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { useDen } from "@/web/live.ts";
@@ -10,7 +10,7 @@ export function Header({ onSearch }: { onSearch: () => void }) {
       <Link
         href="/"
         aria-label="SnakeDen, go to Home"
-        className="flex items-center gap-2 rounded-md font-semibold md:hidden"
+        className="flex h-11 items-center gap-2 rounded-md font-semibold md:hidden"
       >
         <Mark className="size-6 text-primary" />
         SnakeDen
@@ -19,7 +19,7 @@ export function Header({ onSearch }: { onSearch: () => void }) {
         type="button"
         onClick={onSearch}
         aria-keyshortcuts="/ Control+K Meta+K"
-        className="hidden h-9 w-72 items-center gap-2 rounded-lg border bg-card px-3 text-muted-foreground transition-colors hover:border-input md:flex"
+        className="hidden h-9 w-72 items-center pointer-coarse:h-11 gap-2 rounded-lg border bg-card px-3 text-muted-foreground transition-colors hover:border-input md:flex"
       >
         <SearchIcon aria-hidden className="size-4" />
         Search
@@ -52,11 +52,12 @@ function ConfigChip() {
     (sum, { changes }) => sum + changes.length,
     0,
   );
-  if (count === 0) return null;
+  const [path] = useLocation();
+  if (count === 0 || path === "/config") return null;
   return (
     <Link
       href="/config"
-      className="inline-flex h-8 items-center gap-1.5 rounded-full border bg-card px-3 text-[0.8125rem] whitespace-nowrap transition-colors hover:border-input pointer-coarse:h-9"
+      className="inline-flex h-8 items-center gap-1.5 rounded-full border bg-card px-3 text-[0.8125rem] whitespace-nowrap transition-colors hover:border-input pointer-coarse:relative pointer-coarse:h-9 pointer-coarse:after:absolute pointer-coarse:after:-inset-y-[5px] pointer-coarse:after:inset-x-0"
     >
       <GitCompareArrowsIcon
         aria-hidden

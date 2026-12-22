@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { InfoIcon } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import { type CSSProperties, type ReactNode, useId } from "react";
 import { Link } from "wouter";
 import type { App, Machine, RunState } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
@@ -8,7 +8,7 @@ import { StateBadge } from "@/web/components/state-badge.tsx";
 import { Skeleton } from "@/web/components/ui/skeleton.tsx";
 import { useDen } from "@/web/live.ts";
 import { appPath } from "@/web/paths.ts";
-import type { Tile } from "@/web/tiles.ts";
+import { isOff, type Tile } from "@/web/tiles.ts";
 
 /**
  * As many columns as fit. Small groups share a row, and `dense` fills the gaps, so a homelab with many
@@ -59,7 +59,7 @@ export function TileGroups({
               <li key={app.id} className="max-w-full">
                 <Link
                   href={appPath(app.id)}
-                  className="flex min-h-8 items-center gap-2 rounded-lg border px-2 py-1 text-muted-foreground transition-colors hover:border-input hover:text-foreground pointer-coarse:min-h-10"
+                  className="flex min-h-8 items-center gap-2 rounded-lg border px-2 py-1 text-muted-foreground transition-colors hover:border-input hover:text-foreground pointer-coarse:min-h-11"
                 >
                   <AppIcon
                     name={app.name}
@@ -96,7 +96,7 @@ function Group({
   style: CSSProperties;
   children: ReactNode;
 }) {
-  const id = `group-${name}`;
+  const id = useId();
   return (
     <section
       aria-labelledby={id}
@@ -128,14 +128,16 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
       state: tile.state,
       isOffline,
     };
-  const isOff = isOffline || tile.state === "stopped";
+  const isDead = isOff(tile.state, isOffline);
+  const linkLook =
+    "line-clamp-2 text-xs leading-tight font-medium [overflow-wrap:anywhere] outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring @2xl:line-clamp-1 @2xl:text-sm @2xl:leading-5";
   return (
-    <li className="group/tile relative flex min-w-0 flex-col gap-1.5 rounded-xl border bg-card px-1.5 py-2 transition-colors has-[a[target]:hover]:border-input @2xl:flex-row @2xl:items-center @2xl:min-h-[3.875rem] @2xl:gap-3 @2xl:p-2.5">
+    <li className="group/tile relative flex min-w-0 flex-col gap-1.5 rounded-xl border bg-card px-1.5 py-2 transition-colors has-[[data-opens]:hover]:border-input @2xl:flex-row @2xl:items-center @2xl:min-h-[3.875rem] @2xl:gap-3 @2xl:p-2.5">
       <div className="relative shrink-0 self-start @2xl:self-center">
         <AppIcon
           name={name}
           src={icon}
-          className={cn(isOff && "opacity-50 grayscale")}
+          className={cn(isDead && "opacity-50 grayscale")}
         />
         {/* Where there is no room for a word, the shape of the state sits on the picture. */}
         {state && (
@@ -147,16 +149,29 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
         )}
       </div>
       <div className="min-w-0 @2xl:grow @2xl:pr-7">
-        <a
-          href={url}
-          target="_blank"
-          rel="noreferrer"
-          title={name}
-          className="line-clamp-2 text-xs leading-tight font-medium [overflow-wrap:anywhere] outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring @2xl:line-clamp-1 @2xl:text-sm @2xl:leading-5"
-        >
-          {name}
-          <span className="sr-only"> (opens in a new tab)</span>
-        </a>
+        {isDead && app ? (
+          <Link
+            href={appPath(app.id)}
+            title={name}
+            data-opens
+            className={linkLook}
+          >
+            <span className="sr-only">Details of </span>
+            {name}
+          </Link>
+        ) : (
+          <a
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            title={name}
+            data-opens
+            className={linkLook}
+          >
+            {name}
+            <span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        )}
         {(state || description) && (
           <div className="hidden h-5 items-center text-[0.8125rem] leading-5 text-muted-foreground @2xl:flex">
             {state ? (
@@ -167,11 +182,11 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
           </div>
         )}
       </div>
-      {app && (
+      {app && !isDead && (
         <Link
           href={appPath(app.id)}
           aria-label={`Details of ${name}`}
-          className="absolute top-0 right-0 z-10 grid size-10 place-items-center rounded-xl text-muted-foreground/80 transition-colors hover:text-foreground @2xl:top-1/2 @2xl:-translate-y-1/2"
+          className="absolute top-0 right-0 z-10 grid size-11 place-items-center rounded-xl text-muted-foreground/80 transition-colors hover:text-foreground @2xl:top-1/2 @2xl:-translate-y-1/2"
         >
           <InfoIcon aria-hidden className="size-4" />
         </Link>
@@ -195,8 +210,8 @@ function TileState({
   if (state === "running" && !isOffline) return null;
   return (
     <StateBadge
-      state={isOffline ? "unknown" : state}
-      label={isOffline ? "Offline" : undefined}
+      state={state}
+      isOffline={isOffline}
       iconOnly={iconOnly}
       className={cn("rounded-none bg-transparent p-0", className)}
     />
@@ -205,7 +220,10 @@ function TileState({
 
 export function TileSkeleton() {
   return (
-    <div role="status" className={gridLook}>
+    <div
+      role="status"
+      className={cn(gridLook, "animate-in fill-mode-both delay-300 fade-in-0")}
+    >
       <span className="sr-only">Loading</span>
       {Array.from({ length: 12 }, (_, index) => (
         <Skeleton key={index} className="h-[4.25rem] rounded-xl" />

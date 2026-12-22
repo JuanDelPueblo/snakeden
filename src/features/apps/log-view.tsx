@@ -1,13 +1,10 @@
 import {
   ArrowDownIcon,
-  CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   CopyIcon,
   DownloadIcon,
   EllipsisVerticalIcon,
-  SearchIcon,
-  XIcon,
 } from "lucide-react";
 import {
   type CSSProperties,
@@ -17,7 +14,11 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { App } from "@/core/types.ts";
+import { serviceLabel } from "@/web/apps.ts";
+import { Choice } from "@/web/components/choice.tsx";
+import { FilterButton } from "@/web/components/filter-button.tsx";
 import { EmptyState, ProblemNote } from "@/web/components/notes.tsx";
+import { SearchField } from "@/web/components/search-field.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import {
@@ -25,18 +26,10 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/web/components/ui/dropdown-menu.tsx";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@/web/components/ui/input-group.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
-import { serviceLabel } from "./describe.ts";
 import { type Line, mostLines } from "./log-buffer.ts";
 import { LogChunk } from "./log-chunk.tsx";
 import { useFiltered } from "./log-filter.ts";
@@ -165,81 +158,29 @@ export function LogView({ app }: { app: App }) {
   return (
     <>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 pb-3">
-        <InputGroup className="w-auto min-w-0 grow basis-40 pointer-coarse:h-10">
-          <InputGroupInput
-            aria-label="Search the logs"
-            placeholder="Search"
-            enterKeyHint="search"
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && matches.length > 0) {
-                event.preventDefault();
-                step(event.shiftKey ? 1 : -1);
-              }
-              if (event.key === "Escape" && search) {
-                // Or it would close the panel.
-                event.preventDefault();
-                event.stopPropagation();
-                setSearch("");
-              }
-            }}
-          />
-          <InputGroupAddon>
-            <SearchIcon aria-hidden />
-          </InputGroupAddon>
-          {search && (
-            <InputGroupAddon align="inline-end">
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Clear the search"
-                onClick={() => setSearch("")}
-              >
-                <XIcon />
-              </Button>
-            </InputGroupAddon>
-          )}
-        </InputGroup>
+        <SearchField
+          label="Search the logs"
+          placeholder="Search"
+          value={search}
+          onChange={setSearch}
+          onEnter={(event) => {
+            if (matches.length === 0) return;
+            event.preventDefault();
+            step(event.shiftKey ? 1 : -1);
+          }}
+        />
         {services.length > 1 && (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="outline"
-                  aria-label={`Service: ${service ? labels.get(service) : "all"}`}
-                />
-              }
-            >
-              <span className="max-w-32 truncate">
-                {service ? labels.get(service) : "All services"}
-              </span>
-              <ChevronDownIcon className="text-muted-foreground" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              className="w-auto max-w-72 min-w-44"
-            >
-              <DropdownMenuRadioGroup
-                value={service}
-                onValueChange={setService}
-              >
-                {["", ...services].map((name) => (
-                  <DropdownMenuRadioItem
-                    closeOnClick
-                    key={name}
-                    value={name}
-                    className="pointer-coarse:min-h-10"
-                  >
-                    {name ? labels.get(name) : "All services"}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <Choice
+            label="Service"
+            all="All services"
+            options={services.map((name) => ({
+              id: name,
+              name: labels.get(name) ?? name,
+            }))}
+            value={service}
+            onChange={setService}
+            align="end"
+          />
         )}
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -260,7 +201,6 @@ export function LogView({ app }: { app: App }) {
                 localStorage.setItem(wrapKey, next ? "on" : "off");
                 setWrap(next);
               }}
-              className="pointer-coarse:min-h-10"
             >
               Wrap long lines
             </DropdownMenuCheckboxItem>
@@ -284,19 +224,16 @@ export function LogView({ app }: { app: App }) {
                   ? `${formatCount(matches.length)} ${matches.length === 1 ? "match" : "matches"}`
                   : `${formatCount(place + 1)} of ${formatCount(matches.length)}`}
             </span>
-            <Button
-              variant="outline"
-              size="sm"
-              aria-pressed={onlyMatches}
-              onClick={() => setOnlyMatches(!onlyMatches)}
-              className="mr-1 aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+            <FilterButton
+              pressed={onlyMatches}
+              onChange={setOnlyMatches}
+              className="mr-1"
             >
-              {onlyMatches && <CheckIcon />}
               Only matches
-            </Button>
+            </FilterButton>
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label="Older match"
               disabled={matches.length === 0}
               focusableWhenDisabled
@@ -306,7 +243,7 @@ export function LogView({ app }: { app: App }) {
             </Button>
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label="Newer match"
               disabled={matches.length === 0}
               focusableWhenDisabled
@@ -438,7 +375,7 @@ function Status({ app, log }: { app: App; log: LogState }) {
     default:
       return app.state === "stopped"
         ? `${app.name} is stopped`
-        : "The log has ended";
+        : "The logs have ended";
   }
 }
 

@@ -129,6 +129,20 @@ test("a restart of the den marks what was running as interrupted", async () => {
   second.operations.start(restart(), async () => {});
 });
 
+test("a den that restarts itself has not failed", async () => {
+  const first = setUp();
+  first.operations.start(restart(undefined, 5), (progress) => {
+    progress.step("Restarting the app", { restartsDen: true });
+    return new Promise(() => {});
+  });
+  await Bun.sleep(20);
+  expect(first.latest()?.problem).toContain("longer than usual");
+  const latest = setUp(first.database).latest();
+  expect(latest?.status).toBe("succeeded");
+  expect(latest?.finishedAt).toBeDefined();
+  expect(latest?.problem).toBeUndefined();
+});
+
 test("the history comes in pages, newest first, for one target or all", async () => {
   const { operations } = setUp();
   const ids: string[] = [];

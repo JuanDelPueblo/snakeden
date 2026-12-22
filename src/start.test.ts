@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
+import { createECDH, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -7,6 +8,10 @@ import { type Settings, readSettings } from "./core/settings.ts";
 import type { DenState, LogLine, Operation } from "./core/types.ts";
 import { builtApp } from "./core/web-files.ts";
 import { sampleHomelab } from "./drivers/sample/index.ts";
+import type {
+  NotificationPage,
+  PushDevice,
+} from "./features/notifications/shared.ts";
 import { start } from "./start.ts";
 
 const origin = "https://den.example.com";
@@ -30,7 +35,7 @@ beforeAll(async () => {
   };
   den = start(
     settings,
-    () => sampleHomelab("homelab", 0.01),
+    (_, receive) => sampleHomelab("homelab", 0.01, receive),
     await builtApp(join(folder, "web")),
   );
   const login = await post("/api/login", { password });
@@ -198,8 +203,11 @@ test("every address shows the app, except unknown requests and old scripts", asy
 
   const script = await get("/assets/a-1.js", {});
   expect(script.headers.get("cache-control")).toContain("immutable");
-  const old = await get("/assets/a-0.js", { "sec-fetch-dest": "script" });
-  expect(old.status).toBe(404);
+  // A service worker asks with "empty".
+  for (const wants of ["script", "empty"]) {
+    const old = await get("/assets/a-0.js", { "sec-fetch-dest": wants });
+    expect(old.status).toBe(404);
+  }
 
   const unknown = await get("/api/unknown");
   expect(unknown.status).toBe(404);
@@ -263,6 +271,11 @@ test("config changes from another commit than the person saw aren't applied", as
   const response = await post("/api/config/apply", {
     id: "homelab-config",
     commit: "0000000",
+    seen: [
+      { id: "jellyfin", kind: "change" },
+      { id: "memos", kind: "add" },
+      { id: "old-wiki", kind: "remove" },
+    ],
   });
   const { id } = (await response.json()) as Operation;
   const state = await until(({ operations = [] }) =>
@@ -275,6 +288,28 @@ test("config changes from another commit than the person saw aren't applied", as
   expect(state.configSources[0]?.changes).not.toEqual([]);
 });
 
+test("config changes that nobody has seen aren't applied", async () => {
+  const seen = [
+    { id: "jellyfin", kind: "change" },
+    { id: "memos", kind: "add" },
+  ];
+  for (const body of [
+    { id: "homelab-config" },
+    { id: "homelab-config", seen },
+    // It was going to be changed when the person looked, and now it would be removed.
+    {
+      id: "homelab-config",
+      seen: [...seen, { id: "old-wiki", kind: "change" }],
+    },
+  ]) {
+    const response = await post("/api/config/apply", body);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      problem: "There are other changes by now. Look at them and apply again.",
+    });
+  }
+});
+
 test("virtual machines, automations and config changes reach their driver", async () => {
   const { configSources } = await until((state) =>
     Boolean(state.configSources?.length),
@@ -283,7 +318,15 @@ test("virtual machines, automations and config changes reach their driver", asyn
   const requests = [
     post("/api/vms/action", { id: "home-server/debian-test", action: "start" }),
     post("/api/automations/run", { id: "clean-up-images" }),
-    post("/api/config/apply", { id: "homelab-config", commit }),
+    post("/api/config/apply", {
+      id: "homelab-config",
+      commit,
+      seen: [
+        { id: "jellyfin", kind: "change" },
+        { id: "memos", kind: "add" },
+        { id: "old-wiki", kind: "remove" },
+      ],
+    }),
   ];
   const ids = await Promise.all(
     requests.map(async (request) => {
@@ -328,4 +371,70 @@ test("logging out ends the session in this browser", async () => {
   for (const value of response.headers.getSetCookie()) {
     expect(value).toContain("snakeden_session=; Max-Age=0");
   }
+});
+
+test("notifications have a live count, pages and switches", async () => {
+  const before = await until(({ notifications }) => notifications!.unread > 0);
+  const page = await get("/api/notifications?unread&source=topic:doorbell");
+  const { notifications } = (await page.json()) as NotificationPage;
+  expect(notifications).toMatchObject([
+    { title: "Someone is at the front door", read: false },
+  ]);
+  const { id } = notifications[0]!;
+  expect((await get(`/api/notifications/one?id=${id}`)).status).toBe(200);
+  expect((await get("/api/notifications/one?id=x")).status).toBe(404);
+  expect((await get("/api/notifications", {})).status).toBe(401);
+
+  expect((await post("/api/notifications/read", { ids: [id] })).status).toBe(
+    204,
+  );
+  const after = await until(
+    (state) =>
+      state.notifications!.revision > before.notifications.revision &&
+      state.notifications!.unread < before.notifications.unread,
+  );
+  expect(after.notifications.unread).toBe(before.notifications.unread - 1);
+  expect((await post("/api/notifications/read-all", {})).status).toBe(204);
+
+  const change = { id: "topic:doorbell", push: false };
+  const sources = await post("/api/notifications/sources", change);
+  expect(await sources.json()).toContainEqual({ name: "doorbell", ...change });
+  expect(
+    (await post("/api/notifications/sources", { id: "x", push: true })).status,
+  ).toBe(404);
+});
+
+test("a browser gets a name that people recognise, and only its own push service", async () => {
+  const curve = createECDH("prime256v1");
+  const subscription = {
+    endpoint: "https://fcm.googleapis.com/fcm/send/test",
+    keys: {
+      p256dh: curve.generateKeys("base64url"),
+      auth: randomBytes(16).toString("base64url"),
+    },
+  };
+  const add = (subscription: unknown, more = {}) =>
+    post(
+      "/api/notifications/devices",
+      { subscription, ...more },
+      {
+        "user-agent":
+          "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36",
+      },
+    );
+  const device = (await (await add(subscription)).json()) as PushDevice;
+  expect(device).toMatchObject({ name: "Chrome on Android", push: true });
+  const elsewhere = { ...subscription, endpoint: "https://192.0.2.1/" };
+  expect((await add(elsewhere)).status).toBe(400);
+  expect((await add({ endpoint: subscription.endpoint })).status).toBe(400);
+  expect((await add(subscription, { name: " " })).status).toBe(400);
+
+  const { id } = device;
+  const path = "/api/notifications/devices";
+  const renamed = await post(`${path}/change`, { id, name: "My phone" });
+  expect(await renamed.json()).toEqual({ ...device, name: "My phone" });
+  expect(await (await get(path)).text()).not.toContain("googleapis");
+  expect((await post(`${path}/remove`, { id })).status).toBe(204);
+  expect(await (await get(path)).json()).toEqual([]);
+  expect((await post(`${path}/test`, { id })).status).toBe(404);
 });

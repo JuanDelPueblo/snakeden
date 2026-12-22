@@ -11,6 +11,7 @@ import {
   type KnownApp,
 } from "./apps.ts";
 import { translateAutomations } from "./automations.ts";
+import { lastFailure } from "./changes.ts";
 import { type ConfigNames, translateSync } from "./config.ts";
 import type { Labels } from "./labels.ts";
 
@@ -34,6 +35,9 @@ export function createReader(
   let automations: Automation[] = [];
   let servers: Types.ServerListItem[] = [];
   const appsByKomodoId = new Map<string, { id: string; name: string }>();
+  /** Why the last run of an automation failed, by its id and the time of that run. */
+  const failures = new Map<string, string | undefined>();
+  const checkedAt = new Map<string, string>();
 
   /** What each server's Docker had when it last answered, by server id. */
   const remembered = new Map<
@@ -90,12 +94,19 @@ export function createReader(
 
     apps = buildApps(world);
     appsByKomodoId.clear();
-    for (const { id, name } of [...stacks, ...deployments]) {
-      const app = apps.find(
-        ({ komodoName, source }) => komodoName === name && source !== "outside",
-      );
-      if (app) appsByKomodoId.set(id, app);
-    }
+    const linkApps = (
+      source: KnownApp["source"],
+      items: { id: string; name: string }[],
+    ) => {
+      for (const { id, name } of items) {
+        const app = apps.find(
+          (one) => one.komodoName === name && one.source === source,
+        );
+        if (app) appsByKomodoId.set(id, app);
+      }
+    };
+    linkApps("stack", stacks);
+    linkApps("deployment", deployments);
     return {
       machines: describeMachines(),
       apps: apps.map(
@@ -106,6 +117,7 @@ export function createReader(
           swarm: _swarm,
           containers: _containers,
           runsKomodo: _runsKomodo,
+          runsDen: _runsDen,
           ...app
         }) => app,
       ),
@@ -155,6 +167,8 @@ export function createReader(
   async function askInTime(ask: () => Promise<unknown>) {
     if (asking) return;
     let late = false;
+    // The first look asks about every container. Browsers still show what they had until it's done.
+    const patience = apps.length === 0 ? 3 * patienceMs : patienceMs;
     asking = ask()
       .catch((error: unknown) => {
         if (!late) throw error;
@@ -164,10 +178,7 @@ export function createReader(
         asking = undefined;
         if (late) onNews();
       });
-    await Promise.race([
-      asking,
-      Bun.sleep(patienceMs).then(() => (late = true)),
-    ]);
+    await Promise.race([asking, Bun.sleep(patience).then(() => (late = true))]);
   }
 
   /** Forgets containers that are gone. A new one looks like the one that it replaced at first. */
@@ -191,7 +202,7 @@ export function createReader(
     for (const id of borrowed) if (!ids.has(id)) borrowed.delete(id);
   }
 
-  /** Komodo leaves labels out of its lists. They can't change, so each container is asked once. */
+  /** Komodo leaves labels out of its lists. They can't change, so each container is asked until it answers. */
   async function readDetails(containers: Types.ContainerListItem[]) {
     const listed = machinesById();
     const unknown = containers.filter(
@@ -204,10 +215,8 @@ export function createReader(
     const ask = async ({ id, name, server_id }: Types.ContainerListItem) => {
       const container = await client
         .read("InspectContainer", { server: server_id!, container: name })
-        // If the key may not look inside, asking again won't help. The app keeps a plain name.
-        .catch((error): Types.Container | undefined =>
-          isPassing(error) ? undefined : { Id: id },
-        );
+        // Also when the key may not look inside. The label for "never stop this" stays unknown then.
+        .catch(() => undefined);
       // Another container can have the same name by now.
       if (!container || container.Id !== id) return;
       details.set(id!, {
@@ -267,16 +276,14 @@ export function createReader(
       const known = stats.get(id);
       const [system, processes] = await Promise.all([
         client.read("GetSystemStats", { server: id }).catch(() => undefined),
-        known
-          ? undefined
-          : client
-              .read("ListSystemProcesses", { server: id })
-              .catch(() => undefined),
+        client
+          .read("ListSystemProcesses", { server: id })
+          .catch(() => undefined),
       ]);
       stats.set(id, {
         readAt: Date.now(),
         disk: system && appsDisk(system.disks),
-        startedAt: known?.startedAt ?? (processes && startTime(processes)),
+        startedAt: (processes && startTime(processes)) ?? known?.startedAt,
       });
     });
   }
@@ -362,32 +369,66 @@ export function createReader(
       ...translateAutomations("procedure", procedures, fullProcedures),
       ...translateAutomations("action", actions, fullActions),
     ];
+    await readFailures([...procedures, ...actions]);
     return automations;
+  }
+
+  /** The list only says that a run failed. The reason is in the record of the run. */
+  async function readFailures(items: { id: string; name: string }[]) {
+    const known = new Map(failures);
+    failures.clear();
+    const failed = automations.filter(({ lastRun }) => !lastRun?.succeeded);
+    await inTurns(failed, async ({ id, lastRun }) => {
+      if (!lastRun) return;
+      const key = `${id} ${lastRun.at}`;
+      const [kind, name] = id.split(/\/(.*)/s);
+      const type = kind === "action" ? "Action" : "Procedure";
+      const item = items.find((one) => one.name === name);
+      try {
+        failures.set(
+          key,
+          known.has(key) || !item
+            ? known.get(key)
+            : await lastFailure(client, type, item.id),
+        );
+      } catch {
+        // The next look tries again. The rest of the list is worth showing without it.
+      }
+      lastRun.problem = failures.get(key);
+    });
   }
 
   async function readConfigSources() {
     const syncs = await client.read("ListFullResourceSyncs", all);
     const names: ConfigNames = {
-      apps: appsByKomodoId,
+      apps: new Map([
+        ...appsByKomodoId,
+        ...apps.map((app) => [app.komodoName, app] as const),
+      ]),
       machines: new Map(
         machines.map(({ komodoServer, name }) => [komodoServer, name]),
       ),
     };
     return syncs
       .filter(({ template }) => !template)
-      .map((sync) => translateSync(sync, names));
+      .map((sync) => ({
+        ...translateSync(sync, names),
+        checkedAt: checkedAt.get(sync.name),
+      }));
   }
 
   return {
     apps: readApps,
     automations: readAutomations,
     configSources: readConfigSources,
+    /** Komodo doesn't say when it last asked Git, so this counts only the times that the den knows. */
+    configChecked(sync: string) {
+      checkedAt.set(sync, new Date().toISOString());
+    },
     knownApps: () => apps,
-    automationName(id: string) {
-      const found = automations.find((automation) => automation.id === id);
-      if (!found)
-        throw new Problem("This automation isn't there any more.", 404);
-      return found.name;
+    needAutomation(id: string) {
+      if (!automations.some((automation) => automation.id === id))
+        throw new Problem("This automation doesn't exist anymore.", 404);
     },
   };
 }

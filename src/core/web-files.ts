@@ -53,15 +53,18 @@ export async function builtApp(folder: string): Promise<Routes> {
   }
   const showPage = routes["/index.html"];
   if (!showPage) throw new Error(`${folder} has no app. Run: bun run build`);
+  const nothing = () =>
+    new Response("Not found", { status: 404, headers: securityHeaders });
   return {
     ...routes,
+    // After an update, an open page can ask for a script that is gone. The page itself would be a
+    // wrong answer to that, and a service worker would keep it as if it were the script.
+    "/assets/*": nothing,
     "/*": (request) => {
-      // After an update, an open page can ask for a script that is gone. The page itself would be a
-      // confusing answer to that.
       const wants = request.headers.get("sec-fetch-dest") ?? "document";
       return wants === "document" || wants === "empty"
         ? showPage(request)
-        : new Response("Not found", { status: 404, headers: securityHeaders });
+        : nothing();
     },
   };
 }

@@ -18,10 +18,7 @@ export function appsApi({ state, operations }: Den): Api {
   function findApp(id: string) {
     const found = state.find("apps", id);
     if (!found) {
-      throw new Problem(
-        "This app doesn't exist anymore. Go back to apps.",
-        404,
-      );
+      throw new Problem("This app doesn't exist anymore.", 404);
     }
     return found;
   }
@@ -81,7 +78,7 @@ export function appsApi({ state, operations }: Den): Api {
               const problem =
                 error instanceof Problem
                   ? error.message
-                  : `Couldn't read the logs of ${app.name}. The server log has the details.`;
+                  : `Couldn't load the logs of ${app.name}. The server log has the details.`;
               send("problem", JSON.stringify({ problem }));
             } finally {
               close();
