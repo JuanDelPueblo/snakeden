@@ -8,6 +8,7 @@ import {
   type TopicEvent,
   type VmsDriver,
 } from "../../core/drivers.ts";
+import type { MachineCare } from "../../core/machine-care.ts";
 import { MachineList } from "../../core/machine-list.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type { AppAction, Machine } from "../../core/types.ts";
@@ -22,6 +23,7 @@ import {
   withVmActions,
 } from "./homelab.ts";
 import { logLine, newestLine, untilLine } from "./logs.ts";
+import { sampleCare } from "./machines.ts";
 import { messagesDriver, sampleTopics } from "./messages.ts";
 import { updatesDriver } from "./updates.ts";
 
@@ -36,21 +38,27 @@ export function sampleHomelab(
 ): {
   machines: MachineList;
   drivers: Driver[];
+  care: MachineCare;
   topics: string[];
 } {
   const homelab = buildHomelab(kind);
   const wait = (ms: number) => Bun.sleep(ms * pace);
+  const machines = new MachineList(
+    homelab.machines.map(({ id, name, joined, canGetHelper }) => ({
+      id,
+      name,
+      system: "debian",
+      komodoServer: id,
+      joined,
+      canGetHelper,
+    })),
+  );
+  const apps = appsDriver(homelab, wait);
   return {
-    machines: new MachineList(
-      homelab.machines.map(({ id, name }) => ({
-        id,
-        name,
-        system: "debian",
-        komodoServer: id,
-      })),
-    ),
+    machines,
+    care: sampleCare(homelab, machines, apps.publish, wait),
     drivers: [
-      appsDriver(homelab, wait),
+      apps,
       storageDriver(homelab, wait),
       ...(kind === "empty" ? [] : [updatesDriver(homelab, wait)]),
       ...(kind === "empty" ? [] : [messagesDriver(kind, receive, wait)]),
@@ -61,7 +69,10 @@ export function sampleHomelab(
 
 export type Wait = (ms: number) => Promise<void>;
 
-function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
+function appsDriver(
+  homelab: Homelab,
+  wait: Wait,
+): AppsDriver & { publish: () => void } {
   let report: Report = () => {};
   const reportApps = () =>
     report({
@@ -81,6 +92,16 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
   const reportConfig = () =>
     report({ configSources: homelab.configSources.map((one) => ({ ...one })) });
 
+  const reportMachines = () =>
+    report({
+      machines: homelab.machines
+        .filter((machine) => machine.online !== null)
+        .map(({ capabilities: _, ...machine }) => ({
+          ...machine,
+          capabilities: ["apps"],
+        })),
+    });
+
   function findApp(id: string) {
     const app = homelab.apps.find((one) => one.id === id);
     if (!app) throw new Problem("This app doesn't exist anymore.", 404);
@@ -90,6 +111,11 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
   return {
     id: "sample-apps",
     name: "Apps",
+
+    publish() {
+      reportMachines();
+      reportApps();
+    },
 
     async run(send, signal) {
       report = send;
@@ -111,14 +137,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
       while (!signal.aborted) {
         await wait(2000);
         for (const machine of homelab.machines) drift(machine);
-        report({
-          machines: homelab.machines
-            .filter((machine) => machine.online !== null)
-            .map(({ capabilities: _, ...machine }) => ({
-              ...machine,
-              capabilities: ["apps"],
-            })),
-        });
+        reportMachines();
       }
     },
 

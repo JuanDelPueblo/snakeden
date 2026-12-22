@@ -17,7 +17,11 @@ const paths = [
   "/vms/home-server/home-assistant",
   "/machines",
   "/machines/home-server",
+  "/machines/cloud-server",
+  "/machines/garage-server",
   "/machines/workshop-server",
+  "/machines/add",
+  "/machines/add?machine=backup-server",
   "/automations",
   "/config",
   "/activity",
@@ -30,7 +34,10 @@ const paths = [
 async function check(page: Page, what: string, without: string[] = []) {
   // A colour in the middle of a transition has a contrast that nobody will ever see.
   await page.evaluate(() =>
-    Promise.all(document.getAnimations().map(({ finished }) => finished)),
+    // One that is cancelled is over too.
+    Promise.allSettled(
+      document.getAnimations().map(({ finished }) => finished),
+    ),
   );
   const { violations } = await new AxeBuilder({ page })
     .disableRules(without)
@@ -110,6 +117,23 @@ for (const theme of ["light", "dark"] as const) {
       await check(page, "changed settings");
       await page.getByRole("button", { name: "Show whole file" }).click();
       await check(page, "the whole file");
+
+      await page.goto("/machines/garage-server");
+      await page.getByRole("button", { name: /^sda/ }).click();
+      await expect(page.getByText("Serial number")).toBeVisible();
+      await check(page, "an open disk");
+      await page.goto("/machines/cloud-server");
+      await page.getByRole("button", { name: "What gets updated" }).click();
+      await check(page, "the list of system updates");
+      await page.getByRole("button", { name: "Restart machine" }).click();
+      await expect(page.getByRole("alertdialog")).toBeVisible();
+      await check(page, "the question before a restart");
+      await page.keyboard.press("Escape");
+      await page.goto("/machines/add");
+      await page.getByLabel("Name").fill("Garage server");
+      await page.getByRole("button", { name: "Make command" }).click();
+      await expect(page.getByRole("alert")).toBeVisible();
+      await check(page, "a name that is taken");
 
       if (isMobile) {
         await page.getByRole("button", { name: "More", exact: true }).click();

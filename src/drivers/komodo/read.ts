@@ -16,9 +16,17 @@ import { type ConfigNames, translateSync } from "./config.ts";
 import { composeFiles, type ConfigRepo, findUndeployed } from "./files.ts";
 import type { Labels } from "./labels.ts";
 
-export type MachineEntry = { id: string; name: string; komodoServer: string };
+export type MachineEntry = {
+  id: string;
+  name: string;
+  komodoServer: string;
+  /** It was added in the den, which also made its server in Komodo. */
+  joined?: true;
+};
 
 const statsInterval = 300_000;
+/** A machine that joins may need this long to download Komodo's program. */
+const arrivalTime = 15 * 60_000;
 const gib = 1024 ** 3;
 /** Without a limit Komodo gives 50 entries and doesn't say that there are more. */
 const all = { limit: 0 };
@@ -29,9 +37,16 @@ export function createReader(
   machines: MachineEntry[],
   /** Called when details of apps or machines arrive after a report that lacked them. */
   onNews: () => void,
-  /** Details that arrive within this time are in the first report, so that no name changes on screen. */
-  patienceMs = 3000,
-  repo?: ConfigRepo,
+  {
+    patienceMs = 3000,
+    repo,
+    watchesDisks,
+  }: {
+    /** Details that arrive within this time are in the first report, so that no name changes on screen. */
+    patienceMs?: number;
+    repo?: ConfigRepo;
+    watchesDisks?: (machineId: string) => boolean;
+  } = {},
 ) {
   let apps: KnownApp[] = [];
   let automations: Automation[] = [];
@@ -56,6 +71,10 @@ export function createReader(
   const crashedAt = new Map<string, number>();
   const stats = new Map<string, MachineStats>();
   const missingSince = new Map<string, string>();
+  /** The servers of machines that joined, once they have answered. */
+  const arrived = new Set<string>();
+  /** The machines that Komodo has known. */
+  const seen = new Set<string>();
 
   async function readApps(): Promise<DriverUpdate> {
     const [
@@ -103,6 +122,7 @@ export function createReader(
       ]),
     );
     world.crashing = findCrashing(world.containers);
+    const arriving = findArriving();
 
     apps = buildApps(world);
     appsByKomodoId.clear();
@@ -120,7 +140,7 @@ export function createReader(
     linkApps("stack", stacks);
     linkApps("deployment", deployments);
     return {
-      machines: describeMachines(),
+      machines: describeMachines(arriving),
       apps: apps.map(
         ({
           source: _source,
@@ -139,6 +159,8 @@ export function createReader(
         ...translateAlerts(alerts, {
           machines: machinesById(),
           apps: appsByKomodoId,
+          arriving,
+          watchesDisks,
         }),
       ],
       ...(repo && {
@@ -358,11 +380,29 @@ export function createReader(
     return byId;
   }
 
-  function describeMachines(): DriverUpdate["machines"] {
+  /**
+   * The den makes the server first, and then the machine connects to it. Until then the machine is on
+   * its way and not offline. Komodo doesn't say whether a server ever answered, but its id has its age.
+   */
+  function findArriving(): Set<string> {
+    const arriving = new Set<string>();
+    for (const [id, { joined }] of machinesById()) {
+      if (!joined || arrived.has(id)) continue;
+      const isOk = servers.some(
+        (server) => server.id === id && server.info.state === "Ok",
+      );
+      const madeAt = parseInt(id.slice(0, 8), 16) * 1000;
+      if (isOk) arrived.add(id);
+      else if (Date.now() - madeAt < arrivalTime) arriving.add(id);
+    }
+    return arriving;
+  }
+
+  function describeMachines(arriving: Set<string>): DriverUpdate["machines"] {
     const listed = machinesById();
     return servers.flatMap(({ id, info }) => {
       const machine = listed.get(id);
-      if (!machine) return [];
+      if (!machine || arriving.has(id)) return [];
       const online = info.state === "Ok";
       const now = online ? info.stats : undefined;
       const { disks, startedAt } = stats.get(id) ?? {};
@@ -379,11 +419,19 @@ export function createReader(
   }
 
   function missingMachines(): Alert[] {
-    return machines.flatMap(({ id, name, komodoServer }) => {
+    for (const id of seen) {
+      if (machines.some((machine) => machine.id === id)) continue;
+      seen.delete(id);
+      missingSince.delete(id);
+    }
+    return machines.flatMap(({ id, name, komodoServer, joined }) => {
       if (servers.some((server) => server.name === komodoServer)) {
+        seen.add(id);
         missingSince.delete(id);
         return [];
       }
+      // It has only just been added, or it joined without being able to run apps.
+      if (joined && !seen.has(id)) return [];
       const since = missingSince.get(id) ?? new Date().toISOString();
       missingSince.set(id, since);
       return {
@@ -392,7 +440,9 @@ export function createReader(
         machineId: id,
         level: "warning",
         title: `Komodo doesn't know ${name}`,
-        text: `It has no server called "${komodoServer}". Correct komodo_server in the machine list.`,
+        text: joined
+          ? "Someone deleted it there, so its apps are missing here. Remove it and add it again."
+          : `It has no server called "${komodoServer}". Correct komodo_server in the machine list.`,
         since,
       };
     });
@@ -467,6 +517,8 @@ export function createReader(
       checkedAt.set(sync, new Date().toISOString());
     },
     knownApps: () => apps,
+    /** Whether a machine that has just joined should connect to Komodo any moment. */
+    awaitsMachine: () => findArriving().size > 0,
     needAutomation(id: string) {
       if (!automations.some((automation) => automation.id === id))
         throw new Problem("This automation doesn't exist anymore.", 404);

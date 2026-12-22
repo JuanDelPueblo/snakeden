@@ -18,6 +18,10 @@ const registry = "127.0.0.1:25055";
 const clockImage = `${registry}/dentest-clock:latest`;
 const project = "dentest-komodo";
 const password = "only-for-tests";
+/** Where machines reach Komodo, as its settings say. */
+export const publicUrl = "http://192.0.2.7:9120";
+/** The network of Komodo, where it is called "core". */
+export const komodoNetwork = `${project}_default`;
 
 const infrastructure = `
 services:
@@ -38,6 +42,8 @@ services:
       KOMODO_DATABASE_ADDRESS: mongo:27017
       # Works without IPv6 too.
       KOMODO_BIND_IP: 0.0.0.0
+      # Nothing answers there. Tests only look at what Komodo says about it.
+      KOMODO_HOST: ${publicUrl}
       KOMODO_LOCAL_AUTH: "true"
       KOMODO_INIT_ADMIN_USERNAME: admin
       KOMODO_INIT_ADMIN_PASSWORD: ${password}

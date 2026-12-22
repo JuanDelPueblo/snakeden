@@ -4,6 +4,10 @@ COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --ignore-scripts
 COPY . .
 RUN bun run build
+# The program for the machines. Without the secret, as in a pull request, it isn't signed.
+RUN --mount=type=secret,id=helper_release_key \
+  HELPER_RELEASE_KEY="$(cat /run/secrets/helper_release_key 2>/dev/null || true)" \
+  bun scripts/build-helper.ts
 
 FROM oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645
 LABEL org.opencontainers.image.source=https://github.com/JuanDelPueblo/snakeden

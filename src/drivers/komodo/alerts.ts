@@ -8,6 +8,9 @@ type Names = {
   machines: Map<string, { id: string; name: string }>;
   /** By the id of a Komodo stack or deployment. */
   apps: Map<string, Pick<App, "id" | "name" | "services" | "links">>;
+  /** The ids of servers whose program is only just being installed. */
+  arriving?: Set<string>;
+  watchesDisks?: (machineId: string) => boolean;
 };
 
 /** Translates Komodo's open alerts. Those about servers outside the machine list are left out. */
@@ -20,12 +23,17 @@ export function translateAlerts(alerts: Types.Alert[], names: Names): Alert[] {
       alert.target.type === "Server" ? alert.target.id : data.server_id;
     const machine = serverId ? names.machines.get(serverId) : undefined;
     if (serverId && !machine) return [];
+    const { type } = alert.data;
+    if (type === "ServerUnreachable" && names.arriving?.has(serverId!)) {
+      return [];
+    }
+    if (type === "ServerDisk" && names.watchesDisks?.(machine!.id)) return [];
     return {
       id: `komodo/${alert._id?.$oid}`,
       source: "komodo",
       machineId: machine?.id,
       appId: names.apps.get(alert.target.id)?.id,
-      ...(alert.data.type === "ServerUnreachable" && { offline: true }),
+      ...(type === "ServerUnreachable" && { offline: true }),
       level: alert.level === "CRITICAL" ? "critical" : "warning",
       since: new Date(alert.ts).toISOString(),
       ...describe(alert, machine?.name ?? "A machine", names),

@@ -1,0 +1,165 @@
+import type { Alert, Level, Pool, Usage } from "../../core/types.ts";
+import type { DiskReport, Report } from "../../helper/protocol.ts";
+
+type Found = Omit<Alert, "id" | "source" | "machineId" | "since"> & {
+  key: string;
+  since?: string;
+};
+
+const gigabyte = 1e9;
+const restartWaitsMs = 7 * 24 * 60 * 60 * 1000;
+const mostAlerts = 20;
+const order: Record<Level, number> = { critical: 0, warning: 1, info: 2 };
+
+/**
+ * Finds what is wrong in the reports of one machine. It remembers what was wrong before, so that a value
+ * at the edge doesn't make an alert come and go.
+ */
+export function alertsOf(
+  source: string,
+  machine: { id: string; name: string },
+): (report: Report, pools: Pool[], isCopied: boolean) => Alert[] {
+  let before = new Map<string, { level: Level; since: string }>();
+
+  return (report, pools, isCopied) => {
+    const now = new Date();
+    const levelBefore = (key: string) => before.get(key)?.level;
+    const { name } = machine;
+    const found: Found[] = [];
+
+    if (isCopied) {
+      found.push({
+        key: "copied",
+        level: "warning",
+        title: copiedTitle(name),
+        text: copiedAdvice,
+      });
+    }
+    for (const disk of report.disks) {
+      if (disk.condition === "failing") {
+        found.push({
+          key: `failing/${disk.id}`,
+          level: "critical",
+          isAboutStorage: true,
+          title: `Disk ${disk.name} in ${name} is failing`,
+          text: disk.problem ?? "Copy its data and replace it.",
+        });
+      }
+      const key = `hot/${disk.id}`;
+      const level = heatLevel(disk, levelBefore(key));
+      if (level) {
+        found.push({
+          key,
+          level,
+          title: `Disk ${disk.name} in ${name} is too hot`,
+          text: "Check its fan and the air around it.",
+        });
+      }
+    }
+    for (const { path, usage, readOnly } of ownSpaces(report)) {
+      const key = `full/${path}`;
+      const level = readOnly ? undefined : spaceLevel(usage, levelBefore(key));
+      if (level) {
+        found.push({
+          key,
+          level,
+          title:
+            path === "/"
+              ? `${name} is almost out of space`
+              : `${path} on ${name} is almost full`,
+          text: "Delete what you don't need there.",
+        });
+      }
+    }
+    const since = report.restartNeededSince;
+    if (since && now.getTime() - Date.parse(since) >= restartWaitsMs) {
+      found.push({
+        key: "restart",
+        level: "warning",
+        title: `${name} needs a restart`,
+        text: "Some updates only work after that.",
+        since,
+      });
+    }
+    for (const pool of pools) {
+      if (pool.condition === "healthy") continue;
+      const isUrgent =
+        pool.condition === "failed" ||
+        (pool.condition === "degraded" && pool.toleratesFailures === 0);
+      found.push({
+        key: `pool/${pool.name}`,
+        level: isUrgent ? "critical" : "warning",
+        isAboutStorage: true,
+        poolId: pool.id,
+        title: pool.problem ?? `Pool ${pool.name} has a problem`,
+        text: pool.advice,
+      });
+    }
+
+    // `since` belongs to the problem, also when it gets worse.
+    const known = before;
+    const sinceOf = ({ key, since }: Found) =>
+      since ?? known.get(key)?.since ?? now.toISOString();
+    before = new Map(
+      found.map((one) => [one.key, { level: one.level, since: sinceOf(one) }]),
+    );
+    return found
+      .toSorted((a, b) => order[a.level] - order[b.level])
+      .slice(0, mostAlerts)
+      .map(({ key, ...alert }) => ({
+        ...alert,
+        id: `${source}/${key}`,
+        source,
+        machineId: machine.id,
+        since: before.get(key)!.since,
+      }));
+  };
+}
+
+export const copiedTitle = (name: string) =>
+  `Two copies of ${name} are running`;
+export const copiedAdvice =
+  "On the copy, run the command from “Add machine” with a new name.";
+
+function heatLevel(
+  { temperatureC, hottestC, kind }: DiskReport,
+  before: Level | undefined,
+): Level | undefined {
+  if (temperatureC === undefined) return undefined;
+  // Some disks answer with 0 when they don't know it.
+  const isKnown = hottestC !== undefined && hottestC >= 40;
+  const limit = isKnown ? hottestC : kind === "hdd" ? 55 : 70;
+  const isAbove = (value: number, wasAbove: boolean) =>
+    temperatureC > (wasAbove ? value - 5 : value);
+  if (isAbove(limit + 10, before === "critical")) return "critical";
+  return isAbove(limit, before !== undefined) ? "warning" : undefined;
+}
+
+/** Folders that share the space of one disk or pool all show the same numbers, and count once. */
+function ownSpaces({ fileSystems }: Report): Report["fileSystems"] {
+  const spaces = new Map<string, Report["fileSystems"][number]>();
+  for (const one of fileSystems.toSorted(
+    (a, b) => a.path.length - b.path.length,
+  )) {
+    const { usedBytes, totalBytes } = one.usage;
+    const key = `${usedBytes} ${totalBytes}`;
+    if (!spaces.has(key)) spaces.set(key, one);
+  }
+  return [...spaces.values()];
+}
+
+function spaceLevel(
+  { usedBytes, totalBytes }: Usage,
+  before: Level | undefined,
+): Level | undefined {
+  if (totalBytes === 0) return undefined;
+  const free = totalBytes - usedBytes;
+  const isBelow = (part: number, gigabytes: number, wasBelow: boolean) => {
+    const room = wasBelow ? 1.2 : 1;
+    return (
+      free < part * room * totalBytes && free < gigabytes * room * gigabyte
+    );
+  };
+  if (isBelow(0.05, 10, before === "critical")) return "critical";
+  return isBelow(0.1, 50, before !== undefined) ? "warning" : undefined;
+}

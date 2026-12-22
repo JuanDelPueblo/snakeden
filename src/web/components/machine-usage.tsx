@@ -1,11 +1,13 @@
 import { cn } from "cn";
-import type { Machine } from "@/core/types.ts";
+import type { Machine, Usage } from "@/core/types.ts";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
+import { share } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 
 /**
  * How busy a machine is and how full its storage is, as many next to each other as fit. Its pools take
- * the place of its disks, because they are the same space. Nothing when nobody knows any of it.
+ * the place of its disks, because they are the same space. Where the pools have a place of their own, the
+ * file systems that the machine itself reports are here. Nothing when nobody knows any of it.
  */
 export function MachineUsage({
   machine,
@@ -17,10 +19,17 @@ export function MachineUsage({
   withPools?: boolean;
   className?: string;
 }) {
-  const { id, online, cpuUse, memory, disks = [] } = machine;
+  const { id, online, cpuUse, memory, disks = [], system } = machine;
   const pools = useDen("pools")?.filter((pool) => pool.machineId === id) ?? [];
   const isBusyKnown = online !== false;
-  const storage = pools.length === 0 ? disks : withPools ? pools : [];
+  const storage: { name: string; usage: Usage; readOnly?: boolean }[] =
+    !withPools && system
+      ? system.fileSystems.map(({ path, ...rest }) => ({ name: path, ...rest }))
+      : pools.length === 0
+        ? disks
+        : withPools
+          ? pools
+          : [];
   if (
     storage.length === 0 &&
     !(isBusyKnown && (cpuUse !== undefined || memory))
@@ -39,9 +48,18 @@ export function MachineUsage({
         <UsageBar label="Processor" value={cpuUse} />
       )}
       {isBusyKnown && memory && <UsageBar label="Memory" memory={memory} />}
-      {storage.map(({ name, usage }) => (
-        <UsageBar key={name} label={name} usage={usage} />
-      ))}
+      {storage.map(({ name, usage, readOnly }) =>
+        // One that nothing can write to is often full, which is no problem.
+        readOnly ? (
+          <UsageBar
+            key={name}
+            label={`${name} (read-only)`}
+            value={share(usage)}
+          />
+        ) : (
+          <UsageBar key={name} label={name} usage={usage} />
+        ),
+      )}
     </div>
   );
 }

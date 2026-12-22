@@ -1,9 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
 import type { Client } from "./api.ts";
 import type { ConfigRepo } from "./files.ts";
-import { createReader } from "./read.ts";
+import { createReader, type MachineEntry } from "./read.ts";
 
-const machines = [
+const machines: MachineEntry[] = [
   { id: "home-server", name: "Home server", komodoServer: "home" },
 ];
 const patienceMs = 20;
@@ -13,6 +13,7 @@ function setUp(
   inspect: (name: string) => Promise<Record<string, string>>,
   more: Record<string, () => unknown> = {},
   repo?: ConfigRepo,
+  watchesDisks?: (machineId: string) => boolean,
 ) {
   const ids: Record<string, string> = { films: "1", music: "2" };
   const containers = () =>
@@ -55,7 +56,11 @@ function setUp(
     },
   } as unknown as Client;
   let news = 0;
-  const reader = createReader(client, machines, () => news++, patienceMs, repo);
+  const reader = createReader(client, machines, () => news++, {
+    patienceMs,
+    repo,
+    watchesDisks,
+  });
   const app = async (id: string) =>
     (await reader.apps()).apps?.find((one) => one.id === `home-server/${id}`);
   return { ids, asked, app, reader, news: () => news };
@@ -256,4 +261,106 @@ test("a file that an app on an unlisted machine uses too has two owners", async 
     { appId: "home-server/films", files },
     { appId: "films-attic-id", files },
   ]);
+});
+
+test("a machine comes and goes with its apps and alerts", async () => {
+  const attic: MachineEntry = {
+    id: "attic",
+    name: "Attic",
+    komodoServer: "attic",
+    joined: true,
+  };
+  // Komodo's ids begin with the time at which something was made.
+  const s2 = `${Math.floor(Date.now() / 1000).toString(16)}0123456789abcdef`;
+  type State = { id: string; name: string; info: { state: string } };
+  const home = { id: "s1", name: "home", info: { state: "Ok" } };
+  let servers: State[] = [home];
+  const stack = (name: string, server_id: string) => ({
+    id: name,
+    name,
+    info: { server_id, swarm_id: "", state: "unknown", services: [] },
+  });
+  const { reader } = setUp(async () => ({}), {
+    ListServers: () => servers,
+    ListStacks: () => [stack("films", "s1"), stack("backup", s2)],
+    ListAlerts: () => ({
+      alerts: servers.some(({ info }) => info.state !== "Ok")
+        ? [
+            {
+              _id: { $oid: "a1" },
+              ts: 0,
+              level: "CRITICAL",
+              target: { type: "Server", id: s2 },
+              data: { type: "ServerUnreachable", data: { id: s2 } },
+            },
+          ]
+        : [],
+    }),
+    ListFullResourceSyncs: () => [],
+  });
+  const look = async () => {
+    const { machines, apps, alerts } = await reader.apps();
+    return {
+      machines: machines?.map(({ id, online }) => `${id} ${online}`),
+      apps: apps
+        ?.filter(({ machineId }) => machineId === "attic")
+        .map(({ id }) => id),
+      alerts: alerts?.map(({ title }) => title),
+    };
+  };
+  const onlyHome = { machines: ["home-server true"], apps: [], alerts: [] };
+  expect(await look()).toEqual(onlyHome);
+
+  try {
+    // The den knows it a moment before Komodo does.
+    machines.push(attic);
+    expect(await look()).toEqual(onlyHome);
+    // Its program still has to be downloaded, so it isn't offline.
+    const server = { id: s2, name: "attic", info: { state: "NotOk" } };
+    servers = [home, server];
+    expect(await look()).toEqual({ ...onlyHome, apps: ["attic/backup"] });
+    expect(reader.awaitsMachine()).toBe(true);
+    server.info = { state: "Ok" };
+    expect((await look()).machines).toContain("attic true");
+    expect(reader.awaitsMachine()).toBe(false);
+    server.info = { state: "NotOk" };
+    expect(await look()).toMatchObject({
+      machines: ["home-server true", "attic false"],
+      alerts: ["Attic is offline"],
+    });
+    servers = [home];
+    expect((await look()).alerts).toEqual(["Komodo doesn't know Attic"]);
+    servers = [home, server];
+    machines.pop();
+    expect(await look()).toEqual(onlyHome);
+  } finally {
+    if (machines.at(-1) === attic) machines.pop();
+  }
+});
+
+test("a full disk is reported once when something else watches the disks", async () => {
+  let watched = false;
+  const { reader } = setUp(
+    async () => ({}),
+    {
+      ListAlerts: () => ({
+        alerts: [
+          {
+            _id: { $oid: "a1" },
+            ts: 0,
+            level: "WARNING",
+            target: { type: "Server", id: "s1" },
+            data: { type: "ServerDisk", data: { used_gb: 9, total_gb: 10 } },
+          },
+        ],
+      }),
+    },
+    undefined,
+    (id) => watched && id === "home-server",
+  );
+  const titles = async () =>
+    (await reader.apps()).alerts?.map(({ title }) => title);
+  expect(await titles()).toEqual(["The disk in Home server is 90% full"]);
+  watched = true;
+  expect(await titles()).toEqual([]);
 });

@@ -1,0 +1,267 @@
+import {
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  type KeyObject,
+} from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmdirSync,
+  rmSync,
+} from "node:fs";
+import { join } from "node:path";
+import type { KomodoAccess } from "./protocol.ts";
+import { writeSafely } from "./store.ts";
+import { HelperProblem } from "./system.ts";
+
+/** What this file needs from the machine. Only tests change it. */
+export type Place = {
+  /** Everything of Komodo. Docker opens the files of an app at the same path as Periphery. */
+  root: string;
+  container: string;
+  /** Secrets of apps that aren't in Git. Only root can open it. */
+  secrets: string;
+  /** Holds the certificate of an authority of one's own. */
+  certificates: string;
+  /** How long Periphery may take to reach Komodo. */
+  patienceMs: number;
+  /** Tests run where the Komodo that they test has its own Periphery. */
+  besideOthers?: true;
+};
+const machine: Place = {
+  root: "/etc/komodo",
+  container: "snakeden-periphery",
+  secrets: "/etc/snakeden/secrets/apps",
+  certificates: "/usr/local/share/ca-certificates",
+  patienceMs: 60_000,
+};
+
+const image = "ghcr.io/moghtech/komodo-periphery";
+/** Marks the container as one that this program made and may remove. */
+const label = "snakeden.periphery";
+const socket = "/var/run/docker.sock";
+
+/** The keys have a folder of their own, because another Periphery may use the usual one. */
+const filesIn = ({ root }: Place) => {
+  const folder = join(root, "snakeden");
+  return {
+    folder,
+    key: join(folder, "periphery.key"),
+    core: join(folder, "core.pub"),
+  };
+};
+
+/**
+ * The public half of Periphery's key. Komodo changes the pair from time to time and writes the new one to
+ * the same file, so the file is always right.
+ */
+export async function peripheryKey(place = machine): Promise<string> {
+  const { key } = filesIn(place);
+  const known = readPublicKey(key);
+  if (known) return known;
+  const { publicKey, privateKey } = generateKeyPairSync("x25519");
+  writeSafely(
+    key,
+    privateKey.export({ format: "pem", type: "pkcs8" }) as string,
+  );
+  return inBase64(publicKey);
+}
+
+function readPublicKey(path: string): string | undefined {
+  try {
+    const key = createPrivateKey(readFileSync(path, "utf8"));
+    return key.asymmetricKeyType === "x25519"
+      ? inBase64(createPublicKey(key))
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const inBase64 = (key: KeyObject) =>
+  key.export({ format: "der", type: "spki" }).toString("base64");
+
+/**
+ * Starts Periphery, which connects to Komodo and listens on no port. It replaces the one from before, so
+ * whoever updates Komodo can call it again with the same access and another `version`. It isn't part of a
+ * Compose project, so it doesn't show up as an app.
+ */
+export async function startPeriphery(
+  { coreUrl, version, server, corePublicKey }: KomodoAccess,
+  place = machine,
+): Promise<void> {
+  if (!Bun.which("docker") || !existsSync(socket)) {
+    throw new HelperProblem("Docker isn't installed or isn't running.");
+  }
+  if (!place.besideOthers) await refuseAnother(place);
+
+  const { key, core } = filesIn(place);
+  writeSafely(
+    core,
+    `-----BEGIN PUBLIC KEY-----\n${corePublicKey}\n-----END PUBLIC KEY-----\n`,
+  );
+  mkdirSync(place.secrets, { recursive: true, mode: 0o700 });
+  mkdirSync(place.certificates, { recursive: true });
+
+  const wanted = `${image}:${version}`;
+  if (!(await docker("image", "inspect", wanted)).ok) {
+    console.log(`Downloading Periphery ${version}`);
+    needed(
+      await docker("pull", "--quiet", wanted),
+      `Couldn't download Periphery ${version}.`,
+    );
+  }
+  await removeContainer(place);
+  const settings = {
+    PERIPHERY_CORE_ADDRESS: coreUrl,
+    PERIPHERY_CONNECT_AS: server,
+    PERIPHERY_SERVER_ENABLED: "false",
+    PERIPHERY_ROOT_DIRECTORY: place.root,
+    PERIPHERY_PRIVATE_KEY: `file:${key}`,
+    PERIPHERY_CORE_PUBLIC_KEYS: `file:${core}`,
+    // In a container, this is the disk that holds the data of the apps.
+    PERIPHERY_INCLUDE_DISK_MOUNTS: "/etc/hostname",
+  };
+  const volumes = [
+    `${socket}:/var/run/docker.sock`,
+    "/proc:/proc",
+    `${place.root}:${place.root}`,
+    `${place.secrets}:${place.secrets}:ro`,
+    `${place.certificates}:/usr/local/share/ca-certificates:ro`,
+  ];
+  needed(
+    await docker(
+      "run",
+      "--detach",
+      `--name=${place.container}`,
+      `--label=${label}=${version}`,
+      "--init",
+      "--restart=unless-stopped",
+      ...Object.entries(settings).map(
+        ([name, value]) => `--env=${name}=${value}`,
+      ),
+      ...volumes.map((volume) => `--volume=${volume}`),
+      wanted,
+    ),
+    "Couldn't start Periphery.",
+  );
+  await waitUntilConnected(coreUrl, place);
+}
+
+/** Docker, the apps and their files stay. */
+export async function removePeriphery(place = machine): Promise<void> {
+  if (Bun.which("docker")) {
+    const used = await removeContainer(place);
+    // It takes much space, and nothing else needs it. It stays when that isn't true.
+    if (used) await docker("image", "rm", used);
+  }
+  rmSync(filesIn(place).folder, { recursive: true, force: true });
+  const keys = join(place.root, "keys");
+  // Periphery notes there what it knows about the key of Komodo.
+  rmSync(join(keys, "core.pq"), { force: true });
+  try {
+    rmdirSync(keys);
+  } catch {
+    // It doesn't exist, or belongs to something else too.
+  }
+}
+
+/** Returns the image that it used, or undefined when there was no container. */
+async function removeContainer({
+  container,
+}: Place): Promise<string | undefined> {
+  const list = needed(
+    await docker(
+      "ps",
+      "--all",
+      `--filter=name=^/${container}$`,
+      `--filter=label=${label}`,
+      "--format={{.Image}}",
+    ),
+    "Couldn't ask Docker for Periphery.",
+  );
+  if (!list) return undefined;
+  needed(await docker("rm", "--force", container), "Couldn't stop Periphery.");
+  return list;
+}
+
+/** Two would fight over the same files, and only its owner knows what the other one is for. */
+async function refuseAnother({ container }: Place): Promise<void> {
+  const list = needed(
+    await docker(
+      "ps",
+      "--all",
+      `--format={{.Names}}\t{{.Image}}\t{{.Label "${label}"}}`,
+    ),
+    "Couldn't ask Docker for its containers.",
+  );
+  const other = list
+    .split("\n")
+    .map((line) => line.split("\t"))
+    .find(
+      ([name, used, mark]) =>
+        !mark && (name === container || used?.includes("komodo-periphery")),
+    );
+  if (other) {
+    throw new HelperProblem(
+      `This machine already has a Periphery in the container ${other[0]}. Remove it first if you don't need it.`,
+    );
+  }
+  const unit = "periphery.service";
+  if (
+    Bun.which("systemctl") &&
+    (await run("systemctl", "is-active", unit)).ok
+  ) {
+    throw new HelperProblem(
+      `This machine already has a Periphery that runs as ${unit}. Remove it first if you don't need it.`,
+    );
+  }
+}
+
+/** Without this, a wrong address or certificate would only show as a machine without apps. */
+async function waitUntilConnected(
+  coreUrl: string,
+  { container, patienceMs }: Place,
+) {
+  const end = performance.now() + patienceMs;
+  for (;;) {
+    const { out, error } = await docker("logs", "--tail=50", container);
+    const lines = Bun.stripANSI(out + error).split("\n");
+    if (lines.some((line) => line.includes("Logged in to Komodo Core"))) return;
+    if (performance.now() > end) {
+      const reason = lines.findLast((line) => /\b(WARN|ERROR)\b/.test(line));
+      const said = reason?.replace(/^\S+\s+(WARN|ERROR)\s+/, "").slice(0, 300);
+      throw new HelperProblem(
+        `Periphery can't connect to Komodo at ${coreUrl}. ${said ? `It says: ${said}` : `See "docker logs ${container}".`}`,
+      );
+    }
+    await Bun.sleep(500);
+  }
+}
+
+type Result = { ok: boolean; out: string; error: string };
+
+const docker = (...options: string[]) => run("docker", ...options);
+
+async function run(...command: string[]): Promise<Result> {
+  const child = Bun.spawn(command, {
+    stdin: "ignore",
+    stderr: "pipe",
+    env: { ...process.env, LC_ALL: "C" },
+  });
+  const [out, error, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  return { ok: code === 0, out: out.trim(), error: error.trim() };
+}
+
+function needed({ ok, out, error }: Result, problem: string): string {
+  if (ok) return out;
+  // Docker's last line can be a hint about its help.
+  const reason = error.split("\n").find((line) => line.trim()) ?? "";
+  throw new HelperProblem(`${problem} ${reason}`.trim());
+}

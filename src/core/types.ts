@@ -41,6 +41,8 @@ export type MachineSystem = {
   updates?: SystemUpdates;
   /** Since when a restart is needed, as an ISO date. */
   restartNeededSince?: string;
+  /** The whole system is one image, so an update is a new version of it and starts with a restart. */
+  isImage?: true;
   /** The system before the last update, when the machine can go back to it. */
   previous?: { id: string; name: string };
   /** The den has a newer helper for it. */

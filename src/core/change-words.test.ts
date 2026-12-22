@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { describeChange } from "./change-words.ts";
+import { describeChange, describeChangeHere } from "./change-words.ts";
 import type { Operation } from "./types.ts";
 
 const operation = (
@@ -46,5 +46,63 @@ test("every kind of change ends in a sentence that names it as it is spelled", (
     "Changed the settings of Wiki",
     "Couldn't change the settings of Wiki",
     "Changing the settings of Wiki didn't finish",
+  ]);
+});
+
+test("a change to a machine reads naturally however it ends", () => {
+  const all = (["running", "succeeded", "failed", "interrupted"] as const).map(
+    (status) =>
+      [
+        "Install updates on",
+        "Go back to the previous system on",
+        "Update SnakeDen's program on",
+        "Restart",
+        "Remove",
+      ].map((title, index) => ({
+        ...operation(`${title} Home server`, "Home server", status),
+        action: [
+          "install-updates",
+          "go-back",
+          "update-helper",
+          "restart",
+          "remove",
+        ][index]!,
+      })),
+  );
+  expect(all.map((some) => some.map(describeChange))).toEqual([
+    [
+      "Installing updates on Home server",
+      "Going back to the previous system on Home server",
+      "Updating SnakeDen's program on Home server",
+      "Restarting Home server",
+      "Removing Home server",
+    ],
+    [
+      "Installed updates on Home server",
+      "Went back to the previous system on Home server",
+      "Updated SnakeDen's program on Home server",
+      "Home server restarted",
+      "Home server removed",
+    ],
+    [
+      "Couldn't install updates on Home server",
+      "Couldn't go back to the previous system on Home server",
+      "Couldn't update SnakeDen's program on Home server",
+      "Couldn't restart Home server",
+      "Couldn't remove Home server",
+    ],
+    [
+      "Installing updates on Home server didn't finish",
+      "Going back to the previous system on Home server didn't finish",
+      "Updating SnakeDen's program on Home server didn't finish",
+      "Restarting Home server didn't finish",
+      "Removing Home server didn't finish",
+    ],
+  ]);
+  expect(all.map((some) => describeChangeHere(some[0]!))).toEqual([
+    "Installing updates",
+    "Installed updates",
+    "Couldn't install updates",
+    "Installing updates didn't finish",
   ]);
 });

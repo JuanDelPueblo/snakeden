@@ -23,6 +23,7 @@ type Screen = () => Promise<{ default: ComponentType }>;
 const screens: Record<string, Screen> = {
   "/": () => import("@/features/home/screen.tsx"),
   "/machines": () => import("@/features/machines/list-screen.tsx"),
+  "/machines/add": () => import("@/features/machines/add-screen.tsx"),
   "/machines/:machine": () => import("@/features/machines/screen.tsx"),
   "/apps": () => import("@/features/apps/list-screen.tsx"),
   "/apps/:machine/:name": () => import("@/features/apps/app-screen.tsx"),

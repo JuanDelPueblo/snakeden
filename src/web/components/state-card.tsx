@@ -4,14 +4,18 @@ import { Facts } from "@/web/components/facts.tsx";
 import { OperationProgress } from "@/web/components/operation-progress.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 
-/** How an app or a VM is, what can be done with it, what is being done, and a few facts. */
+/** How an app, a VM or the system of a machine is, what can be done with it, what is being done, and a few facts. */
 export function StateCard({
+  title = "State",
+  description,
   state,
   actions,
   note,
   operation,
   facts,
 }: {
+  title?: string;
+  description?: ReactNode;
   /** One or more `StateBadge`. */
   state: ReactNode;
   /** Buttons. */
@@ -24,7 +28,7 @@ export function StateCard({
   facts: ReactNode;
 }) {
   return (
-    <SectionCard title="State">
+    <SectionCard title={title} description={description}>
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">

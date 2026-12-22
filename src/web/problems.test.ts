@@ -210,3 +210,36 @@ test("the title of an app with trouble names the part that causes it", () => {
     "Media is only partly running",
   );
 });
+
+test("a machine that someone restarts isn't a problem, and neither is what follows", () => {
+  const restart: Operation = {
+    id: "1",
+    action: "restart",
+    title: "Restart home",
+    target: { kind: "machine", id: "home", name: "home" },
+    status: "running",
+    steps: [],
+    startedAt: "2026-05-02T00:00:00.000Z",
+  };
+  const state = {
+    machines: [machine("home", false)],
+    apps: [app("home", "one", "unhealthy")],
+  };
+  expect(titles({ ...state, operations: [restart] })).toEqual([]);
+  expect(
+    titles({ ...state, operations: [{ ...restart, status: "failed" }] }),
+  ).toEqual(["home is offline"]);
+});
+
+test("a disk problem leads to the page that shows the disk", () => {
+  const alerts = [
+    alert("failing", { machineId: "home", isAboutStorage: true }),
+  ];
+  const system = { name: "", bootId: "", disks: [], fileSystems: [] };
+  const hrefs = (one: Machine) =>
+    findProblems({ alerts, machines: [one] }).map(({ href }) => href);
+  expect(hrefs(machine("home", true))).toEqual(["/storage"]);
+  expect(hrefs({ ...machine("home", true), system })).toEqual([
+    "/machines/home",
+  ]);
+});

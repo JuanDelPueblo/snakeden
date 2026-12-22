@@ -59,8 +59,19 @@ export function findProblems({
 
   // What takes the place of other entries comes first.
   const found: FoundProblem[] = [];
+  /** Someone wanted these to go away for a moment. If it takes too long, the change says so. */
+  const restarting = new Set(
+    operations
+      .filter(
+        ({ status, action, target }) =>
+          status === "running" &&
+          action === "restart" &&
+          target.kind === "machine",
+      )
+      .map(({ target }) => target.id),
+  );
   for (const { id, name } of machines) {
-    if (!offline.has(id)) continue;
+    if (!offline.has(id) || restarting.has(id)) continue;
     const alert = offline.get(id);
     found.push({
       id: `offline ${id}`,
@@ -88,6 +99,9 @@ export function findProblems({
     });
   }
 
+  /** Such a machine shows its disks and file systems on its own page. */
+  const hasOwnDisks = (machineId?: string) =>
+    machines.some(({ id, system }) => id === machineId && system);
   const others: FoundProblem[] = [];
   /** The apps and pools that already have an entry. */
   const covered = new Set<string>();
@@ -115,7 +129,7 @@ export function findProblems({
         ? appPath(app.id)
         : pool
           ? poolPath(pool.id)
-          : alert.isAboutStorage
+          : alert.isAboutStorage && !hasOwnDisks(machineId)
             ? "/storage"
             : machineId && machines.some((one) => one.id === machineId)
               ? machinePath(machineId)

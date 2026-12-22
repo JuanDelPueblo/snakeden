@@ -1,5 +1,6 @@
 import type { Den } from "./den.ts";
 import type { Progress } from "./drivers.ts";
+import type { App } from "./types.ts";
 
 /** What the den can do with the machines themselves. Without a helper on a machine, most of it isn't possible. */
 export interface MachineCare {
@@ -37,6 +38,10 @@ export interface MachineCare {
   /** Only for a machine that was added here. Whoever calls it has made sure that no app runs there. */
   remove(id: string, progress: Progress): Promise<void>;
 }
+
+/** Whether a restart of its machine stops this app. The question before it and the den count the same. */
+export const isUp = ({ state }: Pick<App, "state">) =>
+  state !== "stopped" && state !== "unknown";
 
 export type Invitation = {
   /** The id that the machine will have. */

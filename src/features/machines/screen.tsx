@@ -1,5 +1,10 @@
-import { BoxesIcon, HardDriveIcon, MonitorIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import {
+  BoxesIcon,
+  HardDriveIcon,
+  MonitorIcon,
+  ServerCogIcon,
+} from "lucide-react";
+import { type ReactNode, useEffect } from "react";
 import { useParams } from "wouter";
 import type { App, Machine, Pool, Vm } from "@/core/types.ts";
 import { describeApp } from "@/web/apps.ts";
@@ -10,16 +15,24 @@ import { EmptyState, LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
 import { NoneLoaded } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { ProblemList } from "@/web/components/problem-list.tsx";
+import { RecentChanges } from "@/web/components/recent-changes.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
-import { SectionCard } from "@/web/components/section-card.tsx";
+import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { formatVmSize } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
+import { leaveTo } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
-import { appPath, machinePath, poolPath, vmPath } from "@/web/paths.ts";
+import {
+  appPath,
+  machinePath,
+  machineSetupPath,
+  poolPath,
+  vmPath,
+} from "@/web/paths.ts";
 import {
   type Outdated,
   poolLevel,
@@ -27,7 +40,11 @@ import {
   useOutdated,
   useProblems,
 } from "@/web/problems.ts";
+import { DisksCard } from "./disks-card.tsx";
+import { RemoveCard } from "./remove-card.tsx";
 import { MachineSummary, offlineProblem } from "./summary.tsx";
+import { SystemCard } from "./system-card.tsx";
+import { UpdatesCard } from "./updates-card.tsx";
 
 export default function MachineScreen() {
   const { machine: id } = useParams<{ machine: string }>();
@@ -39,8 +56,25 @@ export default function MachineScreen() {
   const allProblems = useProblems();
   const outdated = useOutdated(id);
 
+  const removal = useDen("operations")?.find(
+    ({ target, action }) =>
+      target.kind === "machine" && target.id === id && action === "remove",
+  );
+
   const machine = machines?.find((one) => one.id === id);
-  if (machines && !machine) return <NotFoundScreen title="Machine not found" />;
+  const isGone = machines !== undefined && !machine;
+  const wasRemoved = isGone && removal?.status === "succeeded";
+  useEffect(() => {
+    if (wasRemoved) leaveTo("/machines");
+  }, [wasRemoved]);
+  if (isGone && !wasRemoved && removal?.status !== "running") {
+    return (
+      <NotFoundScreen
+        title="Machine not found"
+        back={{ href: "/machines", label: "Go to Machines" }}
+      />
+    );
+  }
 
   const isHere = (one: { machineId?: string }) => one.machineId === id;
   // The line below the name says already that the machine is offline.
@@ -50,8 +84,13 @@ export default function MachineScreen() {
   const ownPools = pools?.filter(isHere) ?? [];
   const news = alerts?.filter((one) => one.level === "info" && isHere(one));
   const isOffline = machine?.online === false;
+  const system = machine?.system;
   // Storage and VMs come from a system of their own, which can fail while the machine runs.
   const seen = outdated && lastSeen(outdated);
+
+  const inUse = machine && (
+    <InUse machine={machine} hasPools={ownPools.length > 0} />
+  );
 
   return (
     <>
@@ -75,7 +114,16 @@ export default function MachineScreen() {
           ))}
           <div className="grid items-start gap-4 lg:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-4">
-              <InUse machine={machine} hasPools={ownPools.length > 0} />
+              {system && (
+                <>
+                  <SystemCard machine={machine} system={system} seen={seen} />
+                  <UpdatesCard machine={machine} system={system} seen={seen} />
+                </>
+              )}
+              {!system && inUse}
+              {system && (
+                <DisksCard machine={machine} disks={system.disks} seen={seen} />
+              )}
               <Pools pools={ownPools} seen={seen} />
               <Vms
                 vms={vms?.filter(isHere) ?? []}
@@ -83,8 +131,33 @@ export default function MachineScreen() {
                 outdated={outdated}
               />
             </div>
-            <Apps apps={apps?.filter(isHere)} isOffline={isOffline} />
+            <div className="flex min-w-0 flex-col gap-4">
+              {system && inUse}
+              <Apps apps={apps?.filter(isHere)} isOffline={isOffline} />
+              {(system || machine.joined) && (
+                <RecentChanges kind="machine" id={id} />
+              )}
+            </div>
           </div>
+          {/* Nobody can type a command on a machine that is off. */}
+          {machine.canGetHelper && !isOffline && (
+            <Card>
+              <List>
+                <ListRow
+                  href={machineSetupPath(id)}
+                  icon={
+                    <ServerCogIcon
+                      aria-hidden
+                      className="size-5 shrink-0 text-muted-foreground"
+                    />
+                  }
+                  title="Show disks and system updates"
+                  detail="Takes one command on the machine"
+                />
+              </List>
+            </Card>
+          )}
+          {machine.joined && <RemoveCard machine={machine} />}
         </div>
       )}
     </>
@@ -96,10 +169,13 @@ const lastSeen = ({ seenAt }: Outdated) => (
 );
 
 function InUse({ machine, hasPools }: { machine: Machine; hasPools: boolean }) {
-  const { online, cpuUse, memory, disks = [] } = machine;
+  const { online, cpuUse, memory, disks = [], system } = machine;
+  const hasStorage = system
+    ? system.fileSystems.length > 0
+    : !hasPools && disks.length > 0;
   const isOld = online === false;
   const isKnown = !isOld && (cpuUse !== undefined || memory !== undefined);
-  if (!isKnown && (hasPools || disks.length === 0)) return null;
+  if (!isKnown && !hasStorage) return null;
   return (
     <SectionCard
       title="In use"

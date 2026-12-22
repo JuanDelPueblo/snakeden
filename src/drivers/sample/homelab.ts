@@ -10,8 +10,10 @@ import type {
   Bookmark,
   ConfigSource,
   Machine,
+  MachineSystem,
   Pool,
   RunState,
+  SystemUpdates,
   Vm,
 } from "../../core/types.ts";
 import { composeFilesOf, fileOf } from "./files.ts";
@@ -19,6 +21,8 @@ import { composeFilesOf, fileOf } from "./files.ts";
 /** Everything that the pretend homelab holds. The drivers change it in place. */
 export type Homelab = {
   machines: Machine[];
+  /** What the machines that say more about themselves say, by the id of the machine. */
+  systems: Map<string, SampleSystem>;
   apps: App[];
   bookmarks: Bookmark[];
   vms: Vm[];
@@ -36,6 +40,12 @@ export type Homelab = {
   /** How often each app was started from its files. That stands for the commit that it runs. */
   starts: Map<string, number>;
 };
+export type SampleSystem = {
+  system: MachineSystem;
+  alerts: Alert[];
+  /** The version that runs, on a machine with a system image. */
+  version?: { id: string; name: string };
+};
 export type Proposal = { update: ProposedUpdate; notes?: string };
 
 const GB = 1e9;
@@ -48,6 +58,8 @@ const day = 24 * hour;
 export const home = "home-server";
 const cloud = "cloud-server";
 const workshop = "workshop-server";
+const backup = "backup-server";
+const garage = "garage-server";
 
 /** This one ignores every request to shut down. */
 export const stubbornVm = "Old accounting";
@@ -58,6 +70,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
   if (kind === "empty") {
     return {
       machines: machines().filter(({ id }) => id === home),
+      systems: new Map(),
       apps: [],
       bookmarks: [],
       vms: [],
@@ -78,6 +91,10 @@ export function buildHomelab(kind: SampleKind): Homelab {
   );
   const homelab: Homelab = {
     machines: machines(),
+    systems: new Map([
+      [cloud, cloudSystem()],
+      [garage, garageSystem()],
+    ]),
     apps: allApps,
     bookmarks: [
       {
@@ -111,6 +128,27 @@ export function buildHomelab(kind: SampleKind): Homelab {
 function calm(homelab: Homelab): Homelab {
   for (const machine of homelab.machines) {
     machine.online = true;
+  }
+  for (const { system, alerts } of homelab.systems.values()) {
+    alerts.length = 0;
+    delete system.restartNeededSince;
+    delete system.helperUpdate;
+    for (const disk of system.disks) {
+      if (disk.condition === "failing") disk.condition = "healthy";
+      delete disk.problem;
+      if (disk.temperatureC)
+        disk.temperatureC = Math.min(disk.temperatureC, 40);
+    }
+    for (const { usage } of system.fileSystems) {
+      usage.usedBytes = Math.min(usage.usedBytes, 0.6 * usage.totalBytes);
+    }
+    system.updates = {
+      ...system.updates!,
+      problem: undefined,
+      count: 0,
+      securityCount: 0,
+      items: [],
+    };
   }
   for (const app of homelab.apps) {
     if (app.state === "stopped") continue;
@@ -210,7 +248,228 @@ function machines(): Machine[] {
       ],
       startedAt: ago(12 * day),
     },
+    {
+      id: backup,
+      name: "Backup server",
+      online: true,
+      canGetHelper: true,
+      capabilities: ["apps"],
+      cpuUse: 0.04,
+      memory: { usedBytes: 0.9 * GiB, totalBytes: 4 * GiB },
+      disks: [
+        { name: "Disk", usage: { usedBytes: 640 * GB, totalBytes: 2 * TB } },
+      ],
+      startedAt: ago(63 * day),
+    },
+    {
+      id: garage,
+      name: "Garage server",
+      online: true,
+      joined: true,
+      capabilities: ["apps"],
+      cpuUse: 0.31,
+      memory: { usedBytes: 6.1 * GiB, totalBytes: 16 * GiB },
+      disks: [
+        { name: "Disk", usage: { usedBytes: 41 * GB, totalBytes: 250 * GB } },
+      ],
+      startedAt: ago(18 * day),
+    },
   ];
+}
+
+/** A rented machine: its disk says little, and its updates have been waiting. */
+function cloudSystem(): SampleSystem {
+  const items: SystemUpdates["items"] = [
+    ["linux-image-amd64", "6.12.57-1", "6.12.63-1", true],
+    ["openssl", "3.5.4-1~deb13u1", "3.5.4-1~deb13u2", true],
+    ["libssl3t64", "3.5.4-1~deb13u1", "3.5.4-1~deb13u2", true],
+    ["base-files", "13.8+deb13u2", "13.8+deb13u3"],
+    ["containerd.io", "2.2.0-2~debian.13~trixie", "2.2.1-1~debian.13~trixie"],
+    ["curl", "8.14.1-2+deb13u2", "8.14.1-2+deb13u3"],
+    ["docker-ce", "5:29.1.2-1", "5:29.1.3-1"],
+    ["docker-ce-cli", "5:29.1.2-1", "5:29.1.3-1"],
+    ["docker-compose-plugin", "5.0.0-1", "5.0.1-1"],
+    ["libcurl4t64", "8.14.1-2+deb13u2", "8.14.1-2+deb13u3"],
+    ["libsystemd0", "257.9-1~deb13u1", "257.10-1~deb13u1"],
+    ["systemd", "257.9-1~deb13u1", "257.10-1~deb13u1"],
+    ["systemd-sysv", "257.9-1~deb13u1", "257.10-1~deb13u1"],
+    ["tzdata", "2026b-0+deb13u1", "2026c-0+deb13u1"],
+  ].map(([name, from, to, security]) => ({
+    name: String(name),
+    from: String(from),
+    to: String(to),
+    ...(security && { security: true }),
+  }));
+  return {
+    alerts: [
+      {
+        id: `sample-system:${cloud}/restart`,
+        machineId: cloud,
+        source: `sample-system:${cloud}`,
+        level: "warning",
+        title: "Cloud server needs a restart",
+        text: "Some updates only work after that.",
+        since: ago(8 * day),
+      },
+    ],
+    system: {
+      name: "Debian GNU/Linux 13 (trixie)",
+      bootId: "8c1c5b8e-3f0a-4a52-9c4e-0f6f2f1f7a11",
+      disks: [
+        {
+          id: "cloud-1",
+          name: "vda",
+          sizeBytes: 80 * GB,
+          kind: "unknown",
+          condition: "unknown",
+        },
+      ],
+      fileSystems: [
+        { path: "/", usage: { usedBytes: 31 * GB, totalBytes: 80 * GB } },
+        {
+          path: "/boot/efi",
+          usage: { usedBytes: 9 * 1e6, totalBytes: 124 * 1e6 },
+        },
+      ],
+      updates: {
+        id: "cloud-14",
+        checkedAt: ago(3 * hour),
+        count: items.length,
+        securityCount: 3,
+        items,
+      },
+      restartNeededSince: ago(8 * day),
+      helperUpdate: true,
+    },
+  };
+}
+
+/** An old machine full of disks, whose system is one image. It joined by itself. */
+function garageSystem(): SampleSystem {
+  const source = `sample-system:${garage}`;
+  const alert = (
+    id: string,
+    level: Alert["level"],
+    title: string,
+    text: string,
+    since: number,
+  ): Alert => ({
+    id: `${source}/${id}`,
+    machineId: garage,
+    source,
+    isAboutStorage: true,
+    level,
+    title,
+    text,
+    since: ago(since),
+  });
+  const version = { id: "2026-12-04", name: "2026-12-04" };
+  return {
+    version,
+    alerts: [
+      alert(
+        "failing/garage-1",
+        "critical",
+        "Disk sda in Garage server is failing",
+        "It has 12 damaged sectors.",
+        2 * day,
+      ),
+      alert(
+        "hot/garage-2",
+        "warning",
+        "Disk sdb in Garage server is too hot",
+        "Check its fan and the air around it.",
+        3 * day,
+      ),
+      alert(
+        "full//srv/backups",
+        "warning",
+        "/srv/backups on Garage server is almost full",
+        "Delete what you don't need there.",
+        4 * day,
+      ),
+    ],
+    system: {
+      name: "Debian GNU/Linux 13 (trixie)",
+      isImage: true,
+      bootId: "2f7f0a57-5c0a-4d0e-8d0a-6f5b1f0a9e22",
+      disks: [
+        {
+          id: "garage-1",
+          name: "sda",
+          model: "WDC WD40EFRX-68N32N0",
+          serial: "WD-WCC7K0000001",
+          sizeBytes: 4 * TB,
+          kind: "hdd",
+          condition: "failing",
+          problem: "It has 12 damaged sectors.",
+          temperatureC: 38,
+          hoursOn: 52_700,
+          canTest: true,
+          selfTest: { length: "short", passed: false, at: ago(2 * day) },
+        },
+        {
+          id: "garage-2",
+          name: "sdb",
+          model: "ST4000VN008-2DR166",
+          serial: "ZDH00001",
+          sizeBytes: 4 * TB,
+          kind: "hdd",
+          condition: "healthy",
+          temperatureC: 61,
+          hoursOn: 31_900,
+          canTest: true,
+          selfTest: { length: "long", passed: true, at: ago(24 * day) },
+        },
+        {
+          id: "garage-3",
+          name: "sdc",
+          model: "TOSHIBA HDWG480",
+          serial: "Y0A0000000FG",
+          sizeBytes: 8 * TB,
+          kind: "hdd",
+          condition: "healthy",
+          temperatureC: 37,
+          hoursOn: 5200,
+          canTest: true,
+          selfTest: { length: "long", progress: 0.42 },
+        },
+        {
+          id: "garage-4",
+          name: "nvme0n1",
+          model: "Samsung SSD 970 EVO Plus 250GB",
+          serial: "S4EUNX0R000001B",
+          sizeBytes: 250 * GB,
+          kind: "ssd",
+          condition: "healthy",
+          temperatureC: 44,
+          hoursOn: 700,
+          canTest: true,
+        },
+      ],
+      fileSystems: [
+        { path: "/", usage: { usedBytes: 41 * GB, totalBytes: 250 * GB } },
+        {
+          path: "/srv/backups",
+          usage: { usedBytes: 3.96 * TB, totalBytes: 4 * TB },
+        },
+        {
+          path: "/srv/recordings",
+          usage: { usedBytes: 5.1 * TB, totalBytes: 8 * TB },
+        },
+      ],
+      updates: {
+        id: "garage-image-18",
+        checkedAt: ago(31 * hour),
+        problem:
+          "Garage server couldn't reach the place where its updates come from. Check its internet connection.",
+        count: 1,
+        securityCount: 0,
+        items: [{ name: "server-os", from: version.name, to: "2026-12-18" }],
+      },
+      previous: { id: "2026-11-20", name: "2026-11-20" },
+    },
+  };
 }
 
 function app(
@@ -360,6 +619,12 @@ function apps(): App[] {
       { octoprint: "octoprint/octoprint:1.11.4" },
       { state: "unknown" },
     ),
+    app(garage, "Frigate", "Security", "Watches the cameras", {
+      frigate: "ghcr.io/blakeblackshear/frigate:0.16.3",
+    }),
+    app(garage, "Duplicati", "Files", "Backs up every computer", {
+      duplicati: "duplicati/duplicati:2.2.0.1",
+    }),
   ];
 }
 

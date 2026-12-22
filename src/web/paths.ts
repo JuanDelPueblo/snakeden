@@ -9,6 +9,10 @@ export const vmPath = (id: string) => `/vms/${encode(id)}`;
 /** One pool on the storage page. */
 export const poolPath = (id: string) => `/storage#${encode(id)}`;
 export const machinePath = (id: string) => `/machines/${encode(id)}`;
+export const addMachinePath = "/machines/add";
+/** Where a machine from the list learns to say more about itself. */
+export const machineSetupPath = (id: string) =>
+  `${addMachinePath}?${new URLSearchParams({ machine: id })}`;
 
 export function targetPath({ kind, id }: Operation["target"]): string {
   switch (kind) {
