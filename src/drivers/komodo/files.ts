@@ -39,10 +39,16 @@ export function composeFiles(
   }
   const { file_paths = [] } = config;
   const paths = file_paths.length > 0 ? file_paths : ["compose.yaml"];
-  return paths.map((path) =>
-    gitFile(name, info.branch, pathInRepo(config, path)),
-  );
+  return paths
+    .filter((path) => !isOutside(config, path))
+    .map((path) => gitFile(name, info.branch, pathInRepo(config, path)));
 }
+
+/** Komodo follows ".." out of the repository. Git can have another file at what is left of the path. */
+const isOutside = (
+  { run_directory = "" }: Partial<Types.StackConfig>,
+  path: string,
+) => join(`./${run_directory}`, path).startsWith("../");
 
 export const pathInRepo = (
   { run_directory = "" }: Partial<Types.StackConfig>,

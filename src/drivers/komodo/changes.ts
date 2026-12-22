@@ -82,6 +82,7 @@ export async function installVersion(
       contents: info?.remote_contents,
       commit: info?.latest_hash ?? "",
       runs: info?.deployed_hash ?? undefined,
+      problem: info?.remote_errors?.[0]?.contents,
       nameOf: (path: string) =>
         gitFile(repo.name, item.info.branch, pathInRepo(config ?? {}, path)),
     };
@@ -95,6 +96,13 @@ export async function installVersion(
         ? `${app.name} isn't made from this file in Git anymore. Open its settings again.`
         : `${app.name} isn't made from this file in Git anymore, so this version isn't for it.`,
       409,
+    );
+  }
+
+  // It couldn't fetch the change either, and can't say what else Git has for the app.
+  if (own.problem !== undefined) {
+    throw new Problem(
+      `Komodo can't read the files of ${app.name} in Git. It says: ${usefulPart(own.problem)}`,
     );
   }
 
@@ -167,7 +175,7 @@ export async function installVersion(
   } catch (error) {
     if (!(error instanceof Problem)) throw error;
     throw new Problem(
-      `Git has ${news}, but ${app.name} doesn't run ${settings ? "with them" : "it"} yet. ${error.message}`,
+      `Git has ${news}, but ${app.name} ${settings ? "isn't using them" : "doesn't run it"} yet. ${error.message}`,
       error.status,
       { cause: error },
     );

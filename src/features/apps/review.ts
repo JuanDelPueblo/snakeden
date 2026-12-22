@@ -21,7 +21,7 @@ export function reviewOf(drafts: Draft[]): Review {
     const text = textOf(draft);
     if (text === undefined && missing.length === 0) {
       missing.push(
-        "The form can't write this safely. Make the change in the whole file.",
+        "The form can't make this change. Undo it and use the whole file instead.",
       );
     }
     return {

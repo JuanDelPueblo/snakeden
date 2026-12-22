@@ -502,7 +502,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       const broken = await propose(2, "2.1", label);
       await isKnown(broken.id);
       expect(await problemOf(broken.install(steps()))).toBe(
-        "Git has other changes for Shelf by now. Look at them and update again.",
+        "Git has other changes for Shelf by now. Look at them and try again.",
       );
       expect(github.mergeBodies).toHaveLength(1);
       expect(
@@ -692,12 +692,27 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
       expect(await environment()).toContain("A=four");
       await until("a clean state", async () => others() === undefined);
 
+      // Komodo can't fetch new settings while its way to Git is broken.
+      const move = (from: string, to: string) =>
+        $`docker exec dentest-komodo-git-1 mv /git/home/${from} /git/home/${to}`.quiet();
+      await move("settings", "gone");
+      // It answers from its last look for five seconds.
+      await Bun.sleep(6000);
+      const saved = await count();
+      expect(await own.save(mine.replace("four", "lost"))).toMatchObject({
+        status: "failed",
+        problem: expect.stringContaining("Komodo can't read the files of Desk"),
+      });
+      expect(await count()).toBe(saved);
+      await move("gone", "settings");
+      await Bun.sleep(6000);
+
       // Nobody has published this image, so Git has something that can't start.
       const next = mine.replace("four", "five").replace(":1.0", ":3.0");
       expect(await own.save(next)).toMatchObject({
         status: "failed",
         problem: expect.stringMatching(
-          /^Git has the new settings, but Desk doesn't run with them yet\. .*not found/s,
+          /^Git has the new settings, but Desk isn't using them yet\. .*not found/s,
         ),
       });
       expect(await environment()).toContain("A=four");

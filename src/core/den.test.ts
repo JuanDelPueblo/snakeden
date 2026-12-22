@@ -58,3 +58,71 @@ test("each look at the proposed versions also looks at the files of their apps",
   expect(asked).toEqual(["films", "films"]);
   stop.abort();
 });
+
+test("the driver learns when an app was started after settings were saved, until it can tell what that means", async () => {
+  const asked: string[] = [];
+  let answers = false;
+  const reports: Report[] = [];
+  const driver = (id: string, more = {}): Driver => ({
+    id,
+    name: id,
+    run: (report) => {
+      reports.push(report);
+      return new Promise(() => {});
+    },
+    ...more,
+  });
+  const updates = driver("updates", {
+    checkSettings: async (id: string, runs: string) => {
+      asked.push(`${id} ${runs}`);
+      if (!answers) throw new Error("No answer");
+    },
+  });
+  const stop = new AbortController();
+  startDen(
+    {
+      machines: [],
+      drivers: [driver("apps", { checkFiles: async () => {} }), updates],
+      database: openTestDatabase(),
+    },
+    stop.signal,
+  );
+  const [reportApps, reportUpdates] = reports;
+  const reportRuns = async (runs: string) => {
+    reportApps!({
+      connection: { state: "connected" },
+      apps: [
+        { id: "films", name: "Films", services: [], actions: [] },
+      ] as unknown as App[],
+      appFiles: [{ appId: "films", files: ["films"], runs }],
+    });
+    await Bun.sleep(0);
+  };
+  reportUpdates!({
+    updates: [
+      {
+        id: "s",
+        commit: "c",
+        url: "https://example.com",
+        changes: [],
+        major: false,
+        hasNotes: false,
+        accepted: true,
+        settings: true,
+        files: ["films"],
+        images: {},
+        replaces: "1",
+      },
+    ],
+  });
+  await reportRuns("1");
+  expect(asked).toEqual([]);
+  await reportRuns("2");
+  answers = true;
+  await reportRuns("2");
+  await reportRuns("2");
+  expect(asked).toEqual(["s 2", "s 2"]);
+  await reportRuns("3");
+  expect(asked).toEqual(["s 2", "s 2", "s 3"]);
+  stop.abort();
+});

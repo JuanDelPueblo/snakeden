@@ -179,7 +179,7 @@ function appsDriver(homelab: Homelab, wait: Wait): AppsDriver {
             if (!willWork.delete(app.id)) {
               willWork.add(app.id);
               throw new Problem(
-                "Git has the new settings, but Uptime Kuma doesn't run with them yet. Something else uses the same address. Stop that and try again.",
+                "Git has the new settings, but Uptime Kuma isn't using them yet. Something else uses the same address. Stop that and try again.",
               );
             }
           }

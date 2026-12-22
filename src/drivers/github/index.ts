@@ -438,6 +438,16 @@ export function githubDriver(
     },
 
     findSettings: (id, commit) => settings.findIn(id, commit),
+
+    async checkSettings(id, runs) {
+      if (!(await settings.isBefore(id, runs))) return;
+      const found = accepted.get(id);
+      if (!found) return;
+      const { update, savedAt } = found;
+      accepted.begin({ update: { ...update, replaces: runs }, savedAt });
+      accepted.merged(id);
+      reportUpdates();
+    },
   };
 }
 

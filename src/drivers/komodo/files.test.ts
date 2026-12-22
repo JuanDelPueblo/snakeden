@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Types } from "komodo_client";
 import { contentId } from "../../core/content-id.ts";
-import { findUndeployed } from "./files.ts";
+import { composeFiles, findUndeployed } from "./files.ts";
 
 const repo = { name: "Example/homelab" };
 const stack = { repo: "example/homelab", branch: "main" };
@@ -58,6 +58,23 @@ test("what Git has and an app doesn't run is found in all of its files", () => {
     find({ "compose.yaml": compose("1.0") }, { "compose.yaml": compose("1.1") })
       ?.images,
   ).toEqual({ films: "films:1.1" });
+});
+
+test("a file outside the repository isn't taken for one inside", () => {
+  const info = {
+    ...stack,
+    git_provider: "github.com",
+    files_on_host: false,
+    file_contents: false,
+  };
+  const find = (...file_paths: string[]) =>
+    composeFiles(repo, info, { ...config, file_paths }, undefined);
+  expect(find("../shared/compose.yaml")).toEqual([
+    "example/homelab@main:shared/compose.yaml",
+  ]);
+  expect(find("compose.yaml", "../../shared/compose.yaml")).toEqual([
+    "example/homelab@main:films/compose.yaml",
+  ]);
 });
 
 test("nothing is said while Komodo doesn't know both sides", () => {

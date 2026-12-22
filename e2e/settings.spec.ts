@@ -75,7 +75,7 @@ test("settings that Git has and the app doesn't use say so, and need no second s
   });
   await save(page).click();
   await expect(changes(page).getByRole("alert")).toContainText(
-    "Git has the new settings, but Uptime Kuma doesn't run with them yet.",
+    "Git has the new settings, but Uptime Kuma isn't using them yet.",
     { timeout: 15_000 },
   );
   // Git has them, so there is nothing left to save or to lose.

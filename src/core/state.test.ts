@@ -411,6 +411,9 @@ test("settings can be changed only where Git and the app allow it", () => {
     { appId: "home-server/films", files: ["films", "shared"] },
     { appId: "home-server/photos", files: ["shared"] },
     { appId: "home-server/komodo", files: ["komodo"], locked: true as const },
+    // On a machine that isn't in the list, so nobody sees it here.
+    { appId: "6b2a0979", files: ["by-hand"] },
+    { appId: "home-server/by-hand", files: ["by-hand"] },
   ];
   const apps = ["films", "photos", "komodo", "by-hand"].map((name) =>
     app(name),
@@ -424,10 +427,13 @@ test("settings can be changed only where Git and the app allow it", () => {
   };
   expect(open(new LiveState([machine], [driver("one")]))).toEqual([]);
   const state = new LiveState([machine], [driver("one"), github]);
-  expect(open(state)).toEqual(["films", "photos"]);
+  expect(open(state)).toEqual(["films", "photos", "by-hand"]);
   expect(state.findFiles(apps[0]!)?.files).toEqual([
     { file: "films", others: [] },
     { file: "shared", others: ["photos"] },
   ]);
   expect(state.findFiles(apps[2]!)).toBeUndefined();
+  expect(state.findFiles(apps[3]!)?.files).toEqual([
+    { file: "by-hand", others: ["Another app"] },
+  ]);
 });

@@ -56,7 +56,7 @@ function startDriver() {
       return state.updates;
     },
     /** Saves files in the way of a person who has just read them. */
-    save: async (texts: Record<string, string>) => {
+    save: async (texts: Record<string, string>, images = {}) => {
       const files = await driver.readFiles(Object.keys(texts).map(nameOf));
       return driver.saveSettings(
         {
@@ -66,7 +66,7 @@ function startDriver() {
             text: Object.values(texts)[i]!,
           })),
           message: "Change the settings of Films",
-          images: {},
+          images,
           replaces: "1234567",
         },
         { step: () => {} },
@@ -151,6 +151,13 @@ test("a protected branch and a token without the right are named as the reason",
       "The rules of the repository don't let SnakeDen change the branch main.",
     );
   }
+  // Whoever allows this for the token would publish a password.
+  github.protect(
+    "Repository rule violations found\n\nSecret detected in content\n\n",
+  );
+  await expect(save({ [films]: after })).rejects.toThrow(
+    "GitHub found a password or key in the new settings",
+  );
   github.intercept((name) =>
     name.startsWith("PUT")
       ? Promise.resolve(
@@ -193,6 +200,17 @@ test("settings whose answer got lost count, and a new den knows of them", async 
   expect(saves()).toBe(1);
 });
 
+test("an answer that breaks off after the save counts as lost, not as a failure", async () => {
+  const { save, until } = startDriver();
+  github.intercept((name, go) =>
+    name.startsWith("PUT")
+      ? go().then(() => new Response('{ "commit": { "sh', { status: 200 }))
+      : undefined,
+  );
+  await save({ [films]: after });
+  expect((await until((all) => all.length === 1))[0]!.commit).toHaveLength(40);
+});
+
 test("a den that ended while it saved finds out how that went", async () => {
   const { save, end } = startDriver();
   // The connection breaks for good, and GitHub has done it all the same.
@@ -213,6 +231,29 @@ test("a den that ended while it saved finds out how that went", async () => {
   expect(update!.commit).toHaveLength(40);
 });
 
+test("settings wait on when the app was started from an older commit in the meantime", async () => {
+  const { driver, save, until } = startDriver();
+  const older = await github.push("main", { "other.yaml": "a" });
+  const id = await save({ [films]: after });
+  const newer = await github.push("main", { "other.yaml": "b" });
+  await until((all) => all.length === 1);
+
+  await driver.checkSettings(id, newer.slice(0, 7));
+  await driver.checkSettings(id, "0000000");
+  expect((await until(() => true))[0]!.replaces).toBe("1234567");
+  await driver.checkSettings(id, older.slice(0, 7));
+  const [update] = await until((all) => all[0]?.replaces !== "1234567");
+  expect(update).toMatchObject({ id, replaces: older.slice(0, 7) });
+  expect(update!.accepted).toBe(true);
+
+  // Nobody can tell without GitHub, so the den has to ask again.
+  github.intercept(() => Promise.resolve(new Response("", { status: 503 })));
+  await expect(driver.checkSettings(id, newer)).rejects.toThrow();
+  driver.updateArrived(id);
+  await driver.checkSettings(id, older);
+  expect(await until((all) => all.length === 0)).toEqual([]);
+});
+
 test("when only one of two files got through, it says which", async () => {
   const { save, until } = startDriver();
   github.intercept((name) =>
@@ -220,11 +261,15 @@ test("when only one of two files got through, it says which", async () => {
       ? Promise.resolve(Response.json({ message: "No" }, { status: 400 }))
       : undefined,
   );
-  await expect(save({ [films]: after, [more]: "a: 2\n" })).rejects.toThrow(
+  await expect(
+    save({ [films]: after, [more]: "a: 2\n" }, { app: "app:2" }),
+  ).rejects.toThrow(
     `Git has the new ${films}, but not ${more}. GitHub refused this.`,
   );
   const [update] = await until((all) => all.length === 1);
   expect(update!.files).toEqual([nameOf(films)]);
+  // The image is in the other file, so Komodo would wait for it in vain.
+  expect(update!.images).toEqual({});
   github.intercept(() => undefined);
 
   // Both this time. The first change can't come alone anymore.
