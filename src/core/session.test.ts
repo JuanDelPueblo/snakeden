@@ -27,22 +27,43 @@ test("a session lasts 30 days and is renewed while it is used", () => {
   expect(sessions.read(renewed, start + 31 * day)).toBeDefined();
 });
 
+test("a session ends 180 days after the login, however much it is used", () => {
+  const start = Date.now();
+  let cookie = sessions.create(start);
+  let days = 0;
+  for (; days < 400; days++) {
+    const now = start + days * day;
+    const session = sessions.read(withCookie(tokenOf(cookie)), now);
+    if (!session) break;
+    cookie = session.renewal ?? cookie;
+    // The browser must not keep the cookie for longer than the session.
+    const maxAge = Number(
+      /Max-Age=(\d+)/.exec(session.renewal ?? "")?.[1] ?? 0,
+    );
+    expect(now + maxAge * 1000).toBeLessThanOrEqual(start + 180 * day);
+  }
+  expect(days).toBe(180);
+});
+
 test("a forged or changed token is refused", () => {
   const token = tokenOf(sessions.create());
-  const [, signature] = token.split(".");
+  const [expiresAt, loggedInAt, signature] = token.split("=")[1]!.split(".");
   const far = Date.now() + 365 * day;
   const guess = createHmac("sha256", settings.sessionKey)
-    .update(String(far))
+    .update(`${far}.${far}`)
     .digest("base64url");
   const name = "snakeden_session";
   for (const forged of [
-    `${name}=${far}.${signature}`,
-    `${name}=${far}.${guess}`,
-    `${name}=${far}.`,
+    `${name}=${far}.${loggedInAt}.${signature}`,
+    `${name}=${expiresAt}.${far}.${signature}`,
+    `${name}=${far}.${far}.${guess}`,
+    `${name}=${far}.${far}.`,
+    `${name}=${far}.${far}`,
     `${name}=${far}`,
-    `${name}=Infinity.${signature}`,
-    `${name}=NaN.${signature}`,
-    `${name}=.${signature}`,
+    `${name}=${expiresAt}.${signature}`,
+    `${name}=Infinity.${loggedInAt}.${signature}`,
+    `${name}=NaN.NaN.${signature}`,
+    `${name}=..${signature}`,
     `${name}=`,
     token.slice(0, -1),
     `${token}A`,

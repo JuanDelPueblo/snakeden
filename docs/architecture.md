@@ -80,7 +80,7 @@ The den reads its settings from environment variables. The machine list is a TOM
 ## Security
 
 - The session is a signed token in a cookie that page scripts cannot read. The browser sends it only to the host of `DEN_URL`, never to the names below it, because other apps could live there. A second den with the same `DEN_PASSWORD` and `DEN_SESSION_KEY` accepts the token itself, but the browser doesn't bring it there yet. Sharing the login will get its own setting.
-- The den keeps no list of sessions. A session ends after 30 days without use. To end all of them at once, change `DEN_PASSWORD` or `DEN_SESSION_KEY`. Logging out removes the cookie from that browser.
+- The den keeps no list of sessions. A session ends after 30 days without use, and at the latest 180 days after the login. To end all of them at once, change `DEN_PASSWORD` or `DEN_SESSION_KEY`. Logging out removes the cookie from that browser.
 - Every request that changes something must come from the den's own origin. Other apps on the same domain count as strangers. Their pages can't open the den's streams either.
 - The page may load code only from the den. Bun's development server cannot send that rule for the page, so test anything that loads from another address with `bun run build` and `bun start`.
 - Text from logs, messages and alerts is always shown as text, never as HTML.
