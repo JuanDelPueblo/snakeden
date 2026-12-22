@@ -179,7 +179,7 @@ The emoji short codes come from [gemoji](https://github.com/github/gemoji) (MIT 
 
 The first start writes a key pair to `vapid.json` in `DEN_DATA`. Every subscription is tied to that pair, so include the file in your backups. A second den can use the same pair: copy the file to its `DEN_DATA` before its first start.
 
-Messages wait in a queue on disk. The den keeps trying for one day, or for three days if the message is critical. A message says what its entry says at the moment of sending, and is dropped if someone has read the entry in the meantime. A device disappears from the list when its push service answers that the subscription has ended.
+Messages wait in a queue on disk. The den keeps trying for one day, or for three days if the message is critical. A message says what its entry says at the moment of sending, and is dropped if someone has read the entry in the meantime. When the push service answers that a subscription has ended, the den sends nothing more to that device. It stays in the list, or its owner would never learn that it hears nothing, until someone removes it or turns notifications on again there.
 
 The den sends requests to an address that a browser names. So that nobody can point it at the home network, `endpoint.ts` allows only the push services of Google, Mozilla, Microsoft and Apple. If a browser moves to a new one, add it there.
 
@@ -204,7 +204,7 @@ Requests without an answer return status 204.
 
 The live state has `notifications: { unread, revision }`. `unread` is for the badge. `revision` grows with every change to the inbox, so a screen that shows the inbox asks for its page again when it changes.
 
-A browser finds itself in the list of devices with `deviceId(subscription.endpoint)`. If it has a subscription but is not in the list, someone removed it from another device, so its notifications are off.
+A browser finds itself in the list of devices with `deviceId(subscription.endpoint)`. If it has a subscription but is not in the list, someone removed it from another device, so its notifications are off. It also remembers its last id, because a browser can forget a subscription that has ended.
 
 ### In the service worker
 
