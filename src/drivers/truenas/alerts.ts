@@ -102,9 +102,11 @@ export function failedAgain(
     .filter((alert) => {
       if (!alert.dismissed) return false;
       const key = truenasKey(alert);
-      const { failedAt = 0 } = tasks.find(({ sameAs }) => sameAs === key) ?? {};
       const dismissedAt = dismissals.get(alert.uuid) ?? alert.datetime.$date;
-      return failedAt > dismissedAt + sameMoment;
+      return tasks.some(
+        ({ sameAs, failedAt = 0 }) =>
+          sameAs === key && failedAt > dismissedAt + sameMoment,
+      );
     })
     .map(({ uuid }) => uuid);
 }

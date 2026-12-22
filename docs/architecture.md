@@ -310,6 +310,7 @@ Every event has a key. News with the same key changes the entry in the inbox and
 - While a machine is offline, and for three minutes after it returns, nothing else on it counts: no alert, no connection, and no end of an alert.
 - An alert must last 30 seconds before it is news, and must be gone for 30 seconds before it is over. An alert that gets worse is news again. A new text alone is not.
 - An alert that one system can't reach a machine must last three minutes, like an outage. It counts only while another system still reaches the machine.
+- An alert that someone dismisses in TrueNAS is over here too. When the same backup fails again later, it counts again until a run succeeds.
 - A system that does not answer cannot end its alerts. Neither can one whose alerts could not be read since the den started.
 - A resolved problem is marked as read, and its notification changes without a sound. Only the return of a machine makes one.
 - A change that fails within 30 seconds goes only to the inbox, because whoever started it has seen it fail.

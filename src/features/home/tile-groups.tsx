@@ -8,7 +8,7 @@ import { StateBadge } from "@/web/components/state-badge.tsx";
 import { Skeleton } from "@/web/components/ui/skeleton.tsx";
 import { useDen } from "@/web/live.ts";
 import { appPath } from "@/web/paths.ts";
-import { useAppsOutdated } from "@/web/problems.ts";
+import { useAreAppsOutdated } from "@/web/problems.ts";
 import { isOff, type Tile } from "@/web/tiles.ts";
 
 /**
@@ -211,7 +211,7 @@ function TileState({
   iconOnly?: boolean;
   className?: string;
 }) {
-  const isOld = useAppsOutdated() !== undefined;
+  const isOld = useAreAppsOutdated();
   if (state === "running" && !isOffline) return null;
   return (
     <StateBadge

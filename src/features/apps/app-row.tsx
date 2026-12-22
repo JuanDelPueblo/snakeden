@@ -23,7 +23,7 @@ import {
 } from "@/web/components/ui/dropdown-menu.tsx";
 import { open } from "@/web/navigation.ts";
 import { appPath } from "@/web/paths.ts";
-import { useAppsOutdated } from "@/web/problems.ts";
+import { useAreAppsOutdated } from "@/web/problems.ts";
 import {
   actionsOf,
   actionWords,
@@ -62,7 +62,7 @@ export const AppRow = memo(function AppRow({
     : actionWords.update;
   const update = nextUpdate(app) ?? app.updates?.[0];
 
-  const isOld = useAppsOutdated() !== undefined;
+  const isOld = useAreAppsOutdated();
   const isQuiet = app.state === "running" && !operation && !isOffline && !isOld;
   const state = operation ? (
     <span className="inline-flex items-center gap-1.5 text-muted-foreground">
