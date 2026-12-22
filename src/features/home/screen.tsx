@@ -1,8 +1,8 @@
 import { cn } from "cn";
 import { BoxesIcon } from "lucide-react";
 import { useMemo } from "react";
+import { Greeting } from "./greeting.tsx";
 import { MachineList } from "./machine-list.tsx";
-import { StatusLine } from "./status-line.tsx";
 import { TileGroups, TileSkeleton } from "./tile-groups.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
 import { NoneLoaded } from "@/web/components/outdated-note.tsx";
@@ -26,8 +26,8 @@ export default function HomeScreen() {
 
   return (
     <div className="@container">
-      <PageHeader title="Home" headline={<StatusLine problems={problems} />} />
-      {/* On a wide screen, problems come and go beside the tiles, so that no tile ever moves. */}
+      <PageHeader title="Home" headline={<Greeting problems={problems} />} />
+      {/* On a wide screen, problems come and go beside the tiles, so that they move no tile around. */}
       <div className="grid gap-6 @4xl:grid-cols-[minmax(0,1fr)_22.5rem] @4xl:grid-rows-[auto_1fr]">
         {hasProblems && (
           <div className="min-w-0 @4xl:col-start-2">

@@ -15,6 +15,7 @@ const paths = [
   "/storage",
   "/vms",
   "/vms/home-server/home-assistant",
+  "/machines",
   "/machines/home-server",
   "/machines/workshop-server",
   "/automations",

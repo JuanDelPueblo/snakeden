@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import type { Connection } from "@/core/types.ts";
 import { NotificationSettings } from "@/features/notifications/notification-settings.tsx";
 import { leaveDevices } from "@/features/notifications/this-device.ts";
+import { NameSetting } from "@/features/profile/name-setting.tsx";
 import { useAction } from "@/web/api.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState, LevelIcon } from "@/web/components/notes.tsx";
@@ -30,6 +31,7 @@ export default function SettingsScreen() {
     <>
       <PageHeader title="Settings" />
       <div className="flex max-w-2xl flex-col gap-4">
+        <NameSetting />
         <SectionCard title="This device">
           <div className="divide-y">
             <Setting title="Theme">

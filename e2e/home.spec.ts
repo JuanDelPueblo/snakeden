@@ -242,3 +242,44 @@ test("an app that isn't running opens its details, not its dead address", async 
   await page.keyboard.press("Enter");
   await expect(title(page, "OctoPrint")).toBeVisible();
 });
+
+test("Home greets the person by the name from the settings", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "Both sizes share one den.");
+  await logIn(page, "/settings");
+  const name = page.getByRole("textbox", { name: "Your name" });
+  await expect(name).toHaveValue("Alex");
+  await name.fill(" Robin ");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByText("Name saved")).toBeVisible();
+  await expect(name).toHaveValue("Robin");
+  await page.getByRole("link", { name: "Home", exact: true }).click();
+  await expect(page.getByText("Welcome, Robin")).toBeVisible();
+
+  await page.goto("/settings");
+  await name.fill("");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByText("Name removed")).toBeVisible();
+  await page.goto("/");
+  await expect(page.getByText("Welcome", { exact: true })).toBeVisible();
+});
+
+test("a machine leads from the list of all to its own page", async ({
+  page,
+}) => {
+  await logIn(page, "/machines");
+  const card = page.getByRole("region", { name: "Home server" });
+  // Its pools, and not the disk that they are on.
+  await expect(card).toContainText("21 GB of 32 GB");
+  await expect(card).toContainText("12 TB of 22 TB");
+  await expect(card).not.toContainText("Disk");
+  await expect(
+    page.getByRole("region", { name: "Workshop server" }),
+  ).toContainText("Offline since");
+  await card.getByRole("link").click();
+  await expect(title(page, "Home server")).toBeVisible();
+  await page.getByRole("main").getByRole("link", { name: "Machines" }).click();
+  await expect(title(page, "Machines")).toBeVisible();
+});

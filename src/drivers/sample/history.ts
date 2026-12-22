@@ -182,3 +182,8 @@ export function writeHistory(database: Database, kind: SampleKind): void {
     });
   }
 }
+
+/** Keeps a name that someone has saved. */
+export function writeName(database: Database): void {
+  database.run("INSERT OR IGNORE INTO preferences VALUES ('name', 'Alex')");
+}

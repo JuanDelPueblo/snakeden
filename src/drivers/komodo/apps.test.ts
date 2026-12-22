@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Types } from "komodo_client";
 import { type AppsWorld, buildApps, type Details } from "./apps.ts";
-import { appsDisk, labelsInConfig } from "./read.ts";
+import { labelsInConfig, listDisks } from "./read.ts";
 
 type Part = {
   image?: string;
@@ -177,12 +177,39 @@ test("the apps' disk is the one that Docker keeps its data on", () => {
     used_gb: 1,
     total_gb,
   });
-  const total = (...disks: Parameters<typeof appsDisk>[0]) =>
-    (appsDisk(disks)?.totalBytes ?? 0) / 1024 ** 3;
+  const total = (...disks: Parameters<typeof listDisks>[0]) =>
+    (listDisks(disks)[0]?.usage.totalBytes ?? 0) / 1024 ** 3;
   expect(total(disk("/", 10), disk("/etc/hostname", 20))).toBe(20);
   expect(total(disk("/", 10), disk("/var/lib/docker", 30))).toBe(30);
   expect(total(disk("/boot", 1), disk("/", 10))).toBe(10);
-  expect(appsDisk([disk("/mnt/tank", 5)])).toBeUndefined();
+  expect(listDisks([disk("/mnt/tank", 5)])).toEqual([]);
+});
+
+test("each disk is listed once, and only real ones", () => {
+  const disk = (mount: string, total_gb: number, file_system = "ext4") => ({
+    mount,
+    file_system,
+    used_gb: 1,
+    total_gb,
+  });
+  const names = (...disks: Parameters<typeof listDisks>[0]) =>
+    listDisks(disks).map(({ name }) => name);
+  // As a container sees one disk
+  expect(
+    names(disk("/etc/hostname", 80), disk("/opt/stacks", 80), disk("/", 80)),
+  ).toEqual(["Disk"]);
+  expect(
+    names(
+      disk("/mnt/backup/photos", 4000),
+      disk("/mnt/backup", 4000),
+      disk("/", 120),
+      disk("/boot/efi", 1, "vfat"),
+      disk("/run", 6, "tmpfs"),
+      disk("/mnt/nas", 9000, "nfs4"),
+      disk("/mnt/usb", 2000, "fuseblk"),
+      disk("/tank/photos", 500, "zfs"),
+    ),
+  ).toEqual(["System disk", "usb", "backup"]);
 });
 
 test("labels are found in a deployed config, for Compose and for a swarm", () => {

@@ -74,3 +74,43 @@ test("a schedule shows its time like the rest of the page", () => {
     "On its own schedule (0 3 * * 1)",
   );
 });
+
+test("a schedule by the clock of a server elsewhere is told by the clock here", () => {
+  const at = (time: string) => formatTime(`2000-01-01T${time}`);
+  const inPuertoRico = -4 * 60;
+  // Komodo runs on UTC.
+  const show = (schedule: string, next: string, offset = inPuertoRico) =>
+    formatSchedule(schedule, next, offset);
+  expect(show("Every day at 04:00", "2026-12-23T04:00:00Z")).toBe(
+    `Every day at ${at("00:00")}`,
+  );
+  expect(show("Every day at 3am", "2026-12-23T03:00:00Z")).toBe(
+    `Every day at ${at("23:00")}`,
+  );
+  // 2026-12-27 is a Sunday.
+  expect(show("Every Sunday at 05:00", "2026-12-27T05:00:00Z")).toBe(
+    `Every Sunday at ${at("01:00")}`,
+  );
+  expect(show("Every Sunday at 02:30", "2026-12-27T02:30:00Z")).toBe(
+    `Every Saturday at ${at("22:30")}`,
+  );
+  expect(show("On weekdays at 02:00", "2026-12-28T02:00:00Z")).toBe(
+    `On weekdays at ${at("02:00")}, server time`,
+  );
+  expect(show("Every month on day 1 at 12:00", "2027-01-01T12:00:00Z")).toBe(
+    `Every month on day 1 at ${at("08:00")}`,
+  );
+  expect(show("Every day at 04:00 and 09:00", "2026-12-23T04:00:00Z")).toBe(
+    `Every day at ${at("04:00")} and ${at("09:00")}, server time`,
+  );
+  // Both on the same clock
+  expect(show("Every day at 04:00", "2026-12-23T08:00:00Z")).toBe(
+    `Every day at ${at("04:00")}`,
+  );
+  expect(show("Every Monday at 23:30", "2026-12-28T12:30:00Z", 11 * 60)).toBe(
+    `Every Monday at ${at("23:30")}`,
+  );
+  expect(show("Every 15 minutes", "2026-12-23T04:15:00Z")).toBe(
+    "Every 15 minutes",
+  );
+});

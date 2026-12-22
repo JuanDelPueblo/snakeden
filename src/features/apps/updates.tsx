@@ -21,21 +21,33 @@ export function Versions({ update }: { update: AppUpdate }) {
   return (
     <span className="flex flex-wrap items-center gap-x-3 [overflow-wrap:anywhere]">
       {[...steps].map(([key, same]) => (
-        <span key={key} className="inline-flex min-w-0 items-center gap-1.5">
+        <span
+          key={key}
+          className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-1.5"
+        >
           {steps.size > 1 && (
             <span>{same.map(({ service }) => service).join(", ")}</span>
           )}
-          <span className="min-w-0">{same[0]!.from}</span>
+          <Version name={same[0]!.from} />
           <ArrowRightIcon
             role="img"
             aria-label="to"
             aria-hidden={undefined}
             className="size-3.5 shrink-0"
           />
-          <span className="min-w-0">{same[0]!.to}</span>
+          <Version name={same[0]!.to} />
         </span>
       ))}
       {update.major && <span className="font-medium">Major version</span>}
+    </span>
+  );
+}
+
+/** On one line, because a version such as "32-apache" is hard to read in two pieces. */
+function Version({ name }: { name: string }) {
+  return (
+    <span title={name} className="max-w-full truncate">
+      {name}
     </span>
   );
 }

@@ -58,6 +58,7 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 | What was last done to an app or a VM         | `RecentChanges`                                  |
 | A change in a list of changes                | `OperationRow`                                   |
 | Space, memory or processor use               | `UsageBar` with `usage`, `memory` or `value`     |
+| Everything that is in use on a machine       | `MachineUsage`                                   |
 | A moment                                     | `RelativeTime`                                   |
 | The picture of an app or bookmark            | `AppIcon`                                        |
 | A link in text to a page of the app          | `TextLink`                                       |

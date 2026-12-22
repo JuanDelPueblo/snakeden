@@ -13,7 +13,7 @@ test("every section opens from the navigation", async ({ page, isMobile }) => {
       "page",
     );
   }
-  for (const name of ["VMs", "Automations", "Settings"]) {
+  for (const name of ["Machines", "VMs", "Automations", "Settings"]) {
     if (isMobile) await main.getByRole("button", { name: "More" }).click();
     await page.getByRole("link", { name }).click();
     await expect(title(page, name)).toBeVisible();
@@ -127,6 +127,7 @@ test("no page scrolls sideways, even at 200% zoom", async ({
     "/apps",
     "/storage",
     "/vms",
+    "/machines",
     "/machines/home-server",
     "/automations",
     "/config",

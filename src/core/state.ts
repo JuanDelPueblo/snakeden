@@ -14,6 +14,7 @@ import type {
   DenState,
   Machine,
   NotificationCount,
+  Profile,
   Operation,
   OtherChanges,
   Pool,
@@ -93,6 +94,7 @@ export class LiveState {
       configSources: [],
       operations: [],
       notifications: { unread: 0, revision: 0 },
+      profile: {},
     };
     for (const key of Object.keys(this.current) as (keyof DenState)[]) {
       this.sent.set(key, JSON.stringify(this.current[key]));
@@ -144,6 +146,10 @@ export class LiveState {
 
   setNotifications(notifications: NotificationCount): void {
     this.set("notifications", notifications);
+  }
+
+  setProfile(profile: Profile): void {
+    this.set("profile", profile);
   }
 
   /**

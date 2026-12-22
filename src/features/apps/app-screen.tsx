@@ -28,7 +28,7 @@ import { formatBytes } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, appSettingsPath, machinePath } from "@/web/paths.ts";
-import { describeTrouble, useAppsOutdated } from "@/web/problems.ts";
+import { useAppsOutdated } from "@/web/problems.ts";
 import { actionsOf, actionWords, useAppChange } from "./actions.ts";
 import { readImage, serviceRows, updateLabel } from "./describe.ts";
 import { LogPanel } from "./log-panel.tsx";
@@ -203,7 +203,7 @@ function OutsideLink({
       href={href}
       target="_blank"
       rel="noreferrer"
-      className={cn(buttonVariants({ variant: look }), "max-w-56 min-w-0")}
+      className={cn(buttonVariants({ variant: look }), "min-w-0 sm:max-w-56")}
     >
       <span className="truncate">{children}</span>
       <ArrowUpRightIcon aria-hidden />
@@ -230,7 +230,6 @@ function AppState({
   );
   const result = useResult(app.id);
   const isOld = useAppsOutdated() !== undefined;
-  const trouble = !operation && !result?.problem && describeTrouble(app);
 
   return (
     <StateCard
@@ -277,8 +276,6 @@ function AppState({
           <ProblemNote>
             {machine?.name} is offline, so nothing can be done here.
           </ProblemNote>
-        ) : trouble ? (
-          <ProblemNote>{trouble}</ProblemNote>
         ) : (
           actions.length === 0 &&
           !busy &&

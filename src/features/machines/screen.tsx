@@ -5,6 +5,7 @@ import type { App, Machine, Pool, Vm } from "@/core/types.ts";
 import { describeApp } from "@/web/apps.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
+import { MachineUsage } from "@/web/components/machine-usage.tsx";
 import { EmptyState, LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
 import { NoneLoaded } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
@@ -15,7 +16,7 @@ import { ShowMore } from "@/web/components/show-more.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
-import { formatDate, formatVmSize } from "@/web/format.ts";
+import { formatVmSize } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, machinePath, poolPath, vmPath } from "@/web/paths.ts";
@@ -26,6 +27,7 @@ import {
   useOutdated,
   useProblems,
 } from "@/web/problems.ts";
+import { MachineSummary, offlineProblem } from "./summary.tsx";
 
 export default function MachineScreen() {
   const { machine: id } = useParams<{ machine: string }>();
@@ -41,7 +43,11 @@ export default function MachineScreen() {
   if (machines && !machine) return <NotFoundScreen title="Machine not found" />;
 
   const isHere = (one: { machineId?: string }) => one.machineId === id;
-  const problems = allProblems.filter(isHere);
+  // The line below the name says already that the machine is offline.
+  const problems = allProblems.filter(
+    (one) => isHere(one) && one.id !== offlineProblem(id),
+  );
+  const ownPools = pools?.filter(isHere) ?? [];
   const news = alerts?.filter((one) => one.level === "info" && isHere(one));
   const isOffline = machine?.online === false;
   // Storage and VMs come from a system of their own, which can fail while the machine runs.
@@ -52,16 +58,9 @@ export default function MachineScreen() {
       <PageHeader
         title={machine?.name ?? "Machine"}
         description={
-          machine && (
-            <Summary
-              machine={machine}
-              offlineSince={
-                problems.find((one) => one.id === `offline ${id}`)?.since
-              }
-            />
-          )
+          machine && <MachineSummary machine={machine} problems={allProblems} />
         }
-        back={{ href: "/", label: "Home" }}
+        back={{ href: "/machines", label: "Machines" }}
       />
       {!machine && <CardSkeleton />}
       {machine && (
@@ -76,8 +75,8 @@ export default function MachineScreen() {
           ))}
           <div className="grid items-start gap-4 lg:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-4">
-              <InUse machine={machine} />
-              <Pools pools={pools?.filter(isHere) ?? []} seen={seen} />
+              <InUse machine={machine} hasPools={ownPools.length > 0} />
+              <Pools pools={ownPools} seen={seen} />
               <Vms
                 vms={vms?.filter(isHere) ?? []}
                 seen={seen}
@@ -96,51 +95,17 @@ const lastSeen = ({ seenAt }: Outdated) => (
   <>Last seen {seenAt ? <RelativeTime at={seenAt} /> : "a while ago"}</>
 );
 
-function Summary({
-  machine: { online, startedAt },
-  offlineSince,
-}: {
-  machine: Machine;
-  offlineSince?: string;
-}) {
-  if (online === null) return "Not known yet";
-  if (!online) {
-    return offlineSince ? (
-      <>
-        Offline since {formatDate(offlineSince)} (
-        <RelativeTime at={offlineSince} />)
-      </>
-    ) : (
-      "Offline"
-    );
-  }
-  return startedAt ? (
-    <>
-      Online, started <RelativeTime at={startedAt} />
-    </>
-  ) : (
-    "Online"
-  );
-}
-
-function InUse({ machine }: { machine: Machine }) {
-  const { online, cpuUse, memory, disk } = machine;
-  if (cpuUse === undefined && !memory && !disk) return null;
+function InUse({ machine, hasPools }: { machine: Machine; hasPools: boolean }) {
+  const { online, cpuUse, memory, disks = [] } = machine;
   const isOld = online === false;
-  // How busy it once was says nothing.
-  if (isOld && !disk) return null;
+  const isKnown = !isOld && (cpuUse !== undefined || memory !== undefined);
+  if (!isKnown && (hasPools || disks.length === 0)) return null;
   return (
     <SectionCard
       title="In use"
       description={isOld && "Before the machine went offline"}
     >
-      <div className="grid gap-4">
-        {cpuUse !== undefined && !isOld && (
-          <UsageBar label="Processor" value={cpuUse} />
-        )}
-        {memory && !isOld && <UsageBar label="Memory" memory={memory} />}
-        {disk && <UsageBar label="Disk" usage={disk} />}
-      </div>
+      <MachineUsage machine={machine} withPools={false} />
     </SectionCard>
   );
 }

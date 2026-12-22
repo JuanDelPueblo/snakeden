@@ -61,14 +61,72 @@ export function formatTime(iso: string): string {
   );
 }
 
+const minutesInDay = 24 * 60;
+const weekdays = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+/** "3am", "3:30 PM" or "03:00" */
+const timeInText =
+  /\b(\d{1,2})(?::([0-5]\d))?\s*([ap]m)\b|\b([01]\d|2[0-3]):([0-5]\d)\b/gi;
+
+function minutesOf([, hour12, minute12, half, hour, minute]: string[]): number {
+  if (!half) return Number(hour) * 60 + Number(minute);
+  const afternoon = half.toLowerCase() === "pm" ? 12 : 0;
+  return ((Number(hour12) % 12) + afternoon) * 60 + Number(minute12 ?? 0);
+}
+
+const wrap = (minutes: number, length: number) =>
+  ((minutes % length) + length) % length;
+
 /**
- * A schedule comes in words with a time such as "03:00". This writes the time the way every other one
- * on the page looks.
+ * A schedule comes in words, with times by the clock of the server that runs it. This writes them the
+ * way every other time on the page looks, and by the clock of this device: the next run is one moment
+ * that both agree on, so it tells how far the clocks are apart. Where the words can't be moved to
+ * another day or there are several times, it says whose clock it is.
  */
-export function formatSchedule(schedule: string): string {
-  return schedule.replace(/\b([01]\d|2[0-3]):([0-5]\d)\b/g, (time) =>
-    formatTime(`2000-01-01T${time}`),
-  );
+export function formatSchedule(
+  schedule: string,
+  nextRunAt?: string,
+  /** Of this device from UTC, in minutes. */
+  offset = nextRunAt ? -new Date(nextRunAt).getTimezoneOffset() : 0,
+): string {
+  const times = [...schedule.matchAll(timeInText)].map(minutesOf);
+  const write = (shift: number) =>
+    schedule.replace(timeInText, (...match) => {
+      const time = wrap(minutesOf(match) + shift, minutesInDay);
+      const [hour, minute] = [Math.floor(time / 60), time % 60];
+      const two = (value: number) => String(value).padStart(2, "0");
+      return formatTime(`2000-01-01T${two(hour)}:${two(minute)}`);
+    });
+  const [time] = times;
+  if (!nextRunAt || time === undefined) return write(0);
+
+  const next = Math.floor(Date.parse(nextRunAt) / 60_000);
+  if (times.includes(wrap(next + offset, minutesInDay))) return write(0);
+  const byServer = `${write(0)}, server time`;
+  if (times.length > 1) return byServer;
+
+  // No clock is more than half a day away from UTC, except on a few islands.
+  const half = minutesInDay / 2;
+  const serverOffset = wrap(time - next + half, minutesInDay) - half;
+  const dayOf = (away: number) => Math.floor((next + away) / minutesInDay);
+  const days = dayOf(offset) - dayOf(serverOffset);
+  const text = write(offset - serverOffset);
+  if (days === 0 || /^every day\b/i.test(schedule)) return text;
+  const day = new RegExp(`\\b(${weekdays.join("|")})\\b`, "gi");
+  if (!day.test(schedule)) return byServer;
+  return text.replace(day, (name) => {
+    const index = weekdays.findIndex(
+      (one) => one.toLowerCase() === name.toLowerCase(),
+    );
+    return weekdays[wrap(index + days, 7)]!;
+  });
 }
 
 /** Whole days from one to the other by the calendar, whatever the time of day. */

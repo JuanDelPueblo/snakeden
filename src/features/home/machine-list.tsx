@@ -1,10 +1,10 @@
 import { CloudOffIcon, ServerIcon } from "lucide-react";
 import type { Machine } from "@/core/types.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
+import { MachineUsage } from "@/web/components/machine-usage.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
-import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { useDen } from "@/web/live.ts";
 import { machinePath } from "@/web/paths.ts";
 
@@ -23,6 +23,11 @@ export function MachineList() {
               key={machine.id}
               href={machinePath(machine.id)}
               title={machine.name}
+              detail={
+                machine.online !== false && (
+                  <MachineUsage machine={machine} className="mt-2 mb-1.5" />
+                )
+              }
               trailing={<MachineState machine={machine} />}
             />
           ))}
@@ -32,8 +37,7 @@ export function MachineList() {
   );
 }
 
-function MachineState({ machine }: { machine: Machine }) {
-  const { online, cpuUse, memory, disk } = machine;
+function MachineState({ machine: { online } }: { machine: Machine }) {
   if (online === false) {
     return (
       <span className="inline-flex items-center gap-1.5 text-destructive">
@@ -42,21 +46,9 @@ function MachineState({ machine }: { machine: Machine }) {
       </span>
     );
   }
-  if (cpuUse === undefined && !memory && !disk) {
-    return (
-      <span className="text-muted-foreground">
-        {online ? "Online" : "Not known yet"}
-      </span>
-    );
-  }
-  return (
-    <div className="grid min-w-0 grow basis-64 grid-cols-3 gap-2">
-      {online && <span className="sr-only">Online</span>}
-      {cpuUse !== undefined && (
-        <UsageBar compact label="Processor" value={cpuUse} />
-      )}
-      {memory && <UsageBar compact label="Memory" memory={memory} />}
-      {disk && <UsageBar compact label="Disk" usage={disk} />}
-    </div>
+  return online === null ? (
+    <span className="text-muted-foreground">Not known yet</span>
+  ) : (
+    <span className="sr-only">Online</span>
   );
 }

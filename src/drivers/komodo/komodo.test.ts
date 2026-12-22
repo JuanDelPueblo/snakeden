@@ -145,7 +145,7 @@ describe.skipIf(!process.env.KOMODO_TEST)("a real Komodo", () => {
     expect(home?.online).toBe(true);
     expect(home?.cpuUse).toBeWithin(0, 1.01);
     expect(home?.memory?.totalBytes).toBeGreaterThan(1e9);
-    expect(home?.disk?.totalBytes).toBeGreaterThan(1e9);
+    expect(home?.disks?.[0]?.usage.totalBytes).toBeGreaterThan(1e9);
     expect(Date.parse(home?.startedAt ?? "")).toBeLessThan(Date.now());
 
     // Komodo waits a few seconds before it sends an alert.

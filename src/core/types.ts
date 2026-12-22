@@ -17,8 +17,8 @@ export type Machine = {
   /** From 0 to 1. */
   cpuUse?: number;
   memory?: Usage;
-  /** The file system that holds the apps. */
-  disk?: Usage;
+  /** The disks that Komodo can see, the one with the apps first. */
+  disks?: { name: string; usage: Usage }[];
   /** When the machine started, as an ISO date. */
   startedAt?: string;
 };
@@ -278,7 +278,11 @@ export type DenState = {
   /** Running operations and the most recent finished ones, newest first. */
   operations: Operation[];
   notifications: NotificationCount;
+  profile: Profile;
 };
+
+/** Who the den belongs to. It has one password, so there is one person. */
+export type Profile = { name?: string };
 
 /** The inbox itself is too long to send with every change, so a screen asks for its pages. */
 export type NotificationCount = {

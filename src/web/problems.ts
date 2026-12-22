@@ -8,7 +8,7 @@ import type {
   Level,
   Pool,
 } from "@/core/types.ts";
-import { joinNames, serviceLabel } from "@/web/apps.ts";
+import { serviceLabel } from "@/web/apps.ts";
 import { lastResult } from "@/web/last-result.ts";
 import { useDen } from "@/web/live.ts";
 import { appPath, machinePath, poolPath, targetPath } from "@/web/paths.ts";
@@ -215,23 +215,6 @@ function titleOfTrouble(app: App): string {
   return only && only.toLowerCase() !== name.toLowerCase()
     ? `${upperFirst(only)} in ${name} isn't healthy`
     : `${name} isn't healthy`;
-}
-
-/** Which parts of an app have trouble. Its state says the rest. */
-export function describeTrouble(app: App): string | undefined {
-  if (app.state !== "unhealthy" && app.state !== "partial") return undefined;
-  const parts = partsInTrouble(app);
-  if (parts.length === 0) return undefined;
-  const isOne = parts.length === 1;
-  const what =
-    app.state === "partial"
-      ? isOne
-        ? "is stopped"
-        : "are stopped"
-      : isOne
-        ? "isn't healthy"
-        : "aren't healthy";
-  return `${joinNames(parts)} ${what}.`;
 }
 
 /** How serious the condition of a pool is. Undefined when all is well. */
