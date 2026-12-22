@@ -33,7 +33,7 @@ Traefik uses it to prove to Let's Encrypt that the domain is yours. Skip this st
 
 3. Keep the token for step 4.
 
-Setup can also create the repository. The token then needs access to all repositories and the permission Administration (read and write).
+Setup can also create the repository. The token then needs access to all repositories and the permission Administration (read and write). SnakeDen and Komodo keep the token that you give to setup, and this one could change or delete every repository that you have. So afterwards, create one as in step 2, run setup again with [a file](#run-it-without-questions) that has it as `SNAKEDEN_REPO_TOKEN`, and delete the first one on GitHub.
 
 ## 3. Point the domain at the machine
 
