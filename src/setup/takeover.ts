@@ -38,7 +38,12 @@ import {
   valuesFile,
   variables,
 } from "./compose.ts";
-import { mainContainer, readInside, traefikSettings } from "./existing.ts";
+import {
+  isMain,
+  mainContainer,
+  readInside,
+  traefikSettings,
+} from "./existing.ts";
 import { readRepoFile, repoStep } from "./repo.ts";
 import type { Existing, Host, NewAnswers, Part, Setup, Step } from "./types.ts";
 
@@ -142,6 +147,16 @@ export async function checkTakeover(
   }
   const [file] = files as [string];
   const containers = await containersOf(host, project);
+  // Each would get a copy of the file, and an update of one would bring the old version of the other.
+  if (
+    (["traefik", "komodo"] as const).every((name) =>
+      containers.some((container) => isMain(name, container)),
+    )
+  ) {
+    return {
+      why: "Traefik and Komodo are in the same Compose project. Give each of them its own.",
+    };
+  }
   const main = await mainContainer(existing, host);
   if (!(await fetchFile(host, main.Image, file))) {
     return { why: `its Compose file ${file} isn't on this machine.` };
