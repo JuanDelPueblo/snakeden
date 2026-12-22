@@ -13,6 +13,7 @@ export type Machine = {
   /** Null until the first answer arrives. */
   online: boolean | null;
   capabilities: Capability[];
+  // What follows stays as it was when a machine goes offline.
   /** From 0 to 1. */
   cpuUse?: number;
   memory?: Usage;
