@@ -75,6 +75,16 @@ The den reads its settings from environment variables. The machine list is a TOM
 
 `bun dev` needs none of them. It uses the sample system and the password `snakeden`, and listens only on `localhost`. `SAMPLE` chooses the pretend homelab: `homelab`, `calm` (no problems) or `empty` (a machine with nothing on it).
 
+## Deploying a change
+
+GitHub builds an image for every commit on `main` and names it after the commit. GitHub cannot reach a Komodo that is only on a private network, so your computer does the last step. Put `KOMODO_URL`, `KOMODO_KEY` and `KOMODO_SECRET` into the ignored file `.env`, then run:
+
+```bash
+bun run deploy
+```
+
+The command waits for the checks, writes the commit into the Komodo variable `SNAKEDEN_COMMIT` and deploys the stack `snakeden`. Its image must be `ghcr.io/juandelpueblo/snakeden:${SNAKEDEN_COMMIT}`. `bun run deploy COMMIT_ID` deploys an older commit.
+
 ## Security
 
 - The session is a signed token in a cookie that page scripts cannot read. The cookie belongs to the host of `DEN_URL` and the names below it, so a second den at `home.den.example.com` accepts the same login.
