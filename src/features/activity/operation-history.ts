@@ -48,7 +48,7 @@ export function useOperationHistory(failedOnly: boolean) {
     },
   });
   const operations = joinHistory(live ?? [], pages.entries ?? [], failedOnly);
-  const isKnown = pages.entries || pages.problem || !connected;
+  const isKnown = pages.entries || pages.problem;
   return {
     ...pages,
     /** Undefined until it is known whether there are any. */

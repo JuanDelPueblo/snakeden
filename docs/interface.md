@@ -24,7 +24,7 @@ Use `useParams` from wouter for the parts of an address. Use `appPath`, `vmPath`
 | `[]`        | There is nothing                | An `EmptyState` |
 | Entries     | The last known values           | The entries     |
 
-A screen does not deal with lost connections. The shell says that the connection is lost and how old the values are.
+A screen does not deal with lost connections. The shell says that the connection is lost and how old the values are. Only what a screen loads by itself can be missing then, and `useIsLost()` tells when to say so.
 
 `useProblems()` lists what is wrong now, most serious first. One cause gives one entry: an offline machine takes the place of everything that follows from it, and an alert takes the place of the state it is about. Use it wherever problems are shown or counted, so that Home, Activity and the badge in the navigation always agree. It has more than the alerts, for example failed automations. Unread messages alone only give the badge a dot.
 
