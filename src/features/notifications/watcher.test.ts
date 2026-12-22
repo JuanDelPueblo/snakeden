@@ -338,6 +338,10 @@ test("a run that was started here isn't told a second time as an automation", ()
   state.automations = [{ ...backup, lastRun }];
   pass(minutes(5));
   expect(heard).toEqual(["Couldn't update backup"]);
+  // The state only has the newest changes, so others push it out.
+  state.operations = [operation("quick", "succeeded", 10)];
+  pass(minutes(5));
+  expect(heard).toHaveLength(1);
 
   // The next one failed on its schedule.
   lastRun.at = new Date(now).toISOString();

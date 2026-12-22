@@ -44,6 +44,8 @@ export class Watcher {
   private readonly settling = new Map<string, number>();
   /** The automations that ran at the last look. */
   private readonly ran = new Set<string>();
+  /** The last run of an automation that a change here has told about, by the automation's id. */
+  private readonly toldAsChange = new Map<string, number>();
   private lookedAt = 0;
 
   constructor(private readonly inbox: Inbox) {}
@@ -274,7 +276,11 @@ export class Watcher {
     const key = `automation:${id}`;
     const told = this.inbox.find(key);
     if (told && Date.parse(told.at) === at) return;
-    if (operations.some((operation) => isRunOf(operation, id, at, now))) return;
+    // The change itself is soon pushed out of the state by others.
+    if (operations.some((operation) => isRunOf(operation, id, at, now))) {
+      this.toldAsChange.set(id, at);
+    }
+    if (this.toldAsChange.get(id) === at) return;
     this.inbox.save(
       {
         key,
