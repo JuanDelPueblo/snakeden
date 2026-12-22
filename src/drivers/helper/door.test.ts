@@ -254,6 +254,21 @@ test("a command ends after 30 minutes or with the next one", async () => {
   expect(den.machines.entries).toHaveLength(1);
 });
 
+test("a command doesn't live longer when the clock of the den is set back", async () => {
+  const real = Date.now();
+  let now = real;
+  const den = start({ now: () => now });
+  const { key, denKey } = await invited(den);
+  const use = () =>
+    refusal(greet(den.url, { kind: "join", key, keys: newKeyPair(), denKey }));
+
+  now = real - 365 * 24 * 60 * 60_000;
+  expect(await use()).toStartWith("This command is too old.");
+  // A small correction does no harm.
+  now = real - 60_000;
+  expect(await use()).toBe("accepted");
+});
+
 test("only an invitation for the same machine replaces its key", async () => {
   const den = start();
   const before = await joinDen(den);

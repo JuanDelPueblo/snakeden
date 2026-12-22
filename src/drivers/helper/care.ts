@@ -33,6 +33,8 @@ import type { MachineStore, Refusal, Restarting } from "./store.ts";
 
 const minute = 60_000;
 const invitationMs = 30 * minute;
+/** The clock of the den may be corrected by this much while a command waits. */
+const correctionMs = 5 * minute;
 const longestName = 60;
 const noAppsHost = "SnakeDen isn't connected to Komodo. Set that up first.";
 
@@ -267,7 +269,11 @@ export function helperCare(options: CareOptions): {
   ): { machineId: string } | { problem: string } {
     const invited = store.invitation(keyHash);
     if (invited) {
-      const { machineId, name } = invited;
+      const { machineId, name, expiresAt } = invited;
+      // It was made while the clock was ahead, and nobody knows how long ago.
+      if (expiresAt - now() > invitationMs + correctionMs) {
+        return { problem: refusals.expired };
+      }
       const listed = machines.find(machineId);
       if (leaving.includes(machineId)) {
         return { problem: beingRemoved(listed?.name ?? machineId).message };
