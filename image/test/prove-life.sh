@@ -168,7 +168,8 @@ vm_stop
 # shellcheck disable=SC2086
 vm_start den $system
 vm_wait
-sleep 20
+started="$(boot_id)"; sleep 60
+[ "$(boot_id)" = "$started" ] || fail "A missing pool makes the machine restart"
 on 'docker ps -a; ls -la /mnt/tank; lsattr -d /mnt/tank; systemctl is-active docker; bootc status --json' | tee "$answers/without-pool.txt"
 [ -z "$(on ls -A /mnt/tank)" ] || fail "An app has written into the folder of a pool that is not there"
 vm_stop

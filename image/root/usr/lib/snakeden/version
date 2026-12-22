@@ -1,0 +1,3 @@
+#!/bin/bash
+# Prints the digest of the image that runs now.
+bootc status --booted --format json | jq --raw-output .status.booted.image.imageDigest
