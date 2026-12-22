@@ -124,7 +124,7 @@ test("what nobody sent an alert for is still a problem", () => {
   ).toEqual([
     "Pool tank has a problem",
     "Couldn't load apps",
-    "Back up failed",
+    'Automation "Back up" failed',
   ]);
 });
 
@@ -162,7 +162,7 @@ test("a run that Komodo never heard of is a problem with its reason", () => {
     ],
   });
   expect(found).toMatchObject({
-    title: "Back up failed",
+    title: 'Automation "Back up" failed',
     text: "Komodo doesn't answer.",
   });
 });
@@ -180,6 +180,33 @@ test("a change that hangs is a problem, and one that just runs isn't", () => {
   const problem = "This is taking longer than usual. Check Jellyfin.";
   expect(titles({ operations: [change] })).toEqual([]);
   expect(titles({ operations: [{ ...change, problem }] })).toEqual([
-    "Restarting Jellyfin is taking long",
+    "Restarting Jellyfin is taking longer than usual",
   ]);
+});
+
+test("the title of an app with trouble names the part that causes it", () => {
+  const media = (
+    state: "partial" | "unhealthy",
+    states: App["services"][number]["state"][],
+  ) => ({
+    ...app("home", "Media", state),
+    services: ["sonarr", "radarr"].map((name, i) => ({
+      name,
+      image: "example",
+      state: states[i]!,
+    })),
+  });
+  const titleOf = (one: App) => titles({ apps: [one] })[0];
+  expect(titleOf(media("partial", ["running", "stopped"]))).toBe(
+    "radarr in Media is stopped",
+  );
+  expect(titleOf(media("unhealthy", ["unhealthy", "running"]))).toBe(
+    "sonarr in Media isn't healthy",
+  );
+  expect(titleOf(media("unhealthy", ["unhealthy", "unhealthy"]))).toBe(
+    "Media isn't healthy",
+  );
+  expect(titleOf(app("home", "Media", "partial"))).toBe(
+    "Media is only partly running",
+  );
 });

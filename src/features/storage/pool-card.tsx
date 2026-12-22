@@ -29,7 +29,7 @@ export function PoolCard({
   pool: Pool;
   machine: Machine | undefined;
 }) {
-  const { id, name, problem, usage, checkedAt } = pool;
+  const { id, name, problem, advice, usage, checkedAt } = pool;
   const safety = describeSafety(pool);
   const isSafe = pool.toleratesFailures > 0;
   return (
@@ -45,7 +45,9 @@ export function PoolCard({
     >
       <div className="flex flex-col gap-4">
         {problem && (
-          <ProblemNote level={poolLevel(pool)}>{problem}</ProblemNote>
+          <ProblemNote level={poolLevel(pool)} title={problem}>
+            {advice}
+          </ProblemNote>
         )}
         <UsageBar label="Space in use" usage={usage} />
         <ul className="flex flex-wrap gap-x-6 gap-y-2">

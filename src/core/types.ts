@@ -148,8 +148,10 @@ export type Pool = {
   machineId: string;
   name: string;
   condition: "healthy" | "degraded" | "failed" | "unknown";
-  /** A sentence for people, set when the condition isn't healthy. */
+  /** What is wrong, set when the condition isn't healthy. A title that also makes sense on other pages. */
   problem?: string;
+  /** What to do about it. */
+  advice?: string;
   usage: Usage;
   /** How many more disks can fail from now on without losing data. */
   toleratesFailures: number;

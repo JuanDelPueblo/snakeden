@@ -198,11 +198,12 @@ export default function DevComponentsScreen() {
                   Show logs
                 </Button>
               }
+            />
+            <ProblemNote
+              level="critical"
+              title="Disk nvme1n1 in pool fast has failed"
             >
-              It runs, but not as it should. Its logs may say why.
-            </ProblemNote>
-            <ProblemNote level="critical" title="A disk in fast has failed">
-              Replace nvme1n1. One more failed disk could lose data.
+              Replace the disk.
             </ProblemNote>
           </div>
         </SectionCard>

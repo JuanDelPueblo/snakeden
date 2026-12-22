@@ -1,9 +1,5 @@
 import { cn } from "cn";
-import {
-  EllipsisIcon,
-  PanelLeftCloseIcon,
-  PanelLeftOpenIcon,
-} from "lucide-react";
+import { EllipsisIcon, MenuIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { Mark } from "@/web/components/mark.tsx";
@@ -37,7 +33,6 @@ export function Sidebar() {
     setNarrow(!narrow);
   }
 
-  const ToggleIcon = narrow ? PanelLeftOpenIcon : PanelLeftCloseIcon;
   return (
     <aside
       className={cn(
@@ -45,14 +40,27 @@ export function Sidebar() {
         narrow ? "w-[3.75rem]" : "w-56",
       )}
     >
-      <Link
-        href="/"
-        aria-label="SnakeDen, go to Home"
-        className="mb-3 flex h-9 pointer-coarse:h-11 items-center gap-2.5 rounded-lg px-1.5 text-base font-semibold tracking-tight"
-      >
-        <Mark className="size-6 shrink-0 text-primary" />
-        {!narrow && "SnakeDen"}
-      </Link>
+      <div className="mb-3 flex items-center gap-1">
+        <button
+          type="button"
+          onClick={toggle}
+          aria-label={narrow ? "Show menu" : "Hide menu"}
+          aria-expanded={!narrow}
+          className="grid size-9 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors pointer-coarse:h-11 hover:bg-foreground/5 hover:text-foreground"
+        >
+          <MenuIcon aria-hidden className="size-4" />
+        </button>
+        {!narrow && (
+          <Link
+            href="/"
+            aria-label="SnakeDen, go to Home"
+            className="flex h-9 min-w-0 items-center gap-2 rounded-lg px-1.5 text-base font-semibold tracking-tight pointer-coarse:h-11"
+          >
+            <Mark className="size-6 shrink-0 text-primary" />
+            SnakeDen
+          </Link>
+        )}
+      </div>
       <nav aria-label="Main" className="flex grow flex-col gap-1">
         {sections.map((section) => (
           <SidebarLink key={section.href} section={section} narrow={narrow} />
@@ -60,15 +68,6 @@ export function Sidebar() {
         <div className="grow" />
         <SidebarLink section={settingsSection} narrow={narrow} />
       </nav>
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={!narrow}
-        className="group relative flex h-9 items-center gap-3 rounded-lg px-2.5 text-muted-foreground transition-colors pointer-coarse:h-11 hover:bg-foreground/5 hover:text-foreground"
-      >
-        <ToggleIcon aria-hidden className="size-4 shrink-0" />
-        <Label narrow={narrow}>{narrow ? "Show menu" : "Hide menu"}</Label>
-      </button>
     </aside>
   );
 }
