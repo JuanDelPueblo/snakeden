@@ -7,7 +7,7 @@ import {
   type Report,
 } from "../../core/drivers.ts";
 import { logError } from "../../core/log.ts";
-import type { ConfigChange, ConfigSource } from "../../core/types.ts";
+import type { Alert, ConfigChange, ConfigSource } from "../../core/types.ts";
 import {
   type Client,
   connect,
@@ -41,6 +41,8 @@ type Options = {
 const intervals = { apps: 30_000, automations: 300_000, config: 300_000 };
 type Part = keyof typeof intervals;
 const parts = Object.keys(intervals) as Part[];
+/** What Komodo couldn't give is asked for again after this time. */
+const retryInterval = 15_000;
 
 /** For this long after Komodo's own start, it may still wait for its machines to connect. */
 const settlingTime = 60_000;
@@ -70,6 +72,10 @@ export function komodoDriver(
   /** Whether the den has shown the apps at least once. */
   let hasShownApps = false;
   let shownConfig: ConfigSource[] = [];
+  let appsAlerts: Alert[] = [];
+  /** One alert for each part that Komodo couldn't give the last time. */
+  const unread = new Map<Part, Alert>();
+  const alerts = () => [...appsAlerts, ...unread.values()];
 
   function readSoon(part: Part) {
     due[part] = Math.min(due[part], performance.now() + settleTime);
@@ -95,27 +101,32 @@ export function komodoDriver(
           for (const part of now)
             due[part] = performance.now() + intervals[part];
           // Alerts and config use the names of apps, so apps go first.
-          const update: DriverUpdate = { connection: { state: "connected" } };
+          const connection = { state: "connected" } as const;
           const age = performance.now() - connectedAt;
           const apps = now.includes("apps") ? await reader.apps() : {};
           const isMissing = apps.machines?.some(({ online }) => !online);
           // What was known before is closer to the truth than "offline" in these seconds.
-          if (!(isMissing && isReturning && age < returningTime)) {
-            Object.assign(update, apps);
-            hasShownApps ||= now.includes("apps");
+          const canShow = !(isMissing && isReturning && age < returningTime);
+          if (signal.aborted) return;
+          // Reported on their own, because they matter most and the others can be slow.
+          if (now.includes("apps") && canShow) {
+            appsAlerts = apps.alerts ?? [];
+            report({ connection, ...apps, alerts: alerts() });
+            hasShownApps = true;
           }
+          const update: DriverUpdate = {};
           await Promise.all([
             now.includes("automations") &&
-              reader.automations().then((automations) => {
-                update.automations = automations;
+              readPart("automations", async () => {
+                update.automations = await reader.automations();
               }),
             now.includes("config") &&
-              reader.configSources().then((configSources) => {
-                update.configSources = configSources;
+              readPart("config", async () => {
+                update.configSources = await reader.configSources();
               }),
           ]);
           if (signal.aborted) return;
-          report(update);
+          report({ connection, ...update, alerts: alerts() });
           shownConfig = update.configSources ?? shownConfig;
           if (
             apps.apps?.some(({ state }) => state === "starting") ||
@@ -142,6 +153,29 @@ export function komodoDriver(
       }
     } finally {
       socket.close();
+    }
+  }
+
+  /** Reads something that the apps can do without. It fails only when Komodo itself doesn't answer. */
+  async function readPart(
+    part: keyof typeof partNames,
+    read: () => Promise<void>,
+  ) {
+    try {
+      await read();
+      unread.delete(part);
+    } catch (error) {
+      await client.read("GetVersion", {});
+      if (!unread.has(part)) logMistake(error);
+      due[part] = Math.min(due[part], performance.now() + retryInterval);
+      unread.set(part, {
+        id: `komodo/unread/${part}`,
+        source: "komodo",
+        level: "warning",
+        title: `Couldn't load the ${partNames[part]}`,
+        text: `What is shown may be old. ${connectionProblem(error)}`,
+        since: unread.get(part)?.since ?? new Date().toISOString(),
+      });
     }
   }
 
@@ -179,10 +213,7 @@ export function komodoDriver(
         } catch (error) {
           if (signal.aborted) return;
           const problem = connectionProblem(error);
-          // Komodo's client never throws an error of its own, so this one is a mistake in here.
-          if (error instanceof Error && !(error instanceof Problem)) {
-            logError("An answer from Komodo couldn't be understood", error);
-          }
+          logMistake(error);
           report({ connection: { state: "failed", problem } });
           if (isRefusal(error)) wait = longestWait;
           const pause = new AbortController();
@@ -263,6 +294,15 @@ export function komodoDriver(
       }
     },
   };
+}
+
+const partNames = { automations: "automations", config: "config changes" };
+
+/** Komodo's client never throws an error of its own, so such a one is a mistake in here. */
+function logMistake(error: unknown) {
+  if (error instanceof Error && !(error instanceof Problem)) {
+    logError("An answer from Komodo couldn't be understood", error);
+  }
 }
 
 const changeKey = ({ kind, id }: ConfigChange) => `${kind} ${id}`;

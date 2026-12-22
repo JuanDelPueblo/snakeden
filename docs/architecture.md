@@ -88,7 +88,7 @@ The den reads its settings from environment variables. The machine list is a TOM
 You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that belongs to SnakeDen alone.
 
 1. In Komodo, open Settings, then Users, and create a service user named `snakeden`. It does not need to be an admin.
-2. On the page of that user, set "Base Permissions on Resource Types" to Execute for Server, Stack, Deployment, Swarm, Procedure, Action, Repo and ResourceSync. Also give it the specific permissions Inspect and Logs for Server, Stack and Deployment, and Processes for Server. Without Inspect, apps have only their names from Komodo, no icons or links, and SnakeDen does not offer to stop them.
+2. On the page of that user, set "Base Permissions on Resource Types" to Execute for Server, Stack, Deployment, Swarm, Procedure, Action, Repo and ResourceSync. Also give it the specific permissions Inspect and Logs for Server, Stack and Deployment, and Processes for Server. Without Inspect, apps have only their names from Komodo, no icons or links, and SnakeDen does not offer to stop them. It then also takes a part that ended without an error for a finished job, and shows the app as running.
 3. Create an API key on the same page. Komodo shows the secret once. These are `KOMODO_KEY` and `KOMODO_SECRET`.
 4. For each TrueNAS machine, create a user named `snakeden` in TrueNAS and an API key for it. The roles Readonly Admin and VM Write are enough. This is `TRUENAS_KEY`.
 5. If TrueNAS uses its own certificate, read the fingerprint for `certificate_sha256` on a computer in the same network:
@@ -105,6 +105,8 @@ You need Komodo 2.3 or later, a reverse proxy with HTTPS, and a host name that b
 Keep these things in mind:
 
 - Komodo 2.3 has no alert for an app that fails its own health check. SnakeDen then shows the app as unhealthy, but sends no notification. Komodo 2.4 has one.
+- Komodo 2.3 reports nothing when the Docker of a machine doesn't answer. It says that the machine has no containers and that its apps are down. SnakeDen notices this because Docker always has networks, keeps the apps in an unknown state, and shows an alert. Komodo 2.4 reports the error itself.
+- An update of an app in a swarm counts as done when the swarm has accepted it, because Komodo does not wait for the new version to start. The page of the app shows whether it runs.
 - SnakeDen reads the machine list only when it starts. A deploy does not restart it when only `machines.toml` has changed, so restart the app after a change.
 - The image runs as user 1000. If you choose another one with `user`, the volume at `/data` must belong to that user.
 - "Apply changes" does what a resource sync does. It writes new config into Komodo, but Komodo starts an app again with it only if the app has `deploy = true` in the sync file. Without that, the app keeps its old config until someone updates it.
@@ -186,6 +188,8 @@ A version counts as major when the first number in its tag changes.
 ### Other changes in Git
 
 Komodo always deploys the newest commit, so an update also installs whatever else has changed in the files of the app since its last deploy. The page of the app and the question before the update say so. The Komodo driver finds these changes by comparing the files that Komodo noted at the last deploy with those that it found in Git. The den makes it look at Git after each look at the proposed versions, for the apps that have one. When Komodo doesn't know both sides, the den says nothing.
+
+An app that has no containers left is started with a deploy, so "Start app" installs these changes too. It asks first then, and the den refuses a start from a browser that didn't know of them. An app whose containers still exist starts as it was.
 
 A version that the den accepted itself isn't another change. The page shows it as unfinished.
 

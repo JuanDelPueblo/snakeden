@@ -257,3 +257,184 @@ test("a file that an app on an unlisted machine uses too has two owners", async 
     { appId: "films-attic-id", files },
   ]);
 });
+
+test("a Docker that doesn't answer doesn't make running apps look stopped", async () => {
+  // Komodo 2.3 calls the machine "Ok" then, without any containers, and each app "down".
+  let answers = true;
+  const info = () => ({
+    server_id: "s1",
+    swarm_id: "",
+    state: answers ? "running" : "down",
+    services: [],
+  });
+  const container = {
+    id: "1",
+    name: "films",
+    server_id: "s1",
+    state: "running",
+    status: "Up 2 hours",
+    compose_project: "films",
+  };
+  const replies = {
+    ListStacks: () => [{ id: "a", name: "films", info: info() }],
+    ListAllStackServices: () => [
+      {
+        stack_id: "a",
+        service: "films",
+        image: "films",
+        container: answers ? container : undefined,
+      },
+    ],
+    ListAllContainers: () => (answers ? [container] : []),
+    ListNetworks: () => (answers ? [{ name: "bridge" }] : []),
+  };
+  const { reader } = setUp(async () => ({}), replies);
+  await reader.apps();
+  answers = false;
+  const lost = {
+    machines: [{ online: true }],
+    apps: [{ id: "home-server/films", state: "unknown", actions: [] }],
+    alerts: [
+      {
+        machineId: "home-server",
+        title: "Couldn't load the apps on Home server",
+      },
+    ],
+  };
+  expect(await reader.apps()).toMatchObject(lost);
+  // A den that starts now has nothing to remember.
+  expect(await setUp(async () => ({}), replies).reader.apps()) //
+    .toMatchObject(lost);
+  answers = true;
+  expect(await reader.apps()).toMatchObject({
+    apps: [{ state: "running" }],
+    alerts: [],
+  });
+});
+
+test("a machine without containers has a Docker that answers", async () => {
+  const { reader } = setUp(async () => ({}), {
+    ListStacks: () => [
+      {
+        id: "a",
+        name: "films",
+        info: { server_id: "s1", swarm_id: "", state: "down", services: [] },
+      },
+    ],
+    ListAllStackServices: () => [],
+    ListAllContainers: () => [],
+    ListNetworks: () => [{ name: "bridge" }],
+  });
+  expect(await reader.apps()).toMatchObject({
+    apps: [{ state: "stopped", actions: ["start"] }],
+    alerts: [],
+  });
+});
+
+test("an app keeps its id when another one of the same name goes away", async () => {
+  const stacks = [
+    {
+      id: "a",
+      name: "media",
+      info: { server_id: "s1", swarm_id: "", state: "down", services: [] },
+    },
+  ];
+  const { reader } = setUp(async () => ({}), {
+    ListStacks: () => stacks,
+    ListAllStackServices: () => [],
+    ListAllContainers: () => [],
+    ListNetworks: () => [{ name: "bridge" }],
+    ListDeployments: () => [
+      {
+        id: "d",
+        name: "media",
+        info: { server_id: "s1", swarm_id: "", state: "exited", image: "x" },
+      },
+    ],
+  });
+  const ids = async () => {
+    await reader.apps();
+    return reader.knownApps().map(({ id, source }) => `${source} ${id}`);
+  };
+  const both = ["stack home-server/media", "deployment home-server/media-2"];
+  expect(await ids()).toEqual(both);
+  const [stack] = stacks.splice(0);
+  // The question "Stop Media?" about the other one may still be open.
+  expect(await ids()).toEqual(["deployment home-server/media-2"]);
+  stacks.push(stack!);
+  expect(await ids()).toEqual(both);
+});
+
+test("an app in a swarm gets the name and the links of its last deploy", async () => {
+  let deployed_config: string | undefined;
+  const { reader } = setUp(async () => ({}), {
+    ListSwarms: () => [{ id: "w", info: { server_ids: ["s1"] } }],
+    ListStacks: () => [
+      {
+        id: "a",
+        name: "films",
+        info: { server_id: "", swarm_id: "w", state: "running", services: [] },
+      },
+    ],
+    ListAllStackServices: () => [
+      { stack_id: "a", service: "web", image: "x", state: "Healthy" },
+    ],
+    ListAllContainers: () => [],
+    ListNetworks: () => [{ name: "bridge" }],
+    GetStack: () => ({ info: { deployed_config } }),
+  });
+  const name = async () => (await reader.apps()).apps?.[0]?.name;
+  expect(await name()).toBe("Films");
+  for (const next of ["Film night", "Cinema"]) {
+    deployed_config = `services: { web: { labels: { homepage.name: ${next} } } }`;
+    expect(await name()).toBe(next);
+  }
+});
+
+test("a disk has one alert, which names it, however many places show it", async () => {
+  const disk = (mount: string, used_gb: number, total_gb: number) => ({
+    mount,
+    file_system: "ext4",
+    used_gb,
+    total_gb,
+  });
+  const alert = (id: string, path: string, level: string, used_gb: number) => ({
+    _id: { $oid: id },
+    ts: Number(id),
+    level,
+    target: { type: "Server", id: "s1" },
+    data: {
+      type: "ServerDisk",
+      data: { path, used_gb, total_gb: path === "/mnt/backup" ? 4000 : 100 },
+    },
+  });
+  const system = ["/etc/hostname", "/etc/hosts", "/etc/resolv.conf"];
+  let disks = system.map((path) => disk(path, 91, 100));
+  // Komodo gives the newest first. The numbers are from when an alert got its level.
+  const alerts = [
+    alert("4", "/mnt/backup", "WARNING", 3280),
+    alert("3", system[2]!, "CRITICAL", 82),
+    alert("2", system[1]!, "WARNING", 82),
+    alert("1", system[0]!, "WARNING", 82),
+  ];
+  const found = async () => {
+    const { reader } = setUp(async () => ({}), {
+      ListAlerts: () => ({ alerts }),
+      GetSystemStats: () => ({ disks }),
+    });
+    return (await reader.apps()).alerts?.map(
+      ({ id, level, title }) => `${id} ${level} ${title}`,
+    );
+  };
+  const backup =
+    'komodo/4 warning The disk "backup" in Home server is 82% full';
+  expect(await found()).toEqual([
+    backup,
+    "komodo/1 critical The disk in Home server is 91% full",
+  ]);
+  disks = [...disks, disk("/mnt/backup", 3280, 4000)];
+  expect(await found()).toEqual([
+    backup,
+    "komodo/1 critical The system disk in Home server is 91% full",
+  ]);
+});

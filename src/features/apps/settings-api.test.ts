@@ -137,3 +137,28 @@ test("settings that didn't arrive can be used later, also when the app is down",
   expect(app()).toMatchObject({ state: "running" });
   expect(app().updates).toBeUndefined();
 });
+
+test("a start that installs what else Git has must have been seen too", async () => {
+  const id = "home-server/nextcloud";
+  const { apps } = den.state.read();
+  const { driver } = den.state.find("apps", id)!;
+  const stopped = { state: "stopped" as const, actions: ["start" as const] };
+  const show = (more: object) =>
+    den.state.report(driver.id, {
+      apps: apps.map((one) =>
+        one.id === id ? { ...one, ...stopped, ...more } : one,
+      ),
+    });
+  const change = spyOn(driver, "changeApp").mockResolvedValue();
+  const start = (body: object = {}) =>
+    post({ id, action: "start", ...body }, "/api/apps/action");
+  show({ startInstalls: true });
+  expect(await start()).toStartWith("Git has other changes for Nextcloud");
+  expect(change).not.toHaveBeenCalled();
+  expect(await start({ otherChanges: "memory" })).toMatchObject({
+    status: "succeeded",
+  });
+  // Its containers are still there, and they start as they were.
+  show({});
+  expect(await start()).toMatchObject({ status: "succeeded" });
+});

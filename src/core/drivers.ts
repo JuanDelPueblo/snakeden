@@ -221,6 +221,17 @@ export function moreChanges(name: string): Problem {
   );
 }
 
+/** What an action installs besides what the person asked for. */
+export function alsoInstalled(
+  app: App,
+  action: AppAction,
+): OtherChanges | undefined {
+  if (action === "update") return app.otherChanges;
+  return action === "start" && app.startInstalls
+    ? app.settingsInGit?.otherChanges
+    : undefined;
+}
+
 /** What `applyConfig` answers when Git has moved on since the person looked. */
 export function newerChanges(): Problem {
   return new Problem(

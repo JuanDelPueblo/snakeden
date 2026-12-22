@@ -5,6 +5,7 @@ import {
   RotateCwIcon,
   SquareIcon,
 } from "lucide-react";
+import { alsoInstalled } from "@/core/drivers.ts";
 import type { App, AppAction } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
@@ -37,8 +38,8 @@ export const actionsOf = (app: App): AppAction[] =>
 
 /**
  * Changes an app. It asks first when the action interrupts an app that runs: stopping, restarting and
- * updating do. Starting never does, and neither does updating an app that is stopped, unless the new
- * version is a major one or stays on hold, or Git has more than that.
+ * updating do. Starting never does, and neither does updating an app that is stopped. It also asks when
+ * the new version is a major one or stays on hold, or when Git has more that comes along.
  */
 export function useAppChange(app: App) {
   const plain = useAction(path);
@@ -46,16 +47,20 @@ export function useAppChange(app: App) {
 
   function change(action: AppAction, version = nextUpdate(app)) {
     const update = action === "update" ? version : undefined;
+    const otherChanges = alsoInstalled(app, action);
     const body = {
       id: app.id,
       action,
       // The den refuses when it has something else by now.
       ...(update && { update: { id: update.id, commit: update.commit } }),
-      ...(action === "update" && { otherChanges: app.otherChanges?.id }),
+      otherChanges: otherChanges?.id,
     };
-    const about = action === "update" ? aboutUpdate(app, update) : undefined;
+    const about =
+      action === "update"
+        ? aboutUpdate(app, update)
+        : otherChanges && "Git has changes for this app. They'll be installed.";
     const isPlain = update
-      ? !update.major && !app.otherChanges
+      ? !update.major && !otherChanges
       : about === undefined;
     if (!interrupts(app, action) && isPlain) {
       void plain.run(body);

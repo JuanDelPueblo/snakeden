@@ -1,4 +1,5 @@
 import type { Types } from "komodo_client";
+import { contentId } from "../../core/content-id.ts";
 import type { ConfigChange, ConfigSource } from "../../core/types.ts";
 import { usefulPart } from "./changes.ts";
 import { unifiedDiff } from "../../core/unified-diff.ts";
@@ -66,7 +67,10 @@ function changes(
       title: `${app} starts again with its newest config`,
     });
   }
-  return found;
+  // The same entry can change to something else between the look and the click.
+  return found.map((one) =>
+    one.diff ? { ...one, id: `${one.id}/${contentId(one.diff)}` } : one,
+  );
 }
 
 /** What the config files call a thing, and what people call it. */

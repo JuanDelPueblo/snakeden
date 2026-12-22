@@ -220,6 +220,39 @@ test("other changes in Git show before an update that installs them", async ({
   expect(bodies).toMatchObject([{ otherChanges: "memory" }]);
 });
 
+test("starting an app asks first when that installs changes from Git", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  const bodies: unknown[] = [];
+  await page.route("**/api/apps/action", (route) => {
+    bodies.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, json: { problem: "Not now." } });
+  });
+  const app: App = {
+    id: "home-server/wiki",
+    machineId: "home-server",
+    name: "Wiki",
+    state: "stopped",
+    services: [{ name: "app", image: "wiki:1.9", state: "stopped" }],
+    links: [],
+    updateAvailable: false,
+    settingsInGit: { otherChanges: { id: "memory", files: [] } },
+    startInstalls: true,
+    actions: ["start"],
+  };
+  await logIn(page, "/apps/home-server/wiki");
+  await say("/api/events", "state", { apps: [app] });
+  await page.getByRole("button", { name: "Start app" }).click();
+  const question = page.getByRole("alertdialog", { name: "Start Wiki?" });
+  await expect(question).toContainText("Git has changes for this app.");
+  await question.getByRole("button", { name: "Start app" }).click();
+  await expect(question.getByRole("alert")).toContainText("Not now.");
+  expect(bodies).toEqual([
+    { id: app.id, action: "start", otherChanges: "memory" },
+  ]);
+});
+
 test("the question before stopping names the parts, and a refusal is explained there", async ({
   page,
 }) => {
