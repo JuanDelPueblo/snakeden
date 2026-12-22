@@ -69,7 +69,8 @@ function check(files: File[]): Mistake[] {
     const lines = new LineCounter();
     const document = parseDocument(text, { lineCounter: lines, merge: true });
     const lineAt = (offset: number) => lines.linePos(offset).line;
-    for (const { code, pos } of document.errors) {
+    // Those after the first one mostly follow from it.
+    for (const { code, pos } of document.errors.slice(0, 1)) {
       mistakes.push({
         file,
         line: lineAt(pos[0]),
@@ -380,6 +381,38 @@ const asData = (value: unknown): Data => (isData(value) ? value : {});
 const isText = (value: unknown): value is string =>
   typeof value === "string" && value !== "";
 
+/** The images that this change brings, by service. One with a name from elsewhere can't be told. */
+export function changedImages(
+  files: File[],
+  before: File[],
+): Record<string, string> {
+  const imagesIn = (list: File[]) =>
+    new Map(
+      list.flatMap(({ text }) =>
+        Object.entries(servicesIn(text)).flatMap(([name, service]) => {
+          const { image } = asData(service);
+          return isText(image) ? [[name, image] as const] : [];
+        }),
+      ),
+    );
+  const old = imagesIn(before);
+  return Object.fromEntries(
+    [...imagesIn(files)].filter(
+      ([name, image]) => old.get(name) !== image && !image.includes("$"),
+    ),
+  );
+}
+
+function servicesIn(text: string): Data {
+  const document = parseDocument(text, { merge: true });
+  if (document.errors.length > 0) return {};
+  try {
+    return asData(asData(document.toJS()).services);
+  } catch {
+    return {};
+  }
+}
+
 const secretName =
   /(^|_)pass(_|$)|passw(or)?d|passphrase|pwd|secret|token|credential|(^|_|api|private|access|encryption)keys?(_|$)/i;
 const isPointer = /_(file|path|dir|url|id|length|expir\w*|ttl|enabled?)$/i;
@@ -409,15 +442,7 @@ export function findExposed(files: File[], before: File[]): string[] {
 
 function valuesOf(files: File[]) {
   return files.flatMap(({ file, text }) => {
-    const document = parseDocument(text, { merge: true });
-    if (document.errors.length > 0) return [];
-    let services: Data;
-    try {
-      services = asData(asData(document.toJS()).services);
-    } catch {
-      return [];
-    }
-    return Object.entries(services).flatMap(([service, data]) => {
+    return Object.entries(servicesIn(text)).flatMap(([service, data]) => {
       const { environment } = asData(data);
       return (
         Array.isArray(environment)

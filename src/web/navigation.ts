@@ -61,6 +61,72 @@ export function useCloseOnBack(open: boolean, close: () => void) {
   }, [open]);
 }
 
+/**
+ * Asks before anything leaves the page while `active` is set: a link, the search, the Back button, and
+ * closing or reloading the tab, where the browser asks by itself. `ask` gets what really leaves. `above`
+ * is the page to go to when the tab began with this one, so that Back leads nowhere.
+ */
+export function useLeaveQuestion(
+  active: boolean,
+  above: string,
+  ask: (leave: () => void) => void,
+) {
+  const latest = useRef({ active, ask });
+  latest.current = { active, ask };
+
+  useEffect(() => {
+    const here = location.pathname;
+    const { pushState } = history;
+    let isLeaving = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const needsAnswer = () => latest.current.active && !isLeaving;
+    history.pushState = function (state, unused, url) {
+      const target = new URL(url ?? "", location.href);
+      const go = () => pushState.call(history, state, unused, url);
+      if (!needsAnswer() || target.pathname === here) return go();
+      latest.current.ask(() => {
+        isLeaving = true;
+        go();
+      });
+    };
+    // Back can't be stopped, so it finds a second entry for the same page on top of the first.
+    const onBack = () => {
+      if (location.pathname !== here || history.state?.guard) return;
+      if (!needsAnswer()) return history.back();
+      addGuard();
+      latest.current.ask(() => {
+        isLeaving = true;
+        history.go(-2);
+        timer = setTimeout(() => navigate(above, { replace: true }), 300);
+      });
+    };
+    const onUnload = (event: BeforeUnloadEvent) => {
+      if (needsAnswer()) event.preventDefault();
+    };
+    addEventListener("popstate", onBack);
+    addEventListener("beforeunload", onUnload);
+    return () => {
+      clearTimeout(timer);
+      history.pushState = pushState;
+      removeEventListener("popstate", onBack);
+      removeEventListener("beforeunload", onUnload);
+    };
+  }, [above]);
+
+  useEffect(() => {
+    if (active && !history.state?.guard) addGuard();
+  }, [active]);
+}
+
+const addGuard = () => history.pushState({ guard: true }, "", location.href);
+
+/** Leaves a page that is done for the one above it, so that Back doesn't lead to it again. */
+export function leaveTo(page: string) {
+  const steps = history.state?.guard ? 2 : 1;
+  if (cameFrom === page) history.go(-steps);
+  else navigate(page, { replace: true });
+}
+
 /** Opens a page of the app, or another site in a new tab. */
 export function open(address: string) {
   if (address.startsWith("/")) navigate(address);

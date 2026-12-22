@@ -35,7 +35,9 @@ function compose(app: App, services: App["services"]): string {
       );
     } else {
       lines.push("    volumes:", `      - ${folder}/${name}:/data`);
-      if (index === 0) lines.push("    ports:", '      - "8080:80"');
+      if (services[0] === app.services[0] && index === 0) {
+        lines.push("    ports:", '      - "8080:80"');
+      }
     }
     return `${lines.join("\n")}\n`;
   });

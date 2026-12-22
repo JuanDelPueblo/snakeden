@@ -9,6 +9,7 @@ import type { Settings } from "./core/settings.ts";
 import type { Systems } from "./drivers/index.ts";
 import { activityApi } from "./features/activity/api.ts";
 import { appsApi } from "./features/apps/api.ts";
+import { settingsApi } from "./features/apps/settings-api.ts";
 import { automationsApi } from "./features/automations/api.ts";
 import { configApi } from "./features/config/api.ts";
 import { notificationsApi } from "./features/notifications/api.ts";
@@ -48,7 +49,14 @@ export function start(
   );
   const den = startDen({ ...systems, database }, stopping.signal);
   notifications.start(den, topics, stopping.signal);
-  const features = [appsApi, vmsApi, automationsApi, configApi, activityApi];
+  const features = [
+    appsApi,
+    settingsApi,
+    vmsApi,
+    automationsApi,
+    configApi,
+    activityApi,
+  ];
   const server = serveDen(
     den,
     settings,

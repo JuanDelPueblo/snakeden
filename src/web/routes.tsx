@@ -24,6 +24,8 @@ const screens: Record<string, Screen> = {
   "/machines/:machine": () => import("@/features/machines/screen.tsx"),
   "/apps": () => import("@/features/apps/list-screen.tsx"),
   "/apps/:machine/:name": () => import("@/features/apps/app-screen.tsx"),
+  "/apps/:machine/:name/settings": () =>
+    import("@/features/apps/settings-screen.tsx"),
   "/storage": () => import("@/features/storage/screen.tsx"),
   "/vms/:machine?/:name?": () => import("@/features/vms/screen.tsx"),
   "/automations": () => import("@/features/automations/screen.tsx"),

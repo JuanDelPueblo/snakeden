@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fold, parseDiff } from "./diff.ts";
+import { fold, inColumns, parseDiff } from "./diff.ts";
 
 const show = (diff: string) =>
   parseDiff(diff).map(({ kind, text }) => `${kind} ${text}`.trim());
@@ -58,6 +58,23 @@ test("an edited line shows what is different in it, a replaced one doesn't", () 
     "@@ -1 +1 @@\n-    restart: always\n+    ports: 80",
   );
   expect(replaced.every(({ differs }) => differs === undefined)).toBe(true);
+});
+
+test("in two columns, a line stands next to the one that took its place", () => {
+  const rows = inColumns(
+    parseDiff("@@ -5,4 +5,5 @@\n a\n-b\n-c\n+B\n d\n+e\n+f"),
+  ).map((row) =>
+    "kind" in row ? row.kind : [row.before?.text, row.after?.text],
+  );
+  expect(rows).toEqual([
+    "gap",
+    ["a", "a"],
+    ["b", "B"],
+    ["c", undefined],
+    ["d", "d"],
+    [undefined, "e"],
+    [undefined, "f"],
+  ]);
 });
 
 test("only a really long diff is folded", () => {

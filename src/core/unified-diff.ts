@@ -43,8 +43,26 @@ function splitLines(text: string): string[] {
   return trimmed === "" ? [] : trimmed.split("\n");
 }
 
-/** The longest common subsequence of lines. Config entries are short, so a full table is fine. */
+/** While someone types, only a few lines in the middle of a file differ. */
 function compare(a: string[], b: string[]): Line[] {
+  const shorter = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < shorter && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < shorter - start && a.at(-1 - end) === b.at(-1 - end)) end++;
+  const same = (text: string): Line => ({ mark: " ", text });
+  return [
+    ...a.slice(0, start).map(same),
+    ...compareAll(
+      a.slice(start, a.length - end),
+      b.slice(start, b.length - end),
+    ),
+    ...a.slice(a.length - end).map(same),
+  ];
+}
+
+/** The longest common subsequence of lines. Config entries are short, so a full table is fine. */
+function compareAll(a: string[], b: string[]): Line[] {
   const width = b.length + 1;
   const length = new Uint32Array((a.length + 1) * width);
   for (let i = a.length - 1; i >= 0; i--) {

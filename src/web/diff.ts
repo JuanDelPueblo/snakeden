@@ -70,6 +70,30 @@ export function parseDiff(diff: string): DiffLine[] {
   return lines;
 }
 
+/** One row of two columns. A line that only one side has leaves the other one empty. */
+export type DiffRow = { before?: DiffLine; after?: DiffLine } | DiffLine;
+
+/** Puts what was removed next to what took its place. Files and gaps stay as they are. */
+export function inColumns(lines: DiffLine[]): DiffRow[] {
+  const rows: DiffRow[] = [];
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i]!;
+    const removed = countFrom(lines, i, "remove");
+    const added = countFrom(lines, i + removed, "add");
+    for (let row = 0; row < Math.max(removed, added); row++) {
+      rows.push({
+        before: row < removed ? lines[i + row] : undefined,
+        after: row < added ? lines[i + removed + row] : undefined,
+      });
+    }
+    if (removed + added === 0) {
+      rows.push(line.kind === "same" ? { before: line, after: line } : line);
+    }
+    i += Math.max(removed + added, 1);
+  }
+  return rows;
+}
+
 /** Finds the lines that were edited and not replaced, and which part of them is different. */
 function markDifferences(lines: DiffLine[]) {
   for (let i = 0; i < lines.length;) {

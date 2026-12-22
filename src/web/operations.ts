@@ -3,7 +3,7 @@ import type { Operation } from "@/core/types.ts";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { formatDuration } from "@/web/format.ts";
 import { readDen, subscribe } from "@/web/live.ts";
-import { targetPath } from "@/web/paths.ts";
+import { appSettingsPath, targetPath } from "@/web/paths.ts";
 
 /** Operations that were started here and haven't ended yet. */
 const followed = new Set<string>();
@@ -36,10 +36,13 @@ function announceFinished() {
 
 /**
  * The page of an app, a VM or the automations shows how a change ended by itself, unless the logs
- * cover it.
+ * cover it. The page of an app's settings shows only what failed, and is left otherwise.
  */
-function isOnScreen({ target }: Operation): boolean {
+function isOnScreen({ target, status }: Operation): boolean {
   const { pathname, search } = location;
+  if (target.kind === "app" && pathname === appSettingsPath(target.id)) {
+    return status !== "succeeded";
+  }
   return (
     target.kind !== "config" && pathname === targetPath(target) && search === ""
   );

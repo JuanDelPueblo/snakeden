@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { ArrowRightIcon, ArrowUpRightIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Problem } from "@/core/drivers.ts";
@@ -14,6 +15,7 @@ import { otherChangesText } from "./describe.ts";
 
 /** The old and the new version, for example "10.11.4 → 10.11.5". */
 export function Versions({ update }: { update: AppUpdate }) {
+  if (update.settings) return "New settings aren't in use yet";
   // Services that share an image move together, and one line says it for all of them.
   const steps = Map.groupBy(update.changes, ({ from, to }) => `${from} ${to}`);
   return (
@@ -40,7 +42,7 @@ export function Versions({ update }: { update: AppUpdate }) {
 
 /** Everything about the versions that wait for an app. */
 export function UpdatesCard({ app }: { app: App }) {
-  const { updates = [] } = app;
+  const updates = (app.updates ?? []).filter(({ settings }) => !settings);
   if (updates.length === 0) return null;
   return (
     <SectionCard
@@ -54,8 +56,8 @@ export function UpdatesCard({ app }: { app: App }) {
             key={update.id}
             app={app}
             update={update}
-            // With a single one, the button at the top of the page is enough.
-            hasButton={updates.length > 1}
+            // The button at the top of the page is enough for what comes next.
+            hasButton={(app.updates ?? []).length > 1}
           />
         ))}
       </ul>
@@ -63,8 +65,38 @@ export function UpdatesCard({ app }: { app: App }) {
   );
 }
 
+/** Settings that Git has and the app doesn't use, because its start failed or was cut off. */
+export function UnfinishedSettings({ app }: { app: App }) {
+  const { change, operation, disabled } = useAppChange(app);
+  const update = app.updates?.find(({ settings }) => settings);
+  if (!update || operation) return null;
+  return (
+    <ProblemNote
+      action={
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled}
+          focusableWhenDisabled
+          onClick={() => change("update", update)}
+        >
+          Use new settings
+        </Button>
+      }
+    >
+      Git has new settings, but {app.name} doesn't run with them yet.
+    </ProblemNote>
+  );
+}
+
 /** An update always installs the newest state of the files, so this is part of what a person agrees to. */
-function OtherChangesNote({ changes: { files } }: { changes: OtherChanges }) {
+export function OtherChangesNote({
+  changes: { files },
+  className = "px-4 pt-1 pb-3",
+}: {
+  changes: OtherChanges;
+  className?: string;
+}) {
   const [open, setOpen] = useState(false);
   const lines = files.flatMap(({ path, diff }) =>
     diff === undefined
@@ -72,7 +104,7 @@ function OtherChangesNote({ changes: { files } }: { changes: OtherChanges }) {
       : [{ kind: "file" as const, text: path }, ...parseDiff(diff)],
   );
   return (
-    <div className="flex flex-col items-start gap-3 px-4 pt-1 pb-3">
+    <div className={cn("flex flex-col items-start gap-3", className)}>
       <ProblemNote level="info" className="w-full">
         {otherChangesText}
       </ProblemNote>

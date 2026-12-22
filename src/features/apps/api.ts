@@ -8,6 +8,7 @@ import {
 import { type Api, eventStream, readBody, textField } from "../../core/http.ts";
 import { logError } from "../../core/log.ts";
 import type { App, AppAction } from "../../core/types.ts";
+import { settingsWords } from "./settings-api.ts";
 
 const minute = 60_000;
 
@@ -56,7 +57,12 @@ export function appsApi({ state, operations }: Den): Api {
       async POST(request) {
         const body = await readBody(request);
         const { entry: app, driver } = findApp(textField(body, "id"));
-        const action = app.actions.find((one) => one === body.action);
+        // New settings may be just what brings an app back that can't be updated now.
+        const waits = app.updates?.some(({ settings }) => settings);
+        const action = [
+          ...app.actions,
+          ...(waits ? (["update"] as const) : []),
+        ].find((one) => one === body.action);
         if (!action) {
           throw new Problem(
             `${app.name} can't do that right now. Check its state and try again.`,
@@ -65,6 +71,9 @@ export function appsApi({ state, operations }: Den): Api {
         }
         const version =
           action === "update" ? findVersion(app, body.update) : undefined;
+        if (!app.actions.includes(action) && !version?.update.settings) {
+          throw new Problem(`${app.name} can't be updated right now.`, 409);
+        }
         const { otherChanges } = app;
         if (
           action === "update" &&
@@ -76,10 +85,18 @@ export function appsApi({ state, operations }: Den): Api {
         const { verb, timeoutMs } = actions[action];
         const operation = operations.start(
           {
-            title: [verb, app.name, version && newVersionOf(version.update)]
-              .filter(Boolean)
-              .join(" "),
-            action,
+            ...(version?.update.settings
+              ? settingsWords(app.name)
+              : {
+                  title: [
+                    verb,
+                    app.name,
+                    version && newVersionOf(version.update),
+                  ]
+                    .filter(Boolean)
+                    .join(" "),
+                  action,
+                }),
             target: { kind: "app", id: app.id, name: app.name },
             timeoutMs,
           },
@@ -167,5 +184,11 @@ function toInstall(
     images: update.images,
     accept: () => driver.acceptUpdate(update, progress),
     arrived: () => driver.updateArrived(update.id),
+    ...(update.settings && {
+      settings: {
+        contents: update.contents ?? {},
+        findIn: (commit) => driver.findSettings(update.id, commit),
+      },
+    }),
   };
 }
