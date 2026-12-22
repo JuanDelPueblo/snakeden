@@ -60,6 +60,8 @@ export class Watcher {
       if (!entry) {
         if (lasts(key, holdMs)) {
           this.inbox.save({ ...problem, at: this.since.get(key)! }, "loud");
+          // The opposite change starts to count from its own beginning.
+          this.since.delete(key);
         }
       } else if (isWorse(problem.level, entry.level)) {
         this.inbox.save({ ...problem, at: now }, "loud");
@@ -73,7 +75,10 @@ export class Watcher {
     }
     for (const [key, entry] of open) {
       if (problems.has(key) || !this.canTell(entry, state, now)) continue;
-      if (lasts(key, alertMs)) this.resolve(entry, state, now);
+      if (lasts(key, alertMs)) {
+        this.resolve(entry, state, now);
+        this.since.delete(key);
+      }
     }
     for (const key of this.since.keys()) {
       if (!differences.has(key)) this.since.delete(key);

@@ -118,6 +118,23 @@ test("an outage gives one notification, and one when it is over", () => {
   expect(page()).toHaveLength(2);
 });
 
+test("every change must last from its own beginning", () => {
+  setOnline(false);
+  pass(minutes(3) + 5);
+  expect(heard).toHaveLength(1);
+  setOnline(true);
+  pass(30);
+  expect(heard).toHaveLength(1);
+  pass(5);
+  expect(heard).toHaveLength(2);
+  expect(page()).toMatchObject([{ text: "It was offline for 3 minutes." }]);
+  setOnline(false);
+  pass(minutes(3));
+  expect(heard).toHaveLength(2);
+  pass(5);
+  expect(heard).toHaveLength(3);
+});
+
 test("a machine that is down speaks for everything on it", () => {
   setConnection(1, "failed");
   pass(30);
