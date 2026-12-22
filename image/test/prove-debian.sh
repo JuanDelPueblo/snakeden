@@ -166,6 +166,7 @@ until [ "$(menus)" -gt "$menu" ] || [ $((SECONDS - start)) -gt 60 ]; do sleep 0.
 monitor 'sendkey down'; monitor 'sendkey ret'; sleep 2
 for _ in $(seq 2 "$place"); do monitor 'sendkey down'; done
 monitor "screendump $answers/debian-menu.png -f png"
+sleep 1; sudo chmod a+r "$answers/debian-menu.png"
 monitor 'sendkey ret'
 vm_wait
 [ "$(kernel)" = "$second" ] || fail "The menu of GRUB started $(kernel)"
