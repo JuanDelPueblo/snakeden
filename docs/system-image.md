@@ -13,19 +13,19 @@ Everything that was asked of it was seen to work in virtual machines: ZFS, a poo
 What the image does better than Debian:
 
 - ZFS is built once, by the project, and tested before a machine gets it. On Debian, each machine builds it during the update, which took about two minutes in the test.
-- A version that doesn't work goes back by itself in one to two minutes. In the same test, Debian stayed without its pool, or didn't start at all, until a person chose the older kernel.
+- A version that doesn't work goes back by itself in one to two minutes. In the same test, Debian stayed without its pool, or didn't start at all, until a person chose the older kernel. Debian can be set up to come back from a kernel that can't start, see below, but not from a missing ZFS.
 - All machines are the same, and a new system disk is ready in about a minute.
 
 Why it isn't enough yet:
 
 - The project would become the one that delivers security fixes for whole systems, about two kernels a week, and a mistake there reaches every machine. Today Debian does that work for nothing.
-- Three faults in how a machine goes back by itself were found only because it was tested. AlmaLinux calls these images experimental, and greenboot as it ships never went back. More of this kind has to be expected.
+- Many faults were found only because everything was tested. greenboot as AlmaLinux ships it never went back by itself. Two units that waited for each other let an app start before its pool. A check of three services was content with one. AlmaLinux calls these images experimental, and more of this kind has to be expected.
 - Nothing has run on a real computer, or for longer than an hour.
 
 Most of the safety can be had on Debian for little work:
 
 1. Before a restart, check that ZFS is there for the new kernel: `modinfo -k VERSION zfs`. If not, don't restart.
-2. Make the folders of missing pools immutable before Docker starts, as `image/root/usr/libexec/snakeden/guard-pools` does. In the test, an app on Debian without its pool began anew with an empty database. This protection was tested in the image, not on Debian.
+2. Make the folders of missing pools immutable before Docker starts, as `image/root/usr/libexec/snakeden/guard-pools` does. When the headers for the new kernel were taken away in the test, an app on Debian began anew with an empty database. This protection was tested in the image, not on Debian.
 3. Set `compatibility` on each pool that arrives from TrueNAS.
 4. Start a new kernel once with `grub-reboot` and `panic=10`, and make it the default only when the machine is healthy. In the test, Debian came back from a kernel that can't start in 47 seconds that way.
 
@@ -49,7 +49,7 @@ The helper hides the difference between the two kinds of systems, so this decisi
 | Going back by itself | greenboot, with a check of ZFS, the pools, SSH, the firewall and Docker                                                |
 | Helper               | A systemd unit that starts `/var/lib/snakeden/bin/snakeden-helper` when it exists. The program itself is not included. |
 
-The image holds no names, keys or passwords. `image/packages.sha256` names every package that doesn't come from AlmaLinux, with its checksum.
+The image holds no names, keys or passwords. `image/packages.sha256` names every package that doesn't come from AlmaLinux, with its checksum. The base is pinned. greenboot, smartmontools and the tools for the build come from AlmaLinux as they are on that day.
 
 Periphery is not in the image. Its version has to be that of Komodo's Core, so with Periphery inside, every update of Komodo would need a restart of all machines. The helper starts it as a container, like on Debian.
 
@@ -84,7 +84,7 @@ Here it happens while the image is built. The `Containerfile` reads the version 
 
 ## Pools from TrueNAS
 
-TrueNAS 25.10 has OpenZFS 2.3.4 up to 25.10.6 and 2.3.9 since 25.10.7. It switches on all features of its version and doesn't set the property `compatibility`. OpenZFS 2.4 opens such a pool without changing its features. It would add three:
+TrueNAS 25.10 has OpenZFS 2.3.4 up to 25.10.6 and 2.3.9 since 25.10.7. It switches on all features of its version and doesn't set the property `compatibility`. OpenZFS 2.4 opens such a pool without changing its features. It has three new ones. `zpool upgrade` switches on the first two. The third is on only in pools that were made with 2.4, or when somebody switches it on by name:
 
 | Feature                | When it starts to matter, once it is enabled                              | An older ZFS then      |
 | ---------------------- | ------------------------------------------------------------------------- | ---------------------- |
@@ -113,7 +113,7 @@ Before a pool moves, look for shares whose access lists deny somebody something,
 
 ### Encrypted datasets
 
-TrueNAS keeps the keys in its own settings and not in the pool. Export them there before the machine is replaced. The image opens the pool without its encrypted datasets after each start, until `zfs load-key` and `zfs mount -a` have run. Nothing in the image does that yet.
+TrueNAS keeps the keys in its own settings and not in the pool. Export them there before the machine is replaced. The image opens the pool without its encrypted datasets after each start, until `zfs load-key` and `zfs mount -a` have run. Nothing in the image does that yet. Until then, the folder of a locked dataset inside an open pool is an ordinary, empty folder, and an app that has its data there would begin anew. The helper has to hold such apps back.
 
 ## Installing
 
@@ -186,15 +186,23 @@ SnakeDen decides when a machine updates. The timer of bootc that updates and res
 
 ### Apps and pools at the start
 
-Docker starts after the pools are mounted. If a pool is missing, a unit makes the folder where it belongs immutable. An app that has its data there then fails to start, instead of making an empty folder and beginning anew. The other apps start. When the pool is back, start the app again, because Docker doesn't try again by itself.
+Docker starts after the pools are mounted. If a pool is missing, a unit makes the folder where it belongs immutable. An app that has its data there then fails to start, instead of making an empty folder and beginning anew. The other apps start. When the pool is back, start the app again, because Docker doesn't try again by itself. If another pool was open in the meantime, ZFS has forgotten the missing one, and it has to be imported again by name.
+
+The list of pools that ZFS keeps is in `/etc`, which goes back together with the system. The image therefore saves a copy in `/var/lib/snakeden` at each shutdown, and uses it when it's newer.
+
+SSH waits until the pools are open. That order comes from OpenZFS and is the same on Debian. A pool that takes minutes to open keeps the machine away for that long.
+
+### Not in the image yet
+
+Nothing starts a scrub, which finds silent damage on the disks. OpenZFS has a timer for each pool, `zfs-scrub-monthly@tank.timer`, and the helper should switch it on. smartd and the event daemon of ZFS run, but they have nobody to tell. The helper has to read what they know.
 
 ### An update that doesn't work
 
-greenboot checks the first start of a new version: ZFS loads, SSH, the firewall and Docker run, and every pool that was there before is there again. If that fails three times, or if the version can't start at all, the machine goes back to the version before by itself. `status.rollback` then names the broken version, and nothing is staged. The journal has the reason, unless the version couldn't start.
+greenboot checks the first start of a new version: ZFS loads, SSH, the firewall and Docker each run, and every pool that was there before is there again. If that fails three times, or if the version can't start at all, the machine goes back to the version before by itself. `status.rollback` then names the broken version, and nothing is staged. The journal has the reason, unless the version couldn't start.
 
 The check judges only a version that has never been healthy on the machine. Otherwise a broken data disk would make a good system restart again and again.
 
-As AlmaLinux ships greenboot 0.16.6, it never goes back. Two additions in the image correct that:
+As AlmaLinux ships greenboot 0.16.6, it never goes back. Its bootloader part is written at the installation, so greenboot can't be added by an update later. Two additions in the image make it work:
 
 - greenboot notes at a shutdown that an update comes next, but nothing made it do so. Version 0.16.7 corrects this.
 - greenboot counts failed starts only after its check has failed once. A version with a kernel that can't start never gets that far, so the machine would try it forever. The image sets the counter before the first start.
@@ -239,7 +247,7 @@ Measured in virtual machines with four processors and 6 GB of memory on GitHub's
 | Restart until SSH answers                                | 11 to 21 seconds, once 125 seconds without a known reason    |
 | Restart into an update until SSH answers                 | 16 to 21 seconds                                             |
 | Installation on an empty disk                            | 45 to 81 seconds                                             |
-| Pool and app back on a new system disk                   | 7 to 9 seconds after its first start, with two commands      |
+| Pool and app back on a new system disk                   | 7 to 9 seconds after `zpool import`, with two commands       |
 | Back from an update without ZFS, by itself               | 59 to 75 seconds                                             |
 | Back from an update that can't start, by itself          | About 125 seconds                                            |
 | ISO                                                      | 1.9 GB, built in 6 to 8 minutes, installed in 2 to 3 minutes |
@@ -312,7 +320,7 @@ libvirt comes with AlmaLinux and adds 106 MB together with QEMU. On Debian 13, I
 | Job          | What it proves                                                                                                  |
 | ------------ | --------------------------------------------------------------------------------------------------------------- |
 | `life`       | ZFS, app and pool, firewall, update, going back by hand, new system disk, missing pool, a processor without AVX |
-| `broken`     | Going back by itself, from an update without ZFS and from one that can't start                                  |
+| `broken`     | Going back by itself, from an update without ZFS, one without SSH and one that can't start                      |
 | `truenas`    | A pool from an installed TrueNAS 25.10.10, used in the image, and back in TrueNAS                               |
 | `secureboot` | Refused and enrolled keys, driven through the screen of MokManager                                              |
 | `iso`        | Installation from the ISO, with UEFI and BIOS                                                                   |
