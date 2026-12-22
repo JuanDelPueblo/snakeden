@@ -35,7 +35,7 @@ function loadPage(failedOnly: boolean, before?: string) {
  */
 export function useOperationHistory(failedOnly: boolean) {
   const live = useDen("operations");
-  const { connected } = useLive();
+  const connected = useLive("connected");
   const pages = usePages<Operation, string>({
     version: String(failedOnly),
     // The live state soon drops an operation again, so the pages have to have it by then.

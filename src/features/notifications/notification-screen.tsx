@@ -40,7 +40,7 @@ function isVisible(): Promise<void> {
 
 function NotificationPage({ id }: { id: string }) {
   const revision = useDen("notifications")?.revision;
-  const { connected } = useLive();
+  const connected = useLive("connected");
   const [notification, setNotification] = useState<Notification>();
   const [problem, setProblem] = useState<Problem>();
 

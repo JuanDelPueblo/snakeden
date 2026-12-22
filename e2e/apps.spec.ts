@@ -1,4 +1,11 @@
-import type { App, AppUpdate, Connection, Machine } from "../src/core/types.ts";
+import type {
+  App,
+  AppUpdate,
+  Connection,
+  DenState,
+  Machine,
+  Operation,
+} from "../src/core/types.ts";
 import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
 test("a part is found by its own name and leads to its app", async ({
@@ -397,4 +404,88 @@ test("the last known state of apps isn't passed off as new", async ({
     await page.evaluate((to) => history.pushState(null, "", to), path);
     await expect(page.getByRole("button", { name: action })).toBeDisabled();
   }
+});
+
+test("only the rows with news are drawn again", async ({ page }) => {
+  const say = await speakForDen(page);
+  const machine: Machine = {
+    id: "home-server",
+    name: "Home server",
+    online: true,
+    capabilities: ["apps"],
+    cpuUse: 0.1,
+  };
+  const apps = ["Grafana", "Jellyfin", "Wiki"].map((name): App => ({
+    id: `home-server/${name.toLowerCase()}`,
+    machineId: machine.id,
+    name,
+    state: "running",
+    services: [],
+    links: [],
+    updateAvailable: false,
+    actions: ["restart", "stop"],
+  }));
+  const connection: Connection = {
+    id: "komodo",
+    name: "Apps",
+    state: "connected",
+    answeredAt: "2026-01-01T00:00:00Z",
+  };
+  const operation: Operation = {
+    id: "1",
+    action: "restart",
+    title: "Restart Jellyfin",
+    target: { kind: "app", id: "home-server/jellyfin", name: "Jellyfin" },
+    status: "running",
+    steps: [],
+    startedAt: "2026-01-01T00:00:00Z",
+  };
+  await logIn(page, "/apps");
+  const tell = (state: Partial<DenState>) => say("/api/events", "state", state);
+  await tell({
+    apps,
+    machines: [machine],
+    connections: [connection],
+    operations: [],
+  });
+  const list = page.getByRole("list", { name: "Apps", exact: true });
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+
+  /** The rows that React drew again since the last call. It gives their elements new props then. */
+  const redrawn = () =>
+    list.evaluate(async (element) => {
+      await new Promise((done) =>
+        requestAnimationFrame(() => setTimeout(done)),
+      );
+      type Row = Element & { drawnWith?: unknown } & Record<string, unknown>;
+      return ([...element.children] as Row[])
+        .filter((row) => {
+          const key = Object.keys(row).find((one) =>
+            one.startsWith("__reactProps$"),
+          )!;
+          const isNew = row.drawnWith !== row[key];
+          row.drawnWith = row[key];
+          return isNew;
+        })
+        .map((row) => row.querySelector("a")?.textContent);
+    });
+  expect(await redrawn()).toHaveLength(3);
+  await say("/api/events", "heartbeat");
+  expect(await redrawn(), "after a heartbeat").toEqual([]);
+  await tell({
+    machines: [{ ...machine, cpuUse: 0.2 }],
+    connections: [{ ...connection, answeredAt: "2026-01-01T00:00:10Z" }],
+  });
+  expect(await redrawn(), "after new statistics").toEqual([]);
+  // The list below the field follows later, and a space finds nothing new.
+  await page.getByRole("textbox", { name: "Filter apps" }).fill(" ");
+  expect(await redrawn(), "after typing").toEqual([]);
+  await tell({ operations: [operation] });
+  expect(await redrawn()).toEqual(["Jellyfin"]);
+  await tell({
+    apps: apps.map((app, n) => (n === 2 ? { ...app, state: "stopped" } : app)),
+  });
+  expect(await redrawn()).toEqual(["Wiki"]);
+  await tell({ machines: [{ ...machine, online: false }] });
+  expect(await redrawn()).toHaveLength(3);
 });

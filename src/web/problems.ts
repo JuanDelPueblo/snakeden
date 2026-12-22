@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { describeChange, lowerFirst, upperFirst } from "@/core/change-words.ts";
 import type {
   Alert,
@@ -10,7 +10,7 @@ import type {
 } from "@/core/types.ts";
 import { serviceLabel } from "@/web/apps.ts";
 import { lastResult } from "@/web/last-result.ts";
-import { useDen } from "@/web/live.ts";
+import { readDen, subscribe, useDen } from "@/web/live.ts";
 import { appPath, machinePath, poolPath, targetPath } from "@/web/paths.ts";
 
 /** Something that is wrong now, with the page where a person can do something about it. */
@@ -330,6 +330,14 @@ export function useProblems(): FoundProblem[] {
 
 export function useAppsOutdated(): Outdated | undefined {
   return findAppsOutdated(useDen("connections"));
+}
+
+/** For a row in a long list, which is drawn again only when this answer changes. */
+export function useAreAppsOutdated(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => findAppsOutdated(readDen().connections) !== undefined,
+  );
 }
 
 export function useOutdated(machineId: string): Outdated | undefined {

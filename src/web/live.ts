@@ -50,14 +50,17 @@ export function useDen<K extends keyof DenState>(
   return useSyncExternalStore(subscribe, () => shown[key]);
 }
 
-export function useLive(): Live {
-  return useSyncExternalStore(subscribe, () => live);
+/** Ask for `heardAt` only where it is shown, because it changes with every message. */
+export function useLive<K extends keyof Live>(key: K): Live[K] {
+  return useSyncExternalStore(subscribe, () => live[key]);
 }
 
 /** The change that is being made to an app, VM, automation or config source right now, if any. */
 export function useRunningOperation(targetId: string): Operation | undefined {
-  return useDen("operations")?.find(
-    ({ status, target }) => status === "running" && target.id === targetId,
+  return useSyncExternalStore(subscribe, () =>
+    shown.operations?.find(
+      ({ status, target }) => status === "running" && target.id === targetId,
+    ),
   );
 }
 
@@ -108,10 +111,30 @@ function heard() {
 }
 
 function receive(change: Partial<DenState>) {
-  sent = { ...sent, ...change };
+  sent = { ...sent, ...keepSame(change, sent) };
   shown = keepKnown(sent, shown);
   heard();
   storeSoon();
+}
+
+/** Lists come whole. What didn't change in them stays the same object, so that it isn't drawn again. */
+export function keepSame(
+  change: Partial<DenState>,
+  before: Partial<DenState>,
+): Partial<DenState> {
+  const kept: Partial<DenState> = { ...change };
+  for (const key of Object.keys(change) as (keyof DenState)[]) {
+    const next: unknown = change[key];
+    const last: unknown = before[key];
+    if (!Array.isArray(next) || !Array.isArray(last)) continue;
+    const known = new Map(last.map((entry) => [JSON.stringify(entry), entry]));
+    const list = next.map((entry) => known.get(JSON.stringify(entry)) ?? entry);
+    const isSame =
+      list.length === last.length &&
+      list.every((entry, index) => entry === last[index]);
+    Object.assign(kept, { [key]: isSame ? last : list });
+  }
+  return kept;
 }
 
 /**

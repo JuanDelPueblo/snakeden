@@ -53,7 +53,7 @@ const devicesPath = "/api/notifications/devices";
 const sourcesPath = "/api/notifications/sources";
 
 export function NotificationSettings() {
-  const { connected } = useLive();
+  const connected = useLive("connected");
   const [devices, setDevices] = useState<PushDevice[]>();
   const [sources, setSources] = useState<NotificationSource[]>();
   const [ownId, setOwnId] = useState<string>();
