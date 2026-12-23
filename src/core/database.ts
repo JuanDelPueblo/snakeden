@@ -118,6 +118,13 @@ const migrations = [
     created_at INTEGER NOT NULL,
     used_at INTEGER
   ) STRICT;`,
+
+  // Where to continue a topic that isn't up to date: the id of a message, or "all".
+  `ALTER TABLE ntfy_topics ADD COLUMN behind TEXT;
+  CREATE TABLE followed_topics (
+    topic TEXT PRIMARY KEY,
+    added_at INTEGER NOT NULL
+  ) STRICT;`,
 ];
 
 /** An older version of the den can start from this one. The next change of the tables replaces it. */
