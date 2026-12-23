@@ -111,6 +111,21 @@ test("a change that was agreed to isn't repeated by itself when it stops the VM"
   expect((await settings.look()).changes).toHaveLength(1);
 });
 
+test("a disk that was lost isn't replaced by an old one without a person", async () => {
+  machine.toml = machine.toml.replace(
+    'mac = "',
+    'from = "tank/old@move"\nmac = "',
+  );
+  machine.snapshots.set("tank/old@move", {});
+  await apply();
+  machine.datasets.delete("tank/vms/dev");
+  machine.instances.clear();
+  const settings = machine.settings();
+  expect(await settings.repair()).toEqual({ done: [], failed: [] });
+  expect(machine.datasets.has("tank/vms/dev")).toBe(false);
+  expect((await settings.look()).changes[0]?.title).toBe("Add the VM dev");
+});
+
 test("a VM that a person has made is left alone", async () => {
   machine.instances.set("dev", {
     name: "dev",

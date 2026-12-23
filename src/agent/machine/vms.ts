@@ -224,6 +224,8 @@ function addVm(
     title: `Add the VM ${name}`,
     details: [...describe(vm), ...source],
     exact: { config, devices, clone },
+    // When its disk is gone, a new clone would be an old state of it.
+    needsPerson: true,
     make: async (step) => {
       if (clone) await makeDisk(vm, clone, run, paths);
       const sentence = `Couldn't add the VM ${name}.`;
