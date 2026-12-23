@@ -3,73 +3,16 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { BunPlugin } from "bun";
-import tailwind from "bun-plugin-tailwind";
 import { buildHomelab } from "../src/drivers/sample/homelab.ts";
 import { catalog } from "../src/features/apps/install/catalog.ts";
+import { bundleDemo } from "./bundle-demo.ts";
 import { licensesOf } from "./licenses.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const folder = join(root, "dist-demo");
-const platform = (name: string) => join(root, "src/demo/platform", name);
-
-/** What stands in for the parts of Bun and Node that a browser doesn't have. */
-const standIns: Record<string, string> = {
-  "bun:sqlite": platform("sqlite.ts"),
-  "node:async_hooks": platform("rest.ts"),
-  "node:crypto": platform("crypto.ts"),
-  "node:dns/promises": platform("rest.ts"),
-  "node:fs": platform("files.ts"),
-  "node:net": platform("rest.ts"),
-  "web-push": platform("rest.ts"),
-};
-const inBrowser: BunPlugin = {
-  name: "in-browser",
-  setup(build) {
-    build.onResolve({ filter: /^(bun:|node:|web-push$)/ }, ({ path }) => {
-      const standIn = standIns[path];
-      return standIn ? { path: standIn } : undefined;
-    });
-    // The one that needs neither a second file nor WebAssembly, which a page may not be allowed. It asks
-    // whoever uses it to stop that, in the console of everybody who opens the page.
-    build.onResolve({ filter: /^sql\.js$/ }, () => ({
-      path: join(root, "node_modules/sql.js/dist/sql-asm.js"),
-    }));
-    build.onLoad({ filter: /sql-asm\.js$/ }, async ({ path }) => ({
-      contents: (await Bun.file(path).text()).replace(
-        /console\.warn\(\s*"sql\.js: the asm\.js[^;]*;/,
-        "",
-      ),
-      loader: "js",
-    }));
-  },
-};
 
 await rm(folder, { recursive: true, force: true });
-const shared = {
-  minify: true,
-  metafile: true,
-  target: "browser" as const,
-  define: {
-    "process.env.NODE_ENV": '"production"',
-    // A page can't replace these two by itself.
-    location: "denLocation",
-    localStorage: "denStorage",
-  },
-};
-const [script, styles] = await Promise.all([
-  Bun.build({
-    ...shared,
-    entrypoints: [join(root, "src/demo/main.tsx")],
-    format: "iife",
-    plugins: [inBrowser],
-  }),
-  Bun.build({
-    ...shared,
-    entrypoints: [join(root, "src/demo/styles.css")],
-    plugins: [tailwind],
-  }),
-]);
+const [script, styles] = await bundleDemo();
 
 /** The pictures of apps, which the page can't load by itself. Those that don't come are letters there. */
 async function loadPictures(): Promise<Record<string, string>> {

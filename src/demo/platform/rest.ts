@@ -12,10 +12,10 @@ export class AsyncLocalStorage {
 /** `node:net` */
 export const isIPv4 = (text: string): boolean =>
   /^((25[0-5]|2[0-4]\d|1?\d?\d)(\.|$)){4}$/.test(text) && !text.endsWith(".");
-export const isIP = (text: string): number => {
-  if (isIPv4(text)) return 4;
-  return text.includes(":") && URL.canParse(`http://[${text}]`) ? 6 : 0;
-};
+export const isIPv6 = (text: string): boolean =>
+  /^[\da-f:.]+$/i.test(text) && URL.canParse(`http://[${text}]`);
+export const isIP = (text: string): number =>
+  isIPv4(text) ? 4 : isIPv6(text) ? 6 : 0;
 
 /** `node:dns/promises`. A page can't ask. */
 export async function lookup(name: string): Promise<never> {
