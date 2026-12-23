@@ -106,10 +106,10 @@ jobs:
             tests: real.test.ts docker.test.ts
           - part: disks
             tests: real-targets.test.ts real-oddities.test.ts
-            only: a disk|full target|one at a time|while a long|a small target
+            only: a disk|full target|one at a time|very first moment|while a long|a small target
           - part: other targets
             tests: real-targets.test.ts
-            only: ^(?!.*(a disk|full target|one at a time|while a long))
+            only: ^(?!.*(a disk|full target|one at a time|very first moment|while a long))
           - part: odd things
             tests: real-oddities.test.ts
             only: ^odd things

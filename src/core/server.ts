@@ -1,8 +1,10 @@
 import type { Server } from "bun";
+import { asker } from "./asker.ts";
 import { databaseProblem } from "./database.ts";
 import type { Den } from "./den.ts";
 import { Problem } from "./drivers.ts";
 import {
+  accessEnds,
   type Api,
   type Handler,
   eventStream,
@@ -11,6 +13,7 @@ import {
   sessionEnds,
   textField,
 } from "./http.ts";
+import { type CommandKey, isOpenTo, keyIn, type Keys } from "./keys.ts";
 import { logError } from "./log.ts";
 import { clientOf, LoginLimit } from "./login-limit.ts";
 import { Sessions } from "./session.ts";
@@ -18,6 +21,8 @@ import type { Settings } from "./settings.ts";
 import { type appFromSource, securityHeaders } from "./web-files.ts";
 
 const publicPaths = new Set(["/api/health", "/api/session", "/api/login"]);
+/** What a computer asks before it has a key. A session opens nothing here. */
+const keyPaths = new Set(["/api/keys/ask", "/api/keys/own", "/api/keys/end"]);
 
 /** The routes of the web app itself. */
 export type App = Awaited<ReturnType<typeof appFromSource>>;
@@ -37,6 +42,8 @@ export function serveDen(
   features: Api[],
   app: App,
   door?: MachineDoor,
+  /** For the command line. Without them, only browsers get in. */
+  keys?: Keys,
 ): Server<undefined> {
   const sessions = new Sessions(settings);
   const limit = new LoginLimit();
@@ -112,25 +119,46 @@ export function serveDen(
       );
     }
 
+    const isForKey = keyIn(request) !== undefined;
+    // Only a program can send a key, so whatever cookie is next to it doesn't count.
+    if (isForKey && !keyPaths.has(pathname)) {
+      const key = keys?.read(request);
+      if (!key) {
+        return problemResponse(
+          "This computer can't use SnakeDen anymore. Log in again.",
+          401,
+        );
+      }
+      if (!isOpenTo(key.rights, request.method, pathname)) {
+        return problemResponse(notOpen(key, request.method, pathname), 403);
+      }
+      accessEnds.set(request, keys!.endOf(key.id));
+      return await asker.run(key.name, () => reply());
+    }
+
     const session = sessions.read(request);
     if (session) sessionEnds.set(request, session.expiresAt);
-    else if (!publicPaths.has(pathname)) {
+    else if (!publicPaths.has(pathname) && !keyPaths.has(pathname)) {
       return problemResponse("Log in to continue.", 401);
     }
 
-    const handler = Object.hasOwn(apis, pathname)
-      ? apis[pathname as keyof Api]?.[method]
-      : undefined;
-    if (!handler) {
-      return problemResponse("There is nothing at this address.", 404);
-    }
-    const response = await handler(request, server);
+    const response = await reply();
     // Every open page has this stream, and it answers at once. A slow answer could arrive after a
     // log-out and bring the cookie back.
     if (session?.renewal && pathname === "/api/events") {
       response.headers.append("Set-Cookie", session.renewal);
     }
     return response;
+
+    async function reply(): Promise<Response> {
+      const handler = Object.hasOwn(apis, pathname!)
+        ? apis[pathname as keyof Api]?.[method]
+        : undefined;
+      if (!handler) {
+        return problemResponse("There is nothing at this address.", 404);
+      }
+      return await handler(request, server);
+    }
   }
 
   return Bun.serve({
@@ -169,4 +197,10 @@ export function serveDen(
     },
     websocket: door?.websocket ?? { message: (socket) => socket.close() },
   });
+}
+
+function notOpen({ rights }: CommandKey, method: string, path: string) {
+  return rights === "look" && isOpenTo("change", method, path)
+    ? "This computer can only look. To make changes, log in again and choose that in SnakeDen."
+    : "The command line can't do this. Use SnakeDen in a browser.";
 }

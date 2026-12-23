@@ -69,6 +69,8 @@ export class Changes {
       step(title);
     };
     try {
+      // What other programs have written can take the disk a while. While that lasts, the app still runs.
+      if (deployed && !isStopped) await volumes.sync(this.options.layout.root);
       // For a new app, these are over before anybody could read them.
       if (deployed) say("Stopping the app");
       await runner.takeDown(app);

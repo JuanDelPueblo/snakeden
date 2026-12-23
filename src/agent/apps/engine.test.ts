@@ -570,6 +570,20 @@ test("when even going back fails, it's tried again until it works", async () => 
   expect(await report()).not.toHaveProperty("problem");
 });
 
+test("an app doesn't have to wait until the disk has written what is there already", async () => {
+  await deploy("1");
+  const ran: boolean[] = [];
+  const watched: Run = async (command, options) => {
+    if (command[0] === "sync") {
+      ran.push((await home.docker.containers("wiki")).length > 0);
+    }
+    return await run(command, options);
+  };
+  home.start({ run: watched });
+  await deploy("2");
+  expect(ran.slice(0, 2)).toEqual([true, false]);
+});
+
 test("links out of the folder of the app are refused", async () => {
   await deploy("1");
   const place = join(home.repo.folder, "home/wiki/extra");

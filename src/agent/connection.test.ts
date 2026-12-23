@@ -10,9 +10,9 @@ import {
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { denAddress } from "./address.ts";
 import {
   Connection,
-  denAddress,
   type Greeting,
   type Line,
   openLine,

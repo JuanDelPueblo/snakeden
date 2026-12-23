@@ -1,4 +1,4 @@
-import { CircleCheckIcon, CopyIcon } from "lucide-react";
+import { CircleCheckIcon } from "lucide-react";
 import {
   type ReactNode,
   type SubmitEvent,
@@ -13,6 +13,7 @@ import type { Invitation } from "@/core/machine-care.ts";
 import { machineIdOf } from "@/core/machine-list.ts";
 import type { Machine } from "@/core/types.ts";
 import { send } from "@/web/api.ts";
+import { Command } from "@/web/components/command.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { useNow } from "@/web/components/relative-time.tsx";
@@ -21,7 +22,6 @@ import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { Input } from "@/web/components/ui/input.tsx";
-import { toast } from "@/web/components/ui/toast.tsx";
 import { formatTime } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
@@ -65,7 +65,7 @@ function AddMachine() {
       {joined ? (
         <Done machine={joined} title={`${joined.name} has joined`} />
       ) : invitation ? (
-        <Command
+        <JoinCommand
           invitation={invitation}
           renew={() => invite({ name: invitation.name })}
           problem={problem}
@@ -152,7 +152,7 @@ function SetUpMachine({ id }: { id: string }) {
       ) : !machine.canSetUpAgain ? (
         <Done machine={machine} title={`${machine.name} is set up`} />
       ) : invitation ? (
-        <Command
+        <JoinCommand
           invitation={invitation}
           isAgain
           renew={() => invite({ id })}
@@ -226,7 +226,7 @@ function useInvitation() {
 }
 
 /** What to paste on the machine, until it has done so or the time is over. */
-function Command({
+function JoinCommand({
   invitation: { name, command, expiresAt },
   renew,
   problem,
@@ -244,23 +244,10 @@ function Command({
 }) {
   const isOver = useNow() >= Date.parse(expiresAt);
   const copyButton = useRef<HTMLButtonElement>(null);
-  const instruction = useId();
   // The button that made the command is gone.
   useEffect(() => {
     if (!isOver) copyButton.current?.focus();
   }, [command, isOver]);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(command);
-      toast.add({ type: "success", title: "Command copied" });
-    } catch {
-      toast.add({
-        type: "error",
-        title: "Couldn't copy the command. Select it and copy it yourself.",
-      });
-    }
-  }
 
   return (
     <SectionCard title={name} action={action}>
@@ -279,27 +266,14 @@ function Command({
         </div>
       ) : (
         <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-3">
-            <p id={instruction}>
-              Open a terminal on the machine and paste this:
-            </p>
-            <code className="block rounded-lg bg-muted px-3 py-2.5 font-mono text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] select-all">
-              {command}
-            </code>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <Button
-                ref={copyButton}
-                aria-describedby={instruction}
-                onClick={copy}
-              >
-                <CopyIcon />
-                Copy command
-              </Button>
-              <p className="text-muted-foreground">
-                Works once, until {formatTime(expiresAt)}
-              </p>
-            </div>
-          </div>
+          <Command
+            command={command}
+            note={`Works once, until ${formatTime(expiresAt)}`}
+            buttonRef={copyButton}
+            isMain
+          >
+            Open a terminal on the machine and paste this:
+          </Command>
           <p className="text-muted-foreground">
             {isAgain ? (
               <>

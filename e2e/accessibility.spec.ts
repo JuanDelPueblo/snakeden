@@ -35,6 +35,7 @@ const paths = [
   "/activity",
   "/activity/history",
   "/settings",
+  "/settings/command-line",
   "/no/such/page",
   "/dev/components",
 ];

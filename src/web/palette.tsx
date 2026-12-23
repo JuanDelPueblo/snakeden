@@ -34,6 +34,7 @@ import { isOff, type Tile, tilesOf } from "@/web/tiles.ts";
 import {
   backupsSection,
   configSection,
+  commandLineSection,
   settingsSection,
   visibleSections,
 } from "@/web/routes.tsx";
@@ -319,6 +320,7 @@ function listEntries({
         ...(configSources.length > 0 ? [configSection] : []),
         settingsSection,
         { href: installPath(), label: "Install app", icon: PlusIcon },
+        commandLineSection,
         { href: addMachinePath, label: "Add machine", icon: PlusIcon },
       ].map(({ href, label, icon: Icon }) => ({
         key: `page ${href}`,

@@ -1,8 +1,10 @@
 import type { Server } from "bun";
 import type { Database } from "bun:sqlite";
+import { dirname, join } from "node:path";
 import { backUpDaily, openDatabase } from "./core/database.ts";
 import { startDen } from "./core/den.ts";
 import type { TopicEvent } from "./core/drivers.ts";
+import { Keys } from "./core/keys.ts";
 import { logError } from "./core/log.ts";
 import { type App, serveDen } from "./core/server.ts";
 import type { Settings } from "./core/settings.ts";
@@ -14,6 +16,8 @@ import { installApi } from "./features/apps/install/api.ts";
 import { settingsApi } from "./features/apps/settings-api.ts";
 import { resumeChanges } from "./features/apps/update-app.ts";
 import { automationsApi } from "./features/automations/api.ts";
+import { commandLineApi } from "./features/command-line/api.ts";
+import { commandPrograms } from "./features/command-line/programs.ts";
 import { configApi } from "./features/config/api.ts";
 import { machinesApi } from "./features/machines/api.ts";
 import { notificationsApi } from "./features/notifications/api.ts";
@@ -33,7 +37,11 @@ export function start(
   ) => Systems,
   app: App,
   /** Only tests change these. */
-  forTests: { updates?: Parameters<typeof updateByItself>[2] } = {},
+  {
+    updates,
+    // Next to the program, like the web app. `src` has only the script and no programs.
+    programs = join(dirname(Bun.main), "agent"),
+  }: { updates?: Parameters<typeof updateByItself>[2]; programs?: string } = {},
 ): { server: Server<undefined>; stop: () => Promise<void> } {
   const database = openDatabase(settings.dataFolder);
   const backUp = () => {
@@ -64,7 +72,8 @@ export function start(
   care.start(den, stopping.signal);
   resumeChanges(den);
   den.operations.interruptRest();
-  updateByItself(den, stopping.signal, forTests.updates);
+  updateByItself(den, stopping.signal, updates);
+  const keys = new Keys(database, settings);
   const features = [
     appsApi,
     settingsApi,
@@ -76,13 +85,15 @@ export function start(
     activityApi,
     profileApi(database),
     machinesApi(care),
+    commandLineApi(keys, settings.url),
   ];
   const server = serveDen(
     den,
     settings,
     [...features.map((api) => api(den)), notificationsApi(notifications)],
-    app,
+    { ...app, ...commandPrograms(programs, settings.url) },
     door,
+    keys,
   );
 
   return {
