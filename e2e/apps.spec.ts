@@ -76,7 +76,9 @@ test("somebody asks for new versions and hears how many there are", async ({
   const say = await speakForDen(page);
   await logIn(page, "/apps");
   await page.getByRole("button", { name: "Check for updates" }).click();
-  await expect(page.getByText(/^\d+ apps have updates$/)).toBeVisible();
+  await expect(
+    page.getByText(/^(\d+ apps have updates|1 app has an update)$/),
+  ).toBeVisible();
 
   await page.route("**/api/apps/check-updates", (route) =>
     route.fulfill({ json: { count: 0 } }),

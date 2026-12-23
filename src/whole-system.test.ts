@@ -333,13 +333,13 @@ test("an app that updates by itself gets a new version without anybody", async (
 }, 60_000);
 
 test("a version that was built again is installed too, where Git has its digest", async () => {
-  const digest = system.publish("wiki:1.1.0");
-  await system.github.push("main", wiki(`1.1.0@${digest}`));
+  const digest = system.publish("wiki:1.3.0");
+  await system.github.push("main", wiki(`1.3.0@${digest}`));
   await system.change("/api/config/apply", await system.applyAll());
   const runs = async () => (await appNow())!.services[0]!.image;
-  expect(await runs()).toBe(`wiki:1.1.0@${digest}`);
+  expect(await runs()).toBe(`wiki:1.3.0@${digest}`);
   // Nobody has to press anything for this app.
-  const again = system.publish("wiki:1.1.0");
+  const again = system.publish("wiki:1.3.0");
   await system.until(
     ({ operations }) =>
       operations.find(({ title, status }) =>
@@ -347,7 +347,7 @@ test("a version that was built again is installed too, where Git has its digest"
       ),
     "the new build",
   );
-  expect(await runs()).toBe(`wiki:1.1.0@${again}`);
+  expect(await runs()).toBe(`wiki:1.3.0@${again}`);
 }, 30_000);
 
 test("an app is removed, and its data stays when somebody wants that", async () => {
