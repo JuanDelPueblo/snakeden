@@ -7,6 +7,7 @@ import type {
   Operation,
 } from "../../core/types.ts";
 import { describeChange, lowerFirst } from "../../core/change-words.ts";
+import { lostTitle } from "../../core/connection-list.ts";
 import { type Entry, type Inbox, isWorse, type NewEntry } from "./inbox.ts";
 import { lostHome } from "./shared.ts";
 
@@ -176,9 +177,10 @@ export class Watcher {
 
   /** A driver that tries again says "connecting", which doesn't end an outage and doesn't start one. */
   private connectionProblem(
-    { id, name, state, problem }: Connection,
+    connection: Connection,
     machines: Machine[],
   ): Problem[] {
+    const { id, state, problem } = connection;
     const key = connectionKey(id);
     if (state !== "failed" && !this.since.has(key)) return [];
     return [
@@ -186,7 +188,7 @@ export class Watcher {
         key,
         source: "machines",
         level: "warning",
-        title: `Couldn't load ${lowerFirst(name)}`,
+        title: lostTitle(connection),
         text: problem,
         machineId: machineOf(id, machines),
         holdMs: outageMs,
@@ -266,7 +268,10 @@ export class Watcher {
       });
     } else if (connection) {
       this.inbox.resolve(key, now, "quiet", {
-        title: `Loading ${lowerFirst(connection.name)} works again`,
+        title:
+          connection.purpose === undefined
+            ? `Loading ${lowerFirst(connection.name)} works again`
+            : `${connection.name} works again`,
         text: `It didn't work for ${length}.`,
       });
     } else {

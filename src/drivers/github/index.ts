@@ -12,6 +12,7 @@ import {
 import { aboutTokenEnd } from "../../config/token-end.ts";
 import type { Alert } from "../../core/types.ts";
 import { logError } from "../../core/log.ts";
+import { githubHosts } from "../../config/github-token.ts";
 import { readImage } from "../../config/image.ts";
 import { Accepted, type Proposal } from "./accepted.ts";
 import {
@@ -24,6 +25,7 @@ import {
   silence,
 } from "./api.ts";
 import { findObjection } from "./checks.ts";
+import { githubDetails, purpose } from "./connection.ts";
 import { configFolders } from "./folders.ts";
 import { releaseNotes } from "./notes.ts";
 import { settingsFiles } from "./settings.ts";
@@ -44,12 +46,14 @@ export type GithubOptions = {
   /** The account that proposes new versions. Proposals of anyone else are ignored. */
   bot: string;
   database: Database;
-  /** Only tests change it. */
+  /** Only tests change them. */
   api?: string;
+  git?: string;
+  /** Gives the machines another token when GitHub doesn't accept the old one anymore. */
+  onNewMachinesToken?: (token: string) => void;
 };
 
-const newTokenTodo =
-  "Then save it in the settings of the app SnakeDen, under Secrets.";
+const newTokenTodo = "Then replace it under Connections in Settings.";
 const tokenInterval = 12 * 60 * 60_000;
 const readInterval = 5 * 60_000;
 /** Something that isn't finished yet, such as a check, is worth another look sooner. */
@@ -88,8 +92,9 @@ export function githubDriver(
 ): UpdatesDriver {
   const { repo, bot, api = "https://api.github.com" } = options;
   const client = connect(api, repo, options.token);
-  const forMachines =
-    options.machinesToken && connect(api, repo, options.machinesToken);
+  const forMachines = options.machinesToken
+    ? connect(api, repo, options.machinesToken)
+    : undefined;
   let askedAt = -Infinity;
   const accepted = new Accepted(options.database);
   const settings = settingsFiles(client, repo, accepted, pause);
@@ -103,6 +108,7 @@ export function githubDriver(
   let report: Report = () => {};
   let pausing = new AbortController();
   let isDue = false;
+  let hasRead = false;
   function readSoon() {
     isDue = true;
     pausing.abort();
@@ -110,6 +116,9 @@ export function githubDriver(
 
   const botName =
     bot.toLowerCase() === "renovate[bot]" ? "Renovate" : "the bot";
+  /** The folder of the app, which is the best name that is known here. */
+  const appOf = ({ files }: Pick<ProposedUpdate, "files">) =>
+    files[0]?.split("/").at(-2) ?? "an app";
   const idOf = (number: number) => `${repo}#${number}`;
   const numberOf = (id: string) => Number(id.slice(repo.length + 1));
   /** No pull request belongs to them. */
@@ -144,7 +153,7 @@ export function githubDriver(
   function tokenEnds() {
     const ends = [
       ["GITHUB_TOKEN", client.tokenEnd()],
-      ["GITHUB_MACHINES_TOKEN", forMachines && forMachines.tokenEnd()],
+      ["GITHUB_MACHINES_TOKEN", forMachines?.tokenEnd()],
     ] as const;
     return ends.flatMap(([name, endsAt]) => (endsAt ? { name, endsAt } : []));
   }
@@ -183,8 +192,22 @@ export function githubDriver(
       if (proposal) found.set(proposal.update.id, proposal);
     }
     for (const id of done) found.delete(id);
+    tellNew(found);
     proposals = found;
     await checkAccepted();
+  }
+
+  /** What was there at the first look isn't new. */
+  function tellNew(found: Map<string, Proposal>) {
+    const isFirst = !hasRead;
+    hasRead = true;
+    if (isFirst) return;
+    const events = [...found.values()].flatMap(({ update }) => {
+      if (proposals.has(update.id)) return [];
+      const versions = [...new Set(update.changes.map(({ to }) => to))];
+      return { text: `Found ${appOf(update)} ${versions.join(", ")}` };
+    });
+    if (events.length > 0) report({ events });
   }
 
   /** Waits a moment for GitHub to work out whether it can be merged. The first request starts that. */
@@ -525,9 +548,41 @@ export function githubDriver(
     return false;
   }
 
+  /**
+   * For whatever changes the repository. `message` is that of the commit, and says on the page of the
+   * connection what was saved.
+   */
+  async function saving<T>(
+    message: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      const result = await work();
+      report({ events: [{ kind: "saved", text: `Saved "${message}"` }] });
+      return result;
+    } catch (error) {
+      const cause = error instanceof Problem ? error.cause : error;
+      const isForbidden =
+        cause instanceof RequestError &&
+        [403, 404].includes(cause.status ?? 0) &&
+        !cause.isRateLimit;
+      if (isForbidden) {
+        const text = "Couldn't save, because the token isn't allowed to";
+        report({ events: [{ kind: "refused", text }] });
+      }
+      throw requestProblem(error, repo);
+    }
+  }
+
   return {
     id: "github",
-    name: "Updates",
+    name: "GitHub",
+    purpose,
+    details: githubDetails({
+      ...{ repo, client, forMachines, readSoon },
+      hosts: { api, git: options.git ?? githubHosts.git },
+      onNewMachinesToken: options.onNewMachinesToken,
+    }),
 
     async run(send, signal) {
       report = send;
@@ -580,12 +635,12 @@ export function githubDriver(
         return;
       }
       try {
-        await (isBuilt(id) ? write(update, progress) : merge(update, progress));
+        await saving(`Accepted a new version of ${appOf(update)}`, () =>
+          isBuilt(id) ? write(update, progress) : merge(update, progress),
+        );
         forgetOlder(id);
         done.add(id);
         proposals.delete(id);
-      } catch (error) {
-        throw requestProblem(error, repo);
       } finally {
         reportUpdates();
         // Others may conflict now.
@@ -615,10 +670,10 @@ export function githubDriver(
       accepted.rememberFailure(found.update);
       try {
         const { update, images } = found;
-        await settings.takeBack(update.files, images, message);
+        await saving(message, () =>
+          settings.takeBack(update.files, images, message),
+        );
         accepted.remove(id);
-      } catch (error) {
-        throw requestProblem(error, repo);
       } finally {
         reportUpdates();
         readSoon();
@@ -629,24 +684,23 @@ export function githubDriver(
 
     readFiles: (files) => settings.read(files),
 
-    async changeFiles(files, message) {
-      try {
-        await settings.changeFiles(files, message);
-      } catch (error) {
-        throw requestProblem(error, repo);
-      }
-    },
+    changeFiles: (files, message) =>
+      saving(message, () => settings.changeFiles(files, message)),
 
     ...folders,
+    addFolder: (folder) =>
+      saving(folder.message, () => folders.addFolder(folder)),
+    removeFolder: (folder, message, only) =>
+      saving(message, () => folders.removeFolder(folder, message, only)),
 
     async saveSettings(change, progress) {
       try {
-        const id = await settings.save(change, progress);
+        const id = await saving(change.message, () =>
+          settings.save(change, progress),
+        );
         // The text of the whole file can also name another version.
         forgetOlder(id);
         return id;
-      } catch (error) {
-        throw requestProblem(error, repo);
       } finally {
         reportUpdates();
         readSoon();

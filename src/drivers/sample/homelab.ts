@@ -131,7 +131,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
     );
   for (const [i, app] of allApps.entries()) {
     app.installed = `installed-${i}`;
-    if (app.name !== "Caddy") app.canRemove = true;
+    if (!isNeeded(app)) app.canRemove = true;
     if (app.name === "Navidrome" || app.name === "Audiobookshelf") {
       app.updatesItself = true;
     }
@@ -260,9 +260,11 @@ export function setAppState(app: App, state: RunState): void {
   for (const service of app.services.slice(1)) service.state = "running";
 }
 
+/** SnakeDen itself, and what leads people to it. */
+const isNeeded = ({ name }: App) => name === "Caddy" || name === "SnakeDen";
+
 /** What an app offers depends on its state, and on whether SnakeDen itself needs it. */
 export function withActions(app: App, proposals: Proposal[]): App {
-  const isNeeded = app.name === "Caddy";
   const isProposed = proposals.some(({ update }) =>
     update.files.includes(fileOf(app.id)),
   );
@@ -278,7 +280,7 @@ export function withActions(app: App, proposals: Proposal[]): App {
   return {
     ...app,
     actions: actions[app.state].filter(
-      (action) => !isNeeded || action !== "stop",
+      (action) => !isNeeded(app) || action !== "stop",
     ),
   };
 }
@@ -749,6 +751,14 @@ function apps(): App[] {
       "Network",
       "Gives every app its own address",
       { caddy: "caddy:2.10-alpine" },
+      { links: [] },
+    ),
+    app(
+      cloud,
+      "SnakeDen",
+      "System",
+      "Runs your homelab",
+      { snakeden: "ghcr.io/example/snakeden:1.0.0" },
       { links: [] },
     ),
     app(

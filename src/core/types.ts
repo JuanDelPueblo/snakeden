@@ -647,6 +647,10 @@ export type Connection = {
   advice?: string;
   /** When its tokens end, for those that do. */
   tokens?: TokenEnd[];
+  /** Only for a service that has a page of its own: what the den has it for. */
+  purpose?: string;
+  /** Set for the one that says whether its machine answers. */
+  isMachine?: true;
 };
 
 /** Everything that the browser shows live. The den sends whole keys, never parts of them. */

@@ -7,8 +7,10 @@ import {
   type TopicEvent,
 } from "../../core/drivers.ts";
 import { databaseProblem } from "../../core/database.ts";
+import type { Connection } from "../../core/types.ts";
 import { logError } from "../../core/log.ts";
 import { certificateProblem } from "../certificates.ts";
+import { ntfyDetails, purpose } from "./connection.ts";
 import { type NtfyMessage, translate } from "./messages.ts";
 import { Received } from "./received.ts";
 
@@ -30,15 +32,30 @@ const unreachable = "ntfy doesn't answer.";
 /** Follows all topics through one connection and catches up after every interruption. */
 export function ntfyDriver(options: NtfyOptions): Driver {
   const received = new Received(options.database);
+  let tokenEnd: string | undefined;
+  const tokens = () =>
+    tokenEnd ? { tokens: [{ name: "NTFY_TOKEN", endsAt: tokenEnd }] } : {};
+  const details = ntfyDetails({
+    ...{ url: options.url, token: options.token },
+    topics: () => options.topics,
+    words: { silent: unreachable, refusal },
+    onTokenEnd: (endsAt) => (tokenEnd = endsAt),
+  });
   return {
     id: "ntfy",
-    name: "Messages",
+    name: "ntfy",
+    purpose,
+    details,
     async run(report, signal) {
       let failures = 0;
       while (!signal.aborted) {
         const startedAt = Date.now();
         try {
-          await follow(options, received, report, signal);
+          await follow(options, received, report, signal, async () => {
+            // Only the account in ntfy says when the token ends.
+            await details.read();
+            return tokens();
+          });
           // Restarts of ntfy and proxies end a healthy connection. That alone isn't a problem.
         } catch (error) {
           if (signal.aborted) return;
@@ -56,7 +73,7 @@ export function ntfyDriver(options: NtfyOptions): Driver {
                 unreachable);
           report({
             connection: {
-              ...{ state: "failed", problem },
+              ...{ state: "failed", problem, ...tokens() },
               ...(problem === unreachable && {
                 advice: "Check that ntfy runs and that NTFY_URL is right.",
               }),
@@ -80,7 +97,9 @@ async function follow(
   received: Received,
   report: Report,
   signal: AbortSignal,
+  findTokens: () => Promise<Pick<Connection, "tokens">>,
 ): Promise<void> {
+  let isOver = false;
   const silence = new AbortController();
   const timer = setTimeout(
     () => silence.abort(new Problem(unreachable)),
@@ -103,6 +122,10 @@ async function follow(
       if (message.event === "open") {
         received.follow(topics, message.time);
         report({ connection: { state: "connected" } });
+        void findTokens().then((tokens) => {
+          if (isOver || !tokens.tokens) return;
+          report({ connection: { state: "connected", ...tokens } });
+        });
         continue;
       }
       // Any report counts as an answer, so the age on screen stays right.
@@ -111,6 +134,7 @@ async function follow(
       if (event) receive(message, event);
     }
   } finally {
+    isOver = true;
     clearTimeout(timer);
   }
 
@@ -123,6 +147,9 @@ async function follow(
         }
         deliver(event);
       })();
+      if (event.kind === "message" && !event.old) {
+        report({ events: [{ text: `Message on ${event.topic}` }] });
+      }
     } catch (error) {
       if (cantSaveNow(error)) {
         // Ending the connection makes ntfy send the message again.

@@ -121,6 +121,9 @@ Every path except the login and the app shell needs a session, and a few also ta
 | `POST /api/machines/update-agent`                  | `{ id }`, answers with the `Operation`                                                                                                                                                                                                                                                                                       |
 | `POST /api/machines/remove`                        | `{ id }`, answers with the `Operation`. The den refuses while apps run there, unless the machine is offline.                                                                                                                                                                                                                 |
 | `POST /api/machines/expel`                         | `{ id }`, removes a machine that can't be trusted anymore, whatever runs there. Answers 204.                                                                                                                                                                                                                                 |
+| `GET /api/connections/one?id=`                     | A `ConnectionPage`: facts, tokens without their values, the last 24 hours and the latest events. `id` is that of a `ListedConnection`.                                                                                                                                                                                       |
+| `POST /api/connections/test`                       | `{ id }`, asks the service at the address from the settings, and answers with `{ tookMs }`                                                                                                                                                                                                                                   |
+| `POST /api/connections/replace-token`              | `{ id, name, value }`, tests the new token, saves it encrypted and answers with the `Operation`. See [Connections](#connections).                                                                                                                                                                                            |
 | `POST /api/profile`                                | `{ name }`, saves the name that Home greets for every device. An empty one removes it                                                                                                                                                                                                                                        |
 | `GET /api/operations?before=&target=&kind=&failed` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have.                                                                                                                                                                                                                      |
 | `GET /api/passkeys`                                | `{ passkeys }`, each with its name, when it was added and when it was last used. `isOwn` marks the one that has opened this session, and `otherHost` one of an earlier `DEN_URL`.                                                                                                                                            |
@@ -264,7 +267,7 @@ Two drivers work together here. The GitHub driver is an `UpdatesDriver`. The oth
    | Commit statuses       | Read           | Checks of Renovate and other services                 |
    | Actions               | Read           | Checks that run as workflows in GitHub                |
 
-   GitHub adds Metadata (read) by itself. This is `GITHUB_TOKEN`. A token ends on the date that you choose. Connections in Settings shows it, and SnakeDen warns you two weeks before, also about `GITHUB_MACHINES_TOKEN` and the token of a machine for `ghcr.io`.
+   GitHub adds Metadata (read) by itself. This is `GITHUB_TOKEN`. A token ends on the date that you choose. The page of GitHub under "Connections" in Settings shows it, and SnakeDen warns you two weeks before, also about `GITHUB_MACHINES_TOKEN` and the token of a machine for `ghcr.io`.
 
 3. Set `GITHUB_REPO` and `GITHUB_TOKEN`. If Renovate runs under another account than `renovate[bot]`, set `GITHUB_BOT` to its name.
 
@@ -390,6 +393,43 @@ Saved settings aren't ["other changes"](#other-changes-in-git). The den recognis
 - **Keeping the settings outside Git.** Git would no longer say what runs, and the next start from Git would take them back.
 - **Writing the parsed file back as YAML.** Every library changes spaces, quotes or line breaks somewhere, and nobody could read the difference in Git.
 - **One commit for several files.** It needs three more requests to GitHub's Git database. Almost every app has a single file.
+
+## Connections
+
+"Connections" in Settings lists everything that the den depends on and doesn't run itself: GitHub, ntfy, each machine, each place for backups and the home den. `listConnections` in `src/core/connection-list.ts` makes this list from the live state, for the browser and for the den, so both count the same ones. A driver that belongs to a service says so with `purpose`, and `details` has what its page shows and can do.
+
+### The last 24 hours
+
+The live state only knows the present, so `ConnectionHistory` looks at the list every five seconds and writes a row into the database when a connection starts or stops to work, or fails for another reason. A quiet week is one row for each connection and each start of the den. `den_runs` says when a den ran. In the time between, nobody knows anything, and the page shows a gap in place of a guess. Everything goes after seven days, except the newest row.
+
+The events below it are the outages from the same rows, the times without the den, and what a driver has told with `events`, such as a commit or a new version. The last 50 of each connection stay.
+
+### Testing a connection
+
+The browser sends the id of a connection and nothing else. The den asks the address from its settings, so nobody can point it at another one. The request to ntfy doesn't follow a redirect, because it has the token in it. A place for backups is tested by listing its backups, which needs the sign-in and the way to it.
+
+### Replacing a token
+
+The tokens of the den are in the secrets of its own app, encrypted for its machine. The den replaces one in this order, so that it can always save again:
+
+1. It tests the new token without keeping it. `GITHUB_TOKEN` must be able to do everything that the den does, also to push, which Git tells without pushing. `GITHUB_MACHINES_TOKEN` may only read, and the two can't be the same, because the den wouldn't start then. `NTFY_TOKEN` must be able to read every topic.
+2. It asks whether GitHub still accepts the old token. If so, the change goes through the old one. If not, the den uses the new one from here on, because it couldn't save anything otherwise. The machines get theirs at once too.
+3. The machine encrypts the token, Git gets it as every change of settings, and the machine restarts the den with it.
+
+The value is in no operation, event, log or notification. `hideInLog` knows it before the test begins, in case that a service repeats it in an error.
+
+The den shows only what it knows. GitHub doesn't list what a fine-grained token may do, so the page has no such list. It names the last time that GitHub refused to save something, until saving works again.
+
+### Limits
+
+- A den that isn't an app on one of its machines can't replace its tokens. They come from somewhere else then.
+- The page of a machine shows tokens that only the machine has, such as the one for `ghcr.io`, with their end. They are replaced in Git.
+- ntfy tells when a token ends, but no notification warns about it.
+
+### Rejected alternatives
+
+- **Asking every connection once a minute for the history.** The drivers know already whether they have an answer.
+- **Trying what a token may do by writing something.** Every test would leave a trace in the repository.
 
 ## Notifications
 

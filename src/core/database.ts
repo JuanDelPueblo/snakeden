@@ -118,6 +118,30 @@ const migrations = [
     created_at INTEGER NOT NULL,
     used_at INTEGER
   ) STRICT;`,
+
+  `CREATE TABLE connection_states (
+    -- As in ListedConnection.
+    connection TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    works INTEGER NOT NULL,
+    problem TEXT,
+    -- When this state began, also under a den before this one.
+    since INTEGER NOT NULL,
+    PRIMARY KEY (connection, at)
+  ) STRICT;
+  CREATE TABLE connection_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    connection TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    kind TEXT
+  ) STRICT;
+  CREATE INDEX connection_events_by_connection ON connection_events (connection, id);
+  -- When a den ran, because it knows nothing about the time between.
+  CREATE TABLE den_runs (
+    started_at INTEGER PRIMARY KEY,
+    seen_at INTEGER NOT NULL
+  ) STRICT;`,
 ];
 
 /** An older version of the den can start from this one. The next change of the tables replaces it. */

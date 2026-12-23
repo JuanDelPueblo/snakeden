@@ -33,12 +33,14 @@ export async function wholeSystem(
     describeImage = async (image) => ({ image, volumes: [], ports: [] }),
     patienceMs = 15_000,
     isPushService,
+    machinesToken,
   }: {
     environment?: Record<string, string>;
     describeImage?: DescribeImage;
     /** How long to wait for anything. Shorter than the limit of a test, so that it can say what is missing. */
     patienceMs?: number;
     isPushService?: (endpoint: string) => boolean;
+    machinesToken?: string;
   } = {},
 ) {
   const folder = mkdtempSync(join(tmpdir(), "whole-"));
@@ -67,28 +69,31 @@ export async function wholeSystem(
     };
     const connect = (database: Database) => {
       const machines = new MachineList();
+      const looking = machineCare(
+        {
+          ...{ database, dataFolder: join(folder, "den") },
+          ...{ url: settings.url, machines, repo },
+          agentFolder: join(folder, "programs"),
+          access: { repo: { url: `https://github.com/${repo}.git` } },
+        },
+        {
+          pace: {
+            ...{ lookMs: 20, askMs: 300, reportEveryMs: 1, staleMs: 300 },
+            // Everything here happens much more often.
+            mostMessages: 2000,
+          },
+        },
+      );
       return {
         machines,
-        ...machineCare(
-          {
-            ...{ database, dataFolder: join(folder, "den") },
-            ...{ url: settings.url, machines, repo },
-            agentFolder: join(folder, "programs"),
-            access: { repo: { url: `https://github.com/${repo}.git` } },
-          },
-          {
-            pace: {
-              ...{ lookMs: 20, askMs: 300, reportEveryMs: 1, staleMs: 300 },
-              // Everything here happens much more often.
-              mostMessages: 2000,
-            },
-          },
-        ),
+        ...looking,
         drivers: [
           githubDriver(
             {
               ...{ repo, token, bot: "renovate[bot]" },
-              ...{ database, api: github.api },
+              ...{ database, api: github.api, git: github.git },
+              machinesToken,
+              onNewMachinesToken: (token) => looking.care.renewRepoToken(token),
             },
             ...([5, 500] as const),
           ),

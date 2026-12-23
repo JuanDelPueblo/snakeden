@@ -72,6 +72,7 @@ const whole = <T>(reading: Promise<T>): Promise<T> =>
 /** Asks GitHub about one repository. */
 export function connect(api: string, repo: string, token: string) {
   let endsAt: string | undefined;
+  let left: { left: number; most: number } | undefined;
   async function request(
     path: string,
     { accept = "application/vnd.github+json", ...options }: Options = {},
@@ -92,7 +93,10 @@ export function connect(api: string, repo: string, token: string) {
       throw new RequestError("No answer", undefined, false, { cause: error });
     }
     // After the end, GitHub doesn't say it anymore.
-    if (response.status !== 401) endsAt = readTokenEnd(response.headers);
+    if (response.status !== 401) {
+      endsAt = readTokenEnd(response.headers);
+      left = readRequestsLeft(response.headers);
+    }
     if (response.ok) return response;
     // Something between the den and GitHub may answer without any JSON.
     const reply = (await response.json().catch(() => undefined)) as
@@ -122,6 +126,14 @@ export function connect(api: string, repo: string, token: string) {
   return {
     /** When the token ends, as an ISO date. Known after the first answer. */
     tokenEnd: () => endsAt,
+    /** How many requests GitHub still allows in this hour. Known after the first answer. */
+    requestsLeft: () => left,
+    token: () => token,
+    /** Everything from here on goes with this one. */
+    useToken(next: string) {
+      token = next;
+      endsAt = undefined;
+    },
     get: async <T>(path: string) =>
       (await whole((await request(path)).json())) as T,
     file: async (path: string, ref: string) => {
@@ -205,6 +217,14 @@ export function connect(api: string, repo: string, token: string) {
         ).json(),
       )) as T,
   };
+}
+
+function readRequestsLeft(
+  headers: Headers,
+): { left: number; most: number } | undefined {
+  const left = headers.get("x-ratelimit-remaining");
+  const most = Number(headers.get("x-ratelimit-limit"));
+  return left !== null && most > 0 ? { left: Number(left), most } : undefined;
 }
 
 /** For when GitHub gives no answer at all. */

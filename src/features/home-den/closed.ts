@@ -12,6 +12,7 @@ const paths = [
   ...["/api/notifications/sources", "/api/notifications/devices"],
   ...["/api/notifications/devices/change", "/api/apps/settings"],
   ...["/api/notifications/devices/remove", "/api/backups/targets"],
+  "/api/connections/replace-token",
 ];
 
 /** Says why the home den doesn't do something. */

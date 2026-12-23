@@ -1,4 +1,5 @@
-import { describeChange, lowerFirst, upperFirst } from "@/core/change-words.ts";
+import { describeChange, upperFirst } from "@/core/change-words.ts";
+import { lostTitle } from "@/core/connection-list.ts";
 import type {
   Alert,
   App,
@@ -13,6 +14,7 @@ import { lastResult } from "@/web/last-result.ts";
 import {
   appPath,
   backupsPath,
+  connectionPath,
   machinePath,
   poolPath,
   targetPath,
@@ -94,15 +96,19 @@ export function findProblems({
     if (connection.state !== "failed") continue;
     const machineId = machineOf(connection);
     if (machineId && offline.has(machineId)) continue;
-    const { id, name, problem, answeredAt } = connection;
+    const { id, purpose, problem, answeredAt } = connection;
     found.push({
       id: `connection ${id}`,
       level: "warning",
-      title: `Couldn't load ${lowerFirst(name)}`,
+      title: lostTitle(connection),
       text: problem,
       since: answeredAt,
       machineId,
-      href: machineId ? machinePath(machineId) : "/settings",
+      href: machineId
+        ? machinePath(machineId)
+        : purpose === undefined
+          ? "/settings"
+          : connectionPath(id),
     });
   }
 

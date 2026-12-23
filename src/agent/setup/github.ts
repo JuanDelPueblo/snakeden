@@ -1,78 +1,49 @@
 import { run as runProgram, type Run } from "../run.ts";
 import { AgentProblem } from "../system.ts";
+import {
+  askGithub as ask,
+  findReadFault,
+  findWriteFault,
+  githubHosts,
+  gitStatus,
+  type Hosts,
+  loginOf,
+  type TokenFault,
+  type TokenOfRepo,
+  Unreachable,
+  urlOf,
+} from "../../config/github-token.ts";
 
-const patience = 20_000;
-
-export type Hosts = { git: string; api: string };
-export const githubHosts: Hosts = {
-  git: "https://github.com",
-  api: "https://api.github.com",
-};
+export { githubHosts, type Hosts, loginOf, urlOf };
+export { hasEnded } from "../../config/github-token.ts";
 
 /** The config repo, and a token for it. */
-export type Repo = {
-  /** "owner/name" */
-  name: string;
-  token: string;
-  run?: Run;
-  /** Only tests have others. */
-  hosts?: Hosts;
-};
+export type Repo = TokenOfRepo & { run?: Run };
 
 /** The address that the den and all machines use. */
 export const addressOf = (name: string) => `${githubHosts.git}/${name}.git`;
 
-/** What Git gets. It never has a token in it. */
-export const urlOf = ({ name, hosts = githubHosts }: Repo) =>
-  `${hosts.git}/${name}.git`;
-
-/** The header that lets Git in. */
-export const loginOf = ({ token }: Pick<Repo, "token">) =>
-  `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
-
 /** Asks GitHub's API. Never rejects because of the status. */
-export async function askGithub(
-  { token, hosts = githubHosts }: Pick<Repo, "token" | "hosts">,
+export const askGithub = (
+  repo: Pick<Repo, "token" | "hosts">,
   path: string,
-): Promise<{
-  status: number;
-  body: Record<string, unknown>;
-  scopes: string | null;
-}> {
-  let response: Response;
+): ReturnType<typeof ask> => reach(() => ask(repo, path));
+
+async function reach<T>(work: () => Promise<T>): Promise<T> {
   try {
-    response = await fetch(`${hosts.api}${path}`, {
-      headers: {
-        accept: "application/vnd.github+json",
-        authorization: `Bearer ${token}`,
-        "user-agent": "SnakeDen",
-      },
-      signal: AbortSignal.timeout(patience),
-    });
-  } catch {
+    return await work();
+  } catch (error) {
+    if (!(error instanceof Unreachable)) throw error;
     throw new AgentProblem(
       "This machine can't reach GitHub. Check its network and try again.",
     );
   }
-  const answer = await response.json().catch(() => ({}));
-  const scopes = response.headers.get("x-oauth-scopes");
-  return { status: response.status, body: Object(answer), scopes };
 }
 
 const notAccepted =
   "GitHub doesn't accept this token. Copy it again, or create a new one.";
 const editIt =
   "Edit the token at https://github.com/settings/personal-access-tokens, and paste it again here.";
-
-/** Whether GitHub refuses a token that it once accepted. Without an answer, nobody knows. */
-export async function hasEnded(
-  repo: Pick<Repo, "token" | "hosts">,
-): Promise<boolean> {
-  return await askGithub(repo, "/user").then(
-    ({ status }) => status === 401,
-    () => false,
-  );
-}
 
 /** False when a good token doesn't see the repo. */
 export async function isVisible(repo: Repo): Promise<boolean> {
@@ -85,61 +56,54 @@ export async function problemWithWriteToken(
   repo: Repo,
 ): Promise<string | undefined> {
   const { name } = repo;
-  const { status, body } = await askGithub(repo, `/repos/${name}`);
-  if (status === 401) return notAccepted;
-  if (status === 404) {
+  const fault = await reach(() => findWriteFault(repo));
+  if (fault?.kind === "unseen") {
     return `This token doesn't see ${name}. Check the name, and whether the repository exists. If it does, choose it for the token under "Repository access".`;
   }
-  if (status !== 200) return refused(status);
-  if (body.archived === true) {
-    return `${name} is archived. Unarchive it in its settings on GitHub, or use another repository.`;
-  }
-  const missing: string[] = [];
-  if ((await gitStatus(repo, "receive-pack")) !== 200) {
-    missing.push("Contents (read and write)");
-  }
-  const rights = {
-    "/pulls?per_page=1": "Pull requests (read and write)",
-    [`/commits/${body.default_branch as string}/status`]:
-      "Commit statuses (read)",
-    "/actions/runs?per_page=1": "Actions (read)",
-  };
-  for (const [path, right] of Object.entries(rights)) {
-    const answer = await askGithub(repo, `/repos/${name}${path}`);
-    if (answer.status === 403) missing.push(right);
-  }
-  return missing.length === 0
-    ? undefined
-    : `This token lacks a permission for ${name}: ${missing.join(", ")}. ${editIt}`;
+  return fault && wordsFor(fault, name);
 }
 
 /** What is wrong with the token that every machine gets, or nothing. */
 export async function problemWithReadToken(
   repo: Repo,
 ): Promise<string | undefined> {
-  const reading = await gitStatus(repo, "upload-pack");
-  if (reading === 0 || reading >= 500) return refused(reading);
-  if (reading !== 200) {
-    const { status } = await askGithub(repo, "/user");
-    if (status === 401) return notAccepted;
-    return `This token can't read ${repo.name}. Choose this repository for the token under "Repository access", with the permission Contents (read). ${editIt}`;
+  const { name } = repo;
+  const fault = await reach(() => findReadFault(repo));
+  if (fault?.kind === "unseen") {
+    return `This token can't read ${name}. Choose this repository for the token under "Repository access", with the permission Contents (read). ${editIt}`;
   }
-  if ((await gitStatus(repo, "receive-pack")) === 200) {
-    return `This token can also change ${repo.name}. Every machine gets it, so it may only read. Create one with the permission Contents (read) and nothing else.`;
+  return fault && wordsFor(fault, name);
+}
+
+function wordsFor(
+  fault: Exclude<TokenFault, { kind: "unseen" }>,
+  name: string,
+): string {
+  switch (fault.kind) {
+    case "refused":
+      return notAccepted;
+    case "archived":
+      return `${name} is archived. Unarchive it in its settings on GitHub, or use another repository.`;
+    case "lacks":
+      return `This token lacks a permission for ${name}: ${fault.rights.join(", ")}. ${editIt}`;
+    case "can-write":
+      return `This token can also change ${name}. Every machine gets it, so it may only read. Create one with the permission Contents (read) and nothing else.`;
+    case "status":
+      return refused(fault.status);
   }
-  return undefined;
 }
 
 /** Who a token for private images belongs to, or what is wrong with it. */
 export async function readImagesToken(
   repo: Pick<Repo, "token" | "hosts">,
 ): Promise<{ user: string } | { problem: string }> {
-  const { status, body, scopes } = await askGithub(repo, "/user");
+  const { status, body, headers } = await askGithub(repo, "/user");
   if (status === 401) return { problem: notAccepted };
   if (status !== 200 || typeof body.login !== "string") {
     return { problem: refused(status) };
   }
-  const all = (scopes ?? "").split(",").map((one) => one.trim());
+  const scopes = headers.get("x-oauth-scopes") ?? "";
+  const all = scopes.split(",").map((one) => one.trim());
   if (!all.some((one) => /^(read|write):packages$/.test(one))) {
     return {
       problem:
@@ -152,28 +116,6 @@ export async function readImagesToken(
 /** Whether everybody can read the repo. */
 export async function isPublic(repo: Repo): Promise<boolean> {
   return (await gitStatus({ ...repo, token: "" }, "upload-pack")) === 200;
-}
-
-/** What Git asks before it reads or writes. It tells about the rights without using them. */
-async function gitStatus(
-  repo: Repo,
-  service: "receive-pack" | "upload-pack",
-): Promise<number> {
-  try {
-    const response = await fetch(
-      `${urlOf(repo)}/info/refs?service=git-${service}`,
-      {
-        headers: repo.token ? { authorization: loginOf(repo) } : {},
-        signal: AbortSignal.timeout(patience),
-      },
-    );
-    await response.body?.cancel();
-    const type = response.headers.get("content-type") ?? "";
-    // A page to log in can have the status 200.
-    return response.ok && !type.includes("git-") ? 404 : response.status;
-  } catch {
-    return 0;
-  }
 }
 
 const refused = (status: number) =>

@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { Driver, DriverUpdate } from "./drivers.ts";
+import type { ConnectionEvent, Driver, DriverUpdate } from "./drivers.ts";
 import { logError } from "./log.ts";
 import { Operations } from "./operations.ts";
 import { LiveState } from "./state.ts";
@@ -18,6 +18,8 @@ export function startDen(
     machines: MachineList;
     drivers: Driver[];
     database: Database;
+    /** Hears what has happened on the connections, by the id of the driver. */
+    onEvents?: (driverId: string, events: ConnectionEvent[]) => void;
   },
   signal: AbortSignal,
 ): Den {
@@ -46,7 +48,8 @@ export function startDen(
       driver.checkSettings(id, runs).catch(() => known.delete(key));
     }
   }
-  const onReport = (update: DriverUpdate) => {
+  const onReport = (update: DriverUpdate, { id }: Driver) => {
+    if (update.events) options.onEvents?.(id, update.events);
     checkFiles(update);
     checkSettings(update);
   };
@@ -80,7 +83,7 @@ const restartMs = 10_000;
 async function keepRunning(
   driver: Driver,
   state: LiveState,
-  onReport: (update: DriverUpdate) => void,
+  onReport: (update: DriverUpdate, driver: Driver) => void,
   signal: AbortSignal,
 ): Promise<void> {
   while (!signal.aborted) {
@@ -88,7 +91,7 @@ async function keepRunning(
       await driver.run((update) => {
         if (signal.aborted) return;
         state.report(driver.id, update);
-        onReport(update);
+        onReport(update, driver);
       }, signal);
       if (signal.aborted) return;
       throw new Error("The driver stopped by itself.");

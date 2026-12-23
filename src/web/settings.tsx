@@ -1,34 +1,28 @@
 import {
-  CircleCheckIcon,
   LogOutIcon,
   MonitorSmartphoneIcon,
   MoonIcon,
   SunIcon,
   TerminalIcon,
-  UnplugIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import type { Connection } from "@/core/types.ts";
 import { forgetFarewells } from "@/features/machines/farewells.tsx";
 import { NotificationSettings } from "@/features/notifications/notification-settings.tsx";
 import {
   clearNotifications,
   leaveDevices,
 } from "@/features/notifications/this-device.ts";
+import { ConnectionsCard } from "@/features/connections/list-card.tsx";
 import { NameSetting } from "@/features/profile/name-setting.tsx";
 import { useAction } from "@/web/api.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
-import { EmptyState, LevelIcon } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { RelativeTime, useNow } from "@/web/components/relative-time.tsx";
-import { formatDuration, formatFullDay } from "@/web/format.ts";
 import { Card, SectionCard } from "@/web/components/section-card.tsx";
-import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { useIsHome } from "@/web/dens.ts";
-import { endSession, readLive, useDen } from "@/web/live.ts";
+import { endSession, readLive } from "@/web/live.ts";
 import { isInstalled, useInstall } from "@/web/pwa.ts";
 import { LoginSettings } from "@/web/login-settings.tsx";
 import { commandLineSection } from "@/web/routes.tsx";
@@ -94,9 +88,7 @@ export default function SettingsScreen() {
             </List>
           </Card>
         )}
-        <SectionCard title="Connections" padded={false}>
-          <Connections />
-        </SectionCard>
+        <ConnectionsCard />
         {!isHome && <LoginSettings />}
         {/* These ask the den first and grow when it answers, so nothing comes below them. */}
         {!isHome && <NotificationSettings />}
@@ -179,83 +171,5 @@ function Setting({
       </div>
       {children}
     </div>
-  );
-}
-
-function Connections() {
-  const connections = useDen("connections");
-  if (!connections) return <ListSkeleton rows={3} />;
-  if (connections.length === 0) {
-    return <EmptyState icon={<UnplugIcon />} title="No connections" />;
-  }
-  return (
-    <List>
-      {connections.map((connection) => (
-        <ConnectionRow key={connection.id} connection={connection} />
-      ))}
-    </List>
-  );
-}
-
-/** Most things answer again by themselves, so it takes a while until somebody has to do something. */
-const patienceMs = 10 * 60_000;
-
-function Silence({ since, advice }: { since?: string; advice: string }) {
-  const ms = useNow() - Date.parse(since ?? "");
-  if (since === undefined) return `No answer yet. ${advice}`;
-  return `No answer for ${formatDuration(ms, 1)}${ms > patienceMs ? `. ${advice}` : ""}`;
-}
-
-function ConnectionRow({ connection }: { connection: Connection }) {
-  const { name, state, problem, answeredAt, tokens = [] } = connection;
-  const failed = state === "failed";
-  const isSilent = connection.advice !== undefined;
-  return (
-    <ListRow
-      icon={
-        state === "connecting" ? (
-          <Spinner className="text-muted-foreground" />
-        ) : failed ? (
-          <LevelIcon level="warning" className="mt-0.5 self-start" />
-        ) : (
-          <CircleCheckIcon
-            aria-hidden
-            className="size-4 shrink-0 text-primary"
-          />
-        )
-      }
-      title={name}
-      detail={
-        (failed || tokens.length > 0) && (
-          <>
-            {failed && isSilent && (
-              <Silence since={answeredAt} advice={connection.advice!} />
-            )}
-            {failed && !isSilent && problem}
-            {failed && !isSilent && answeredAt && (
-              <span className="block">
-                Last answered <RelativeTime at={answeredAt} />
-              </span>
-            )}
-            {tokens.map(({ name, endsAt }) => (
-              <span key={name} className="block [overflow-wrap:anywhere]">
-                {name} ends on {formatFullDay(endsAt)}
-              </span>
-            ))}
-          </>
-        )
-      }
-      trailing={
-        <span
-          className={
-            failed ? "font-medium text-warning" : "text-muted-foreground"
-          }
-        >
-          {state === "connecting" && "Connecting"}
-          {state === "connected" && "Connected"}
-          {failed && "Not connected"}
-        </span>
-      }
-    />
   );
 }

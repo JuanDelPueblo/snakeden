@@ -75,6 +75,8 @@ export async function fakeGithub(
   /** Every request as "GET /pulls", without what follows a question mark. */
   const requests: string[] = [];
   const mergeBodies: unknown[] = [];
+  /** What each token may do. Only the first one is there from the start. */
+  const tokens = new Map<string, "read" | "write">([[token, "write"]]);
   /** What GitHub says to whoever pushes to the main branch, when a rule protects it. */
   let rule: string | undefined;
   /** Answers in place of the fake while it returns something. */
@@ -368,8 +370,28 @@ export async function fakeGithub(
   /** "Create a tree", "Create a commit" and "Update a reference" */
   async function answer(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    if (request.headers.get("authorization") !== `Bearer ${token}`) {
-      return refuse(401, "Bad credentials");
+    const [kind = "", login = ""] = (
+      request.headers.get("authorization") ?? ""
+    ).split(" ");
+    const given =
+      kind === "Basic"
+        ? Buffer.from(login, "base64").toString().split(":")[1]!
+        : login;
+    const rights = tokens.get(given);
+    // What Git itself asks before it reads or pushes.
+    if (url.pathname === `/${repo}.git/info/refs`) {
+      const service = url.searchParams.get("service");
+      if (!rights) return new Response("", { status: 401 });
+      if (service === "git-receive-pack" && rights !== "write") {
+        return new Response("", { status: 403 });
+      }
+      const type = `application/x-${service}-advertisement`;
+      return new Response("", { headers: { "Content-Type": type } });
+    }
+    if (!rights) return refuse(401, "Bad credentials");
+    if (url.pathname === "/user") return Response.json({ login: "sam" });
+    if (request.method !== "GET" && rights !== "write") {
+      return refuse(403, "Resource not accessible by personal access token");
     }
     const prefix = `/repos/${repo}`;
     if (!url.pathname.startsWith(prefix)) return refuse(404, "Not Found");
@@ -377,7 +399,10 @@ export async function fakeGithub(
     const query = url.searchParams;
 
     if (path === "") {
-      return Response.json({ full_name: repo, allow_squash_merge: true });
+      return Response.json({
+        ...{ full_name: repo, allow_squash_merge: true },
+        default_branch: "main",
+      });
     }
     if (path === "/pulls") {
       const open = [...pulls.values()].filter(({ state }) => state === "open");
@@ -429,7 +454,7 @@ export async function fakeGithub(
           .map((sha) => ({ sha })),
       );
     }
-    const [, sha] = /^\/commits\/(\w+)\/status$/.exec(path) ?? [];
+    const [, sha] = /^\/commits\/([\w-]+)\/status$/.exec(path) ?? [];
     if (sha) {
       const all = statuses.get(sha) ?? [];
       // GitHub calls it "pending" when there are none at all.
@@ -467,6 +492,13 @@ export async function fakeGithub(
 
   return {
     api: server.url.origin,
+    /** The same server answers for Git. */
+    git: server.url.origin,
+    /** Lets another token in, or none with this name anymore. */
+    allow: (name: string, rights: "read" | "write" | undefined) => {
+      if (rights) tokens.set(name, rights);
+      else tokens.delete(name);
+    },
     requests,
     mergeBodies,
     /** Opens a pull request, by default as Renovate does. */

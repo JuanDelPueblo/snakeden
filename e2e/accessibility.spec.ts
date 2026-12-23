@@ -41,6 +41,9 @@ const paths = [
   "/activity/history",
   "/settings",
   "/settings/command-line",
+  "/settings/connections/github",
+  "/settings/connections/machine/workshop-server",
+  "/settings/connections/backups/home-server/Google%20Drive",
   "/no/such/page",
   "/dev/components",
 ];

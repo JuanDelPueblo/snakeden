@@ -1,5 +1,6 @@
 import type { Driver, TopicEvent, TopicMessage } from "../../core/drivers.ts";
 import type { SampleKind } from "../../core/settings.ts";
+import { ntfySample } from "./connections.ts";
 
 const hour = 60 * 60 * 1000;
 
@@ -12,8 +13,10 @@ export function messagesDriver(
   wait: (ms: number) => Promise<void>,
 ): Driver {
   return {
-    id: "sample-messages",
-    name: "Messages",
+    id: "ntfy",
+    name: "ntfy",
+    purpose: "Messages from your apps",
+    details: ntfySample(wait, sampleTopics),
     async run(report, signal) {
       await wait(600);
       report({ connection: { state: "connected" } });
@@ -21,7 +24,10 @@ export function messagesDriver(
       if (kind === "homelab") for (const event of trouble) receive(event());
       await wait(20_000);
       if (signal.aborted) return;
-      if (kind === "homelab") receive(visitor());
+      if (kind === "homelab") {
+        receive(visitor());
+        report({ events: [{ text: "Message on doorbell" }] });
+      }
       await new Promise((resolve) => signal.addEventListener("abort", resolve));
     },
   };

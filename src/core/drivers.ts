@@ -45,6 +45,8 @@ export type DriverUpdate = {
   appFiles?: AppFiles[];
   /** Versions that wait in Git. The den finds the app of each one through the files that it changes. */
   updates?: ProposedUpdate[];
+  /** What has just happened, for the page of the connection. */
+  events?: ConnectionEvent[];
 };
 
 export type AppFiles = {
@@ -136,10 +138,58 @@ export type Progress = {
   continues?: (job: string, isPart?: boolean) => void;
 };
 
+/** What the page of a connection shows besides its state. */
+export type ConnectionFact = {
+  name: string;
+  value: string;
+  /** `value` is an ISO date. */
+  isDate?: true;
+};
+export type ConnectionToken = {
+  /** The name of its variable, such as "GITHUB_TOKEN". */
+  name: string;
+  /** What it's for, for example "Reads and changes the repository". */
+  about: string;
+  /** ISO date */
+  endsAt?: string;
+  /** Where to make a new one. */
+  newAt?: Link;
+};
+
+/** Something that has happened on a connection. Nothing in it may ever hold a secret. */
+export type ConnectionEvent = {
+  text: string;
+  /** Whether something was saved there, or the service has refused that. The newest one counts. */
+  kind?: "saved" | "refused";
+};
+
+/** What a driver can do with its connection. */
+export type ConnectionDetails = {
+  /** What doesn't work without it, in a sentence. */
+  without: string;
+  /** The page of the service. */
+  link?: Link;
+  /** Asks the service only for what it says quickly, and leaves out what isn't known. It never fails. */
+  read(): Promise<{ facts: ConnectionFact[]; tokens: ConnectionToken[] }>;
+  /** Asks the service at the address from the settings. Throws a `Problem` when it doesn't work. */
+  test?(): Promise<void>;
+  /**
+   * Tries a new token without keeping it, and throws a `Problem` when it can't take the place of the one
+   * before. When the service doesn't accept that one anymore, the driver uses the new one from here on,
+   * because nothing could be saved otherwise.
+   */
+  tryToken?(name: string, value: string): Promise<void>;
+};
+
 export interface Driver {
   readonly id: string;
   /** For people, for example "Apps". */
   readonly name: string;
+  /** Only for a service such as GitHub: what the den has it for. */
+  readonly purpose?: string;
+  /** Set for the one that says whether a machine answers. */
+  readonly isMachine?: true;
+  readonly details?: ConnectionDetails;
   /** Connects, keeps reporting and reconnects by itself until `signal` aborts. It never throws. */
   run(report: Report, signal: AbortSignal): Promise<void>;
 }

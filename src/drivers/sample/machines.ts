@@ -19,6 +19,7 @@ import { isUp, type MachineCare } from "../../core/machine-care.ts";
 import { type MachineList, machineIdOf } from "../../core/machine-list.ts";
 import type { MachineSystem } from "../../core/types.ts";
 import { type Homelab, type SampleSystem, setAppState } from "./homelab.ts";
+import { machineSample } from "./connections.ts";
 import type { Wait } from "./index.ts";
 
 const GB = 1e9;
@@ -73,6 +74,12 @@ export function sampleCare(
     const driver: Driver = {
       id: `sample-system:${id}`,
       name: `Apps and system of ${name}`,
+      isMachine: true,
+      details: machineSample(wait, {
+        name,
+        isOffline: () =>
+          homelab.machines.find((one) => one.id === id)?.online === false,
+      }),
       async run(answer, signal) {
         await wait(600);
         send = answer;
@@ -135,8 +142,10 @@ export function sampleCare(
   }
 
   return {
-    // The pretend home den does without all of this.
-    ownMachine: () => undefined,
+    renewRepoToken() {},
+    // The pretend home den does without the rest of this.
+    ownMachine: () =>
+      homelab.apps.find(({ name }) => name === "SnakeDen")?.machineId,
     trusted: () => [],
     trustHome() {},
     whenRemoved() {},
