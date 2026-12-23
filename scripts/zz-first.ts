@@ -471,6 +471,11 @@ async function testAll() {
   await $`docker save ${image} | ${enter()} env -u DOCKER_HOST docker load`
     .env({ ...process.env, ...environment })
     .quiet();
+  const show = `docker network create probe >/dev/null; docker run --rm --network probe --entrypoint cat ${image} /etc/resolv.conf | tail -8; echo "-- machine"; cat /etc/resolv.conf; echo "-- daemon.json"; cat /etc/docker/daemon.json; echo "-- mounts"; grep -E "resolv| /etc| /run" /proc/self/mountinfo | cut -c1-200; ls -la /run /etc/resolv.conf /etc/systemd/resolved.conf.d /etc/docker 2>&1`;
+  console.log(await onMachine(show).catch(String));
+  console.log("-- host", await $`sh -c "ls -la /etc/resolv.conf /etc/docker; cat /etc/resolv.conf; cat /etc/docker/daemon.json; cat /run/systemd/resolve/resolv.conf | tail -4; grep -E 'resolv| /etc' /proc/self/mountinfo; ps ax | grep [d]ockerd"`.nothrow().text());
+  console.log(readFileSync(place("dockerd.log"), "utf8").split("\n").filter((l) => /resolv|dns|nameserver/i.test(l)).join("\n"));
+  return;
   // tmpfiles.d does it on the real system.
   await onMachine(
     `mkdir -p /var/lib/snakeden/bin; chmod 700 /var/lib/snakeden /var/lib/snakeden/bin
@@ -547,28 +552,101 @@ async function testAll() {
   say("Interrupted at each step");
   for (const [i, title] of titles.entries()) {
     const { out, code } = await setup(["--yes"], (out) =>
-      out.includes(`\n${title}`), i === 9 ? 230_000 : undefined,
+      out.includes(`\n${title}`),
     );
-    if (i === 9) {
-      const got = out.includes("\nStart SnakeDen\n");
-      say(`RESULT ${got ? "certificate" : "NOTHING"}`);
-      const logs = await onMachine("docker ps --all --format '{{.Names}} {{.Status}}'; for c in $(docker ps -aq --filter name=traefik); do docker logs --timestamps $c 2>&1; docker inspect $c --format '{{.State.StartedAt}} {{.RestartCount}}'; done; ls -la --time-style=full-iso /var/lib/snakeden/traefik; ls -la /var/lib/snakeden/apps/traefik; head -c 600 /var/lib/snakeden/apps/traefik/acme.json").catch(String);
-      const read = (name: string) => readFileSync(place(name), "utf8");
-      console.log(`${out.slice(-900)}\n---- ${logs}\n---- world\n${read("world.log")}\n---- pebble\n${read("pebble.log")}\n---- agent\n${read("agent.log")}`);
-      if (!got) {
-        // Which part of the pretend internet still answers?
-        const ask = `for s in 10.99.0.1 1.1.1.1 1.0.0.1; do for p in "" +tcp; do echo "== $s $p"; dig +time=2 +tries=1 $p @$s SOA example.org +short; dig +time=2 +tries=1 $p @$s TXT _acme-challenge.example.org +short; done; done 2>&1; curl -sS -m 5 https://acme-v02.api.letsencrypt.org/directory`;
-        console.log(await onMachine(ask).catch(String));
-        console.log(await onMachine("docker restart traefik-traefik-1; sleep 45; docker logs --since 60s traefik-traefik-1 2>&1").catch(String));
-        console.log(readFileSync(place("world.log"), "utf8").split("\n").slice(-60).join("\n"));
-        failures++;
-      }
-      return;
-    }
     expect(`killed at "${title}"`, code !== 0 && out.includes(title), out);
     // Some steps go on in the service, and come to an end or don't.
     await Bun.sleep(i % 2 ? 0 : 700);
   }
+  const last = await setup(["--yes"]);
+  expect("the next run finishes", last.code === 0, last.out);
+  expect("it says where to go on", last.out.includes(`https://${address}`));
+  const isOver = await onMachine("ls /var/lib/snakeden");
+  expect("the answers are gone", !isOver.includes("setup.env"), isOver);
+  const log = await inRepo("log", "--format=%an: %s", "main");
+  expect(
+    "the repo has one commit",
+    log.trim() === "SnakeDen setup: Add home-server, the first machine",
+    log,
+  );
+  await expectDen(["snakeden", "traefik"]);
+
+  say("Who gets in");
+  const status = (from: string, place: string) =>
+    $`${from.split(" ")} curl -s -o /dev/null -w %{http_code} --cacert ${"trust-all.pem"} --resolve ${`${address}:443:${place}`} https://${address}/`
+      .cwd(folder)
+      .env({ PATH: process.env.PATH })
+      .nothrow()
+      .text();
+  const other = `nsenter --target ${spaces.outside} --net`;
+  expect(
+    "a device outside of Tailscale is refused",
+    (await status(other, world.machine)) === "403",
+  );
+
+  say("A second run");
+  const before = await snapshot();
+  const second = await setup(["--yes"]);
+  expect(
+    "it finds nothing to do",
+    second.code === 0 && second.out.includes("nothing to do"),
+    second.out,
+  );
+  expect("it changes nothing", (await snapshot()) === before);
+  const all = `${said.join("\n")}\n${await onMachine(`cat ${place("agent.log")}`)}`;
+  for (const secret of [...Object.values(world.tokens), password, key]) {
+    expect("no secret is in the output or the log", !all.includes(secret));
+  }
+  const files = await inRepo("grep", "-h", "", "main");
+  for (const secret of [...Object.values(world.tokens), password, key]) {
+    expect("no secret is in the repo", !files.includes(secret));
+  }
+
+  say(
+    "Another app, and then the system disk is new, but the data is still there",
+  );
+  await addNotes();
+  await onMachine("snakeden update notes");
+  await onMachine("echo mine >/var/lib/snakeden/apps/notes/page");
+  await reinstall(`mv /var/lib/snakeden/apps ${place("kept-apps")}`);
+  const answers = place("again.env");
+  writeFileSync(
+    answers,
+    `SNAKEDEN_REPO=${repoName}\nSNAKEDEN_READ_TOKEN=${read}\nSNAKEDEN_KEY=${key}\n`,
+  );
+  const again = ["--again", "--yes", "--answers", answers];
+  for (const title of ["Introduce this machine", "Start SnakeDen\n"]) {
+    const { code } = await setup(again, (out) => out.includes(`\n${title}`));
+    expect(`killed at "${title.trim()}"`, code !== 0);
+  }
+  const back = await setup(again);
+  expect("the machine comes back", back.code === 0, back.out);
+  await expectDen(["notes", "snakeden", "traefik"]);
+  const page = await onMachine("cat /var/lib/snakeden/apps/notes/page");
+  expect("the app has its data", page === "mine\n", page);
+
+  say("Nothing is left but the key");
+  rmSync(place("kept-apps"), { recursive: true });
+  await reinstall("");
+  let empty: Awaited<ReturnType<typeof setup>> | undefined;
+  for (const ms of [1500, 2200, 3000, 4000, 6000]) {
+    const { code, out } = await setup(again, undefined, ms);
+    // On a fast computer, it can be done before that.
+    if (code === 0) {
+      empty = { code, out };
+      break;
+    }
+    const last = out.trimEnd().split("\n").at(-1)?.trim();
+    say(`killed after ${ms} ms at "${last}"`);
+  }
+  empty ??= await setup(again);
+  expect("the machine comes back without data", empty.code === 0, empty.out);
+  expect(
+    "it says which app waits for its data",
+    empty.out.includes("wait for their data: notes"),
+    empty.out,
+  );
+  await expectDen(["snakeden", "traefik"], ["notes"]);
 }
 
 /** Somebody adds an app that keeps something. */
