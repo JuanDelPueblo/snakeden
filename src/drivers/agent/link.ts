@@ -63,7 +63,7 @@ type Answer = Extract<
   {
     type:
       | ("sealed" | "listed-backups" | "backup-entries")
-      | ("sealed-backup" | "file-change");
+      | ("sealed-backup" | "file-change" | "job-log");
   }
 >;
 

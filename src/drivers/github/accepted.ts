@@ -4,6 +4,8 @@ import type { ProposedUpdate } from "../../core/drivers.ts";
 export type Proposal = {
   update: ProposedUpdate;
   notes?: string;
+  /** For a version that a machine has built: what people call its app. */
+  app?: string;
   /** For settings that were changed here: when that began. */
   savedAt?: number;
   /** For those too: the `contentId` that each file had before, which tells when someone takes them back. */

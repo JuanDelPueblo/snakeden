@@ -35,6 +35,7 @@ beforeEach(() => {
   asked.length = 0;
   commands.length = 0;
   docker = connectDocker({
+    builderFolder: join(folder, "builder"),
     run: async (command) => {
       commands.push(command);
       return { code: 0, out: "{}", error: "" };
