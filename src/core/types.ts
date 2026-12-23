@@ -652,6 +652,8 @@ export type Operation = {
   restores?: { target: string; backup: string; version: "now" | "then" };
   /** Nobody has started it. The app is set to update by itself. */
   automatic?: true;
+  /** The computer whose command line has asked for it. Missing for one from the app. */
+  from?: string;
 };
 
 export type OperationStep = {

@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { asker } from "./asker.ts";
 import { databaseProblem } from "./database.ts";
 import {
   NeedsAgreement,
@@ -105,6 +106,7 @@ export class Operations {
       );
     }
 
+    const from = automatic ? undefined : asker.getStore();
     const operation: Kept = {
       // These ids sort by time, which is how the history is ordered.
       id: Bun.randomUUIDv7(),
@@ -115,6 +117,7 @@ export class Operations {
       steps: [],
       startedAt: new Date().toISOString(),
       ...(automatic && { automatic }),
+      ...(from && { from }),
       ...(restores && { restores }),
     };
     this.save(operation);

@@ -165,6 +165,10 @@ export function appsApi(den: Den): Api {
         if (!Number.isInteger(lines) || lines < 1 || lines > 5000) {
           throw new Problem("Ask for 1 to 5000 lines.", 400);
         }
+        const service = query.get("service") ?? undefined;
+        if (service && !app.services.some(({ name }) => name === service)) {
+          throw new Problem(`${app.name} has no part called ${service}.`, 404);
+        }
 
         return eventStream(request, (send, close) => {
           const leaving = new AbortController();
@@ -174,6 +178,7 @@ export function appsApi(den: Den): Api {
                 app.id,
                 lines,
                 leaving.signal,
+                service,
               )) {
                 send("lines", JSON.stringify(batch));
               }
