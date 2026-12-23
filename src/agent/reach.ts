@@ -1,4 +1,5 @@
 import { connect } from "node:net";
+import { addressesOf, type State } from "./store.ts";
 
 /**
  * Whether the den answers over a new connection. The open one can outlive a change of the network for a
@@ -29,6 +30,35 @@ export async function reachDen({
   ]);
   return answers && isOut;
 }
+
+/** A trial of new network settings takes up to two minutes, and needs a moment before it asks. */
+const recentMs = 3 * 60_000;
+
+/** Remembers whether the main den was there just now, also after the network has changed. */
+export class MainLine {
+  private isOpen = false;
+  private lostAt = -Infinity;
+
+  constructor(private readonly now = () => performance.now()) {}
+
+  changed(isOpen: boolean): void {
+    if (this.isOpen && !isOpen) this.lostAt = this.now();
+    this.isOpen = isOpen;
+  }
+
+  isNeeded(): boolean {
+    return this.isOpen || this.now() - this.lostAt < recentMs;
+  }
+}
+
+/**
+ * Where a den has to answer before new network settings stay. The one at home can answer although the way
+ * out is gone, so it only counts when the main one wasn't there before either.
+ */
+export const densToReach = (state: State, needsMain: boolean): string[] => [
+  ...addressesOf(state),
+  ...(state.home && !needsMain ? [state.home.url] : []),
+];
 
 /** Something else could answer there, for example the page of a router. */
 async function isDen(address: string, timeoutMs: number): Promise<boolean> {

@@ -25,6 +25,7 @@ Open http://localhost:4400 and log in with the password `snakeden`.
 - [Installing apps](docs/installing.md): from the catalog, or from a Compose file.
 - [Writing a template](docs/templates.md): how an app gets into the catalog.
 - [Machines](docs/machines.md): the program on each server, and how a server joins.
+- [A den at home](docs/home-den.md): a second den that works at home while the first one is away.
 - [The command line](docs/command-line.md): what you can do in a terminal, on a server itself and from another computer.
 - [System image](docs/system-image.md): the system that the servers run.
 - [Interface](docs/interface.md): how the app is built.

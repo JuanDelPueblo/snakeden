@@ -4,6 +4,7 @@ import type {
   AppsState,
   ConfigAccess,
   DenMessage,
+  HomeDen,
   AgentMessage,
   BackupsState,
   Job,
@@ -13,7 +14,7 @@ import type {
   Request,
 } from "../../agent/protocol.ts";
 import type { Pace } from "./pace.ts";
-import { tidy, tidyApps, tidyBackups, tidyOwn } from "./report.ts";
+import { past, tidy, tidyApps, tidyBackups, tidyOwn } from "./report.ts";
 
 /** One open connection to an agent that has proved who it is. */
 export type Line = {
@@ -117,6 +118,9 @@ export class Link {
     private readonly pace: Pace,
     signal: AbortSignal,
     private readonly access: ConfigAccess = {},
+    /** The other den that the machine may trust. A home den has no say in that. */
+    private readonly home: () => HomeDen | undefined | "no say" = () =>
+      undefined,
   ) {
     this.gone = this.ending.signal;
     signal.addEventListener("abort", () => this.stop(), { once: true });
@@ -150,7 +154,16 @@ export class Link {
     this.fresh.clear();
     if (!run) return;
     this.hearRun(run);
+    if (this.home() === "no say") return;
     line.send({ type: "config-access", ...this.access });
+    this.introduce();
+  }
+
+  /** Says which den the machine may trust besides this one. */
+  introduce(): void {
+    const den = this.home();
+    if (den === "no say") return;
+    this.line?.send({ type: "home-den", ...(den && { den }) });
   }
 
   detach(line: Line): void {
@@ -184,7 +197,9 @@ export class Link {
         this.take(line, this.held);
       }
       // An automation shows whether it runs.
-      if (job.kind === "run-job" && this.isReady) this.tell("apps");
+      // So does what the other den has begun.
+      const isOthers = job.den !== undefined && !this.waiting.has(job.id);
+      if (job.kind === "run-job" || isOthers) this.tell("apps");
       this.hearJob(job);
       return;
     }
@@ -366,6 +381,11 @@ export class Link {
     this.listeners.clear();
     this.line = undefined;
     this.isReady = false;
+  }
+
+  /** To the clock of the den. */
+  moveDate(date: string): string {
+    return past(date, this.clockMs);
   }
 
   private tell(event: LinkEvent): void {

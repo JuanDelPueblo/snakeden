@@ -10,7 +10,12 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { CommandProblem } from "./den-client.ts";
 
-export type Login = { address: string; key: string };
+export type Login = {
+  address: string;
+  key: string;
+  /** Where its home den is, which knows the same key. */
+  home?: string;
+};
 
 /** Where the keys of this computer are. Only its user can read them. */
 export function loginsFile(environment = process.env): string {
@@ -37,7 +42,10 @@ export class Logins {
     }
     try {
       return (JSON.parse(text) as { dens: Login[] }).dens.map(
-        ({ address, key }) => ({ address: String(address), key: String(key) }),
+        ({ address, key, home }) => ({
+          ...{ address: String(address), key: String(key) },
+          ...(home && { home: String(home) }),
+        }),
       );
     } catch {
       throw new CommandProblem(
@@ -56,6 +64,20 @@ export class Logins {
   /** Puts it first. */
   add(login: Login): void {
     this.write([login, ...this.without(login.address)]);
+  }
+
+  /** Remembers what the den says about its home den. */
+  setHome(address: string, home: string | undefined): void {
+    const all = this.list();
+    const login = all.find((one) => one.address === address);
+    if (!login || login.home === home) return;
+    this.write(
+      all.map((one) =>
+        one === login
+          ? { address, key: login.key, ...(home && { home }) }
+          : one,
+      ),
+    );
   }
 
   remove(address: string): void {
