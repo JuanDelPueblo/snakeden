@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import type {
   App,
+  Connection,
   DenState,
   Machine,
   MachineSystem,
@@ -363,7 +364,11 @@ test("a machine can be thrown out while its apps run", async ({ page }) => {
       ? route.fulfill({ status: 502, json: { problem: "Try again." } })
       : route.fulfill({ status: 204 }),
   );
-  const show = await openShed(page, { machines: [shed] });
+  // Another one that has never answered doesn't keep this one on screen.
+  const other: Connection = {
+    ...{ id: "agent:other", name: "Other", state: "connecting" },
+  };
+  const show = await openShed(page, { machines: [shed], connections: [other] });
   await expect(page.getByText("Stop Sensors first.")).toBeVisible();
   await page.getByRole("button", { name: "Remove it anyway" }).click();
   const dialog = question(page, "Remove Shed anyway?");
