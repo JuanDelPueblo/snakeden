@@ -39,6 +39,7 @@ beforeEach(() => {
     previous: async () => undefined,
     goBack: async (seen) => void done.push(`go back ${seen}`),
     triedAt: () => undefined,
+    lostDownload: async () => undefined,
     download: async () => {},
     switchTo: async (version) => void done.push(`switch to ${version}`),
     resume: async () => void done.push("resume"),

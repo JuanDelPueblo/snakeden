@@ -34,6 +34,8 @@ const parseLook = object({
   ),
   /** Since when some update has been waiting, however many newer ones came after it. */
   waitingSince: optional(date),
+  /** What was downloaded last. bootc forgets it with every restart, but keeps most of what it's made of. */
+  downloaded: optional(text(200)),
   /** Why what is offered couldn't be downloaded. */
   downloadProblem: optional(text(500)),
   /** The versions with a date, newest first. */

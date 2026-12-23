@@ -75,9 +75,14 @@ test("a new version is downloaded, and starts only when somebody wants it", asyn
     ...{ id, isDownloaded: true },
   });
   expect(await updater().restartNeededSince()).toBeUndefined();
-  // A restart for another reason stays with the version that runs.
+  expect(await updater().lostDownload()).toBeUndefined();
+  // A restart for another reason stays with the version that runs, and bootc forgets the other one.
   system.restart();
   expect(system.state.booted.version).toBe("20261212");
+  expect((await updater().findUpdates(false)).available).not.toHaveProperty(
+    "isDownloaded",
+  );
+  expect(await updater().lostDownload()).toBe(id);
 
   await updater().download(id, step);
   system.state.isOffline = true;
@@ -269,4 +274,36 @@ test("knows the names of versions and images", () => {
       "localhost:5000/a/b",
     );
   }
+});
+
+test("reads the states that a real machine was seen in", async () => {
+  const at = async (name: string) => {
+    const path = join(import.meta.dir, `fixtures/bootc/${name}.json`);
+    const status = await Bun.file(path).text();
+    const run: Run = async () => ({ code: 0, out: status, error: "" });
+    const updater = bootcUpdater({ run, look: new LastLook(root), root });
+    return {
+      updates: await updater.findUpdates(false),
+      needsRestart: (await updater.restartNeededSince()) !== undefined,
+    };
+  };
+  mkdirSync(join(root, "proc/1"), { recursive: true });
+  expect(await at("downloaded-only")).toMatchObject({
+    ...{ updates: { available: { isDownloaded: true } }, needsRestart: false },
+  });
+  const restarted = await at("restarted-after-download-only");
+  expect(restarted.needsRestart).toBe(false);
+  expect(restarted.updates.available).not.toHaveProperty("isDownloaded");
+
+  // Only a pause of SnakeDen counts as one, because nobody else knows where to go on.
+  expect((await at("switched-to-digest")).updates).not.toHaveProperty(
+    "pausedAt",
+  );
+  new LastLook(root).setPause({
+    image: "10.0.2.2:5000/snakeden-os:stable",
+    at: now.toISOString(),
+  });
+  expect((await at("switched-to-digest")).updates).toMatchObject({
+    pausedAt: now.toISOString(),
+  });
 });

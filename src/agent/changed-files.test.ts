@@ -74,6 +74,7 @@ test("leaves out what machines and SnakeDen write themselves", async () => {
     {
       ...{ "machine-id": "1\n", hostname: "nas\n", "resolv.conf": "a\n" },
       ...{ "ssh/ssh_host_ed25519_key": "k", "zfs/zpool.cache": "z" },
+      ...{ "issue.d/50-host.issue": "a", ".rpm-ostree-x.stamp": "" },
       ...{ adjtime: "1", "passwd-": "", shadow: "root:!::\n" },
       "samba/shares.conf": `${header}[photos]\n`,
       "exports.d/snakeden.exports": header,
@@ -92,7 +93,8 @@ test("leaves out what machines and SnakeDen write themselves", async () => {
 
 test("names only the users, groups and mounts that nobody knows", async () => {
   put("usr/lib/sysusers.d", {
-    "docker.conf": '# Comment\ng docker -\nu tailscale - "Tailscale"\n',
+    "docker.conf":
+      '# Comment\ng docker -\nu tailscale - "Tailscale"\nm nut dialout\n',
   });
   put("machine", {});
   mkdirSync(join(root, "machine"), { recursive: true });
@@ -103,19 +105,20 @@ test("names only the users, groups and mounts that nobody knows", async () => {
   const passwd = "root:x:0:0:root:/root:/bin/bash\n";
   const base = {
     passwd: `${passwd}tailscale:x:990:990::/:/sbin/nologin\nsam:x:1000:1000:SnakeDen:/:/sbin/nologin\n`,
-    group: "root:x:0:\ndocker:x:989:\nfamily:x:1000:\n",
+    group:
+      "root:x:0:\ndialout:x:18:nut\ndocker:x:989:\nfamily:x:1000:sam\nnew:x:970:\n",
     fstab: "# Comment\nUUID=1 / btrfs defaults 0 0\nUUID=2 /boot ext4 ro 0 0\n",
   };
-  const files = machine({ passwd, group: "root:x:0:\n" }, base);
+  const files = machine({ passwd, group: "root:x:0:\ndialout:x:18:\n" }, base);
   expect(await listed(files)).toEqual([]);
   put("etc", {
     passwd: `${base.passwd.replace("/bin/bash", "/bin/zsh")}bob:x:1001:1001::/home/bob:/bin/bash\n`,
-    group: `${base.group}bob:x:1001:\n`,
+    group: `${base.group.replace("docker:x:989:", "docker:x:989:bob")}bob:x:1001:\n`,
     fstab: `${base.fstab}//nas/films /films cifs password=hunter2 0 0\n`,
   });
   expect(await listed(files)).toEqual([
     "added /etc/fstab Mounts: /films",
-    "changed /etc/group Groups: bob",
+    "changed /etc/group Groups: docker (with bob), bob",
     "changed /etc/passwd Users: root, bob",
   ]);
 });

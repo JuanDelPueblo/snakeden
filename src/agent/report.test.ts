@@ -16,6 +16,7 @@ beforeEach(() => {
 
 const unused = {
   triedAt: () => undefined,
+  lostDownload: async () => undefined,
   download: async () => {},
   switchTo: async () => {},
   resume: async () => {},

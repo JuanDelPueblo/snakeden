@@ -9,6 +9,8 @@ async function live(options: {
   tried?: string;
   found?: UpdatesReport;
   delay?: number;
+  /** A restart has thrown it away, and each attempt to get it again fails. */
+  lost?: string;
 }) {
   const { from, hours, delay = 30 } = options;
   const found = options.found ?? { available: { id: "next", to: "2" } };
@@ -23,7 +25,11 @@ async function live(options: {
   const stopping = new AbortController();
   await careForSystem(
     {
-      updater: { triedAt: () => tried, findUpdates: async () => found },
+      updater: {
+        triedAt: () => tried,
+        findUpdates: async () => found,
+        lostDownload: async () => options.lost,
+      },
       async look() {
         note("look");
         tried = now.toISOString();
@@ -81,13 +87,25 @@ test.each([
   },
 );
 
+test("what a restart has thrown away comes back by day, but not over and over", async () => {
+  const tried = "2026-12-20T02:30:00";
+  const from = "2026-12-20T12:00:00";
+  expect(await live({ from, hours: 2, tried, lost: "next" })).toEqual([
+    ...["download next at 12:10", "download next at 13:10"],
+  ]);
+});
+
 test("a failure doesn't end it", async () => {
   spyOn(console, "error").mockImplementation(() => {});
   const stopping = new AbortController();
   let looks = 0;
   await careForSystem(
     {
-      updater: { triedAt: () => undefined, findUpdates: async () => ({}) },
+      updater: {
+        triedAt: () => undefined,
+        findUpdates: async () => ({}),
+        lostDownload: async () => undefined,
+      },
       async look() {
         if (++looks === 3) stopping.abort();
         throw new Error("no");

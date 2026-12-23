@@ -29,6 +29,7 @@ const freshMs = 10 * 60_000;
 const noise = [
   /^(machine-id|machine-info|hostname|hostid|adjtime|localtime|mtab|killpower)$/,
   /^(locale|vconsole|resolv)\.conf$|^X11\/xorg\.conf\.d\/00-keyboard\.conf$/,
+  /^\.rpm-ostree-.*\.stamp$|^issue\.d\/[^/]+\.issue$|^motd\.d\/boot-status$/,
   /^(\.updated|\.pwd\.lock|ld\.so\.cache|aliases\.db|udev\/hwdb\.bin)$/,
   // The last state before a change, and what only repeats the lists of users and groups.
   /^(passwd|group|shadow|gshadow|subuid|subgid)-$/,
@@ -60,6 +61,9 @@ const looksSecret =
 /** Where the installer puts the parts of the disk of the system. */
 const ownMounts =
   /^(none|swap|\/|\/boot|\/boot\/efi|\/var|\/var\/lib\/snakeden|\/sysroot)$/;
+
+/** People get a number from here on. */
+const firstPerson = 1000;
 
 /** What SnakeDen has made here, which leaves traces in files that belong to everybody. */
 export type Known = {
@@ -242,28 +246,52 @@ export class ChangedFiles {
     known: Known,
     root: string,
   ): string | undefined {
-    const linesOf = (folder: string) =>
-      new Map(
-        (readOptional(join(folder, path)) ?? "")
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => {
-            // The second field says something about the password.
-            const [name = "", , ...rest] = line.split(":");
-            return [name, rest.join(":")] as const;
-          }),
-      );
-    const [before, now] = [linesOf(this.before), linesOf(this.etc)];
-    const mine = new Set([
-      ...(path === "passwd" ? known.users : known.groups),
-      ...declaredIn(join(root, "usr/lib/sysusers.d")),
-    ]);
-    const names = [...new Set([...before.keys(), ...now.keys()])].filter(
-      (name) => before.get(name) !== now.get(name) && !mine.has(name),
-    );
-    if (names.length === 0) return undefined;
-    const what = path === "passwd" ? "Users" : "Groups";
-    return shorten(`${what}: ${names.join(", ")}`, 300);
+    const [before, now] = [this.before, this.etc].map(
+      (folder) =>
+        new Map(
+          (readOptional(join(folder, path)) ?? "")
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => {
+              // The second field says something about the password.
+              const [name = "", , ...rest] = line.split(":");
+              return [name, rest] as const;
+            }),
+        ),
+    ) as [Map<string, string[]>, Map<string, string[]>];
+    const system = declaredIn(join(root, "usr/lib/sysusers.d"));
+    const names = [...new Set([...before.keys(), ...now.keys()])];
+    if (path === "group") {
+      const found = names.flatMap((name) => {
+        // Only the last field matters in a group of the system: who else belongs to it.
+        const members = membersOf(now.get(name)).filter(
+          (one) =>
+            !membersOf(before.get(name)).includes(one) &&
+            !known.users.includes(one) &&
+            !system.members.has(`${one} ${name}`),
+        );
+        const isNew =
+          !before.has(name) &&
+          Number(now.get(name)?.[0]) >= firstPerson &&
+          !known.groups.includes(name) &&
+          !system.names.has(name);
+        if (members.length > 0) return [`${name} (with ${members.join(", ")})`];
+        return isNew ? [name] : [];
+      });
+      return found.length > 0
+        ? shorten(`Groups: ${found.join(", ")}`, 300)
+        : undefined;
+    }
+    const found = names.filter((name) => {
+      const [was, is] = [before.get(name), now.get(name)];
+      if (was?.join(":") === is?.join(":")) return false;
+      if (known.users.includes(name) || system.names.has(name)) return false;
+      // Programs of the system get theirs at the first start.
+      return was !== undefined || Number(is?.[0]) >= firstPerson;
+    });
+    return found.length > 0
+      ? shorten(`Users: ${found.join(", ")}`, 300)
+      : undefined;
   }
 
   private mounts(): string | undefined {
@@ -307,15 +335,26 @@ async function lookAt(path: string): Promise<Stats | undefined> {
   }
 }
 
+const membersOf = (group: string[] | undefined) =>
+  (group?.at(-1) ?? "").split(",").filter(Boolean);
+
 /** The users and groups that parts of the system make at the start, as sysusers.d(5) says. */
-function declaredIn(folder: string): string[] {
+function declaredIn(folder: string) {
+  const names = new Set<string>();
+  /** Such as "nut dialout", for a user and one more group. */
+  const members = new Set<string>();
+  let files: string[] = [];
   try {
-    return readdirSync(folder).flatMap((name) =>
-      readFileSync(join(folder, name), "utf8")
-        .split("\n")
-        .flatMap((line) => /^[ug]!?\s+(\S+)/.exec(line)?.[1] ?? []),
-    );
+    files = readdirSync(folder);
   } catch {
-    return [];
+    // This system has none.
   }
+  for (const name of files) {
+    for (const line of readFileSync(join(folder, name), "utf8").split("\n")) {
+      const [kind = "", first = "", second = ""] = line.trim().split(/\s+/);
+      if (/^[ug]!?$/.test(kind)) names.add(first);
+      if (kind === "m") members.add(`${first} ${second}`);
+    }
+  }
+  return { names, members };
 }

@@ -150,7 +150,13 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
     const { waitingSince } = before;
     look.write({
       ...{ checkedAt: triedAt, triedAt },
-      ...(offered && { offered, waitingSince: waitingSince ?? triedAt }),
+      ...(offered && {
+        ...{ offered, waitingSince: waitingSince ?? triedAt },
+        ...(before.downloaded && { downloaded: before.downloaded }),
+        ...(before.downloadProblem && {
+          downloadProblem: before.downloadProblem,
+        }),
+      }),
       versions: versions.slice(0, mostVersions),
     });
     return undefined;
@@ -299,9 +305,7 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
     return await change(["bootc", "switch", "--quiet", ...flags, image], what);
   }
 
-  async function download(seen: string, step: Step, signal?: AbortSignal) {
-    const { host, offered } = await find(seen, step);
-    if (isDownloaded(host, offered)) return;
+  async function download(host: Host, step: Step, signal?: AbortSignal) {
     if (hasDigest(host.spec.image!.image)) {
       throw new AgentProblem("Resume updates first.");
     }
@@ -384,9 +388,22 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
       return report;
     },
 
+    async lostDownload() {
+      const host = await readHost(run);
+      const offered = waiting(host);
+      return offered &&
+        offered.digest === look.read().downloaded &&
+        !host.status.staged &&
+        !pauseOf(host.spec.image?.image)
+        ? idOf(offered.digest)
+        : undefined;
+    },
+
     async download(seen, step, signal) {
+      const { host, offered } = await find(seen, step);
+      if (isDownloaded(host, offered)) return;
       try {
-        await download(seen, step, signal);
+        await download(host, step, signal);
       } catch (error) {
         // Nobody watches at night, so the page says it afterwards.
         if (error instanceof AgentProblem) {
@@ -396,7 +413,7 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
         throw error;
       }
       const { downloadProblem: _, ...last } = look.read();
-      look.write(last);
+      look.write({ ...last, downloaded: offered.digest });
     },
 
     async install(seen, step) {

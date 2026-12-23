@@ -17,6 +17,11 @@ export interface SystemUpdater {
   findUpdates(refresh: boolean): Promise<UpdatesReport>;
   /** When somebody last tried to find updates, as an ISO date. */
   triedAt(): string | undefined;
+  /**
+   * The version that was downloaded before a restart of the machine, which has lost it. Getting it again
+   * takes little. Undefined when there is none, or when it isn't the newest any more.
+   */
+  lostDownload(): Promise<string | undefined>;
   /** Gets the version that `seen` names onto the disk. The next restart doesn't use it yet. */
   download(seen: string, step: Step, signal?: AbortSignal): Promise<void>;
   /**

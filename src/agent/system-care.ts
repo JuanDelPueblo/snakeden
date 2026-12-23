@@ -44,7 +44,7 @@ const wasStopped =
   "Something else needed the machine, so this was stopped. It begins again at night.";
 
 export type SystemCareOptions = {
-  updater: Pick<SystemUpdater, "triedAt" | "findUpdates">;
+  updater: Pick<SystemUpdater, "triedAt" | "findUpdates" | "lostDownload">;
   /** Looks for updates, and tells the den what it found. */
   look(): Promise<void>;
   download(seen: string): Promise<void>;
@@ -63,6 +63,8 @@ export async function careForSystem(
   const { now = () => new Date() } = options;
   const { delay = Math.random() * 120 } = options;
   let lastNight = "";
+  /** When it last got something again that a restart had thrown away. */
+  let againAt = -Infinity;
 
   async function round() {
     const time = now();
@@ -73,7 +75,14 @@ export async function careForSystem(
     const age = tried ? Math.abs(time.getTime() - Date.parse(tried)) : Infinity;
     // Some machines are off at night, or their clock was wrong.
     const isLate = tried !== undefined && age > 36 * hour;
-    if (tried && !isLate && !(isNight && lastNight !== tonight)) return;
+    if (tried && !isLate && !(isNight && lastNight !== tonight)) {
+      if (Math.abs(time.getTime() - againAt) < hour) return;
+      const lost = await updater.lostDownload();
+      if (!lost) return;
+      againAt = time.getTime();
+      await download(lost);
+      return;
+    }
     if (isNight) lastNight = tonight;
     await look();
     // A new machine looks at once, and waits for the night with the rest.
