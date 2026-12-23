@@ -130,7 +130,9 @@ export const vmsApi =
           ]);
           const options: VmOptions = {
             ...{ pools, isos },
-            images: vmImages.map(({ id, name }) => ({ id, name })),
+            images: vmImages.map(({ id, name, minSize }) => ({
+              ...{ id, name, minSize },
+            })),
             ...whyNot(text),
           };
           return Response.json(options);

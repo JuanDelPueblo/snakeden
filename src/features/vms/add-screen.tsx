@@ -256,7 +256,11 @@ function NewVm({
       <Card className="flex flex-col gap-5 p-4">
         <Sizes
           {...{ cpus, memory, size, setCpus, setMemory, setSize }}
-          minSize={image && kind === "image" ? 8 : 1}
+          minSize={
+            kind === "image"
+              ? (images.find(({ id }) => id === image)?.minSize ?? 1)
+              : 1
+          }
         />
         <Field label="Pool" hint={`${formatBytes(free)} free`}>
           {(props) => (

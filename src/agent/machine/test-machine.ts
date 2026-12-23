@@ -46,7 +46,7 @@ type FakeSnapshot = {
 
 /** The programs that change nothing. A kill in one of them leaves nothing behind. */
 const readers =
-  /^(realpath|getent|upsc|journalctl|testparm|ip -json|ping|find|systemctl show|zfs (list|get)|zpool (get|status|import)|nft --check|pdbedit --list|nmcli --terse)/;
+  /^(realpath|getent|upsc|journalctl|testparm|ip -json|ping|find|qemu-img info|systemctl show|zfs (list|get)|zpool (get|status|import)|nft --check|pdbedit --list|nmcli --terse)/;
 
 /** A machine whose programs exist only in memory. Its files are in a folder. */
 export class TestMachine {
@@ -84,6 +84,8 @@ export class TestMachine {
   storagePools = new Set<string>();
   /** What was asked of Incus, except for questions. */
   incusChanges: string[] = [];
+  /** How large a disk each image needs, in bytes. */
+  imageSize = 3 * 2 ** 30;
   /** Where each VM is, as its neighbours know. */
   addresses = new Map<string, string>();
   /** What the consoles have heard. */
@@ -273,6 +275,9 @@ export class TestMachine {
         mkdirSync(last);
         return good();
       case "qemu-img": {
+        if (rest[0] === "info") {
+          return good(JSON.stringify({ "virtual-size": this.imageSize }));
+        }
         const volume = last.split("/dev/zvol/")[1]!;
         if (!this.datasets.has(volume)) return bad("No such device");
         writeFileSync(last, readFileSync(rest.at(-2)!));

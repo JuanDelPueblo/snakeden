@@ -1,7 +1,8 @@
 /** What the page for a new VM gets from the den. */
 export type VmOptions = {
   pools: { name: string; freeBytes: number }[];
-  images: { id: string; name: string }[];
+  /** The size is the smallest that a disk can have, in GiB. */
+  images: { id: string; name: string; minSize: number }[];
   isos: { path: string; bytes: number }[];
   /** Why this machine can't have VMs yet. */
   problem?: string;

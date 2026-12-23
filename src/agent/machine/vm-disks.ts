@@ -40,10 +40,14 @@ export async function lookAtDisk(
   datasets: Dataset[],
   broken: ReadonlyMap<string, string>,
   run: Run,
+  { mnt }: Pick<Paths, "mnt">,
 ): Promise<{ work?: DiskWork; problem?: string }> {
   if (iso) {
     const problem = broken.get(dirname(iso));
     if (problem) return { problem };
+    if (!existsSync(join(mnt, iso.slice("/mnt".length)))) {
+      return { problem: `The file ${iso} isn't there. Remove "iso".` };
+    }
   }
   if (disk.startsWith("/")) {
     const problem = broken.get(dirname(disk));
@@ -134,6 +138,7 @@ export async function workOnDisk(
 
   const image = findImage(work.image);
   const file = image && (await getImage(image, paths, step));
+  if (file) await checkSize(image, file, work.size, run);
   // Until everything is on it, it has another name, so that no VM ever starts from half of a system.
   const draft = `${to}-unfinished`;
   if (await isThere(draft)) {
@@ -180,6 +185,25 @@ export async function workOnDisk(
     `Couldn't name the disk ${to}.`,
   );
   await waitFor(to, paths);
+}
+
+/** Before anything is made. The list of images only knows what they needed when it was written. */
+async function checkSize(
+  { name }: VmImage,
+  file: string,
+  size: number,
+  run: Run,
+): Promise<void> {
+  const command = ["qemu-img", "info", "--output=json", file];
+  const sentence = `Couldn't read the image of ${name}.`;
+  const answer = JSON.parse(await must(run, command, sentence)) as {
+    "virtual-size"?: number;
+  };
+  const needed = Math.ceil((answer["virtual-size"] ?? 0) / gib);
+  if (needed <= size) return;
+  throw new MachineProblem(
+    `${name} needs a disk with at least ${needed} GiB. Write that in "size".`,
+  );
 }
 
 export type DiskTools = {

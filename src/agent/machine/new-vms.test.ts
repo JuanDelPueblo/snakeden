@@ -120,8 +120,34 @@ test("a disk can grow, but not shrink", async () => {
   );
 });
 
+test("an image that is too large for the disk leaves nothing behind", async () => {
+  machine.imageSize = 40 * 2 ** 30;
+  const { failed } = await apply();
+  expect(failed.at(-1)?.problem).toBe(
+    'Debian 13 needs a disk with at least 40 GiB. Write that in "size".',
+  );
+  expect([...machine.datasets.keys()].join()).not.toContain("vms");
+});
+
+test("a VM that comes back with another disk is a new one", async () => {
+  await apply();
+  const before = machine.toml;
+  machine.toml = 'pools = ["tank"]\n';
+  await apply();
+  expect(machine.instances.get("dev")!.status).toBe("Stopped");
+  machine.toml = before
+    .replace('"tank/vms/dev"', '"tank/vms/dev-2"')
+    .replace('"sam"', '"ada"');
+  expect((await apply()).failed).toEqual([]);
+  const { devices, status } = machine.instances.get("dev")!;
+  expect(status).toBe("Running");
+  expect(devices.disk!.source).toBe("/dev/zvol/tank/vms/dev-2");
+  const seed = readFileSync(devices.seed!.source!, "latin1");
+  expect(seed).toContain('"name": "ada"');
+});
+
 test("half a disk is never used, and is made anew", async () => {
-  machine.broken.set("qemu-img", "I/O error");
+  machine.broken.set("qemu-img convert", "I/O error");
   const { failed } = await apply();
   expect(failed[0]?.problem).toContain("Couldn't write Debian 13");
   expect(machine.datasets.has("tank/vms/dev")).toBe(false);
@@ -251,6 +277,7 @@ test("a VM without its disk or its people is a mistake", async () => {
     ['size = "8GB"', 'Write it like "32GiB"'],
     ['size = "8GiB"\nimage = "arch"', "These are known: debian-13"],
     ['size = "8GiB"\nimage = "debian-13"', "Nobody could sign in."],
+    ['size = "2GiB"\nimage = "debian-13"', "at least 3 GiB"],
     [`image = "debian-13"\nlogin = "sam"\nssh_keys = ["${key}"]`, '"size"'],
     ['ssh_keys = ["command=\\"rm\\" ssh-ed25519 AAAA"]', "Write a public key"],
     ['size = "8GiB"\niso = "/etc/shadow.iso"', "below /mnt"],

@@ -1,5 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { DenState, Operation } from "./core/types.ts";
 import type { ShareOptions } from "./features/storage/share-options.ts";
@@ -70,7 +76,9 @@ test("a VM is added from an image, with one commit that keeps the comments", asy
   expect(options.pools).toEqual([
     { name: "tank", freeBytes: expect.any(Number) },
   ]);
-  expect(options.images[0]).toEqual({ id: "debian-13", name: "Debian 13" });
+  expect(options.images[0]).toEqual({
+    ...{ id: "debian-13", name: "Debian 13", minSize: 3 },
+  });
   expect(options).not.toHaveProperty("problem");
 
   for (const [more, problem] of [
@@ -213,6 +221,27 @@ test("a VM goes, and its disk stays until somebody wants it gone", async () => {
   });
   expect(existsSync(`${disk}-2`)).toBe(false);
   expect(existsSync(disk)).toBe(true);
+}, 40_000);
+
+test("what the machine can't do stays in Git, and can be tried again", async () => {
+  // Something else has the name that the new disk has until it's complete.
+  const place = join(system.agentFolder, "pretend/dev/zvol/tank/vms/db");
+  mkdirSync(place, { recursive: true });
+  const db = { ...wanted, name: "db" };
+  const failed = await system.change("/api/vms/add", db);
+  expect(failed.status).toBe("failed");
+  expect(failed.problem).toEndWith(
+    'The new settings are in Git. Try again under "Config changes".',
+  );
+  expect(await inGit()).toContain('name = "db"');
+  rmSync(place, { recursive: true });
+  await system.change("/api/config/apply", await system.applyAll());
+  await system.until(
+    ({ vms }) =>
+      vms.some(({ name, state }) => name === "db" && state === "running"),
+    "the VM after another try",
+  );
+  await system.change("/api/vms/remove", { id: `${machineId}/db` });
 }, 40_000);
 
 testWithSops(

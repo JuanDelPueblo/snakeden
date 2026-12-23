@@ -358,6 +358,10 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
   if (image && !size) {
     table.report('"size" is missing. A disk from an image needs one.');
   }
+  const needed = findImage(image)?.minSize ?? 0;
+  if (size?.endsWith("GiB") && Number.parseInt(size) < needed) {
+    table.report(`This image needs a disk with at least ${needed} GiB.`);
+  }
   if (image && (!login || keys.length === 0)) {
     table.report(
       'Nobody could sign in. Add "login" with a name, and "ssh_keys" with a public key.',

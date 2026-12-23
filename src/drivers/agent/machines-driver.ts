@@ -188,7 +188,15 @@ export function agentMachine(
         await Bun.sleep(pace.askMs);
       }
       if (now.look.changes.length > 0) {
-        await applyToMachine(link, pace, now.look.id, progress, false);
+        try {
+          await applyToMachine(link, pace, now.look.id, progress, false);
+        } catch (error) {
+          if (!(error instanceof Problem)) throw error;
+          throw new Problem(
+            `${error.message} The new settings are in Git. Try again under "Config changes".`,
+            error.status,
+          );
+        }
       }
       const news = now.look.problems.filter(
         (one) => !before.look.problems.includes(one),

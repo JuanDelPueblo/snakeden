@@ -167,7 +167,9 @@ export async function lookAtVms(
         `The VM ${sharer.name}, which SnakeDen hasn't made, has the same disk as ${vm.name}. Delete it in Incus, or never run both.`,
       );
     }
-    const { work, problem } = await lookAtDisk(vm, datasets, broken, run);
+    const { work, problem } = await lookAtDisk(
+      ...([vm, datasets, broken, run, paths] as const),
+    );
     if (problem) {
       found.problems.push(`The VM ${vm.name} can't start. ${problem}`);
       continue;
@@ -190,6 +192,7 @@ export async function lookAtVms(
       isInterrupted:
         now.status !== "Stopped" &&
         !different.every((key) => key.startsWith("boot.")),
+      comesBack: !now.devices.disk && vm.autostart,
       wasDisk: now.devices.disk?.source,
     });
   }
@@ -242,6 +245,8 @@ type Changed = {
   work?: DiskWork;
   /** It runs, and has to shut down for the change. */
   isInterrupted: boolean;
+  /** It was turned off because machine.toml didn't have it, and now it does again. */
+  comesBack: boolean;
   /** The disk that it has until then. */
   wasDisk?: string;
 };
@@ -408,8 +413,10 @@ async function changeVms(
 ): Promise<void> {
   for (const { vm, work } of group) {
     if (work) await workOnDisk(work, tools, step);
-    // Its system has read it long ago, but Incus wants it to be there.
-    if (vm.image && !existsSync(seedPath(vm.name, tools.paths))) {
+    // The one of an older VM with this name says something else. Otherwise, its system has read it long
+    // ago, but Incus wants it to be there.
+    const isNew = work?.kind === "make";
+    if (vm.image && (isNew || !existsSync(seedPath(vm.name, tools.paths)))) {
       writeSeed(vm, undefined, tools.paths);
     }
   }
@@ -421,7 +428,7 @@ async function changeVms(
     }
   };
   const names = group
-    .filter(({ isInterrupted }) => isInterrupted)
+    .filter(({ isInterrupted, comesBack }) => isInterrupted || comesBack)
     .map(({ vm }) => vm.name);
   if (names.length === 0) return await changeAll();
   await andStart(names, incus, memory, async () => {
