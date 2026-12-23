@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { FakeRegistry } from "../../core/fake-registry.ts";
 import { DockerError } from "../docker/types.ts";
 import { run, type Run } from "../run.ts";
 import {
@@ -1091,6 +1092,41 @@ test("signs in to a registry before it downloads", async () => {
   await deploy("3");
   expect(Object.keys(JSON.parse(read(config)!).auths)).toEqual([
     ...["mine.example.com", "https://index.docker.io/v1/"],
+  ]);
+});
+
+test("newer versions of what Git names are in the report, also from a private registry", async () => {
+  const registry = new FakeRegistry();
+  registry.signIns.set("ghcr.io", "octocat:token");
+  const name = "ghcr.io/example/wiki";
+  registry.publish(`${name}:1.0.0`);
+  registry.publish(`${name}:1.0.1`);
+  const engine = home.start({ registries: { registry: registry.options } });
+  home.repo.write(
+    "home/machine.toml",
+    '[[registry]]\nhost = "ghcr.io"\nuser = "octocat"\n',
+  );
+  const values = { REGISTRY_PASSWORD_GHCR_IO: "token" };
+  home.repo.write("home/secrets.env", fakeValues(values));
+  const files = (image: string) => ({
+    "compose.yaml": wiki("1")["compose.yaml"]!.replace("wiki:1.0", image),
+  });
+  await deploy("1", files(`${name}:1.0.0`));
+  expect((await engine.findNewer()).hasNews).toBeTrue();
+  const newer = async () => (await engine.list())[0]!.newer;
+  expect(await newer()).toEqual([
+    { image: `${name}:1.0.0`, to: `${name}:1.0.1` },
+  ]);
+  expect((await engine.findNewer({ again: true })).hasNews).toBeFalse();
+
+  // Git counts, also while the app still runs the version before.
+  registry.publish(`${name}:1.0.2`);
+  home.repo.save("wiki", wiki("1", files(`${name}:1.0.1`)));
+  await engine.check();
+  expect(await newer()).toBeUndefined();
+  await engine.findNewer();
+  expect(await newer()).toEqual([
+    { image: `${name}:1.0.1`, to: `${name}:1.0.2` },
   ]);
 });
 

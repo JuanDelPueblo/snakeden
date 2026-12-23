@@ -63,6 +63,7 @@ function placeInAddress(): string {
  * that the place can open once more.
  */
 export function usePlace(isReady: boolean): { id: string; visit: number } {
+  const wasReady = useRef(isReady);
   const [place, setPlace] = useState(() => ({
     id: placeInAddress(),
     visit: 0,
@@ -81,8 +82,8 @@ export function usePlace(isReady: boolean): { id: string; visit: number } {
   useEffect(() => {
     const { id, visit } = place;
     if (!isReady || !id) return;
-    // The browser itself finds the old place again after Back.
-    if (visit === 0 && wentBack) return;
+    // The browser itself finds the old place again after Back, but only on a page that has its height at once.
+    if (visit === 0 && wentBack && wasReady.current) return;
     const found = document.getElementById(id);
     if (!found) return;
     found.scrollIntoView();

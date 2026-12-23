@@ -94,23 +94,9 @@ export async function problemWithWriteToken(
   if (body.archived === true) {
     return `${name} is archived. Unarchive it in its settings on GitHub, or use another repository.`;
   }
-  const missing: string[] = [];
-  if ((await gitStatus(repo, "receive-pack")) !== 200) {
-    missing.push("Contents (read and write)");
-  }
-  const rights = {
-    "/pulls?per_page=1": "Pull requests (read and write)",
-    [`/commits/${body.default_branch as string}/status`]:
-      "Commit statuses (read)",
-    "/actions/runs?per_page=1": "Actions (read)",
-  };
-  for (const [path, right] of Object.entries(rights)) {
-    const answer = await askGithub(repo, `/repos/${name}${path}`);
-    if (answer.status === 403) missing.push(right);
-  }
-  return missing.length === 0
+  return (await gitStatus(repo, "receive-pack")) === 200
     ? undefined
-    : `This token lacks a permission for ${name}: ${missing.join(", ")}. ${editIt}`;
+    : `This token lacks a permission for ${name}: Contents (read and write). ${editIt}`;
 }
 
 /** What is wrong with the token that every machine gets, or nothing. */

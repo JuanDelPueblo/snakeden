@@ -56,6 +56,7 @@ beforeEach(() => {
     tellSealed: (id, { text }) => void done.push(`sealed ${id} ${text}`),
     apps: {
       check: async () => void done.push("check"),
+      findNewer: async () => void done.push("find newer"),
       stopJob: async (app, job) => void done.push(`stop ${app} ${job}`),
       readJobLog: async () => [],
       change: async (request, step) => {

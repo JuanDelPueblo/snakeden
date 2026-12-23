@@ -29,6 +29,7 @@ import {
 import { Switch } from "@/web/components/ui/switch.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { useDen, useLive } from "@/web/live.ts";
+import { usePlace } from "@/web/navigation.ts";
 import type {
   NotificationSource,
   PushDevice,
@@ -95,11 +96,7 @@ export function NotificationSettings() {
   }, [connected, news]);
 
   // The browser looks for the place in the address before it is on the page.
-  const isLoaded = topics !== undefined;
-  useEffect(() => {
-    const id = decodeURIComponent(location.hash.slice(1));
-    if (isLoaded && id) document.getElementById(id)?.scrollIntoView();
-  }, [isLoaded]);
+  usePlace(topics !== undefined);
 
   async function setPush(id: string, push: boolean) {
     setSources(await send<NotificationSource[]>(sourcesPath, { id, push }));

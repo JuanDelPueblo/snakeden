@@ -161,6 +161,24 @@ export function appsApi(den: Den): Api {
       },
     },
 
+    "/api/apps/check-updates": {
+      async POST() {
+        const all = await Promise.allSettled(
+          state.appsDrivers().map((driver) => driver.findVersions?.()),
+        );
+        // One machine that doesn't answer doesn't keep the others from looking.
+        const failed = all.find(({ status }) => status === "rejected");
+        if (failed) throw (failed as PromiseRejectedResult).reason;
+        const { apps } = state.read();
+        return Response.json({
+          count: apps.filter(
+            ({ updateAvailable, updates }) =>
+              updateAvailable || updates?.some(({ settings }) => !settings),
+          ).length,
+        });
+      },
+    },
+
     "/api/apps/notes": {
       GET(request) {
         const query = new URL(request.url).searchParams;

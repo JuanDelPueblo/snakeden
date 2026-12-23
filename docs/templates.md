@@ -186,7 +186,7 @@ A value that has a placeholder needs quotes, because YAML gives curly brackets a
 
 The tests refuse most mistakes. These points need your eyes:
 
-- Write an exact version, such as `1.4.2`. The usual rules of Renovate then find new ones, and nothing has to be added for the app.
+- Write an exact version, such as `1.4.2`. SnakeDen then finds new ones, and nothing has to be added for the app.
 - Use the versions of the database and the cache that the makers of the app recommend for this version.
 - Mount every folder that an image declares as a volume. `check-templates.ts` names the ones that are missing.
 - Put what the app can download again into `${APP_CACHE}`, such as models. Leave thumbnails and the like in `${APP_DATA}`, if the app remembers in its database that they are there. What is in `${APP_CACHE}` isn't in snapshots and backups.
