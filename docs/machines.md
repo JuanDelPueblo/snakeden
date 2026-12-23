@@ -8,9 +8,9 @@ Nothing here is active until somebody adds a machine. Machines in `machines.toml
 
 | Piece                      | What it does                                                                                         |
 | -------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `src/helper`               | The program that runs on a machine, as root, under systemd. `protocol.ts` is shared with the den.    |
-| `src/helper/install.sh`    | What the pasted command runs. It installs Docker after asking, and the helper.                       |
-| `src/drivers/helper`       | The den's side: the connection, the keys, and one driver for each machine that has a helper          |
+| `src/agent`                | The program that runs on a machine, as root, under systemd. `protocol.ts` is shared with the den.    |
+| `src/agent/install.sh`     | What the pasted command runs. It installs Docker after asking, and the helper.                       |
+| `src/drivers/agent`        | The den's side: the connection, the keys, and one driver for each machine that has a helper          |
 | `src/core/machine-list.ts` | `MachineList`, the one list of machines. It has those from the file and those that joined.           |
 | `src/core/machine-care.ts` | What the den can do with a machine, without knowing how. The sample system has a version of its own. |
 | `src/features/machines`    | The API and the screens                                                                              |
@@ -69,7 +69,7 @@ The den can ask for exactly these things, and `parseRequest` in `protocol.ts` ch
 | `update-periphery` | None                                   | Brings Periphery to the version of Komodo, see [below](#keeping-periphery-at-the-version-of-komodo) |
 | `leave`            | None                                   | Stops Periphery and the helper, and deletes the keys                                                |
 
-There is no request that carries a command, a script, a path or an address to download from, and none may be added. A new one gets its own entry in `Request`, its own check, and its own function in `src/helper/requests.ts`. The request that updates Traefik and Komodo belongs there as well.
+There is no request that carries a command, a script, a path or an address to download from, and none may be added. A new one gets its own entry in `Request`, its own check, and its own function in `src/agent/requests.ts`. The request that updates Traefik and Komodo belongs there as well.
 
 A request that takes longer is a job. The helper writes each job to the disk before it starts, runs it in a systemd unit of its own, and tells the den about every step. So an update that restarts the helper, the network or the den goes on, and the den hears the result when the helper is back. Only one job runs at a time. The den never sends a request twice.
 
@@ -123,7 +123,7 @@ The den then makes a new pair and forgets the keys of all machines. They stay in
 
 ## Updating the helper
 
-The image of the den holds the helper for both kinds of processors. A new den can so offer a new helper, but it must not be able to install any program that it likes. So the description of a program (version, processor, SHA-256) is signed with an Ed25519 key that is not in the den. The public half is in `src/helper/release-key.ts` and becomes part of the helper. The helper refuses a description without a valid signature, for another processor, or with a version that isn't newer than its own.
+The image of the den holds the helper for both kinds of processors. A new den can so offer a new helper, but it must not be able to install any program that it likes. So the description of a program (version, processor, SHA-256) is signed with an Ed25519 key that is not in the den. The public half is in `src/agent/release-key.ts` and becomes part of the helper. The helper refuses a description without a valid signature, for another processor, or with a version that isn't newer than its own.
 
 The new program replaces the old one with a rename, and the old one stays next to it. If the new one can't connect to the den within five minutes after its first start, it puts the old one back.
 
@@ -137,11 +137,11 @@ curl -fsSL https://den.example.com/helper/install.sh | sudo sh -s -- https://den
 
 ### Making the release key
 
-1. Run `bun scripts/build-helper.ts new-key`. It prints a private key and writes the public one to `src/helper/release-key.ts`.
+1. Run `bun scripts/build-helper.ts new-key`. It prints a private key and writes the public one to `src/agent/release-key.ts`.
 2. Put the private key into the GitHub secret `HELPER_RELEASE_KEY`, and into a safe place of your own.
 3. Commit `release-key.ts`. Helpers that were built before don't know the key, so run the command with `--update` on their machines once.
 
-Raise `helperVersion` in `src/helper/protocol.ts` with every change to the helper. Otherwise no machine gets it.
+Raise `helperVersion` in `src/agent/protocol.ts` with every change to the helper. Otherwise no machine gets it.
 
 ## Keeping Periphery at the version of Komodo
 
@@ -174,7 +174,7 @@ The den can run on the machine that restarts. It finds that out by comparing the
 
 ## Two ways to update the system
 
-`src/helper/system.ts` describes what the rest of the helper needs: which updates wait, install them, whether a restart is needed, and go back. There are two versions of it:
+`src/agent/system.ts` describes what the rest of the helper needs: which updates wait, install them, whether a restart is needed, and go back. There are two versions of it:
 
 - `debian.ts` uses `apt-get`. It can't go back.
 - `bootc.ts` uses `bootc` for machines whose whole system is one image. An update prepares the next image, which runs after a restart, and the image before stays available.

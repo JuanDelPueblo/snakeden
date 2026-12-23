@@ -6,7 +6,7 @@ import { MachineList } from "../core/machine-list.ts";
 import type { MachineDoor } from "../core/server.ts";
 import type { Settings } from "../core/settings.ts";
 import { githubDriver } from "./github/index.ts";
-import { machineCare } from "./helper/index.ts";
+import { machineCare } from "./agent/index.ts";
 import { komodoDriver } from "./komodo/index.ts";
 import { komodoServers } from "./komodo/servers.ts";
 import { ntfyDriver } from "./ntfy/index.ts";

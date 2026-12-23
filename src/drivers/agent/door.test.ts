@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { newKeyPair, newNonce } from "../../helper/seal.ts";
+import { newKeyPair, newNonce } from "../../agent/seal.ts";
 import {
   bootB,
   dial,

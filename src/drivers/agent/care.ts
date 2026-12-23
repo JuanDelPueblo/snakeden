@@ -21,8 +21,8 @@ import {
   type Report,
   type Request,
   type RequestKind,
-} from "../../helper/protocol.ts";
-import { hashOf, type KeyPair } from "../../helper/seal.ts";
+} from "../../agent/protocol.ts";
+import { hashOf, type KeyPair } from "../../agent/seal.ts";
 import type { Doorman } from "./door.ts";
 import { copiedAdvice } from "./alerts.ts";
 import { copiedProblem, helperDriver } from "./driver.ts";

@@ -3,7 +3,7 @@ import { openTestDatabase } from "../../core/test-database.ts";
 import type { DenState } from "../../core/types.ts";
 import { Inbox } from "../../features/notifications/inbox.ts";
 import { Watcher } from "../../features/notifications/watcher.ts";
-import type { DiskReport } from "../../helper/protocol.ts";
+import type { DiskReport } from "../../agent/protocol.ts";
 import { alertsOf, withLevels } from "./alerts.ts";
 import { reportOf } from "./fake-helper.ts";
 import { poolsOf } from "./report.ts";

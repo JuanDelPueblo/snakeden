@@ -7,8 +7,8 @@ import {
   type Report,
   type SignedRelease,
   signedRelease,
-} from "../../helper/protocol.ts";
-import { releaseText, verifyText } from "../../helper/seal.ts";
+} from "../../agent/protocol.ts";
+import { releaseText, verifyText } from "../../agent/seal.ts";
 
 /** Finds the program that a helper can replace itself with. */
 export type FindRelease = (

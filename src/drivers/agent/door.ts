@@ -16,7 +16,7 @@ import {
   parseGreeting,
   parseHelperMessage,
   protocolVersion,
-} from "../../helper/protocol.ts";
+} from "../../agent/protocol.ts";
 import {
   hashOf,
   type KeyPair,
@@ -26,7 +26,7 @@ import {
   transcript,
   verifyText,
   welcomeText,
-} from "../../helper/seal.ts";
+} from "../../agent/seal.ts";
 import type { Line } from "./link.ts";
 import type { Pace } from "./pace.ts";
 

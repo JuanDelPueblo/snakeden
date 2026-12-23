@@ -12,7 +12,7 @@ import {
 import { join } from "node:path";
 import { Problem } from "../../core/drivers.ts";
 import { hideInLog } from "../../core/log.ts";
-import { isKeyPair, type KeyPair, newKeyPair } from "../../helper/seal.ts";
+import { isKeyPair, type KeyPair, newKeyPair } from "../../agent/seal.ts";
 import type { MachineStore } from "./store.ts";
 
 /** Someone wrote this into the file because the pair is lost for good. */

@@ -45,7 +45,7 @@ import {
   startPeriphery,
   updatePeriphery,
   usePeripheryKey,
-} from "../../helper/periphery.ts";
+} from "../../agent/periphery.ts";
 import { komodoDriver } from "./index.ts";
 import { komodoServers } from "./servers.ts";
 

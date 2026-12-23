@@ -1,5 +1,5 @@
 import type { MachineSystem, Pool } from "../../core/types.ts";
-import type { Report } from "../../helper/protocol.ts";
+import type { Report } from "../../agent/protocol.ts";
 
 const earliest = Date.UTC(2000, 0);
 

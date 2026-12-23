@@ -31,7 +31,7 @@ If the den restarts during an operation, it marks the operation as interrupted a
 | `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.                                  |
 | `src/drivers/<system>` | Everything that knows a vendor. `sample` is a pretend system for development.                        |
 | `src/zfs`              | How a ZFS pool becomes a `Pool`. TrueNAS and the helper share it.                                    |
-| `src/helper`           | The program that runs on a machine that joined. See [Machines that join by themselves](machines.md). |
+| `src/agent`            | The program that runs on a machine that joined. See [Machines that join by themselves](machines.md). |
 | `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                           |
 | `src/setup`            | What `setup.sh` starts. [How setup works](setup-internals.md) explains it.                           |
 | `src/web`              | The app shell, the shared components, the live state and the service worker                          |

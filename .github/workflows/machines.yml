@@ -11,11 +11,11 @@ on:
       - scripts/test-komodo.ts
       - scripts/vm/**
       - src/core/**
-      - src/drivers/helper/**
+      - src/drivers/agent/**
       - src/drivers/index.ts
       - src/drivers/komodo/**
       - src/features/machines/**
-      - src/helper/**
+      - src/agent/**
       - src/zfs/**
       - src/start.ts
   workflow_dispatch:

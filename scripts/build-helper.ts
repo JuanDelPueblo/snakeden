@@ -14,15 +14,15 @@ import {
   architectures,
   helperVersion,
   type Release,
-} from "../src/helper/protocol.ts";
-import { releaseKey } from "../src/helper/release-key.ts";
+} from "../src/agent/protocol.ts";
+import { releaseKey } from "../src/agent/release-key.ts";
 import {
   isKeyPair,
   type KeyPair,
   newKeyPair,
   releaseText,
   signText,
-} from "../src/helper/seal.ts";
+} from "../src/agent/seal.ts";
 
 const root = join(import.meta.dir, "..");
 const output = join(root, "dist/helper");
@@ -39,11 +39,11 @@ else await build(values.only);
 async function makeKey(): Promise<void> {
   if (releaseKey) {
     fail(
-      "There is a release key already. Machines trust only that one. To replace it anyway, first set it to undefined in src/helper/release-key.ts.",
+      "There is a release key already. Machines trust only that one. To replace it anyway, first set it to undefined in src/agent/release-key.ts.",
     );
   }
   const { publicKey, privateKey } = newKeyPair();
-  const path = join(root, "src/helper/release-key.ts");
+  const path = join(root, "src/agent/release-key.ts");
   const source = await Bun.file(path).text();
   const changed = source.replace("= undefined;", `=\n  "${publicKey}";`);
   if (changed === source)
@@ -51,7 +51,7 @@ async function makeKey(): Promise<void> {
   await Bun.write(path, changed);
   console.log(privateKey);
   console.error(
-    "This is the private key. Put it into the GitHub secret HELPER_RELEASE_KEY and into a safe place, and commit src/helper/release-key.ts.",
+    "This is the private key. Put it into the GitHub secret HELPER_RELEASE_KEY and into a safe place, and commit src/agent/release-key.ts.",
   );
 }
 
@@ -93,7 +93,7 @@ async function build(only: string | undefined): Promise<void> {
     );
   }
   await copyFile(
-    join(root, "src/helper/install.sh"),
+    join(root, "src/agent/install.sh"),
     join(output, "install.sh"),
   );
   await Bun.write(
@@ -108,7 +108,7 @@ async function compile(architecture: Architecture): Promise<Uint8Array> {
     architecture === "x64" ? "bun-linux-x64-baseline" : "bun-linux-arm64";
   const outfile = join(output, `snakeden-helper-${architecture}`);
   await Bun.build({
-    entrypoints: [join(root, "src/helper/main.ts")],
+    entrypoints: [join(root, "src/agent/main.ts")],
     // Not minified, because the log shows the lines around an error.
     compile: {
       target,
@@ -136,12 +136,12 @@ function readSigner(): KeyPair | undefined {
   if (!privateKey) return undefined;
   if (!releaseKey) {
     fail(
-      'HELPER_RELEASE_KEY is set, but src/helper/release-key.ts has no key. Run "bun scripts/build-helper.ts new-key".',
+      'HELPER_RELEASE_KEY is set, but src/agent/release-key.ts has no key. Run "bun scripts/build-helper.ts new-key".',
     );
   }
   const keys = { privateKey, publicKey: releaseKey };
   if (!isKeyPair(keys)) {
-    fail("HELPER_RELEASE_KEY doesn't belong to src/helper/release-key.ts.");
+    fail("HELPER_RELEASE_KEY doesn't belong to src/agent/release-key.ts.");
   }
   return keys;
 }

@@ -16,13 +16,13 @@ import { Problem, type Progress } from "../../core/drivers.ts";
 import type { Operation } from "../../core/types.ts";
 import { Inbox } from "../../features/notifications/inbox.ts";
 import { Watcher } from "../../features/notifications/watcher.ts";
-import type { Report } from "../../helper/protocol.ts";
+import type { Report } from "../../agent/protocol.ts";
 import {
   newKeyPair,
   newNonce,
   releaseText,
   signText,
-} from "../../helper/seal.ts";
+} from "../../agent/seal.ts";
 import {
   appOn,
   bootA,

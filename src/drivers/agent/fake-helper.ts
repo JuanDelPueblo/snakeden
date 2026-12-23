@@ -18,7 +18,7 @@ import {
   protocolVersion,
   type Report,
   type Welcome,
-} from "../../helper/protocol.ts";
+} from "../../agent/protocol.ts";
 import {
   hashOf,
   type KeyPair,
@@ -29,7 +29,7 @@ import {
   transcript,
   verifyText,
   welcomeText,
-} from "../../helper/seal.ts";
+} from "../../agent/seal.ts";
 import { machineCare } from "./index.ts";
 import type { Pace } from "./pace.ts";
 

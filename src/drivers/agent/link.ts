@@ -6,7 +6,7 @@ import type {
   Job,
   Report,
   Request,
-} from "../../helper/protocol.ts";
+} from "../../agent/protocol.ts";
 import type { Pace } from "./pace.ts";
 import { tidy } from "./report.ts";
 

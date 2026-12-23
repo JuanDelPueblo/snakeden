@@ -5,7 +5,7 @@ import type {
   Pool,
   Usage,
 } from "../../core/types.ts";
-import type { DiskReport, Report } from "../../helper/protocol.ts";
+import type { DiskReport, Report } from "../../agent/protocol.ts";
 
 type Found = Omit<Alert, "id" | "source" | "machineId" | "since"> & {
   key: string;

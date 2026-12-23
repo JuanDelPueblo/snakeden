@@ -3,7 +3,7 @@ import type { Disk, Pool } from "../core/types.ts";
 
 /**
  * A pool as TrueNAS describes it: the parts of a `pool.query` entry that matter here
- * (middlewared/plugins/pool_/pool.py). `src/helper/zfs.ts` makes the same from `zpool status`.
+ * (middlewared/plugins/pool_/pool.py). `src/agent/zfs.ts` makes the same from `zpool status`.
  */
 export type PoolReply = {
   name: string;

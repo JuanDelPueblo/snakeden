@@ -1,7 +1,7 @@
 import type { AppsHost } from "../../core/apps-host.ts";
 import type { Den } from "../../core/den.ts";
 import { logError } from "../../core/log.ts";
-import { isOlder, plainVersion } from "../../helper/versions.ts";
+import { isOlder, plainVersion } from "../../agent/versions.ts";
 import type { Link } from "./link.ts";
 import type { Pace } from "./pace.ts";
 
