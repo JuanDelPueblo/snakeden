@@ -12,6 +12,18 @@ export interface Docker {
    * there, the folder stays as it is.
    */
   copyFromImage(image: string, place: string, folder: string): Promise<void>;
+  /**
+   * Builds an image in a place of its own: without the images, folders and network of the machine, and with
+   * limits, so that the apps go on. Throws when `signal` ends it.
+   */
+  build(options: BuildOptions): Promise<void>;
+  /**
+   * Ends a builder that a kill has left running. Without `isNeeded`, everything that belongs to builds goes
+   * away, such as the image of the builder and what it has kept. Not while a build runs.
+   */
+  tidyBuilder(isNeeded: boolean): Promise<void>;
+  /** The versions of an image that are on this machine. */
+  versionsOf(image: string): Promise<string[]>;
   /** Does nothing when a container uses it, or it isn't there. */
   removeImage(reference: string): Promise<void>;
   usage(container: string): Promise<Usage | undefined>;
@@ -57,6 +69,22 @@ export interface Docker {
     timeoutMs: number,
   ): Promise<number>;
 }
+
+export type BuildOptions = {
+  /** With its version. */
+  image: string;
+  /** Both are full paths. */
+  context: string;
+  dockerfile: string;
+  labels: Record<string, string>;
+  /** Files that hold a secret, by the name that the Dockerfile asks for. */
+  secrets: Record<string, string>;
+  /** The sign-ins to registries that it may use, in the form of Docker's own file. */
+  auths: Record<string, { auth: string }>;
+  onLine: (line: string) => void;
+  signal: AbortSignal;
+  timeoutMs: number;
+};
 
 /** An error of Docker or Compose, in their own words. These can hold a secret. */
 export class DockerError extends Error {

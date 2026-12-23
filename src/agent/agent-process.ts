@@ -243,7 +243,7 @@ export async function runAgent(
     runByItself: (app, job) =>
       requests.receive(
         randomUUID(),
-        { kind: "run-job", app, job },
+        { kind: "run-job", app, job, byItself: true },
         { fresh: true },
       ),
     timing: options.timing?.apps,
@@ -322,6 +322,7 @@ export async function runAgent(
         answer(id, { type: "file-change", id, diff }),
       tellPlaces: (id, places) => answer(id, { type: "places", id, places }),
       tellSealed: (id, sealed) => answer(id, { type: "sealed", id, ...sealed }),
+      tellJobLog: (id, lines) => answer(id, { type: "job-log", id, lines }),
       tellListed: (id, listed) =>
         answer(id, { type: "listed-backups", id, listed }),
       tellEntries: (id, listed) =>
@@ -444,13 +445,8 @@ export type AgentOptions = {
     Machine,
     | ("report" | "testDisk" | "apps" | "own" | "backups")
     | ("downloads" | "showFile" | "tellFileChange")
-    | (
-        | "tellPlaces"
-        | "tellSealed"
-        | "tellListed"
-        | "tellEntries"
-        | "tellSealedBackup"
-      )
+    | ("tellPlaces" | "tellSealed" | "tellListed" | "tellEntries")
+    | ("tellSealedBackup" | "tellJobLog")
   >;
   runner: JobRunner;
   reporter: ReturnType<typeof createReporter>;

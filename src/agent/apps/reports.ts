@@ -4,6 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Container } from "../docker/types.ts";
 import { composeFile } from "../../config/app.ts";
 import { isName } from "../../config/files.ts";
+import { readImage } from "../../config/image.ts";
 import type { About } from "../../config/plan.ts";
 import { emptyTree } from "./config-repo.ts";
 import { stateOf } from "./health.ts";
@@ -35,6 +36,7 @@ export type ReportsOptions = PrepareOptions & {
   snapshots: Snapshots;
   busy: ReadonlyMap<string, NonNullable<AppReport["busy"]>>;
   isMounted: (path: string) => boolean;
+  jobProblems: (app: string) => NonNullable<AppReport["jobProblems"]>;
 };
 
 /** Tells how the apps are. It never changes one. */
@@ -218,6 +220,7 @@ export class Reports {
     git: InGit | undefined,
   ): Promise<AppReport | undefined> {
     const { deployed, stopped, change, history, data } = state;
+    const jobProblems = this.options.jobProblems(app);
     const folder = git?.folders.get(app);
     // It was removed here and in Git.
     if (!deployed && !folder) return undefined;
@@ -260,7 +263,39 @@ export class Reports {
         data: { bytes: data.bytes, measuredAt: data.measuredAt },
       }),
       history,
+      ...(deployed?.builds && {
+        built: await this.builtOf(app, state, compared?.images ?? []),
+      }),
+      ...(deployed && jobProblems.length > 0 && { jobProblems }),
     };
+  }
+
+  private async builtOf(
+    app: string,
+    { deployed, built = [] }: AppState,
+    changed: AppChanges["images"],
+  ): Promise<NonNullable<AppReport["built"]>> {
+    const found: NonNullable<AppReport["built"]> = [];
+    for (const build of deployed?.builds ?? []) {
+      const { image } = build;
+      const newest = built.find((one) => one.image === image);
+      if (!newest) continue;
+      const { tag, commit, at } = newest;
+      // Git can name another one than the app runs.
+      const wanted = deployed!.services.map(
+        (one) => changed.find(({ service }) => service === one.name) ?? one,
+      );
+      let isOld = false;
+      for (const one of wanted) {
+        const reference = "image" in one ? one.image : one.to;
+        const now = reference && readImage(reference);
+        if (!now || now.name !== image || now.tag === tag) continue;
+        const { builds } = this.options;
+        isOld ||= await builds.isOlder(app, build, newest, now.tag ?? "");
+      }
+      found.push({ image, tag, commit, at, ...(isOld && { isOld }) });
+    }
+    return found;
   }
 
   private problemOf(

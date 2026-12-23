@@ -102,7 +102,11 @@ export type SecretsOptions = {
 };
 
 /** Makes texts safe to show: whatever is in one of these folders with secrets becomes dots. */
-export function hideSecrets(text: string, folders: string[]): string {
+export const hideSecrets = (text: string, folders: string[]): string =>
+  secretHider(folders)(text);
+
+/** The same for many texts, such as the lines of a log. */
+export function secretHider(folders: string[]): (text: string) => string {
   const values = folders.flatMap((folder) => {
     const path = join(folder, envFile);
     if (!existsSync(path)) return [];
@@ -118,5 +122,6 @@ export function hideSecrets(text: string, folders: string[]): string {
     // Shorter ones are also in ordinary words, and "true" says nothing.
     .filter((value) => value.trim().length >= 5)
     .sort((a, b) => b.length - a.length);
-  return secrets.reduce((hidden, one) => hidden.replaceAll(one, "•••"), text);
+  return (text) =>
+    secrets.reduce((hidden, one) => hidden.replaceAll(one, "•••"), text);
 }

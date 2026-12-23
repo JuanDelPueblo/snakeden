@@ -107,7 +107,7 @@ test("looks at everything, and changes nothing", async () => {
   });
   for (const command of [
     ...["machines", "apps", "vms", "jobs", "backups", "config", "activity"],
-    ...["undo jellyfin", "restore immich"],
+    ...["undo jellyfin", "restore immich", "jobs cloud-server/linkding/build"],
   ]) {
     const { code, out } = await run([...command.split(" "), "--json"]);
     expect([command, code]).toEqual([command, 0]);
@@ -130,6 +130,22 @@ test("looks at everything, and changes nothing", async () => {
   }
   const refused = await run(["restart", "grafana", "--json"]);
   expect(json(refused.out).problem).toStartWith("This computer can only look.");
+}, 20_000);
+
+test("runs an automation, stops it, and shows its log", async () => {
+  const { run } = await computer("change");
+  const job = "home-server/nextcloud/scan";
+  const running = run(["run", job]);
+  for (;;) {
+    const { out } = await run(["jobs"]);
+    if (/nextcloud\/scan\s+Running now/.test(out)) break;
+    await Bun.sleep(20);
+  }
+  expect(await run(["run", job, "--stop"])).toMatchObject({ code: 0 });
+  expect((await running).code).not.toBe(0);
+  const { out } = await run(["jobs"]);
+  expect(out).toMatch(/nextcloud\/scan\s+Stopped/);
+  expect((await run(["jobs", job])).out).toContain("Starting scan");
 }, 20_000);
 
 test("makes changes, and the history says from where", async () => {

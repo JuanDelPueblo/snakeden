@@ -77,7 +77,7 @@ export async function wholeSystem(
           {
             pace: {
               ...{ lookMs: 20, askMs: 300, reportEveryMs: 1, staleMs: 300 },
-              // A test does in a second what takes a person minutes.
+              // Everything here happens much more often.
               mostMessages: 2000,
             },
           },

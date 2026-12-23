@@ -408,9 +408,10 @@ export const registrySecretOf = (host: string) =>
 
 /** What an app may do on the machine that others may not. */
 export const rightsOf = (
-  { dockerSocket, systemAccess }: Machine,
+  { dockerSocket, systemAccess, registries }: Machine,
   app: string,
 ) => ({
+  registries: registries.map(({ host }) => host),
   mayUseDocker: dockerSocket.includes(app),
   mayUseSystem: systemAccess.includes(app) || dockerSocket.includes(app),
 });

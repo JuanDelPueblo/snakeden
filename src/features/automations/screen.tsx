@@ -1,13 +1,16 @@
 import { cn } from "cn";
 import {
+  ChevronDownIcon,
   CircleCheckIcon,
   CircleDashedIcon,
   PlayIcon,
+  SquareIcon,
   TriangleAlertIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useState } from "react";
-import type { Automation, Operation } from "@/core/types.ts";
+import { useId, useState } from "react";
+import { newestTag } from "@/config/source.ts";
+import type { Automation, Operation, Project } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
 import { List } from "@/web/components/list.tsx";
@@ -23,12 +26,20 @@ import { SearchField } from "@/web/components/search-field.tsx";
 import { Card } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
+import { TextLink } from "@/web/components/text-link.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
-import { formatDate, formatSchedule, formatUpcoming } from "@/web/format.ts";
+import {
+  formatDate,
+  formatDuration,
+  formatSchedule,
+  formatUpcoming,
+} from "@/web/format.ts";
 import { lastResult } from "@/web/last-result.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
+import { appPath } from "@/web/paths.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
+import { RunLog } from "./log.tsx";
 
 const path = "/api/automations/run";
 /** Fewer than this fit on a screen or two, so a search would only be in the way. */
@@ -40,8 +51,7 @@ export default function AutomationsScreen() {
   const operations = useDen("operations") ?? [];
   const [search, setSearch] = useState("");
 
-  const failed = (one: Automation) =>
-    lastResult(one, operations)?.succeeded === false;
+  const failed = (one: Automation) => hasFailed(lastResult(one, operations));
   const found = automations
     ?.filter(
       ({ name, description = "", schedule = "" }) =>
@@ -104,6 +114,9 @@ export default function AutomationsScreen() {
   );
 }
 
+const hasFailed = (last: Automation["lastRun"]) =>
+  last !== undefined && !last.succeeded && !last.stopped;
+
 function AutomationRow({
   automation,
   operations,
@@ -111,13 +124,20 @@ function AutomationRow({
   automation: Automation;
   operations: Operation[];
 }) {
-  const { id, name, description, disruptive } = automation;
+  const { id, name, shortName = name, description, disruptive } = automation;
+  const { canStop, hasLog, problem, builds } = automation;
+  const logId = useId();
+  const [showsLog, setShowsLog] = useState(false);
   const operation = useRunningOperation(id);
   const start = useAction(path);
+  const stop = useAction("/api/automations/stop");
   const isUnreachable = useAppsOutdated() !== undefined;
   const running = automation.running || operation !== undefined;
   const last = lastResult(automation, operations);
-  const failed = !running && last?.succeeded === false;
+  const failed = !running && hasFailed(last);
+  const tookMs = last?.startedAt
+    ? Date.parse(last.at) - Date.parse(last.startedAt)
+    : undefined;
 
   function run() {
     if (!disruptive) return void start.run({ id });
@@ -136,7 +156,7 @@ function AutomationRow({
           <Spinner className="text-primary" />
         ) : failed ? (
           <TriangleAlertIcon aria-hidden className="size-4 text-warning" />
-        ) : last ? (
+        ) : last?.succeeded ? (
           <CircleCheckIcon
             aria-hidden
             className="size-4 text-muted-foreground"
@@ -149,9 +169,12 @@ function AutomationRow({
         )}
       </span>
       <div className="min-w-0 grow">
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 @3xl:grid-cols-[minmax(0,1fr)_13rem_9rem_auto] @3xl:gap-x-6">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 @3xl:grid-cols-[minmax(0,1fr)_13rem_9rem_6rem] @3xl:gap-x-6">
           <div className="min-w-0">
-            <h2 className="font-medium [overflow-wrap:anywhere]">{name}</h2>
+            <h2 className="font-medium [overflow-wrap:anywhere]">
+              {shortName}
+            </h2>
+            <Whose automation={automation} />
             {description && (
               <p className="line-clamp-3 text-muted-foreground [overflow-wrap:anywhere]">
                 {description}
@@ -159,21 +182,36 @@ function AutomationRow({
             )}
           </div>
           {/* In a narrow row the button is next to the name, and the times are below both. */}
-          <Button
-            size="sm"
-            variant="outline"
-            focusableWhenDisabled
-            disabled={running || start.pending || isUnreachable}
-            aria-label={`Run ${name}`}
-            onClick={run}
-            className="@3xl:order-last"
-          >
-            {start.pending ? <Spinner /> : <PlayIcon />}
-            Run
-          </Button>
+          {running && canStop ? (
+            <Button
+              size="sm"
+              variant="outline"
+              focusableWhenDisabled
+              disabled={stop.pending || isUnreachable}
+              aria-label={`Stop ${name}`}
+              onClick={() => stop.run({ id })}
+              className="justify-self-end @3xl:order-last"
+            >
+              {stop.pending ? <Spinner /> : <SquareIcon />}
+              Stop
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              focusableWhenDisabled
+              disabled={running || start.pending || isUnreachable}
+              aria-label={`Run now: ${name}`}
+              onClick={run}
+              className="justify-self-end @3xl:order-last"
+            >
+              {start.pending ? <Spinner /> : <PlayIcon />}
+              Run now
+            </Button>
+          )}
           <div className="col-span-2 flex flex-wrap gap-x-4 @3xl:contents">
             <Next automation={automation} />
-            <p
+            <div
               className={cn(
                 "text-muted-foreground",
                 failed && "font-medium text-warning",
@@ -189,12 +227,18 @@ function AutomationRow({
                 )
               ) : last ? (
                 <>
-                  {failed ? "Failed" : "Finished"} <RelativeTime at={last.at} />
+                  {failed ? "Failed" : last.stopped ? "Stopped" : "Finished"}{" "}
+                  <RelativeTime at={last.at} />
+                  {tookMs !== undefined && (
+                    <span className="block font-normal text-muted-foreground">
+                      Took {formatDuration(tookMs)}
+                    </span>
+                  )}
                 </>
               ) : (
                 "Hasn't run yet"
               )}
-            </p>
+            </div>
           </div>
         </div>
         {operation && operation.steps.length > 0 && (
@@ -202,6 +246,12 @@ function AutomationRow({
             <OperationSteps steps={operation.steps} />
           </div>
         )}
+        {builds?.newest && (
+          <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">
+            Last built: {builds.newest}
+          </p>
+        )}
+        {problem && <ProblemNote className="mt-2.5">{problem}</ProblemNote>}
         {operation?.problem && (
           <ProblemNote className="mt-2.5">{operation.problem}</ProblemNote>
         )}
@@ -210,13 +260,64 @@ function AutomationRow({
             <span className="whitespace-pre-line">{last.problem}</span>
           </ProblemNote>
         )}
+        {hasLog && (last || running) && (
+          <div className="mt-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-expanded={showsLog}
+              aria-controls={logId}
+              aria-label={`${showsLog ? "Hide" : "Show"} log of ${name}`}
+              onClick={() => setShowsLog(!showsLog)}
+              className="-ml-2.5"
+            >
+              <ChevronDownIcon
+                className={cn("transition-transform", showsLog && "rotate-180")}
+              />
+              {showsLog ? "Hide log" : "Show log"}
+            </Button>
+            <div id={logId} hidden={!showsLog} className="mt-1.5">
+              {showsLog && (
+                <RunLog
+                  id={id}
+                  name={name}
+                  running={running}
+                  ranAt={last?.at}
+                />
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </li>
   );
 }
 
+/** The app that it belongs to, and the machine that does it. */
+function Whose({ automation: { appId } }: { automation: Automation }) {
+  const app = useDen("apps")?.find(({ id }) => id === appId);
+  const machines = useDen("machines") ?? [];
+  if (!app) return null;
+  const machine = machines.find(({ id }) => id === app.machineId);
+  return (
+    <p className="text-muted-foreground [overflow-wrap:anywhere]">
+      <TextLink href={appPath(app.id)}>{app.name}</TextLink>
+      {machine && ` on ${machine.name}`}
+    </p>
+  );
+}
+
+/** "sam/notes" for a repo at GitHub, and otherwise its address. */
+const nameOf = ({ repo }: Project) =>
+  repo.replace(/^https:\/\/(github\.com\/)?/, "").replace(/\.git$/, "");
+
+const newsOf = (project: Project) =>
+  project.ref === newestTag
+    ? `When ${nameOf(project)} has a new version`
+    : `When ${nameOf(project)} has something new on ${project.ref}`;
+
 function Next({
-  automation: { nextRunAt, running, schedule },
+  automation: { nextRunAt, running, schedule, waitsFor },
 }: {
   automation: Automation;
 }) {
@@ -249,7 +350,11 @@ function Next({
             nextRunAt && "hidden @3xl:block",
           )}
         >
-          {schedule ? formatSchedule(schedule, nextRunAt) : "No schedule"}
+          {schedule
+            ? formatSchedule(schedule, nextRunAt)
+            : waitsFor
+              ? newsOf(waitsFor)
+              : "Only when you run it"}
         </p>
       )}
     </div>

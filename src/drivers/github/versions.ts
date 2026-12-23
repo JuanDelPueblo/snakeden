@@ -106,15 +106,27 @@ export function imagesIn(file: string): Record<string, string> {
  * Puts the images from before an update back into a file, and changes nothing else. Undefined when the file
  * doesn't have the images of the update anymore, because somebody has changed them since then.
  */
-export function takeImagesBack(
+export const takeImagesBack = (
+  text: string,
+  changes: Pick<ImageChange, "service" | "before" | "image">[],
+) =>
+  putImages(
+    text,
+    changes.map(({ service, before, image }) => ({
+      ...{ service, before: image, image: before },
+    })),
+  );
+
+/** Puts new images into a file in the same careful way. */
+export function putImages(
   text: string,
   changes: Pick<ImageChange, "service" | "before" | "image">[],
 ): string | undefined {
   const now = imagesIn(text);
   const wanted = { ...now };
   for (const { service, before, image } of changes) {
-    if (now[service] !== image) return undefined;
-    wanted[service] = before;
+    if (now[service] !== before) return undefined;
+    wanted[service] = image;
   }
   let result = text;
   for (const { before, image } of changes) {
@@ -122,9 +134,9 @@ export function takeImagesBack(
     for (const [i, line] of lines.entries()) {
       const [, start, found, end] =
         imageLine.exec(line.replace(/\r$/, "")) ?? [];
-      if (found !== image) continue;
+      if (found !== before) continue;
       const draft = lines
-        .with(i, `${start}${before}${end}${line.endsWith("\r") ? "\r" : ""}`)
+        .with(i, `${start}${image}${end}${line.endsWith("\r") ? "\r" : ""}`)
         .join("\n");
       const after = imagesIn(draft);
       const old = imagesIn(result);

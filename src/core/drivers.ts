@@ -56,6 +56,22 @@ export type AppFiles = {
   runs?: string;
   /** The image of each service as it is installed, also of those that `App.services` leaves out. */
   images?: Record<string, string>;
+  /** What its machine has built, and Git doesn't name yet. */
+  built?: BuiltVersion[];
+};
+
+/** A version whose image is on the machine of the app already. */
+export type BuiltVersion = {
+  /** The folder of the app, for the history of Git. */
+  app: string;
+  /** The Compose file, as `gitFile` writes it. */
+  file: string;
+  /** Where to look at its code. */
+  url: string;
+  commit: string;
+  major: boolean;
+  /** Full images. */
+  images: { service: string; before: string; image: string }[];
 };
 
 /**
@@ -202,6 +218,10 @@ export interface AppsDriver extends Driver {
     service?: string,
   ): AsyncIterable<LogLine[]>;
   runAutomation(automationId: string, progress: Progress): Promise<void>;
+  /** Ends a run early, and resolves when it's over. */
+  stopAutomation?(automationId: string): Promise<void>;
+  /** What the run of now has said until here, or else the last one. */
+  automationLog?(automationId: string): Promise<LogLine[]>;
   /** Asks Git for news. The result arrives through `Report`. */
   checkConfig(sourceId: string): Promise<void>;
   /**
@@ -275,6 +295,11 @@ export interface UpdatesDriver extends Driver {
    * wrong. It changes only what the update has changed. `message` is for the history of Git.
    */
   takeBackUpdate(id: string, message: string): Promise<void>;
+  /**
+   * Takes over all versions that machines have built. From then on, they wait like those that somebody
+   * has proposed in Git, and accepting one writes it there.
+   */
+  offerBuilt?(versions: BuiltVersion[]): void;
   /** Plain text. */
   updateNotes(id: string): string | undefined;
   /** In the same order. */

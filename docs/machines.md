@@ -150,6 +150,8 @@ These are about apps. Each names the app by its folder in the config repo:
 | `undo-app`     | The id of an earlier state that it has reported, the version that the person saw | Goes back to it, with the data                                                                                                                                     |
 | `remove-app`   | Whether to keep the data, the version that the person saw                        | Takes the app off the machine                                                                                                                                      |
 | `run-job`      | The name of an automation                                                        | Runs it, and waits for its end                                                                                                                                     |
+| `stop-job`     | The same                                                                         | Ends its run early                                                                                                                                                 |
+| `read-job-log` | The same                                                                         | Sends the end of its log, without the values of `secrets.env`                                                                                                      |
 | `follow-logs`  | A service, how many lines                                                        | Sends the last lines and then each new one, until the den sends `stop-logs`                                                                                        |
 | `seal-secrets` | A commit, names and values                                                       | Encrypts the values into the `secrets.env` of that commit, or into a new one, and sends back the encrypted file                                                    |
 
@@ -203,7 +205,7 @@ Every 30 seconds, it also sends how much memory and processor each app needs.
 
 Logs share the line with everything else. The agent waits when the line is full, and drops the oldest lines when more than 2 MB wait. The reader sees how many are missing.
 
-The agent runs the automations of `app.toml` itself, by the clock of the machine, so they also run while the den is away. One that can't start, because the app or the machine is just being changed, is tried again for an hour.
+The agent runs the automations of `app.toml` itself, by the clock of the machine, so they also run while the den is away. One that can't start, because the app or the machine is just being changed, is tried again for an hour. Every 15 minutes, it also asks the repos that automations wait for.
 
 ### Reports about the machine itself
 

@@ -90,11 +90,17 @@ class TestStore extends Store {
 
 /** Finds GitHub elsewhere, for the repo that the den or setup has named. */
 const gitAt = process.env.GIT_AT;
+/** The same for the projects whose images are built here. Each one is a folder. */
+const projectsAt = process.env.PROJECTS_AT;
+const isMoved = gitAt !== undefined || projectsAt !== undefined;
 const runGit: Run = (command, options = {}) => {
-  const move = (text: string) => text.replaceAll("https://github.com", gitAt!);
+  const move = (text: string) =>
+    text
+      .replaceAll("https://github.com", gitAt ?? "https://github.com")
+      .replaceAll("https://git.example.com", projectsAt ?? "/nowhere");
   const environment = Object.entries({
     ...options.environment,
-    GIT_ALLOW_PROTOCOL: "http",
+    GIT_ALLOW_PROTOCOL: "http:file",
   }).map(([name, value]) => [name, move(value)]);
   return run(command[0] === "git" ? command.map(move) : command, {
     ...options,
@@ -125,7 +131,7 @@ const options: Partial<EngineOptions> =
         run: async (command, options) =>
           command[0] === "sync"
             ? { code: 0, out: "", error: "" }
-            : await (gitAt ? runGit : run)(command, options),
+            : await (isMoved ? runGit : run)(command, options),
         firewall: { open: async () => {} },
         // Nothing listens there.
         traefik: { host: "127.0.0.1", port: 9 },
@@ -221,7 +227,7 @@ await runAgent(
     architecture: "x64",
     makeEngine: (machine) => (repo) =>
       createAppEngine({
-        ...(gitAt && { run: runGit }),
+        ...(isMoved && { run: runGit }),
         ...{ machine, repo: gitAt ? repo : { url: repoUrl }, root: folder },
         ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, ...options },
       }),
@@ -261,7 +267,7 @@ await runAgent(
       writeFileSync(inFolder("connected"), address === undefined ? "" : "yes"),
     timing: {
       connection: { firstWaitMs: 50, longestWaitMs: 100, refusedMs: 300 },
-      apps: { tellMs: 20 },
+      apps: { tellMs: 20, ...(projectsAt && { watchMs: 200 }) },
       ...{ usageMs: 200, disksMs: 50, holdMs: 100 },
     },
   },

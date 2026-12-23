@@ -26,7 +26,7 @@ export const socketIn = (runtimeFolder: string) =>
 /** What the command line may ask for. It gets the same checks and the same turn as the den. */
 const allowed: RequestKind[] = [
   ...(["check-apps", "deploy", "app-action"] as const),
-  ...(["undo-app", "remove-app", "run-job"] as const),
+  ...(["undo-app", "remove-app", "run-job", "stop-job"] as const),
   ...(["apply-machine", "control-vm"] as const),
   ...(["back-up", "stop-backup", "check-backups"] as const),
   ...(["test-restore", "restore-app", "restore-files"] as const),
