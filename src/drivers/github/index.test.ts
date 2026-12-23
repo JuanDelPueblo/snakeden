@@ -36,7 +36,10 @@ afterEach(async () => {
 });
 
 /** Starts a den's driver. A second one with the same database is the den after a restart. */
-function startDriver(options: { token?: string; bot?: string } = {}) {
+function startDriver(
+  options: { token?: string; bot?: string } = {},
+  readEvery?: number,
+) {
   const driver = githubDriver(
     {
       repo,
@@ -47,6 +50,7 @@ function startDriver(options: { token?: string; bot?: string } = {}) {
       ...options,
     },
     5,
+    readEvery,
   );
   const state: DriverUpdate = {};
   const stop = new AbortController();
@@ -731,4 +735,18 @@ test("a den that ended while it wrote a build into Git finds out how it went", a
   github.intercept(() => undefined);
   const next = startDriver();
   await next.until(([one]) => one?.accepted === true);
+});
+
+test("a look at GitHub in the middle doesn't make the den forget what it writes", async () => {
+  await withNotes();
+  const den = startDriver({}, 1);
+  den.driver.offerBuilt!([built("v1.1.0")]);
+  const [update] = await den.until((all) => all.length > 0);
+  github.intercept((name, go) =>
+    name.startsWith("PATCH /git/refs") ? Bun.sleep(100).then(go) : undefined,
+  );
+  await den.accept(update!.id, update!.commit);
+  expect(den.state.updates).toMatchObject([{ accepted: true }]);
+  await den.driver.takeBackUpdate(update!.id, "Go back");
+  expect(await github.file(notes)).toContain("local/notes:v1.0.0");
 });

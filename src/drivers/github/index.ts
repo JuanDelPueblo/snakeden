@@ -104,6 +104,8 @@ export function githubDriver(
   /** No pull request belongs to them. */
   const isBuilt = (id: string) => id.startsWith(`${repo}#built-`);
   let offers: BuiltVersion[] = [];
+  /** Those that are just being written into Git, so nobody has to find out how that went. */
+  const writing = new Set<string>();
   /** By id. */
   const built = () =>
     new Map(
@@ -265,6 +267,7 @@ export function githubDriver(
         else await settings.checkSaved(proposal);
         continue;
       }
+      if (writing.has(id)) continue;
       if (mergedAt === null && isBuilt(id)) {
         // The den ended before it knew whether Git has it.
         if (await isInGit(update)) accepted.merged(id);
@@ -366,6 +369,7 @@ export function githubDriver(
     if (!proposal || proposal.update.commit !== commit) throw newerVersion();
     const { update, images = [], app = "an app" } = proposal;
     progress.step("Accepting the new version");
+    writing.add(id);
     accepted.begin(proposal);
     try {
       const change = (text: string) => {
@@ -389,6 +393,8 @@ export function githubDriver(
       const isLost = error instanceof RequestError && error.isLost;
       if (!isLost) accepted.remove(id);
       throw error;
+    } finally {
+      writing.delete(id);
     }
     accepted.merged(id);
   }
