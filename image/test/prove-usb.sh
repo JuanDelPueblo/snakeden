@@ -29,18 +29,21 @@ on 'zpool create -R /mnt -O mountpoint=/tank -O xattr=sa -O acltype=posix tank /
 
 say "Bring the den and the service"
 on 'mkdir -p /var/lib/snakeden/bin /var/lib/snakeden/usb/tmp; cat > /var/lib/snakeden/bin/bun; chmod 700 /var/lib/snakeden/bin/bun; restorecon -R /var/lib/snakeden/bin' < "$(command -v bun)"
-tar --create --gzip --directory ../.. package.json tsconfig.json src node_modules | on 'tar --extract --gzip --directory /var/lib/snakeden/usb'
+tar --create --gzip --directory ../.. package.json tsconfig.json src templates node_modules | on 'tar --extract --gzip --directory /var/lib/snakeden/usb'
 
 say "Use the disks"
+# What SELinux has refused so far, each once. The start of the system has a few.
+refused() { on 'journalctl -b --no-pager -o cat | grep -aE "avc: +denied"' | sort --unique || true; }
+refused > "$WORK/refused-before"
 done=0
 on 'systemd-run --quiet --wait --pipe --unit usb -p UMask=0077 -p WorkingDirectory=/var/lib/snakeden/usb \
   -E HOME=/root -E TMPDIR=/var/lib/snakeden/usb/tmp -E USB_MONITOR=10.0.2.2:4445 -E USB_FOLDER=/mnt/tank/photos \
   /var/lib/snakeden/bin/bun test src/whole-system.usb-disk.test.ts 2>&1' | tee "$answers/usb.txt" || done=$?
 on 'dmesg | grep -iE "exfat|usb|sd[a-z]" | tail -100' > "$answers/usb-kernel.txt"
-denials
+refused | comm -13 "$WORK/refused-before" - | tee "$answers/usb-denials.txt"
 [ "$done" = 0 ] || fail "The tests with disks"
-grep -q ' 0 skip' "$answers/usb.txt" || ! grep -q ' skip' "$answers/usb.txt" || fail "Something was not tested"
-if grep -E 'dosfs_t|exfat|restic|bun|mount|snakeden' "$answers/denials.txt"; then fail "SELinux has refused something"; fi
+if grep -qE '[1-9][0-9]* skip' "$answers/usb.txt"; then fail "Something was not tested"; fi
+[ ! -s "$answers/usb-denials.txt" ] || fail "SELinux has refused something"
 result "A disk with exFAT is set up, pulled out, damaged and filled, and other files on it stay" yes
-result "What SELinux refused meanwhile" "$(grep -c 'avc:' "$answers/denials.txt" || true)"
+result "SELinux refused nothing meanwhile" "$(on getenforce)"
 vm_stop
