@@ -44,7 +44,7 @@ if [ -e /dev/disk/by-label/ANSWERS ]; then
 fi
 
 clear
-say 'This installs SnakeDen on one disk of this machine.' '' 'The disks:' ''
+say 'Install SnakeDen on a disk of this machine.' '' 'The disks:' ''
 stick="$(lsblk --noheadings --output PKNAME "$(realpath /dev/disk/by-label/SNAKEDEN 2> /dev/null)" 2> /dev/null | head -1)"
 disks=()
 while read -r disk; do
@@ -58,10 +58,10 @@ while read -r disk; do
   printf '  %2s  %-9s %-34s %s\n' "${#disks[@]}" "$(lsblk --nodeps --noheadings --output SIZE "$disk" | xargs)" \
     "$(lsblk --nodeps --noheadings --output MODEL,SERIAL "$disk" | xargs)" "$holds"
 done < <(lsblk --nodeps --noheadings --raw --output PATH,TYPE,RO | awk '$2 == "disk" && $3 == 0 && $1 !~ /zram|\/ram/ { print $1 }')
-[ "${#disks[@]}" -gt 0 ] || stop 'There is no disk to install on.'
+[ "${#disks[@]}" -gt 0 ] || stop 'This machine has no disk to install on.'
 say ''
 number="$(ask 'Number of the disk for the system:')"
-[[ "$number" =~ ^[0-9]+$ ]] && [ "$number" -ge 1 ] && [ "$number" -le "${#disks[@]}" ] || stop 'There is no disk with this number.'
+[[ "$number" =~ ^[0-9]+$ ]] && [ "$number" -ge 1 ] && [ "$number" -le "${#disks[@]}" ] || stop 'No disk has this number.'
 disk="${disks[$((number - 1))]}"
 options=(--disk "$disk")
 
@@ -72,17 +72,17 @@ else
   name="$(ask 'Name of this machine, such as "server":')"
   options+=(--name "$name")
   say '' 'Nobody can log in with a password. Who may log in needs an SSH key.' \
-    'This fetches your public keys from GitHub, or from another web address.'
+    'Your public keys come from GitHub, or from another web address.'
   user="$(ask 'Your name on GitHub, or the address:')"
   case "$user" in
     http://* | https://*) address="$user" ;;
     *)
-      [[ "$user" =~ ^[A-Za-z0-9-]+$ ]] || stop 'This is no name on GitHub.'
+      [[ "$user" =~ ^[A-Za-z0-9-]+$ ]] || stop 'GitHub has no names like this.'
       address="https://github.com/$user.keys"
       ;;
   esac
-  curl --fail --silent --show-error --location --max-time 30 --output "$keys" "$address" || stop 'There is no answer. Is the network cable in?'
-  ssh-keygen -l -f "$keys" 2> /dev/null || stop "There is no key at $address"
+  curl --fail --silent --show-error --location --max-time 30 --output "$keys" "$address" || stop 'No answer. Is the network cable in?'
+  ssh-keygen -l -f "$keys" 2> /dev/null || stop "No key is at $address"
   options+=(--key "$keys")
   if [ -n "$(wipefs --noheadings "$disk")" ]; then
     say '' "Everything on this disk will be lost:" "$(lsblk --output NAME,SIZE,FSTYPE,LABEL "$disk")" ''
@@ -91,7 +91,7 @@ else
   fi
 fi
 say ''
-"$install" --source "$source" --from "$target" "${options[@]}" || stop 'This did not work.'
+"$install" --source "$source" --from "$target" "${options[@]}" || stop 'The installation did not work.'
 say '' 'Take the stick out and press Enter. The machine then starts with SnakeDen.'
 read -r < /dev/tty
 systemctl reboot

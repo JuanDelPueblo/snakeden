@@ -19,9 +19,9 @@ fail() { echo "$*" >&2; exit 1; }
 host=/proc/1/root
 in_host() { nsenter --target 1 --mount --uts --ipc --net --pid -- "$@"; }
 
-[ -d "$host/run/systemd/system" ] || fail "This needs --privileged and --pid=host, and a machine with systemd"
+[ -d "$host/run/systemd/system" ] || fail "Add --privileged and --pid=host. The machine has to run systemd"
 version="$(in_host systemctl --version | awk 'NR == 1 { print $2 }')"
-[ "$version" -ge 254 ] || fail "This Linux is too old for this: it has systemd $version, and this needs 254"
+[ "$version" -ge 254 ] || fail "This Linux is too old: its systemd is $version, and 254 is needed"
 # Many rented machines let nobody in as root: before each key stands a command that only says so. SSH takes
 # the first line with a key, so these lines must not come along. Of the others, one must work without limits.
 keys="$(mktemp)"
@@ -32,14 +32,14 @@ while read -r line; do
 done < "$keys"
 [ -n "$usable" ] ||
   fail "Nobody may log in as root with a key on this machine. Put your public key on a line of its own into /root/.ssh/authorized_keys"
-[ "$(awk '$1 == "MemAvailable:" { print int($2 / 1024) }' /proc/meminfo)" -ge 1400 ] || fail "This needs 1400 MiB of free memory"
+[ "$(awk '$1 == "MemAvailable:" { print int($2 / 1024) }' /proc/meminfo)" -ge 1400 ] || fail "The machine needs 1400 MiB of free memory"
 
 name="$(in_host hostname --short | tr '[:upper:]' '[:lower:]')"
 from=ghcr.io/juandelpueblo/snakeden-os:stable
 disk=''; rescue=''; options=()
 while [ $# -gt 0 ]; do
   if [ "$1" = --rescue ]; then rescue=yes; shift; continue; fi
-  [ $# -ge 2 ] || fail "There is no value for $1"
+  [ $# -ge 2 ] || fail "$1 needs a value"
   case "$1" in
     --disk) disk="$2" ;;
     --name) name="$2" ;;
@@ -53,18 +53,18 @@ done
 in_host test -b "$disk" || fail "$disk is no disk"
 
 # From here to the restart, everything is checked that would otherwise go wrong when nobody can help any more.
-[[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail "This is no name for a machine: $name. Give it one with --name"
+[[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail "A machine can't be called $name. Give it another name with --name"
 if [ "$(in_host lsblk --nodeps --noheadings --output TYPE "$disk")" != disk ] ||
   in_host lsblk --noheadings --raw --output TYPE "$disk" | grep --quiet --invert-match --extended-regexp '^(disk|part)$'; then
   in_host lsblk --output NAME,TYPE,SIZE,MOUNTPOINTS "$disk" >&2
-  fail "$disk is no whole disk, or it belongs to a RAID, to LVM or to an encrypted disk. This cannot replace such a system"
+  fail "$disk is no whole disk, or it belongs to a RAID, to LVM or to an encrypted disk. Such a system can't be replaced here"
 fi
 system="$(in_host findmnt --noheadings --output SOURCE / | sed 's/\[.*//')"
 [ -n "$rescue" ] || in_host lsblk --inverse --noheadings --raw --output PATH "$system" 2> /dev/null | grep --quiet --line-regexp --fixed-strings "$(in_host realpath "$disk")" ||
   fail "The system that runs now is on $system and not on $disk. If this is a rescue system, add --rescue. For another disk of a system that stays, use /usr/libexec/snakeden/install"
 card="$(in_host ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')"
 [ -n "$card" ] || fail "This machine has no way to the internet with IPv4"
-[ -e "/sys/class/net/$card/device" ] || fail "The network goes through $card, which is no network card but something like a VLAN or a bond. This cannot take it over"
+[ -e "/sys/class/net/$card/device" ] || fail "The network goes through $card, which is no network card but something like a VLAN or a bond. Such a connection can't be taken over"
 cp --recursive "$host/etc/containers/registries.conf.d/." /etc/containers/registries.conf.d/ 2> /dev/null || true
 skopeo inspect --no-tags "docker://$from" > /dev/null || fail "The image $from cannot be fetched from here"
 
@@ -81,7 +81,7 @@ mksquashfs / "$memory/system.squashfs" -quiet -no-progress -comp zstd -one-file-
   -wildcards -e 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*' 'var/lib/containers/*' \
   'sysroot/*' 'usr/lib/firmware/*' 'usr/lib/modules/*' 'usr/share/doc/*' 'usr/share/man/*' 'usr/share/locale/*' \
   'usr/share/selinux/*' 'usr/libexec/incus/*' 'usr/libexec/qemu*' 'usr/bin/docker*' 'usr/bin/containerd*' > /dev/null
-echo "It takes $(($(stat --format %s "$memory/system.squashfs") / 1000000)) MB"
+echo "The small system takes $(($(stat --format %s "$memory/system.squashfs") / 1000000)) MB"
 
 # The kernel goes on, and finds no modules later.
 for module in loop squashfs overlay btrfs ext4 vfat nls_cp437 nls_ascii nls_iso8859-1; do in_host modprobe "$module" 2> /dev/null || true; done

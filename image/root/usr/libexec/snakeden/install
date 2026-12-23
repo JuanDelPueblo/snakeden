@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
     --keep) keep=yes; shift; continue ;;
     --erase) erase=yes; shift; continue ;;
   esac
-  [ $# -ge 2 ] || fail "There is no value for $1"
+  [ $# -ge 2 ] || fail "$1 needs a value"
   case "$1" in
     --disk) disk="$2" ;;
     --key) key="$2" ;;
@@ -58,7 +58,7 @@ if lsblk --noheadings --raw --output TYPE "$disk" | grep --quiet --invert-match 
 fi
 # A container sees only its own mounts. Those of the machine are with its first process.
 if [ -e /run/.containerenv ] || [ -e /.dockerenv ]; then
-  [ "$(readlink /proc/1/ns/mnt)" != "$(readlink /proc/self/ns/mnt)" ] || fail "This needs --pid=host, to see whether the disk is in use"
+  [ "$(readlink /proc/1/ns/mnt)" != "$(readlink /proc/self/ns/mnt)" ] || fail "Add --pid=host, which is needed to see whether the disk is in use"
 fi
 # alone PATH: whether nothing else uses this. The kernel knows, also about swap, an open pool and other containers.
 # udev may look at a disk for a moment. Opened for writing, it would look again and hide the partitions meanwhile.
@@ -74,8 +74,8 @@ while read -r path; do
   if grep --quiet --line-regexp --fixed-strings "$path" <<< "$mounted"; then fail "$disk is in use: $path is mounted"; fi
   alone "$path" || fail "$disk is in use: something has opened $path"
 done < <(lsblk --noheadings --raw --output PATH "$disk")
-[ -z "$name" ] || [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail "This is no name for a machine: $name"
-[ -z "$key" ] || ssh-keygen -l -f "$key" > /dev/null || fail "There is no key in $key"
+[ -z "$name" ] || [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail "A machine can't be called $name"
+[ -z "$key" ] || ssh-keygen -l -f "$key" > /dev/null || fail "$key has no key in it"
 if [ -n "$key" ] && grep --quiet 'PRIVATE KEY' "$key"; then fail "$key is the private key. Name the public one, which ends with .pub"; fi
 
 # part NAME: the partition with this name on this disk. In a container, only blkid
@@ -111,10 +111,10 @@ last_system() {
 
 if [ -n "$keep" ]; then
   for wanted in snakeden-efi snakeden-boot snakeden-system; do
-    [ -b "$(part "$wanted")" ] || fail "There is no SnakeDen on $disk"
+    [ -b "$(part "$wanted")" ] || fail "$disk has no SnakeDen on it"
   done
   mount --options subvolid=5 "$(part snakeden-system)" "$top"
-  [ -d "$top/snakeden" ] || fail "There is no data of SnakeDen on $disk"
+  [ -d "$top/snakeden" ] || fail "$disk has no data of SnakeDen on it"
 
   # What makes this machine itself. It is saved first and deleted last, so that
   # this can start again when it was interrupted.
@@ -149,7 +149,7 @@ else
   [ -n "$key" ] || fail "Name the key that may log in with --key"
   if [ -z "$erase" ] && [ -n "$(wipefs --noheadings "$disk")" ]; then
     lsblk --output NAME,SIZE,FSTYPE,LABEL "$disk" >&2
-    fail "There is something on $disk. To lose it, add --erase. To keep the data of SnakeDen, add --keep"
+    fail "$disk isn't empty. To lose what is on it, add --erase. To keep the data of SnakeDen, add --keep"
   fi
   lsblk --noheadings --raw --output PATH "$disk" | tac | xargs --max-args 1 wipefs --all --quiet
   sfdisk --quiet --wipe always --label gpt "$disk" <<'PARTS'
