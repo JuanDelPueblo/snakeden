@@ -104,9 +104,10 @@ YAML
   for _ in $(seq 50); do headscale users create owner > /dev/null 2>&1 && break; sleep 0.3; done
 
   mkdir -p "$WORK/phone"
-  in_phone env SSL_CERT_FILE="$world/trust.pem" "$WORK/programs/tailscaled" --statedir="$WORK/phone" --socket="$WORK/phone/socket" > "$WORK/phone.log" 2>&1 &
+  # Over D-Bus, it would reach the name service of this computer and change that.
+  in_phone env SSL_CERT_FILE="$world/trust.pem" DBUS_SYSTEM_BUS_ADDRESS=unix:path=/dev/null "$WORK/programs/tailscaled" --statedir="$WORK/phone" --socket="$WORK/phone/socket" > "$WORK/phone.log" 2>&1 &
   sleep 2
-  phone_tailscale up > "$WORK/phone/up" 2>&1 &
+  phone_tailscale up --accept-dns=false > "$WORK/phone/up" 2>&1 &
   sign_in "$WORK/phone/up"
   for _ in $(seq 60); do phone_tailscale ip -4 > /dev/null 2>&1 && return; sleep 1; done
   cat "$WORK/phone.log" "$WORK/headscale.log"; fail "The phone is not in Tailscale"

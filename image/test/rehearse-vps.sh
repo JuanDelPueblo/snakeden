@@ -67,15 +67,12 @@ apps_run() {
 
 make_images() {
   say "Build the den and a pretended app of notes"
-  for version in 0.1.1 0.1.2; do
-    sudo docker build --quiet --build-arg "SNAKEDEN_VERSION=$version" --tag "$registry/snakeden:$version" "$top" > /dev/null
-    sudo docker push --quiet "$registry/snakeden:$version"
-  done
+  sudo docker build --quiet --build-arg SNAKEDEN_VERSION=0.1.1 --tag "$registry/snakeden:0.1.1" "$top" > /dev/null
+  sudo docker push --quiet "$registry/snakeden:0.1.1"
   for version in 1 2 3; do
     sudo docker build --quiet --build-arg "VERSION=$version" --tag "$registry/pretend-notes:v1.$((version - 1)).0" "$here/notes" > /dev/null
     sudo docker push --quiet "$registry/pretend-notes:v1.$((version - 1)).0"
   done
-  digest() { skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$registry/$1"; }
 }
 # published VERSION: what the server gets as the newest system.
 published() { skopeo copy --quiet --src-tls-verify=false --dest-tls-verify=false "docker://$REGISTRY/$NAME:$1" "docker://$registry/snakeden-os:stable"; }
@@ -334,7 +331,9 @@ fetch_programs
 curl -fsSL --retry 5 -o "$WORK/debian.qcow2" "$debian"
 echo "$debian_sum  $WORK/debian.qcow2" | sha512sum --check
 make_images
-network; start_world; write_repo
+say "Start the networks"; network
+say "Start the pretended internet and the phone"; start_world
+write_repo
 published first
 make_rescue
 
