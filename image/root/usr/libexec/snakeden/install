@@ -74,7 +74,7 @@ while read -r path; do
   if grep --quiet --line-regexp --fixed-strings "$path" <<< "$mounted"; then fail "$disk is in use: $path is mounted"; fi
   alone "$path" || fail "$disk is in use: something has opened $path"
 done < <(lsblk --noheadings --raw --output PATH "$disk")
-[ -z "$name" ] || [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail "A machine can't be called $name"
+[ -z "$name" ] || [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail "\"$name\" can't be the name of a machine. Use small letters, digits and dashes"
 [ -z "$key" ] || ssh-keygen -l -f "$key" > /dev/null || fail "$key has no key in it"
 if [ -n "$key" ] && grep --quiet 'PRIVATE KEY' "$key"; then fail "$key is the private key. Name the public one, which ends with .pub"; fi
 

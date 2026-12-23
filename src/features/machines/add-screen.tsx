@@ -161,7 +161,7 @@ function SetUpMachine({ id }: { id: string }) {
         />
       ) : (
         <Card className="flex flex-col items-start gap-3 p-4">
-          <p>Takes one command on the machine.</p>
+          <p>Run one command on the machine.</p>
           <Button
             disabled={pending}
             focusableWhenDisabled

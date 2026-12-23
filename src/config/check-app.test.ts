@@ -648,7 +648,7 @@ test("a build only has its own image, a repo on the internet and paths in it", (
   expect(change('"local/app"', '"local/other"')).toContain(
     "has to begin with local/app",
   );
-  expect(change('"local/app"', '"example/app"')).toContain("Begin with");
+  expect(change('"local/app"', '"example/app"')).toContain('Write "local/"');
   expect(change("https://", "http://")).toContain('"repo" isn\'t right');
   expect(change('ref = "newest tag"', "")).toContain('"ref" is missing');
   for (const more of ['context = "../x"', 'dockerfile = "/etc/passwd"']) {

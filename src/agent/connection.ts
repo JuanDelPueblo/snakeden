@@ -145,7 +145,7 @@ export function openLine(options: {
       !verifyText(denKey, text, answer.signature)
     ) {
       throw new LineProblem(
-        `The den at ${address} has another key than the den of this machine.`,
+        `The server at ${address} isn't the den of this machine. Its key is different.`,
       );
     }
     clearTimeout(timer);

@@ -356,6 +356,15 @@ test("passes on why it failed, but no details of a surprise", async () => {
   jobs.add("two", update, false);
   await runJob("two", { jobs, machine });
   expect(jobs.read("two")?.problem).toContain("unexpected");
+  // The text sends people to the log, so the log has to have it.
+  expect(error).toHaveBeenCalledTimes(1);
+  updater.install = async () => {
+    throw new AgentProblem("");
+  };
+  jobs.add("three", update, false);
+  await runJob("three", { jobs, machine });
+  expect(jobs.read("three")?.problem).toContain("unexpected");
+  expect(error).toHaveBeenCalledTimes(2);
   error.mockRestore();
 });
 

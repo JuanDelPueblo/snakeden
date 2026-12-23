@@ -820,7 +820,9 @@ class Turns {
 }
 
 function problemOf(error: unknown): string {
-  if (error instanceof AgentProblem) return error.message;
+  if (error instanceof AgentProblem && error.message !== "") {
+    return error.message;
+  }
   console.error(error);
   return "Something unexpected went wrong. The log of the machine has the details.";
 }

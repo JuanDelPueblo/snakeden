@@ -59,7 +59,7 @@ export class Topics {
     const { driver } = this.need();
     if (name === "") throw new Problem("Type the name of a topic.", 400);
     if (this.names().includes(name)) {
-      throw new Problem(`SnakeDen follows ${name} already.`, 409);
+      throw new Problem(`The topic "${name}" is in SnakeDen already.`, 409);
     }
     await driver.checkTopic(name);
     this.change(() => this.insert(name));
@@ -82,7 +82,7 @@ export class Topics {
   async sendTest(name: string): Promise<boolean> {
     const { driver } = this.need();
     if (!this.names().includes(name)) {
-      throw new Problem(`SnakeDen doesn't follow ${name} anymore.`, 404);
+      throw new Problem(`The topic "${name}" isn't in SnakeDen anymore.`, 404);
     }
     return await driver.sendTest(name);
   }

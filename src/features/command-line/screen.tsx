@@ -364,6 +364,8 @@ function KeyRow({
           onClick={() =>
             confirm({
               title: `Remove the key of ${name}?`,
+              description:
+                "The computer can't use SnakeDen until you log in there again.",
               action: "Remove key",
               destructive: true,
               async run() {

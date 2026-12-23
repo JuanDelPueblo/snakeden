@@ -136,7 +136,7 @@ You need this key when you install the machine again. Nobody can make it a secon
 Setup shows what it's going to do:
 
 ```
-Setup does this now:
+Setup will do this:
 - Set the time zone to Europe/Berlin
 - Keep the key for secrets on this machine
 - Add .sops.yaml to your-name/homelab-config

@@ -82,7 +82,7 @@ else
       ;;
   esac
   curl --fail --silent --show-error --location --max-time 30 --output "$keys" "$address" || stop 'No answer. Is the network cable in?'
-  ssh-keygen -l -f "$keys" 2> /dev/null || stop "No key is at $address"
+  ssh-keygen -l -f "$keys" 2> /dev/null || stop "No SSH key was found at $address"
   options+=(--key "$keys")
   if [ -n "$(wipefs --noheadings "$disk")" ]; then
     say '' "Everything on this disk will be lost:" "$(lsblk --output NAME,SIZE,FSTYPE,LABEL "$disk")" ''

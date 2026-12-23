@@ -40,7 +40,7 @@ export function ItemsCard({
   // More than that would leave no room for the names.
   const hasColumns = targets.length > 0 && targets.length <= 3;
   return (
-    <SectionCard title="Backed up" whose={whose} padded={false}>
+    <SectionCard title="Apps and data" whose={whose} padded={false}>
       {items.length === 0 && <EmptyState title="Nothing to back up yet" />}
       {hasColumns && (
         <div

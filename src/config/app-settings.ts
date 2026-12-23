@@ -112,7 +112,7 @@ function readOwner(text: string): Owner {
 const imageRule = {
   is: (image: string) =>
     /^local(\/[a-z0-9]+(-[a-z0-9]+)*){1,2}$/.test(image) && image.length <= 100,
-  hint: 'Begin with "local/" and the name of the app, and leave out the version, such as "local/notes" or "local/notes/worker".',
+  hint: 'Write "local/" and the name of the app, without a version, such as "local/notes" or "local/notes/worker".',
 };
 const inRepoRule = {
   is: (path: string) =>

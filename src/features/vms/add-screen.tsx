@@ -186,7 +186,7 @@ function NewVm({
         ) : (
           <Field
             label="ISO file"
-            hint="Only for installers that work as text. SnakeDen can't show pictures."
+            hint="The installer has to run in text mode. SnakeDen can't show a graphical one."
           >
             {(props) => (
               <Select {...props} value={iso} onChange={setIso}>

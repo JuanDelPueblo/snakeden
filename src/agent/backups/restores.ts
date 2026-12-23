@@ -306,7 +306,7 @@ export class Restores {
       const difference = isWhole
         ? compare(content, found)
         : found.files !== paths.length
-          ? `${found.files} files came back, and the backup has ${paths.length}.`
+          ? `Only ${found.files} of the ${paths.length} files in the sample came back.`
           : undefined;
       if (difference) throw new BackupProblem(difference);
       const message = isWhole

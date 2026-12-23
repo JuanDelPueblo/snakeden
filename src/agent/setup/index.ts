@@ -149,7 +149,7 @@ are kept in a file that only root can read, and deleted at the end.`,
 
   const sentences = await plan(work.steps);
   if (sentences.length > 0) {
-    say(`\nSetup does this now:\n${listOf(sentences)}`);
+    say(`\nSetup will do this:\n${listOf(sentences)}`);
     if (options.ask && !options.yes) {
       const answer = await options.ask("\nBegin? [yes]:");
       if (!/^(y(es)?)?$/i.test(answer.trim())) {
@@ -518,7 +518,7 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
       steps.push(dnsStep(cloudflare, name, asking.address));
     } else {
       say(
-        `Setup can't change the DNS record of ${name}, which has to lead to ${asking.address}.`,
+        `Setup can't change the DNS record of ${name}. Make sure that it leads to ${asking.address}.`,
       );
     }
     steps.push(
@@ -664,7 +664,7 @@ async function replaceEnded(
 const askCommand = ({ answers }: Asking, machine: string) =>
   answers.need("SNAKEDEN_COMMAND", {
     before: `The SnakeDen of this machine runs somewhere else, and has to accept it again. Open it there, go to
-"Machines", then "${machine}", and choose "Set up again". Paste the command from there here.`,
+"Machines", then "${machine}", and choose "Set up again". Copy the command that it shows, and paste it here.`,
   });
 
 function joinStep(

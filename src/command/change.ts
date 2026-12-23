@@ -154,7 +154,7 @@ export async function updateApp(
       terminal.error(`${service}: ${from} -> ${to}`);
     }
     if (next?.major) {
-      terminal.error("This major version can change how the app works.");
+      terminal.error("A major version can change how the app works.");
     }
     if (next?.unsure) {
       terminal.error(aboutUnsure(next.why));

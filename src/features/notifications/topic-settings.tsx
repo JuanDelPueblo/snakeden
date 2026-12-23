@@ -163,7 +163,7 @@ function TopicRow({
 
   const remove = () =>
     confirm({
-      title: `Remove the topic ${name}?`,
+      title: `Remove the topic "${name}"?`,
       action: "Remove topic",
       destructive: true,
       run: async () =>

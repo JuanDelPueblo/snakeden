@@ -303,7 +303,7 @@ export function planInstall(
     if (written === undefined || accessOf(written, context) !== access) {
       wrong(
         "access",
-        "Only traefik.yaml can set that. Choose Everyone, and change the file after the install.",
+        "Only traefik.yaml can set that. Choose Everyone, and change traefik.yaml in the settings of the app right after the install.",
       );
       return { mistakes };
     }

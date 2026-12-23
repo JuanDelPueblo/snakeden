@@ -27,7 +27,7 @@ export function EarlierCard({ app }: { app: App }) {
   function ask({ id, at }: EarlierState) {
     confirm({
       title: `Take ${app.name} back to ${formatDate(at)}?`,
-      description: `The app gets its version and its data from then. Everything saved since is gone, but you can come back to now in the same way.`,
+      description: `The app gets its version and its data from then. Everything saved since then is gone from the app, but you can come back to now in the same way.`,
       action: "Go back",
       destructive: true,
       run: () => send("/api/apps/undo", { id: app.id, earlier: id, installed }),

@@ -279,7 +279,9 @@ export class Runner {
 
   /** The words for a person, without any secret of the app. */
   explain(app: string, error: unknown): string {
-    if (!(error instanceof AppProblem) && !(error instanceof DockerError)) {
+    const isKnown = error instanceof AppProblem || error instanceof DockerError;
+    // One without words would leave nothing to look at, so the log gets it too.
+    if (!isKnown || error.message === "") {
       console.error(`${app}:`, error);
       return "Something unexpected went wrong. The log of the machine has the details.";
     }

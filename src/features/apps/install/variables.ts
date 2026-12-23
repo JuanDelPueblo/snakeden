@@ -136,7 +136,7 @@ export function readEnv(text: string): EnvFile {
       const after = source.indexOf("\n", close);
       const rest = source.slice(close + 1, after < 0 ? undefined : after);
       if (!/^\s*(#.*)?$/.test(rest)) {
-        return wrong(`Something is behind the quotes of ${name}.`);
+        return wrong(`The value of ${name} goes on after its closing quote.`);
       }
       const plain = inside.replaceAll(`\\${quote}`, quote);
       value = quote === "'" ? plain : expand(readEscapes(plain));

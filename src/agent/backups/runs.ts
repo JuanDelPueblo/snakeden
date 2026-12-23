@@ -183,7 +183,7 @@ async function saveOne(
       const text = shorten(problems.slice(0, 3).join(" "), 500);
       problem = `Some files couldn't be read. ${text}`;
     } else if (files !== wanted) {
-      problem = `${files} files were saved, and the app or folder has ${wanted}.`;
+      problem = `${files} files were saved, but there should be ${wanted}.`;
     } else {
       ({ problem } = frozen);
     }

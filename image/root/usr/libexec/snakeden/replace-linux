@@ -53,7 +53,7 @@ done
 in_host test -b "$disk" || fail "$disk is no disk"
 
 # From here to the restart, everything is checked that would otherwise go wrong when nobody can help any more.
-[[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail "A machine can't be called $name. Give it another name with --name"
+[[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail "\"$name\" can't be the name of a machine. Use small letters, digits and dashes, with --name"
 if [ "$(in_host lsblk --nodeps --noheadings --output TYPE "$disk")" != disk ] ||
   in_host lsblk --noheadings --raw --output TYPE "$disk" | grep --quiet --invert-match --extended-regexp '^(disk|part)$'; then
   in_host lsblk --output NAME,TYPE,SIZE,MOUNTPOINTS "$disk" >&2

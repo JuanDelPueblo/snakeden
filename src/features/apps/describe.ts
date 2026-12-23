@@ -70,7 +70,7 @@ function describeUpdate(update: AppUpdate): string | undefined {
       ? `From ${change.from} to ${change.to}.`
       : `${changes.map(({ service, to }) => `${service} to ${to}`).join(", ")}.`;
   if (major) {
-    return `${step} This major version can change how the app works.`;
+    return `${step} A major version can change how the app works.`;
   }
   return unsure ? `${step} ${aboutUnsure(why)}` : step;
 }

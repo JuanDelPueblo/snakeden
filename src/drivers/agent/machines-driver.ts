@@ -18,7 +18,11 @@ import { vmIdOf } from "./own.ts";
 import type { Pace } from "./pace.ts";
 
 const inGit = ({ machine, repo }: Place, path: string) => {
-  if (!repo) throw new Problem("Connect SnakeDen to GitHub first.", 409);
+  if (!repo)
+    throw new Problem(
+      "Set GITHUB_REPO and GITHUB_TOKEN for SnakeDen first.",
+      409,
+    );
   return gitFile(repo, "main", `${machine.id}/${path}`);
 };
 export const machineFile = (place: Place) => inGit(place, "machine.toml");

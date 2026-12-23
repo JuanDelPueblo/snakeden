@@ -229,7 +229,7 @@ while True:
     const { apps } = await lab.backups.restoreMachine("Vault");
     expect(apps).toMatchObject([{ app: "wiki", outcome: "incomplete" }]);
     const [, accepts] = /^(.*) Restore it only/.exec(apps[0]!.message!)!;
-    expect(accepts).toMatch(/^\d+ bytes came back, and the backup has \d+\.$/);
+    expect(accepts).toMatch(/^Only \d+ of \d+ bytes are there\.$/);
     const from = { target: "Vault", backup };
     await expect(
       lab.backups.restoreApp({ ...from, accepts: "Whatever." }),
