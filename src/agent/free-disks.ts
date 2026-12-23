@@ -4,6 +4,8 @@ import type { Run } from "./run.ts";
 export type FreeDisk = { uuid: string; name: string; sizeBytes: number };
 
 type Entry = {
+  /** Such as "disk", "part" or "rom". */
+  type?: string | null;
   uuid?: string | null;
   fstype?: string | null;
   label?: string | null;
@@ -26,15 +28,64 @@ export const usable = ["ext3", "ext4", "xfs", "btrfs", "exfat"];
 const forStarting = ["c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0xef"];
 const command = [
   ...["lsblk", "--json", "--bytes", "--output"],
-  "NAME,UUID,FSTYPE,LABEL,MODEL,SIZE,HOTPLUG,RM,TRAN,PARTTYPE,MOUNTPOINTS",
+  "NAME,TYPE,UUID,FSTYPE,LABEL,MODEL,SIZE,HOTPLUG,RM,TRAN,PARTTYPE,MOUNTPOINTS",
 ];
 
 export async function readFreeDisks(run: Run): Promise<FreeDisk[]> {
+  const all = await readPluggedIn(run);
+  return all.flatMap(({ uuid, name, sizeBytes, format, isMounted }) =>
+    uuid && usable.includes(format ?? "") && !isMounted
+      ? [{ uuid, name, sizeBytes }]
+      : [],
+  );
+}
+
+/** A file system on a disk that somebody has plugged in, or the disk itself when it has none at all. */
+export type PluggedIn = {
+  uuid?: string;
+  name: string;
+  sizeBytes: number;
+  /** Such as "exfat". */
+  format?: string;
+  isMounted: boolean;
+  /** The machine itself runs from this disk. */
+  isOfSystem: boolean;
+};
+
+export async function readPluggedIn(run: Run): Promise<PluggedIn[]> {
   const { code, out, error } = await run(command, { timeoutMs: 20_000 });
   if (code !== 0) throw new Error(`lsblk failed: ${error}`);
   const { blockdevices } = JSON.parse(out) as { blockdevices: Entry[] };
-  return blockdevices.flatMap((entry) => freeIn(entry, entry));
+  // Drives for DVDs and empty readers for cards aren't disks.
+  const isDisk = ({ type, size }: Entry) =>
+    type !== "rom" && String(size) !== "0";
+  return blockdevices.filter(isDisk).flatMap((disk) => {
+    const all = withParts(disk);
+    const isOfSystem = all.some(({ mountpoints = [] }) =>
+      mountpoints.some((place) => place && ofSystem.includes(place)),
+    );
+    const formatted = all.filter(
+      ({ fstype, parttype }) => fstype && !forStarting.includes(parttype ?? ""),
+    );
+    return (formatted.length > 0 ? formatted : [disk])
+      .filter((entry) => isPluggedIn(entry) || isPluggedIn(disk))
+      .map(({ uuid, fstype, label, size, mountpoints = [] }) => ({
+        ...(uuid && { uuid }),
+        ...(fstype && { format: fstype }),
+        name: label?.trim() || disk.model?.trim() || "Disk without a name",
+        sizeBytes: Number(size) || 0,
+        isMounted: mountpoints.some(Boolean),
+        isOfSystem,
+      }));
+  });
 }
+
+const ofSystem = ["/", "/boot", "/etc", "/sysroot", "/usr", "/var"];
+
+const withParts = (entry: Entry): Entry[] => [
+  entry,
+  ...(entry.children ?? []).flatMap(withParts),
+];
 
 /**
  * The other disks belong to the machine. HOTPLUG alone isn't enough, because it comes from the firmware
@@ -43,17 +94,3 @@ export async function readFreeDisks(run: Run): Promise<FreeDisk[]> {
 const isPluggedIn = ({ hotplug, rm, tran }: Entry) =>
   // Some versions write this as "1".
   [hotplug, rm].some((one) => one === true || one === "1") || tran === "usb";
-
-function freeIn(entry: Entry, disk: Entry): FreeDisk[] {
-  const { uuid, fstype, label, size, parttype, mountpoints = [] } = entry;
-  const below = (entry.children ?? []).flatMap((child) => freeIn(child, disk));
-  const isFree =
-    uuid &&
-    usable.includes(fstype ?? "") &&
-    !forStarting.includes(parttype ?? "") &&
-    (isPluggedIn(entry) || isPluggedIn(disk)) &&
-    mountpoints.every((place) => !place);
-  if (!isFree) return below;
-  const name = label?.trim() || disk.model?.trim() || "Disk without a name";
-  return [{ uuid, name, sizeBytes: Number(size) || 0 }, ...below];
-}
