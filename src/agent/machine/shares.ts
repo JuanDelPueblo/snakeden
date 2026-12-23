@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Machine, sharePasswordName } from "../../config/machine.ts";
+import {
+  type Machine,
+  sharePasswordName,
+  writersOf,
+} from "../../config/machine.ts";
 import type { Run } from "../run.ts";
 import { networkOf } from "./addresses.ts";
 import { type Dataset, datasetOf, gapIn } from "./datasets.ts";
@@ -60,7 +64,7 @@ export function sharesFile(
       return section(share.name, {
         path: share.path,
         "valid users": share.users.join(" ") || "nobody",
-        "read only": share.isWritable ? "no" : "yes",
+        ...rightsOf(share),
         "guest ok": "no",
         "hosts allow": ["127.0.0.1", ...clientsOf(share, machine), ...tailscale]
           .toSorted()
@@ -81,6 +85,18 @@ export function sharesFile(
   return [header, common, ...shares].join("\n");
 }
 
+function rightsOf(share: Share): Record<string, string> {
+  const writers = writersOf(share);
+  if (writers.length === share.users.length && writers.length > 0) {
+    return { "read only": "no" };
+  }
+  return {
+    "read only": "yes",
+    // These can write also then.
+    ...(writers.length > 0 && { "write list": writers.join(" ") }),
+  };
+}
+
 const section = (name: string, settings: Record<string, string>) =>
   [
     `[${name}]`,
@@ -96,6 +112,65 @@ function sharesIn(content: string): Map<string, string> {
     if (parts[i] !== "global") found.set(parts[i]!, parts[i + 1]!);
   }
   return found;
+}
+
+type Right = "read" | "write";
+
+/** What each user may do in a share, read from its text. */
+function rightsIn(text: string): Map<string, Right> {
+  const namesIn = (key: string) =>
+    new RegExp(`^  ${key} = (.*)$`, "m").exec(text)?.[1]?.split(" ") ?? [];
+  const isOpen = namesIn("read only")[0] === "no";
+  const writers = namesIn("write list");
+  return new Map(
+    namesIn("valid users")
+      .filter((user) => user !== "nobody")
+      .map((user) => [
+        user,
+        isOpen || writers.includes(user) ? "write" : "read",
+      ]),
+  );
+}
+
+/** Those whose rights aren't what they were, with what they are now. */
+function changedRights(before: string, after: string) {
+  const [old, next] = [rightsIn(before), rightsIn(after)];
+  return [...new Set([...old.keys(), ...next.keys()])].flatMap((user) =>
+    old.get(user) === next.get(user)
+      ? []
+      : [{ user, now: next.get(user), isNew: !old.has(user) }],
+  );
+}
+
+const describeRight = ({
+  user,
+  now,
+}: {
+  user: string;
+  now: Right | undefined;
+}) =>
+  now === undefined
+    ? `${user} can't open it anymore.`
+    : now === "write"
+      ? `${user} can change files.`
+      : `${user} can only read.`;
+
+/**
+ * Samba looks at the rights of somebody when they open a share, and not again for as long as they have it
+ * open. So whoever has other rights now has to open it again, which computers do by themselves.
+ */
+async function closeFor(user: string, share: string, run: Run): Promise<void> {
+  // "3158    sam    family    192.0.2.30 (ipv4:192.0.2.30:38252)    SMB3_11 …"
+  const command = ["smbstatus", "--processes", `--user=${user}`];
+  const answer = await ask(run, command);
+  const found = lines(answer).flatMap((line) => {
+    const [id = "", name] = line.trim().split(/\s+/);
+    return /^\d+$/.test(id) && name === user ? [id] : [];
+  });
+  // Without an answer, everybody has to open it again. That's better than one who can still write.
+  for (const one of answer === undefined ? ["smbd"] : found) {
+    await ask(run, ["smbcontrol", one, "close-share", share]);
+  }
 }
 
 export async function lookAtShares(
@@ -161,7 +236,12 @@ export async function lookAtShares(
       ...[...next.keys()]
         .filter((name) => !old.has(name))
         .map((name) => `${name} is added.`),
-      ...changed.map((name) => `${name} changes.`),
+      ...changed.map((name) =>
+        [
+          `${name} changes.`,
+          ...changedRights(old.get(name)!, next.get(name)!).map(describeRight),
+        ].join(" "),
+      ),
       ...gone.map((name) => `${name} is taken away. Its files stay.`),
     ];
     found.changes.push({
@@ -174,12 +254,18 @@ export async function lookAtShares(
           putFile(wanted);
           if (!isWanted || !(await service.isOn())) return;
           await service.reload();
+          // Its processes hear of that in any order, and one must not let somebody in by the old file.
+          await ask(run, ["smbcontrol", "smbd", "reload-config"]);
           // Whoever has it open keeps it otherwise.
           for (const name of gone) {
             await ask(run, ["smbcontrol", "smbd", "close-share", name]);
           }
           for (const name of changed) {
             await ask(run, ["smbcontrol", "smbd", "close-denied-share", name]);
+            const rights = changedRights(old.get(name)!, next.get(name)!);
+            for (const { user, isNew } of rights) {
+              if (!isNew) await closeFor(user, name, run);
+            }
           }
         });
       },

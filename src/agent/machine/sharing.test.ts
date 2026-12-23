@@ -67,6 +67,44 @@ test("a share is open for its users in the network of the machine", async () => 
   );
 });
 
+test("each person can write or only read, and whoever has other rights opens the share again", async () => {
+  machine.secrets = { ...machine.secrets, SHARE_PASSWORD_ADA: "other" };
+  const people = `${base.replace("[[user]]", '[[user]]\nname = "ada"\nuid = 1002\ngroups = ["family"]\n\n[[user]]')}${network}`;
+  const shared = (users: string, writable: string) =>
+    `${people}${share(`writable = ${writable}`).replace('["sam"]', users)}`;
+  const rights = () =>
+    / {2}valid users = .*\n {2}read only = .*\n( {2}write list = .*\n)?/.exec(
+      machine.file("etc/samba/shares.conf")!,
+    )![0];
+  const settings = await apply(shared('["sam", "ada"]', '["sam"]'));
+  expect(rights()).toBe(
+    "  valid users = sam ada\n  read only = yes\n  write list = sam\n",
+  );
+  expect((await settings.state()).shares).toMatchObject([
+    { users: ["sam", "ada"], writers: ["sam"], isWritable: false },
+  ]);
+  // Nobody had it open before.
+  expect(machine.closed).toEqual([]);
+
+  machine.sharesOpen.set("31", "sam").set("32", "ada").set("33", "kim");
+  machine.toml = shared('["sam", "ada"]', '["ada"]');
+  const { changes } = await machine.settings().look();
+  expect(changes).toMatchObject([
+    {
+      title: "Change the shares for computers",
+      details: ["Photos changes. sam can only read. ada can change files."],
+    },
+  ]);
+  await apply(machine.toml);
+  expect(rights()).toContain("write list = ada\n");
+  expect(machine.closed).toEqual(["Photos for 31", "Photos for 32"]);
+
+  machine.closed = [];
+  await apply(shared('["ada"]', "true"));
+  expect(rights()).toBe("  valid users = ada\n  read only = no\n");
+  expect(machine.closed).toEqual(["Photos for 31"]);
+});
+
 test("a share is open for whom it names, and without a network only over Tailscale", async () => {
   await apply(`${base}${share()}`);
   expect(ports()).toBeUndefined();

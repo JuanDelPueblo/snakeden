@@ -11,6 +11,11 @@ import {
 import { dirname, join } from "node:path";
 import { finished } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
+import {
+  describeDiskSize,
+  diskSizeText,
+  wholeGigabytes,
+} from "../../config/disk-size.ts";
 import { findImage, type VmImage } from "../../config/vm-images.ts";
 import type { Machine } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
@@ -28,6 +33,16 @@ import { MachineProblem } from "./types.ts";
 type Vm = Machine["vms"][number];
 
 const gib = 2 ** 30;
+/** The size of a volume has to be a multiple of its blocks, and those have at most so many bytes. */
+const largestBlock = 2 ** 20;
+/** Never less than what somebody wants. */
+const roundUp = (size: number) => Math.ceil(size / largestBlock) * largestBlock;
+/** The smallest size in GB for machine.toml that a volume with so many bytes fits. */
+const sizeToKeep = (now: number) => {
+  const count = Math.floor(now / 1e9);
+  const isEnough = roundUp(count * 1e9) >= now;
+  return diskSizeText((isEnough ? count : count + 1) * 1e9);
+};
 /** A volume that a kill has left half written. Only these are ever deleted without a question. */
 const unfinished = "snakeden:unfinished";
 const hour = 60 * 60_000;
@@ -36,7 +51,7 @@ const hour = 60 * 60_000;
 export type DiskWork =
   /** The volume that it comes from isn't touched, so the VM can go back to where it was. */
   | { kind: "clone"; from: string; to: string }
-  /** `image` is what it begins with. Without one, it's empty. */
+  /** `image` is what it begins with. Without one, it's empty. All sizes are in bytes, as machine.toml has them. */
   | { kind: "make"; to: string; size: number; image?: string }
   | { kind: "grow"; to: string; size: number };
 
@@ -68,11 +83,12 @@ export async function lookAtDisk(
     }
     if (!size) return {};
     const now = await sizeOf(disk, run);
-    if (now === undefined || now === size * gib) return {};
-    return now < size * gib
+    // One that somebody else has made can have the size to the byte.
+    if (now === undefined || (now >= size && now <= roundUp(size))) return {};
+    return now < size
       ? { work: { kind: "grow", to: disk, size } }
       : {
-          problem: `Its disk has ${Math.ceil(now / gib)} GiB, and a disk can't get smaller. Write that number or more in "size".`,
+          problem: `Its disk has ${describeDiskSize(now)}, and a disk can't get smaller. Write "${sizeToKeep(now)}" or more in "size".`,
         };
   }
   const poolName = disk.split("/")[0]!;
@@ -100,12 +116,12 @@ export const describeWork = (work: DiskWork | undefined): string[] => {
       const image = findImage(work.image);
       return [
         image
-          ? `Its new disk has ${work.size} GiB and begins with ${image.name}.`
-          : `Its new disk has ${work.size} GiB and is empty.`,
+          ? `Its new disk has ${describeDiskSize(work.size)} and begins with ${image.name}.`
+          : `Its new disk has ${describeDiskSize(work.size)} and is empty.`,
       ];
     }
     case "grow":
-      return [`Its disk grows to ${work.size} GiB.`];
+      return [`Its disk grows to ${describeDiskSize(work.size)}.`];
     default:
       return [];
   }
@@ -122,9 +138,16 @@ export async function workOnDisk(
 ): Promise<boolean> {
   const { to } = work;
   if (work.kind === "grow") {
+    const wanted = roundUp(work.size);
+    const now = await sizeOf(to, run);
+    if (now === undefined) {
+      throw new MachineProblem(`Nobody knows how large the disk ${to} is.`);
+    }
+    // ZFS would cut off its end without a question.
+    if (now >= wanted) return false;
     await must(
       run,
-      ["zfs", "set", `volsize=${work.size}G`, to],
+      ["zfs", "set", `volsize=${wanted}`, to],
       `Couldn't make the disk ${to} larger.`,
     );
     return false;
@@ -168,15 +191,15 @@ export async function workOnDisk(
     }
     await must(run, ["zfs", "destroy", draft], `Couldn't delete ${draft}.`);
   }
-  step(`Making a disk with ${work.size} GiB`);
+  step(`Making a disk with ${describeDiskSize(work.size)}`);
   await makeParents();
   await must(
     run,
     [
       ...["zfs", "create", "-o", `${unfinished}=yes`],
-      ...["-V", `${work.size}G`, draft],
+      ...["-V", String(roundUp(work.size)), draft],
     ],
-    `Couldn't make a disk with ${work.size} GiB on ${to.split("/")[0]}.`,
+    `Couldn't make a disk with ${describeDiskSize(work.size)} on ${to.split("/")[0]}.`,
   );
   try {
     await waitFor(draft, paths);
@@ -220,10 +243,10 @@ async function checkSize(
   const answer = JSON.parse(await must(run, command, sentence)) as {
     "virtual-size"?: number;
   };
-  const needed = Math.ceil((answer["virtual-size"] ?? 0) / gib);
-  if (needed <= size) return;
+  const needed = answer["virtual-size"] ?? 0;
+  if (needed <= roundUp(size)) return;
   throw new MachineProblem(
-    `${name} needs a disk with at least ${needed} GiB. Write that in "size".`,
+    `${name} needs a disk with at least ${wholeGigabytes(needed)} GB. Write "${diskSizeText(needed)}" or more in "size".`,
   );
 }
 

@@ -1,7 +1,7 @@
 /** What the page for a new VM gets from the den. */
 export type VmOptions = {
   pools: { name: string; freeBytes: number }[];
-  /** The size is the smallest that a disk can have, in GiB. */
+  /** The size is the smallest that a disk can have, in GB. */
   images: { id: string; name: string; minSize: number }[];
   isos: { path: string; bytes: number }[];
   /** Why this machine can't have VMs yet. */
@@ -13,8 +13,8 @@ export type VmSettings = {
   cpus: number;
   /** In GiB. */
   memory: number;
-  /** In GiB. Undefined when machine.toml doesn't say it. */
-  size?: number;
+  /** Undefined when machine.toml doesn't say it. */
+  diskBytes?: number;
   autostart: boolean;
   /** The file that its system is installed from. */
   iso?: string;

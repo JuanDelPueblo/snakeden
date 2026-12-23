@@ -1,6 +1,7 @@
 import { type SubmitEvent, useState } from "react";
 import { useParams } from "wouter";
 import type { Vm } from "@/core/types.ts";
+import { gigabytes } from "@/config/disk-size.ts";
 import { confirm } from "@/web/components/confirm.tsx";
 import { FormProblem, SwitchField } from "@/web/components/form.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
@@ -68,15 +69,17 @@ function Settings({ vm }: { vm: Vm }) {
 function Form({ vm: { id, name, state }, now }: { vm: Vm; now: VmSettings }) {
   const [cpus, setCpus] = useState(String(now.cpus));
   const [memory, setMemory] = useState(String(now.memory));
-  const [size, setSize] = useState(String(now.size ?? ""));
+  const nowSize = now.diskBytes && gigabytes(now.diskBytes);
+  const [size, setSize] = useState(String(nowSize ?? ""));
   const [autostart, setAutostart] = useState(now.autostart);
   const [hasIso, setHasIso] = useState(now.iso !== undefined);
   // What machine.toml doesn't say, it can't change here either.
-  const canGrow = now.canGrow && now.size !== undefined;
+  const canGrow = now.canGrow && nowSize !== undefined;
+  const isOtherSize = canGrow && Number(size) !== nowSize;
   const needsRestart =
     Number(cpus) !== now.cpus ||
     Number(memory) !== now.memory ||
-    Number(size) !== (now.size ?? 0) ||
+    isOtherSize ||
     hasIso !== (now.iso !== undefined);
   const isTouched = needsRestart || autostart !== now.autostart;
   const { submit, problem, operation, isBusy } = useChangeForm(
@@ -87,7 +90,8 @@ function Form({ vm: { id, name, state }, now }: { vm: Vm; now: VmSettings }) {
   const save = () =>
     submit("/api/vms/settings", {
       ...{ id, autostart, cpus: Number(cpus), memory: Number(memory) },
-      ...(canGrow && { size: Number(size) }),
+      // The number on the page can be a rounded one.
+      ...(isOtherSize && { size: Number(size) }),
       ...(now.iso && !hasIso && { withoutIso: true }),
     });
   function ask(event: SubmitEvent) {
@@ -106,7 +110,8 @@ function Form({ vm: { id, name, state }, now }: { vm: Vm; now: VmSettings }) {
         <Sizes
           {...{ cpus, memory, setCpus, setMemory, setSize }}
           {...(canGrow && { size })}
-          minSize={now.size ?? 1}
+          minSize={nowSize ?? 1}
+          {...(!Number.isInteger(nowSize) && { sizeStep: "any" })}
         />
         {canGrow && (
           <p className="-mt-3 text-muted-foreground">

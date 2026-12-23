@@ -8,6 +8,7 @@ import {
   removeVm,
   saveShare,
 } from "./change-machine.ts";
+import { writersOf } from "./machine.ts";
 import { readMachine } from "./machine.ts";
 
 const base = `# My server
@@ -46,7 +47,7 @@ const machineOf = (text: string) =>
   });
 
 const dev: NewVm = {
-  ...{ name: "dev", cpus: 2, memory: 2048, disk: "fast/vms/dev", size: 32 },
+  ...{ name: "dev", cpus: 2, memory: 2048, disk: "fast/vms/dev", size: 32e9 },
   ...{ image: "debian-13", login: "sam" },
   sshKeys: [`ssh-ed25519 ${"A".repeat(68)} sam@laptop`],
   ...{ mac: "02:00:00:12:34:56", autostart: true },
@@ -67,10 +68,10 @@ test("a VM is added, changed and removed, and the rest stays as it was", () => {
   );
 
   const changed = textOf(
-    changeVm(added, "dev", { cpus: 2, memory: 1536, size: 64 }),
+    changeVm(added, "dev", { cpus: 2, memory: 1536, size: 64e9 }),
   );
   expect(changed).toBe(
-    added.replace('"2GiB"', '"1536MiB"').replace('"32GiB"', '"64GiB"'),
+    added.replace('"2GiB"', '"1536MiB"').replace('"32GB"', '"64GB"'),
   );
   const [vm] = machineOf(
     textOf(changeVm(changed, "dev", { autostart: false })),
@@ -95,11 +96,11 @@ test("an ISO goes once the system is installed", () => {
 test("a share brings its new people, each with a number that is free", () => {
   const photos = {
     ...{ kind: "smb" as const, name: "Photos", path: "/mnt/tank/photos" },
-    ...{ users: ["ada", "sam", "kim"], isWritable: true },
+    ...{ users: ["ada", "sam", "kim"], writers: ["ada", "sam", "kim"] },
   };
   const text = textOf(saveShare(base, photos));
   const { shares, users } = machineOf(text);
-  expect(shares[1]).toMatchObject({ name: "Photos", isWritable: true });
+  expect(shares[1]).toMatchObject({ name: "Photos", writable: true });
   expect(users.slice(1)).toEqual([
     { name: "sam", uid: 20_000, groups: ["family"] },
     { name: "kim", uid: 20_001, groups: ["family"] },
@@ -110,7 +111,10 @@ test("a share brings its new people, each with a number that is free", () => {
 
   const changed = saveShare(
     base,
-    { ...photos, name: "Films", path: "/mnt/tank/films", users: ["ada"] },
+    {
+      ...{ ...photos, name: "Films", path: "/mnt/tank/films" },
+      ...{ users: ["ada"], writers: ["ada"] },
+    },
     { name: "Films" },
   );
   expect(textOf(changed)).toBe(
@@ -123,6 +127,64 @@ test("a share brings its new people, each with a number that is free", () => {
 
   const [first] = machineOf(textOf(saveShare("", photos))).groups;
   expect(first).toEqual({ name: "shares", gid: 20_000 });
+});
+
+test("each person of a share can write or only read, and the file changes no more than it has to", () => {
+  const films = {
+    kind: "smb" as const,
+    name: "Films",
+    path: "/mnt/tank/films",
+  };
+  const save = (text: string, users: string[], writers: string[]) =>
+    textOf(saveShare(text, { ...films, users, writers }, { name: "Films" }));
+  const line = (text: string) => /^writable = .*$/m.exec(text)?.[0];
+  const people = (text: string) => {
+    const [share] = machineOf(text).shares;
+    return [share!.users, writersOf(share!)];
+  };
+  // Nothing in it means that nobody can write.
+  expect(save(base, ["ada"], [])).toBe(base);
+
+  const mixed = save(base, ["ada", "sam", "kim"], ["kim", "ada"]);
+  expect(line(mixed)).toBe('writable = ["ada", "kim"]');
+  const turned = save(mixed, ["ada", "sam", "kim"], ["sam"]);
+  expect(line(turned)).toBe('writable = ["sam"]');
+  expect(people(turned)).toEqual([["ada", "sam", "kim"], ["sam"]]);
+  // Whoever goes also goes from the list.
+  const without = save(mixed, ["ada", "sam"], ["ada"]);
+  expect(people(without)).toEqual([["ada", "sam"], ["ada"]]);
+  expect(line(save(mixed, ["ada", "kim"], ["ada", "kim"]))).toBe(
+    'writable = ["ada", "kim"]',
+  );
+  expect(line(save(mixed, ["ada", "sam"], ["ada", "sam"]))).toBe(
+    "writable = true",
+  );
+  expect(line(save(mixed, ["ada", "sam"], []))).toBe("writable = false");
+
+  // Somebody new doesn't get more than was chosen, whichever way the file says it.
+  const all = save(base, ["ada"], ["ada"]);
+  expect(line(all)).toBe("writable = true");
+  expect(people(save(all, ["ada", "sam"], ["ada"]))[1]).toEqual(["ada"]);
+  const listed = all.replace("writable = true", 'writable = ["ada"]');
+  expect(save(listed, ["ada"], ["ada"])).toBe(listed);
+  expect(people(save(listed, ["ada", "sam"], ["ada", "sam"]))[1]).toEqual([
+    "ada",
+    "sam",
+  ]);
+});
+
+test("a disk keeps its size in GiB until somebody wants a larger one", () => {
+  const old = textOf(addVm(base, dev)).replace('"32GB"', '"32GiB"');
+  const size = 32 * 2 ** 30;
+  expect(machineOf(old).vms[0]?.size).toBe(size);
+  expect(textOf(changeVm(old, "dev", { size, cpus: 2 }))).toBe(old);
+  expect(textOf(changeVm(old, "dev", { size: 40e9 }))).toBe(
+    old.replace("32GiB", "40GB"),
+  );
+  // Never less than what was asked for.
+  expect(textOf(changeVm(old, "dev", { size: 64 * 2 ** 30 }))).toContain(
+    'size = "69GB"',
+  );
 });
 
 test("a folder for NFS is told apart by its client", () => {
@@ -150,7 +212,7 @@ test("a folder for NFS is told apart by its client", () => {
 test("a number that owns files already isn't given to a new person", () => {
   const share = {
     ...{ kind: "smb" as const, name: "Photos", path: "/mnt/tank/photos" },
-    ...{ users: ["sam"], isWritable: true },
+    ...{ users: ["sam"], writers: ["sam"] },
   };
   const text = textOf(saveShare("", share, undefined, [20_000, 20_002]));
   expect(machineOf(text).users[0]?.uid).toBe(20_001);
@@ -207,7 +269,7 @@ test("what can't be changed safely stays", () => {
     `[share]\nx = 1\n`,
   );
   expect(inline).toContain("x = 1");
-  const share = { kind: "smb" as const, name, users, path, isWritable: true };
+  const share = { kind: "smb" as const, name, users, path, writers: users };
   expect(mistakeOf(saveShare(inline, share))).not.toBe("none");
   // The machine wouldn't take it.
   const noBridge = base.replace('bridge = "br0"\n', "");

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type Machine, readMachine } from "../../config/machine.ts";
+import { type Machine, readMachine, writersOf } from "../../config/machine.ts";
 import {
   hasErrors,
   type Problem as Mistake,
@@ -352,10 +352,15 @@ export function createMachineSettings(
       storage.datasets.some(({ name }) => name === pool);
     return {
       missingPools: machine.pools.filter((pool) => !isOpen(pool)),
-      shares: machine.shares.map(({ name, path, users, isWritable }) => ({
-        ...{ name, path, users, isWritable },
-        ...withProblem(path),
-      })),
+      shares: machine.shares.map((share) => {
+        const { name, path, users } = share;
+        const writers = writersOf(share);
+        return {
+          ...{ name, path, users, writers },
+          isWritable: writers.length === users.length,
+          ...withProblem(path),
+        };
+      }),
       exports: machine.exports.map(({ path, client, user, isReadOnly }) => ({
         ...{ path, client, user, ...(isReadOnly && { isReadOnly }) },
         ...withProblem(path),

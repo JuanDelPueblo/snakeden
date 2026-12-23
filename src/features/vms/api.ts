@@ -22,6 +22,11 @@ import {
   removeVm,
   type VmChange,
 } from "../../config/change-machine.ts";
+import {
+  describeDiskSize,
+  fromGigabytes,
+  wholeGigabytes,
+} from "../../config/disk-size.ts";
 import { sshKeys } from "../../config/machine.ts";
 import { vmImages } from "../../config/vm-images.ts";
 import type { VmOptions, VmSettings } from "./vm-options.ts";
@@ -130,8 +135,8 @@ export const vmsApi =
           ]);
           const options: VmOptions = {
             ...{ pools, isos },
-            images: vmImages.map(({ id, name, minSize }) => ({
-              ...{ id, name, minSize },
+            images: vmImages.map(({ id, name, minBytes }) => ({
+              ...{ id, name, minSize: wholeGigabytes(minBytes) },
             })),
             ...whyNot(text),
           };
@@ -201,7 +206,7 @@ export const vmsApi =
           const answer: VmSettings = {
             ...{ cpus: now.cpus, memory: now.memory / 1024 },
             ...{ autostart: now.autostart, canGrow: !now.disk.startsWith("/") },
-            ...(now.size && { size: now.size }),
+            ...(now.size && { diskBytes: now.size }),
             ...(now.iso && { iso: now.iso }),
           };
           return Response.json(answer);
@@ -212,7 +217,7 @@ export const vmsApi =
           const settings = new MachineSettings(state, vm.machineId);
           const change: VmChange = {
             ...{ cpus: numberIn(body, "cpus"), memory: memoryIn(body) },
-            ...(body.size !== undefined && { size: numberIn(body, "size") }),
+            ...(body.size !== undefined && { size: diskSizeIn(body) }),
             autostart: body.autostart === true,
             ...(body.withoutIso === true && { withoutIso: true }),
           };
@@ -224,7 +229,7 @@ export const vmsApi =
             before.machine.vms.find((one) => one.name === name)?.size;
           if (size && change.size !== undefined && change.size < size) {
             throw new Problem(
-              `Its disk has ${size} GiB, and a disk can't get smaller.`,
+              `Its disk has ${describeDiskSize(size)}, and a disk can't get smaller.`,
               400,
             );
           }
@@ -389,6 +394,14 @@ function numberIn(body: Record<string, unknown>, name: string): number {
   return value;
 }
 
+/** The page has it in GB. */
+function diskSizeIn({ size }: Record<string, unknown>): number {
+  if (typeof size !== "number" || !Number.isInteger(size) || size < 1) {
+    throw new Problem("Write the size of the disk in whole GB.", 400);
+  }
+  return fromGigabytes(size);
+}
+
 /** In MiB. The page has halves of a GiB too. */
 function memoryIn(body: Record<string, unknown>): number {
   const { memory } = body;
@@ -405,7 +418,7 @@ async function readVm(
 ): Promise<Omit<NewVm, "disk">> {
   const base = {
     ...{ name: textField(body, "name"), cpus: numberIn(body, "cpus") },
-    ...{ memory: memoryIn(body), size: numberIn(body, "size") },
+    ...{ memory: memoryIn(body), size: diskSizeIn(body) },
     ...{ mac: newMac(), autostart: body.autostart !== false },
   };
   if (typeof body.iso === "string") {

@@ -38,6 +38,10 @@ export class Table {
     return this.data[key] !== undefined;
   }
 
+  isList(key: string): boolean {
+    return Array.isArray(this.data[key]);
+  }
+
   text(key: string, rule?: Rule<string>): string | undefined {
     return this.read(
       key,

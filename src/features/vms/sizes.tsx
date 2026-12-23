@@ -7,6 +7,7 @@ export function Sizes({
   memory,
   size,
   minSize,
+  sizeStep = 1,
   setCpus,
   setMemory,
   setSize,
@@ -17,6 +18,8 @@ export function Sizes({
   size?: string;
   /** A disk can't get smaller. */
   minSize: number;
+  /** "any" for one that has no whole number of GB now. */
+  sizeStep?: number | "any";
   setCpus: (value: string) => void;
   setMemory: (value: string) => void;
   setSize: (value: string) => void;
@@ -44,12 +47,12 @@ export function Sizes({
         )}
       </Field>
       {size !== undefined && (
-        <Field label="Disk in GiB">
+        <Field label="Disk in GB">
           {(props) => (
             <Input
               {...props}
               type="number"
-              {...{ required: true, min: minSize, max: 65_536, step: 1 }}
+              {...{ required: true, min: minSize, max: 65_536, step: sizeStep }}
               value={size}
               onChange={({ target }) => setSize(target.value)}
             />

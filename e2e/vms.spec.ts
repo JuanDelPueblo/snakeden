@@ -68,7 +68,7 @@ test("a VM is added, changed and removed", async ({ page, isMobile }) => {
   await page.getByRole("button", { name: "Add VM" }).click();
   await expect(page.getByRole("alert")).toContainText("a private key");
   await page.getByLabel("SSH key").fill(key);
-  await page.getByLabel("Disk in GiB").fill("20");
+  await page.getByLabel("Disk in GB").fill("20");
   await page.getByRole("button", { name: "Add VM" }).click();
   // Another test may change the same machine right now, and this waits for it.
   await expect(page.getByText("Downloading Ubuntu 26.04")).toBeVisible({
@@ -81,7 +81,7 @@ test("a VM is added, changed and removed", async ({ page, isMobile }) => {
 
   await page.getByRole("link", { name: "Change settings" }).click();
   await page.getByLabel("Memory in GB").fill("8");
-  await expect(page.getByLabel("Disk in GiB")).toHaveValue("20");
+  await expect(page.getByLabel("Disk in GB")).toHaveValue("20");
   await page.getByRole("button", { name: "Save settings" }).click();
   await page
     .getByRole("alertdialog", { name: `Restart ${name} to change it?` })
@@ -97,6 +97,36 @@ test("a VM is added, changed and removed", async ({ page, isMobile }) => {
   await expect(question).toContainText("deleted for good");
   await question.getByRole("button", { name: "Remove VM and disk" }).click();
   await expect(title(page, "VM not found")).toBeVisible({ timeout: 20_000 });
+});
+
+test("a disk with 32 GiB is shown in GB, and other settings leave it alone", async ({
+  page,
+}) => {
+  await logIn(page, "/vms/home-server/home-assistant/settings");
+  const disk = page.getByLabel("Disk in GB");
+  await expect(disk).toHaveValue("34.4");
+  const [sent] = await Promise.all([
+    page.waitForRequest("**/api/vms/settings"),
+    (async () => {
+      await page.route(
+        "**/api/vms/settings",
+        (route) =>
+          route.fulfill({ status: 400, json: { problem: "Not now." } }),
+        { times: 1 },
+      );
+      await page
+        .getByRole("switch", { name: "Start with the machine" })
+        .click();
+      await page.getByRole("button", { name: "Save settings" }).click();
+    })(),
+  ]);
+  expect(sent.postDataJSON()).not.toHaveProperty("size");
+  await disk.fill("34");
+  const save = page.getByRole("button", { name: "Save settings" });
+  await save.click();
+  expect(
+    await disk.evaluate((one: HTMLInputElement) => one.validity.valid),
+  ).toBe(false);
 });
 
 test("the console of a VM takes what somebody types", async ({ page }) => {
