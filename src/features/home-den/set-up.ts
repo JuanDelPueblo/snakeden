@@ -77,7 +77,7 @@ export function checkMachine(options: SetUpOptions, id: string): Checked {
   const { name } = machine;
   const saved = main.get();
   if (saved && saved.machineId !== id) {
-    throw new Problem("There is a home den already. Remove it first.", 409);
+    throw new Problem("A home den exists already. Remove it first.", 409);
   }
   if (care.ownMachine() === id) {
     throw new Problem(
@@ -103,7 +103,8 @@ export function checkMachine(options: SetUpOptions, id: string): Checked {
     );
   }
   const github = den.state.updatesDriver();
-  if (!github || !repo) throw new Problem("This needs GitHub.", 409);
+  if (!github || !repo)
+    throw new Problem("Connect SnakeDen to GitHub first.", 409);
   if (machine.missingKey) {
     throw new Problem(
       `Git doesn't know the key of ${name} yet. Save it on the page of ${name} first.`,
@@ -259,7 +260,7 @@ export async function removeHome(
   }
   const github = state.updatesDriver();
   if (!github || !repo)
-    throw new Problem("Taking it out of Git needs GitHub.", 409);
+    throw new Problem("Connect SnakeDen to GitHub first.", 409);
   progress.step("Taking it out of Git");
   await github.removeFolder(appId, "Remove the home den");
   if (isThere) {
@@ -282,7 +283,8 @@ export async function updateHome(
   progress: Progress,
 ): Promise<void> {
   const github = den.state.updatesDriver();
-  if (!github || !repo) throw new Problem("This needs GitHub.", 409);
+  if (!github || !repo)
+    throw new Problem("Connect SnakeDen to GitHub first.", 409);
   const file = gitFile(repo, "main", `${app.id}/compose.yaml`);
   progress.step("Saving the version in Git");
   const state = den.state.read();

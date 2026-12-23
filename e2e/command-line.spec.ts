@@ -42,7 +42,7 @@ test("a computer gets a key for the command line, and loses it again", async ({
   await expect(code).toBeFocused();
   // Nobody has to type the line or the capitals.
   await code.fill(computer.code.replace("-", "").toLowerCase());
-  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Check code" }).click();
   const card = page.getByRole("region", { name: `Allow ${name}?` });
   await expect(card).toContainText(computer.code);
   // It has ended before anybody agreed.

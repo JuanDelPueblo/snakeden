@@ -195,7 +195,7 @@ The tests refuse most mistakes. These points need your eyes:
 
 ## Troubleshooting
 
-**"There's no question for {{...}}"**
+**"No question is called {{...}}"**
 
 The placeholder is misspelled, or its question is missing in `template.toml`.
 

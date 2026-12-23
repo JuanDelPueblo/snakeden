@@ -421,10 +421,10 @@ function Keep({
           {
             {
               password:
-                "It opens the backups when the machine is gone. It isn't shown again, and nobody can replace it. Put it into your password manager.",
-              both: "When the machine is gone, the sign-in leads to the backups, and the password opens them. They aren't shown again. Put them into your password manager.",
+                "The password opens the backups when the machine is gone. You see it only now, and nobody can replace it. Put it into your password manager.",
+              both: "When the machine is gone, the sign-in leads to the backups, and the password opens them. You see them only now. Put both into your password manager.",
               "sign-in":
-                "When the machine is gone, it leads to the backups, and the password that you have already opens them. It isn't shown again. Put it into your password manager.",
+                "When the machine is gone, the sign-in leads to the backups, and the password that you have already opens them. You see it only now. Put it into your password manager.",
             }[what]
           }
         </p>

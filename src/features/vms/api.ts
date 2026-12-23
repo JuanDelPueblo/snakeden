@@ -437,8 +437,8 @@ async function readVm(
   if (wrong !== undefined) {
     throw new Problem(
       /PRIVATE KEY/.test(wrong)
-        ? "This is a private key. Paste the public one, from the file that ends with .pub."
-        : 'This isn\'t a public SSH key. A public one begins like "ssh-ed25519 AAAA".',
+        ? "You pasted the private key. Paste the public one, from the file that ends with .pub."
+        : 'Paste a public SSH key, which begins like "ssh-ed25519 AAAA".',
       400,
     );
   }
@@ -469,7 +469,7 @@ function freeName(wanted: string, taken: string[]): string {
 /** Everybody can read the public keys of a user there. */
 async function keysOnGitHub(user: string): Promise<string[]> {
   if (!/^[A-Za-z0-9](-?[A-Za-z0-9]){0,38}$/.test(user)) {
-    throw new Problem("This isn't a user name of GitHub.", 400);
+    throw new Problem("GitHub has no user names like this.", 400);
   }
   const answer = await fetch(`https://github.com/${user}.keys`, {
     signal: AbortSignal.timeout(15_000),

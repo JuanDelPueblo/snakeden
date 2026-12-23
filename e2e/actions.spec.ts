@@ -46,6 +46,6 @@ test("changes that couldn't be loaded aren't passed off as none", async ({
   await page.route("**/api/operations?*", (route) => route.abort());
   await logIn(page, "/apps/cloud-server/miniflux");
   const changes = page.getByRole("region", { name: "Recent changes" });
-  await expect(changes).toContainText("These couldn't be loaded");
+  await expect(changes).toContainText("The changes couldn't be loaded");
   await expect(changes).not.toContainText("No changes yet");
 });

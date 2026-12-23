@@ -56,7 +56,7 @@ function describeHeld(app: App): string | undefined {
   );
   if (!held) return undefined;
   const names = [...new Set(held)];
-  return `This installs the version that Git has now. ${joinNames(names)} ${names.length === 1 ? "stays" : "stay"} on hold.`;
+  return `Installs the version that Git has now. ${joinNames(names)} ${names.length === 1 ? "stays" : "stay"} on hold.`;
 }
 
 function describeUpdate(update: AppUpdate): string | undefined {
@@ -70,7 +70,7 @@ function describeUpdate(update: AppUpdate): string | undefined {
       ? `From ${change.from} to ${change.to}.`
       : `${changes.map(({ service, to }) => `${service} to ${to}`).join(", ")}.`;
   if (major) {
-    return `${step} This is a major version, so it can change how the app works.`;
+    return `${step} This major version can change how the app works.`;
   }
   return unsure ? `${step} ${aboutUnsure(why)}` : step;
 }

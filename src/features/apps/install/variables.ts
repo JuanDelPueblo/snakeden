@@ -120,7 +120,7 @@ export function readEnv(text: string): EnvFile {
       continue;
     }
     if (!start) {
-      return wrong("This has to look like NAME=value.");
+      return wrong("Write it like NAME=value.");
     }
     const name = start[1]!;
     const from = at + start[0].length;
@@ -136,7 +136,7 @@ export function readEnv(text: string): EnvFile {
       const after = source.indexOf("\n", close);
       const rest = source.slice(close + 1, after < 0 ? undefined : after);
       if (!/^\s*(#.*)?$/.test(rest)) {
-        return wrong(`There is something behind the quotes of ${name}.`);
+        return wrong(`Something is behind the quotes of ${name}.`);
       }
       const plain = inside.replaceAll(`\\${quote}`, quote);
       value = quote === "'" ? plain : expand(readEscapes(plain));

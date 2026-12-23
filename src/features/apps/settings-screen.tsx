@@ -312,7 +312,7 @@ function Editor({
         description: [
           `Nothing in front of ${app.name} keeps strangers out anymore. Only its own login protects it, if it has one.`,
           ...(exposed.length > 0
-            ? [`This also saves ${joinNames(exposed)} to Git. ${readable}`]
+            ? [`Also saves ${joinNames(exposed)} to Git. ${readable}`]
             : []),
         ].join(" "),
         action: "Open to everyone",

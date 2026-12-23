@@ -294,7 +294,7 @@ function PasskeyRow({
     let isGone = false;
     confirm({
       title: `Remove the passkey "${name}"?`,
-      description: `This also logs out every browser that has logged in with it${isOwn ? ", and this one too" : ""}. If somebody else may have the device, change your password as well, because the device may know it.`,
+      description: `Also logs out every browser that has logged in with it${isOwn ? ", and this one too" : ""}. If somebody else may have the device, change your password as well, because the device may know it.`,
       action: "Remove passkey",
       destructive: true,
       async run() {

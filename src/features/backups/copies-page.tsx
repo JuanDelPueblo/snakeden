@@ -97,7 +97,7 @@ export function CopiesPage({ shown }: { shown: Shown }) {
               className="flex items-center gap-2 px-4 py-6 text-muted-foreground"
             >
               <Spinner />
-              Looking for backups. This can take a minute.
+              Looking for backups, which can take a minute
             </p>
           </Card>
         )}
@@ -186,7 +186,7 @@ function Row({
           )}
           {isFromFuture && (
             <span className="block font-medium text-warning">
-              This date can't be right
+              The date can't be right
             </span>
           )}
         </>

@@ -70,7 +70,7 @@ export function ChangedFilesCard({
       )}
       {isCut && (
         <p className="border-t px-4 py-3 text-muted-foreground">
-          There are more. Run{" "}
+          The machine has more changed files. Run{" "}
           <code className="font-mono text-[0.8125rem] text-foreground">
             snakeden changes
           </code>{" "}

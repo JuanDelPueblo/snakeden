@@ -118,7 +118,8 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
             );
           }
           const github = state.updatesDriver();
-          if (!github) throw new Problem("This needs GitHub.", 409);
+          if (!github)
+            throw new Problem("Connect SnakeDen to GitHub first.", 409);
           await github.changeFiles(
             [
               {

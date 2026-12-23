@@ -174,7 +174,7 @@ const lookForUpdate = (page: Page) =>
 
 const offer = (page: Page) => page.getByText("A new version is ready");
 const reload = (page: Page) =>
-  page.getByRole("button", { name: "Reload", exact: true }).click();
+  page.getByRole("button", { name: "Reload app", exact: true }).click();
 
 async function expectVersion(page: Page, version: string) {
   await expect(page.locator("html")).toHaveAttribute("data-version", version);

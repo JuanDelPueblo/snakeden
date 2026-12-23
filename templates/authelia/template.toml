@@ -15,7 +15,7 @@ id = "email"
 kind = "text"
 format = "email"
 label = "Your email address"
-hint = "Authelia needs one for each user. It doesn't send anything there."
+hint = "Authelia needs one for each user, and doesn't send anything there."
 
 [[question]]
 id = "password"

@@ -64,7 +64,7 @@ test("an app from the catalog is installed, and says what to do first", async ({
   await page.getByRole("link", { name: "Show app" }).click();
   await expect(title(page, name)).toBeVisible();
   await expect(page.getByText("First step")).toBeVisible();
-  await button(page, "Done").click();
+  await button(page, "Mark as done").click();
   await expect(page.getByText("First step")).toBeHidden();
   await page.reload();
   await expect(page.getByText("Installed by themselves")).toBeVisible();
@@ -85,11 +85,11 @@ test("a password is typed or made up, and never comes back", async ({
   await field(page, "Name").fill(nameFor("News", isMobile));
   await openToEveryone(page);
   await button(page, "Review install").click();
-  await expect(page.getByText("This can't be empty.")).toBeVisible();
+  await expect(page.getByText("Fill this in.")).toBeVisible();
   const password = page.getByLabel("Your password", { exact: true });
   await expect(password).toBeFocused();
   await expect(password).toHaveAttribute("type", "password");
-  await button(page, "Make one up for Your password").click();
+  await button(page, "Generate password for Your password").click();
   await expect(password).toHaveAttribute("type", "text");
   const value = await password.inputValue();
   expect(value.length).toBeGreaterThanOrEqual(16);
@@ -155,11 +155,11 @@ test("a pasted Compose file is changed to fit, with a reason for each change", a
   await field(page, "Name").fill(name);
   await button(page, "Review install").click();
   // The other variable may stay empty.
-  await expect(page.getByText("This can't be empty.")).toHaveCount(3);
+  await expect(page.getByText("Fill this in.")).toHaveCount(3);
   await page
     .getByLabel("Type of Pagefile")
     .selectOption({ label: "An empty folder" });
-  await expect(page.getByText("This can't be empty.")).toHaveCount(2);
+  await expect(page.getByText("Fill this in.")).toHaveCount(2);
   await expect(field(page, "Content of Pagefile")).toBeHidden();
   await field(page, "SITE").fill("My site");
   await field(page, "Content of notes.conf").fill("a = 1\n");

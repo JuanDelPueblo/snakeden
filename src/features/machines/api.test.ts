@@ -270,7 +270,7 @@ test("a request without what the person saw is refused", async () => {
 });
 
 test("a picture that is out of date ends the change with the reason", async () => {
-  const refusal = new Problem("There is another update by now.", 409);
+  const refusal = new Problem("Another update has come out.", 409);
   const { post, state } = setUp({}, { refusal });
   await post("updates/download", { id: "garage", seen: "older" });
   await Bun.sleep(1);

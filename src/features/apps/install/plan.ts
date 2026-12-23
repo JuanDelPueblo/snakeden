@@ -303,7 +303,7 @@ export function planInstall(
     if (written === undefined || accessOf(written, context) !== access) {
       wrong(
         "access",
-        "This can't be set here. Choose Everyone, and change traefik.yaml in the settings of the app later.",
+        "Only traefik.yaml can set that. Choose Everyone, and change the file after the install.",
       );
       return { mistakes };
     }
@@ -547,7 +547,7 @@ function addressFile(
   return {
     traefik,
     ...(shared.length > 0 && {
-      warning: `All other apps on this machine use ${shared.join(", ")} of Traefik. This one doesn't, because not every app works with it. Add it to traefik.yaml in the settings of the app if you want it.`,
+      warning: `All other apps on this machine use ${shared.join(", ")} of Traefik, but not every app works with it, so this one doesn't. To use it, add it to traefik.yaml in the settings of the app.`,
     }),
   };
 }
