@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { expect, test } from "bun:test";
 import { connect } from "node:net";
 import { Problem } from "./drivers.ts";
@@ -12,16 +13,20 @@ import {
 
 type Send = (event: string, json: string) => void;
 
-function setUp() {
+function setUp(options?: { zip: boolean }) {
   const opened = Promise.withResolvers<{ send: Send; close: () => void }>();
   const left = Promise.withResolvers<void>();
   const server = Bun.serve({
     port: 0,
     fetch: (request) =>
-      eventStream(request, (send, close) => {
-        opened.resolve({ send, close });
-        return () => left.resolve();
-      }),
+      eventStream(
+        request,
+        (send, close) => {
+          opened.resolve({ send, close });
+          return () => left.resolve();
+        },
+        options,
+      ),
   });
   return { server, opened: opened.promise, left: left.promise };
 }
@@ -39,26 +44,58 @@ test("a stream cleans up when the browser leaves", async () => {
   await server.stop(true);
 });
 
-test("a browser that stopped reading is let go before it fills the memory", async () => {
-  const { server, opened, left } = setUp();
-  const client = connect(server.port!, "localhost", () => {
-    client.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
-    client.pause();
-  });
-  const { send } = await opened;
-  const large = JSON.stringify("x".repeat(256 * 1024));
-  let gone = false;
-  void left.then(() => (gone = true));
-  let sent = 0;
-  while (!gone && sent < 400) {
-    send("state", large);
-    sent += 1;
-    await Bun.sleep(1);
+test("each event of a zipped stream arrives at once, and repeats cost little", async () => {
+  const { server, opened, left } = setUp({ zip: true });
+  const headers = { "accept-encoding": "gzip" };
+  const response = await fetch(server.url, { headers });
+  expect(response.headers.get("content-encoding")).toBe("gzip");
+  const { send, close } = await opened;
+  const reader = response.body!.getReader();
+  for (const n of [1, 2]) {
+    send("state", `{"n":${n}}`);
+    const { value } = await reader.read();
+    expect(new TextDecoder().decode(value)).toBe(
+      `event: state\ndata: {"n":${n}}\n\n`,
+    );
   }
-  expect(gone).toBe(true);
-  client.destroy();
+  close();
+  await left;
+  expect((await reader.read()).done).toBe(true);
+  // One that can't read it gets it plain.
+  const plain = await fetch(server.url, {
+    headers: { "accept-encoding": "identity" },
+  });
+  expect(plain.headers.get("content-encoding")).toBeNull();
+  await plain.body!.cancel();
   await server.stop(true);
 });
+
+test.each([false, true])(
+  "a browser that stopped reading is let go before it fills the memory",
+  async (zip) => {
+    const { server, opened, left } = setUp({ zip });
+    const client = connect(server.port!, "localhost", () => {
+      client.write(
+        "GET / HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip\r\n\r\n",
+      );
+      client.pause();
+    });
+    const { send } = await opened;
+    // Nothing repeats in it, so it stays large.
+    const large = JSON.stringify(randomBytes(192 * 1024).toString("base64"));
+    let gone = false;
+    void left.then(() => (gone = true));
+    let sent = 0;
+    while (!gone && sent < 400) {
+      send("state", large);
+      sent += 1;
+      await Bun.sleep(1);
+    }
+    expect(gone).toBe(true);
+    client.destroy();
+    await server.stop(true);
+  },
+);
 
 /** A den with one line that stays open, for a session that lasts so long. */
 function lines(sessionMs: number | undefined) {

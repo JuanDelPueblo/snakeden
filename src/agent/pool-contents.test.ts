@@ -127,6 +127,7 @@ test("space set aside for a folder is not called system files", () => {
     dataset("tank/media", { own: 10 * mb, reservation: 100 * mb }),
   ]);
   expect(contents(root)).toEqual({ "Reserved space": 90, Media: 10 });
+  expect(poolContents(root)[0]!.kind).toBe("reserved");
 });
 
 test("numbers that disagree during writes never add up to more than what is used", () => {

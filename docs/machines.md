@@ -211,19 +211,21 @@ The agent runs the automations of `app.toml` itself, by the clock of the machine
 
 Every ten seconds, the agent sends how many threads of the processor are busy and how much memory is in use, for the machine and for each app and VM that runs. `src/agent/usage.ts` reads all of it from files of Linux and starts no program:
 
-| Part    | Processor                                  | Memory                                                                                                    |
-| ------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| Machine | `/proc/stat`, without waiting for disks    | `MemTotal` minus `MemAvailable` in `/proc/meminfo`, minus the cache of ZFS above the least that ZFS keeps |
-| App     | `cpu.stat` in the cgroup of each container | `memory.current` minus files and lists that Linux can drop at once                                        |
-| VM      | `/proc/<pid>/stat` of its process          | The memory of the process, without the files of the program. A VM keeps what it has used once             |
+| Part    | Processor                                  | Memory                                                                                                                          |
+| ------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| Machine | `/proc/stat`, without waiting for disks    | `MemTotal` minus `MemAvailable` in `/proc/meminfo`, minus the large buffers in the cache of ZFS, above the least that ZFS keeps |
+| App     | `cpu.stat` in the cgroup of each container | `memory.current` minus files and lists that Linux can drop at once                                                              |
+| VM      | `/proc/<pid>/stat` of its process          | The memory of the process, without the files of the program. A VM keeps what it has used once                                   |
+
+The rest of that cache, such as what ZFS knows about files, is in lists that `MemAvailable` counts as free already. Where in doubt, the agent says a little too much and not too little.
 
 Docker lists the containers that run each time. For their cgroups, and for the process of each VM, the agent asks Docker and Incus only once, until they start again. Whatever belongs to no app and no VM of the machine is the share of the system, also a container that somebody has started by hand. The parts never add up to more than the machine.
 
-The agent also makes an average of each minute and keeps the last 60 in memory, so that a restart of the den loses none of them. It sends them with each new connection and whenever a minute ends. The den keeps what it has heard, because a restart of the machine loses the past there. A minute that nobody has measured stays a gap. Only after both have restarted at the same time does the hour begin anew, and the page of the machine says how far back it goes. A spike of a few seconds disappears in the average of its minute.
+The agent also makes an average of each minute and keeps the last 60 in memory, so that a restart of the den loses none of them. It sends them with each new connection and whenever a minute ends. The den keeps what it has heard, because a restart of the machine loses the past there. A minute that nobody has measured stays a gap. Only after both have restarted at the same time does the hour begin anew, and the page of the machine says how far back it goes. The chart shows the averages. The highest moment of each minute is kept too, so that "Highest" knows a spike of a few seconds.
 
-The den keeps the last values in memory and never in its database. In the live state they are in `loads`, and the last hour is in `pastLoads`, apart from machines and apps, so an open browser gets a few kB every ten seconds and not all lists. An agent from before December 2026 only tells what each app needs.
+The den keeps the last values in memory and never in its database. In the live state they are in `loads`, and the last hour is in `pastLoads`, apart from machines and apps. An open browser gets the news of five seconds together, and only the machines that have changed. With five machines that have twelve apps and a VM each, that makes 30 kB a minute, or 3 kB as they go over the line with gzip. An agent from before December 2026 only tells what each app needs.
 
-For a pool of ZFS, the report also says which entries of its contents belong to apps, VMs, snapshots or the system. The rest are files.
+For a pool of ZFS, the report also says which entries of its contents belong to apps, VMs, snapshots, the system or space that is only reserved. The rest are files.
 
 For the disk of the system, the den adds up the data of the apps, which the agent measures once a day, and the files that are disks of VMs. The rest belongs to the system, also Docker's images and the earlier states of apps. Btrfs could only count those with quotas, which slow it down.
 
