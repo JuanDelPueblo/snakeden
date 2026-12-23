@@ -239,6 +239,15 @@ type Status = {
   >;
 };
 
+/** Those that ZFS is just checking or rebuilding. */
+export async function busyPools(run: Run): Promise<string[]> {
+  const out = await ask(run, statusCommand, { timeoutMs: 30_000 });
+  const { pools = {} } = out ? (JSON.parse(out) as Status) : {};
+  return Object.entries(pools).flatMap(([name, { scan_stats: scan }]) =>
+    scan?.state === "SCANNING" ? name : [],
+  );
+}
+
 /**
  * Starts the check of each pool that had none for a month. It waits for the night, unless the machine
  * never seems to be on then.

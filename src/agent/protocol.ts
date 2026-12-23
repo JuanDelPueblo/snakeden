@@ -797,6 +797,10 @@ const ownState = object({
       pausedUntil: optional(date),
     }),
   ),
+  /** Disks that should have tested themselves long ago, and why they didn't. */
+  untestedDisks: optional(
+    list(object({ id, name: text(100), problem: optional(words) }), 200),
+  ),
   vms: list(
     object({
       name: vmName,

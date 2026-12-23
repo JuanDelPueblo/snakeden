@@ -34,6 +34,13 @@ export function aboutMachine(
         : [],
     ),
     ...aboutDns(id, name, own.dns),
+    ...(own.untestedDisks ?? []).map(({ id: diskId, name: disk, problem }) => ({
+      key: `untested/${diskId}`,
+      level: "warning" as const,
+      ...{ isAboutStorage: true, diskId },
+      title: `Disk ${disk} in ${name} hasn't tested itself for long`,
+      text: problem ?? "Start a test on the page of the machine.",
+    })),
     ...aboutVms(id, name, own.vms),
     ...aboutNews(id, name, own.news, report, pools, now),
   ];

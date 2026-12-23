@@ -224,6 +224,14 @@ Nothing new from Git happens without a person. What somebody has agreed to once,
 
 The file and its secrets come from the copy of the config repo on the machine. So all of this works without the den and without a network.
 
+### Tests of disks
+
+Disks can test themselves, and find sectors that they can't read before you need them. The agent starts a short test of each disk every week and a long one every month. A long one reads the whole disk, and takes the place of a short one. `[disk_tests]` in `machine.toml` changes how often.
+
+The tests begin between midnight and 5:00, on a few disks each night, so that not all of them are busy at once. In a pool, only one disk tests itself at a time. No test begins while the pool is checked or rebuilt, while a backup runs, or on battery. A test that has begun goes on, because the disk itself makes room for everything else. A disk that sleeps wakes up for its test. On a machine that is never on at night, the tests begin by day after a while.
+
+An error that a test finds is an alert, and the disk counts as failing. After an error in a long test, only another long test without one ends that. You can start it on the page of the machine. A disk that doesn't manage a test for two months also gets an alert.
+
 ### Changes from the app
 
 Shares and VMs can be added, changed and removed in the app. It changes the same `machine.toml` that you can edit by hand, with one commit. `src/config/edit-toml.ts` changes only the lines that have to change, so comments and the order stay, and it refuses a file that it doesn't understand. The machine then gets exactly this change: if something else waits for it under "Config changes", the app asks you to apply that first. If somebody pushes something at the same moment, nothing is changed. A new share or VM that the machine can't make is taken back in Git. Any other change that fails stays there, and you find it under "Config changes".

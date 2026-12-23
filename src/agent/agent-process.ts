@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { readMachine } from "../config/machine.ts";
 import type { Access, RepoAccess } from "./access.ts";
 import { type AgeKey, keyFileIn } from "./age-key.ts";
 import type { BackupsOptions } from "./backups/backups.ts";
@@ -11,6 +12,7 @@ import {
   knownAccounts,
 } from "./changed-files.ts";
 import { Connection, type ConnectionOptions, sleep } from "./connection.ts";
+import { DiskTests, type DiskTestsOptions } from "./disk-tests.ts";
 import { HomeDns, type HomeDnsOptions } from "./home-dns.ts";
 import { startLocalServer } from "./local.ts";
 import { followApp, LogStreams } from "./log-feed.ts";
@@ -20,6 +22,7 @@ import {
   type MachineBackupsOptions,
 } from "./machine-backups.ts";
 import { readMachineFiles } from "./machine-files.ts";
+import { busyPools } from "./machine/pools.ts";
 import type { MachineSettings } from "./machine/types.ts";
 import { OwnMachine, type OwnMachineOptions } from "./own-machine.ts";
 import { densToReach, MainLine, placeOf, reachDen } from "./reach.ts";
@@ -252,13 +255,14 @@ export async function runAgent(
       ),
     timing: options.timing?.apps,
   });
+  const ownFiles = () =>
+    readMachineFiles({
+      ...{ run, root: folder, machine: state.machineId },
+      ...{ keyFile: keyFileIn(folder), temporary: runtimeFolder },
+    });
   const own = new OwnMachine({
     folder,
-    readFiles: () =>
-      readMachineFiles({
-        ...{ run, root: folder, machine: state.machineId },
-        ...{ keyFile: keyFileIn(folder), temporary: runtimeFolder },
-      }),
+    readFiles: ownFiles,
     makeSettings: (readConfig) =>
       options.makeSettings(readConfig, () => {
         const repo = access.repo();
@@ -270,7 +274,11 @@ export async function runAgent(
       }),
     more: () => {
       const dns = homeDns.state();
-      return dns ? { dns } : {};
+      const untestedDisks = diskTests.untested();
+      return {
+        ...(dns && { dns }),
+        ...(untestedDisks.length > 0 && { untestedDisks }),
+      };
     },
     tell: (state) => tell({ type: "machine", machine: state }),
   });
@@ -289,6 +297,17 @@ export async function runAgent(
       }),
     tell: (state) => tell({ type: "backups", backups: state }),
     disksMs: options.timing?.disksMs,
+  });
+  const diskTests = new DiskTests({
+    folder: join(folder, "machine"),
+    settings: async () =>
+      readMachine((await ownFiles()).toml, () => {}).diskTests,
+    read: () => reporter.readDisks(),
+    isBusy: () => backups.isBusy() || own.isOnBattery(),
+    busyPools: () => busyPools(run),
+    start: (id, length) => reporter.startDiskTest(id, length),
+    changed: () => own.hasMore(),
+    ...options.timing?.diskTests,
   });
   let isReady = false;
   /** Whatever was interrupted is over. */
@@ -381,6 +400,7 @@ export async function runAgent(
     void backups.watch(signal).catch(report("look after the backups"));
     void own.watch(signal).catch(report("look after the machine"));
     void homeDns.watch(signal);
+    void diskTests.watch(signal);
     void careForSystem(
       {
         updater: machine.updater,
@@ -503,5 +523,6 @@ export type AgentOptions = {
     disksMs?: number;
     holdMs?: number;
     dns?: Partial<HomeDnsOptions>;
+    diskTests?: Pick<DiskTestsOptions, "now" | "everyMs">;
   };
 };

@@ -135,6 +135,12 @@ export function createReporter(
       });
     },
 
+    /** Only the disks and pools, for whoever starts tests. */
+    async readDisks() {
+      const { disks, pools } = await readStorage();
+      return { disks, pools };
+    },
+
     startDiskTest: (id: string, length: "short" | "long") =>
       disks.startTest(id, length),
   };
