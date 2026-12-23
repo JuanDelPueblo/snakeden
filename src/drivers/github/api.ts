@@ -1,3 +1,4 @@
+import { writeRightsText } from "../../config/github-token.ts";
 import { readTokenEnd } from "../../config/token-end.ts";
 import { Problem } from "../../core/drivers.ts";
 import { certificateProblem } from "../certificates.ts";
@@ -41,8 +42,7 @@ export type Content = {
 export type Client = ReturnType<typeof connect>;
 
 const requestTimeout = 30_000;
-const rights =
-  "Give it Contents (read and write), Pull requests, Commit statuses and Actions (read) for this repository.";
+const rights = `Give it ${writeRightsText} for this repository.`;
 
 /** A request that GitHub refused, or that never got an answer. */
 export class RequestError extends Error {

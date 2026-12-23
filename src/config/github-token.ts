@@ -94,6 +94,33 @@ export type TokenFault =
   /** GitHub had something else to say. 0 stands for no answer. */
   | { kind: "status"; status: number };
 
+type Right = {
+  /** As the page of GitHub calls it. */
+  name: string;
+  /** How the address of that page asks for it. */
+  asked: string;
+  /** Refused without this right. Contents are found out through Git. */
+  path?: (branch: string) => string;
+};
+/** All that the token of the den needs. Setup, the den and every text about it take it from here. */
+const writeRights: Right[] = [
+  { name: "Contents (read and write)", asked: "contents=write" },
+  {
+    ...{ name: "Pull requests (read and write)", asked: "pull_requests=write" },
+    path: () => "/pulls?per_page=1",
+  },
+  {
+    ...{ name: "Commit statuses (read)", asked: "statuses=read" },
+    path: (branch) => `/commits/${branch}/status`,
+  },
+  {
+    ...{ name: "Actions (read)", asked: "actions=read" },
+    path: () => "/actions/runs?per_page=1",
+  },
+];
+/** In words, for whoever has to add them. */
+export const writeRightsText = writeRights.map(({ name }) => name).join(", ");
+
 /** Whether GitHub refuses a token that it once accepted. Without an answer, nobody knows. */
 export async function hasEnded(
   repo: Pick<TokenOfRepo, "token" | "hosts">,
@@ -115,18 +142,12 @@ export async function findWriteFault(
   if (status !== 200) return { kind: "status", status };
   if (body.archived === true) return { kind: "archived" };
   const lacking: string[] = [];
-  if ((await gitStatus(repo, "receive-pack")) !== 200) {
-    lacking.push("Contents (read and write)");
-  }
-  const rights = {
-    "/pulls?per_page=1": "Pull requests (read and write)",
-    [`/commits/${body.default_branch as string}/status`]:
-      "Commit statuses (read)",
-    "/actions/runs?per_page=1": "Actions (read)",
-  };
-  for (const [path, right] of Object.entries(rights)) {
-    const answer = await askGithub(repo, `/repos/${name}${path}`);
-    if (answer.status === 403) lacking.push(right);
+  for (const right of writeRights) {
+    const path = right.path?.(String(body.default_branch));
+    const has = path
+      ? (await askGithub(repo, `/repos/${name}${path}`)).status !== 403
+      : (await gitStatus(repo, "receive-pack")) === 200;
+    if (!has) lacking.push(right.name);
   }
   return lacking.length > 0 ? { kind: "lacks", rights: lacking } : undefined;
 }
@@ -157,7 +178,8 @@ export const writeTokenPage = (repo: string) =>
   tokenPage(
     "SnakeDen",
     repo,
-    "contents=write&pull_requests=write&workflows=write&actions=read&statuses=read",
+    // Only setup changes a workflow, and it uses the same token.
+    [...writeRights.map(({ asked }) => asked), "workflows=write"].join("&"),
   );
 /** The same for the one that every machine gets. */
 export const readTokenPage = (repo: string) =>
