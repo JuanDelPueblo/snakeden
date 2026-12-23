@@ -54,8 +54,14 @@ test("says of each disk whether backups can go there", async () => {
     // Somebody has just bought it.
     { model: "Portable HDD", tran: "usb", size: 1e12, mountpoints: [null] },
     // The system itself, and a disk inside.
-    { tran: "usb", children: [{ fstype: "btrfs", mountpoints: ["/var"] }] },
+    {
+      tran: "usb",
+      size: 1e12,
+      children: [{ fstype: "btrfs", mountpoints: ["/var"] }],
+    },
     { ...disk("7777-1111", "ext4", "Inside"), tran: "sata" },
+    { type: "rom", model: "DVD-ROM", rm: true, size: 1e9 },
+    { type: "disk", model: "Card reader", tran: "usb", size: 0 },
   ]);
   expect(code).toBe(1);
   expect(out).toEqual([
