@@ -63,3 +63,29 @@ test("a topic's past isn't news, and what ntfy forgot is forgotten here too", ()
   store.follow([topic], 1500 + 43_200 + 86_500);
   expect(store.accept(message("a", 1500))).toBe(true);
 });
+
+test("a topic that is new or was away gets older messages than the others need", () => {
+  const store = received(
+    message("a", 1000),
+    message("b", 1100, { topic: "backups" }),
+  );
+  store.follow([topic, "backups"], 1100);
+  // ntfy hasn't sent everything that it has for them yet.
+  expect(store.sinceFor([topic, "backups"])).toBe("all");
+  store.caughtUp([topic, "backups"]);
+  expect(store.sinceFor([topic, "backups"])).toBe("a");
+
+  store.leaveBehind("backups");
+  store.accept(message("c", 2000));
+  store.accept(message("d", 3000));
+  // Following the rest doesn't forget the one that is away.
+  store.follow([topic], 3000);
+  store.leaveBehind("backups");
+  expect(store.sinceFor([topic])).toBe("c");
+  expect(store.sinceFor([topic, "backups"])).toBe("a");
+  // It was followed before, so what it missed is news.
+  expect(store.isOld(message("e", 2500, { topic: "backups" }))).toBe(false);
+
+  store.keepOnly([topic]);
+  expect(store.sinceFor([topic, "backups"])).toBe("all");
+});

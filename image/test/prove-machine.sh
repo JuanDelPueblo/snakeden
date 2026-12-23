@@ -145,12 +145,12 @@ sudo iptables -I OUTPUT -d "$VM_HOST" -p tcp --dport 2049 -j DROP
 start=$SECONDS
 if timeout 300 cat /mnt/media/desktop.txt; then fail "The machine is away, and its file is still there"; fi
 waited=$((SECONDS - start))
-sudo iptables -D OUTPUT -d "$VM_HOST" -p tcp --dport 2049 -j DROP
 [ "$waited" -lt 150 ] || fail "A program on a desktop hangs when the machine is away"
 # The first one waits longest. With the wrong options, a later one never ends.
 start=$SECONDS
 if timeout 300 cat /mnt/media/films/film.txt; then fail "The machine is away, and its file is still there"; fi
 [ $((SECONDS - start)) -lt 100 ] || fail "The second program on a desktop hangs when the machine is away"
+sudo iptables -D OUTPUT -d "$VM_HOST" -p tcp --dport 2049 -j DROP
 limit=$((SECONDS + 120))
 until [ "$(timeout 60 cat /mnt/media/desktop.txt 2> /dev/null)" = 'from a desktop' ]; do [ "$SECONDS" -lt "$limit" ] || fail "The folder does not come back"; sleep 2; done
 sudo sed -i '\| /mnt/media nfs4 |d' /etc/fstab

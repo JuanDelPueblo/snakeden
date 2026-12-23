@@ -51,8 +51,8 @@ export interface MachineSettings {
   /** What the machine does now. */
   state(): Promise<MachineState>;
   /**
-   * Calls `tend` and `repair` for as long as `signal` lets it, and tells the state whenever it's
-   * different.
+   * Calls `tend` and `repair` for as long as `signal` lets it, and tells the state each time, also when
+   * it's the same.
    */
   watch(
     tell: (state: MachineState) => void,

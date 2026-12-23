@@ -28,8 +28,12 @@ import {
 } from "@/web/components/ui/dropdown-menu.tsx";
 import { Switch } from "@/web/components/ui/switch.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
-import { useLive } from "@/web/live.ts";
-import type { NotificationSource, PushDevice } from "./shared.ts";
+import { useDen, useLive } from "@/web/live.ts";
+import type {
+  NotificationSource,
+  PushDevice,
+  TopicSettings as Topics,
+} from "./shared.ts";
 import {
   type Ability,
   forgetSubscription,
@@ -39,14 +43,17 @@ import {
   unblockHelp,
   useAbility,
 } from "./this-device.ts";
+import { TopicSettings, topicsPath } from "./topic-settings.tsx";
 
 const devicesPath = "/api/notifications/devices";
 const sourcesPath = "/api/notifications/sources";
+const topicPrefix = "topic:";
 
 export function NotificationSettings() {
   const connected = useLive("connected");
   const [devices, setDevices] = useState<PushDevice[]>();
   const [sources, setSources] = useState<NotificationSource[]>();
+  const [topics, setTopics] = useState<Topics>();
   const [ownId, setOwnId] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const ability = useAbility();
@@ -57,13 +64,15 @@ export function NotificationSettings() {
 
   async function reload() {
     try {
-      const [devices, sources, ownId] = await Promise.all([
+      const [devices, sources, topics, ownId] = await Promise.all([
         load<PushDevice[]>(devicesPath),
         load<NotificationSource[]>(sourcesPath),
+        load<Topics>(topicsPath),
         readOwnId(),
       ]);
       setDevices(devices);
       setSources(sources);
+      setTopics(topics);
       setOwnId(ownId);
       setProblem(undefined);
     } catch (error) {
@@ -71,9 +80,30 @@ export function NotificationSettings() {
     }
   }
 
+  // The state of a topic changes with these, also when nobody touches anything here.
+  const news = JSON.stringify([
+    useDen("connections")?.map(({ id, state, problem }) => [
+      id,
+      state,
+      problem,
+    ]),
+    useDen("alerts")?.length,
+    useDen("notifications")?.revision,
+  ]);
   useEffect(() => {
     if (connected) void reload();
-  }, [connected]);
+  }, [connected, news]);
+
+  // The browser looks for the place in the address before it is on the page.
+  const isLoaded = topics !== undefined;
+  useEffect(() => {
+    const id = decodeURIComponent(location.hash.slice(1));
+    if (isLoaded && id) document.getElementById(id)?.scrollIntoView();
+  }, [isLoaded]);
+
+  async function setPush(id: string, push: boolean) {
+    setSources(await send<NotificationSource[]>(sourcesPath, { id, push }));
+  }
 
   // The one in the person's hand comes first.
   const sorted = devices?.toSorted(
@@ -81,7 +111,7 @@ export function NotificationSettings() {
   );
   return (
     <>
-      <SectionCard title="Notifications" padded={false}>
+      <SectionCard title="Notifications" id="notifications" padded={false}>
         {problem && (
           <div className="px-4 pb-4">
             <ProblemNote
@@ -118,17 +148,31 @@ export function NotificationSettings() {
         )}
       </SectionCard>
       <SectionCard
-        title="What to notify about"
+        title="Notify about"
         description="The rest only shows up in Activity."
         padded={false}
       >
         {!sources && <ListSkeleton rows={4} />}
         <List>
-          {sources?.map((source) => (
-            <SourceRow key={source.id} source={source} onChange={setSources} />
-          ))}
+          {sources
+            ?.filter(({ id }) => !id.startsWith(topicPrefix))
+            .map((source) => (
+              <SourceRow key={source.id} source={source} setPush={setPush} />
+            ))}
         </List>
       </SectionCard>
+      <TopicSettings
+        settings={topics}
+        isOn={(topic) =>
+          sources?.find(({ id }) => id === topicPrefix + topic)?.push ?? true
+        }
+        setPush={(topic, push) => setPush(topicPrefix + topic, push)}
+        onChange={(next) => {
+          setTopics(next);
+          // Each topic is also a source.
+          void reload();
+        }}
+      />
     </>
   );
 }
@@ -333,8 +377,7 @@ function DeviceRow({
                         toast.add({
                           type: "success",
                           title: `Test sent to ${name}`,
-                          description:
-                            "It can take up to 30 seconds to show up.",
+                          description: "Can take up to 30 seconds to show up.",
                         });
                       })
                     }
@@ -373,10 +416,10 @@ function DeviceRow({
 
 function SourceRow({
   source: { id, name, push },
-  onChange,
+  setPush,
 }: {
   source: NotificationSource;
-  onChange: (sources: NotificationSource[]) => void;
+  setPush: (id: string, push: boolean) => Promise<void>;
 }) {
   /** What the person chose, until the den has answered. */
   const [chosen, setChosen] = useState<boolean>();
@@ -384,9 +427,7 @@ function SourceRow({
   async function choose(next: boolean) {
     setChosen(next);
     try {
-      onChange(
-        await send<NotificationSource[]>(sourcesPath, { id, push: next }),
-      );
+      await setPush(id, next);
     } catch (error) {
       toast.add({ type: "error", title: messageOf(error) });
     }
@@ -398,11 +439,6 @@ function SourceRow({
       <label className="flex min-h-14 cursor-pointer items-center gap-4 px-4 py-2.5 transition-colors hover:bg-muted/60">
         <span className="min-w-0 grow [overflow-wrap:anywhere]">
           <span className="block font-medium">{name}</span>
-          {id.startsWith("topic:") && (
-            <span className="block text-muted-foreground">
-              Messages from ntfy
-            </span>
-          )}
         </span>
         <Switch
           checked={chosen ?? push}

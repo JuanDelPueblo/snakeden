@@ -1,11 +1,16 @@
-// Runs against a real ntfy in Docker: NTFY_TEST=1 bun test src/drivers/ntfy
+// Runs against a real ntfy in Docker, also for each pull request: NTFY_TEST=1 bun test src/drivers/ntfy
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { $ } from "bun";
 import { openTestDatabase } from "../../core/test-database.ts";
-import type { DriverUpdate, TopicEvent } from "../../core/drivers.ts";
+import type {
+  DriverUpdate,
+  TopicEvent,
+  TopicsDriver,
+} from "../../core/drivers.ts";
 import { ntfyDriver } from "./index.ts";
 
-const image = "binwiederhier/ntfy:v2.38.3";
+const image =
+  "binwiederhier/ntfy:v2.38.3@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51";
 const container = `snakeden-ntfy-test-${process.pid}`;
 const readToken = `tk_${"reader".padEnd(29, "0")}`;
 const writeToken = `tk_${"writer".padEnd(29, "0")}`;
@@ -45,7 +50,10 @@ function den(topics: string[], database = openTestDatabase()) {
   const updates: DriverUpdate[] = [];
   let stopping = new AbortController();
   let running: Promise<void> | undefined;
+  let driver: TopicsDriver;
   return {
+    driver: () => driver,
+    refused: () => driver.refused().map(({ topic }) => topic),
     events,
     updates,
     texts: () =>
@@ -55,13 +63,14 @@ function den(topics: string[], database = openTestDatabase()) {
     start(token = readToken) {
       stopping = new AbortController();
       updates.length = 0;
-      const driver = ntfyDriver({
+      driver = ntfyDriver({
         url,
         token,
-        topics,
         database,
         deliver: (event) => events.push(event),
+        lookAgainMs: 500,
       });
+      driver.follow(topics);
       running = driver.run((update) => updates.push(update), stopping.signal);
       return waitFor("the driver connects or fails", () =>
         updates.some(({ connection }) => connection),
@@ -89,7 +98,8 @@ describe.skipIf(!process.env.NTFY_TEST)("a real ntfy", () => {
       NTFY_AUTH_FILE: "/tmp/user.db",
       NTFY_AUTH_DEFAULT_ACCESS: "deny-all",
       NTFY_AUTH_USERS: `reader:${user}:user,writer:${user}:user`,
-      NTFY_AUTH_ACCESS: "reader:backups:ro,reader:alerts:ro,writer:*:rw",
+      NTFY_AUTH_ACCESS:
+        "reader:backups:ro,reader:alerts:ro,reader:many-*:ro,writer:*:rw",
       NTFY_AUTH_TOKENS: `reader:${readToken},writer:${writeToken}`,
     };
     const variables = Object.entries(environment).flatMap(([name, value]) => [
@@ -196,16 +206,125 @@ describe.skipIf(!process.env.NTFY_TEST)("a real ntfy", () => {
     expect(one.texts()).toEqual(["Copying", "Copied", "read", "deleted"]);
   }, 30_000);
 
-  test("a wrong token and a topic without access say what to do", async () => {
+  test("a wrong token says what to do", async () => {
     const wrong = den(["alerts"]);
     await wrong.start(`tk_${"wrong".padEnd(29, "0")}`);
+    expect(wrong.updates[0]?.connection).toMatchObject({ state: "failed" });
+    expect(wrong.updates[0]?.connection?.problem).toContain("NTFY_TOKEN");
+    await expect(wrong.driver().checkTopic("alerts")).rejects.toThrow(
+      /NTFY_TOKEN/,
+    );
     await wrong.stop();
-    const forbidden = den(["alerts", "private"]);
-    await forbidden.start();
-    await forbidden.stop();
-    for (const { updates } of [wrong, forbidden]) {
-      expect(updates[0]?.connection).toMatchObject({ state: "failed" });
-      expect(updates[0]?.connection?.problem).toContain("NTFY_TOKEN");
+  }, 30_000);
+
+  test("a topic without access is left out until ntfy allows it, and then nothing is missing", async () => {
+    const one = den(["alerts", "private"]);
+    await one.start();
+    await waitFor("the others are followed", () =>
+      one.updates.some(({ connection }) => connection?.state === "connected"),
+    );
+    expect(one.refused()).toEqual(["private"]);
+    one.events.length = 0;
+    await send("alerts", { body: "still here" });
+    await waitFor("it arrives", () => one.texts().includes("still here"));
+
+    await $`docker exec ${container} ntfy access reader private read-only`.quiet();
+    await waitFor("the topic is back", () => one.refused().length === 0);
+    await waitFor("it says that it's news", async () => {
+      await send("private", { body: "now" });
+      await Bun.sleep(200);
+      return one.texts().includes("now");
+    });
+    await one.stop();
+  }, 60_000);
+
+  test("a topic is added while the den runs, and names that ntfy can't have are refused", async () => {
+    await send("backups", { body: "earlier" });
+    await Bun.sleep(1100);
+    const one = den([]);
+    await one.start();
+    await one.driver().checkTopic("backups");
+    for (const [name, words] of [
+      ["secret", "can't read secret"],
+      ["docs", "needs the name docs"],
+      ["app", "needs the name app"],
+      ["two words", "up to 64 letters"],
+    ] as const) {
+      await expect(one.driver().checkTopic(name)).rejects.toThrow(words);
     }
+    one.driver().follow(["backups"]);
+    await waitFor("the messages from before arrive", () =>
+      one.texts().includes("earlier"),
+    );
+    expect(one.events.every((event) => "old" in event)).toBe(true);
+    await send("backups", { body: "later" });
+    await waitFor("news arrives", () => one.texts().includes("later"));
+    expect(one.events.at(-1)).not.toHaveProperty("old");
+    await one.stop();
+  }, 30_000);
+
+  test("names that ntfy can't have don't silence the others", async () => {
+    const names = ["my topic", "app", "alerts", "docs", "über"];
+    const one = den(names);
+    await one.start();
+    await waitFor("the rest is followed", () =>
+      one.updates.some(({ connection }) => connection?.state === "connected"),
+    );
+    await send("alerts", { body: "through" });
+    await waitFor("it arrives", () => one.texts().includes("through"));
+    expect(one.refused().toSorted()).toEqual(
+      names.filter((name) => name !== "alerts").toSorted(),
+    );
+    await one.stop();
+  }, 30_000);
+
+  test("one refused topic among many stays below the limit of ntfy", async () => {
+    // Without a restart, the requests of the other tests would count too.
+    await $`docker stop -t 1 ${container}`.quiet();
+    await startNtfy();
+    const many = Array.from({ length: 70 }, (_, i) => `many-${i}`);
+    const one = den([...many, "private-one"]);
+    await one.start();
+    expect(one.updates.at(-1)?.connection).toMatchObject({
+      state: "connected",
+    });
+    expect(one.refused()).toEqual(["private-one"]);
+    one.driver().follow([...many, "private-one", "alerts"]);
+    await Bun.sleep(300);
+    await send("alerts", { body: "after a change" });
+    await waitFor("it arrives", () => one.texts().includes("after a change"));
+    await one.stop();
+  }, 60_000);
+
+  test("the last topic is forgotten when it's removed", async () => {
+    const one = den(["alerts"]);
+    await one.start();
+    one.driver().follow([]);
+    await Bun.sleep(1100);
+    await send("alerts", { body: "while removed" });
+    await Bun.sleep(1100);
+    one.driver().follow(["alerts"]);
+    await waitFor("it arrives", () => one.texts().includes("while removed"));
+    expect(
+      one.events.find(
+        (event) =>
+          event.kind === "message" && event.message.text === "while removed",
+      ),
+    ).toMatchObject({ old: true });
+    await one.stop();
+  }, 30_000);
+
+  test("a test message is only sent where the token may write", async () => {
+    const reader = den(["alerts"]);
+    await reader.start();
+    expect(await reader.driver().sendTest("alerts")).toBe(false);
+    await reader.stop();
+    const writer = den(["alerts"]);
+    await writer.start(writeToken);
+    expect(await writer.driver().sendTest("alerts")).toBe(true);
+    await waitFor("it arrives", () =>
+      writer.texts().includes("Messages on alerts reach SnakeDen."),
+    );
+    await writer.stop();
   }, 30_000);
 });
