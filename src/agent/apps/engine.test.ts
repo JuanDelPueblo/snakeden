@@ -409,7 +409,14 @@ test("an undo brings back data and version, and can be undone", async () => {
 });
 
 test("snapshots have no decrypted secret, and going back decrypts those of its version", async () => {
-  const owned = { "app.toml": settings('[secret_files]\n"key.pem" = "0:0"\n') };
+  // Only root can give a file to somebody else.
+  const [user, group] =
+    process.getuid!() === 0
+      ? [1234, 1235]
+      : [process.getuid!(), process.getgid!()];
+  const owned = {
+    "app.toml": settings(`[secret_files]\n"key.pem" = "${user}:${group}"\n`),
+  };
   await deploy("1", owned);
   await deploy("2", owned);
   const { snapshots, secrets, folder } = home.layout.app("wiki");
@@ -427,7 +434,8 @@ test("snapshots have no decrypted secret, and going back decrypts those of its v
   const { snapshots: all } = await report();
   await home.engine.undo("wiki", all[0]!.id);
   expectVersion("1");
-  expect(statSync(join(secrets, "key.pem")).mode & 0o777).toBe(0o400);
+  const key = statSync(join(secrets, "key.pem"));
+  expect([key.mode & 0o777, key.uid, key.gid]).toEqual([0o400, user!, group!]);
   expect(statSync(secrets).mode & 0o777).toBe(0o700);
   expect(read(join(folder, "secrets/key.pem"))).toContain("ENC[");
 });
