@@ -45,7 +45,7 @@ on '/usr/lib/snakeden/snakeden check-disks' | tee "$answers/usb-check.txt" || tr
 refused | comm -13 "$WORK/refused-before" - | tee "$answers/usb-denials.txt"
 [ "$done" = 0 ] || fail "The tests with disks"
 if grep -qE '[1-9][0-9]* skip' "$answers/usb.txt"; then fail "Something was not tested"; fi
-grep -q '"My Films" is good for backups' "$answers/usb-check.txt" || fail "The program does not accept the disk"
+grep -q 'The disk "My Films" with .* is good for backups' "$answers/usb-check.txt" || fail "The program does not accept the disk"
 [ ! -s "$answers/usb-denials.txt" ] || fail "SELinux has refused something"
 while read -r _ what; do result "A disk ${what%%: *}" "${what#*: }"; done < <(grep '^RESULT' "$answers/usb.txt")
 result "A disk with exFAT is set up, pulled out, damaged and filled, and other files on it stay" yes

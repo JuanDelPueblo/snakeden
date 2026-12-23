@@ -45,19 +45,36 @@ test("says of each disk whether backups can go there", async () => {
   const good = disk("0b2a-7a52", "ext4", "Backups");
   expect(await check([good])).toEqual({
     code: 0,
-    out: ['Checking "Backups", 2 TB', '"Backups" is good for backups.'],
+    out: ['The disk "Backups" with 2 TB is good for backups.'],
   });
-  const all = await check([good, disk("1234-ABCD", "exfat", "Films")]);
-  expect(all.code).toBe(1);
-  expect(all.out.at(-1)).toStartWith('The disk "Films" has errors.');
-  const { out } = await check([good], true);
-  expect(JSON.parse(out[0]!)).toEqual([
-    { uuid: "0b2a-7a52", name: "Backups", isGood: true },
+  const { code, out } = await check([
+    good,
+    disk("1234-ABCD", "exfat", "Films"),
+    disk("5555-1111", "ntfs", "Windows"),
+    // Somebody has just bought it.
+    { model: "Portable HDD", tran: "usb", size: 1e12, mountpoints: [null] },
+    // The system itself, and a disk inside.
+    { tran: "usb", children: [{ fstype: "btrfs", mountpoints: ["/var"] }] },
+    { ...disk("7777-1111", "ext4", "Inside"), tran: "sata" },
+  ]);
+  expect(code).toBe(1);
+  expect(out).toEqual([
+    expect.stringMatching(/^The disk "Backups" .* is good for backups\.$/),
+    'Checking "Films"',
+    expect.stringMatching(/^The disk "Films" has errors\./),
+    expect.stringMatching(
+      /^The disk "Windows" has a format that backups can't/,
+    ),
+    expect.stringMatching(/^The disk "Portable HDD" has a format that/),
+  ]);
+  const { out: json } = await check([good], true);
+  expect(JSON.parse(json[0]!)).toEqual([
+    { uuid: "0b2a-7a52", name: "Backups", sizeBytes: 2e12, isGood: true },
   ]);
 });
 
 test("says when there is none", async () => {
-  expect(await check([disk("5555-1111", "ntfs", "Windows")])).toMatchObject({
-    code: 1,
+  expect(await check([])).toEqual({
+    ...{ code: 1, out: ["No disk is plugged in on USB."] },
   });
 });

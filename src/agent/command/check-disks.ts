@@ -1,6 +1,6 @@
-import { Disks } from "../backups/disks.ts";
+import { Disks, unusable } from "../backups/disks.ts";
 import { TargetProblem } from "../backups/restic.ts";
-import { readFreeDisks } from "../free-disks.ts";
+import { type PluggedIn, readPluggedIn, usable } from "../free-disks.ts";
 import type { Run } from "../run.ts";
 import type { Terminal } from "./apps.ts";
 import { sizeWords } from "./table.ts";
@@ -19,27 +19,42 @@ export async function checkDisks(options: {
   links?: string;
 }): Promise<number> {
   const { run, terminal, json, temporary, links } = options;
-  const found = await readFreeDisks(run);
+  const all = await readPluggedIn(run);
+  const found = all.filter(({ isOfSystem }) => !isOfSystem);
   if (found.length === 0 && !json) {
-    terminal.error("No disk with exFAT, ext4 or XFS is plugged in on USB.");
+    terminal.error("No disk is plugged in on USB.");
     return 1;
   }
   const disks = new Disks({
     ...{ run, places: "/run/snakeden/disk", temporary },
     ...(links && { links }),
   });
-  const results = [];
-  for (const { uuid, name, sizeBytes } of found) {
-    if (!json) terminal.error(`Checking "${name}", ${sizeWords(sizeBytes)}`);
-    let problem: string | undefined;
+  /** Undefined when backups can go there. */
+  async function problemOf(disk: PluggedIn): Promise<string | undefined> {
+    const { uuid, name, format = "" } = disk;
+    if (!uuid || !usable.includes(format)) return unusable(name).message;
+    // One with many files takes minutes.
+    if (!json && format === "exfat") terminal.error(`Checking "${name}"`);
     try {
       await disks.tryOut(uuid, name);
+      return undefined;
     } catch (error) {
       if (!(error instanceof TargetProblem)) throw error;
-      problem = error.message;
+      return error.message;
     }
-    results.push({ uuid, name, isGood: !problem, ...(problem && { problem }) });
-    if (!json) terminal.out(problem ?? `"${name}" is good for backups.`);
+  }
+  const results = [];
+  for (const disk of found) {
+    const { uuid, name, sizeBytes } = disk;
+    const problem = await problemOf(disk);
+    const isGood = problem === undefined;
+    results.push({
+      ...{ ...(uuid && { uuid }), name, sizeBytes, isGood },
+      ...(problem && { problem }),
+    });
+    if (json) continue;
+    const words = `The disk "${name}" with ${sizeWords(sizeBytes)} is good for backups.`;
+    terminal.out(problem ?? words);
   }
   if (json) terminal.out(JSON.stringify(results));
   return results.length > 0 && results.every(({ isGood }) => isGood) ? 0 : 1;
