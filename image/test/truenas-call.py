@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """Talks to TrueNAS over its web socket, before anyone can sign in with SSH.
 
-truenas-call.py install PASSWORD       asks the installer CD to install on the only disk.
+truenas-call.py install PASSWORD       asks the installer CD to install on the disk of 20 GB.
 truenas-call.py open PASSWORD KEYFILE  signs in on the new system, lets the key in with SSH.
+truenas-call.py restore PASSWORD FILE  uploads the settings of an older one. TrueNAS then restarts.
 
-Both wait until the machine answers. It is reached on port 8080 of this computer.
+Both wait until the machine answers. It is reached on port 8080 of this computer,
+or at the address in TRUENAS.
 """
 
 import json
+import os
+import subprocess
 import sys
 import threading
 import time
 
 import websocket
 
-ADDRESS = "ws://127.0.0.1:8080"
+ADDRESS = "ws://" + os.environ.get("TRUENAS", "127.0.0.1:8080")
 
 
 def call(socket, method, *params):
@@ -64,8 +68,10 @@ def install(password):
     socket = wait_for("/ws", lambda s: print(call(s, "system_info")))
     disks = call(socket, "list_disks")
     print(disks)
+    # The one of 20 GB, as tn_install makes it. Others may hold pools.
+    disk = next(disk for disk in disks if disk["size"] == 20 * 1024**3)
     call(socket, "install", {
-        "disks": [disks[0]["name"]],
+        "disks": [disk["name"]],
         "set_pmbr": True,
         "authentication": {"username": "truenas_admin", "password": password},
     })
@@ -91,4 +97,14 @@ def open_ssh(password, key_file):
     call(socket, "service.control", "START", "ssh")
 
 
-{"install": install, "open": open_ssh}[sys.argv[1]](*sys.argv[2:])
+def restore(password, file):
+    socket = wait_for("/api/current", lambda s: sign_in(s, password))
+    token = call(socket, "auth.generate_token", 300)
+    subprocess.run([
+        "curl", "--fail-with-body", "--silent", "--show-error", "--header", f"Authorization: Token {token}",
+        "--form-string", 'data={"method": "config.upload", "params": []}', "--form", f"file=@{file}",
+        ADDRESS.replace("ws://", "http://") + "/_upload",
+    ], check=True)
+
+
+{"install": install, "open": open_ssh, "restore": restore}[sys.argv[1]](*sys.argv[2:])

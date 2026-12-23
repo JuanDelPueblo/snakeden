@@ -1,0 +1,35 @@
+name: Rehearsal at home
+
+# Changes a server from TrueNAS to SnakeDen and back, in virtual machines. image/test/rehearse-home.sh
+# explains it.
+on:
+  workflow_dispatch:
+  push:
+    branches: [rehearse-home]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rehearsal-home-${{ github.run_id }}
+
+jobs:
+  back:
+    name: TrueNAS and the way back
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -q -y --no-install-recommends qemu-system-x86 qemu-utils ovmf cloud-image-utils
+      - run: image/test/rehearse-home.sh back
+      - if: failure()
+        run: sudo tail -n 60 /home/runner/snakeden-os/*.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: answers-back
+          path: /home/runner/snakeden-os/answers
+          if-no-files-found: ignore
+          retention-days: 14

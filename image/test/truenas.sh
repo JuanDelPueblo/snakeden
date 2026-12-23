@@ -1,12 +1,14 @@
 # The real TrueNAS in a virtual machine. Source this file after lib.sh.
 # It is installed from its own CD, through the interface that its installer has
 # for programs, so everything in it is as TrueNAS ships it.
-TN_ISO=https://download.truenas.com/TrueNAS-SCALE-Goldeye/25.10.10/TrueNAS-SCALE-25.10.10.iso
-TN_SHA256=d168882edf1ff3485036c769bb28da4f6c21cfbd56e27fb8bf8d19dac580eb68
+TN_ISO="${TN_ISO:-https://download.truenas.com/TrueNAS-SCALE-Goldeye/25.10.10/TrueNAS-SCALE-25.10.10.iso}"
+TN_SHA256="${TN_SHA256:-d168882edf1ff3485036c769bb28da4f6c21cfbd56e27fb8bf8d19dac580eb68}"
 HERE="$PWD"
 
 # tn_start NAME [QEMU OPTIONS...]: like vm_start, with a BIOS and the web interface on port 8080.
+# In the network of lan.sh, it is vm_start.
 tn_start() {
+  if [ -n "${lan:-}" ]; then vm_start "$@"; return; fi
   local name="$1"; shift
   sudo qemu-system-x86_64 -name "$name" -machine q35,accel=kvm -cpu host -smp 4 -m 8192 \
     -netdev user,id=net,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:8080-:80 \
@@ -29,30 +31,33 @@ tn_wait() {
 }
 
 tn_stop() {
-  local pid; pid="$(sudo cat "$WORK/pid")"
+  local pid; pid="$(sudo cat "$WORK/pid${VM_SLOT:-}")"
   VM_USER=truenas_admin on sudo systemctl poweroff || true
   for _ in $(seq 180); do sudo kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done
   echo "TrueNAS does not stop by itself"; sudo kill "$pid"; sleep 2
 }
 
-# tn_install FILE: makes a disk with an installed TrueNAS that the key of lib.sh opens.
+# tn_install FILE [QEMU OPTIONS...]: makes a disk with an installed TrueNAS that the key of lib.sh opens.
+# With options, for example for more disks, the file is used as it is and only what is on it goes. The
+# password of the owner is in $tn_password.
 tn_install() {
-  local password; password="$(openssl rand -hex 16)"
+  local password try file="$1"; shift
+  password="$(openssl rand -hex 16)"; tn_password="$password"
   curl -fsS --retry 5 -o "$WORK/truenas.iso" "$TN_ISO"
   echo "$TN_SHA256  $WORK/truenas.iso" | sha256sum --check
   # Sometimes the installer doesn't find the partitions that it has just made.
   for try in 1 2 3; do
-    rm -f "$1"; truncate -s 20G "$1"
-    tn_start truenas-installer $(disk "$1" system) \
+    if [ $# = 0 ]; then truncate -s 0 "$file"; truncate -s 20G "$file"; fi
+    tn_start truenas-installer $(disk "$file" system) "$@" \
       -drive "if=none,id=cd,media=cdrom,readonly=on,file=$WORK/truenas.iso" -device ide-cd,drive=cd,bootindex=1
     if python3 "$HERE/truenas-call.py" install "$password"; then break; fi
     [ "$try" -lt 3 ] || fail "TrueNAS cannot be installed"
-    sudo kill "$(sudo cat "$WORK/pid")"; sleep 3
+    sudo kill "$(sudo cat "$WORK/pid${VM_SLOT:-}")"; sleep 3
   done
   # The installer has closed its pool, so nothing is lost by switching it off.
-  sudo kill "$(sudo cat "$WORK/pid")"; sleep 3
+  sudo kill "$(sudo cat "$WORK/pid${VM_SLOT:-}")"; sleep 3
   rm "$WORK/truenas.iso"
-  tn_start truenas-first $(disk "$1" system)
+  tn_start truenas-first $(disk "$file" system) "$@"
   python3 "$HERE/truenas-call.py" open "$password" "$WORK/key.pub"
   tn_wait
   tn_stop
