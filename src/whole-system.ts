@@ -214,6 +214,7 @@ export async function wholeSystem(
   }
 
   const system = {
+    origin,
     github,
     folder,
     agentFolder,

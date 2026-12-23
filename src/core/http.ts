@@ -21,6 +21,13 @@ export async function readBody(
   request: Request,
 ): Promise<Record<string, unknown>> {
   const body: unknown = await request.json().catch(() => undefined);
+  // Whoever sends it can take a while, and may have lost the right to ask in the meantime.
+  if (accessEnds.get(request)?.aborted) {
+    throw new Problem(
+      "This computer can't use SnakeDen anymore. Log in again.",
+      401,
+    );
+  }
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     throw new Problem("The request isn't valid. Reload the page.", 400);
   }
@@ -40,6 +47,9 @@ export function textField(body: Record<string, unknown>, name: string): string {
 
 /** When the session of a request ends. The den fills it in before a feature gets the request. */
 export const sessionEnds = new WeakMap<Request, number>();
+
+/** Aborts when nobody may read on, for example because the key of the request was removed. */
+export const accessEnds = new WeakMap<Request, AbortSignal>();
 
 type Send = (event: string, json: string) => void;
 
@@ -65,6 +75,7 @@ export function eventStream(
       start(controller) {
         let finished = false;
         let cleanUp = () => {};
+        const access = accessEnds.get(request);
         const heartbeat = setInterval(
           () => send("heartbeat", "{}"),
           heartbeatMs,
@@ -80,6 +91,7 @@ export function eventStream(
           clearInterval(heartbeat);
           clearTimeout(end);
           request.signal.removeEventListener("abort", finish);
+          access?.removeEventListener("abort", finish);
           cleanUp();
           try {
             controller.close();
@@ -95,6 +107,7 @@ export function eventStream(
           if ((controller.desiredSize ?? 0) < -mostWaitingBytes) finish();
         };
         request.signal.addEventListener("abort", finish);
+        access?.addEventListener("abort", finish);
         cleanUp = open(send, finish);
         // `open` or the browser may have closed the stream already.
         if (finished) cleanUp();
