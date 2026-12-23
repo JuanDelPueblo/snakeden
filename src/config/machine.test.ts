@@ -99,7 +99,7 @@ test("reads everything about a machine", () => {
           name: "Photos",
           path: "/mnt/tank/photos",
           users: ["sam"],
-          isWritable: true,
+          writable: true,
           clients: ["192.0.2.0/24"],
         },
       ],
@@ -143,6 +143,8 @@ test.each([
   ['"02:00:00:12:34:AB"', '"02:00"', "Write it like 02:00:00:12:34:56"],
   ['"tank/vms/dev"', '"tank"', "Write a ZFS volume with its pool"],
   ["cpus = 4", 'cpus = "4"', '"cpus" has to be a whole number'],
+  ["writable = true", 'writable = ["max"]', 'and "users" doesn\'t'],
+  ["writable = true", 'writable = "sam"', "true, false or a list of users"],
   ["writable = true", "writeable = true", '"writeable" isn\'t a setting'],
   ['"br0"', '"br-lan"', '"bridge" isn\'t right'],
   ['"br0"', '"docker0"', '"bridge" isn\'t right'],
@@ -177,4 +179,62 @@ groups = ["family"]
   expect(read(twice).problems).toEqual([
     "Two users have the number 1000. Change or remove one.",
   ]);
+});
+
+/** Each of these was taken as an address, and then a line of its own in a file that root reads. */
+const smuggled = [
+  '::1]?\\n\\"\\\\057etc\\" *(rw,no_root_squash)\\n#[',
+  "::1]?x[",
+  "::1%eth0",
+  "fe80::1%$(reboot)",
+  "192.0.2.010",
+  "192.0.2.1\\n",
+  "192.0.2.256",
+  "1.2.3",
+];
+test.each(smuggled)("%s isn't an address, wherever it stands", (text) => {
+  const places = [
+    [`client = "192.0.2.20"`, `client = "${text}"`],
+    [`client = "192.0.2.20"`, `client = "${text}/64"`],
+    [`gateway = "192.0.2.1"`, `gateway = "${text}"`],
+    [`address = "192.0.2.10/24"`, `address = "${text}/24"`],
+    [`address = "192.0.2.10/24"`, `address = "192.0.2.10/24/${text}"`],
+    [/^dns = .*$/m, `dns = ["${text}"]`],
+    [/^clients = .*$/m, `clients = ["${text}"]`],
+  ] as const;
+  for (const [good, bad] of places) {
+    const changed = full.replace(good, () => bad);
+    expect(changed).not.toBe(full);
+    const { machine, problems } = read(changed);
+    expect([bad, problems.length > 0]).toEqual([bad, true]);
+    const { exports, network, shares } = machine;
+    // Whoever doesn't look at the mistakes gets nothing of it either.
+    expect(JSON.stringify([exports, network, shares])).not.toMatch(
+      /root_squash|eth0|reboot|\?x|\.010|\\n|\.256|"1\.2\.3/,
+    );
+  }
+});
+
+test("addresses of both versions are taken", () => {
+  for (const good of [
+    ...["2001:db8::7", "2001:db8::/32", "::1", "::ffff:192.0.2.1"],
+    ...["192.0.2.0/24", "0.0.0.0"],
+  ]) {
+    const { problems } = read(full.replace("192.0.2.20", good));
+    expect([good, problems]).toEqual([good, []]);
+  }
+});
+
+test("a line break is a mistake in every text, also where nothing else is checked", () => {
+  const say = "a line break or another character that can't be seen";
+  const registry = full.replace('user = "octocat"', 'user = "octo\\ncat"');
+  expect(read(registry).problems.join()).toContain(`registry.user has ${say}`);
+  const target = `${full}
+[[backup.target]]
+name = "Drive"
+kind = "rest"
+path = "https://backup.example.com/a\\nb"
+schedule = "0 2 * * *"
+`;
+  expect(read(target).problems.join()).toContain(say);
 });

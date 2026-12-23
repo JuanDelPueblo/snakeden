@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { secretsFile } from "../../config/app.ts";
+import { machineFormat } from "../../config/machine.ts";
 import { contentId } from "../../core/content-id.ts";
 import {
   gitFile,
@@ -124,8 +125,8 @@ export function agentMachine(
         409,
       );
     }
-    // An older one doesn't say which settings it has seen, so nobody would know when they arrive.
-    if (!own.look.file) {
+    // An older one doesn't say which settings it has seen, or couldn't read them.
+    if (!own.look.file || (own.look.format ?? 1) < machineFormat) {
       throw new Problem(
         `Update SnakeDen's program on ${machine} first, on the page of the machine.`,
         409,
