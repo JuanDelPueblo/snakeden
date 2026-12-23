@@ -59,6 +59,9 @@ def wait_for(path, first, seconds=600):
             threading.Thread(target=keep_open, args=[socket], daemon=True).start()
             return socket
         except Exception as error:
+            machine = os.environ.get("MACHINE")
+            if machine and not os.path.exists(f"/proc/{machine}"):
+                raise SystemExit("The machine with TrueNAS is gone")
             if time.monotonic() > limit:
                 raise SystemExit(f"TrueNAS does not answer on {path}: {error}")
             time.sleep(4)  # It refuses people who sign in too often.

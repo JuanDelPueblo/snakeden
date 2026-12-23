@@ -54,7 +54,8 @@ tn_install() {
     if [ $# = 0 ]; then truncate -s 0 "$file"; truncate -s 20G "$file"; fi
     tn_start truenas-installer $(disk "$file" system) "$@" \
       -drive "if=none,id=cd,media=cdrom,readonly=on,file=$WORK/truenas.iso" -device ide-cd,drive=cd,bootindex=1
-    if python3 "$HERE/truenas-call.py" install "$password"; then break; fi
+    if MACHINE="$(sudo cat "$WORK/pid${VM_SLOT:-}")" python3 "$HERE/truenas-call.py" install "$password"; then break; fi
+    echo "Try $try has failed"; free -m; sudo dmesg | tail -15; sudo tail -c 1500 "$WORK/truenas-installer.log"
     [ "$try" -lt 3 ] || fail "TrueNAS cannot be installed"
     # The machine itself can be gone too, when this computer had no memory left.
     sudo kill "$(sudo cat "$WORK/pid${VM_SLOT:-}")" || true; sleep 3
