@@ -23,7 +23,7 @@ fetch_programs() {
   tar xzf pebble.tar.gz -C "$world" --strip-components 3 pebble-linux-amd64/linux/amd64/pebble
   tar xzf tailscale.tgz --strip-components 1
   tar xzf rest-server.tar.gz --strip-components 1
-  chmod +x headscale "$world/pebble"; PATH="$PWD:$PATH"; cd - > /dev/null
+  chmod +x headscale rest-server "$world/pebble"; PATH="$PWD:$PATH"; cd - > /dev/null
 }
 
 # network: the server's network, and the ones behind it.
@@ -68,6 +68,8 @@ start_world() {
   htpasswd -Bbc "$WORK/backup-users" cloud "$backup_password" 2> /dev/null
   mkdir -p "$world/backups"
   in_world "$WORK/programs/rest-server" --path "$world/backups" --listen 127.0.0.1:8000 --htpasswd-file "$WORK/backup-users" --private-repos > "$WORK/backups.log" 2>&1 &
+  for _ in $(seq 50); do in_world curl -s -o /dev/null http://127.0.0.1:8000 && break; sleep 0.2; done
+  in_world curl -s -o /dev/null http://127.0.0.1:8000 || { cat "$WORK/backups.log"; fail "The place for backups does not start"; }
   WORLD="$(jq -n --arg registry "http://10.99.0.254:5000" --arg server "$VM_HOST" '{
     names: { "controlplane.tailscale.com": "10.99.0.3" },
     proxies: { "ghcr.io": $registry, "backup.example.net": "http://127.0.0.1:8000" },
