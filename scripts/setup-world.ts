@@ -38,8 +38,8 @@ type More = {
   names?: Record<string, string>;
   /** Names behind which another server answers over HTTP. */
   proxies?: Record<string, string>;
-  /** Below these paths of a proxy, only this user with this password gets in. */
-  private?: { path: string; user: string; password: string }[];
+  /** Who may download private images from ghcr.io, and which those are. All others are for everybody. */
+  images?: { user: string; password: string; private: string[] };
   /** Names that aren't pretended, because the machine reaches the real ones. */
   real?: string[];
   records?: Omit<PretendRecord, "id">[];
@@ -186,26 +186,49 @@ async function makeCertificate(folder: string) {
 
 /** Asks another server, and gives its answer back without looking into it. Images can be large. */
 async function passOn(request: Request, target: string): Promise<Response> {
-  const { pathname, search } = new URL(request.url);
-  const lock = more.private?.find(({ path }) => pathname.startsWith(path));
-  if (lock) {
-    const login = Buffer.from(`${lock.user}:${lock.password}`);
-    if (
-      request.headers.get("authorization") !==
-      `Basic ${login.toString("base64")}`
-    ) {
-      return new Response("Sign in first\n", {
-        status: 401,
-        headers: { "WWW-Authenticate": 'Basic realm="Private images"' },
-      });
-    }
+  const { hostname, pathname, search } = new URL(request.url);
+  const headers = new Headers(request.headers);
+  if (more.images && hostname === "ghcr.io") {
+    const refusal = refuseImage(request, more.images);
+    if (refusal) return refusal;
+    headers.delete("authorization");
   }
-  const { method, headers } = request;
+  const { method } = request;
   const hasBody = method !== "GET" && method !== "HEAD";
   return await fetch(target + pathname + search, {
     ...{ method, headers, redirect: "manual", decompress: false },
     ...(hasBody && { body: await request.arrayBuffer() }),
   });
+}
+
+/** Asks for a token like the registry of GitHub: everybody gets one, but it doesn't open everything. */
+function refuseImage(
+  request: Request,
+  images: NonNullable<More["images"]>,
+): Response | undefined {
+  const { pathname } = new URL(request.url);
+  const [kind, value] = request.headers.get("authorization")?.split(" ") ?? [];
+  if (pathname === "/token") {
+    const login = Buffer.from(`${images.user}:${images.password}`);
+    if (!value) return Response.json({ token: "everybody" });
+    return value === login.toString("base64")
+      ? Response.json({ token: "owner" })
+      : Response.json({ errors: [{ code: "DENIED" }] }, { status: 403 });
+  }
+  const isPrivate = images.private.some((name) =>
+    pathname.startsWith(`/v2/${name}/`),
+  );
+  if (kind === "Bearer" && (value === "owner" || !isPrivate)) return undefined;
+  const errors = [{ code: "UNAUTHORIZED", message: "authentication required" }];
+  return Response.json(
+    { errors },
+    {
+      status: 401,
+      headers: {
+        "WWW-Authenticate": `Bearer realm="https://ghcr.io/token",service="ghcr.io"`,
+      },
+    },
+  );
 }
 
 async function serve(folder: string, domain: string) {

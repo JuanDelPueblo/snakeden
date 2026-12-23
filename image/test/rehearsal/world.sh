@@ -71,7 +71,7 @@ start_world() {
   WORLD="$(jq -n --arg registry "http://10.99.0.254:5000" --arg server "$VM_HOST" '{
     names: { "controlplane.tailscale.com": "10.99.0.3" },
     proxies: { "ghcr.io": $registry, "backup.example.net": "http://127.0.0.1:8000" },
-    private: [ { path: "/v2/juandelpueblo/pretend-notes/", user: "Someone", password: "pretend-images-token" } ],
+    images: { user: "Someone", password: "pretend-images-token", private: [ "juandelpueblo/pretend-notes" ] },
     real: [ "registry-1.docker.io" ],
     records: [ "notes", "mcp.notes", "ntfy" ] | map({ name: "\(.).example.org", type: "A", content: $server })
   }')"
