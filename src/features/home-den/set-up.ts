@@ -210,14 +210,18 @@ export async function removeHome(
   progress.step("Telling the machines");
   main.save(undefined);
   const { state } = den;
-  const app = state.read().apps.find(({ id }) => id === appId);
-  if (app?.installed && app.canRemove) {
+  const { apps, machines } = state.read();
+  const machine = machines.find(({ id }) => id === machineId);
+  const app = apps.find(({ id }) => id === appId);
+  const isThere = machine?.online !== false;
+  if (isThere && app?.installed && app.canRemove) {
     const { driver } = state.find("apps", appId)!;
     const { installed } = app;
     await driver.removeApp?.(appId, { keepData: false, installed }, progress);
   }
   const github = state.updatesDriver();
-  if (!github || !repo) return;
+  if (!github || !repo)
+    throw new Problem("Taking it out of Git needs GitHub.", 409);
   progress.step("Taking it out of Git");
   const paths = [...Object.keys(homeFiles(nothing)), "secrets.env"];
   await github.changeFiles(
@@ -227,9 +231,16 @@ export async function removeHome(
     })),
     "Remove the home den",
   );
-  await driverOf(den, machineId)
-    .checkConfig(`agent:${machineId}`)
-    .catch(() => {});
+  if (isThere) {
+    await driverOf(den, machineId)
+      .checkConfig(`agent:${machineId}`)
+      .catch(() => {});
+  } else if (machine) {
+    throw new Problem(
+      `No machine listens to the home den anymore, but its app is still on ${machine.name}, which is offline. Remove the app there when the machine is back.`,
+      409,
+    );
+  }
 }
 const nothing = { image: "", url: "http://home", mainUrl: "" };
 

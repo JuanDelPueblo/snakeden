@@ -23,6 +23,8 @@ export type SharedWithHome = {
 };
 
 export const sharedPath = "/api/home-den/shared";
+/** The main den says exactly this to a home den that was removed. Nothing in between could say it. */
+export const unknownHome = "The main den doesn't know this home den.";
 export const alivePath = "/api/home-den/alive";
 /** How often the home den says that it's there. */
 export const aliveMs = 20_000;

@@ -22,7 +22,7 @@ Open the main den once on every phone and computer after that. The app then know
 
 ## Its name
 
-The home den is at `home.` and the name of the main den, such as `home.den.example.com`. The name needs one address at home and another one elsewhere.
+The home den is at `home.` and the name of the main den, such as `home.den.example.com`. The name needs one address at home and another one elsewhere. Your machines use the name too, to reach the home den.
 
 1. **For elsewhere.** Open your domain [at Cloudflare](https://dash.cloudflare.com), choose "DNS" and then "Records", and add a record:
 
@@ -84,9 +84,13 @@ With a home den, the login cookie is good for the name of the main den and for a
 
 ## Remove it
 
-Select "Remove home den" on the page of its machine. The machines stop listening to it first. Then its app goes away, and its folder in Git. Machines that are offline stop as soon as they reach the main den.
+Select "Remove home den" on the page of its machine. The machines stop listening to it first. Then its app goes away, and its folder in Git. Machines that are offline stop listening as soon as they reach the main den.
+
+If the machine is offline, its app stays there. The home den closes as soon as it hears from the main den that it was removed. Remove the app on its page when the machine is back.
 
 Delete the two DNS records yourself.
+
+If the main den moves to another address, remove the home den and add it again.
 
 ## How it works
 

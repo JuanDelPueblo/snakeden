@@ -347,6 +347,27 @@ describe.skipIf(!Bun.which("sops"))("a main den and a home den", () => {
     );
   }, 30_000);
 
+  test("a home den that the main den doesn't know anymore closes, and blames nobody", async () => {
+    const { main, home, pushes } = world;
+    const before = await calm(pushes);
+    const file = join(world.folder, "home-den", "shared.json");
+    expect(existsSync(file)).toBe(true);
+    // Its container is still there, as on a machine that can't be reached.
+    const goOn = world.holdDocker("home", "down-waits");
+    const id = await main.begin("/api/home-den/remove");
+    while (existsSync(file)) await Bun.sleep(20);
+    expect(await home.read()).toBeUndefined();
+    expect(await home.logIn()).not.toBe(200);
+    await Bun.sleep(1200);
+    expect(pushes.deliveries).toHaveLength(before);
+    goOn();
+    expect((await main.endOf(id)).status).toBe("succeeded");
+    // It can come back, with a new key.
+    const again = await main.change("/api/home-den/add", { machine: "home" });
+    expect(again).toMatchObject({ status: "succeeded" });
+    expect(await home.logIn()).toBe(200);
+  }, 60_000);
+
   test("without it, nothing is left of the trust", async () => {
     const { main, github } = world;
     const done = await main.change("/api/home-den/remove");

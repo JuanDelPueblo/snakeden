@@ -395,9 +395,9 @@ export async function twoDens(files: Record<string, string>) {
       agents.get(name)?.kill("SIGKILL");
       await agents.get(name)?.exited;
     },
-    /** Lets no container start on a machine until the answer is called. */
-    holdDocker(name: MachineName) {
-      const file = join(folderOf(name), "wait");
+    /** Lets no container start or go away on a machine until the answer is called. */
+    holdDocker(name: MachineName, what: "wait" | "down-waits" = "wait") {
+      const file = join(folderOf(name), what);
       writeFileSync(file, "");
       return () => rmSync(file, { force: true });
     },

@@ -3,6 +3,7 @@ import {
   existsSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -19,6 +20,7 @@ import {
   alivePath,
   type SharedWithHome,
   sharedPath,
+  unknownHome,
 } from "./shared.ts";
 
 const second = 1000;
@@ -103,6 +105,11 @@ export class HomeSide {
         }
       }
     };
+    this.release = () => {
+      care.follow([]);
+      keys.replace([]);
+      notifications.push.replace([]);
+    };
     if (this.shared) this.apply(this.shared);
     const show = () =>
       den.state.setDens({
@@ -131,6 +138,7 @@ export class HomeSide {
   }
 
   private setAnswering = (_: boolean) => {};
+  private release = () => {};
 
   private get headers() {
     return {
@@ -179,6 +187,7 @@ export class HomeSide {
       });
       if (!response.ok) {
         const reply = Object(await response.json().catch(() => undefined));
+        if (reply.problem === unknownHome) this.forget();
         throw new Error(reply.problem ?? `It answers with ${response.status}.`);
       }
       const decoder = new TextDecoder();
@@ -216,6 +225,18 @@ export class HomeSide {
       logError("Couldn't save what the main den shares", error);
     }
     this.apply(shared);
+  }
+
+  /** After it was removed, nobody should get in here with a login that the main den may still use. */
+  private forget(): void {
+    if (!this.shared) return;
+    this.shared = undefined;
+    this.release();
+    try {
+      rmSync(this.path, { force: true });
+    } catch (error) {
+      logError("Couldn't delete what the main den has shared", error);
+    }
   }
 
   private get path(): string {
@@ -257,6 +278,8 @@ export class HomeSide {
     while (!signal.aborted) {
       await Bun.sleep(lookMs);
       if (signal.aborted) return;
+      // The main den has answered that this isn't its home den, or has never been there.
+      if (!this.shared) continue;
       try {
         const lasted = Date.now() - this.since;
         const open = inbox.openProblems().find(({ key }) => key === homeKey);

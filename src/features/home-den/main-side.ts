@@ -11,6 +11,7 @@ import {
   type SavedHome,
   type SharedWithHome,
   sharedPath,
+  unknownHome,
 } from "./shared.ts";
 
 const savedKey = "home-den";
@@ -183,7 +184,7 @@ export class MainSide {
       ) ?? [];
     // The hash is no secret, so how long this takes tells nothing.
     if (this.saved && tokenHash(token) === this.saved.tokenHash) return;
-    throw new Problem("The main den doesn't know this home den.", 401);
+    throw new Problem(unknownHome, 401);
   }
 
   /** What the home den asks for. */
