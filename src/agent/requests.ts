@@ -248,6 +248,8 @@ export class Requests {
   /** Something is changing that stops the apps. The answer lets them change again. */
   private held: Promise<() => void> | undefined;
   private readonly started = Promise.withResolvers<void>();
+  /** Before that, nobody knows how those from before the start have ended. */
+  private isSettled = false;
   private readonly listeners = new Set<(job: Job) => void>();
   private added = Promise.withResolvers<void>();
   /** Something has succeeded that takes the machine or the service away in a moment. */
@@ -494,6 +496,7 @@ export class Requests {
       }
       this.mine.delete(id);
     }
+    this.isSettled = true;
     this.added.resolve();
     this.started.resolve();
   }
@@ -546,7 +549,9 @@ export class Requests {
         }
         const running = all.filter((job) => job.status === "running");
         await this.letGo();
-        for (const { id } of running) await this.lookAfter(id, goneSince);
+        if (this.isSettled) {
+          for (const { id } of running) await this.lookAfter(id, goneSince);
+        }
         busy = running.length > 0;
       } catch (error) {
         console.error("Couldn't look after the jobs:", error);

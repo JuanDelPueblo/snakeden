@@ -75,14 +75,23 @@ testWithSops(
     const both = await read({ ...first, ...second });
     expect(both.rclone).toBe(`${drive("first-token")}\n${box}`);
 
-    // Another sign-in for the same service takes the place of the old one.
+    // Somebody else's account is called the same, and must not take the place of the first.
     repo.write("home/backup/rclone.conf", second.rclone);
     repo.commit();
-    const third = await read({
-      ...first,
-      ...(await seal({ rclone: drive("new-token") })),
-    });
-    expect(third.rclone).toBe(`${box}\n${drive("new-token")}`);
+    const third = await seal({ rclone: drive("other-token") });
+    expect(third.remote).toBe("drive-2");
+    const second2 = drive("other-token").replace("[drive]", "[drive-2]");
+    expect((await read({ ...first, ...third })).rclone).toBe(
+      `${both.rclone}\n${second2}`,
+    );
+    // An attempt that broke off left it there, and trying again adds nothing.
+    repo.write("home/backup/rclone.conf", third.rclone);
+    repo.commit();
+    const again = await seal({ rclone: drive("other-token") });
+    expect(again.remote).toBe("drive-2");
+    expect((await read({ ...first, ...again })).rclone).toBe(
+      `${both.rclone}\n${second2}`,
+    );
   },
   20_000,
 );

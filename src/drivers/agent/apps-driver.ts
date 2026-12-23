@@ -26,7 +26,7 @@ import {
 } from "./apps.ts";
 import type { Link } from "./link.ts";
 import { vmIdOf } from "./own.ts";
-import type { Pace } from "./pace.ts";
+import { longestMs, type Pace } from "./pace.ts";
 
 const verbs = { add: "Adding", change: "Changing", remove: "Removing" };
 
@@ -46,6 +46,8 @@ export const agentVms = (
     if (!vm) throw new Problem("This VM doesn't exist anymore.", 404);
     let last = action === "start" ? "Starting" : "Shutting down";
     progress.step(last);
+    const id = randomUUID();
+    progress.continues?.(id);
     await link.request(
       { kind: "control-vm", vm: vm.name, action },
       {
@@ -60,6 +62,7 @@ export const agentVms = (
         late: `${link.name} still hasn't finished. Check the VM.`,
         awayMs: pace.awayMs,
       },
+      id,
     ).done;
   },
 });
@@ -309,8 +312,12 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
   async function applyToMachine(
     seen: string,
     progress: Progress,
+    /** Whether changes of apps follow. */
+    isPart: boolean,
   ): Promise<void> {
     requireSingle(link);
+    const id = randomUUID();
+    progress.continues?.(id, isPart);
     let last: string | undefined;
     await link.request(
       { kind: "apply-machine", seen },
@@ -324,6 +331,7 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
         late: `${machine} still hasn't finished. Check the machine.`,
         awayMs: pace.awayMs,
       },
+      id,
     ).done;
   }
 
@@ -357,7 +365,8 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
     async resumeChange(appId, job, progress, version) {
       const app = link.apps && findIn(link.apps, appId);
       try {
-        await link.follow(job, following(app, progress)).done;
+        const options = { ...following(app, progress), limitMs: longestMs };
+        await link.follow(job, options).done;
       } catch (error) {
         throw version ? await settle(appId, error, version) : error;
       }
@@ -435,18 +444,6 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
           409,
         );
       }
-      const problems: string[] = [];
-      // First, because apps can need what it brings, such as a pool.
-      if (look && look.changes.length > 0) {
-        progress.step(`Changing ${machine}`);
-        try {
-          await applyToMachine(look.id, progress);
-        } catch (error) {
-          if (!(error instanceof Problem) || !link.isReady) throw error;
-          problems.push(error.message);
-          progress.fail?.();
-        }
-      }
       // The den itself comes last, because its own update ends it.
       const changing = apps
         .flatMap((app) => {
@@ -454,6 +451,18 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
           return change ? [{ app, change }] : [];
         })
         .sort((a, b) => Number(isDen(a.app)) - Number(isDen(b.app)));
+      const problems: string[] = [];
+      // First, because apps can need what it brings, such as a pool.
+      if (look && look.changes.length > 0) {
+        progress.step(`Changing ${machine}`);
+        try {
+          await applyToMachine(look.id, progress, changing.length > 0);
+        } catch (error) {
+          if (!(error instanceof Problem) || !link.isReady) throw error;
+          problems.push(error.message);
+          progress.fail?.();
+        }
+      }
       for (const { app, change } of changing) {
         const step = `${verbs[change.kind]} ${app.about.name}`;
         const endsDen = place.hasDen && isDen(app);
@@ -464,9 +473,11 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
         }
         progress.step(step, endsDen ? { restartsDen: true } : undefined);
         // One line for each app is enough here. The page of the app has the rest.
+        const isPart =
+          problems.length > 0 || app !== changing.at(-1)?.app || undefined;
         const quiet: Progress = {
           step() {},
-          ...(endsDen && { continues: progress.continues }),
+          continues: (job) => progress.continues?.(job, isPart),
         };
         try {
           if (app.changes) await deploy(app, app.changes, quiet);

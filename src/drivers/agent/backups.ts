@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { AppsState, BackupsState, Request } from "../../agent/protocol.ts";
 import { backupSecretsFile, rcloneFile } from "../../config/backup.ts";
 import {
@@ -15,7 +16,7 @@ import { requireSingle } from "./alerts.ts";
 import type { Place } from "./apps.ts";
 import type { Link } from "./link.ts";
 import type { Found } from "./own-alerts.ts";
-import type { Pace } from "./pace.ts";
+import { longestMs, type Pace } from "./pace.ts";
 import { itemId, readItemId } from "./report.ts";
 
 type ReportedTarget = BackupsState["targets"][number];
@@ -26,9 +27,6 @@ const kinds: Record<ReportedTarget["kind"], BackupTarget["kind"]> = {
   folder: "folder",
   disk: "disk",
 };
-/** A first backup of everything over a slow line. */
-const longestMs = 14 * 24 * 60 * 60_000;
-
 /** Translates what the agent says about its backups into what the den shows. */
 export function describeBackups(
   { machine }: Pick<Place, "machine">,
@@ -164,17 +162,20 @@ export function agentBackups(link: Link, place: Place, pace: Pace): Actions {
   async function carryOut(request: Request, progress: Progress) {
     requireSingle(link);
     let last: string | undefined;
-    await link.request(request, {
-      onStep(title) {
+    const options = {
+      onStep(title: string) {
         if (title === last) return;
         last = title;
         progress.step(title);
       },
-      onNote: (note) => progress.step(note),
+      onNote: (note: string) => progress.step(note),
       limitMs: longestMs,
       late: `${machine} still hasn't finished. Check the machine.`,
       awayMs: pace.awayMs,
-    }).done;
+    };
+    const id = randomUUID();
+    progress.continues?.(id);
+    await link.request(request, options, id).done;
   }
   const file = (name: string) =>
     gitFile(place.repo ?? "", "main", `${link.id}/${name}`);
@@ -257,14 +258,17 @@ export function agentBackups(link: Link, place: Place, pace: Pace): Actions {
         "sealed-backup",
         quick(`${machine} hasn't encrypted this. Try again.`),
       );
-      return [
-        ...(sealed.rclone
-          ? [{ file: file(rcloneFile), text: sealed.rclone }]
-          : []),
-        ...(sealed.secrets
-          ? [{ file: file(backupSecretsFile), text: sealed.secrets }]
-          : []),
-      ];
+      return {
+        files: [
+          ...(sealed.rclone
+            ? [{ file: file(rcloneFile), text: sealed.rclone }]
+            : []),
+          ...(sealed.secrets
+            ? [{ file: file(backupSecretsFile), text: sealed.secrets }]
+            : []),
+        ],
+        ...(sealed.remote && { remote: sealed.remote }),
+      };
     },
 
     machineFile() {

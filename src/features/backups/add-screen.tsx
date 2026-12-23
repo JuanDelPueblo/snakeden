@@ -125,6 +125,13 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
         ? pool !== "" && path.trim() !== ""
         : uuid !== "");
 
+  function choose(next: Kind) {
+    setKind(next);
+    // Neither says anything about the other kind.
+    setProblem(undefined);
+    if (!isRunning) setOperationId(undefined);
+  }
+
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (!ready || pending || isRunning) return;
@@ -163,7 +170,7 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
             {...{ icon: CloudIcon, title: "Google Drive", kind: "cloud" }}
             detail="Or another online storage"
             chosen={kind}
-            onChoose={setKind}
+            onChoose={choose}
           />
           <KindOption
             {...{ icon: HardDriveIcon, title: "Another pool", kind: "folder" }}
@@ -172,13 +179,13 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
             }
             disabled={pools.length === 0}
             chosen={kind}
-            onChoose={setKind}
+            onChoose={choose}
           />
           <KindOption
             {...{ icon: UsbIcon, title: "USB disk", kind: "disk" }}
             detail="You plug it in from time to time"
             chosen={kind}
-            onChoose={setKind}
+            onChoose={choose}
           />
         </div>
       </SectionCard>

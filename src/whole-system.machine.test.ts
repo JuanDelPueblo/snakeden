@@ -131,6 +131,64 @@ test("a VM is shut down and started", async () => {
   expect((await system.read()).vms[0]!.state).toBe("running");
 }, 30_000);
 
+/** Begins a change, and lets it end under the next den. */
+async function acrossDens(path: string, body: unknown): Promise<Operation> {
+  const goOn = system.holdMachine();
+  try {
+    const id = await system.begin(path, body);
+    await Bun.sleep(300);
+    await system.stopDen();
+    await system.startDen();
+    goOn();
+    return await system.endOf(id);
+  } finally {
+    goOn();
+  }
+}
+async function changesInGit(kinds: string[]) {
+  await system.post("/api/config/check", { id: `agent:${machineId}` });
+  await system.until(
+    ({ configSources: [one] }) =>
+      one?.changes.map(({ kind }) => kind).join() === kinds.join(),
+    `${kinds.join()} in Git`,
+  );
+}
+
+test("the next den goes on with what the machine does, and says what is left", async () => {
+  const vm = `${machineId}/dev`;
+  const act = (action: string) =>
+    acrossDens("/api/vms/action", { id: vm, action });
+  const stopped = await act("stop");
+  expect(stopped).toMatchObject({ status: "succeeded" });
+  expect(steps(stopped)).toEqual(["Shutting down"]);
+  expect(await act("start")).toMatchObject({ status: "succeeded" });
+
+  const file = `${machineId}/machine.toml`;
+  await system.github.push("main", { [file]: toml.replace("28", "27") });
+  await changesInGit(["machine"]);
+  const alone = await acrossDens("/api/config/apply", await system.applyAll());
+  expect(alone).toMatchObject({ status: "succeeded" });
+  expect(steps(alone)[1]).toBe("Changing Home server");
+
+  await system.github.push("main", {
+    ...{
+      [file]: toml,
+      [`${machineId}/wiki/compose.yaml`]: `${wiki}    init: true\n`,
+    },
+  });
+  await changesInGit(["machine", "change"]);
+  const half = await acrossDens("/api/config/apply", await system.applyAll());
+  expect(half.status).toBe("failed");
+  expect(half.problem).toStartWith("SnakeDen restarted in the middle of this.");
+  await changesInGit(["change"]);
+  const rest = await system.change(
+    "/api/config/apply",
+    await system.applyAll(),
+  );
+  expect(rest).toMatchObject({ status: "succeeded" });
+  await changesInGit([]);
+}, 60_000);
+
 test("a power failure and a missing pool are alerts, and go away again", async () => {
   system.pretend({
     ...{ ups: "ups.status: OB LB RB\nbattery.runtime: 60\n", hasPool: false },

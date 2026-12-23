@@ -40,6 +40,6 @@ export function targetPath({ kind, id }: Operation["target"]): string {
     case "machine":
       return machinePath(id);
     case "backup":
-      return backupTargetPath(id);
+      return backupTargetPath(id.replace(/\/files$/, ""));
   }
 }

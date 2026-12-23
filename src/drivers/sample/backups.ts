@@ -88,14 +88,7 @@ export function sampleBackups(
         },
         {
           ...{ id: "vm:home-assistant", kind: "vm", name: "home-assistant" },
-          copies: [{ target: "Pool tank", at: ago(7 * hour) }],
-        },
-        {
-          ...{ id: "machine", kind: "machine", name: "Keys of the machine" },
-          copies: [
-            { target: drive, at: ago(8 * hour) },
-            { target: usb, at: ago(44 * day) },
-          ],
+          copies: [{ target: "Another pool", at: ago(7 * hour) }],
         },
       ],
       pools: ["fast", "tank"],
@@ -210,9 +203,7 @@ export function backupsDriver(
         for (let i = 0; i < 6; i++) {
           await wait(250);
           if (!stopped.has(id)) continue;
-          throw new Problem(
-            "Somebody has stopped this. What was copied so far isn't lost.",
-          );
+          throw new Problem("Somebody stopped it.");
         }
       }
     } finally {
@@ -312,8 +303,9 @@ export function backupsDriver(
       return { entries: folders[path] ?? [] };
     },
 
-    async restoreFiles({ target: id, path }, progress) {
-      await work(find(id).target, progress, ["Restoring files"]);
+    async restoreFiles({ path }, progress) {
+      progress.step("Restoring files");
+      await wait(1500);
       const name = path.split("/").at(-1);
       progress.step(
         `It's in ${name}.restored-${new Date().toISOString().slice(0, 10)} next to where it was.`,
@@ -321,7 +313,7 @@ export function backupsDriver(
     },
 
     async restoreApp({ name }, { target: id, backup, accepts }, progress) {
-      const { target, own } = find(id);
+      const { own } = find(id);
       progress.step("Looking at the backup");
       await wait(1000);
       // The one that the list calls incomplete.
@@ -335,10 +327,13 @@ export function backupsDriver(
       const app = homelab.apps.find(
         (one) => one.id === `${own.machineId}/${name}`,
       );
-      await work(target, progress, [
+      for (const step of [
         ...["Downloading the data", "Stopping the app"],
         ...["Putting the data in its place", "Starting the app"],
-      ]);
+      ]) {
+        progress.step(step);
+        await wait(1500);
+      }
       if (app?.earlier) {
         const at = new Date().toISOString();
         const images = app.services.map(({ name, image }) => ({
@@ -352,20 +347,22 @@ export function backupsDriver(
       }
     },
 
-    async restoreMachine(id, progress) {
-      await work(find(id).target, progress, ["Looking for apps to restore"]);
+    async restoreMachine(_, progress) {
+      progress.step("Looking for apps to restore");
+      await wait(1500);
     },
 
     async sealBackupSecrets(machineId, { password, rclone }) {
       await wait(500);
       const sealed = (text: string) => `ENC[${text.length} characters]\n`;
-      return [
+      const files = [
         ...(rclone ? [["backup/rclone.conf", sealed(rclone)] as const] : []),
         ...(password ? [["backup.env", sealed(password)] as const] : []),
       ].map(([name, text]) => ({
         file: gitFile("example/homelab", "main", `${machineId}/${name}`),
         text,
       }));
+      return { files };
     },
 
     machineFile: (machineId) =>

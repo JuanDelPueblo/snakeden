@@ -114,9 +114,10 @@ export type Progress = {
   fail?: () => void;
   /**
    * Whatever happens to this den now, the next one can find out how the change ends. `job` is what the
-   * driver needs for that in `resumeChange`.
+   * driver needs for that in `resumeChange`. With `isPart`, more would have followed, which the next den
+   * doesn't do.
    */
-  continues?: (job: string) => void;
+  continues?: (job: string, isPart?: boolean) => void;
 };
 
 export interface Driver {
@@ -139,9 +140,12 @@ export interface AppsDriver extends Driver {
     progress: Progress,
     version?: NewVersion,
   ): Promise<void>;
-  /** Whether this driver can go on with a change of this app that began under another den. */
+  /**
+   * Whether this driver can go on with a change of this app that began under another den. It does that
+   * for everything on its machines, such as a VM or a backup, and then the id ends with the slash.
+   */
   canResume?(appId: string): boolean;
-  /** Goes on with it. `job` is what `Progress.continues` got. */
+  /** Goes on with it, however long it takes. `job` is what `Progress.continues` got. */
   resumeChange?(
     appId: string,
     job: string,
@@ -241,10 +245,12 @@ export interface UpdatesDriver extends Driver {
   updateNotes(id: string): string | undefined;
   /** In the same order. */
   readFiles(files: string[]): Promise<FileInGit[]>;
-  /** Changes one file that belongs to no app. `change` gets its text, or nothing when it isn't there. */
-  changeFile(
-    file: string,
-    change: (text: string) => string,
+  /**
+   * Changes files that belong to no app, all in one commit. `change` gets the text of the file, or nothing
+   * when it isn't there, and may be called again when somebody else was faster.
+   */
+  changeFiles(
+    files: { file: string; change: (text: string) => string }[],
     message: string,
   ): Promise<void>;
   /**
@@ -333,11 +339,14 @@ export interface BackupsDriver extends Driver {
   ): Promise<void>;
   /** After a new installation: every app that Git has and that isn't there yet, with its newest backup. */
   restoreMachine(target: string, progress: Progress): Promise<void>;
-  /** Encrypts for the machine. The answer has whole files, by their names as `gitFile` writes them. */
+  /**
+   * Encrypts for the machine. The answer has whole files, by their names as `gitFile` writes them, and
+   * what the service is called in them. That is another name when the given one belongs to an older one.
+   */
   sealBackupSecrets(
     machineId: string,
     secrets: NewBackupSecrets,
-  ): Promise<{ file: string; text: string }[]>;
+  ): Promise<{ files: { file: string; text: string }[]; remote?: string }>;
   /** Where the settings of the machine are in Git. */
   machineFile(machineId: string): string;
   /** Asks Git for news, and resolves when the machine has this target. */

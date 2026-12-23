@@ -687,6 +687,8 @@ const agentMessages = {
     /** The new text of backup.env and of backup/rclone.conf, as far as they change. */
     secrets: optional(exactly(200_000)),
     rclone: optional(exactly(200_000)),
+    /** What the service is called in it, which can be another name than the one that was sent. */
+    remote: optional(text(100, /^[\w.+@-][\w.+@ -]*$/)),
   }),
   report: object({ type: oneOf("report"), report: parseReport }),
   job: object({ type: oneOf("job"), job }),

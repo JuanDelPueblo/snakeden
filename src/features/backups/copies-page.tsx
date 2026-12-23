@@ -1,6 +1,6 @@
 import { ArchiveIcon, ArchiveRestoreIcon } from "lucide-react";
 import { useId, useState } from "react";
-import type { Backup } from "@/core/types.ts";
+import type { Backup, Operation } from "@/core/types.ts";
 import { send } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
@@ -14,7 +14,7 @@ import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { Switch } from "@/web/components/ui/switch.tsx";
 import { formatBytes, formatDate } from "@/web/format.ts";
-import { useRunningOperation } from "@/web/live.ts";
+import { useDen, useRunningOperation } from "@/web/live.ts";
 import { backupsPath, restorePath } from "@/web/paths.ts";
 import type { Shown } from "./restore-screen.tsx";
 import { useLoaded } from "./use-loaded.ts";
@@ -24,7 +24,7 @@ type Listed = {
   backups: Backup[];
   problems: { target: string; text: string }[];
 };
-type From = { target: string; backup: string; version: "now" | "then" };
+type From = NonNullable<Operation["restores"]>;
 
 /** Every copy of an app or a folder, in all places, newest first. */
 export function CopiesPage({ shown }: { shown: Shown }) {
@@ -35,12 +35,13 @@ export function CopiesPage({ shown }: { shown: Shown }) {
   );
   const running = useRunningOperation(kind === "app" ? appId : "");
   const result = useResult(kind === "app" ? appId : "");
-  const operation = running ?? result;
-  /** What was asked for last, for when the machine asks back. */
-  const [last, setLast] = useState<From>();
+  // A question of the machine stays until something else happens, also after a reload.
+  const newest = useDen("operations")?.find(
+    ({ target }) => kind === "app" && target.id === appId,
+  );
+  const operation = running ?? result ?? (newest?.asks ? newest : undefined);
 
   async function restore(from: From, accepts?: string) {
-    setLast(from);
     await send("/api/backups/restore-app", { item, ...from, accepts });
   }
 
@@ -54,18 +55,16 @@ export function CopiesPage({ shown }: { shown: Shown }) {
         {operation && (
           <SectionCard title={kind === "app" ? "Restore" : "Files"}>
             <OperationProgress operation={operation} />
-            {operation.asks && last && (
+            {operation.asks && operation.restores && (
               <Button
                 className="mt-3"
                 variant="outline"
                 onClick={() => {
-                  const { asks } = operation;
+                  const { asks, restores } = operation;
                   confirm({
                     title: `Restore ${name} from this backup anyway?`,
-                    description: asks,
                     action: "Restore anyway",
-                    destructive: true,
-                    run: () => restore(last, asks),
+                    run: () => restore(restores!, asks),
                   });
                 }}
               >
@@ -157,13 +156,10 @@ function Row({
     let version: From["version"] = "now";
     confirm({
       title: `Restore ${name} from ${formatDate(at)}?`,
-      description:
-        "It stops for a moment and gets its data from then. You can come back to now under Earlier states on its page.",
       details: (
         <OldVersion onChange={(isOld) => (version = isOld ? "then" : "now")} />
       ),
       action: "Restore app",
-      destructive: true,
       run: () => restore({ target, backup: id, version }),
     });
   }
@@ -217,7 +213,7 @@ function OldVersion({ onChange }: { onChange: (isOld: boolean) => void }) {
           Also go back to its version from then
         </p>
         <p id={about} className="text-muted-foreground">
-          For when the version of now can't read the old data.
+          Only needed if its current version can't read the old data.
         </p>
       </div>
       <Switch

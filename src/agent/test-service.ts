@@ -181,8 +181,25 @@ await runAgent(
         ...{ root: folder, store: inFolder("copies"), files, engine },
         isWaiting: () => existsSync(inFolder("backup-waits")),
       }),
-    makeSettings: (readConfig) =>
-      home.settings({ readConfig, roundMs: 200, now: () => new Date() }),
+    makeSettings: (readConfig) => {
+      const settings = home.settings({
+        ...{ readConfig, roundMs: 200, now: () => new Date() },
+      });
+      const held = async () => {
+        while (existsSync(inFolder("machine-waits"))) await Bun.sleep(10);
+      };
+      return {
+        ...settings,
+        apply: async (seen, step) => {
+          await held();
+          return await settings.apply(seen, step);
+        },
+        controlVm: async (name, action, step) => {
+          await held();
+          await settings.controlVm(name, action, step);
+        },
+      };
+    },
     ...{ run, folder, runtimeFolder: inFolder("run") },
     changed: (address) =>
       writeFileSync(inFolder("connected"), address === undefined ? "" : "yes"),

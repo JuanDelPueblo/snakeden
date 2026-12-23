@@ -103,7 +103,7 @@ export type MachineState = {
   snapshots: SnapshotState[];
   ups?: UpsState;
   vms: VmState[];
-  /** What ZFS and the disks have said since the last start of the agent, newest first. */
+  /** What ZFS and the disks have said in the last day, newest first. */
   news: News[];
 };
 
