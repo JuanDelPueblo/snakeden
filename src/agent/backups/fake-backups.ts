@@ -20,6 +20,7 @@ import {
   type BackupsReport,
   type Item,
   type ListedBackup,
+  type MachineRestore,
 } from "./types.ts";
 
 type Kept = ListedBackup & { target: string };
@@ -202,8 +203,27 @@ export function fakeBackups({
       cpSync(placeOf(id), data, { recursive: true });
       return await engine.restoreData(item.app, { data }, step);
     },
-    async restoreMachine() {
-      return { apps: [], files: [] };
+    async restoreMachine(target, step = () => {}) {
+      const result: MachineRestore = { apps: [], files: [] };
+      for (const { id: app, deployed, changes } of await engine.list()) {
+        if (deployed || !changes) continue;
+        const item: Item = { kind: "app", app };
+        const newest = all().findLast(
+          (one) => one.target === target && isSame(one.item, item),
+        );
+        if (!newest) {
+          result.apps.push({ app, outcome: "no-backup" });
+          continue;
+        }
+        const data = join(layout.root, "restored", newest.id);
+        cpSync(placeOf(newest.id), data, { recursive: true });
+        const { commit } = changes;
+        await engine.restoreData(app, { data, commit }, (title) =>
+          step(`${app}: ${title}`),
+        );
+        result.apps.push({ app, outcome: "restored", at: newest.at });
+      }
+      return result;
     },
     async hold() {
       isHeld = true;

@@ -34,8 +34,21 @@ export const askInTerminal: Ask = (question, { secret = false } = {}) => {
     // Also when someone presses Ctrl+C or Ctrl+D, or the terminal is gone.
     lines.on("close", () => {
       if (answered) return;
-      process.stdout.write("\nStopped. Nothing was changed.\n");
+      process.stdout.write(
+        `${leavePage}\nStopped. Run "snakeden setup" again to go on from here.\n`,
+      );
       process.exit(130);
     });
   });
 };
+
+// Terminals have a second page. What was on it is gone afterwards, also when somebody scrolls back.
+const openPage = "\u001b[?1049h\u001b[2J\u001b[H";
+const leavePage = "\u001b[?1049l";
+
+/** Shows something that shouldn't stay on the screen, until the person presses Enter. */
+export async function showOnce(text: string, ask: Ask): Promise<void> {
+  process.stdout.write(`${openPage}${text}\n\n`);
+  await ask("Press Enter when you have saved it.");
+  process.stdout.write(leavePage);
+}

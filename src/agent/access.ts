@@ -1,12 +1,14 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ConfigAccess } from "./protocol.ts";
-import { flag, object, text } from "./shape.ts";
+import { flag, object, optional, text } from "./shape.ts";
 import { readJson, writeSafely } from "./store.ts";
 
 const parseSaved = object({
   url: text(300),
   hasToken: flag,
+  /** Setup has given the token, and the den hasn't said the same yet. */
+  isTokenByHand: optional(flag),
 });
 type Saved = ReturnType<typeof parseSaved>;
 
@@ -33,23 +35,34 @@ export class Access {
   /**
    * Takes over what the den says. The repo stays the one that this machine has heard of first. Whoever
    * chooses the repo chooses what runs here as root, and a den in wrong hands must not be able to.
+   *
+   * A token that setup gives (`byHand`) stays until the den says the same one. The den gets it only through
+   * Git, and until then it goes on with one that may have ended.
    */
-  update({ repo }: ConfigAccess): "changed" | "same" | "other repo" {
+  update(
+    { repo }: ConfigAccess,
+    { byHand = false }: { byHand?: boolean } = {},
+  ): "changed" | "same" | "other repo" {
     const saved = this.read() ?? { url: "", hasToken: false };
-    const isOther = Boolean(repo && saved.url && saved.url !== repo.url);
-    const next: Saved = {
-      ...saved,
-      ...(repo &&
-        !isOther && { url: repo.url, hasToken: repo.token !== undefined }),
-    };
-    if (repo && !isOther) {
-      if (repo.token === undefined) rmSync(this.tokenPath, { force: true });
-      else this.write(this.tokenPath, repo.token);
+    if (repo && saved.url && saved.url !== repo.url) return "other repo";
+    if (!repo || (saved.isTokenByHand && !byHand && !this.has(repo.token))) {
+      return "same";
     }
-    const isNew = JSON.stringify(next) !== JSON.stringify(saved);
-    if (isNew) writeSafely(this.path, JSON.stringify(next));
-    if (isOther) return "other repo";
+    if (repo.token === undefined) rmSync(this.tokenPath, { force: true });
+    else this.write(this.tokenPath, repo.token);
+    const next: Saved = {
+      ...{ url: repo.url, hasToken: repo.token !== undefined },
+      ...(byHand && { isTokenByHand: true }),
+    };
+    this.write(this.path, JSON.stringify(next));
     return next.url !== saved.url ? "changed" : "same";
+  }
+
+  /** Whether this machine knows all of this already. */
+  fits({ repo }: ConfigAccess): boolean {
+    const saved = this.read();
+    if (!saved || saved.url !== repo?.url) return false;
+    return this.has(repo.token);
   }
 
   /** For root on the machine itself, when the config repo has moved. */
@@ -64,6 +77,13 @@ export class Access {
     for (const path of [this.path, this.tokenPath]) {
       rmSync(path, { force: true });
     }
+  }
+
+  private has(token: string | undefined): boolean {
+    const own = existsSync(this.tokenPath)
+      ? readFileSync(this.tokenPath, "utf8")
+      : undefined;
+    return own === token;
   }
 
   private read(): Saved | undefined {
