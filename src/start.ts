@@ -7,6 +7,7 @@ import type { TopicEvent } from "./core/drivers.ts";
 import { Keys } from "./core/keys.ts";
 import { logError } from "./core/log.ts";
 import { loginSecret } from "./core/login-secret.ts";
+import { Passkeys } from "./core/passkeys.ts";
 import { type App, serveDen } from "./core/server.ts";
 import { Sessions } from "./core/session.ts";
 import type { Settings } from "./core/settings.ts";
@@ -37,6 +38,7 @@ import { notificationsApi } from "./features/notifications/api.ts";
 import { Notifications } from "./features/notifications/notifications.ts";
 import { profileApi } from "./features/profile/api.ts";
 import { backupsApi } from "./features/backups/api.ts";
+import { sharesApi } from "./features/storage/api.ts";
 import { vmsApi } from "./features/vms/api.ts";
 
 const hour = 60 * 60 * 1000;
@@ -122,6 +124,11 @@ export function start(
   const secret = settings.home ? undefined : loginSecret(settings);
   const login = () => homeSide?.login() ?? secret;
   const keys = new Keys(database, login);
+  // They belong to the main den, and also work at the home den below it.
+  const passkeys = new Passkeys(database, {
+    url: settings.url,
+    rpId: new URL(settings.home?.mainUrl ?? settings.url).hostname,
+  });
   const main =
     homeSide || settings.sample
       ? undefined
@@ -131,6 +138,7 @@ export function start(
           read: () => ({
             push: notifications.export(),
             keys: keys.export(),
+            passkeys: passkeys.export(),
             repo,
             name: den.state.read().profile.name,
           }),
@@ -149,7 +157,8 @@ export function start(
     appsApi,
     settingsApi,
     installApi(describeImage),
-    vmsApi,
+    vmsApi({ origin: settings.url.origin }),
+    sharesApi,
     backupsApi,
     automationsApi,
     configApi,
@@ -158,11 +167,16 @@ export function start(
     machinesApi(care),
     commandLineApi(keys, settings.url),
   ];
-  const sessions = new Sessions(settings.url, login, () =>
-    homeSide || main?.trusted
-      ? new URL(settings.home?.mainUrl ?? settings.url).hostname
-      : undefined,
+  const sessions = new Sessions(
+    settings.url,
+    login,
+    () =>
+      homeSide || main?.trusted
+        ? new URL(settings.home?.mainUrl ?? settings.url).hostname
+        : undefined,
+    (id) => passkeys.has(id),
   );
+  passkeys.whenRemoved = (id) => sessions.endPasskey(id);
   const server = serveDen(
     den,
     settings,
@@ -175,14 +189,13 @@ export function start(
     { ...app, ...commandPrograms(programs, settings.url) },
     door,
     {
-      keys,
-      sessions,
+      ...{ keys, passkeys, sessions },
       whyClosed: settings.home && whyClosedAtHome(settings.home.mainUrl),
     },
   );
   homeSide?.start(
     {
-      ...{ care, keys, notifications, den },
+      ...{ care, keys, passkeys, notifications, den },
       endSessions: () => sessions.endAll(),
     },
     signal,

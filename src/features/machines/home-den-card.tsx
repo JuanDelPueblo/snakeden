@@ -157,7 +157,7 @@ function Existing({ home, machine }: { home: HomeDenState; machine: Machine }) {
       <Button
         variant="ghost"
         size="sm"
-        className="-ml-2 self-start"
+        className="-ml-[11px] self-start"
         onClick={() =>
           confirm({
             title: "Remove the home den?",

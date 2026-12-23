@@ -1,4 +1,5 @@
 import {
+  type MachinesDriver,
   type AppFiles,
   type AppsDriver,
   type BackupsDriver,
@@ -254,6 +255,15 @@ export class LiveState {
     return [...this.sources.values()].flatMap(({ driver }) =>
       "changeApp" in driver ? [driver as AppsDriver] : [],
     );
+  }
+
+  machinesDriver(machineId: string): MachinesDriver | undefined {
+    return this.sources
+      .values()
+      .flatMap(({ driver }) =>
+        "changeMachine" in driver ? [driver as MachinesDriver] : [],
+      )
+      .find((driver) => driver.hasMachine(machineId));
   }
 
   updatesDriver(): UpdatesDriver | undefined {

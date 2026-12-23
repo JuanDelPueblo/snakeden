@@ -15,6 +15,7 @@ import type {
 import { requireSingle } from "./alerts.ts";
 import type { Place } from "./apps.ts";
 import type { Link } from "./link.ts";
+import { machineFile } from "./machines-driver.ts";
 import type { Found } from "./own-alerts.ts";
 import { longestMs, type Pace } from "./pace.ts";
 import { itemId, readItemId } from "./report.ts";
@@ -271,10 +272,7 @@ export function agentBackups(link: Link, place: Place, pace: Pace): Actions {
       };
     },
 
-    machineFile() {
-      if (!place.repo) throw new Problem("This needs GitHub.", 409);
-      return file("machine.toml");
-    },
+    machineFile: () => machineFile(place),
 
     async waitForTarget(id) {
       const end = performance.now() + pace.arrivalMs;

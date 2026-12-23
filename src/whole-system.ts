@@ -268,6 +268,11 @@ export async function wholeSystem(
         (response) => response.json() as Promise<T>,
       );
     },
+    /** A line that stays open, as a page has one. `from` is the address of that page. */
+    connect: (path: string, from = origin) =>
+      new WebSocket(origin.replace("http", "ws") + path, {
+        headers: { cookie, origin: from },
+      } as unknown as string[]),
     /** The same for changes of the machine itself and its VMs. */
     holdMachine: () => system.hold("machine-waits"),
     /** The same for automations. */

@@ -85,7 +85,7 @@ export function RemoveCard({ machine }: { machine: Machine }) {
           <Button
             size="sm"
             variant="ghost"
-            className="-ml-2 self-start"
+            className="-ml-[11px] self-start"
             onClick={() =>
               confirm({
                 title: `Remove ${name} anyway?`,

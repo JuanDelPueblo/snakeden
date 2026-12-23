@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { NeedsAgreement, Problem } from "../../core/drivers.ts";
+import {
+  type ConsoleReader,
+  type ConsoleSize,
+  NeedsAgreement,
+  type OpenConsole,
+  Problem,
+} from "../../core/drivers.ts";
 import type {
   AppsState,
   ConfigAccess,
@@ -62,7 +68,7 @@ type Answer = Extract<
   AgentMessage,
   {
     type:
-      | ("sealed" | "listed-backups" | "backup-entries")
+      | ("sealed" | "listed-backups" | "backup-entries" | "places")
       | ("sealed-backup" | "file-change" | "job-log");
   }
 >;
@@ -104,6 +110,7 @@ export class Link {
   private pause: Timer | undefined;
   private readonly waiting = new Map<string, Waiting>();
   private readonly readers = new Map<string, LogReader>();
+  private readonly consoles = new Map<string, ConsoleReader>();
   /** Those who wait for an answer that is more than a success. */
   private readonly answers = new Map<string, (answer: Answer) => void>();
   private readonly listeners = new Set<(event: LinkEvent) => void>();
@@ -178,6 +185,9 @@ export class Link {
       const problem = `The connection to ${this.name} was lost. Load the logs again.`;
       end(new Problem(problem, 503));
     }
+    for (const { end } of [...this.consoles.values()]) {
+      end(new Problem(`The connection to ${this.name} was lost.`, 503));
+    }
     this.tell("lost");
   }
 
@@ -225,6 +235,16 @@ export class Link {
       if (message.type === "log") reader?.tell(message.lines);
       else
         reader?.end(message.problem ? new Problem(message.problem) : undefined);
+      return;
+    }
+    if (message.type === "console") {
+      const bytes = Buffer.from(message.data, "base64");
+      this.consoles.get(message.id)?.tell(bytes);
+      return;
+    }
+    if (message.type === "console-end") {
+      const { id, problem } = message;
+      this.consoles.get(id)?.end(problem ? new Problem(problem) : undefined);
       return;
     }
     if (message.type === "backups") {
@@ -308,6 +328,37 @@ export class Link {
     }
   }
 
+  /** The text console of a VM, for as long as somebody looks at it. */
+  openConsole(
+    vm: string,
+    size: ConsoleSize,
+    { tell, end }: ConsoleReader,
+  ): OpenConsole {
+    const { line } = this;
+    if (!line || !this.isReady) throw this.silent();
+    const id = randomUUID();
+    const leave = (problem?: Problem) => {
+      if (!this.consoles.delete(id)) return;
+      end(problem);
+    };
+    this.consoles.set(id, { tell, end: leave });
+    const request = { kind: "open-console" as const, vm, ...size };
+    line.send({ type: "request", id, after: line.received(), request });
+    const say = (message: DenMessage) => {
+      if (this.line === line && this.consoles.has(id)) line.send(message);
+    };
+    return {
+      input: (bytes) =>
+        say({ type: "console-input", id, data: bytes.toString("base64") }),
+      resize: ({ columns, rows }) =>
+        say({ type: "console-size", id, columns, rows }),
+      close: () => {
+        say({ type: "close-console", id });
+        leave();
+      },
+    };
+  }
+
   /** Sends a request whose answer comes as a message of this type. */
   async ask<T extends Answer["type"]>(
     request: Request,
@@ -370,6 +421,7 @@ export class Link {
     const gone = new Problem(`${this.name} was removed.`, 404);
     for (const one of [...this.waiting.values()]) one.settle(gone);
     for (const { end } of [...this.readers.values()]) end(gone);
+    for (const { end } of [...this.consoles.values()]) end(gone);
   }
 
   private stop(): void {
@@ -451,6 +503,8 @@ export class Link {
     if (status === "failed") {
       const why = problem ?? `${this.name} can't do that.`;
       this.readers.get(id)?.end(new Problem(why));
+      // An older program on the machine doesn't know what a console is.
+      this.consoles.get(id)?.end(new Problem(why));
     }
     const waiting = this.waiting.get(id);
     if (!waiting) return;

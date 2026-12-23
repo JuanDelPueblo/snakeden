@@ -30,6 +30,11 @@ type Question = {
    * it. Pass a plain `send`, not the `run` of `useAction`.
    */
   run: () => Promise<unknown>;
+  /**
+   * What gets the focus afterwards when the button that has asked is gone. Undefined for that button, for
+   * example because the person said no.
+   */
+  focusAfter?: () => HTMLElement | null | undefined;
 };
 
 let question: Question | undefined;
@@ -90,7 +95,7 @@ export function ConfirmDialog() {
         if (!open && !pending) close();
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent finalFocus={() => last?.focusAfter?.() ?? true}>
         <AlertDialogHeader>
           <AlertDialogTitle>{last?.title}</AlertDialogTitle>
           {last?.description && (

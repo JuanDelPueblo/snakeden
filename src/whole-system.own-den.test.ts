@@ -34,7 +34,8 @@ import {
 //
 //   DOCKER_TEST=1 bun test src/whole-system.own-den.test.ts
 //
-// DOCKER_SOCKET names another socket. Everything made in Docker is called "snakeden", except for the
+// It needs sops. DOCKER_SOCKET names another socket. Everything made in Docker is called "snakeden" or
+// "home-den", except for the
 // network "proxy", so don't run it on a machine that has a den.
 const isWanted = process.env.DOCKER_TEST === "1";
 const socket = process.env.DOCKER_SOCKET ?? "/var/run/docker.sock";
