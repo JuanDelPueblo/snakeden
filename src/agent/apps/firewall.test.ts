@@ -154,6 +154,14 @@ except Exception: print("closed")`;
     // Whoever is in a container leaves through the machine.
     inside(machine, "ip", "route", "add", "default", "via", "203.0.113.99");
 
+    // Docker would take the containerd of the computer when it has one. What uses the network of the machine
+    // would then be outside of the one here.
+    const containerd = join(folder, "c.sock");
+    start(
+      machine,
+      ...["containerd", "--address", containerd],
+      ...["--root", join(folder, "c-root"), "--state", join(folder, "c-state")],
+    );
     start(
       machine,
       ...["dockerd", "--host", `unix://${socket}`],
@@ -163,7 +171,7 @@ except Exception: print("closed")`;
         "--pidfile",
         join(folder, "pid"),
       ],
-      ...["--exec-root", join(folder, "exec")],
+      ...["--exec-root", join(folder, "exec"), "--containerd", containerd],
     );
     for (let i = 0; ; i++) {
       try {

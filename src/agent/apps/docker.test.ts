@@ -382,7 +382,7 @@ networks: { proxy: { external: true } }
         // Any program in Go can say "404 page not found", such as another Traefik.
         const commit = repo.save(silent, {
           "compose.yaml": `services:
-  web:
+  silent:
     image: traefik:v3.6
     command: --entrypoints.web.address=:80
     networks: { proxy: { aliases: [${silent}] } }
