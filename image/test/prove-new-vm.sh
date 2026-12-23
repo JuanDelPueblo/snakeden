@@ -51,7 +51,7 @@ name = "web"
 cpus = 2
 memory = "2GiB"
 disk = "tank/vms/web"
-size = "6GiB"
+size = "6GB"
 image = "debian-13"
 login = "sam"
 ssh_keys = ["'"$(cat "$WORK/key.pub")"'"]
@@ -86,7 +86,7 @@ in_guest 'echo before > note; sync'
 agent save web > /dev/null
 state="$(agent state | jq -r '.vms[0].states[0].id')"
 in_guest 'echo after > note; sync'
-toml "$base${web/6GiB/8GiB}"
+toml "$base${web/6GB/8GB}"
 apply "A larger disk"
 guest_answers "With a larger disk"
 in_guest 'df -BG --output=size / | tail -1' | tee "$answers/size.txt"

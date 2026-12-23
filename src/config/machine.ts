@@ -1,11 +1,19 @@
+import { isIPv4, isIPv6 } from "node:net";
 import { posix } from "node:path";
 import { type Backup, checkBackup, readBackup } from "./backup.ts";
+import { diskSizes, readDiskSize, wholeGigabytes } from "./disk-size.ts";
 import { isName, nameRule } from "./files.ts";
 import { openPortRule, type OpenPort, readOpenPort } from "./ports.ts";
 import type { Report } from "./problem.ts";
 import { scheduleRule } from "./schedule.ts";
 import { findImage, vmImages } from "./vm-images.ts";
 import { findRepeated, readToml, type Table } from "./toml.ts";
+
+/**
+ * Goes up when a file can have something that an older agent refuses. The den then doesn't write one for it.
+ * 2: sizes of disks in GB, and a list in "writable".
+ */
+export const machineFormat = 2;
 
 /** What machine.toml says. Whatever is missing stays as the system has it. */
 export type Machine = {
@@ -51,7 +59,8 @@ export type Machine = {
     name: string;
     path: string;
     users: string[];
-    isWritable: boolean;
+    /** True and false are about all of them. A list has those who can change files, and the others only read. */
+    writable: boolean | string[];
     /** Addresses and networks that may use it. Empty means the network that the machine is in. */
     clients: string[];
   }[];
@@ -76,7 +85,7 @@ export type Machine = {
      * as a clone of it, so the old disk stays as it is.
      */
     from?: string;
-    /** In GiB. A disk that isn't there yet is made with this size, and one that is smaller grows. */
+    /** In bytes. A disk that isn't there yet is made with this size, and one that is smaller grows. */
     size?: number;
     /** What a new disk begins with, by its id in `vmImages`. */
     image?: string;
@@ -162,15 +171,18 @@ export const sshKeys = {
 const isPlain = (path: string) =>
   posix.normalize(path) === path && !path.endsWith("/");
 
+/**
+ * These end in files that root reads, so nothing else may pass. isIPv4 refuses a zero in front, which some
+ * programs read as an octal number. isIPv6 takes the name of a network card behind a "%".
+ */
 const isIp = (text: string) =>
-  /^\d+(\.\d+){3}$/.test(text)
-    ? text.split(".").every((part) => Number(part) < 256)
-    : text.includes(":") && URL.canParse(`http://[${text}]`);
+  isIPv4(text) || (isIPv6(text) && !text.includes("%"));
 const addresses = { is: isIp, hint: "Write an address such as 192.0.2.1." };
 const withSize = (text: string) => {
-  const [address = "", size = ""] = text.split("/");
+  const [address = "", size = "", ...rest] = text.split("/");
   const isRight =
-    /^\d+$/.test(size) &&
+    rest.length === 0 &&
+    /^[1-9]\d*$/.test(size) &&
     // A smaller number would mean half of the internet or more.
     Number(size) >= 8 &&
     Number(size) <= (address.includes(":") ? 128 : 32);
@@ -281,10 +293,23 @@ export function readMachine(text: string, report: Report): Machine {
     );
     const path = table.need("path", table.text("path", folders));
     const users = table.need("users", table.texts("users", accounts))!;
-    const isWritable = table.boolean("writable") ?? false;
+    const writable = table.isList("writable")
+      ? table.texts("writable", accounts)
+      : (table.boolean(
+          "writable",
+          'true, false or a list of users, such as ["sam"]',
+        ) ?? false);
+    const stranger =
+      typeof writable !== "boolean" &&
+      writable.find((user) => !users.includes(user));
+    if (stranger) {
+      table.report(
+        `"writable" has ${stranger}, and "users" doesn't. Add ${stranger} there too.`,
+      );
+    }
     const allowed = table.texts("clients", clients);
     return name && path
-      ? { name, path, users, isWritable, clients: allowed }
+      ? { name, path, users, writable, clients: allowed }
       : undefined;
   });
   readAll(file, "export", "path", machine.exports, (table) => {
@@ -301,6 +326,8 @@ export function readMachine(text: string, report: Report): Machine {
   const backup = file.table("backup");
   if (backup) machine.backup = readBackup(backup);
   file.finish();
+  // After the others, because those say what belongs there instead.
+  file.refuseHidden();
   checkTogether(machine, report);
   return machine;
 }
@@ -356,10 +383,8 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
   );
   const disk = table.need("disk", table.text("disk", disks));
   const from = table.text("from", snapshots);
-  const size = table.text("size", {
-    is: (value) => /^[1-9]\d{0,5}(GiB|TiB)$/.test(value),
-    hint: 'Write it like "32GiB".',
-  });
+  const sizeText = table.text("size", diskSizes);
+  const size = sizeText && readDiskSize(sizeText);
   const image = table.text("image", {
     is: (value) => findImage(value) !== undefined,
     hint: `These are known: ${vmImages.map(({ id }) => id).join(", ")}.`,
@@ -378,9 +403,11 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
   if (image && !size) {
     table.report('"size" is missing. A disk from an image needs one.');
   }
-  const needed = findImage(image)?.minSize ?? 0;
-  if (size?.endsWith("GiB") && Number.parseInt(size) < needed) {
-    table.report(`This image needs a disk with at least ${needed} GiB.`);
+  const needed = findImage(image)?.minBytes ?? 0;
+  if (size && size < needed) {
+    table.report(
+      `This image needs a disk with at least ${wholeGigabytes(needed)} GB.`,
+    );
   }
   if (image && (!login || keys.length === 0)) {
     table.report(
@@ -403,9 +430,7 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
     memory: memory.endsWith("GiB") ? amount * 1024 : amount,
     disk,
     ...(from && { from }),
-    ...(size && {
-      size: Number.parseInt(size) * (size.endsWith("TiB") ? 1024 : 1),
-    }),
+    ...(size && { size }),
     ...(image && { image }),
     ...(login && { login }),
     ...(keys.length > 0 && { sshKeys: keys }),
@@ -414,6 +439,15 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
     autostart,
   };
 }
+
+/** Who can change the files of a share. */
+export const writersOf = ({
+  users,
+  writable,
+}: Pick<Machine["shares"][number], "users" | "writable">): string[] =>
+  users.filter((user) =>
+    typeof writable === "boolean" ? writable : writable.includes(user),
+  );
 
 /** The name of the value in secrets.env that holds the password of a user for shares. */
 export const sharePasswordName = (user: string) =>
