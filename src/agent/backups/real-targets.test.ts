@@ -56,6 +56,20 @@ describe.skipIf(!process.env.BACKUP_TEST)("targets", () => {
       writeFileSync(lab.data("wiki", `${name}-${i}`), randomBytes(1e7));
     }
   };
+  /** Begins a backup, and answers when the data of the app is on its way. */
+  async function beginBackup() {
+    const steps: string[] = [];
+    const going = lab.backups.backUp("Vault", (step) => steps.push(step));
+    // Whoever only wants to know how it ends looks later.
+    going.catch(() => {});
+    await until(
+      () => `a backup of the app. The steps: ${steps.join(", ")}`,
+      () => steps.some((step) => step.startsWith("Backing up wiki")),
+    );
+    await Bun.sleep(1_000);
+    // Not the promise itself, or this would wait for its end.
+    return { going };
+  }
   /** Looks after everything by itself, until the report is as it should be. */
   async function watchUntil(
     what: string,
@@ -508,13 +522,12 @@ every = "30d"
   test("one at a time, and a restart of the system comes first", async () => {
     lab.configure(lab.target("Vault", "upload_limit = 5000"));
     fill(60);
-    const going = lab.backups.backUp("Vault").catch(String);
-    await Bun.sleep(3_000);
+    const { going } = await beginBackup();
     await expect(lab.backups.backUp("Vault")).rejects.toThrow(
       "Something else runs there",
     );
     const release = await lab.backups.hold();
-    expect(await going).toContain("It starts again by itself.");
+    await expect(going).rejects.toThrow("It starts again by itself.");
     expect(lab.leftovers()).toEqual([]);
     const target = await targetOf();
     expect(target.last!.interrupted).toBe(true);
@@ -530,10 +543,9 @@ every = "30d"
 
     lab.configure(lab.target("Vault", "upload_limit = 5000"));
     fill(60);
-    const again = lab.backups.backUp("Vault").catch(String);
-    await Bun.sleep(3_000);
+    const { going: again } = await beginBackup();
     await lab.backups.stop("Vault");
-    expect(await again).toContain("Somebody stopped it.");
+    await expect(again).rejects.toThrow("Somebody stopped it.");
     // It waits for its next time, because somebody wanted it so.
     expect(Date.parse((await targetOf()).nextAt!)).toBeGreaterThan(Date.now());
   });
@@ -571,8 +583,7 @@ every = "30d"
     });
     lab.configure(lab.target("Vault", "upload_limit = 5000"));
     fill(100);
-    const going = lab.backups.backUp("Vault");
-    await Bun.sleep(3_000);
+    const { going } = await beginBackup();
     const { path } = await lab.backups.restoreFiles({
       ...{ target: "Vault", backup: list!.backups[0]!.id },
       path: "db/written-by",
