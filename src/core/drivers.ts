@@ -254,6 +254,8 @@ export type NewVersion = Pick<ProposedUpdate, "files" | "images"> & {
   };
   /** Called when the app runs it. */
   arrived: () => void;
+  /** The app itself stays as it is, so one that is stopped isn't started for it. */
+  leavesStopped?: true;
   /**
    * Called when the machine has tried this version, and the one before runs again. It puts that one back
    * into Git, or throws a `Problem` when somebody has changed the same lines.

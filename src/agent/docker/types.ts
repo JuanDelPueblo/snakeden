@@ -63,7 +63,7 @@ export interface Docker {
    * they say for this moment. It works without them too.
    */
   down(name: string, project?: Project): Promise<void>;
-  /** Ends what `runOnce` has started for a project. */
+  /** Ends what `runOnce` and `exec` have started for a project. */
   endRuns(project: string): Promise<void>;
   /** Runs a service once, gives its lines away as they come, and answers with its exit code. */
   runOnce(
@@ -72,7 +72,22 @@ export interface Docker {
     onLine: (line: string) => void,
     timeoutMs: number,
   ): Promise<number>;
+  /**
+   * Runs a command for a shell in a container that runs already, gives its lines away as they come, and
+   * answers with its exit code. When it throws, the command has ended too.
+   */
+  exec(container: Container, options: ExecOptions): Promise<number>;
 }
+
+export type ExecOptions = {
+  command: string;
+  /** The project of the container, by which `endRuns` finds the command. */
+  project: string;
+  /** Somebody else than the container runs as. */
+  user?: string;
+  onLine: (line: string) => void;
+  timeoutMs: number;
+};
 
 export type BuildOptions = {
   /** With its version. */

@@ -214,6 +214,37 @@ export class Runner {
     return await docker.runOnce(this.project(app), service, onLine, timeoutMs);
   }
 
+  /** Runs the command of an automation in a part of the app that runs already. */
+  async runCommand(
+    app: string,
+    { in: part, command, user }: { in: string; command: string; user?: string },
+    onLine: (line: string) => void,
+    timeoutMs: number,
+  ): Promise<number> {
+    const { docker } = this.options;
+    const container = (await docker.containers(app)).find(
+      ({ service, isOneOff, state }) =>
+        service === part && !isOneOff && state === "running",
+    );
+    if (!container) {
+      throw new AppProblem(
+        `${part} doesn't run now, and the command needs it. Look at the state of the app.`,
+      );
+    }
+    let last = "";
+    const code = await docker.exec(container, {
+      ...{ command, project: app, timeoutMs },
+      ...(user && { user }),
+      onLine: (line) => onLine((last = line)),
+    });
+    if (code === 127 && /exec: "sh": executable file not found/.test(last)) {
+      throw new AppProblem(
+        `${part} has no shell, so no command can run in it. Use another image for this automation.`,
+      );
+    }
+    return code;
+  }
+
   /**
    * Makes the app reachable as its files say: the file for Traefik, and the ports in the firewall.
    * Without a version, nothing leads to it any more.

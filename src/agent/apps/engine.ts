@@ -1,8 +1,16 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { composeFile, settingsFile } from "../../config/app.ts";
+import { differOnlyInAutomations } from "../../config/change-automations.ts";
 import { isName } from "../../config/files.ts";
 import { readImage } from "../../config/image.ts";
 import type { Build } from "../../config/app-settings.ts";
@@ -304,6 +312,10 @@ class Engine implements AppEngine {
           );
         }
         const version = await this.prepare(app, commit, folder, step);
+        if (deployed && (await this.isOnlyAboutJobs(app, deployed, folder))) {
+          step("Changing the automations");
+          return await this.changes.takeOver(app, version);
+        }
         return await this.changes.replace(
           app,
           {
@@ -330,6 +342,31 @@ class Engine implements AppEngine {
       throw new AppProblem("Git doesn't have this app for this machine.");
     }
     return folder;
+  }
+
+  /** Whether the app can go on while a version takes the place of the one that is deployed. */
+  private async isOnlyAboutJobs(
+    app: string,
+    { folder: before }: Version,
+    after: string,
+  ): Promise<boolean> {
+    // After the copy of the repo was made anew, nobody can tell.
+    if (!(await this.repo.has(before))) return false;
+    const changed = await this.repo.compare(before, after);
+    const isKnown = ({ path }: { path: string }) =>
+      path === composeFile || path === settingsFile;
+    if (!changed.every(isKnown)) return false;
+    const { folder, nextFolder } = this.layout.app(app);
+    const read = (place: string) => {
+      const [settings = "", compose = ""] = [settingsFile, composeFile].map(
+        (name) => {
+          const path = join(place, name);
+          return existsSync(path) ? readFileSync(path, "utf8") : "";
+        },
+      );
+      return { settings, compose };
+    };
+    return differOnlyInAutomations(read(folder), read(nextFolder));
   }
 
   private async prepare(
@@ -500,9 +537,7 @@ class Engine implements AppEngine {
       const version = this.requireDeployed(app);
       const isThere = isBuildId(id)
         ? version.builds?.some(({ image }) => buildIdOf(image) === id)
-        : version.services.some(
-            ({ name, role }) => name === id && role === "job",
-          );
+        : version.about.jobs.some(({ service }) => service === id);
       if (!isThere) {
         throw new AppProblem("This app doesn't have this automation.");
       }
@@ -545,11 +580,12 @@ class Engine implements AppEngine {
     this.runner.requireMounts(version);
     this.markSeen(app, id, this.news.get(`${app} ${id}`));
     step("Running");
-    const code = await this.runner.runJob(
-      ...([app, version, id, lines.add, jobLimitMs] as const),
-    );
+    const { runs } = version.about.jobs.find((one) => one.service === id) ?? {};
+    const code = runs
+      ? await this.runner.runCommand(app, runs, lines.add, jobLimitMs)
+      : await this.runner.runJob(app, version, id, lines.add, jobLimitMs);
     if (code === 0) return {};
-    throw new AppProblem(`It ended with exit code ${code}. Its log says more.`);
+    throw new AppProblem(`Exit code ${code}. The log says more.`);
   }
 
   /** Builds the newest version of a project, unless that is here already. */
@@ -691,8 +727,8 @@ class Engine implements AppEngine {
     for (const app of this.states.names()) {
       const { deployed, stopped } = this.states.read(app);
       if (!deployed || stopped) continue;
-      for (const { service: job, source } of deployed.about.jobs) {
-        if (!source) continue;
+      for (const { service: job, source, isOff } of deployed.about.jobs) {
+        if (!source || isOff) continue;
         const key = `${app} ${job}`;
         try {
           const now = await this.lookAt(app, deployed, job, source, answers);
@@ -944,6 +980,8 @@ class Engine implements AppEngine {
 
   private async recoverApp(app: string): Promise<AppResult | undefined> {
     const { change, deployed, stopped, restarts } = this.states.read(app);
+    // Nobody hears an automation from before any more, or could stop it.
+    if (deployed) await this.docker.endRuns(app);
     if (change) {
       const { id, action, startedAt, version } = change;
       const begun = {
@@ -1165,7 +1203,7 @@ class Engine implements AppEngine {
 }
 
 type RunningJob = {
-  /** The Compose service, or the id of a build. */
+  /** The Compose service, or the id of a command or a build. */
   id: string;
   lines: LastLines;
   stopping: AbortController;

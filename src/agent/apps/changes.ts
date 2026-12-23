@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { composeFile, settingsFile } from "../../config/app.ts";
 import { readImage } from "../../config/image.ts";
 import { isLocalImage } from "../../config/source.ts";
 import type { Docker } from "../docker/types.ts";
@@ -110,6 +112,34 @@ export class Changes {
     return await this.finish(app);
   }
 
+  /**
+   * Puts a version in place that differs only in its automations, while the app runs. A kill in between
+   * leaves files that say more than the state, or less. That does no harm, because only the state says what
+   * may run, and the next try writes them again.
+   */
+  async takeOver(app: string, version: Version): Promise<Outcome> {
+    const { layout, states, volumes, atPoint } = this.options;
+    const { folder, nextFolder } = layout.app(app);
+    const { failed, images, deployed, seen = [] } = states.read(app);
+    states.update(app, { images: [...images, ...imagesOf(version)] });
+    // One file after the other. To change the folder would take what containers have mounted from it away.
+    for (const name of [composeFile, settingsFile]) {
+      const next = join(nextFolder, name);
+      if (existsSync(next)) await rename(next, join(folder, name));
+      else await rm(join(folder, name), { force: true });
+      await atPoint(`took over ${name}`);
+    }
+    await volumes.sync(layout.root);
+    await this.tidy(app, version);
+    return {
+      state: {
+        deployed: { ...version, at: new Date().toISOString() },
+        failed: failed.filter((one) => one.folder !== version.folder),
+        seen: stillSeen(deployed, version, seen),
+      },
+    };
+  }
+
   /** Takes an app away. Its state already says so. */
   async remove(app: string, step: Step): Promise<Outcome> {
     const { layout, states, volumes, snapshots, runner, atPoint } =
@@ -215,7 +245,7 @@ export class Changes {
   /** The new version has worked, so nothing here may take it back. */
   private async finish(app: string): Promise<Outcome> {
     const { states, snapshots, atPoint } = this.options;
-    const { change, deployed, failed } = states.read(app);
+    const { change, deployed, failed, seen } = states.read(app);
     const { version, action, snapshot, keepDataIn } = change!;
     // There is nothing to go back to when this is its first version.
     if (snapshot && !deployed) await snapshots.remove(app, snapshot);
@@ -236,6 +266,7 @@ export class Changes {
         ...{ change: undefined, down: undefined },
         deployed: { ...version!, at: new Date().toISOString() },
         failed: [...left, ...others],
+        ...(seen && { seen: stillSeen(deployed, version!, seen) }),
       },
       ...(snapshot && deployed && { snapshot }),
       ...(keepDataIn && {
@@ -414,6 +445,19 @@ export class Changes {
     }
   }
 }
+
+/** What an automation has seen of another repo says nothing about the one that it looks at now. */
+const stillSeen = (
+  before: Version | undefined,
+  { about }: Version,
+  seen: NonNullable<AppState["seen"]>,
+) =>
+  seen.filter(({ job }) => {
+    const [old, now] = [before?.about, about].map(
+      (one) => one?.jobs.find(({ service }) => service === job)?.source,
+    );
+    return old && now && old.repo === now.repo && old.ref === now.ref;
+  });
 
 const imagesOf = (version: Version | undefined): string[] =>
   version?.services.map(({ image }) => image) ?? [];

@@ -641,10 +641,128 @@ test("runs an automation and keeps what it said", async () => {
     { service: "clean", text: "clean did something" },
   ]);
   docker.codes.set("clean", 3);
-  await expect(engine.runJob("wiki", "clean")).rejects.toThrow("exit code 3");
+  await expect(engine.runJob("wiki", "clean")).rejects.toThrow("Exit code 3");
   await expect(engine.runJob("wiki", "web")).rejects.toThrow("doesn't have");
   await engine.stop("wiki");
   await expect(engine.runJob("wiki", "clean")).rejects.toThrow("is stopped");
+});
+
+/** The wiki with the automations of these lines in place of its own. */
+const withJobs = (jobs: string, more: AppFiles = {}): AppFiles => ({
+  "app.toml": settings().split("[[job]]")[0] + jobs,
+  "compose.yaml": wiki("1")["compose.yaml"]!.replace(
+    / {2}clean:\n( {4}.*\n)+/,
+    "",
+  ),
+  ...more,
+});
+const scan = (more = "") => `[[job]]
+name = "Scan it"
+service = "web"
+command = "echo one | tr n k; echo two >&2; exit 4"
+${more}`;
+
+test("a command runs in the part of the app that runs already", async () => {
+  await deploy("1", withJobs(scan('user = "www-data"')));
+  const { engine, docker } = home;
+  await expect(engine.runJob("wiki", "run.scan-it")).rejects.toThrow(
+    "Exit code 4",
+  );
+  expect(docker.calls.at(-1)).toBe("exec wiki web as www-data");
+  const lines = await engine.logs("wiki", { of: { job: "run.scan-it" } });
+  expect(lines.map(({ text }) => text).sort()).toEqual(["oke", "two"]);
+
+  docker.exec = async (_, { onLine }) => {
+    onLine('OCI runtime exec failed: exec: "sh": executable file not found');
+    return 127;
+  };
+  await expect(engine.runJob("wiki", "run.scan-it")).rejects.toThrow(
+    "web has no shell",
+  );
+  docker.change("wiki", { state: "restarting" });
+  await expect(engine.runJob("wiki", "run.scan-it")).rejects.toThrow(
+    "web doesn't run now",
+  );
+});
+
+test("a command that goes on is ended with the app, and after a kill", async () => {
+  await deploy("1", withJobs(scan().replace(/command = .*/, 'command = "on"')));
+  home.docker.endless.add("on");
+  const job = home.engine
+    .runJob("wiki", "run.scan-it")
+    .catch((error) => `${error}`);
+  await Bun.sleep(20);
+  await home.engine.stopJob("wiki", "run.scan-it");
+  expect(await job).toContain("Somebody stopped it");
+  const ended = spyOn(home.docker, "endRuns");
+  await home.start().recover();
+  expect(ended).toHaveBeenCalledWith("wiki");
+});
+
+test("the app goes on while only its automations change", async () => {
+  await deploy("1");
+  const { engine, docker } = home;
+  const { folder, secrets } = home.layout.app("wiki");
+  const places = [folder, secrets, join(folder, "wiki.conf")];
+  const before = places.map((path) => statSync(path).ino);
+  const [running] = structuredClone(docker.running.get("wiki")!);
+  docker.calls.splice(0);
+
+  await deploy("1", withJobs(scan('schedule = "0 4 * * *"\nenabled = false')));
+  let now = await report();
+  expect(now.about.jobs).toMatchObject([
+    { service: "run.scan-it", isOff: true },
+  ]);
+  expect(now.changes).toBeUndefined();
+  expect(now.snapshots).toEqual([]);
+  // With an image of its own, which has to be there first.
+  const dump = `  dump: { image: "dump:1.0", profiles: [job], command: go }\n`;
+  const compose = wiki("1")["compose.yaml"]!;
+  await deploy("1", {
+    "app.toml": `${settings()}\n[[job]]\nname = "Dump"\nservice = "dump"\n`,
+    "compose.yaml": compose.replace(
+      "networks: { proxy: { external",
+      `${dump}$&`,
+    ),
+  });
+  await engine.runJob("wiki", "dump");
+  now = await report();
+  expect(now.about.jobs.map(({ service }) => service)).toEqual([
+    "clean",
+    "dump",
+  ]);
+  expect(docker.images.has("dump:1.0")).toBe(true);
+  // And when it goes, the image goes too.
+  await deploy("1");
+  expect(docker.images.has("dump:1.0")).toBe(false);
+
+  expect(docker.calls.filter((one) => /^(up|down)/.test(one))).toEqual([]);
+  expect(docker.running.get("wiki")).toEqual([running!]);
+  expect(places.map((path) => statSync(path).ino)).toEqual(before);
+  expectVersion("1");
+  // Anything else still needs a new start.
+  await deploy("1", { "app.toml": settings("backup = false") });
+  expect(downs()).toHaveLength(1);
+});
+
+test("an app that is stopped stays so when its automations change", async () => {
+  await deploy("1");
+  await home.engine.stop("wiki");
+  await deploy("1", withJobs(scan()));
+  expect(await report()).toMatchObject({ state: "stopped", stopped: true });
+  expect(home.docker.running.has("wiki")).toBe(false);
+});
+
+test("a run every few minutes doesn't push the last one of others out", async () => {
+  await deploy("1");
+  await home.engine.runJob("wiki", "clean");
+  await deploy("1", { "app.toml": `${settings()}\n${scan()}` });
+  for (let i = 0; i < 40; i++) {
+    await home.engine.runJob("wiki", "run.scan-it").catch(() => {});
+  }
+  const { history } = await report();
+  expect(history).toHaveLength(31);
+  expect(history.at(-1)).toMatchObject({ job: "clean", succeeded: true });
 });
 
 test("tells within a moment when something changes, and how large the data is", async () => {
