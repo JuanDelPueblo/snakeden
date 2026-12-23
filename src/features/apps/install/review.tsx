@@ -48,7 +48,7 @@ export function Review({
           <ProblemNote>{problem}</ProblemNote>
         </div>
       )}
-      <SectionCard title="What will be there">
+      <SectionCard title="Summary">
         <div className="flex flex-col gap-4">
           <dl className="grid gap-x-8 gap-y-3 @md:grid-cols-2">
             <Fact name="Machine">{machine}</Fact>
@@ -63,7 +63,7 @@ export function Review({
                 <Lines all={folders} />
               </Fact>
             )}
-            <Fact name="Its data">
+            <Fact name="Data">
               On {machine}, with a copy before each update
             </Fact>
             {secrets.length > 0 && (
@@ -132,16 +132,7 @@ export function Review({
           ))}
         </List>
       </SectionCard>
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button
-          variant="outline"
-          disabled={isPending}
-          focusableWhenDisabled
-          onClick={onBack}
-          className="max-sm:grow"
-        >
-          Back
-        </Button>
+      <div className="flex flex-wrap gap-2">
         <Button
           disabled={isPending}
           focusableWhenDisabled
@@ -150,6 +141,15 @@ export function Review({
         >
           {isPending && <Spinner />}
           <span className="truncate">Install {name}</span>
+        </Button>
+        <Button
+          variant="outline"
+          disabled={isPending}
+          focusableWhenDisabled
+          onClick={onBack}
+          className="max-sm:grow"
+        >
+          Back
         </Button>
       </div>
     </div>

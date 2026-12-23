@@ -28,7 +28,7 @@ import type {
  * `connection` and sends nothing else, so the last known values stay on screen.
  */
 export type DriverUpdate = {
-  connection?: Pick<Connection, "state" | "problem" | "tokens">;
+  connection?: Pick<Connection, "state" | "problem" | "advice" | "tokens">;
   /** Joined with what other drivers know about the same machine. */
   machines?: (Pick<Machine, "id"> & Partial<Machine>)[];
   apps?: App[];

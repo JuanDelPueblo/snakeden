@@ -31,7 +31,7 @@ async function problemWith(
 test("a proxy that finds no ntfy behind it isn't taken for ntfy", async () => {
   expect(
     await problemWith(() => new Response("Bad gateway", { status: 502 })),
-  ).toStartWith("Couldn't reach ntfy.");
+  ).toBe("ntfy doesn't answer.");
 });
 
 test("a full disk isn't blamed on ntfy", async () => {
@@ -294,6 +294,6 @@ test("what somebody waits for says when ntfy is away or refuses the token", asyn
   const { driver } = login;
   await page.stop(true);
   await expect(driver.checkTopic("alerts")).rejects.toThrow(
-    /Couldn't reach ntfy/,
+    /ntfy doesn't answer\. Check that ntfy runs/,
   );
 });

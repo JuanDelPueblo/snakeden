@@ -32,12 +32,14 @@ export class Topics {
     if (!this.system) return { isSetUp: false, topics: [] };
     const { driver, state } = this.system;
     const refused = driver.refused();
-    const { problem } =
+    const { problem, advice } =
       state.read().connections.find(({ id }) => id === driver.id) ?? {};
     return {
       isSetUp: true,
       address: driver.address,
-      ...(problem && { problem }),
+      ...(problem && {
+        problem: advice ? `${problem} ${advice}` : problem,
+      }),
       topics: this.names().map((name): Topic => {
         const lastAt = this.inbox().newestOf(topicSource(name));
         return {

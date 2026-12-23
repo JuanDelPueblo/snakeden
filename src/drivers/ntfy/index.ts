@@ -29,8 +29,8 @@ const longestWaitMs = 60_000;
 const lookAgainMs = 2 * 60_000;
 const patienceMs = 10_000;
 
-const unreachable =
-  "Couldn't reach ntfy. Check that it runs and that NTFY_URL is right.";
+const unreachable = "ntfy doesn't answer.";
+const whenUnreachable = "Check that ntfy runs and that NTFY_URL is right.";
 
 /**
  * Follows all topics through one connection and catches up after every interruption. ntfy refuses the
@@ -133,10 +133,7 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
     }, options.lookAgainMs ?? lookAgainMs);
     const silence = new AbortController();
     const timer = setTimeout(
-      () =>
-        silence.abort(
-          new Problem("ntfy stopped answering. Check that it runs."),
-        ),
+      () => silence.abort(new Problem(unreachable)),
       silenceMs,
     );
     try {
@@ -207,7 +204,11 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
     try {
       return await work();
     } catch (error) {
-      throw error instanceof Problem ? error : new Problem(wordsFor(error));
+      const words = wordsFor(error);
+      if (words === unreachable) {
+        throw new Problem(`${unreachable} ${whenUnreachable}`);
+      }
+      throw error instanceof Problem ? error : new Problem(words);
     }
   }
 
@@ -282,8 +283,12 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
           if (!(cause instanceof Problem) && failures === 0) {
             logError("The connection to ntfy failed", cause);
           }
+          const problem = wordsFor(cause);
           report({
-            connection: { state: "failed", problem: wordsFor(cause) },
+            connection: {
+              ...{ state: "failed", problem },
+              ...(problem === unreachable && { advice: whenUnreachable }),
+            },
           });
         }
         if (changed.signal.aborted) continue;
@@ -356,9 +361,7 @@ async function* lines(
 
 function refusal(status: number): Problem {
   if (status === 401 || status === 403) {
-    return new Problem(
-      "ntfy refused the token. Check that NTFY_TOKEN is right.",
-    );
+    return new Problem("ntfy refuses NTFY_TOKEN. Make a new token in ntfy.");
   }
   if (status >= 502 && status <= 504) {
     // That is what a reverse proxy says when nothing answers behind it.
