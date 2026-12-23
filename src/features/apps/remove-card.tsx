@@ -26,11 +26,10 @@ export function RemoveCard({ app, machine }: { app: App; machine: string }) {
   async function ask() {
     const query = new URLSearchParams({ id });
     setAsking(true);
-    // Whoever can't be told about them can still remove the app.
-    const { names: behind } = await load<{ names: string[] }>(
+    const { names: behind } = await load<{ names?: string[] }>(
       `/api/apps/behind?${query}`,
     ).catch((error: unknown) => {
-      if (error instanceof Problem) return { names: [] };
+      if (error instanceof Problem) return {};
       throw error;
     });
     setAsking(false);
@@ -40,10 +39,15 @@ export function RemoveCard({ app, machine }: { app: App; machine: string }) {
       description: isOnlyInGit
         ? "Its files go out of Git, so nobody can install it from there anymore."
         : `It stops, and goes away from ${machine}.`,
-      ...((!isOnlyInGit || behind.length > 0) && {
+      ...((!isOnlyInGit || behind?.length !== 0) && {
         details: (
           <>
-            {behind.length > 0 && (
+            {!behind && (
+              <ProblemNote level="info">
+                Nobody can tell now if other apps need {name} for their login.
+              </ProblemNote>
+            )}
+            {behind && behind.length > 0 && (
               <ProblemNote
                 title={`Nobody can open ${joinNames(behind)} without it`}
               >

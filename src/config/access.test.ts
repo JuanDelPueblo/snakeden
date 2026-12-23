@@ -4,6 +4,7 @@ import {
   type AccessContext,
   accessOf,
   canAskForLogin,
+  opensToEveryone,
   withAccess,
 } from "./access.ts";
 
@@ -208,6 +209,17 @@ test("an unused middleware with that name that does something else stays", () =>
   expect(behind).toContain("photos-tailscale: { headers");
   expect(withAccess(behind, "everyone", context)).toBe(other);
   expect(withAccess(other, "tailscale", context)).toBeUndefined();
+});
+
+test("only what lets in strangers is worth a question", () => {
+  const behind = withAccess(plain, "login", context)!;
+  const inside = withAccess(plain, "tailscale", context)!;
+  expect(opensToEveryone(behind, plain, context)).toBe(true);
+  expect(opensToEveryone(inside, plain, context)).toBe(true);
+  expect(opensToEveryone(plain, plain, context)).toBe(false);
+  expect(opensToEveryone(plain, behind, context)).toBe(false);
+  const closed: AccessContext = { ...context, reach: "tailscale" };
+  expect(opensToEveryone(behind, plain, closed)).toBe(false);
 });
 
 test("without a web address there's nothing to choose", () => {

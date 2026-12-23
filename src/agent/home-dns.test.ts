@@ -227,6 +227,22 @@ test("blocking can be paused for five minutes", async () => {
   );
 });
 
+test("new names arrive before a pause, because they would end it", async () => {
+  await dns.look();
+  home.repo.save("films", {
+    "compose.yaml": compose("films"),
+    "traefik.yaml": web("films.example.com"),
+  });
+  await home.engine.check();
+  asked = [];
+  await dns.pause(true);
+  const restart = asked.indexOf("POST /api/action/restartdns");
+  const pause = asked.findIndex((one) => one.includes('"timer":300'));
+  expect(restart).toBeGreaterThanOrEqual(0);
+  expect(pause).toBeGreaterThan(restart);
+  expect(asked.lastIndexOf("POST /api/action/restartdns")).toBe(restart);
+});
+
 test("a short silence is no alarm, and a longer one is", async () => {
   dns = start({ patienceMs: 100 });
   await dns.look();

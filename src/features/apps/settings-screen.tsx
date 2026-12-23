@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { useParams } from "wouter";
-import { accessOf } from "@/config/access.ts";
+import { opensToEveryone } from "@/config/access.ts";
 import { Problem } from "@/core/drivers.ts";
 import type { App, Operation } from "@/core/types.ts";
 import { load, send } from "@/web/api.ts";
@@ -300,7 +300,11 @@ function Editor({
     const { exposed, missing, mistakes } = reviewOf(drafts);
     const isWrong = secretProblems(secretDrafts, secrets ?? []).length > 0;
     if (isWrong || missing.length > 0 || mistakes.length > 0) return;
-    const isOpening = access !== undefined && opensToEveryone(drafts, access);
+    const file = drafts.find(({ git }) => isAddressFile(git));
+    const isOpening =
+      file !== undefined &&
+      access !== undefined &&
+      opensToEveryone(file.git.text, textOf(file) ?? "", access.context);
     const readable = `Anyone with access to Git can read ${exposed.length === 1 ? "it" : "them"}, even after you change ${exposed.length === 1 ? "it" : "them"} later.`;
     if (isOpening) {
       return confirm({
@@ -394,19 +398,6 @@ function Editor({
 
 const isAddressFile = ({ path }: SettingsFile) =>
   fileName(path) === "traefik.yaml";
-
-/** Whether strangers get to an app that something in front of it protects now. */
-function opensToEveryone(drafts: Draft[], { context }: AccessInfo): boolean {
-  // Then strangers don't get to Traefik at all.
-  if (context.reach === "tailscale") return false;
-  const draft = drafts.find(({ git }) => isAddressFile(git));
-  const after = draft && textOf(draft);
-  return (
-    after !== undefined &&
-    accessOf(after, context) === "everyone" &&
-    (accessOf(draft!.git.text, context) ?? "everyone") !== "everyone"
-  );
-}
 
 /** Sends the changes, follows them to their end, and leaves the page when they have arrived. */
 function useSaving({

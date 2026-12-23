@@ -152,6 +152,18 @@ export function accessOf(
   return new Set(found).size === 1 ? found[0] : "by-hand";
 }
 
+/** Whether a change lets strangers get to an app that something in front of it protects now. */
+export function opensToEveryone(
+  before: string,
+  after: string,
+  context: AccessContext,
+): boolean {
+  // They don't get to Traefik at all then.
+  if (context.reach === "tailscale") return false;
+  const now = accessOf(before, context) ?? "everyone";
+  return now !== "everyone" && accessOf(after, context) === "everyone";
+}
+
 /** The host names in this file that somebody can open without Tailscale. */
 export function hostsWithoutTailscale(
   text: string,
