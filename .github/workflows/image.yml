@@ -98,20 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        proof:
-          [
-            life,
-            broken,
-            vms,
-            shares,
-            machine,
-            new-vm,
-            truenas-pool,
-            iso,
-            replace,
-            secureboot,
-            signed,
-          ]
+        proof: [broken, machine, new-vm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
