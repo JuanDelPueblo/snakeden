@@ -44,6 +44,8 @@ export type SavedHome = {
   login: string;
   /** Whether it has ever asked for something. */
   hasAnswered?: boolean;
+  /** Set once the keys that it had are worth nothing anymore, although it's still in the list. */
+  isLockedOut?: boolean;
   /** The machines that it can't use. All others are fine, also those that join later. */
   without: string[];
 };

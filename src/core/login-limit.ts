@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { denNetworkRange } from "../config/compose.ts";
 
 const freeAttempts = 5;
 const longestWaitMs = 5 * 60 * 1000;
@@ -42,12 +43,15 @@ export class LoginLimit {
   }
 }
 
+const { traefik } = denNetworkRange;
+const denNetworkStart = traefik.slice(0, traefik.lastIndexOf(".") + 1);
+
 /**
  * Names the client that a request comes from. Behind a reverse proxy, every connection comes from
  * the proxy, which adds the address it saw to the end of `X-Forwarded-For`. Everything before that
  * last entry comes from the client and can be made up. The header counts only when the connection
  * comes from a private address, where a reverse proxy lives. That includes the 100.64.0.0/10 range of
- * private networks such as Tailscale.
+ * private networks such as Tailscale. In the network that the agent makes for the den, only Traefik counts.
  */
 export function clientOf(
   peer: string | undefined,
@@ -55,6 +59,7 @@ export function clientOf(
 ): string {
   const direct = peer?.replace(/^::ffff:/, "") ?? "unknown";
   if (!isPrivate(direct)) return group(direct);
+  if (direct.startsWith(denNetworkStart) && direct !== traefik) return direct;
   const last = forwardedFor?.split(",").at(-1)?.trim() ?? "";
   return group(isIP(last) ? last.replace(/^::ffff:/, "") : direct);
 }

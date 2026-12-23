@@ -24,6 +24,7 @@ const surroundings = {
     ["home/machine.toml", 'pools = ["tank"]\n'],
   ]),
   ...{ pools: ["tank"], others: [], isKeyMissing: false },
+  dens: { role: "main" as const },
 };
 
 function answersFor({ questions }: Template, isFull: boolean) {

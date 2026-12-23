@@ -1,5 +1,8 @@
+import { traefikFile } from "../../config/app.ts";
 import { checkApp } from "../../config/check-app.ts";
 import { readEncryptedValues } from "../../config/sops.ts";
+import { readTraefik } from "../../config/traefik.ts";
+import { whyTooClose } from "../../core/below-den.ts";
 import { contentId } from "../../core/content-id.ts";
 import type { Den } from "../../core/den.ts";
 import {
@@ -189,6 +192,12 @@ export function settingsApi({ state, operations }: Den): Api {
         }
         const [problem] = findProblems(app.id, git.files, after, before);
         if (problem) throw new Problem(problem, 422);
+        const known = hostsIn(before);
+        const tooClose = whyTooClose(
+          state.read().dens,
+          hostsIn(after).filter((host) => !known.includes(host)),
+        );
+        if (tooClose) throw new Problem(tooClose, 422);
         const files = changes.filter(
           ({ text, seen }) => contentId(text) !== seen,
         );
@@ -244,6 +253,16 @@ export function settingsApi({ state, operations }: Den): Api {
 }
 
 type Text = { file: string; text: string };
+
+/** The addresses that Traefik leads to the app. */
+const hostsIn = (files: Text[]) =>
+  files.flatMap(({ file, text }) => {
+    if (!file.endsWith(`/${traefikFile}`)) return [];
+    const read = readTraefik(text);
+    return "traefik" in read
+      ? read.traefik.routers.flatMap(({ hosts }) => hosts)
+      : [];
+  });
 
 /**
  * What the machine would refuse. Something that was wrong before doesn't count, because the app runs with

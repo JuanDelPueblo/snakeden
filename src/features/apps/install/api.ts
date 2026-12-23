@@ -80,7 +80,7 @@ export const installApi =
             [composeFile, settingsFile, traefikFile].includes(name))
         );
       });
-      const { pools, apps } = state.read();
+      const { pools, apps, dens } = state.read();
       const isOwn = (one: { machineId: string }) =>
         one.machineId === machine.id;
       return {
@@ -89,6 +89,7 @@ export const installApi =
         pools: pools.filter(isOwn).map(({ name }) => name),
         others: apps.filter(isOwn).map(({ id }) => id.split("/")[1]!),
         isKeyMissing: machine.missingKey !== undefined,
+        dens,
       };
     }
 

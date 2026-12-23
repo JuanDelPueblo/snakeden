@@ -43,7 +43,7 @@ const worker = globalThis as unknown as {
 /** Call this while the service worker starts. Browsers ignore listeners that come later. */
 export function listenForPush(): void {
   worker.addEventListener("push", (event) => {
-    event.waitUntil(show(read(event.data)));
+    event.waitUntil(receive(read(event.data)));
   });
   worker.addEventListener("notificationclick", (event) => {
     event.waitUntil(open(event.notification, event.action));
@@ -61,6 +61,27 @@ function read(data: WorkerEvents["push"]["data"]): Partial<PushMessage> {
   } catch {
     return {};
   }
+}
+
+async function receive(message: Partial<PushMessage>): Promise<void> {
+  if (!message.hasNewKey) return await show(message);
+  // It fails when the login has ended. Then the app does it after the next one.
+  const isRenewed = await takeNewKey().catch(() => false);
+  await show(
+    isRenewed
+      ? { ...message, title: "Notifications have a new key", body: undefined }
+      : message,
+  );
+}
+
+async function takeNewKey(): Promise<boolean> {
+  // Without a key, the browser keeps what it has.
+  const key = await readKey();
+  const before = await worker.registration.pushManager.getSubscription();
+  if (!before) return false;
+  await before.unsubscribe();
+  await renew(before, null, key);
+  return true;
 }
 
 /** Browsers withdraw the permission from a site that receives a push and shows nothing. */
@@ -141,13 +162,14 @@ async function openAddress({ href, origin }: URL): Promise<void> {
 async function renew(
   before: PushSubscription | undefined,
   after: PushSubscription | null | undefined,
+  key?: string,
 ): Promise<void> {
   const subscription =
     after ??
     (await worker.registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey:
-        before?.options.applicationServerKey ?? (await readKey()),
+        key ?? before?.options.applicationServerKey ?? (await readKey()),
     }));
   const device: NewDevice = {
     subscription: subscription.toJSON(),
@@ -162,7 +184,9 @@ async function renew(
 }
 
 async function readKey(): Promise<string> {
-  const response = await fetch("/api/notifications/key");
+  const path = "/api/notifications/key";
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`${path} answered ${response.status}.`);
   return ((await response.json()) as { key: string }).key;
 }
 

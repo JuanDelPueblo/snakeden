@@ -8,7 +8,12 @@ import { isPushService } from "./endpoint.ts";
 import { Inbox } from "./inbox.ts";
 import { Push, type SharedDevice } from "./push.ts";
 import { Sources, topicSource } from "./sources.ts";
-import { saveVapidKeys, type VapidKeys, vapidKeys } from "./vapid.ts";
+import {
+  newVapidKeys,
+  saveVapidKeys,
+  type VapidKeys,
+  vapidKeys,
+} from "./vapid.ts";
 import { Watcher } from "./watcher.ts";
 
 const lookMs = 5000;
@@ -77,6 +82,21 @@ export class Notifications {
       devices: this.push.export(),
       muted: this.sources.muted(),
     };
+  }
+
+  /**
+   * For when somebody else may have the keys. Every browser is tied to them, so each has to subscribe
+   * again. It does that when it hears about it, or at the latest when somebody opens the app there.
+   */
+  renewKeys(): void {
+    const before = { ...this.keys };
+    const next = newVapidKeys();
+    saveVapidKeys(this.folder, next);
+    hideInLog([next.privateKey]);
+    Object.assign(this.keys, next);
+    this.push
+      .tellNewKey(before)
+      .catch((error) => logError("Couldn't tell about the new key", error));
   }
 
   /** The other way round: this is the home den, and `shared` comes from the main one. */

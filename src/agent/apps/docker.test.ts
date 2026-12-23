@@ -14,7 +14,7 @@ import {
 import { get } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sharedNetworkRange } from "../../config/compose.ts";
+import { denNetworkRange, sharedNetworkRange } from "../../config/compose.ts";
 import { readSpace } from "../disk-space.ts";
 import { run } from "../run.ts";
 import { createAppEngine, type EngineOptions } from "./engine.ts";
@@ -29,7 +29,7 @@ import { Volumes } from "./volumes.ts";
 //
 // With "btrfs", "copies" or "kills" in place of 1, only that part runs, for example on machines of its own.
 // It needs sops, age-keygen and mkfs.btrfs. Everything made in Docker is called "dentest-...", except for
-// the network "proxy". DOCKER_SOCKET names another socket, and with RESTART_DOCKER, a command that restarts
+// the networks "proxy" and "den". DOCKER_SOCKET names another socket, and with RESTART_DOCKER, a command that restarts
 // Docker, it also plays a restart of the machine.
 const wanted = process.env.DOCKER_TEST;
 const parts = ["btrfs", "copies", "kills"] as const;
@@ -267,8 +267,8 @@ describe.skipIf(!wanted)("with a real Docker", () => {
       - --providers.file.directory=/apps
     ports: ["127.0.0.1:${traefikPort}:443"]
     volumes: ["${layoutOf(root).traefik}:/apps:ro"]
-    networks: { proxy: { ipv4_address: ${sharedNetworkRange.traefik} } }
-networks: { proxy: { external: true } }
+    networks: { proxy: { ipv4_address: ${sharedNetworkRange.traefik} }, den: { ipv4_address: ${denNetworkRange.traefik} } }
+networks: { proxy: { external: true }, den: { external: true } }
 `,
       });
       await engine.deploy(traefik, commit);
@@ -291,6 +291,38 @@ networks: { proxy: { external: true } }
       const inode = statSync(layoutOf(root).app(app).data).ino;
       if (isBtrfs) expect(inode).toBe(256);
     }, 120_000);
+
+    test("Traefik reaches the den, and an app doesn't", async () => {
+      const serve = "echo den > /tmp/index.html; httpd -f -p 4400 -h /tmp";
+      const den = docker(
+        ...["run", "--detach", "--name", silent, "--network", "den"],
+        ...[images[0]!, "sh", "-c", serve],
+      );
+      try {
+        const address = docker(
+          ...[
+            "inspect",
+            "--format",
+            "{{.NetworkSettings.Networks.den.IPAddress}}",
+          ],
+          den,
+        );
+        expect(address).toStartWith("172.30.254.1");
+        const get = (container: string, host: string) =>
+          docker(
+            ...["exec", container, "wget", "-qO-", "-T", "2"],
+            `http://${host}:4400/`,
+          );
+        for (const host of [silent, address]) {
+          expect(get(`${traefik}-traefik-1`, host)).toBe("den");
+          expect(() => get(`${app}-web-1`, host)).toThrow(
+            /timed out|bad address/,
+          );
+        }
+      } finally {
+        docker("rm", "--force", den);
+      }
+    }, 30_000);
 
     testIn("btrfs", "copies")(
       "a file or a secret alone reaches the containers",

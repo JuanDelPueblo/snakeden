@@ -14,13 +14,16 @@ import {
 } from "./app.ts";
 import {
   type Compose,
+  denNetwork,
+  denNetworkRange,
+  isOwnNetwork,
+  placeIn,
   type PublishedPort,
   type Service,
   sharedNetwork,
-  sharedNetworkKey,
 } from "./compose.ts";
 import { type Files, has, isName, nameRule } from "./files.ts";
-import { readImage, whyNotExact } from "./image.ts";
+import { isImageOf, readImage, whyNotExact } from "./image.ts";
 import { overlaps, portText } from "./ports.ts";
 import { isLocalImage } from "./source.ts";
 import { type Problem, type Report, reportTo } from "./problem.ts";
@@ -31,6 +34,9 @@ import {
 } from "./rights.ts";
 import { type Encrypted, readEncryptedFile } from "./sops.ts";
 import { parseValues } from "../core/values.ts";
+
+export const denNetworkHelp =
+  'The lines are in docs/config-repo.md of SnakeDen, under "The network den".';
 
 /** What the machine lets this app do, and how its secrets must be encrypted. */
 export type Surroundings = {
@@ -142,13 +148,13 @@ function checkTop(
     );
   }
   for (const { key, name = key, isExternal, line } of compose.networks) {
-    if (name === sharedNetwork && !isExternal) {
+    if (isOwnNetwork(name) && !isExternal) {
       report(
-        `The network ${sharedNetwork} is there already. Add "external: true" to it.`,
+        `The network ${name} is there already. Add "external: true" to it.`,
         { line },
       );
     }
-    if (name !== sharedNetwork && isExternal) {
+    if (!isOwnNetwork(name) && isExternal) {
       report(
         `The network ${name} comes from somewhere else, and a machine only has "${sharedNetwork}". Use that one, or remove "external".`,
         { line },
@@ -253,12 +259,40 @@ function checkService(
       key === "default" || compose.networks.some((one) => one.key === key);
     if (!isKnown) {
       report(
-        key === sharedNetwork
+        isOwnNetwork(key)
           ? `The file doesn't list the network ${key}. Add "networks:" at the end, with "${key}:" and "external: true" below it.`
           : `The file doesn't list the network ${key}. Add it below "networks:" at the end.`,
         at("networks"),
       );
     }
+  }
+  checkDenNetwork(compose, service, report);
+}
+
+/** Traefik and the den speak without encryption, so nobody else may be there. */
+function checkDenNetwork(compose: Compose, service: Service, report: Report) {
+  const { image = "" } = service;
+  const line = { line: service.lineOf("networks") };
+  const inDen = placeIn(denNetwork, compose, service);
+  if (isImageOf(image, "snakeden")) {
+    if (placeIn(sharedNetwork, compose, service)) {
+      report(
+        `Somebody who breaks into an app in the network ${sharedNetwork} could read your password on its way from Traefik to SnakeDen. Replace "${sharedNetwork}" with "${denNetwork}" in this file. Traefik has to be in the network ${denNetwork} before that. ${denNetworkHelp}`,
+        line,
+      );
+    }
+  } else if (isImageOf(image, "traefik")) {
+    if (inDen && inDen.address !== denNetworkRange.traefik) {
+      report(
+        `SnakeDen believes only ${denNetworkRange.traefik} when it hears who its visitors are. Write "ipv4_address: ${denNetworkRange.traefik}" below "${denNetwork}:" of this service.`,
+        line,
+      );
+    }
+  } else if (inDen) {
+    report(
+      `Only Traefik and SnakeDen may be in the network ${denNetwork}, because passwords pass through it. Use "${sharedNetwork}".`,
+      line,
+    );
   }
 }
 
@@ -675,7 +709,9 @@ function checkRouters(app: App, compose: Compose, report: Report) {
         { line },
       );
     } else {
-      const isListed = sharedNetworkKey(compose) !== undefined;
+      const isListed = compose.networks.some(
+        ({ key, name = key }) => name === sharedNetwork,
+      );
       report(
         `Traefik can't reach the service ${host}, because it isn't in the network ${sharedNetwork}. Add it to "networks:" of the service${isListed ? "" : ", and at the end of the file"}.`,
         { line },

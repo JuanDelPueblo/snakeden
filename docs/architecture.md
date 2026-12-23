@@ -243,7 +243,7 @@ After five wrong passwords or passkeys, a client has to wait one second. Each fu
 Behind a reverse proxy, every connection comes from the proxy. The den then takes the last address in the `X-Forwarded-For` header, which is the one that the proxy added. Clients can make up every address before it. The den reads the header only when the connection comes from a private address. Three rules follow for the setup:
 
 - The reverse proxy must send `X-Forwarded-For`. Otherwise all browsers and all machines that connect count as one client.
-- Let only the reverse proxy reach the den's port. Anyone else in the private network could make up the header and guess without waiting.
+- Let only the reverse proxy reach the den's port. Anyone else in the private network could make up the header and guess without waiting, or pose as the den and read the password. On a machine of SnakeDen, [the network `den`](config-repo.md#the-network-den) does that. There, the den believes only the address of Traefik.
 - If a second proxy stands in front of the first, all of its visitors count as one client, unless the first proxy is set up to pass their addresses on as the last entry.
 
 ## New versions from Git
