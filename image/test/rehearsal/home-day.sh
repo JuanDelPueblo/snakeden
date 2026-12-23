@@ -100,6 +100,7 @@ open_pools() {
   [ "$(grep -c 'errors: No known data errors' "$answers/scrub-after.txt")" = 2 ] || fail "A pool has errors after the move"
 }
 
+key_is_hidden() { if grep -qF "$home_key" "$answers/join.txt"; then fail "Joining shows the key"; fi; }
 join_den() {
   say "Tailscale, and the command from \"Add machine\""
   local shown="$answers/tailscale-up.txt" command
@@ -120,7 +121,7 @@ expect {
 }
 exit [lindex [wait] 3]
 EXPECT
-  if grep -qF "$home_key" "$answers/join.txt"; then fail "Joining shows the key"; fi
+  try key_is_hidden
   den_shows '[.machines[] | select(.online)] | length == 2' 90
   result "The server is in the den" yes
 }
