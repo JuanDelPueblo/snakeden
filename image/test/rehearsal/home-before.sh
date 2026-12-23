@@ -142,8 +142,27 @@ PY
   truenas_works "At the beginning"
 }
 
-# truenas_works WHEN: the pools, the shares, the export and the virtual machine in TrueNAS.
+# truenas_works WHEN: everything in TrueNAS works. After a start, TrueNAS isn't settled for minutes: Samba stops
+# and starts again, its own program doesn't answer, or the virtual machine doesn't start ("Domain not found").
+# All of that was seen before SnakeDen had touched the machine. So this looks up to four times, and once starts
+# TrueNAS anew, like its owner would. What stays broken counts.
 truenas_works() {
+  local try code
+  for try in 1 2 3 4; do
+    set +e; (set -e; truenas_checks "$1"); code=$?; set -e
+    [ "$code" != 0 ] || return 0
+    echo "RETRIED: TrueNAS, look $try, $1"
+    if [ "$try" = 2 ]; then
+      tn_stop
+      # shellcheck disable=SC2086
+      tn_start home $boot $pools; tn_wait
+    fi
+    sleep 30
+  done
+  fail "$1: TrueNAS does not work"
+}
+# truenas_checks WHEN: the pools, the shares, the export and the virtual machine in TrueNAS.
+truenas_checks() {
   local limit=$((SECONDS + 180))
   [ "$(tn 'zpool list -H -o name,health' | xargs)" = "boot-pool ONLINE ignis ONLINE terra ONLINE" ] || { tn 'zpool list; zpool import'; fail "$1: the pools are not open"; }
   until pc Media 'ls films/*' 2> /dev/null | grep -q film.mkv; do [ "$SECONDS" -lt "$limit" ] || { pc Media ls || true; fail "$1: the share Media does not answer"; }; sleep 3; done
