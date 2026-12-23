@@ -168,13 +168,13 @@ After that, they open at each start. What was only on the old system disk has to
 
 SnakeDen decides when a machine updates. The timer of bootc that updates and restarts by itself is off.
 
-| Command                         | What it does                                                                                     |
-| ------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `bootc upgrade --check`         | Asks the registry. `bootc status --json` then has the update in `status.booted.cachedUpdate`.    |
-| `bootc upgrade`                 | Downloads the update, which runs after the next restart, whatever the reason for that restart is |
-| `bootc upgrade --download-only` | Downloads it, but a restart doesn't start it until `bootc upgrade --from-downloaded` has run     |
-| `bootc rollback`                | Makes the version before run after the next restart                                              |
-| `bootc status --json`           | Shows what runs, what waits and what was before                                                  |
+| Command                         | What it does                                                                                                                                                                                |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bootc upgrade --check`         | Asks the registry. `bootc status --json` then has the update in `status.booted.cachedUpdate`.                                                                                               |
+| `bootc upgrade`                 | Downloads the update, which runs after the next restart, whatever the reason for that restart is                                                                                            |
+| `bootc upgrade --download-only` | Downloads it, but a restart doesn't start it until `bootc upgrade --from-downloaded` has run. After a restart for another reason, run it again first. It has nothing left to download then. |
+| `bootc rollback`                | Makes the version before run after the next restart                                                                                                                                         |
+| `bootc status --json`           | Shows what runs, what waits and what was before                                                                                                                                             |
 
 `image/fixtures/` has real answers for all of these states. `bootc upgrade --check` doesn't tell with its exit code whether there is an update. After going back, `cachedUpdate` still names the version that the machine just left, so the agent must remember which one that was.
 
