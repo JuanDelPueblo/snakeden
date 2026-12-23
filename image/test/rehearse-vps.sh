@@ -118,19 +118,19 @@ old_server() {
   trust_world
   on 'apt-get update -q > /dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -q -y docker.io sqlite3 rsync > /dev/null'
   on 'echo pretend-images-token | docker login ghcr.io --username Someone --password-stdin' 2> /dev/null
-  on "mkdir -p /srv/old-notes && chown 1000:1000 /srv/old-notes && echo '{ \"project\": \"old\" }' > /srv/push.json && chmod 644 /srv/push.json
+  on "mkdir -p /srv/notes && chown 1000:1000 /srv/notes && echo '{ \"project\": \"old\" }' > /srv/push.json && chmod 644 /srv/push.json
     docker run --detach --name notes --restart unless-stopped --publish 127.0.0.1:8080:8080 --env SERVER_SECRET=$server_secret --env SECRET_FILE=/push.json \
-      --volume /srv/push.json:/push.json:ro --volume /srv/old-notes:/data ghcr.io/juandelpueblo/pretend-notes:v1.0.0 > /dev/null"
+      --volume /srv/push.json:/push.json:ro --volume /srv/notes:/data ghcr.io/juandelpueblo/pretend-notes:v1.0.0 > /dev/null"
   sleep 5
   on "for text in 'first note' 'a note with ünïcödé'; do curl -fsS -H 'Authorization: Bearer $server_secret' --data \"\$text\" http://127.0.0.1:8080/api/notes; done"
-  on 'for i in $(seq 300); do head -c 20000 /dev/urandom > /srv/old-notes/uploads/file-$i; done; chown -R 1000:1000 /srv/old-notes/uploads; docker logs notes'
+  on 'for i in $(seq 300); do head -c 20000 /dev/urandom > /srv/notes/uploads/file-$i; done; chown -R 1000:1000 /srv/notes/uploads; docker logs notes'
 }
 save_data() {
   say "Copy the data to the owner's computer, with the app stopped"
   rm -rf "$WORK/saved"; mkdir "$WORK/saved"
-  on 'docker stop notes > /dev/null; tar --create --gzip --numeric-owner --directory /srv old-notes' > "$WORK/saved/old-notes.tar.gz"
-  on 'cd /srv/old-notes; find . -type f -print0 | sort -z | xargs -0 sha256sum' > "$WORK/saved/sums"
-  tar --list --gzip --file "$WORK/saved/old-notes.tar.gz" > /dev/null
+  on 'docker stop notes > /dev/null; tar --create --gzip --numeric-owner --directory /srv notes' > "$WORK/saved/notes.tar.gz"
+  on 'cd /srv/notes; find . -type f -print0 | sort -z | xargs -0 sha256sum' > "$WORK/saved/sums"
+  tar --list --gzip --file "$WORK/saved/notes.tar.gz" > /dev/null
   wc -l "$WORK/saved/sums"
 }
 
@@ -170,7 +170,7 @@ install_from_rescue() {
   trust_world
   on 'apt-get update -q > /dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -q -y podman > /dev/null; df -h /'
   # The image needs more space than a rescue system has in memory. The disk is empty anyway, so it goes there first.
-  on 'set -e; disk=/dev/disk/by-id/virtio-system; wipefs --all --quiet $disk* || true; mkfs.ext4 -q -F $disk; mkdir -p /var/lib/containers; mount $disk /var/lib/containers'
+  on 'set -e; disk=/dev/disk/by-id/virtio-system; for part in $(lsblk --noheadings --list --output MOUNTPOINTS $disk | grep / || true); do umount $part; done; wipefs --all --quiet $disk; mkfs.ext4 -q -F $disk; mkdir -p /var/lib/containers; mount $disk /var/lib/containers'
   on podman run --quiet --rm --privileged --pid=host --network=host "$os" /usr/libexec/snakeden/replace-linux --disk /dev/disk/by-id/virtio-system --name cloud
   pid="$(sudo cat "$WORK/pid")"
   for _ in $(seq 180); do
@@ -195,10 +195,11 @@ look_at_system() {
 
 data_back() {
   say "Copy the data back"
-  on 'set -e; mkdir -p -m 700 /var/lib/snakeden/apps; btrfs subvolume create /var/lib/snakeden/apps/notes
-    tar --extract --gzip --numeric-owner --same-owner --directory /var/lib/snakeden/apps/notes --strip-components 1' < "$WORK/saved/old-notes.tar.gz"
-  on 'cd /var/lib/snakeden/apps/notes; stat -c "%u:%g %n" . notes.sqlite; find . -type f -print0 | sort -z | xargs -0 sha256sum' > "$WORK/saved/back"
-  head -2 "$WORK/saved/back"; tail -n +3 "$WORK/saved/back" | diff "$WORK/saved/sums" - || fail "The data is another one"
+  # As in docs/setup.md. The archive has the folder itself in it, with its owner.
+  on 'mkdir -p -m 700 /var/lib/snakeden/apps && tar -xz --numeric-owner --same-owner -C /var/lib/snakeden/apps' < "$WORK/saved/notes.tar.gz"
+  [ "$(on stat -c %u:%g /var/lib/snakeden/apps/notes | xargs)" = 1000:1000 ] || fail "The folder has another owner"
+  on 'cd /var/lib/snakeden/apps/notes; find . -type f -print0 | sort -z | xargs -0 sha256sum' > "$WORK/saved/back"
+  diff "$WORK/saved/sums" "$WORK/saved/back" || fail "The data is another one"
 }
 # setup RESTORE [NAME]: the owner answers the questions of "snakeden setup", and signs in to Tailscale in the browser.
 setup() {
@@ -208,7 +209,7 @@ setup() {
   sign_in "$shown" & watcher=$!
   OUTPUT="$shown" REPO=someone/config READ_TOKEN=pretend-read-token KEY="$machine_key" RESTORE="$1" COMMAND="snakeden setup --again" \
     SSH="ssh -i $WORK/key -p $VM_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@$VM_HOST" \
-    expect "$here/setup.exp" || { on 'snakeden status; snakeden apps; journalctl -b -u snakeden-agent --no-pager | tail -60; docker ps -a; docker logs --tail 30 traefik-traefik-1' || true; denials; fail "Setup has failed"; }
+    expect "$here/setup.exp" || { on 'cat /etc/resolv.conf; ip route; getent ahosts github.com; curl -sSI https://github.com/ | head -3; env -i PATH="$PATH" git ls-remote https://github.com/x/y; tailscale status; tailscale dns status; snakeden status; snakeden apps; journalctl -b -u snakeden-agent --no-pager | tail -60; docker ps -a; docker logs --tail 30 traefik-traefik-1' || true; denials; fail "Setup has failed"; }
   kill "$watcher" 2> /dev/null || true
   if grep -qF -e "$machine_key" -e pretend-read-token "$shown"; then fail "Setup shows a secret"; fi
 }
@@ -343,7 +344,14 @@ for round in 1 2; do
   MAY_CHANGE_WORKFLOWS=yes git -C "$pc" push -q --force origin "$first_commit:main"; git -C "$pc" reset -q --hard "$first_commit"
   sudo rm -rf "$world/backups/cloud"
   old_server; save_data
-  if [ "$way" = rescue ]; then vm_stop; timed "Install from the rescue system" install_from_rescue; else timed "Install over the running Debian" install_over_debian; fi
+  if [ "$way" = rescue ]; then
+    vm_stop
+    # The rescue system comes from the same image. A real one doesn't share the names of its parts with the disk.
+    sgdisk --randomize-guids "$WORK/system.raw" > /dev/null
+    timed "Install from the rescue system" install_from_rescue
+  else
+    timed "Install over the running Debian" install_over_debian
+  fi
   look_at_system; trust_world
   data_back
   timed "Setup" setup no first
