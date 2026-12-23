@@ -23,7 +23,7 @@ import {
   sharedNetwork,
 } from "./compose.ts";
 import { type Files, filesIn, foldersIn, isName, nameRule } from "./files.ts";
-import { isImageOf } from "./image.ts";
+import { isTraefik } from "./services.ts";
 import { type Machine, readMachine, rightsOf, secretsOf } from "./machine.ts";
 import { overlaps, portText } from "./ports.ts";
 import { type Problem, reportTo } from "./problem.ts";
@@ -355,26 +355,26 @@ function checkNamesTogether(apps: App[], reportIn: ReportIn) {
   }
 }
 
-/** Without Traefik in its network, nobody could open the den. */
+/** The Traefik of these apps, when it isn't in the network of the den. Nobody could open a den there. */
+export function traefikWithoutDen(apps: App[]): App | undefined {
+  const all = apps.filter(isTraefik);
+  const isInside = all.some(({ compose }) =>
+    compose!.services.some((one) => placeIn(denNetwork, compose!, one)),
+  );
+  return isInside ? undefined : all[0];
+}
+
 function checkDenTogether(apps: App[], reportIn: ReportIn) {
-  const inDen = (image: string) =>
-    apps.flatMap((app) =>
-      (app.compose?.services ?? [])
-        .filter((one) => one.image && isImageOf(one.image, image))
-        .map((service) => ({
-          app,
-          service,
-          isInside: placeIn(denNetwork, app.compose!, service) !== undefined,
-        })),
-    );
-  const [traefik, ...others] = inDen("traefik");
-  if (!traefik || [traefik, ...others].some(({ isInside }) => isInside)) return;
-  for (const { app, service, isInside } of inDen("snakeden")) {
-    if (!isInside) continue;
-    reportIn(`${app.folder}/${composeFile}`)(
-      `Traefik isn't in the network ${denNetwork}, so nobody could open SnakeDen. Add the network to ${traefik.app.folder}/${composeFile}. ${denNetworkHelp}`,
-      { line: service.lineOf("networks") },
-    );
+  const traefik = traefikWithoutDen(apps);
+  if (!traefik) return;
+  for (const { folder, compose } of apps) {
+    for (const service of compose?.services ?? []) {
+      if (!placeIn(denNetwork, compose!, service)) continue;
+      reportIn(`${folder}/${composeFile}`)(
+        `Traefik isn't in the network ${denNetwork}, so nobody could open SnakeDen. Add the network to ${traefik.folder}/${composeFile}. ${denNetworkHelp}`,
+        { line: service.lineOf("networks") },
+      );
+    }
   }
 }
 

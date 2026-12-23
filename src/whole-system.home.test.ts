@@ -53,6 +53,18 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     const phone = world.pushes.subscribe("phone");
     await main.post("/api/notifications/devices", { subscription: phone });
 
+    // Nobody could open it behind a Traefik from before.
+    const traefik = "home/traefik/compose.yaml";
+    await world.github.push("main", { [traefik]: compose("traefik:v3.8.3") });
+    expect(
+      await main.change("/api/home-den/add", { machine: "home" }),
+    ).toMatchObject({
+      status: "failed",
+      problem: expect.stringContaining(`Add that to ${traefik}`),
+    });
+    // Without a Traefik that is SnakeDen's, somebody has another way in.
+    await world.github.push("main", { [traefik]: compose("door:1.0.0") });
+
     const add = () => main.change("/api/home-den/add", { machine: "home" });
     // One that never comes up can be added again, and goes on where it stopped.
     const goOn = await world.pauseHome();
@@ -79,7 +91,7 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     expect(await home.logIn("a wrong password")).toBe(401);
     expect(await home.logIn()).toBe(200);
     const state = await home.until(
-      (state) => state.apps.length === 3 && state,
+      (state) => state.apps.length === 4 && state,
       "the apps at home",
     );
     expect(state.machines.map(({ id }) => id).sort()).toEqual([

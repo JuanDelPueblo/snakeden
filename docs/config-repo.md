@@ -153,7 +153,7 @@ If your files are from before that, the checks say so. Change them in this order
        external: true
    ```
 
-2. In the `compose.yaml` of SnakeDen, replace `proxy` with `den`. For a [home den](home-den.md), Traefik on its machine needs the same lines, and SnakeDen changes the file of the home den with its next version.
+2. In the `compose.yaml` of SnakeDen, replace `proxy` with `den`. For a [home den](home-den.md), Traefik on its machine needs the same lines, and SnakeDen changes the file of the home den with its next version after that.
 
    ```yaml
    services:
