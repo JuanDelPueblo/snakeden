@@ -149,9 +149,9 @@ The [checks of the config repo](config-repo.md#checks) run again on the machine.
 - The sign-ins for registries are in `/root/.docker/config.json`. The agent changes only the ones that it wrote. An undo uses the passwords that Git has now.
 - Logs of containers are shown as they are.
 
-## The network `proxy`
+## The networks `proxy` and `den`
 
-The agent makes it with fixed addresses, so that Traefik can have one of its own. If the network has other addresses, the agent makes it anew the next time that it starts an app and no container uses it.
+The agent makes both with fixed addresses, so that Traefik can have one of its own. It makes `den` only for apps that use it, which are [Traefik and SnakeDen](config-repo.md#the-network-den). If a network has other addresses, the agent makes it anew the next time that it starts an app and no container uses it.
 
 ## Tests
 
@@ -163,7 +163,7 @@ The tests with a real Docker need root rights, `sops`, `age` and `btrfs-progs`:
 sudo env "PATH=$PATH" DOCKER_TEST=1 bun test src/agent/apps/docker.test.ts
 ```
 
-They install real apps, let updates fail, and kill the process of the agent at many points. Everything that they make in Docker has a name with `dentest-`, except for the network `proxy`. With `RESTART_DOCKER="systemctl restart docker"`, they also restart Docker in the middle of a change. Don't do that on a computer whose containers you need.
+They install real apps, let updates fail, and kill the process of the agent at many points. Everything that they make in Docker has a name with `dentest-`, except for the networks `proxy` and `den`. With `RESTART_DOCKER="systemctl restart docker"`, they also restart Docker in the middle of a change. Don't do that on a computer whose containers you need.
 
 `src/agent/apps/firewall.test.ts` tests the firewall of the system image, with `DOCKER_TEST=firewall`. It starts a Docker of its own and plays a visitor from the internet and another machine in Tailscale.
 

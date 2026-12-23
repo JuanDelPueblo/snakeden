@@ -1,13 +1,7 @@
 import { expect, test } from "bun:test";
+import { homeUrlOf } from "../../core/below-den.ts";
 import { planApp } from "../../config/plan.ts";
-import {
-  homeFiles,
-  homeUrlOf,
-  imageIn,
-  siteBelow,
-  withImage,
-  withWayOut,
-} from "./files.ts";
+import { homeFiles, imageIn, withImage, withNetworks } from "./files.ts";
 
 const image = "ghcr.io/example/snakeden:1.2.3@sha256:" + "a".repeat(64);
 const files = homeFiles({
@@ -38,17 +32,6 @@ test("the files are complete, and have no secret", () => {
   });
 });
 
-test("a den at the top of a domain would share its login with other sites", () => {
-  const urls = [
-    ...["https://photos.example.com/albums", "not an address"],
-    ...["https://home.den.example.com", "https://myden.example.com"],
-  ];
-  const find = (main: string) =>
-    siteBelow(new URL(main), homeUrlOf(new URL(main)), urls);
-  expect(find("https://den.example.com")).toBeUndefined();
-  expect(find("https://example.com")).toBe("photos.example.com");
-});
-
 test("a new version changes one line, whatever else somebody has written there", () => {
   const before = files["compose.yaml"]!.replace(
     "    labels:",
@@ -62,28 +45,57 @@ test("a new version changes one line, whatever else somebody has written there",
   expect(imageIn(other)).toBeUndefined();
 });
 
-test("a home den from before still gets to the main den", () => {
+const inNetworks = "networks: { default: { gw_priority: 1 }, den: {} }";
+const problemsOf = (compose: string, settings: string) =>
+  planApp({
+    ...{ app: "home-den", machine: "home" },
+    files: new Map([
+      ["compose.yaml", compose],
+      ["app.toml", settings],
+    ]),
+  }).problems.filter((one) => /network|Tailscale/.test(one));
+
+test("a home den from before moves away from the apps, and still gets to the main den", () => {
   const now = files["compose.yaml"]!;
-  const networks = "networks: { default: { gw_priority: 1 }, proxy: {} }";
-  const compose = now.replace(networks, "networks: [proxy]");
   const settings = 'updates = "ask"\n';
-  const after = withWayOut({ compose, settings });
-  expect(after).toEqual({
-    compose: now,
-    settings: 'tailscale = true\nupdates = "ask"\n',
-  });
-  expect(withWayOut(after)).toEqual(after);
-  const before = new Map([
-    ["compose.yaml", after.compose],
-    ["app.toml", after.settings],
-  ]);
-  const { problems } = planApp({
-    ...{ app: "home-den", machine: "home", files: before },
-  });
-  expect(problems.filter((one) => /Tailscale|gw_/.test(one))).toEqual([]);
+  const inOne = (network: string) =>
+    now
+      .replace(/^ +# Traefik reaches it[^]*?(?= +networks:)/m, "")
+      .replace(inNetworks, `networks: [${network}]`)
+      .replace(/^networks:\n.*\n {2}den:/m, `networks:\n  ${network}:`);
+  for (const before of [inOne("proxy"), inOne("den")]) {
+    expect(before).not.toContain("gw_priority");
+    const after = withNetworks({ compose: before, settings });
+    expect(Bun.YAML.parse(after.compose)).toEqual(Bun.YAML.parse(now));
+    expect(after.settings).toBe('tailscale = true\nupdates = "ask"\n');
+    expect(withNetworks(after)).toEqual(after);
+    expect(problemsOf(after.compose, after.settings)).toEqual([]);
+  }
   // Somebody's own networks stay, and nothing asks for what they can't do.
-  const own = now.replace(networks, "networks: [proxy, mine]");
-  expect(withWayOut({ compose: own, settings })).toEqual({
+  const own = now.replace(inNetworks, "networks: [proxy, mine]");
+  expect(withNetworks({ compose: own, settings })).toEqual({
     ...{ compose: own, settings },
   });
+});
+
+test("the machine takes a home den only in these networks", () => {
+  const now = files["compose.yaml"]!;
+  const settings = files["app.toml"]!;
+  expect(problemsOf(now, settings)).toEqual([]);
+  const refused = (networks: string) =>
+    problemsOf(
+      now
+        .replace(inNetworks, `networks: ${networks}`)
+        .replace(/$/, "  proxy: { external: true }\n"),
+      settings,
+    );
+  expect(
+    refused("{ default: { gw_priority: 1 }, den: {}, proxy: {} }"),
+  ).toEqual([expect.stringContaining('Replace "proxy" with "den"')]);
+  // From the network that it shares with Traefik, it wouldn't reach the main den.
+  for (const networks of ["[den]", "{ default: {}, den: {} }"]) {
+    expect(refused(networks)).toEqual([
+      expect.stringContaining("would leave through the network den"),
+    ]);
+  }
 });

@@ -101,3 +101,39 @@ networks: { proxy: { external: true } }
     [],
   );
 });
+
+test("a machine takes no den that its Traefik can't reach", () => {
+  const files = new Map([
+    [
+      "compose.yaml",
+      `services:
+  snakeden: { image: "example/snakeden:1.0.0", networks: [den] }
+networks: { den: { external: true } }
+`,
+    ],
+  ]);
+  const problemsNextTo = (networks: string) =>
+    planApp({
+      ...{ app: "snakeden", machine: "home", files },
+      others: new Map([
+        [
+          "traefik",
+          new Map([
+            [
+              "compose.yaml",
+              `services:
+  traefik: { image: "traefik:v3.8.3", networks: ${networks} }
+networks: { proxy: { external: true }, den: { external: true } }
+`,
+            ],
+          ]),
+        ],
+      ]),
+    }).problems;
+  expect(problemsNextTo("[proxy]")).toEqual([
+    expect.stringContaining("Traefik isn't in the network den, so nobody"),
+  ]);
+  expect(
+    problemsNextTo("{ proxy: {}, den: { ipv4_address: 172.30.254.2 } }"),
+  ).toEqual([]);
+});

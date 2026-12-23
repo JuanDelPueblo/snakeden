@@ -797,7 +797,7 @@ class Reading {
         const external = isMap(value) ? value.get("external", true) : undefined;
         const isExternal =
           isMap(external) || /^(true|yes|on)$/i.test(textOf(external) ?? "");
-        return isExternal || key === "proxy";
+        return isExternal || key === "proxy" || key === "den";
       })
       .map(([key]) => key);
     if (outside.length === 0) return;

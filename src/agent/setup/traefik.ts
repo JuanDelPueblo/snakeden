@@ -41,6 +41,9 @@ services:
       proxy:
         # For apps that trust only their proxy.
         ipv4_address: 172.30.255.2
+      # Only Traefik and SnakeDen are in here. SnakeDen trusts only this address.
+      den:
+        ipv4_address: 172.30.254.2
     healthcheck:
       test: ["CMD", "traefik", "healthcheck", "--ping"]
       interval: 30s
@@ -55,6 +58,8 @@ services:
 
 networks:
   proxy:
+    external: true
+  den:
     external: true
 `,
   "app.toml": `# Closed: only devices in your Tailscale network reach your apps. To let in everybody who can reach this

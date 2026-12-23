@@ -37,6 +37,8 @@ export function vapidKeys(folder: string): VapidKeys {
   return { publicKey, privateKey };
 }
 
+export const newVapidKeys = (): VapidKeys => generateVAPIDKeys();
+
 /** Takes over the pair of the main den, to which the devices are tied. */
 export function saveVapidKeys(folder: string, keys: VapidKeys): void {
   if (keys.publicKey !== publicKeyOf(keys.privateKey)) {

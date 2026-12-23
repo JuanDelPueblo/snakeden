@@ -1,3 +1,10 @@
+import { composeFile } from "../../config/app.ts";
+import { denNetworkHelp } from "../../config/check-app.ts";
+import {
+  machineFile,
+  readRepo,
+  traefikWithoutDen,
+} from "../../config/check-repo.ts";
 import type { Den } from "../../core/den.ts";
 import {
   type AppsDriver,
@@ -12,6 +19,8 @@ import {
   tokenOf,
   writeHomeKey,
 } from "../../core/home-key.ts";
+import { isImageOf } from "../../config/image.ts";
+import { hostBelow } from "../../core/below-den.ts";
 import type { MachineCare } from "../../core/machine-care.ts";
 import type { App, Machine } from "../../core/types.ts";
 import {
@@ -19,9 +28,8 @@ import {
   homeFiles,
   homeSecret,
   imageIn,
-  siteBelow,
   withImage,
-  withWayOut,
+  withNetworks,
 } from "./files.ts";
 import type { MainSide } from "./main-side.ts";
 
@@ -81,10 +89,13 @@ export function checkMachine(options: SetUpOptions, id: string): Checked {
     throw new Problem(`${name} is offline. Turn it on and try again.`, 409);
   }
   const { apps, bookmarks } = den.state.read();
-  const other = siteBelow(options.url, options.homeUrl, [
-    ...apps.flatMap(({ links }) => links.map(({ url }) => url)),
-    ...bookmarks.map(({ url }) => url),
-  ]);
+  const other = hostBelow(
+    options.url.hostname,
+    new URL(options.homeUrl).hostname,
+    [...apps.flatMap(({ links }) => links), ...bookmarks].flatMap(
+      ({ url }) => URL.parse(url)?.hostname ?? [],
+    ),
+  );
   if (other) {
     throw new Problem(
       `Both dens share a login that every name below ${options.url.hostname} gets, also ${other}. Give the main den a name of its own first.`,
@@ -128,6 +139,23 @@ function driverOf({ state }: Den, machineId: string): AppsDriver {
   return driver;
 }
 
+/** Undefined when a home den in its own network can be opened on this machine. */
+async function findOldTraefik(github: UpdatesDriver, machineId: string) {
+  const { files } = await github.readConfig(
+    (path) =>
+      path === `${machineId}/${machineFile}` ||
+      (path.startsWith(`${machineId}/`) && path.endsWith(`/${composeFile}`)),
+  );
+  const machine = readRepo(files).machines.find(({ id }) => id === machineId);
+  return machine && traefikWithoutDen(machine.apps);
+}
+
+const oldTraefik = (machine: string, { folder }: { folder: string }) =>
+  new Problem(
+    `Nobody could open the home den, because Traefik on ${machine} isn't in the network den. Add that to ${folder}/${composeFile}, update Traefik, and try again. ${denNetworkHelp}`,
+    409,
+  );
+
 /** Can run again after a failure. It then makes a new key, and keeps the files that are there. */
 export async function addHome(
   options: SetUpOptions,
@@ -143,6 +171,10 @@ export async function addHome(
   const inGit = (path: string) => gitFile(repo, "main", `${appId}/${path}`);
   const files = homeFiles({ image, url: homeUrl, mainUrl: url.origin });
 
+  const traefik = await findOldTraefik(github, machineId);
+  if (traefik) {
+    throw oldTraefik(machine.name, traefik);
+  }
   progress.step(`Encrypting its key for ${machine.name}`);
   const key = newHomeKey();
   const sealed = await driver.sealSecrets!(appId, [
@@ -158,10 +190,10 @@ export async function addHome(
           if (before === "") return text;
           if (path === "compose.yaml") {
             compose = withImage(before, image);
-            return withWayOut({ compose, settings: "" }).compose;
+            return withNetworks({ compose, settings: "" }).compose;
           }
           return path === "app.toml"
-            ? withWayOut({ compose, settings: before }).settings
+            ? withNetworks({ compose, settings: before }).settings
             : before;
         },
       })),
@@ -253,16 +285,34 @@ export async function updateHome(
   if (!github || !repo) throw new Problem("This needs GitHub.", 409);
   const file = gitFile(repo, "main", `${app.id}/compose.yaml`);
   progress.step("Saving the version in Git");
+  const state = den.state.read();
+  const isBehind = state.apps.some(
+    ({ machineId, services, updateAvailable, settingsInGit }) =>
+      machineId === app.machineId &&
+      services.some(({ image }) => isImageOf(image, "traefik")) &&
+      (updateAvailable || settingsInGit?.otherChanges !== undefined),
+  );
+  const traefik = await findOldTraefik(github, app.machineId);
+  const machine = state.machines.find(({ id }) => id === app.machineId);
   let compose = "";
   await github.changeFiles(
     [
       {
         file,
         change(text) {
-          compose = withImage(text, image);
-          if (imageIn(compose) === image) {
-            return withWayOut({ compose, settings: "" }).compose;
+          const same = withImage(text, image);
+          ({ compose } = withNetworks({ compose: same, settings: "" }));
+          // It can only move after Traefik, and in its old network the machine refuses it.
+          if (compose !== same && traefik) {
+            throw oldTraefik(machine?.name ?? app.machineId, traefik);
           }
+          if (compose !== same && isBehind) {
+            throw new Problem(
+              `The home den gets a network of its own with this version, and Traefik has to be there first. Update Traefik on ${machine?.name ?? app.machineId}.`,
+              409,
+            );
+          }
+          if (imageIn(compose) === image) return compose;
           throw new Problem(
             `SnakeDen can't change the version in ${app.id}/compose.yaml. Write ${image} there yourself.`,
             409,
@@ -271,7 +321,7 @@ export async function updateHome(
       },
       {
         file: gitFile(repo, "main", `${app.id}/app.toml`),
-        change: (settings) => withWayOut({ compose, settings }).settings,
+        change: (settings) => withNetworks({ compose, settings }).settings,
       },
     ],
     "Give the home den the version of the main den",

@@ -709,6 +709,7 @@ async function filesFor(template: Template): Promise<Record<string, string>> {
       [`${machine}/machine.toml`, `pools = ["${pool}"]\n`],
     ]),
     ...{ pools: [pool], others: [], isKeyMissing: false },
+    dens: { role: "main" as const },
   };
   const planned = planInstall(
     template,

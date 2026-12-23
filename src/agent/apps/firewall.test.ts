@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run, type Run } from "../run.ts";
+import { homeFiles } from "../../features/home-den/files.ts";
 import { createAppEngine } from "./engine.ts";
 import { createFirewall } from "./firewall.ts";
 import { type AppFiles, TestRepo } from "./test-machine.ts";
@@ -95,9 +96,15 @@ except Exception: print("closed")`;
     return inside(from, "python3", "-c", script, url);
   };
   /** The same from inside of an app. */
-  const visitFrom = (app: string, address: string) => {
+  const visitFrom = (app: string, address: string, service = "web") => {
     const { exitCode, stdout } = Bun.spawnSync([
-      ...["docker", "--host", `unix://${socket}`, "exec", `${app}-web-1`],
+      ...[
+        "docker",
+        "--host",
+        `unix://${socket}`,
+        "exec",
+        `${app}-${service}-1`,
+      ],
       ...["wget", "-T", "2", "-q", "-O", "-", `http://${address}:8443/`],
     ]);
     return exitCode === 0 ? stdout.toString().trim() : "closed";
@@ -320,5 +327,96 @@ except Exception: print("closed")`;
     expect(visit(home, at.onTailscale, 8081)).toBe("admin");
     await deploy("inner", { "compose.yaml": compose, "app.toml": "" });
     expect(visitFrom("inner", at.home)).toBe("closed");
+  }, 120_000);
+
+  test("a home den gets to Tailscale, and only Traefik gets to it", async () => {
+    const [den, traefik] = ["example/snakeden:1.0.0", "example/traefik:1.0.0"];
+    for (const name of [den, traefik]) docker("tag", image, name);
+    const url = "https://home.den.example.com";
+    const files = homeFiles({
+      image: den,
+      mainUrl: "https://den.example",
+      url,
+    });
+    const homeDen = {
+      // A page in place of the program.
+      "compose.yaml": files["compose.yaml"]!.replace(
+        /^ +HOME_DEN_KEY:.*\n/m,
+        "",
+      ).replace(
+        "    restart:",
+        `    init: true
+    command: sh -c "mkdir /tmp/w && echo den > /tmp/w/index.html && exec httpd -f -h /tmp/w -p 8443"
+    restart:`,
+      ),
+      "app.toml": files["app.toml"]!,
+    };
+    const front = (networks: string): AppFiles => ({
+      "compose.yaml": `services:
+  door:
+    image: ${traefik}
+    init: true
+    command: sleep 100000
+    networks: ${networks}
+networks: { proxy: { external: true }, den: { external: true } }
+`,
+      "app.toml": "",
+    });
+    await deploy("door", front("[proxy]"));
+    await expect(deploy("home-den", homeDen)).rejects.toThrow(
+      "Traefik isn't in the network den, so nobody could open SnakeDen.",
+    );
+    await deploy(
+      "door",
+      front("{ proxy: {}, den: { ipv4_address: 172.30.254.2 } }"),
+    );
+    await deploy("home-den", homeDen);
+
+    expect(visitFrom("home-den", at.home, "home-den")).toBe(
+      "only for Tailscale",
+    );
+    // The network of all dens and Traefik gives no right to anybody.
+    expect(visitFrom("door", at.home, "door")).toBe("closed");
+    const { proxy, ...networks } = JSON.parse(
+      docker(
+        ...["inspect", "--format", "{{json .NetworkSettings.Networks}}"],
+        "home-den-home-den-1",
+      ),
+    ) as Record<string, { IPAddress: string }>;
+    expect(proxy).toBeUndefined();
+    expect(Object.keys(networks).sort()).toEqual(["den", "home-den_default"]);
+    const neighbour = web(
+      "neighbour",
+      "networks: [proxy]\nnetworks: { proxy: { external: true } }",
+    );
+    neighbour["compose.yaml"] = neighbour["compose.yaml"]!.replace(
+      "  web:",
+      "  neighbour:",
+    );
+    await deploy("neighbour", neighbour);
+    for (const { IPAddress } of Object.values(networks)) {
+      expect(visitFrom("neighbour", IPAddress, "neighbour")).toBe("closed");
+    }
+    expect(visitFrom("door", networks.den!.IPAddress, "door")).toBe("den");
+    expect(
+      visitFrom("door", networks["home-den_default"]!.IPAddress, "door"),
+    ).toBe("closed");
+    // Whoever is in the same network could pose as Traefik or the den. In its own one, there is nobody.
+    const inside = (network: string) =>
+      Object.values(
+        JSON.parse(
+          docker(
+            "network",
+            "inspect",
+            "--format",
+            "{{json .Containers}}",
+            network,
+          ),
+        ) as Record<string, { Name: string }>,
+      )
+        .map(({ Name }) => Name)
+        .sort();
+    expect(inside("home-den_default")).toEqual(["home-den-home-den-1"]);
+    expect(inside("den")).toEqual(["door-door-1", "home-den-home-den-1"]);
   }, 120_000);
 });

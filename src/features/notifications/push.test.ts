@@ -393,6 +393,44 @@ test("a device that someone removed comes back only when a person wants it", asy
   expect(den.push.devices()).toHaveLength(1);
 });
 
+test("a new key ends the old one, and what comes until a device has it waits", async () => {
+  const phone = service.subscribe("phone");
+  const { id } = await den.push.register(phone, "My phone");
+  const before = { ...den.keys };
+  den.renewKeys();
+  expect(den.keys.publicKey).not.toBe(before.publicKey);
+  expect(vapidKeys(folder)).toEqual(den.keys);
+  // The browser takes this one only because the old key has signed it.
+  await until(() => service.deliveries.length === 1);
+  const [last] = service.deliveries;
+  expect(last!.message).toMatchObject({
+    ...{ title: "Open SnakeDen on this device", hasNewKey: true },
+  });
+  expect(last!.headers.get("authorization")).toContain(before.publicKey);
+  expect(den.push.devices()).toMatchObject([
+    { id, problem: "Open SnakeDen on this device to get notifications again." },
+  ]);
+
+  service.answers.set("phone", () => new Response("", { status: 403 }));
+  den.inbox.save(entry(), "loud");
+  const waiting = () =>
+    database.query("SELECT attempts FROM push_queue").all() as {
+      attempts: number;
+    }[];
+  await until(() => waiting()[0]?.attempts === 1);
+  const next = service.subscribe("phone-2");
+  await den.push.register(next, "My phone", id, true);
+  expect(den.push.devices()).toMatchObject([{ name: "My phone" }]);
+  expect(den.push.devices()[0]).not.toHaveProperty(
+    "problem",
+    expect.anything(),
+  );
+  await until(() => service.deliveries.length === 2);
+  const [, first] = service.deliveries;
+  expect(first!.message.title).toBe("A pool needs you");
+  expect(first!.headers.get("authorization")).toContain(den.keys.publicKey);
+});
+
 test("a push service that doesn't answer holds up nobody else", async () => {
   service.answers.set("old", () => new Promise(() => {}));
   await den.push.register(service.subscribe("old"), "Old laptop");

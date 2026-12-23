@@ -53,6 +53,18 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     const phone = world.pushes.subscribe("phone");
     await main.post("/api/notifications/devices", { subscription: phone });
 
+    // Nobody could open it behind a Traefik from before.
+    const traefik = "home/traefik/compose.yaml";
+    await world.github.push("main", { [traefik]: compose("traefik:v3.8.3") });
+    expect(
+      await main.change("/api/home-den/add", { machine: "home" }),
+    ).toMatchObject({
+      status: "failed",
+      problem: expect.stringContaining(`Add that to ${traefik}`),
+    });
+    // Without a Traefik that is SnakeDen's, somebody has another way in.
+    await world.github.push("main", { [traefik]: compose("door:1.0.0") });
+
     const add = () => main.change("/api/home-den/add", { machine: "home" });
     // One that never comes up can be added again, and goes on where it stopped.
     const goOn = await world.pauseHome();
@@ -79,7 +91,7 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     expect(await home.logIn("a wrong password")).toBe(401);
     expect(await home.logIn()).toBe(200);
     const state = await home.until(
-      (state) => state.apps.length === 3 && state,
+      (state) => state.apps.length === 4 && state,
       "the apps at home",
     );
     expect(state.machines.map(({ id }) => id).sort()).toEqual([
@@ -409,6 +421,7 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     const before = await calm(pushes);
     const page = await home.watch();
     const token = world.homeToken();
+    const oldKey = await notificationKey();
     await Bun.sleep(100);
     expect(page.isOver()).toBe(false);
     await world.stopMain();
@@ -417,6 +430,9 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     expect(await main.logIn()).toBe(200);
     // Somebody may have changed it because this key was stolen.
     expect(await askWith(token)).toBe(401);
+    // Nor may whoever has it send notifications in the name of this den.
+    const renewed = await notificationKey();
+    expect(renewed).not.toBe(oldKey);
     while (!page.isOver()) await Bun.sleep(20);
     while (machines.some(world.trustsHome)) await Bun.sleep(20);
     expect(await home.read()).toBeUndefined();
@@ -431,6 +447,8 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
         .slice(before)
         .some(({ message }) => message.title.startsWith("The home den has to"));
     while (!isTold()) await Bun.sleep(20);
+    // Once is enough. After every change, each device has to subscribe again.
+    expect(await notificationKey()).toBe(renewed);
 
     const again = await main.change("/api/home-den/add", { machine: "home" });
     expect(again).toMatchObject({ status: "succeeded" });
@@ -446,8 +464,17 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
       ({ dens }) => dens.role === "main" && !dens.home?.connected,
       "the home den that is gone",
     );
+    // This one is from the time when it was with all apps, and when every container got to Tailscale.
+    const now = await github.file(`${homeId}/compose.yaml`);
+    const inOwn = "networks: { default: { gw_priority: 1 }, den: {} }";
+    const old = now
+      .replace(inOwn, "networks: [proxy]")
+      .replace("\n  den:\n", "\n  proxy:\n");
+    expect(old).not.toMatch(/ den: *(\{|$)/m);
     await github.push("main", {
       "vps/snakeden/compose.yaml": compose("ghcr.io/example/snakeden:1.1.0"),
+      [`${homeId}/compose.yaml`]: old,
+      [`${homeId}/app.toml`]: 'updates = "ask"\nowner = "1000:1000"\n',
     });
     await main.installAll("vps");
     const done = await main.until(
@@ -462,8 +489,11 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     expect(world.imageOf("home", homeApp)).toBe(
       "ghcr.io/example/snakeden:1.1.0",
     );
-    expect(await github.file(`${homeId}/compose.yaml`)).toContain(
-      "image: ghcr.io/example/snakeden:1.1.0\n",
+    expect(await github.file(`${homeId}/compose.yaml`)).toBe(
+      now.replace("snakeden:1.0.0", "snakeden:1.1.0"),
+    );
+    expect(await github.file(`${homeId}/app.toml`)).toContain(
+      "tailscale = true\n",
     );
     goOn();
     await main.until(
@@ -499,7 +529,10 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     expect(await home.read()).toBeUndefined();
     expect(await home.logIn()).not.toBe(200);
     await Bun.sleep(1200);
-    expect(pushes.deliveries).toHaveLength(before);
+    const told = pushes.deliveries.slice(before).map(({ message }) => message);
+    expect([...new Set(told.map(({ title }) => title))]).toEqual([
+      "Open SnakeDen on this device",
+    ]);
     goOn();
     expect((await main.endOf(id)).status).toBe("succeeded");
     // It can come back, with a new key.
@@ -560,13 +593,22 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     expect(done).toMatchObject({ status: "succeeded" });
     while (!world.trustsHome("garage")) await Bun.sleep(20);
     const token = world.homeToken();
+    const oldKey = await notificationKey();
     expect(
       (await main.post("/api/machines/expel", { id: "home" })).status,
     ).toBe(204);
     await main.until(({ dens }) => !("home" in dens), "no home den");
     expect(await askWith(token)).toBe(401);
     while (world.trustsHome("garage")) await Bun.sleep(20);
+    expect(await notificationKey()).not.toBe(oldKey);
   }, 60_000);
+
+  async function notificationKey(): Promise<string> {
+    const answer = await fetch(`${world.main.at}/api/notifications/key`, {
+      headers: { cookie: world.main.cookie() },
+    });
+    return ((await answer.json()) as { key: string }).key;
+  }
 
   /** What the main den answers to whoever has this token. */
   async function askWith(token: string): Promise<number> {

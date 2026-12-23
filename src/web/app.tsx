@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Route, Switch } from "wouter";
+import { keepSubscribed } from "@/features/notifications/this-device.ts";
 import { ConfirmDialog } from "@/web/components/confirm.tsx";
 import { ScreenBoundary } from "@/web/components/screen-boundary.tsx";
 import { Toaster } from "@/web/components/ui/toast.tsx";
@@ -45,6 +46,9 @@ function Shell() {
   const [searching, setSearching] = useState(false);
   const [paletteWanted, setPaletteWanted] = useState(false);
   if (searching && !paletteWanted) setPaletteWanted(true);
+
+  // Whatever goes wrong here, Settings shows it.
+  useEffect(() => void keepSubscribed().catch(() => {}), []);
 
   // There ahead of time, so that no letter typed right after Ctrl+K gets lost.
   useEffect(() => {

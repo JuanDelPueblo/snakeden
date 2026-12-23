@@ -20,6 +20,7 @@ let done: string[];
 let denAnswers: boolean;
 let kept: Map<string, Response>;
 let tapUsed: boolean;
+let current: ReturnType<typeof subscription> | null;
 
 /** Only what the worker touches, with the browser's rules that matter here. */
 const browser: Record<string, unknown> = {
@@ -34,6 +35,7 @@ const browser: Record<string, unknown> = {
       shown.push({ title, options });
     },
     pushManager: {
+      getSubscription: async () => current,
       subscribe: async ({ applicationServerKey }: Record<string, unknown>) =>
         subscription(`new-${applicationServerKey}`),
     },
@@ -80,6 +82,7 @@ function subscription(name: string) {
     endpoint,
     options: { applicationServerKey: "old-key" },
     toJSON: () => ({ endpoint }),
+    unsubscribe: async () => void done.push(`end ${name}`),
   };
 }
 
@@ -112,6 +115,7 @@ beforeEach(() => {
   shown = [];
   done = [];
   denAnswers = true;
+  current = null;
   kept = new Map();
 });
 
@@ -253,4 +257,28 @@ test("a device that moves while the den doesn't answer can still be found later"
   );
   const replaced = done.map((entry) => JSON.parse(entry.split(" ")[2]!));
   expect(replaced.map(({ replaces }) => replaces)).toEqual(known);
+});
+
+test("a message about a new key subscribes again, or says what to do", async () => {
+  const data = {
+    json: () => ({ ...message, title: "Open SnakeDen", hasNewKey: true }),
+  };
+  current = subscription("old");
+  denAnswers = false;
+  await send("push", { data });
+  // It keeps the one that it has, so that the app can continue it.
+  expect(done).toEqual([]);
+  expect(shown[0]!.title).toBe("Open SnakeDen");
+
+  denAnswers = true;
+  await send("push", { data });
+  expect(done).toEqual([
+    "end old",
+    `post /api/notifications/devices ${JSON.stringify({
+      subscription: { endpoint: "https://push.example.com/new-key" },
+      replaces: await deviceId("https://push.example.com/old"),
+      isRenewal: true,
+    })}`,
+  ]);
+  expect(shown[1]!.title).toBe("Notifications have a new key");
 });

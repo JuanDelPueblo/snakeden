@@ -58,6 +58,7 @@ const surroundings = (
     }),
   ),
   ...{ pools: ["tank"], others: [], isKeyMissing: false },
+  dens: { role: "main" },
   ...more,
 });
 
@@ -160,6 +161,19 @@ test("nothing that somebody types leads out of the folder of the app", () => {
   ]);
   expect(folderFor("Über  Ålesund & Co.")).toBe("uber-alesund-co");
   expect(folderFor(`${"a".repeat(39)} b`)).toBe("a".repeat(39));
+});
+
+test("no app gets the login of SnakeDen through its address", () => {
+  const home = {
+    ...{ url: "https://home.den.example.com", appId: "home/home-den" },
+    ...{ machineId: "home", connected: true, machines: [] },
+  };
+  const below = { address: "photos.den.example.com" };
+  const dens = { role: "main" as const, home };
+  expect(refuse(below, surroundings({}, { dens }))).toEqual([
+    expect.stringContaining("address: photos.den.example.com is below den."),
+  ]);
+  accept(below, surroundings());
 });
 
 test("answers stay values, whatever is in them", () => {

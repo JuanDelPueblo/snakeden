@@ -9,7 +9,12 @@ import {
   settingsFile,
   traefikFile,
 } from "../../config/app.ts";
-import { sharedNetwork, sharedNetworkRange } from "../../config/compose.ts";
+import {
+  denNetwork,
+  denNetworkRange,
+  sharedNetwork,
+  sharedNetworkRange,
+} from "../../config/compose.ts";
 import { openingsOf } from "../../config/openings.ts";
 import { type Docker, DockerError, type Project } from "../docker/types.ts";
 import { shorten, writeSafely } from "../store.ts";
@@ -96,7 +101,7 @@ export class Runner {
   ): Promise<void> {
     const { docker, atPoint } = this.options;
     await this.ensureImages(app, version, byItself, step);
-    await this.ensureNetwork();
+    await this.ensureNetworks(app);
     await this.prepareFolders(app, version);
     await atPoint("starting");
     const project = this.project(app);
@@ -204,7 +209,7 @@ export class Runner {
   ): Promise<number> {
     const { docker } = this.options;
     await this.ensureImages(app, version, true);
-    await this.ensureNetwork();
+    await this.ensureNetworks(app);
     await this.prepareFolders(app, version);
     return await docker.runOnce(this.project(app), service, onLine, timeoutMs);
   }
@@ -247,12 +252,21 @@ export class Runner {
     return shorten(hideSecrets(text, [secrets, nextSecrets]), 700);
   }
 
-  private async ensureNetwork(): Promise<void> {
-    const { subnet, gateway, range } = sharedNetworkRange;
-    const network = { name: sharedNetwork, subnet, gateway, range };
+  private async ensureNetworks(app: string): Promise<void> {
+    const networks = this.deployed(app)?.compose?.networks ?? [];
+    const usesDen = networks.some(({ key, name = key }) => name === denNetwork);
+    await this.ensureNetwork(sharedNetwork, sharedNetworkRange);
+    if (usesDen) await this.ensureNetwork(denNetwork, denNetworkRange);
+  }
+
+  private async ensureNetwork(
+    name: string,
+    { subnet, gateway, range }: typeof sharedNetworkRange,
+  ): Promise<void> {
+    const network = { name, subnet, gateway, range };
     if (await this.options.docker.ensureNetwork(network)) return;
     console.error(
-      `The network ${sharedNetwork} has other addresses than it should, and containers use it. Stop all apps, remove it, and start them again.`,
+      `The network ${name} has other addresses than it should, and containers use it. Stop all apps, remove it, and start them again.`,
     );
   }
 

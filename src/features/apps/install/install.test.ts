@@ -29,6 +29,7 @@ const surroundings: Surroundings = {
     ["home/machine.toml", ""],
   ]),
   ...{ pools: [], others: [], isKeyMissing: false },
+  dens: { role: "main" },
 };
 const template = catalog.find(({ id }) => id === "miniflux")!;
 const planned = planInstall(
