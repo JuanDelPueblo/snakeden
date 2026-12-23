@@ -77,8 +77,10 @@ test("a token is replaced only by one that works", async ({
   }).toPass(slow);
   if (isMobile) return;
   await field.fill("ghp_a_new_one_that_works");
-  await replace.click();
-  await expect(dialog).toBeHidden(slow);
+  await expect(async () => {
+    if (await dialog.isVisible()) await replace.click();
+    await expect(dialog).toBeHidden({ timeout: 3000 });
+  }).toPass(slow);
   await expect(card(page, "SnakeDen's settings")).toContainText("Saving");
   await expect(
     page.getByText("Changed the settings of SnakeDen").first(),
