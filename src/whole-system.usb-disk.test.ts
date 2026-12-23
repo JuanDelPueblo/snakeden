@@ -146,8 +146,8 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
       const toml = await system.github.file(`${machineId}/machine.toml`);
       expect(toml).toContain(`uuid = "${uuid}"`);
       const { problems } = await settled(
-        "the first backup",
-        ({ goodAt, disk }) => goodAt && disk?.mayBeRemoved,
+        "the first backup and a test of it",
+        ({ goodAt, disk, test }) => goodAt && test && disk?.mayBeRemoved,
       );
       expect(problems).toEqual([]);
       await expectForeign();
