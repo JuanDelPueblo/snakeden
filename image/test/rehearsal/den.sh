@@ -5,10 +5,15 @@
 den() { local path="$1"; shift; phone --fail-with-body -b "$WORK/cookies" -H 'Origin: https://den.example.org' "https://den.example.org$path" "$@"; }
 den_login() {
   jq -n --arg password "$den_password" '{$password}' > "$WORK/login.json"
-  phone --fail -c "$WORK/cookies.new" -H 'Origin: https://den.example.org' --data "@$WORK/login.json" https://den.example.org/api/login > /dev/null
+  phone --fail -c "$WORK/cookies.new" -H 'Origin: https://den.example.org' --data "@$WORK/login.json" https://den.example.org/api/login > /dev/null || return 1
   sudo mv "$WORK/cookies.new" "$WORK/cookies"
 }
-den_state() { den /api/events -N --max-time 5 2> /dev/null | sed -n '/^data: /{s///;p;q}'; }
+den_state() {
+  local events
+  # They never end, so curl has to be stopped.
+  events="$(den /api/events -N --max-time 3 2> /dev/null || true)"
+  sed -n '/^data: /{s///;p;q}' <<< "$events"
+}
 # den_shows FILTER [SECONDS]: waits until this is true for what the web app shows.
 den_shows() {
   local limit=$((SECONDS + ${2:-60}))
