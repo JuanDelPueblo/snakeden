@@ -63,18 +63,20 @@ for round in $(seq "${2:-1}"); do
   install_snakeden
   open_pools
   join_den
-  settings_from_git
+  try settings_from_git
   install_apps
   everything_at_home_works "After the move"
   result "Restart of the server at home" "$(vm_reboot 400)"
   everything_at_home_works "After a restart"
-  power_cut
-  ups_shutdown
+  try power_cut
+  everything_at_home_works "After a power cut"
+  try ups_shutdown
   everything_at_home_works "After the UPS"
   at_cloud; vm_stop
   at_home; vm_stop
   back_to_truenas
   truenas_works "After the way back"
   tn_stop
+  all_fine "Round $round"
   result "Round $round" passed
 done

@@ -167,15 +167,18 @@ move_app() {
     rsync -aHAX $* /mnt/ignis/apps/$app/ /var/lib/snakeden/apps/$app/
     stat -c '%u:%g %n' /var/lib/snakeden/apps/$app"
 }
-install_apps() {
-  say "The apps: names first, then the others"
+install_names() {
   move_app dns; timed "The app for names runs" on snakeden update dns
   for _ in $(seq 60); do [ "$(dig +short +time=2 +tries=1 anything.home.example.org @"$home")" = "$home" ] && break; sleep 2; done
   [ "$(dig +short +time=2 anything.home.example.org @"$home")" = "$home" ] || { on 'snakeden logs dns | tail -20'; fail "Nobody at home gets names"; }
   [ -n "$(dig +short +time=5 debian.org @"$home")" ] || fail "The names of others are missing"
-  timed "Traefik runs, with a certificate" on snakeden update traefik
-  move_app films --exclude=/logs; timed "An app with its old data runs" on snakeden update films
-  move_app files; timed "The app for files runs" on snakeden update files
+}
+install_apps() {
+  say "The apps: names first, then the others"
+  try install_names
+  try timed "Traefik runs, with a certificate" on snakeden update traefik
+  try move_app films --exclude=/logs; try timed "An app with its old data runs" on snakeden update films
+  try move_app files; try timed "The app for files runs" on snakeden update files
   on 'snakeden apps; ls -lan /var/lib/snakeden/apps /var/lib/snakeden/apps/films' | tee "$answers/home-apps.txt"
 }
 # page NAME PATH [CURL OPTIONS...]: what a browser at home gets.
@@ -184,55 +187,79 @@ page() {
   curl -sS --max-time 15 --cacert "$world/trust.pem" --resolve "$host:443:$home" "https://$host$path" "$@"
 }
 
-everything_at_home_works() {
-  say "$1: look at everything, from a PC, from the virtual machine and in the apps"
-  local limit=$((SECONDS + 300)) name
+# try COMMAND...: goes on with the next thing when this one fails, so that one run shows everything that is wrong.
+broken=()
+try() {
+  local code
+  set +e; (set -e; "$@"); code=$?; set -e
+  if [ "$code" != 0 ]; then broken+=("$*"); result "BROKEN" "$*"; fi
+}
+all_fine() { [ "${#broken[@]}" = 0 ] || fail "$1: ${broken[*]}"; }
+
+apps_at_home() {
+  local limit=$((SECONDS + 300))
   until [ "$(on snakeden apps 2> /dev/null | grep -cE '^(dns|traefik|films|files) +Running')" = 4 ]; do
     [ "$SECONDS" -lt "$limit" ] || { on 'snakeden apps; docker ps -a; zpool status -x; journalctl -b -u snakeden-agent --no-pager | tail -30'; fail "$1: not all apps run"; }
     sleep 3
   done
   [ "$(on getenforce)" = Enforcing ] || fail "SELinux is not on"
-  [ "$(dig +short +time=5 anything.home.example.org @"$home")" = "$home" ] || fail "$1: nobody gets names"
-
-  # The database that was written in TrueNAS, and what came since.
-  page films /api/notes -H "Authorization: Bearer $films_secret" > "$answers/films.json"
+}
+names_at_home() { [ "$(dig +short +time=5 anything.home.example.org @"$home")" = "$home" ] || { on 'docker logs --tail 20 dns-dns-1; ss -ulpn | grep :53; nft list table inet snakeden'; fail "$1: nobody gets names"; }; }
+# The database that was written in TrueNAS, and what came since.
+films_at_home() {
+  page films /api/notes -H "Authorization: Bearer $films_secret" > "$answers/films.json" || { on 'docker logs --tail 20 traefik-traefik-1; docker logs --tail 20 films-films-1'; fail "$1: the web address of the app does not work"; }
   jq -e '.[0:2] == ["first film", "a film with ünïcödé"]' "$answers/films.json" > /dev/null || { cat "$answers/films.json"; fail "$1: the app has lost its database"; }
   page films /api/notes -H "Authorization: Bearer $films_secret" --data "$1" > /dev/null
   page films /api/notes -H "Authorization: Bearer $films_secret" | jq -e --arg last "$1" '.[-1] == $last' > /dev/null || fail "$1: the app cannot write"
-
-  # Each writes a file into the same folder, and all others see it with the right owner.
-  for dialect in SMB2_10 SMB3_11; do
-    DIALECT="$dialect" pc Media 'ls films/*' 2> /dev/null | grep -q film.mkv || { [ "$dialect" = SMB2_10 ] || { denials; fail "$1: a PC does not see the films"; }; }
+}
+# Each writes a file into the same folder, and all others see it with the right owner.
+shares_at_home() {
+  for dialect in SMB2_10 SMB3_00 SMB3_11; do
+    DIALECT="$dialect" pc Media 'ls films/*' 2> /dev/null | grep -q film.mkv || { DIALECT="$dialect" pc Media 'ls films/*' || true; on 'systemctl status smb --no-pager; tail -20 /var/log/samba/log.smbd; ls -laZ /mnt/terra/media'; denials; fail "$1: a PC does not see the films with $dialect"; }
   done
   echo "$1" > "$WORK/pc/now.txt"
-  pc Media "cd films; get film.mkv $WORK/pc/again.mkv; put $WORK/pc/now.txt from-pc.txt" && cmp "$WORK/pc/film.mkv" "$WORK/pc/again.mkv" || fail "$1: a PC cannot read or write films"
+  pc Media "cd films; get film.mkv $WORK/pc/again.mkv; put $WORK/pc/now.txt from-pc.txt" || fail "$1: a PC cannot read or write films"
+  cmp "$WORK/pc/film.mkv" "$WORK/pc/again.mkv" || fail "$1: the film is another one"
   on 'docker exec films-films-1 sh -c "echo by the app > /media/films/from-app.txt; cat /media/films/from-pc.txt"' | grep -qx "$1" || fail "$1: the app does not see what the PC has written"
   pc Media 'cd films; get from-app.txt -' 2> /dev/null | grep -q 'by the app' || fail "$1: the PC does not see what the app has written"
   pc Media 'cd films; del from-app.txt' || fail "$1: the PC cannot delete a file of the app"
+  if on test -e /mnt/terra/media/films/from-app.txt; then fail "$1: the PC cannot delete a file of the app"; fi
   pc Home 'get letter.txt -' 2> /dev/null | grep -q 'a letter' || fail "$1: the share Home does not work"
   pc Projects "cd den; put $WORK/pc/now.txt now.txt" || fail "$1: nobody can write into the share Projects"
+}
+files_at_home() {
   page files '/api/resources/items?path=%2Ffilms&source=Media' -H 'Remote-User: sam' > "$answers/files.json" || true
-  grep -q film.mkv "$answers/files.json" || { head -c 600 "$answers/files.json"; fail "$1: the app for files does not show the films"; }
-
-  vm_answers || { on 'snakeden vms; incus list; journalctl -b -u incus --no-pager | tail -20'; fail "$1: the virtual machine does not answer"; }
+  grep -q film.mkv "$answers/files.json" || { head -c 600 "$answers/files.json"; on docker logs --tail 20 files-files-1; fail "$1: the app for files does not show the films"; }
+}
+vm_at_home() {
+  vm_answers || { on 'snakeden vms; incus list; incus console devbox --show-log | tail -30; bridge link; journalctl -b -u incus --no-pager | tail -20'; fail "$1: the virtual machine does not answer"; }
+  in_vm 'ip -br link; ip -br address' | tee "$answers/vm-at-home.txt"
   [ "$(in_vm cat /root/file)" = 'before the move' ] || fail "$1: the virtual machine has another file"
-  [ "$(in_vm cat /home/sam/Projects/den/now.txt)" = "$1" ] || { in_vm 'mount; journalctl -b --no-pager | grep -iE "nfs|mount" | tail'; denials; fail "$1: the virtual machine does not see its folder"; }
+  [ "$(in_vm cat /home/sam/Projects/den/now.txt)" = "$1" ] || { in_vm 'mount; journalctl -b --no-pager | grep -iE "nfs|mount" | tail'; on 'exportfs -v; systemctl status nfs-server --no-pager'; denials; fail "$1: the virtual machine does not see its folder"; }
   in_vm "su sam -s /bin/sh -c 'echo $1 > /home/sam/Projects/den/vm-now.txt'" || fail "$1: the virtual machine cannot write into its folder"
+}
+owners_at_home() {
   on 'cd /mnt/terra; stat -c "%u:%g:%a %n" media/films/from-pc.txt projects/den/now.txt projects/den/vm-now.txt' | tee "$answers/owners.txt"
   [ "$(cut -d: -f1,2 "$answers/owners.txt" | sort -u)" = 1000:100 ] || fail "$1: new files have the wrong owner"
-  den_shows '[.machines[] | select(.online)] | length == 2' 90
+}
+den_at_home() { den_shows '[.machines[] | select(.online)] | length == 2' 120; }
+everything_at_home_works() {
+  say "$1: look at everything, from a PC, from the virtual machine and in the apps"
+  local part before=${#broken[@]}
+  for part in apps names films shares files vm owners den; do try "${part}_at_home" "$1"; done
   denials > /dev/null
-  result "$1: names, web addresses, apps, shares, the export and the virtual machine work" yes
+  [ "${#broken[@]}" != "$before" ] || result "$1: names, web addresses, apps, shares, the export and the virtual machine work" yes
 }
 
 power_cut() {
   say "The power goes, without any warning"
-  page films /api/notes -H "Authorization: Bearer $films_secret" --data 'just before the cut' > /dev/null
+  page films /api/notes -H "Authorization: Bearer $films_secret" --data 'just before the cut' > /dev/null || true
   sleep 6
   sudo kill -9 "$(sudo cat "$WORK/pid$VM_SLOT")"; sleep 3
   # shellcheck disable=SC2086
   vm_start home $boot $pools; vm_wait
-  everything_at_home_works "After a power cut"
+  apps_at_home "After a power cut"
+  for _ in $(seq 30); do page films /api/notes -H "Authorization: Bearer $films_secret" > "$answers/films.json" 2> /dev/null && break; sleep 2; done
   jq -e 'index("just before the cut") != null' "$answers/films.json" > /dev/null || fail "The app has lost what it had saved"
   on 'zpool status -x; btrfs device stats /var/lib/snakeden; journalctl -b -k --no-pager | grep -iE "btrfs|zfs" | tail' | tee "$answers/after-power-cut.txt"
 }

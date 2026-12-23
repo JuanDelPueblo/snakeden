@@ -110,7 +110,7 @@ jobs:
           docker rm "$id"
       - env:
           GH_TOKEN: ${{ github.token }}
-          ROUNDS: "1"
+          ROUNDS: "2"
         run: image/test/rehearse-home.sh day "$ROUNDS"
       - if: failure()
         run: sudo tail -n 100 /home/runner/snakeden-os/*.log
