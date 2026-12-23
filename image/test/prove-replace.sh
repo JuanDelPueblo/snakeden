@@ -62,7 +62,7 @@ for firmware in uefi bios; do
   on 'cat ~/.ssh/authorized_keys | sudo tee -a /root/.ssh/authorized_keys > /dev/null; sudo cut -c1-60 /root/.ssh/authorized_keys'
   refused "a disk without the system" 'and not on' --disk /dev/disk/by-id/virtio-other --from "$image:stable"
   refused "a partition" 'no whole disk' --disk /dev/disk/by-id/virtio-system-part1 --from "$image:stable"
-  refused "a name that cannot be one" 'no name for a machine' "${this[@]}" --name my_server
+  refused "a name that cannot be one" "can't be called" "${this[@]}" --name my_server
   refused "an image that is not there" 'cannot be fetched' --disk /dev/disk/by-id/virtio-system --from "$image:missing"
   before="$(boot_id)"
   replace "${this[@]}" | tee "$answers/replace-$firmware.txt"
