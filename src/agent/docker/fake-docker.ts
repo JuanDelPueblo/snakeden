@@ -2,13 +2,16 @@ import {
   appendFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { YAML } from "bun";
 import { run } from "../run.ts";
 import { readProject } from "./compose.ts";
+import type { ImageContents } from "./contents.ts";
 import { readEnv } from "./env-file.ts";
 import {
   type BuildOptions,
@@ -47,6 +50,9 @@ export class FakeDocker implements Docker {
   behaviours = new Map<string, string>();
   /** Files that an image has, by its name and the folder. */
   readonly contents = new Map<string, Record<string, string>>();
+  /** What each build downloads now, in place of packages. */
+  downloads: () => string = () => "";
+  private readonly built = new Map<string, ImageContents>();
   /** The exit codes of automations, by service. */
   readonly codes = new Map<string, number>();
   /** Projects whose containers look as if they ran, but Docker has already told them to end. */
@@ -108,6 +114,26 @@ export class FakeDocker implements Docker {
     }
     if (existsSync(join(context, "crashes"))) this.crashing.add(image);
     this.images.add(image);
+    const files = readdirSync(context, { recursive: true }) as string[];
+    this.built.set(image, {
+      settings: "",
+      files: new Map([
+        ...files.map((path): [string, string] => {
+          const file = join(context, path);
+          return [
+            path,
+            statSync(file).isFile() ? readFileSync(file, "utf8") : "",
+          ];
+        }),
+        ["usr/bin/downloaded", this.downloads()],
+      ]),
+      packages: new Map(),
+    });
+  }
+
+  async contentsOf(image: string) {
+    this.calls.push(`read ${image}`);
+    return this.images.has(image) ? this.built.get(image) : undefined;
   }
 
   async tidyBuilder(isNeeded: boolean) {

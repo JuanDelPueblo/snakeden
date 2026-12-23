@@ -167,8 +167,30 @@ export class ConfigRepo {
     return texts;
   }
 
+  /** The same folder with another text in one of the files at its top, as Git would name it. */
+  async withText(folder: string, file: string, text: string): Promise<string> {
+    const id = await this.git(["hash-object", "-w", "--stdin"], {
+      input: text,
+    });
+    const top = await this.git(["ls-tree", "-z", folder]);
+    const next = top
+      .split("\0")
+      .map((line) =>
+        line.endsWith(`\t${file}`)
+          ? line.replace(/ [0-9a-f]+\t/, ` ${id.trim()}\t`)
+          : line,
+      )
+      .join("\0");
+    return (await this.git(["mktree", "-z"], { input: next })).trim();
+  }
+
   /** Writes the files of a folder to a place where nothing is. */
-  async export(folder: string, target: string): Promise<void> {
+  async export(
+    folder: string,
+    target: string,
+    /** What to call it for people. */
+    name = "the folder of the app",
+  ): Promise<void> {
     const entries = await this.safeEntries(folder);
     await mkdir(target, { recursive: true, mode: 0o755 });
     const index = `${target}.index`;
@@ -205,7 +227,7 @@ export class ConfigRepo {
       const leadsTo = await realpath(file).catch(() => undefined);
       if (!leadsTo || !isIn(top, leadsTo)) {
         throw new AppProblem(
-          `${path} is a link that leads out of the folder of the app, or to nothing. Put the file itself there.`,
+          `${path} is a link that leads out of ${name}, or to nothing. Put the file itself there.`,
         );
       }
     }
@@ -297,7 +319,7 @@ export class ConfigRepo {
 
   private async git(
     command: string[],
-    options: { environment?: Record<string, string> } = {},
+    options: { environment?: Record<string, string>; input?: string } = {},
   ): Promise<string> {
     const { code, out, error } = await this.start(command, options);
     if (code !== 0) throw new Error(`git ${command[0]}: ${error.trim()}`);
@@ -306,7 +328,11 @@ export class ConfigRepo {
 
   private start(
     command: string[],
-    options: { environment?: Record<string, string>; timeoutMs?: number } = {},
+    options: {
+      environment?: Record<string, string>;
+      input?: string;
+      timeoutMs?: number;
+    } = {},
   ) {
     const { run, folder, url, tokenFile } = this.options;
     return run(["git", `--git-dir=${folder}`, ...command], {

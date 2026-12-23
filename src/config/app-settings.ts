@@ -1,3 +1,4 @@
+import { memorySizes, readMemory } from "./memory.ts";
 import { openPortRule, type OpenPort, readOpenPort } from "./ports.ts";
 import type { Report } from "./problem.ts";
 import { isSchedule, scheduleRule } from "./schedule.ts";
@@ -6,11 +7,14 @@ import {
   commandIdOf,
   isBuildId,
   isCommandId,
+  type Recipe,
+  recipeRule,
   refRule,
   repoRule,
+  isRecipe,
   type Source,
 } from "./source.ts";
-import { findRepeated, readToml } from "./toml.ts";
+import { findRepeated, readToml, type Table } from "./toml.ts";
 
 export type Job = {
   name: string;
@@ -31,17 +35,25 @@ export type Job = {
 export const jobIdOf = ({ name, service, command }: Job): string =>
   command === undefined ? service : commandIdOf(name);
 
-/** An image that the machine builds itself from the code of a project. */
+/** An image that the machine builds itself, from the code of a project or a folder of the app. */
 export type Build = {
   name: string;
   /** Without a version, for example "local/notes". */
   image: string;
-  source: Source;
-  /** Both are paths in the repo. */
-  dockerfile: string;
+  source: Source | Recipe;
+  /**
+   * Both are paths in the repo or the folder. Without a name, it's the Dockerfile or the Containerfile at
+   * the top.
+   */
+  dockerfile?: string;
   context: string;
-  /** When to look for a new version. Without one, that is every few minutes. */
+  /**
+   * When to look for a new version of a project. Without one, that is every few minutes. For a folder, when
+   * to build again, besides after each change.
+   */
   schedule?: string;
+  /** The most that it may use, in MiB. Without it, a part of what the machine has. */
+  memory?: number;
   /** It only looks when somebody asks. */
   isByHand?: boolean;
   /** The same for now, and the file still says when it would look. */
@@ -53,6 +65,9 @@ export type Build = {
   /** Those of machine.toml whose sign-in it may use for the images that it begins with. */
   registries: string[];
 };
+
+/** Packages move on without a change in the folder. On a Sunday, somebody may be at home to hear of it. */
+const weekly = "0 5 * * 0";
 
 /** What app.toml says. */
 export type AppSettings = {
@@ -119,7 +134,7 @@ const inRepoRule = {
     path === "." ||
     (/^[\w.@+-]+(\/[\w.@+-]+)*$/.test(path) &&
       path.split("/").every((part) => !/^\.{1,2}$/.test(part))),
-  hint: 'Write a path inside of the repo, such as "docker/Dockerfile".',
+  hint: 'Write a path inside of the repo or the folder, such as "docker/Dockerfile".',
 };
 const secretRule = {
   is: (name: string) => /^[A-Za-z_]\w*$/.test(name),
@@ -215,25 +230,37 @@ export function readAppSettings(text: string, report: Report): AppSettings {
   for (const table of file.tables("build")) {
     const name = table.need("name", table.text("name"));
     const image = table.need("image", table.text("image", imageRule));
-    const repo = table.need("repo", table.text("repo", repoRule));
-    const ref = table.need("ref", table.text("ref", refRule));
-    const dockerfile = table.text("dockerfile", inRepoRule) ?? "Dockerfile";
-    const context = table.text("context", inRepoRule) ?? ".";
+    const source = readBuildSource(table);
+    const dockerfile = table.text("dockerfile", inRepoRule);
+    const context = table.text("context", inRepoRule);
     const schedule = table.text("schedule", scheduleRule);
     const watches = table.boolean("watch") ?? true;
     const isOn = table.boolean("enabled") ?? true;
     const token = table.text("token", secretRule);
     const secrets = table.texts("secrets", secretRule);
     const registries = table.texts("registries");
+    const memory = table.text("memory", memorySizes);
     table.finish();
     if (!watches && schedule) {
       table.report('With "watch = false", the schedule does nothing.');
     }
-    if (!name || !image || !repo || !ref) continue;
+    if (!name || !image || !source) continue;
+    const isFromFolder = isRecipe(source);
+    if (isFromFolder && context) {
+      table.report(
+        'Remove "context". A build from a folder always uses the whole folder.',
+      );
+    }
+    if (isFromFolder && token) {
+      table.report('Remove "token". Only a private "repo" needs one.');
+    }
+    const usual = isFromFolder && watches ? weekly : undefined;
+    const when = schedule && isSchedule(schedule) ? schedule : usual;
     settings.builds.push({
-      ...{ name, image, source: { repo, ref }, dockerfile, context },
-      ...{ secrets, registries },
-      ...(schedule && isSchedule(schedule) && { schedule }),
+      ...{ name, image, source, context: context ?? ".", secrets, registries },
+      ...(dockerfile && { dockerfile }),
+      ...(when && { schedule: when }),
+      ...(memory && { memory: readMemory(memory) }),
       ...(!watches && { isByHand: true }),
       ...(!isOn && { isOff: true }),
       ...(token && { token }),
@@ -281,4 +308,28 @@ export function readAppSettings(text: string, report: Report): AppSettings {
   }
   file.finish();
   return settings;
+}
+
+function readBuildSource(table: Table): Build["source"] | undefined {
+  const folder = table.text("folder", recipeRule);
+  const repo = table.text("repo", repoRule);
+  const ref = table.text("ref", refRule);
+  if (table.has("folder")) {
+    if (table.has("repo") || table.has("ref")) {
+      table.report(
+        'Keep either "folder", for a Dockerfile of this app, or "repo" and "ref", for a project.',
+      );
+      return undefined;
+    }
+    return folder ? { folder } : undefined;
+  }
+  if (!table.has("repo") && !table.has("ref")) {
+    table.report(
+      'Add "folder" for a Dockerfile of this app, or "repo" and "ref" for a project.',
+    );
+    return undefined;
+  }
+  table.need("repo", repo);
+  table.need("ref", ref);
+  return repo && ref ? { repo, ref } : undefined;
 }

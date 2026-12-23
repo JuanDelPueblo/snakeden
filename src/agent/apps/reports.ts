@@ -6,6 +6,7 @@ import { composeFile } from "../../config/app.ts";
 import { isName } from "../../config/files.ts";
 import { readImage } from "../../config/image.ts";
 import type { About } from "../../config/plan.ts";
+import { isRecipe } from "../../config/source.ts";
 import { emptyTree } from "./config-repo.ts";
 import { stateOf } from "./health.ts";
 import type { NewerImages } from "./newer-images.ts";
@@ -223,13 +224,18 @@ export class Reports {
   ): Promise<AppReport | undefined> {
     const { deployed, stopped, change, history, data } = state;
     const jobProblems = this.options.jobProblems(app);
-    const folder = git?.folders.get(app);
+    const inGit = git?.folders.get(app);
+    const { standIns } = this.options;
+    const folder = inGit && (await standIns.folderFor(app, inGit));
+    const renewed = inGit ? await standIns.unwritten(app, inGit) : [];
     // It was removed here and in Git.
     if (!deployed && !folder) return undefined;
-    const compared =
+    const comparison =
       folder && folder !== deployed?.folder
         ? await this.compare(app, deployed, git!.commit, folder)
         : undefined;
+    const compared =
+      deployed && comparison && isNothing(comparison) ? undefined : comparison;
     const { about: newAbout, ...changes } = compared ?? {};
     const failed = state.failed.find((one) => one.folder === folder);
     const services = deployed ? servicesOf(deployed, containers ?? []) : [];
@@ -269,6 +275,7 @@ export class Reports {
         built: await this.builtOf(app, state, compared?.images ?? []),
       }),
       ...(deployed && this.newerOf(imagesInGit(deployed, compared?.images))),
+      ...(renewed.length > 0 && { renewed }),
       ...(deployed && jobProblems.length > 0 && { jobProblems }),
       ...(deployed && state.jobsSince && { jobsSince: state.jobsSince }),
     };
@@ -388,7 +395,9 @@ export class Reports {
       comparison = {
         ...{ id, folder, about: plan.about, problems: plan.problems },
         // Without the old folder, for example after the copy of the repo was made anew, there is no diff.
-        files: isThere ? await repo.compare(from, folder) : [],
+        files: (isThere ? await repo.compare(from, folder) : []).filter(
+          ({ path }) => !isOnlyForBuild(path, deployed, compose),
+        ),
         images: compareImages(deployed?.services ?? [], imagesIn(compose)),
       };
     } catch (error) {
@@ -404,6 +413,27 @@ export class Reports {
     return comparison;
   }
 }
+
+/**
+ * Files that an image is built from don't change what is installed. The machine builds another image from
+ * them, and that one then comes as a new version.
+ */
+function isOnlyForBuild(
+  path: string,
+  deployed: Version | undefined,
+  compose = "",
+): boolean {
+  return (deployed?.builds ?? []).some(
+    ({ source }) =>
+      isRecipe(source) &&
+      path.startsWith(`${source.folder}/`) &&
+      // The app can also mount a file from there.
+      !compose.includes(`./${source.folder}`),
+  );
+}
+
+const isNothing = ({ files, images, problems }: Comparison) =>
+  files.length + images.length + problems.length === 0;
 
 /** Each one once. Git can name others than the app runs. */
 function imagesInGit(

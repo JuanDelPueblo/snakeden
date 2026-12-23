@@ -3,6 +3,7 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { composeFile, settingsFile } from "../../config/app.ts";
 import { readImage } from "../../config/image.ts";
+import { watchedBy } from "../../config/plan.ts";
 import { isBuildId, isLocalImage } from "../../config/source.ts";
 import type { Docker } from "../docker/types.ts";
 import type { Step } from "../system.ts";
@@ -182,12 +183,11 @@ export class Changes {
       seen: seen.flatMap((one) => {
         const job = nameOf(one.job);
         const [was, is] = [
-          old.find(({ service }) => service === one.job)?.source,
-          now.find(({ service }) => service === job)?.source,
-        ];
+          old.find(({ service }) => service === one.job),
+          now.find(({ service }) => service === job),
+        ].map((job) => job && watchedBy(job));
         // What it has seen of another repo says nothing about the one that it looks at now.
-        const isSame = was && is && was.repo === is.repo && was.ref === is.ref;
-        return isSame ? [{ ...one, job }] : [];
+        return is && Bun.deepEquals(was, is) ? [{ ...one, job }] : [];
       }),
     };
   }

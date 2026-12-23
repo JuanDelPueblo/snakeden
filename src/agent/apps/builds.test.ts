@@ -435,7 +435,7 @@ test("a link in the code can't bring a file of the machine into an image", async
   project.save({}, "v1.1.0");
   for (const more of ['context = "outside"', 'dockerfile = "Outside"']) {
     await expect(deploy(notes("v1.1.0", more))).rejects.toThrow(
-      "is a link that leads out of it",
+      "a link that leads out of it",
     );
   }
   await expect(

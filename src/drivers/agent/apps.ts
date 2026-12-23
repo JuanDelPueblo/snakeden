@@ -20,7 +20,13 @@ import type {
   ReportedApp,
 } from "../../agent/protocol.ts";
 import { isImageOf, readImage } from "../../config/image.ts";
-import { isDateTag, newestTag } from "../../config/source.ts";
+import {
+  isDateTag,
+  isLocalImage,
+  isRecipe,
+  isRecipeTag,
+  newestTag,
+} from "../../config/source.ts";
 import { isTag } from "../../config/newer-tags.ts";
 import { isDigest, placeOf } from "../../core/registry.ts";
 import { ownChanges } from "./own.ts";
@@ -182,11 +188,24 @@ function describeFiles(place: Place, app: ReportedApp): AppFiles | undefined {
   const found = app.goneFromGit
     ? []
     : [...builtOf(place, app), ...newerOf(place, app)];
+  // What a machine says ends up in Git, so nothing but another version of the same image gets there.
+  const renewed = (app.renewed ?? []).filter(({ before, image }) => {
+    const { name, tag = "" } = readImage(image);
+    return (
+      isLocalImage(name) &&
+      name === readImage(before).name &&
+      isRecipeTag(tag) &&
+      image === `${name}:${tag}`
+    );
+  });
   return {
     appId: appIdOf(place, app),
     files: files.map(({ path }) => fileOf(place, app, path)),
     ...(undeployed && { undeployed }),
     ...(found.length > 0 && { found }),
+    ...(renewed.length > 0 && {
+      renewed: { file: fileOf(place, app, "compose.yaml"), images: renewed },
+    }),
     ...(deployed && {
       runs: deployed.commit,
       images: Object.fromEntries(
@@ -200,29 +219,45 @@ function describeFiles(place: Place, app: ReportedApp): AppFiles | undefined {
 function builtOf(place: Place, app: ReportedApp): FoundVersion[] {
   const { about, built = [] } = app;
   const inGit = imagesInGit(app);
-  return built.flatMap(({ image: name, tag, commit, isOld }) => {
-    if (isOld) return [];
-    const image = `${name}:${tag}`;
-    const images = [...inGit].flatMap(([service, before]) =>
-      readImage(before).name === name && before !== image
-        ? [{ service, before, image }]
-        : [],
-    );
-    const { builds } =
-      about.jobs.find((one) => one.builds?.image === name) ?? {};
-    if (images.length === 0 || !builds) return [];
-    const isTag = builds.ref === newestTag;
-    const first = (text: string) => /\d+/.exec(readImage(text).tag ?? "")?.[0];
-    return [
-      {
-        ...{ app: app.id, file: fileOf(place, app, "compose.yaml") },
-        ...{ commit, images },
-        url: pageOf(builds, isTag ? { tag } : { commit }),
-        major:
-          isTag && !isDateTag(tag) && first(images[0]!.before) !== first(image),
-      },
-    ];
-  });
+  return built.flatMap(
+    ({ image: name, tag, commit, isOld }): FoundVersion[] => {
+      if (isOld) return [];
+      const image = `${name}:${tag}`;
+      const images = [...inGit].flatMap(([service, before]) =>
+        readImage(before).name === name && before !== image
+          ? [{ service, before, image }]
+          : [],
+      );
+      const { builds } =
+        about.jobs.find((one) => one.builds?.image === name) ?? {};
+      if (images.length === 0 || !builds) return [];
+      const file = fileOf(place, app, "compose.yaml");
+      if (isRecipe(builds)) {
+        if (!isRecipeTag(tag)) return [];
+        const folder = `${place.machine.id}/${app.id}/${builds.folder}`;
+        // Many versions come from the same files, so `commit` would tell nobody which one this is.
+        return [
+          {
+            ...{ app: app.id, file, images, major: false },
+            url: `https://github.com/${place.repo}/tree/main/${folder}`,
+          },
+        ];
+      }
+      const isTag = builds.ref === newestTag;
+      const first = (text: string) =>
+        /\d+/.exec(readImage(text).tag ?? "")?.[0];
+      return [
+        {
+          ...{ app: app.id, file, commit, images },
+          url: pageOf(builds, isTag ? { tag } : { commit }),
+          major:
+            isTag &&
+            !isDateTag(tag) &&
+            first(images[0]!.before) !== first(image),
+        },
+      ];
+    },
+  );
 }
 
 /** The image of each service as Git has it now, which can be more than what is installed. */
@@ -383,8 +418,8 @@ function automationsOf(
       ...(source && { waitsFor: source }),
       ...(builds && {
         builds: {
-          ...{ repo: builds.repo, ref: builds.ref },
           ...(newest && { newest }),
+          ...(isRecipe(builds) && { folder: builds.folder }),
         },
       }),
       ...(since && { since }),

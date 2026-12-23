@@ -2,6 +2,7 @@ import type { Run } from "../run.ts";
 import { Builder, buildkitDigest } from "./builder.ts";
 import { Compose } from "./compose.ts";
 import { EngineApi } from "./engine-api.ts";
+import { type ImageContents, readContents } from "./contents.ts";
 import { Exec } from "./exec.ts";
 import { LogReader } from "./log-stream.ts";
 import {
@@ -161,6 +162,41 @@ class RealDocker implements Docker {
   async build(options: BuildOptions): Promise<void> {
     await this.builder.build(options);
     await this.removeBuildkits({ besides: buildkitDigest });
+  }
+
+  async contentsOf(
+    image: string,
+    signal: AbortSignal,
+  ): Promise<ImageContents | undefined> {
+    const about = (await this.api.get(`/images/${image}/json`)) as
+      { Config?: Record<string, unknown> | null } | undefined;
+    if (!about) return undefined;
+    const name = "snakeden-contents";
+    const remove = async () => {
+      // With `v`, volumes without a name go too.
+      const query = { force: true, v: true };
+      await this.api.change("DELETE", `/containers/${name}`, { query });
+    };
+    // A kill may have left it.
+    await remove();
+    try {
+      // It never starts. Docker only shows the files of an image through a container.
+      await this.api.change("POST", "/containers/create", {
+        query: { name },
+        body: {
+          ...{ Image: image, Entrypoint: ["-"], Cmd: [] },
+          NetworkDisabled: true,
+          HostConfig: { NetworkMode: "none" },
+        },
+        timeoutMs: 5 * 60_000,
+      });
+      const path = `/containers/${name}/export`;
+      const archive = await this.api.open(path, {}, signal);
+      if (!archive?.body) return undefined;
+      return await readContents(archive.body, settingsIn(about.Config ?? {}));
+    } finally {
+      await remove();
+    }
   }
 
   async tidyBuilder(isNeeded: boolean): Promise<void> {
@@ -487,3 +523,12 @@ function readContainer(one: ApiContainer): Container {
     ),
   };
 }
+
+/** Labels aren't among them, because many images only have the day of their build there. */
+const settingsIn = (config: Record<string, unknown>): string =>
+  JSON.stringify(
+    [
+      ...["Entrypoint", "Cmd", "Env", "User", "WorkingDir", "Volumes"],
+      ...["ExposedPorts", "Healthcheck", "StopSignal", "Shell"],
+    ].map((key) => config[key] ?? null),
+  );

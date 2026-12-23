@@ -14,6 +14,7 @@ import { readJson, writeSafely } from "../store.ts";
 import type { Layout } from "./layout.ts";
 import { isName } from "../../config/files.ts";
 import type { About } from "../../config/plan.ts";
+import { isRecipe, type Recipe, type Source } from "../../config/source.ts";
 import { AppProblem, type AppResult, newestOf } from "./types.ts";
 
 const keptResults = 30;
@@ -26,6 +27,13 @@ const port = whole(0, 65_535);
 
 const isTrue: Shape<true> = (value) => oneOf("true")(String(value)) && true;
 const source = object({ repo: sentences, ref: word });
+const recipe = object({ folder: path });
+/** A build has one of the two. */
+const buildSource: Shape<Source | Recipe> = (value) =>
+  isRecipe(value as Recipe) ? recipe(value) : source(value);
+const parseBuilds: Shape<NonNullable<About["jobs"][number]["builds"]>> = (
+  value,
+) => ({ ...object({ image: word })(value), ...buildSource(value) });
 const parseAbout: Shape<About> = object({
   name: word,
   description: optional(sentences),
@@ -39,7 +47,7 @@ const parseAbout: Shape<About> = object({
       service: word,
       schedule: optional(word),
       source: optional(source),
-      builds: optional(object({ image: word, repo: sentences, ref: word })),
+      builds: optional(parseBuilds),
       isOff: optional(isTrue),
       runs: optional(
         object({ in: word, command: exactly(8000), user: optional(word) }),
@@ -103,9 +111,10 @@ export const parseVersion = object({
   builds: optional(
     list(
       object({
-        ...{ name: word, image: word, source },
-        ...{ dockerfile: path, context: path },
+        ...{ name: word, image: word, source: buildSource },
+        ...{ dockerfile: optional(path), context: path },
         schedule: optional(word),
+        memory: optional(whole()),
         isByHand: optional(flag),
         isOff: optional(isTrue),
         token: optional(word),
@@ -205,6 +214,8 @@ const parseState = object({
       }),
     ),
   ),
+  /** Images from folders that take the place of those that Git names. See `StandIns`. */
+  standIns: optional(list(object({ image: word, to: word }))),
   /** Code that no image could be made from, newest first. Not built again by itself for a day. */
   failedBuilds: optional(
     list(object({ image: word, commit: word, at: word, message: sentences })),

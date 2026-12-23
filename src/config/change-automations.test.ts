@@ -350,6 +350,46 @@ test("knows whether the app itself stays the same", () => {
   expect(isSame({ compose: `${compose}x-more: 1\n` })).toBe(true);
 });
 
+test("a build from a folder has a schedule from the start, and no project to wait for", () => {
+  const settings = `[[build]]
+name = "Build it"
+image = "local/photos"
+folder = "image" # with the newest packages
+`;
+  const files = {
+    settings,
+    compose: "services:\n  web:\n    image: local/photos:0\n",
+  };
+  const build = describeAutomation(files, "build")!;
+  expect(build).toEqual({
+    ...{ name: "Build it", isOff: false, isBuild: true, folder: "image" },
+    when: { by: "schedule", schedule: "0 5 * * 0" },
+  });
+  // Another name alone doesn't write the usual schedule into the file.
+  const renamed = good(
+    changeAutomation(files, "build", { ...build, name: "B" }),
+  );
+  expect(renamed.settings).toBe(settings.replace("Build it", "B"));
+  const changed = good(
+    changeAutomation(files, "build", { ...build, when: daily }),
+  );
+  expect(changed.settings).toBe(`${settings}schedule = "0 4 * * *"\n`);
+  const byHand = good(
+    changeAutomation(changed, "build", { ...build, when: { by: "hand" } }),
+  );
+  expect(byHand.settings).toBe(`${settings}watch = false\n`);
+  expect(describeAutomation(byHand, "build")!.when).toEqual({ by: "hand" });
+  const again = changeAutomation(byHand, "build", { ...build, when: daily });
+  expect(good(again)).toEqual(changed);
+  const repo = "https://github.com/example/photos";
+  const when = { by: "project", ref: "main", repo } as const;
+  expect(
+    mistakeOf(changeAutomation(files, "build", { ...build, when })),
+  ).toContain('Keep either "folder"');
+  const off = good(switchAutomation(files, "build", false));
+  expect(describeAutomation(off, "build")).toEqual({ ...build, isOff: true });
+});
+
 test("a build goes together with the image that only it makes", () => {
   expect(mistakeOf(removeAutomation(files, "build.viewer"))).toContain(
     "Choose the image",

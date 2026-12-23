@@ -222,6 +222,8 @@ export type AppReport = {
     at: string;
     isOld?: boolean;
   }[];
+  /** Images from folders of the app that run here in the place of those that Git names. */
+  renewed?: { service: string; before: string; image: string }[];
   /** Versions that come after those that Git names. */
   newer?: NewerImage[];
   /** Why nobody has been able to look for them for a day. */

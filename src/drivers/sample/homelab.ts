@@ -762,7 +762,7 @@ function apps(): App[] {
       "Caddy",
       "Network",
       "Gives every app its own address",
-      { caddy: "caddy:2.10-alpine" },
+      { caddy: "local/caddy:20261213.1" },
       { links: [] },
     ),
     app(
@@ -1079,6 +1079,13 @@ const lastRuns: Automation[] = [
     ...{ id: `${cloud}/linkding/build`, name: "", running: false },
     lastRun: {
       ...{ startedAt: ago(2 * day + 4 * minute), at: ago(2 * day) },
+      succeeded: true,
+    },
+  },
+  {
+    ...{ id: `${cloud}/caddy/build`, name: "", running: false },
+    lastRun: {
+      ...{ startedAt: ago(3 * day + 6 * minute), at: ago(3 * day) },
       succeeded: true,
     },
   },

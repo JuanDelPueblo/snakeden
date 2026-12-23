@@ -15,6 +15,7 @@ import type { Systems } from "./drivers/index.ts";
 import { activityApi } from "./features/activity/api.ts";
 import { appsApi } from "./features/apps/api.ts";
 import { updateByItself } from "./features/apps/automatic.ts";
+import { saveRenewed } from "./features/apps/renewed.ts";
 import { installApi } from "./features/apps/install/api.ts";
 import { settingsApi } from "./features/apps/settings-api.ts";
 import { resumeChanges } from "./features/apps/update-app.ts";
@@ -163,6 +164,7 @@ export function start(
     timing: { ...setUpTiming, ...homeTiming.setUp },
   };
   if (!homeSide) updateByItself(den, signal, updates);
+  if (!homeSide) saveRenewed(den, signal, updates);
   if (homeOptions) keepHomeUpdated(homeOptions, signal, homeTiming.keepUp);
   const features = [
     appsApi,

@@ -17,7 +17,11 @@ import { connect, RequestError, requestProblem, silence } from "./api.ts";
 import { configFolders } from "./folders.ts";
 import { describeReleases, repoOf } from "./notes.ts";
 import { settingsFiles } from "./settings.ts";
-import { describeStep, imagesIn, putImages } from "./versions.ts";
+import {
+  describeStep,
+  imagesIn,
+  putImages,
+} from "../../config/compose-images.ts";
 
 export type GithubOptions = {
   /** "owner/name" */

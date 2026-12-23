@@ -58,6 +58,13 @@ export type AppFiles = {
   images?: Record<string, string>;
   /** Versions that its machine has found or built, and Git doesn't name yet. */
   found?: FoundVersion[];
+  /**
+   * Images that run in the place of others, which Git still names in `file` and which are gone for good.
+   */
+  renewed?: {
+    file: string;
+    images: { service: string; before: string; image: string }[];
+  };
 };
 
 /** A version that comes after the one in Git. Its image is in a registry, or on the machine of the app. */

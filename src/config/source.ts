@@ -27,6 +27,24 @@ export const refRule = {
   hint: `Write the name of a branch, such as "main", or "${newestTag}".`,
 };
 
+/** A folder of an app in the config repo with a Dockerfile. */
+export type Recipe = { folder: string };
+export const isRecipe = (source: Source | Recipe): source is Recipe =>
+  "folder" in source;
+
+export const recipeRule = {
+  is: (folder: string) =>
+    /^[\w.@+-]+(\/[\w.@+-]+)*$/.test(folder) &&
+    folder.split("/").every((part) => !/^\.{1,2}$|^\.git$/i.test(part)) &&
+    // It holds files that nobody may read in an image.
+    !/^secrets(\/|$)/.test(folder) &&
+    folder.length <= 200,
+  hint: 'Write the name of a folder next to app.toml, such as "image".',
+};
+
+/** The names that a build looks for at the top, in this order. */
+export const recipeFiles = ["Dockerfile", "Containerfile"];
+
 /** Whether an image comes from the machine itself, and never from a registry. */
 export const isLocalImage = (image: string): boolean =>
   image.startsWith("local/");
@@ -95,6 +113,29 @@ export function isHigherTag(newest: string, other: string): boolean {
   const step = compareNumbers(numbersOf(newest), numbersOf(numbers));
   // "v2.0.0-beta" comes before "v2.0.0", and "v2.0.0+1" is the same.
   return step > 0 || (step === 0 && /^[-._]?[a-z\d]/i.test(rest!));
+}
+
+/**
+ * What an image from a folder is called, such as "20261224.1". A folder has no versions of its own, and the
+ * same one makes another image each week. So the name only says when that was.
+ */
+export const isRecipeTag = (tag: string): boolean =>
+  tag === unbuiltTag || /^\d{8}\.\d{1,6}$/.test(tag);
+/** For a Compose file whose image was never built. */
+export const unbuiltTag = "0";
+
+/** Always higher than those that are known, also when the clock is wrong. */
+export function nextRecipeTag(known: string[], now: Date): string {
+  const today = now.toISOString().slice(0, 10).replaceAll("-", "");
+  const [day, count] = known
+    .filter(isRecipeTag)
+    .map((tag) => tag.split(".").map(Number))
+    .reduce(
+      ([day = 0, count = 0], [d = 0, c = 0]) =>
+        d > day || (d === day && c > count) ? [d, c] : [day, count],
+      [Number(today), 0],
+    );
+  return `${day}.${count! + 1}`;
 }
 
 /** What the image of a commit is called. The date is for people, and the rest for Git. */

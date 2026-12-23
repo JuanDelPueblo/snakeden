@@ -289,3 +289,65 @@ test("only a machine that knows how gets changes of automations", () => {
     undefined,
   );
 });
+
+const fromFolder = (more: Partial<ReportedApp>): ReportedApp => {
+  const { services, about } = app();
+  const image = "local/wiki:20261220.1";
+  return app({
+    about: {
+      ...about,
+      jobs: [
+        {
+          ...{ name: "Build Wiki", service: "build", schedule: "0 5 * * 0" },
+          builds: { image: "local/wiki", folder: "image" },
+        },
+      ],
+    },
+    services: [{ ...services[0]!, image }],
+    ...more,
+  });
+};
+
+test("an image from a folder of the app is a version like any other", () => {
+  const tag = "20261227.1";
+  const built = [{ image: "local/wiki", tag, commit, at }];
+  const told = describe(fromFolder({ built }));
+  const [version] = told.appFiles![0]!.found!;
+  // The same files bring a version each week, so their name says nothing about it.
+  expect(version).toEqual({
+    ...{ app: "wiki", file: "sam/config@main:home/wiki/compose.yaml" },
+    ...{ url: "https://github.com/Sam/config/tree/main/home/wiki/image" },
+    major: false,
+    images: [
+      {
+        ...{ service: "web", before: "local/wiki:20261220.1" },
+        image: `local/wiki:${tag}`,
+      },
+    ],
+  });
+  expect(told.automations).toMatchObject([
+    {
+      builds: { newest: tag, folder: "image" },
+      schedule: describeSchedule("0 5 * * 0"),
+    },
+  ]);
+  expect(told.automations![0]!.waitsFor).toBeUndefined();
+});
+
+test("only images that a machine can have built end up in Git", () => {
+  const image = "local/wiki:20261227.1";
+  const right = { service: "web", before: "local/wiki:0", image };
+  const renewed = [
+    right,
+    { ...right, image: "example/wiki:20261227.1" },
+    { ...right, image: "local/other:20261227.1" },
+    { ...right, image: "local/wiki:latest" },
+    { ...right, image: `${image}@sha256:0` },
+    { ...right, before: "wiki:1.0.0" },
+  ];
+  const [files] = describe(fromFolder({ renewed })).appFiles!;
+  expect(files!.renewed).toEqual({
+    file: "sam/config@main:home/wiki/compose.yaml",
+    images: [right],
+  });
+});

@@ -270,6 +270,16 @@ export class LiveState {
     return this.sources.values().find(savesFiles)?.driver;
   }
 
+  /** Apps that run other images than Git names, because those are gone. See `AppFiles.renewed`. */
+  renewedImages() {
+    return [...this.appFiles.values()].flatMap(({ appId, renewed }) => {
+      const found = renewed && this.find("apps", appId);
+      return found
+        ? [{ app: found.entry, driver: found.driver, ...renewed }]
+        : [];
+    });
+  }
+
   /** The files in Git behind an app, if they can be changed. `others` are apps that use a file too. */
   findFiles(app: App):
     | {
