@@ -33,7 +33,8 @@ test("details open from a list and lead back to it", async ({ page }) => {
   await expect(title(page, "Grafana")).toBeFocused();
   await page.getByRole("main").getByRole("link", { name: "Apps" }).click();
   await expect(title(page, "Apps")).toBeFocused();
-  await expect(page.getByText("1 of 25 apps")).toBeVisible();
+  // Other tests install some at the same time.
+  await expect(page.getByText(/^1 of \d+ apps$/)).toBeVisible();
 });
 
 test("a page opens although the network changed while it loaded", async ({
