@@ -2,7 +2,7 @@ name: Checks
 
 on:
   push:
-    branches: [main, remote-cli]
+    branches: [main]
   pull_request:
 
 permissions:
