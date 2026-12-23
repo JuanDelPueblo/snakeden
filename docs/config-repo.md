@@ -29,7 +29,7 @@ A machine with a pool named `tank`, and one app with a database and a web addres
 
 ```yaml
 creation_rules:
-  - path_regex: ^home/([^/]+/)?(secrets|backup)(\.env|/[^/]+)$
+  - path_regex: ^home/(backup(\.env|/[^/]+)|([^/]+/)?secrets(\.env|/[^/]+))$
     age: age1... # the public key of the machine
 ```
 

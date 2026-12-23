@@ -8,7 +8,7 @@ import {
 import { join } from "node:path";
 import { layoutOf } from "../apps/layout.ts";
 import { Volumes } from "../apps/volumes.ts";
-import { ownMachineFile } from "../own-machine.ts";
+import { ownMachineFile } from "../note-for-den.ts";
 import type { Run } from "../run.ts";
 import { isKeyPair, type KeyPair, newKeyPair } from "../seal.ts";
 import { type State, type Store, writeSafely } from "../store.ts";

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { ownMachineFile, parseOwnMachine } from "../../agent/own-machine.ts";
+import { ownMachineFile, parseOwnMachine } from "../../agent/note-for-den.ts";
 import { logError } from "../../core/log.ts";
 import type { MachineStore } from "./store.ts";
 
