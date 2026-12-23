@@ -30,7 +30,7 @@ test("config changes are looked at, agreed to and applied", async ({
     timeout: 10_000,
   });
   await expect(page.getByText("Nothing to apply")).toBeVisible();
-  await expect(page.getByText("Checked just now")).toBeVisible();
+  await expect(page.getByText("Checked just now").first()).toBeVisible();
   // What another machine has stays.
   await page.goto("/");
   await expect(

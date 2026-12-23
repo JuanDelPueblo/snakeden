@@ -86,9 +86,10 @@ export function buildHomelab(kind: SampleKind): Homelab {
     };
   }
   const allApps = apps();
+  /** Counts the last number down that isn't zero already. */
   const versionBefore = (image: string) =>
-    image.replace(/\d+(?=\D*$)/, (last) =>
-      String(Math.max(Number(last) - 1, 0)),
+    image.replace(/([1-9]\d*)(?=(?:\.0+)*\D*$)/, (last) =>
+      String(Number(last) - 1),
     );
   for (const [i, app] of allApps.entries()) {
     app.installed = `installed-${i}`;
