@@ -93,7 +93,7 @@ export async function prepare(
     ports: plan.ports,
     addresses: plan.addresses,
     services: servicesOf(resolved),
-    folders: foldersOf(resolved, images, paths),
+    folders: foldersOf(resolved, images, plan.owner, paths),
     isTraefik: resolved.services.some(({ ports }) =>
       ports.some(({ port }) => port === options.traefik.port),
     ),
@@ -186,6 +186,7 @@ function servicesOf({ services }: ResolvedProject): Version["services"] {
 function foldersOf(
   { services }: ResolvedProject,
   images: Map<string, Image>,
+  owner: AppPlan["owner"],
   { data, cache }: AppPaths,
 ): Version["folders"] {
   const folders = new Map<string, Version["folders"][number]>();
@@ -195,7 +196,8 @@ function foldersOf(
     for (const { type, source: path } of mounts) {
       if (type !== "bind" || !path || folders.has(path)) continue;
       if (path.startsWith(`${data}/`) || path.startsWith(`${cache}/`)) {
-        folders.set(path, { path, user: Number(uid), group: Number(gid) });
+        const runner = { user: Number(uid), group: Number(gid) };
+        folders.set(path, { path, ...(owner ?? runner) });
       }
     }
   }

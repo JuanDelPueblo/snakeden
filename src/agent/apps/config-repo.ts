@@ -116,9 +116,9 @@ export class ConfigRepo {
     );
   }
 
-  /** The text of a file, or undefined when it isn't there. */
-  async text(commit: string, path: string): Promise<string | undefined> {
-    const id = await this.find(`${commit}:${path}`);
+  /** The text of a file at a commit or in a folder, or undefined when it isn't there. */
+  async text(within: string, path: string): Promise<string | undefined> {
+    const id = await this.find(`${within}:${path}`);
     return id && (await this.git(["cat-file", "blob", id]));
   }
 

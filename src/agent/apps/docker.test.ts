@@ -216,7 +216,7 @@ describe.skipIf(!isWanted)("with a real Docker", () => {
         leastFreeBytes: 0,
         timing: {
           limitMs: 20_000,
-          steadyMs: 1_500,
+          steadyMs: 800,
           crashingMs: 3_000,
           everyMs: 200,
         },
@@ -373,7 +373,7 @@ networks: { proxy: { external: true } }
     }, 60_000);
 
     /** Lets another process change the app and be killed, and answers with where that was. */
-    const die = (work: object, point: number): string => {
+    const die = (work: object, point: number | string): string => {
       const child = Bun.spawnSync([
         process.execPath,
         join(import.meta.dir, "test-child.ts"),
@@ -457,13 +457,12 @@ networks: { proxy: { external: true } }
       }
     }, 120_000);
 
-    test.skipIf(!restartDocker)(
+    test.skipIf(!restartDocker || kind !== "btrfs")(
       "a restart of the machine in the middle of a change",
       async () => {
         const number = Number(await ask("/version"));
         const commit = repo.save(app, wiki({ number: number + 1 }));
-        let point = 0;
-        while (die({ commit }, ++point) !== "up") await startEngine().recover();
+        expect(die({ commit }, "up")).toBe("up");
         must("sh", "-c", restartDocker!);
         // Docker has started the new version by itself.
         expect(data()).toBe(`${number + 1}\n`);

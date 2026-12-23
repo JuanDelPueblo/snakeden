@@ -1,5 +1,5 @@
 import { TOML, YAML } from "bun";
-import { composeFile, traefikFile } from "./layout.ts";
+import { traefikFile } from "./layout.ts";
 import type { AppPlan, ReadApp } from "./types.ts";
 
 type Data = Record<string, unknown>;
@@ -16,16 +16,11 @@ const listOf = (value: unknown) => (Array.isArray(value) ? value : []);
 export const readPlainly: ReadApp = ({ app, files }) => {
   const plan: AppPlan = {
     about: { name: app, links: [], updates: "ask", jobs: [] },
-    ...{ problems: [], needs: [], ports: [], addresses: [], images: [] },
+    ...{ problems: [], needs: [], ports: [], addresses: [] },
     secretOwners: {},
   };
   try {
     readSettings(plan, dataOf(TOML.parse(files.get("app.toml") ?? "")));
-    const compose = dataOf(YAML.parse(files.get(composeFile) ?? ""));
-    for (const [service, value] of Object.entries(dataOf(compose.services))) {
-      const { image } = dataOf(value);
-      if (typeof image === "string") plan.images.push({ service, image });
-    }
     readTraefik(plan, dataOf(YAML.parse(files.get(traefikFile) ?? "")));
   } catch (error) {
     plan.problems.push(`The files of this app can't be read: ${error}`);

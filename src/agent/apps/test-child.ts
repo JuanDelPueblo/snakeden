@@ -9,8 +9,8 @@ const { options, app, commit, snapshot, point } = JSON.parse(
   app: string;
   commit?: string;
   snapshot?: string;
-  /** The number of the point. Negative: this many milliseconds after the first one. */
-  point: number;
+  /** The number of the point, or its name. Negative: so many milliseconds after the first one. */
+  point: number | string;
 };
 
 const kill = () => process.kill(process.pid, "SIGKILL");
@@ -21,8 +21,8 @@ const engine = createAppEngine({
   firewall: { open: async () => {} },
   atPoint: async (name) => {
     count++;
-    if (point < 0 && count === 1) setTimeout(kill, -point);
-    if (count !== point) return;
+    if (Number(point) < 0 && count === 1) setTimeout(kill, -point);
+    if (count !== point && name !== point) return;
     console.log(name);
     kill();
   },

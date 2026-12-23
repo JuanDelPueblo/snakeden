@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { YAML } from "bun";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Container } from "../docker/types.ts";
 import { emptyTree } from "./config-repo.ts";
@@ -311,13 +312,14 @@ export class Reports {
     if (known) return known;
     const { repo } = this.options;
     const plan = await readPlan(this.options, app, commit, folder);
+    const compose = await repo.text(folder, composeFile);
     const from = deployed?.folder ?? emptyTree;
     const isThere = !deployed || (await repo.has(from));
     const comparison: Comparison = {
       ...{ id, folder, about: plan.about, problems: plan.problems },
       // Without the old folder, for example after the copy of the repo was made anew, there is no diff.
       files: isThere ? await repo.compare(from, folder) : [],
-      images: compareImages(deployed?.services ?? [], plan.images),
+      images: compareImages(deployed?.services ?? [], imagesIn(compose)),
     };
     if (this.comparisons.size > 200) this.comparisons.clear();
     this.comparisons.set(`${app} ${id}`, comparison);
@@ -339,12 +341,27 @@ const aboutOf = (app: string): AppAbout => ({
   ...{ name: app, links: [], updates: "ask", jobs: [] },
 });
 
+/** The image of each service, as the Compose file has it. Empty when it can't be read. */
+function imagesIn(compose = ""): Map<string, string> {
+  const images = new Map<string, string>();
+  try {
+    const { services } = YAML.parse(compose) as {
+      services: Record<string, { image?: unknown }>;
+    };
+    for (const [service, { image }] of Object.entries(services)) {
+      if (typeof image === "string") images.set(service, image);
+    }
+  } catch {
+    // The checks say what is wrong with it.
+  }
+  return images;
+}
+
 function compareImages(
   before: Version["services"],
-  after: { service: string; image: string }[],
+  to: Map<string, string>,
 ): AppChanges["images"] {
   const from = new Map(before.map(({ name, image }) => [name, image]));
-  const to = new Map(after.map(({ service, image }) => [service, image]));
   return [...new Set([...from.keys(), ...to.keys()])]
     .filter((service) => from.get(service) !== to.get(service))
     .map((service) => {
