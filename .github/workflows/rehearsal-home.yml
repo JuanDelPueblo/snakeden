@@ -16,6 +16,8 @@ concurrency:
 jobs:
   back:
     name: TrueNAS and the way back
+    # The other job does the same at its end. This one is quick, for work on that part.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
