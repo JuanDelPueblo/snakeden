@@ -303,7 +303,7 @@ An update that is signed with the same key loads ZFS without anybody. One that i
 
 ## How it is built
 
-`image/Containerfile` starts from a dated image of AlmaLinux and adds the rest. `image/packages.sha256` names every package that comes from its maker instead of AlmaLinux, with its checksum: Docker, Tailscale and sops. The sources of ZFS and Incus are in the `Containerfile` with their checksums. Everything else comes from AlmaLinux as it is on that day. That includes packages of EPEL, which AlmaLinux builds again for older processors.
+`image/Containerfile` starts from a dated image of AlmaLinux and adds the rest. `image/packages.sha256` names every package that comes from its maker instead of AlmaLinux, with its checksum: Docker, Tailscale and sops. The sources of ZFS and Incus are in the `Containerfile` with their checksums. SnakeDen's own program is built from the same commit. Everything else comes from AlmaLinux as it is on that day. That includes packages of EPEL, which AlmaLinux builds again for older processors.
 
 ```bash
 podman build --file image/Containerfile --tag snakeden-os .
@@ -317,7 +317,7 @@ ZFS is not part of Linux, so its module has to be built for each kernel. That ha
 
 ### Every night
 
-The workflow runs every night. It takes the newest image of AlmaLinux, builds the system, and runs all proofs below in virtual machines. Only when all of them have passed, `image/publish.sh` signs the image and pushes it to `ghcr.io/juandelpueblo/snakeden-os`, once with the date as its tag, such as `2026.12.23`, and once as `stable`. When nothing has changed since the last one, nothing is published. When a run fails, GitHub sends a mail to the person who last changed the schedule. Somebody has to react within days, because until then no machine gets security fixes.
+The workflow runs every night. It takes the newest image of AlmaLinux, builds the system, and runs all proofs below in virtual machines. Only when all of them have passed, `image/publish.sh` signs the image and pushes it to `ghcr.io/juandelpueblo/snakeden-os`, once with the date as its tag, such as `2026.12.23`, and once as `stable`. When neither a package nor `image/` has changed since the last one, nothing is published. The program in the image names the newest version of the den, which `snakeden setup` installs, so there must be a published one. When a run fails, GitHub sends a mail to the person who last changed the schedule. Somebody has to react within days, because until then no machine gets security fixes.
 
 ### Keys
 
@@ -398,7 +398,7 @@ Measured in virtual machines with four processors and 6 GB of memory on GitHub's
 | Build of the image                                        | About 12 minutes, with packing it anew                                                       |
 | Size of the image, compressed                             | 1.4 GB, of which the base is 0.9 GB                                                          |
 | Used on the system disk with one version                  | 3.0 GB                                                                                       |
-| Download for an update after a week, with another kernel  | 439 MB, and 928 MB before the image was packed anew                                          |
+| Download for an update after a week, with another kernel  | 393 MB, and 928 MB before the image was packed anew                                          |
 | Restart until SSH answers                                 | 14 to 16 seconds                                                                             |
 | Restart into an update until SSH answers                  | 16 to 23 seconds                                                                             |
 | Installation on an empty disk                             | 82 to 96 seconds                                                                             |
@@ -412,7 +412,7 @@ Measured in virtual machines with four processors and 6 GB of memory on GitHub's
 
 ## What was tested, and what wasn't
 
-`.github/workflows/image.yml` builds two versions of the image from two base images a week apart and runs one job for each part. Each job has real virtual machines, with KVM. The scripts are `image/test/prove-*.sh`. All of it takes about 40 minutes.
+`.github/workflows/image.yml` builds two versions of the image from two base images a week apart and runs one job for each part. Each job has real virtual machines, with KVM. The scripts are `image/test/prove-*.sh`. All of it takes about 40 minutes. By hand, start the workflow on any branch. It then publishes nothing.
 
 | Job            | What it proves                                                                                                                                                                                                            |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -432,7 +432,7 @@ Not tested:
 - Real computers, disks with real errors, and a real UPS.
 - A pool of realistic size. Opening it can take minutes, and that counts towards the start.
 - Windows and macOS as clients of shares, and Windows in a virtual machine.
-- A USB device or a graphics card handed to a virtual machine.
+- The screen of a virtual machine (`--type=vga`), and a USB device or a graphics card handed to one.
 - Tailscale with an account. Only its service and its network device were checked.
 - An update to a new minor release of AlmaLinux, months of updates, and a new version of Incus over an old one.
 - A registry on the internet. Nothing has been published yet.
