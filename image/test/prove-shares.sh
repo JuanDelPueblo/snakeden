@@ -62,6 +62,7 @@ vm_wait
 on 'pdbedit -L 2>&1; ls -laZ /var/lib/snakeden/samba; ls /etc/snakeden/firewall.d; useradd --uid 1000 --no-create-home --shell /sbin/nologin alice; pdbedit -L' | tee "$answers/shares-again.txt"
 grep -q '^alice:1000' "$answers/shares-again.txt" || fail "The password is gone"
 on 'printf "[media]\n  path = /mnt/tank/media\n  read only = no\n  valid users = alice\n" >> /etc/samba/shares.conf; systemctl enable --now smb'
-smb 'get first.txt -' | grep -q 'from the machine' || fail "The password is no longer right"
+on 'systemctl enable --now nfs-server'
+shares_answer "After installing again"
 result "Passwords of shares stay when the system is installed again" yes
 vm_stop
