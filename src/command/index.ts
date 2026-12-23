@@ -76,8 +76,9 @@ const commands: Record<string, Command> = {
       }),
   },
   jobs: {
-    ...{ group: "Look", takes: [], run: showJobs },
-    about: "List the automations, with their last and their next run",
+    ...{ group: "Look", takes: ["[automation]"] },
+    about: "List the automations, or show the log of the last run of one",
+    run: (options, [name]) => showJobs(options, name),
   },
   vms: {
     ...{ group: "Look", takes: ["[machine]"] },
@@ -143,7 +144,10 @@ const commands: Record<string, Command> = {
   run: {
     ...{ group: "Change", takes: ["automation"] },
     about: "Run an automation now",
-    run: (options, [name = ""]) => runJob(options, name),
+    more: ["--stop  End the run of now instead"],
+    flags: { stop: { type: "boolean" } },
+    run: (options, [name = ""], { stop }) =>
+      runJob(options, name, { stops: stop === true }),
   },
   // An app and a VM can have the same name, so a VM never answers to "snakeden start".
   vm: {

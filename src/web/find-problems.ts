@@ -181,7 +181,7 @@ export function findProblems({
   for (const automation of automations) {
     const { id, name, running } = automation;
     const result = lastResult(automation, operations);
-    if (running || !result || result.succeeded) continue;
+    if (running || !result || result.succeeded || result.stopped) continue;
     others.push({
       id: `automation ${id}`,
       level: "warning",

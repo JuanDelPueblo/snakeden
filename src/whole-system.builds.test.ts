@@ -1,0 +1,310 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Project } from "./agent/apps/test-project.ts";
+import type { AutomationLog } from "./features/automations/api.ts";
+import { machineId, wholeSystem, type WholeSystem } from "./whole-system.ts";
+
+// With a Docker that is only pretended. The same with a real one, as root:
+//
+//   DOCKER_TEST=1 bun test src/whole-system.builds.test.ts
+//
+// DOCKER_SOCKET names another socket. Everything made there is called "buildtest".
+const socket = process.env.DOCKER_SOCKET ?? "/var/run/docker.sock";
+const id = "buildtest";
+const appId = `${machineId}/${id}`;
+const jobId = `${appId}/build`;
+
+function docker(...command: string[]): string {
+  const { exitCode, stdout, stderr } = Bun.spawnSync(["docker", ...command], {
+    env: { ...process.env, DOCKER_HOST: `unix://${socket}` },
+  });
+  if (exitCode !== 0) throw new Error(stderr.toString());
+  return stdout.toString().trim();
+}
+
+function removeAll() {
+  const label = `label=com.docker.compose.project=${id}`;
+  for (const [kind, ...more] of [
+    ["container", "--all"],
+    ["network"],
+  ] as const) {
+    const found = docker(kind, "ls", ...more, "--quiet", "--filter", label);
+    if (found) docker(kind, "rm", "--force", ...found.split("\n"));
+  }
+  const images = docker("images", "--quiet", `local/${id}`);
+  if (images) docker("image", "rm", "--force", ...images.split("\n"));
+}
+
+const compose = (tag: string) => `services:
+  web:
+    image: local/${id}:${tag} # Built here
+    restart: unless-stopped
+    volumes: ["\${APP_DATA}/db:/data"]
+`;
+const toml = (updates: "ask" | "auto") => `updates = "${updates}"
+
+[[build]]
+name = "Build it"
+image = "local/${id}"
+repo = "https://git.example.com/project"
+ref = "newest tag"
+`;
+
+/** It ends at once when the code has a file for that, as after a mistake. */
+const program = `echo version $VERSION starts
+[ -e /crashes ] && exit 3
+echo $VERSION >> /data/versions
+trap 'exit 0' TERM
+while true; do sleep 1 & wait; done`;
+const dockerfile = (version: string) => `FROM scratch
+COPY . /
+ENV VERSION=${version} PATH=/bin
+RUN ["/bin/busybox", "sh", "-c", "echo building ${version}; busybox test ! -e /var/run/docker.sock"]
+ENTRYPOINT ["/bin/busybox", "sh", "/program"]
+`;
+
+for (const isReal of [false, true]) {
+  const isWanted = !isReal || process.env.DOCKER_TEST === "1";
+  describe.skipIf(!isWanted)(
+    isReal ? "with a real Docker" : "with a pretended Docker",
+    () => {
+      const folder = mkdtempSync(join(tmpdir(), "project-"));
+      let project: Project;
+      let system: WholeSystem;
+
+      const release = (version: string, more = {}) =>
+        project.save(
+          { Dockerfile: dockerfile(version), program, ...more },
+          `v${version}`,
+        );
+      const appNow = async () => system.app(id)(await system.read())!;
+      const imageIn = (state: Parameters<ReturnType<typeof system.app>>[0]) =>
+        system.app(id)(state)?.services[0]?.image;
+
+      beforeAll(async () => {
+        project = new Project(join(folder, "project"));
+        if (isReal) {
+          removeAll();
+          // It needs no other file, so nothing has to be downloaded for a build.
+          const from = docker("create", "busybox:1.37.0-musl");
+          mkdirSync(join(project.folder, "bin"));
+          const busybox = join(project.folder, "bin/busybox");
+          docker("cp", `${from}:/bin/busybox`, busybox);
+          docker("rm", from);
+          chmodSync(busybox, 0o755);
+          for (const name of ["echo", "sleep"]) {
+            copyFileSync(busybox, join(project.folder, "bin", name));
+          }
+        }
+        release("1.0.0");
+        system = await wholeSystem(
+          {
+            [`${machineId}/machine.toml`]: "",
+            [`${appId}/compose.yaml`]: compose("v1.0.0"),
+            [`${appId}/app.toml`]: toml("ask"),
+          },
+          {
+            environment: {
+              PROJECTS_AT: folder,
+              ...(isReal && { REAL_DOCKER: socket }),
+            },
+            patienceMs: isReal ? 90_000 : 15_000,
+          },
+        );
+        await system.join();
+        system.startAgent();
+      }, 120_000);
+      afterAll(async () => {
+        await system?.stop();
+        rmSync(folder, { recursive: true, force: true });
+        if (isReal) removeAll();
+      });
+
+      test("the machine builds what Git names", async () => {
+        await system.until(system.app(id), "the app in Git");
+        const { settingsInGit } = await appNow();
+        const done = await system.change("/api/apps/action", {
+          ...{ id: appId, action: "start" },
+          otherChanges: settingsInGit?.otherChanges?.id,
+        });
+        expect(done).toMatchObject({ status: "succeeded" });
+        expect(done.steps.map(({ title }) => title)).toContain(
+          "Building v1.0.0",
+        );
+        const { automations } = await system.read();
+        expect(automations).toMatchObject([
+          {
+            ...{ id: jobId, shortName: "Build it", canStop: true },
+            waitsFor: { ref: "newest tag" },
+            builds: { newest: "v1.0.0" },
+          },
+        ]);
+      }, 120_000);
+
+      test("a new tag is built, and then waits for a person", async () => {
+        release("1.1.0");
+        const body = await system.update(id, "v1.1.0");
+        const log = await system.get<AutomationLog>(
+          `/api/automations/log?id=${encodeURIComponent(jobId)}`,
+        );
+        const text = log.lines.map((line) => line.text).join("\n");
+        expect(text).toContain("building 1.1.0");
+        const { updates } = await appNow();
+        expect(updates).toMatchObject([
+          {
+            changes: [{ service: "web", from: "v1.0.0", to: "v1.1.0" }],
+            major: false,
+          },
+        ]);
+        const before = await system.github.log();
+
+        const done = await system.change("/api/apps/action", body);
+        expect(done).toMatchObject({ status: "succeeded" });
+        expect(await system.github.file(`${appId}/compose.yaml`)).toBe(
+          compose("v1.1.0"),
+        );
+        const log2 = await system.github.log();
+        expect(log2[0]).toBe("Update Buildtest to v1.1.0");
+        expect(log2.slice(1)).toEqual(before);
+        const app = await appNow();
+        expect(app).toMatchObject({ state: "running" });
+        expect(app.services[0]!.image).toBe(`local/${id}:v1.1.0`);
+        expect(app.updates ?? []).toEqual([]);
+      }, 120_000);
+
+      test.skipIf(!isReal)(
+        "the builder has limits, and ends after its work",
+        () => {
+          const name = "name=buildx_buildkit_snakeden";
+          const found = docker("ps", "--all", "--quiet", "--filter", name);
+          const about = JSON.parse(docker("inspect", found))[0];
+          const { Memory, CpuShares, Binds, NetworkMode } = about.HostConfig;
+          expect(Memory).toBeGreaterThanOrEqual(1024 ** 3);
+          expect(CpuShares).toBeLessThan(1024);
+          expect(NetworkMode).toBe("bridge");
+          // Nothing of the machine is in there, least of all the socket of Docker.
+          expect(Binds ?? []).toEqual([]);
+          expect(about.Mounts).toMatchObject([
+            { Type: "volume", Destination: "/var/lib/buildkit" },
+          ]);
+          expect(about.State.Running).toBeFalse();
+        },
+      );
+
+      test("undo works as with any other version", async () => {
+        const { earlier, installed } = await appNow();
+        const done = await system.change("/api/apps/undo", {
+          ...{ id: appId, earlier: earlier![0]!.id, installed },
+        });
+        expect(done).toMatchObject({ status: "succeeded" });
+        expect((await appNow()).services[0]!.image).toBe(`local/${id}:v1.0.0`);
+        // Git still has the newer one.
+        const again = await system.applyAll();
+        await system.change("/api/config/apply", again);
+        expect(imageIn(await system.read())).toBe(`local/${id}:v1.1.0`);
+      }, 120_000);
+
+      test("an app that updates itself takes the next one, and goes back when it fails", async () => {
+        await system.github.push("main", {
+          [`${appId}/app.toml`]: toml("auto"),
+        });
+        await system.change("/api/config/apply", await system.applyAll());
+        release("1.2.0");
+        await system.until(
+          (state) =>
+            imageIn(state) === `local/${id}:v1.2.0` &&
+            system.app(id)(state)?.state === "running",
+          "the version that comes by itself",
+        );
+
+        release("1.3.0", { crashes: "" });
+        const failed = await system.until(
+          ({ operations }) =>
+            operations.find(
+              ({ title, status }) =>
+                title.endsWith("v1.3.0") && status === "failed",
+            ),
+          "the end of the version that crashes",
+        );
+        expect(failed.automatic).toBeTrue();
+        expect(failed.problem).toContain(
+          "Git has the version before again too.",
+        );
+        expect(await system.github.file(`${appId}/compose.yaml`)).toBe(
+          compose("v1.2.0"),
+        );
+        const app = await system.until((state) => {
+          const one = system.app(id)(state);
+          return one?.state === "running" && one.updates?.length === 1 && one;
+        }, "the app from before");
+        expect(app.services[0]!.image).toBe(`local/${id}:v1.2.0`);
+        expect(app.updates).toMatchObject([
+          { failedBefore: true, changes: [{ to: "v1.3.0" }] },
+        ]);
+      }, 180_000);
+
+      test("a build that fails is an automation that failed", async () => {
+        project.save(
+          {
+            Dockerfile: "FROM scratch\nCOPY nothing /\n",
+            broken: "",
+            crashes: undefined,
+          },
+          "v1.4.0",
+        );
+        const last = await system.until(
+          ({ automations: [one] }) =>
+            one?.lastRun && !one.lastRun.succeeded && one.lastRun,
+          "the build that fails",
+        );
+        expect(last.problem).toMatch(/fail/);
+        expect(last.startedAt).toBeString();
+        // The next look asks for nothing again.
+        const { operations, automations } = await system.read();
+        expect(operations.length).toBeGreaterThan(0);
+        await Bun.sleep(600);
+        const now = await system.read();
+        expect(now.automations[0]!.lastRun).toEqual(automations[0]!.lastRun);
+      }, 120_000);
+
+      test("somebody can start a build and stop it", async () => {
+        project.save(
+          {
+            Dockerfile: `${dockerfile("1.5.0")}RUN ["/bin/busybox", "sleep", "600"]\n`,
+            broken: undefined,
+            endless: "",
+          },
+          "v1.5.0",
+        );
+        await system.until(
+          ({ automations: [one] }) => one?.running,
+          "the build",
+        );
+        const stopped = await system.post("/api/automations/stop", {
+          id: jobId,
+        });
+        expect(stopped.status).toBe(204);
+        const { lastRun } = await system.until(
+          ({ automations: [one] }) => one && !one.running && one,
+          "the end of the build",
+        );
+        expect(lastRun).toMatchObject({ succeeded: false, stopped: true });
+        const id = await system.begin("/api/automations/run", { id: jobId });
+        await system.until(
+          ({ automations: [one] }) => one?.running,
+          "the build that somebody has begun",
+        );
+        await system.post("/api/automations/stop", { id: jobId });
+        expect(await system.endOf(id)).toMatchObject({ status: "stopped" });
+      }, 120_000);
+    },
+  );
+}

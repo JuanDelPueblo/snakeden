@@ -329,7 +329,7 @@ export class Watcher {
       return;
     }
     const hasJustEnded = this.ran.delete(id);
-    if (!lastRun || lastRun.succeeded) return;
+    if (!lastRun || lastRun.succeeded || lastRun.stopped) return;
     const at = Date.parse(lastRun.at);
     // The time can be when the run started, so one that took days is still news when it ends.
     if (now - at > newsMs && !hasJustEnded) return;

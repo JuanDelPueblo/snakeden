@@ -158,7 +158,10 @@ export class LiveState {
     for (const [key, value] of Object.entries(entries)) {
       if (value !== undefined) Object.assign(source.known, { [key]: value });
     }
-    if (entries.appFiles) this.sortFiles();
+    if (entries.appFiles) {
+      this.sortFiles();
+      this.offerBuilt();
+    }
     // The connection also decides whose word counts on whether a machine is online.
     if (connection || entries.machines) {
       this.set("machines", this.joinMachines());
@@ -402,6 +405,16 @@ export class LiveState {
       }
     }
     return joined as DenState[K];
+  }
+
+  private offerBuilt(): void {
+    const all = [...this.sources.values()];
+    const built = all.flatMap(({ known }) =>
+      (known.appFiles ?? []).flatMap((one) => one.built ?? []),
+    );
+    for (const { driver } of all) {
+      (driver as Partial<UpdatesDriver>).offerBuilt?.(built);
+    }
   }
 
   /** Runs once per report, because every app and every new version looks something up here. */

@@ -1,5 +1,6 @@
 import {
   type AppFiles,
+  type BuiltVersion,
   type DriverUpdate,
   gitFile,
   type Undeployed,
@@ -18,7 +19,8 @@ import type {
   OwnState,
   ReportedApp,
 } from "../../agent/protocol.ts";
-import { isImageOf } from "../../config/image.ts";
+import { isImageOf, readImage } from "../../config/image.ts";
+import { newestTag } from "../../config/source.ts";
 import { ownChanges } from "./own.ts";
 import { describeSchedule } from "../../config/schedule-words.ts";
 
@@ -169,10 +171,12 @@ function describeFiles(place: Place, app: ReportedApp): AppFiles | undefined {
   const { files = [], deployed, services } = app;
   if (files.length === 0) return undefined;
   const undeployed = undeployedOf(place, app);
+  const built = builtOf(place, app);
   return {
     appId: appIdOf(place, app),
     files: files.map(({ path }) => fileOf(place, app, path)),
     ...(undeployed && { undeployed }),
+    ...(built.length > 0 && { built }),
     ...(deployed && {
       runs: deployed.commit,
       images: Object.fromEntries(
@@ -180,6 +184,48 @@ function describeFiles(place: Place, app: ReportedApp): AppFiles | undefined {
       ),
     }),
   };
+}
+
+/** The versions that were built and that Git doesn't name yet. */
+function builtOf(place: Place, app: ReportedApp): BuiltVersion[] {
+  const { about, built = [], changes, services } = app;
+  // What Git has now, which can be more than what is installed.
+  const inGit = new Map(services.map(({ name, image }) => [name, image]));
+  for (const { service, to } of changes?.images ?? []) {
+    if (to) inGit.set(service, to);
+    else inGit.delete(service);
+  }
+  return built.flatMap(({ image: name, tag, commit }) => {
+    const image = `${name}:${tag}`;
+    const images = [...inGit].flatMap(([service, before]) =>
+      readImage(before).name === name && before !== image
+        ? [{ service, before, image }]
+        : [],
+    );
+    const { builds } =
+      about.jobs.find((one) => one.builds?.image === name) ?? {};
+    if (images.length === 0 || !builds) return [];
+    const isTag = builds.ref === newestTag;
+    const first = (text: string) => /\d+/.exec(readImage(text).tag ?? "")?.[0];
+    return [
+      {
+        ...{ name: about.name, file: fileOf(place, app, "compose.yaml") },
+        ...{ commit, images },
+        url: pageOf(builds, isTag ? { tag } : { commit }),
+        major: isTag && first(images[0]!.before) !== first(image),
+      },
+    ];
+  });
+}
+
+/** Only for GitHub, nobody has to guess where a version is. */
+function pageOf(
+  { repo }: { repo: string },
+  { tag, commit }: { tag?: string; commit?: string },
+): string {
+  if (!repo.startsWith("https://github.com/")) return repo;
+  const project = repo.replace(/\.git$/, "");
+  return tag ? `${project}/releases/tag/${tag}` : `${project}/commit/${commit}`;
 }
 
 function undeployedOf(place: Place, app: ReportedApp): Undeployed | undefined {
@@ -228,19 +274,30 @@ function changesOnlyVersions({
 
 function automationsOf(
   place: Place,
-  { id, about, deployed, history }: ReportedApp,
+  { id, about, deployed, history, built, jobProblems }: ReportedApp,
   { nextRuns }: AppsState,
   jobs: Job[],
 ): Automation[] {
   if (!deployed) return [];
-  return about.jobs.map(({ name, service, schedule }) => {
+  return about.jobs.map(({ name, service, schedule, source, builds }) => {
     const isOwn = (one: { app?: string; job?: string }) =>
       one.app === id && one.job === service;
     const last = history.find((one) => one.action === "job" && isOwn(one));
     const nextRunAt = nextRuns.find(isOwn)?.at;
+    const newest = built?.find(({ image }) => image === builds?.image)?.tag;
+    const problem = jobProblems?.find((one) => one.job === service)?.text;
     return {
       id: `${place.machine.id}/${id}/${service}`,
-      name: `${name} in ${about.name}`,
+      ...{ name: `${name} in ${about.name}`, shortName: name },
+      ...{ appId: appIdOf(place, { id }), canStop: true, hasLog: true },
+      ...(source && { waitsFor: source }),
+      ...(builds && {
+        builds: {
+          ...{ repo: builds.repo, ref: builds.ref },
+          ...(newest && { newest }),
+        },
+      }),
+      ...(problem && { problem }),
       running: jobs.some(
         (one) =>
           one.status === "running" && one.kind === "run-job" && isOwn(one),
@@ -249,9 +306,11 @@ function automationsOf(
       ...(nextRunAt && { nextRunAt }),
       ...(last && {
         lastRun: {
-          at: last.endedAt,
+          ...{ at: last.endedAt, startedAt: last.startedAt },
           succeeded: last.succeeded,
-          ...(!last.succeeded && { problem: last.message }),
+          ...(last.stopped
+            ? { stopped: true }
+            : !last.succeeded && { problem: last.message }),
         },
       }),
     };

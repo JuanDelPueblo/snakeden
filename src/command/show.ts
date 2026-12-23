@@ -8,6 +8,7 @@ import type {
   Operation,
   RunState,
 } from "../core/types.ts";
+import type { AutomationLog } from "../features/automations/api.ts";
 import type { KeyAnswer } from "../core/key-text.ts";
 import {
   sizeWords,
@@ -19,6 +20,7 @@ import { CommandProblem, exits } from "./den-client.ts";
 import {
   findApp,
   findMachine,
+  findOne,
   onMachine,
   type Options,
   readState,
@@ -182,22 +184,53 @@ export async function showVms(
   );
 }
 
-export async function showJobs(options: Options): Promise<number> {
+/** Lists them, or shows what the last run of one has said. */
+export async function showJobs(
+  options: Options,
+  name?: string,
+): Promise<number> {
+  if (name !== undefined) return await showJobLog(options, name);
   const { automations } = await readState(options);
   return answer(options, automations.map(jobShape), () =>
     listOr(
       "There are no automations.",
       ["AUTOMATION", "LAST RUN", "NEXT RUN"],
-      automations.map(({ id, running, lastRun, nextRunAt }) => [
+      automations.map(({ id, running, lastRun, nextRunAt, waitsFor }) => [
         id,
         running
           ? "Running now"
           : lastRun
-            ? `${lastRun.succeeded ? "Worked" : "Failed"} ${timeWords(lastRun.at)}`
+            ? `${lastRun.succeeded ? "Worked" : lastRun.stopped ? "Stopped" : "Failed"} ${timeWords(lastRun.at)}`
             : "Never",
-        nextRunAt ? timeWords(nextRunAt) : "Only by hand",
+        nextRunAt
+          ? timeWords(nextRunAt)
+          : waitsFor
+            ? "With a new version"
+            : "Only by hand",
       ]),
     ),
+  );
+}
+
+async function showJobLog(options: Options, name: string): Promise<number> {
+  const { automations } = await readState(options);
+  const { id } = findOne(automations, name, {
+    ...{ what: "automation", list: "jobs" },
+  });
+  const { lines } = await options.client.get<AutomationLog>(
+    "/api/automations/log",
+    { id },
+  );
+  return answer(options, lines, () =>
+    lines.length === 0
+      ? "It hasn't said anything yet."
+      : lines
+          .map(({ at, text }) =>
+            [at?.slice(0, 19).replace("T", " "), text]
+              .filter(Boolean)
+              .join("  "),
+          )
+          .join("\n"),
   );
 }
 

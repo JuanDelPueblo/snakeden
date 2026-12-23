@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
+  type BuiltVersion,
   type DriverUpdate,
   gitFile,
   type ProposedUpdate,
@@ -644,4 +645,90 @@ test("a path that leads somewhere else never becomes a request", async () => {
   expect(
     github.requests.slice(before).filter((one) => /x$|a$/.test(one)),
   ).toEqual([]);
+});
+
+const notes = "notes/compose.yaml";
+const built = (tag: string, before = "v1.0.0"): BuiltVersion => ({
+  ...{ name: "Notes", file: gitFile(repo, "main", notes), major: false },
+  url: `https://github.com/sam/notes/releases/tag/${tag}`,
+  commit: tag.replace(/\D/g, "").padEnd(40, "0"),
+  images: [
+    {
+      service: "app",
+      before: `local/notes:${before}`,
+      image: `local/notes:${tag}`,
+    },
+  ],
+});
+const withNotes = () =>
+  github.push("main", { [notes]: `# Mine\n${compose("local/notes:v1.0.0")}` });
+
+test("what a machine has built waits like a proposal, and gets into Git when somebody accepts it", async () => {
+  await withNotes();
+  const den = startDriver();
+  den.driver.offerBuilt!([built("v1.1.0")]);
+  const [update] = await den.until((all) => all.length > 0);
+  expect(update).toMatchObject({
+    changes: [{ service: "app", from: "v1.0.0", to: "v1.1.0" }],
+    images: { app: "local/notes:v1.1.0" },
+    hasNotes: false,
+  });
+  await den.accept(update!.id, update!.commit);
+  expect(await github.file(notes)).toBe(
+    `# Mine\n${compose("local/notes:v1.1.0")}`,
+  );
+  expect((await github.log())[0]).toBe("Update Notes to v1.1.0");
+  // Until the app runs it, it isn't over, also for the next den.
+  expect(den.state.updates).toMatchObject([{ accepted: true }]);
+  await den.end();
+  const next = startDriver();
+  await next.until(([one]) => one?.accepted === true);
+
+  // It didn't work, so the old one is back.
+  await next.driver.takeBackUpdate(update!.id, "Go back");
+  expect(await github.file(notes)).toBe(
+    `# Mine\n${compose("local/notes:v1.0.0")}`,
+  );
+  next.driver.offerBuilt!([built("v1.1.0")]);
+  await next.until(([one]) => one?.failedBefore === true);
+});
+
+test("a build is only accepted as the person saw it, and where Git still has the one before", async () => {
+  await withNotes();
+  const den = startDriver();
+  den.driver.offerBuilt!([built("v1.1.0")]);
+  const [update] = await den.until((all) => all.length > 0);
+  await expect(den.accept(update!.id, "f".repeat(40))).rejects.toThrow(
+    "has changed since you looked",
+  );
+  await github.push("main", { [notes]: compose("local/notes:v1.0.5") });
+  await expect(den.accept(update!.id, update!.commit)).rejects.toThrow(
+    "Git names another version by now",
+  );
+  expect(await github.file(notes)).toBe(compose("local/notes:v1.0.5"));
+  expect(den.state.updates).toHaveLength(1);
+  // A newer one takes its place.
+  den.driver.offerBuilt!([built("v1.2.0")]);
+  await den.until(([one]) => one?.changes[0]?.to === "v1.2.0");
+  await expect(den.accept(update!.id, update!.commit)).rejects.toThrow(
+    "has changed since you looked",
+  );
+});
+
+test("a den that ended while it wrote a build into Git finds out how it went", async () => {
+  await withNotes();
+  const den = startDriver();
+  den.driver.offerBuilt!([built("v1.1.0")]);
+  const [update] = await den.until((all) => all.length > 0);
+  // The commit gets through, but the den never hears of it.
+  github.intercept((name, go) =>
+    name.startsWith("PATCH /git/refs")
+      ? go().then(() => new Promise<Response>(() => {}))
+      : undefined,
+  );
+  void den.accept(update!.id, update!.commit).catch(() => {});
+  while (!(await github.file(notes)).includes("v1.1.0")) await Bun.sleep(5);
+  github.intercept(() => undefined);
+  const next = startDriver();
+  await next.until(([one]) => one?.accepted === true);
 });

@@ -198,11 +198,20 @@ export async function changeVm(
   return (await carryOut(options, "/api/vms/action", { id, action })).code;
 }
 
-export async function runJob(options: Options, name: string): Promise<number> {
+export async function runJob(
+  options: Options,
+  name: string,
+  { stops = false } = {},
+): Promise<number> {
   const { automations } = await readToChange(options, name);
   const { id } = findOne(automations, name, {
     ...{ what: "automation", list: "jobs" },
   });
+  if (stops) {
+    await options.client.post("/api/automations/stop", { id });
+    options.terminal.out("It's stopped.");
+    return 0;
+  }
   return (await carryOut(options, "/api/automations/run", { id })).code;
 }
 
