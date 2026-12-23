@@ -101,6 +101,18 @@ RUN set -eux; \
     go build -tags libsqlite3 -ldflags '-s -w' -o /out/usr/libexec/incus/ ./cmd/incusd; \
     go build -tags libsqlite3 -ldflags '-s -w' -o /out/usr/bin/ ./cmd/incus
 
+# SnakeDen's own program. It has to be there before a machine has joined a den.
+FROM docker.io/oven/bun:1.5.0-debian@sha256:5093ee12bc622d7a9bff71ead39a6f248e68d4161646ed6a208daa9464464709 AS program
+WORKDIR /app
+COPY package.json tsconfig.json ./
+COPY scripts ./scripts
+COPY src ./src
+RUN set -eux; \
+    bun scripts/build-agent.ts --only x64; \
+    mkdir --parents /out/usr/lib/snakeden; \
+    gunzip --stdout dist/agent/snakeden-x64.gz > /out/usr/lib/snakeden/snakeden; \
+    chmod 755 /out/usr/lib/snakeden/snakeden
+
 FROM ${BASE}
 # Docker's packages for version 10 only run on x86-64-v3, so these are the ones
 # for version 9. They hold the same programs, built for older processors too.
@@ -126,6 +138,7 @@ RUN set -eux; \
     dnf clean all
 COPY --from=zfs /out/ /
 COPY --from=incus /out/ /
+COPY --from=program /out/ /
 COPY image/root/ /
 RUN set -eux; \
     kernel="$(ls /usr/lib/modules)"; \
@@ -145,7 +158,8 @@ RUN set -eux; \
       zfs-mount.service zfs-zed.service zfs.target \
       greenboot-healthcheck.service greenboot-set-rollback-trigger.service; \
     ln --symbolic /var/lib/snakeden/bin/snakeden /usr/bin/snakeden; \
-    printf '%s\n' '/var/lib/snakeden/bin(/.*)? system_u:object_r:bin_t:s0' \
+    printf '%s\n' '/usr/lib/snakeden/snakeden system_u:object_r:bin_t:s0' \
+      '/var/lib/snakeden/bin(/.*)? system_u:object_r:bin_t:s0' \
       '/var/lib/snakeden/samba(/.*)? system_u:object_r:samba_var_t:s0' \
       >> /etc/selinux/targeted/contexts/files/file_contexts.local; \
     # When a key waits to be enrolled for Secure Boot, a new disk needs MokManager

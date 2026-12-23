@@ -68,9 +68,13 @@ if reach; then fail "A mistake in one file opens everything"; fi
 on 'rm /etc/snakeden/firewall.d/mistake.nft'
 result "Firewall closes the port of an app until a file on the machine opens it" yes
 
-say "The place for the agent"
-on 'printf "#!/bin/bash\necho \"\$1 \$(id -Z)\" > /run/snakeden/ran; exec sleep infinity\n" > /var/lib/snakeden/bin/snakeden && chmod 700 /usr/bin/snakeden && systemctl start snakeden-agent && sleep 2 && systemctl is-active snakeden-agent && cat /run/snakeden/ran' | tee "$answers/agent.txt" ||
+say "The program of SnakeDen"
+on 'snakeden version; ls -lZ /usr/lib/snakeden/snakeden /var/lib/snakeden/bin/snakeden; systemctl is-active snakeden-agent' 2>&1 | tee "$answers/program.txt" || true
+[ "$(grep -c ':bin_t:' "$answers/program.txt")" = 2 ] || fail "The program is missing, or has the wrong label"
+grep -qx inactive "$answers/program.txt" || fail "The agent runs on a machine that has not joined"
+on 'mv /var/lib/snakeden/bin/snakeden /var/lib/snakeden/program; touch /var/lib/snakeden/state.json; printf "#!/bin/bash\necho \"\$1 \$(id -Z)\" > /run/snakeden/ran; exec sleep infinity\n" > /var/lib/snakeden/bin/snakeden && chmod 700 /usr/bin/snakeden && systemctl start snakeden-agent && sleep 2 && systemctl is-active snakeden-agent && cat /run/snakeden/ran' | tee "$answers/agent.txt" ||
   { on 'ls -laZ /var/lib/snakeden/bin; journalctl -b -u snakeden-agent --no-pager'; fail "The agent cannot start"; }
+on 'systemctl stop snakeden-agent; rm /var/lib/snakeden/state.json; mv /var/lib/snakeden/program /var/lib/snakeden/bin/snakeden; restorecon /var/lib/snakeden/bin/snakeden; snakeden version > /dev/null'
 grep -q '^agent ' "$answers/agent.txt" || fail "The agent does not start as \"snakeden agent\""
 result "A program in /var/lib/snakeden/bin runs as the agent, with SELinux" "$(on getenforce)"
 

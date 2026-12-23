@@ -1,9 +1,9 @@
 [Unit]
 Description=SnakeDen on this machine
 Documentation=https://github.com/JuanDelPueblo/snakeden
-# The image holds only this place. The program from src/agent/ arrives when the
-# machine joins, and can replace itself without an update of the image.
-ConditionPathExists=/var/lib/snakeden/bin/snakeden
+# The file is there once the machine has joined a den. The program can replace
+# itself without an update of the image, so it doesn't run from /usr.
+ConditionPathExists=/var/lib/snakeden/state.json
 RequiresMountsFor=/var/lib/snakeden
 Wants=network-online.target
 After=network-online.target docker.service incus.socket

@@ -64,7 +64,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: registry.tar
-          key: image-${{ env.BASE || env.FIRST }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/test/build.sh') }}
+          key: image-${{ env.BASE || env.FIRST }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/test/build.sh', 'scripts/build-agent.ts', 'src/**') }}
       - if: steps.cache.outputs.cache-hit != 'true'
         env:
           NUMBER: ${{ github.ref == 'refs/heads/main' && needs.base.outputs.number || 'dev' }}
