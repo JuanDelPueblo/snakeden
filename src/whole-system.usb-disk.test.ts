@@ -288,7 +288,7 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
       const answer = await backUp();
       expect(answer.status).toBe("failed");
       expect(answer.problem).toStartWith(
-        'The disk "Films" was once taken away too early, and has errors outside of the backups',
+        'The disk "Films" was unplugged too early, and has errors outside of the backups',
       );
       expect(hash()).toBe(before);
       undo();
@@ -306,11 +306,9 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
         linkOf(uuid),
         (folder) => {
           const { bavail, bsize } = statfsSync(folder);
-          sh([
-            "fallocate",
-            ...["--length", `${bavail * bsize - 40_000_000}`],
-            join(folder, large),
-          ]);
+          const size = `${bavail * bsize - 40_000_000}`;
+          // exFAT has no holes, so this takes the space.
+          sh(["truncate", "--size", size, join(folder, large)]);
         },
         "rw",
       );
@@ -364,7 +362,7 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
       expect(last).toMatchObject({
         succeeded: false,
         message:
-          'This machine can\'t use the file system on the disk "Windows". It needs exFAT, ext4 or XFS. Use another disk, or add a partition with one of these to this one. What is on it can stay then.',
+          'The disk "Windows" has a file system that this machine can\'t use. Use a disk with exFAT, ext4 or XFS, or add a partition with one of these to this disk. Its other files can stay.',
       });
       const { disks } = own(await system.read());
       expect(disks.map(({ name }) => name)).toEqual(["My Films"]);

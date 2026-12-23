@@ -52,7 +52,7 @@ export class Repositories {
         ...(signal && { signal }),
         ...(onWait && { onWait }),
       });
-      await this.identify(target, restic, { mayCreate, isUrgent, folder });
+      await this.identify(target, restic, mayCreate, isUrgent);
       return { restic, close, ...(folder && { folder }) };
     } catch (error) {
       await close();
@@ -80,11 +80,8 @@ export class Repositories {
   private async identify(
     { name }: BackupTarget,
     restic: Restic,
-    {
-      mayCreate,
-      isUrgent,
-      folder,
-    }: { mayCreate: boolean; isUrgent: boolean; folder: string | undefined },
+    mayCreate: boolean,
+    isUrgent: boolean,
   ): Promise<void> {
     const { state } = this.options;
     const { repository: known } = state.target(name);
@@ -102,7 +99,7 @@ export class Repositories {
         );
       }
       if (!mayCreate) throw error;
-      id = await begin(restic, folder);
+      id = await restic.init();
     }
     if (known === id) return;
     state.updateTarget(name, {
@@ -110,28 +107,6 @@ export class Repositories {
       // Somebody has put another one there.
       ...(known && known !== id && { good: [], goodAt: undefined }),
     });
-  }
-}
-
-/** What is half made can't be used, so nothing of it stays, for example when there isn't enough space. */
-async function begin(
-  restic: Restic,
-  folder: string | undefined,
-): Promise<string> {
-  const wasEmpty = folder !== undefined && readdirSync(folder).length === 0;
-  try {
-    return await restic.init();
-  } catch (error) {
-    if (wasEmpty) {
-      try {
-        for (const name of readdirSync(folder)) {
-          rmSync(join(folder, name), { recursive: true });
-        }
-      } catch {
-        // The disk is gone, for example.
-      }
-    }
-    throw error;
   }
 }
 

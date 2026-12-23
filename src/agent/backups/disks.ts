@@ -95,7 +95,7 @@ export class Disks {
     throw new TargetProblem(
       "other",
       /unknown filesystem/i.test(error)
-        ? `This machine can't use the file system on the disk "${name}". It needs exFAT, ext4 or XFS. Use another disk, or add a partition with one of these to this one. What is on it can stay then.`
+        ? `The disk "${name}" has a file system that this machine can't use. Use a disk with exFAT, ext4 or XFS, or add a partition with one of these to this disk. Its other files can stay.`
         : `The disk "${name}" can't be opened. It may be damaged. Linux says: ${error.trim().split("\n")[0]}`,
     );
   }

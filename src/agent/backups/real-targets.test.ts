@@ -20,7 +20,14 @@ import {
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { run } from "../run.ts";
-import { Lab, password, sh, type TestDisk, until } from "./test-lab.ts";
+import {
+  hasExfat,
+  Lab,
+  password,
+  sh,
+  type TestDisk,
+  until,
+} from "./test-lab.ts";
 import type { BackupsReport } from "./types.ts";
 
 /** Real restic and rclone, and disks that go away. Needs root. */
@@ -315,7 +322,8 @@ schedule = "0 3 1 1 *"
     expect(await going).toContain("It starts again by itself.");
   });
 
-  describe("a disk", () => {
+  const kinds = ["ext4", ...(hasExfat() ? ["exfat" as const] : [])] as const;
+  describe.each(kinds)("a disk with %s", (kind) => {
     let usb: TestDisk;
     const toml = () => `
 [[backup.target]]
@@ -325,7 +333,7 @@ uuid = "${usb.uuid}"
 every = "30d"
 `;
     beforeEach(() => {
-      usb = lab.addDisk("usb", "ext4", "500M");
+      usb = lab.addDisk("usb", kind, "500M");
       lab.configure(toml());
     });
 
@@ -370,7 +378,13 @@ every = "30d"
       await lab.backups.backUp("USB disk");
       fill(150);
       const going = lab.backups.backUp("USB disk").catch(String);
-      const place = join(lab.places, usb.uuid, "snakeden", "home", "data");
+      const place = join(
+        lab.places,
+        usb.uuid.toLowerCase(),
+        "snakeden",
+        "home",
+        "data",
+      );
       const size = () =>
         existsSync(place) ? sh(["du", "-s", place]).split("\t")[0] : 0;
       await until("40 MB on the disk", () => Number(size()) >= 40_000);
@@ -409,11 +423,31 @@ every = "30d"
       ]);
       lab.plugIn(usb);
       await expect(lab.backups.backUp("USB disk")).rejects.toThrow(
-        /can't be opened|can't read the file system/,
+        /can't be opened|that this machine can't use/,
       );
       const { disk } = await targetOf();
       expect(disk).toMatchObject({ isThere: true, mayBeRemoved: false });
       expect(lab.leftovers()).toEqual([]);
+    });
+
+    test("that is full at first can be used when there is space", async () => {
+      const look = join(lab.folder, "look");
+      usb.mount(look);
+      // Enough for a beginning, but not for all of the folders.
+      writeFileSync(join(look, "space"), Buffer.alloc(500_000));
+      const film = join(look, "film");
+      Bun.spawnSync(["dd", "if=/dev/zero", `of=${film}`, "bs=1M"]);
+      rmSync(join(look, "space"));
+      sh(["umount", look]);
+      lab.plugIn(usb);
+      await expect(lab.backups.backUp("USB disk")).rejects.toThrow(
+        '"USB disk" is full. Free some space there, or keep fewer backups.',
+      );
+      expect(lab.leftovers()).toEqual([]);
+      usb.mount(look);
+      rmSync(film);
+      sh(["umount", look]);
+      expect((await lab.backups.backUp("USB disk")).succeeded).toBe(true);
     });
   });
 

@@ -135,7 +135,17 @@ An interruption is harmless at any moment. The next backup goes on with what has
 
 ### A disk that you plug in
 
-Prepare the disk once with a file system that Linux can read, for example `mkfs.ext4`. SnakeDen never formats a disk. Then plug it in. The machine mounts it, backs up, and unmounts it. Take it away when SnakeDen says so. If you take it away too early, plug it in again.
+A disk with exFAT, ext4 or XFS works as it is. Most disks for USB are sold with exFAT. SnakeDen never formats a disk, and other files on it stay as they are. The backups only use the folder `snakeden/<machine>`, or the one in `path`. Owners, rights, links and all names of files are stored in the files of restic, so they also come back from exFAT, which can't hold them itself.
+
+Plug the disk in. The machine mounts it, backs up, and unmounts it. Take it away when SnakeDen says so. If you take it away too early, plug it in again, and the backup starts again.
+
+An exFAT disk that was taken away too early has a note about that on it. The machine then checks the file system before it uses the disk. It only repairs errors in the folders with backups, where a file can be half written. If other files on the disk have errors, it changes nothing and asks you to repair the disk. On Windows, open the properties of the disk, and choose "Check" under Tools. On a Mac, use "First Aid" in Disk Utility.
+
+Another format, such as NTFS, needs a change first. There are three ways:
+
+- Use another disk.
+- Keep the files on the disk, and add a partition with exFAT next to them. On Windows, open Disk Management, choose "Shrink Volume" for the partition that is there, and then "New Simple Volume" with exFAT in the space that this frees.
+- Copy the files to another place, format the disk with exFAT, and copy them back. This deletes everything that is still on the disk.
 
 ### Disks of VMs
 

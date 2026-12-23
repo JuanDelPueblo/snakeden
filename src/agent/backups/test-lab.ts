@@ -65,13 +65,23 @@ export function resticOf(repository: string): number {
   throw new Error(`${found.length} programs work with ${repository}.`);
 }
 
+type FileSystem = "btrfs" | "ext4" | "exfat";
+
+/** Not every Linux can use exFAT. */
+export const hasExfat = () =>
+  Bun.which("mkfs.exfat") !== null &&
+  Bun.which("fsck.exfat") !== null &&
+  (/\texfat$/m.test(readFileSync("/proc/filesystems", "utf8")) ||
+    (Bun.which("modprobe") !== null &&
+      Bun.spawnSync(["modprobe", "exfat"]).exitCode === 0));
+
 /** A disk in a file, for tests as root. */
 export class TestDisk {
   readonly file: string;
   readonly device: string;
   readonly uuid: string;
 
-  constructor(file: string, make?: { type: "btrfs" | "ext4"; size: string }) {
+  constructor(file: string, make?: { type: FileSystem; size: string }) {
     this.file = file;
     if (make) {
       sh(["truncate", "--size", make.size, file]);
@@ -150,7 +160,7 @@ export class Lab {
     this.backups = this.start();
   }
 
-  addDisk(name: string, type: "btrfs" | "ext4", size: string): TestDisk {
+  addDisk(name: string, type: FileSystem, size: string): TestDisk {
     const file = join(this.folder, `${name}.img`);
     const disk = new TestDisk(file, { type, size });
     this.disks.push(disk);

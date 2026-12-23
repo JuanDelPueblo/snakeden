@@ -220,4 +220,5 @@ test("without any backups, the page says so and offers them", async ({
   await page.getByRole("link", { name: "Set up backups" }).click();
   await page.getByText("USB disk", { exact: true }).click();
   await expect(page.getByText("Plug the disk into Attic")).toBeVisible();
+  await expect(page.getByText("exFAT, ext4 and XFS work")).toBeVisible();
 });

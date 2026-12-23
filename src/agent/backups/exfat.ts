@@ -10,7 +10,7 @@ const longestMs = 6 * 3_600_000;
 /**
  * exFAT has no journal. When a disk was pulled out, it can take space for free that has files in it, and
  * the next one to write there destroys them. It keeps a note about that itself, so only then this looks
- * for errors. In the folder of the backups, they are from the backup that was interrupted, and nobody
+ * for errors. In the folders of backups, they are from the backup that was interrupted, and nobody
  * needs those files. Everything else on the disk belongs to somebody, who has to decide.
  */
 export async function tidyExfat(
@@ -36,14 +36,17 @@ export async function tidyExfat(
   if (code === 127) return;
   const isOwn = (line: string) => {
     const [, path = ""] = errorIn.exec(line) ?? [];
-    return `${path}/`.startsWith(`/${ownFolder}/`);
+    // Other machines can have theirs next to it.
+    return ["snakeden", ownFolder].some((one) =>
+      `${path}/`.startsWith(`/${one}/`),
+    );
   };
   const foreign = errors.find((line) => !isOwn(line));
   if (foreign !== undefined) {
     const [, path] = errorIn.exec(foreign) ?? [];
     throw new TargetProblem(
       "other",
-      `The disk "${name}" was once taken away too early, and has errors outside of the backups${path ? `, for example in ${path.slice(1)}` : ""}. Let a computer with Windows or macOS repair it. Then plug it in here again.`,
+      `The disk "${name}" was unplugged too early, and has errors outside of the backups${path ? `, for example in ${path.slice(1)}` : ""}. Repair it on a computer with Windows or macOS, then plug it in here again.`,
     );
   }
   if (code === 0 || (code === 4 && errors.length > 0)) {
@@ -54,7 +57,7 @@ export async function tidyExfat(
   }
   throw new TargetProblem(
     "other",
-    `The disk "${name}" was taken away too early, and can't be repaired here. It may be broken. Let a computer with Windows or macOS check it.${errors[0] ? ` The check says: ${errors.at(-1)}` : ""}`,
+    `The disk "${name}" was unplugged too early, and can't be repaired here. Check it on a computer with Windows or macOS.${errors[0] ? ` The check says: ${errors.at(-1)}` : ""}`,
   );
 }
 

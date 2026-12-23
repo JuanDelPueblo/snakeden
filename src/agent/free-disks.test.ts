@@ -33,3 +33,29 @@ test("only what somebody has plugged in and nothing uses is offered", async () =
     { uuid: "aaaa-6666", name: "Disk without a name", sizeBytes: 1000 },
   ]);
 });
+
+test("a disk on USB is offered whatever the computer says about its port", async () => {
+  const disks = await read([
+    {
+      ...{ model: "Portable HDD", hotplug: false, rm: false, tran: "usb" },
+      children: [
+        part({
+          ...{ uuid: "67E3-17ED", fstype: "vfat", label: "EFI" },
+          ...{ parttype: "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" },
+        }),
+        part({
+          ...{ uuid: "1234-ABCD", fstype: "exfat", label: "My Films" },
+          ...{ hotplug: false, rm: false, tran: null },
+        }),
+        part({ uuid: "0123456789ABCDEF", fstype: "ntfs", hotplug: false }),
+      ],
+    },
+    {
+      ...{ model: "Built in", hotplug: false, rm: false, tran: "sata" },
+      children: [part({ uuid: "bbbb-1111", hotplug: false })],
+    },
+  ]);
+  expect(disks).toEqual([
+    { uuid: "1234-ABCD", name: "My Films", sizeBytes: 4e12 },
+  ]);
+});
