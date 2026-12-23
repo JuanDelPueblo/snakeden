@@ -5,7 +5,7 @@ import {
   readApp,
   secretsFile,
 } from "./app.ts";
-import type { Build, Job, Owner } from "./app-settings.ts";
+import { type Build, type Job, jobIdOf, type Owner } from "./app-settings.ts";
 import { checkReadApp } from "./check-app.ts";
 import { checkNextTo } from "./check-repo.ts";
 import type { Files } from "./files.ts";
@@ -21,10 +21,17 @@ export type About = Identity & {
   /** Whether a new version waits for a person. */
   updates: "ask" | "auto";
   /** What it does now and then, builds among them. */
-  jobs: (Job & {
-    /** Set for a build. */
-    builds?: { image: string } & Source;
-  })[];
+  jobs: AboutJob[];
+};
+/** `service` is the name that the machine knows it by, also where no service has that name. */
+type AboutJob = Pick<
+  Job,
+  "name" | "service" | "schedule" | "source" | "isOff"
+> & {
+  /** Set for a build. */
+  builds?: { image: string } & Source;
+  /** Set for one that runs a command in the container of a part of the app. */
+  runs?: { in: string; command: string; user?: string };
 };
 
 /** What a machine needs to know about an app before it deploys it. */
@@ -89,7 +96,7 @@ export function planApp({
   return {
     about: {
       ...{ ...identify(app), updates },
-      jobs: [...jobs, ...builds.map(jobOf)],
+      jobs: [...jobs.map(aboutJob), ...builds.map(jobOf)],
     },
     problems: problems
       .filter(({ level }) => level === "error")
@@ -104,11 +111,26 @@ export function planApp({
   };
 }
 
-const jobOf = ({ name, image, source, schedule, isByHand }: Build) => ({
-  ...{ name, service: buildIdOf(image) },
+function aboutJob(job: Job): AboutJob {
+  const { command, user, service, ...rest } = job;
+  return {
+    ...{ ...rest, service: jobIdOf(job) },
+    ...(command !== undefined && {
+      runs: { in: service, command, ...(user && { user }) },
+    }),
+  };
+}
+
+const jobOf = (build: Build): AboutJob => ({
+  ...{ name: build.name, service: buildIdOf(build.image) },
+  ...whenOf(build),
+  builds: { image: build.image, ...build.source },
+});
+
+const whenOf = ({ schedule, source, isByHand, isOff }: Build) => ({
   ...(schedule && { schedule }),
   ...(!schedule && !isByHand && { source }),
-  builds: { image, ...source },
+  ...(isOff && { isOff }),
 });
 
 function recipientsIn(sopsYaml: string | undefined, { folder }: App) {

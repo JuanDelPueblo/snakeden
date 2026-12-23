@@ -131,6 +131,19 @@ export type AppAction =
   | "restore"
   | "job";
 
+/**
+ * The newest results, and the last run of each automation, however long ago it was. One that runs every
+ * few minutes would otherwise push all others out.
+ */
+export function newestOf(history: AppResult[], count: number): AppResult[] {
+  const seen = new Set<string>();
+  return history.filter(({ action, job }, i) => {
+    const isLastRun = action === "job" && job && !seen.has(job);
+    if (isLastRun) seen.add(job);
+    return i < count || isLastRun;
+  });
+}
+
 /** How a change ended. The machine remembers the last ones of each app. */
 export type AppResult = {
   id: string;
@@ -206,6 +219,8 @@ export type AppReport = {
   }[];
   /** Why the repo that an automation waits for couldn't be asked. */
   jobProblems?: { job: string; text: string }[];
+  /** Since when some of its automations are there. What was before is about another one. */
+  jobsSince?: { job: string; at: string }[];
 };
 
 export type ServiceReport = {
