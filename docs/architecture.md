@@ -152,17 +152,18 @@ Ids travel in the body or the query because they contain a slash.
 
 The den reads its settings from environment variables. It knows its machines from its database, because each of them joins.
 
-| Variable                                | Meaning                                                                                                                                            |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DEN_URL`                               | The address that people open, for example `https://den.example.com`. It must use HTTPS, except on `localhost`.                                     |
-| `DEN_PASSWORD`                          | The login password, at least 12 characters                                                                                                         |
-| `DEN_SESSION_KEY`                       | At least 32 random characters. Signs sessions.                                                                                                     |
-| `DEN_DATA`                              | The folder for the database and keys. Default `/data`. With `SAMPLE`, the den uses the folder `sample` in it.                                      |
-| `PORT`                                  | The port to listen on. Default `4400`.                                                                                                             |
-| `NTFY_URL`, `NTFY_TOKEN`, `NTFY_TOPICS` | The ntfy server, a read-only token and the topics to follow, separated by commas                                                                   |
-| `GITHUB_REPO`, `GITHUB_TOKEN`           | The repository with the config of the apps, as `owner/name`, and a fine-grained token for it. See [New versions from Git](#new-versions-from-git). |
-| `GITHUB_BOT`                            | The account of the bot that proposes new versions. Default `renovate[bot]`.                                                                        |
-| `GITHUB_MACHINES_TOKEN`                 | Another fine-grained token for the repository, with only Contents (read). Every machine gets it. Leave it out if the repository is public.         |
+| Variable                      | Meaning                                                                                                                                            |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DEN_URL`                     | The address that people open, for example `https://den.example.com`. It must use HTTPS, except on `localhost`.                                     |
+| `DEN_PASSWORD`                | The login password, at least 12 characters                                                                                                         |
+| `DEN_SESSION_KEY`             | At least 32 random characters. Signs sessions.                                                                                                     |
+| `DEN_DATA`                    | The folder for the database and keys. Default `/data`. With `SAMPLE`, the den uses the folder `sample` in it.                                      |
+| `PORT`                        | The port to listen on. Default `4400`.                                                                                                             |
+| `NTFY_URL`, `NTFY_TOKEN`      | The ntfy server, and a token that can read                                                                                                         |
+| `NTFY_TOPICS`                 | The topics to begin with, separated by commas. It counts only until the den has a list of its own, see [Topics](#topics).                          |
+| `GITHUB_REPO`, `GITHUB_TOKEN` | The repository with the config of the apps, as `owner/name`, and a fine-grained token for it. See [New versions from Git](#new-versions-from-git). |
+| `GITHUB_BOT`                  | The account of the bot that proposes new versions. Default `renovate[bot]`.                                                                        |
+| `GITHUB_MACHINES_TOKEN`       | Another fine-grained token for the repository, with only Contents (read). Every machine gets it. Leave it out if the repository is public.         |
 
 A [home den](home-den.md) needs `DEN_URL` and these two, and none of the others but `DEN_DATA` and `PORT`. The main den writes them into the config repo.
 
@@ -181,7 +182,7 @@ Keep these things in mind:
 
 - The den needs a host name of its own and a reverse proxy with HTTPS.
 - The image runs as user 1000. If you choose another one with `user`, the volume at `/data` must belong to that user.
-- The user in ntfy needs access to every topic in `NTFY_TOPICS`, because ntfy refuses all of them otherwise.
+- The user of `NTFY_TOKEN` needs read access to every topic that SnakeDen follows. A topic without it is left out, with an alert.
 - If GitHub or ntfy can only be reached through something with a certificate from an authority of your own, mount the certificate of that authority and set `NODE_EXTRA_CA_CERTS` to its path.
 
 ## Security
@@ -435,9 +436,26 @@ A full disk stops the inbox and the queue. When the den can't save news because 
 
 Messages from before the den first followed a topic are marked as read and not sent to devices.
 
+ntfy refuses the whole connection when one topic isn't allowed or has a name that it can't have, and doesn't say which. The den then asks about the topics by halves (`GET /<topics>/auth`), because ntfy allows only few requests: 60, and then one every five seconds. It follows the others, and shows an alert for the one that is left out. Every two minutes it asks about up to three of those that the token may not read. When a topic is back, the den continues it from where it stopped, although the other topics are further by then. The column `behind` in `ntfy_topics` has that place. A new topic begins with everything that ntfy still has, and that counts as old.
+
 Priority 5 is critical, 4 is a warning, and 1 and 2 make no sound. When someone clears a message, its entry is marked as read. When someone deletes it, its entry disappears. A notification that is already on a device stays there, because closing it needs a push that shows nothing, and browsers withdraw the permission from sites that send those. Action buttons of the type `view` become links. The other types are left out, because they make the browser send requests to other systems.
 
 The emoji short codes come from [gemoji](https://github.com/github/gemoji) (MIT licence, Copyright (c) 2019 GitHub, Inc.), as in ntfy.
+
+### Topics
+
+"Messages from ntfy" in Settings adds and removes topics, and the den makes a new connection at once. A topic is only added when ntfy answers and lets the den read it. The list is in the table `followed_topics` of the database.
+
+`NTFY_TOPICS` is only the start. The den takes it over once, when it has no list of its own yet. From then on, or from the first topic that you add in the app, it doesn't look at the variable again: changing or removing it does nothing.
+
+"Send test message" writes to the topic with the token of the den. A token that can only read is the better choice, and then the app shows how another app sends to the topic instead.
+
+A [home den](home-den.md) follows no topics, because the main den does that already.
+
+Two other places for the list were rejected:
+
+- **The config repo.** Each change would be a commit and a restart of the den, and a den without GitHub couldn't change anything. The switches for notifications, the devices and the inbox are in the database too, so all of them come back together from one backup. A den that starts without a backup begins with `NTFY_TOPICS`.
+- **Both, with the variable always counting.** Then the app couldn't remove a topic that is in the variable, and would have to explain why. Taking over only what changes in it would delete or bring back topics that nobody has touched in the app.
 
 ### Sending to devices
 
@@ -457,6 +475,10 @@ The den sends requests to an address that a browser names. So that nobody can po
 | `POST /api/notifications/read-all`              | `{ source? }`, marks all entries as read, or those of one source                              |
 | `GET /api/notifications/sources`                | Every `NotificationSource`                                                                    |
 | `POST /api/notifications/sources`               | `{ id, push }`, answers with every `NotificationSource`                                       |
+| `GET /api/notifications/topics`                 | `TopicSettings`                                                                               |
+| `POST /api/notifications/topics`                | `{ name }`, follows a topic if ntfy allows it, and answers with the `TopicSettings`           |
+| `POST /api/notifications/topics/remove`         | `{ name }`, answers with the `TopicSettings`                                                  |
+| `POST /api/notifications/topics/test`           | `{ name }`, sends a message to the topic. `{ isSent: false }` when the token can only read    |
 | `GET /api/notifications/key`                    | `{ key }`, the `applicationServerKey` for the browser                                         |
 | `GET /api/notifications/devices`                | Every `PushDevice`                                                                            |
 | `POST /api/notifications/devices`               | A `NewDevice`, adds or refreshes it and answers with the `PushDevice`                         |
@@ -490,7 +512,8 @@ When a new version changes the tables, it first writes `backup/snakeden-before-u
 2. Delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`.
 3. Copy `backup/snakeden-before-update.sqlite` to `snakeden.sqlite`.
 4. Give the copy to the user of the den: `chown 1000:1000 snakeden.sqlite`. Otherwise it belongs to root, and the den can't start.
-5. Start the older version.
+5. If the den uses ntfy, check that `NTFY_TOPICS` names the topics to follow. A version that has no "Messages from ntfy" in Settings doesn't start without it.
+6. Start the older version.
 
 The history and the notifications from after the update are lost. The daily backup may already have the new tables, so it does not help here.
 

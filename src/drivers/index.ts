@@ -1,7 +1,12 @@
 import type { Database } from "bun:sqlite";
 import { dirname, join } from "node:path";
 import type { Den } from "../core/den.ts";
-import type { DescribeImage, Driver, TopicEvent } from "../core/drivers.ts";
+import type {
+  DescribeImage,
+  Driver,
+  TopicEvent,
+  TopicsDriver,
+} from "../core/drivers.ts";
 import type { Api } from "../core/http.ts";
 import type { MachineCare } from "../core/machine-care.ts";
 import { MachineList } from "../core/machine-list.ts";
@@ -22,8 +27,8 @@ export type Systems = {
   door?: MachineDoor;
   /** Asks registries about images. */
   describeImage: DescribeImage;
-  /** The topics whose messages arrive through `receive`. */
-  topics?: string[];
+  /** The one of `drivers` whose messages arrive through `receive`, and the topics from the settings. */
+  messages?: { driver: TopicsDriver; topics: string[] };
   /** The config repo, as "owner/name". */
   repo?: string;
   /** The pretend one of the sample system. */
@@ -44,6 +49,10 @@ export function connectSystems(
 
   const { ntfy, github, home } = settings;
   const machines = new MachineList();
+  const messages = ntfy && {
+    driver: ntfyDriver({ ...ntfy, database, deliver: receive }),
+    topics: ntfy.topics,
+  };
   return {
     machines,
     ...machineCare({
@@ -66,9 +75,9 @@ export function connectSystems(
     }),
     drivers: [
       ...(github ? [githubDriver({ ...github, database })] : []),
-      ...(ntfy ? [ntfyDriver({ ...ntfy, database, deliver: receive })] : []),
+      ...(messages ? [messages.driver] : []),
     ],
     describeImage: describeImages(),
-    topics: ntfy?.topics,
+    messages,
   };
 }
