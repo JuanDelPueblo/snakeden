@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import type { Access, RepoAccess } from "./access.ts";
 import { type AgeKey, keyFileIn } from "./age-key.ts";
 import { Connection, type ConnectionOptions } from "./connection.ts";
@@ -124,6 +125,11 @@ export async function runAgent(
   });
 
   mkdirSync(runtimeFolder, { recursive: true, mode: 0o700 });
+  // A kill in the wrong moment leaves a secret there, which only root can read.
+  for (const name of readdirSync(runtimeFolder)) {
+    if (!name.startsWith("seal-")) continue;
+    rmSync(join(runtimeFolder, name), { recursive: true, force: true });
+  }
   const local = startLocalServer(runtimeFolder, { apps, requests });
   const ready = apps
     .start(signal)

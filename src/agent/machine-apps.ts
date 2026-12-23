@@ -60,6 +60,7 @@ export class MachineApps {
   private apps: AppReport[] = [];
   private main: Main | undefined;
   private checkedAt: string | undefined;
+  private isStarting = false;
   /** Why Git can't be read. */
   private gitProblem: string | undefined;
   private isOtherRepo = false;
@@ -80,10 +81,12 @@ export class MachineApps {
     const access = this.options.access.repo();
     try {
       if (access) await this.use(access);
-    } finally {
-      this.isStarted = true;
-      this.tellSoon();
+    } catch (error) {
+      // The clock tries again.
+      console.error("Couldn't start to look after the apps:", error);
     }
+    this.isStarted = true;
+    this.tellSoon();
     const clock = setInterval(
       () => void this.look(),
       this.timing.fetchMs + Math.random() * 1000,
@@ -143,7 +146,9 @@ export class MachineApps {
     const problem = this.isOtherRepo
       ? 'SnakeDen names another config repo than the one of this machine. If that\'s right, run "sudo snakeden repo" with the new address on the machine.'
       : !this.engine
-        ? "This machine doesn't know the config repo yet."
+        ? this.options.access.repo()
+          ? "SnakeDen's program on this machine can't look after the apps. Its log has the details."
+          : "This machine doesn't know the config repo yet."
         : this.gitProblem;
     const secretsKey = this.options.seal().publicKey;
     const recipients = this.main?.recipients;
@@ -260,6 +265,15 @@ export class MachineApps {
   }
 
   private async use(access: RepoAccess): Promise<void> {
+    this.isStarting = true;
+    try {
+      await this.startEngine(access);
+    } finally {
+      this.isStarting = false;
+    }
+  }
+
+  private async startEngine(access: RepoAccess): Promise<void> {
     const engine = this.options.makeEngine(access);
     this.stopWatching.abort();
     this.recovered = await engine.recover();
@@ -282,6 +296,12 @@ export class MachineApps {
 
   /** A look at Git that nobody waits for. */
   private async look(): Promise<void> {
+    const access = this.options.access.repo();
+    if (!this.engine && access && !this.isStarting) {
+      await this.use(access).catch((error) =>
+        console.error("Couldn't start to look after the apps:", error),
+      );
+    }
     if (!this.engine) return;
     await this.check().catch((error) => {
       if (!(error instanceof AgentProblem)) console.error(error);

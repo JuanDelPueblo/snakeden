@@ -343,6 +343,15 @@ export class Link {
     // The way of a message takes a moment, and dates that move with each report would only make noise.
     const apart = Date.now() - Date.parse(report.now);
     if (Math.abs(apart - this.clockMs) > 5000) this.clockMs = apart;
+    if (this.apps && this.report && this.report.bootId !== report.bootId) {
+      // The machine has restarted, so what it said about them before isn't true anymore.
+      const starting = this.apps.apps.map((app) =>
+        app.deployed && !app.stopped && app.state !== "missing"
+          ? { ...app, state: "starting" as const }
+          : app,
+      );
+      this.apps = { ...this.apps, apps: starting };
+    }
     this.report = tidy(report, this.clockMs);
     this.isReady = true;
     this.tell("report");
