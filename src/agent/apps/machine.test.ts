@@ -14,31 +14,42 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(folder, { recursive: true }));
 
-test("opens the ports of an app, and only asks the firewall when they change", async () => {
+test("lets in and out what an app may, and only asks the firewall when that changes", async () => {
   const commands: string[] = [];
   let code = 0;
   const firewall = createFirewall(async (command) => {
     commands.push(command.join(" "));
     return { code, out: "", error: "" };
   }, folder);
-  const ports = [
-    { from: 53, to: 53, protocol: "udp" as const },
-    { from: 5000, to: 5010, protocol: "tcp" as const },
-  ];
-  await firewall.open("dns", ports);
-  await firewall.open("dns", ports);
-  expect(read(join(folder, "dns.nft"))).toBe(
-    `add rule inet snakeden allowed udp dport 53 accept
-add rule inet snakeden allowed tcp dport 5000-5010 accept
-`,
-  );
+  const rights = {
+    openings: [
+      { from: 53, to: 53, protocol: "udp" as const, address: "192.0.2.1" },
+      { from: 5000, to: 5010, protocol: "tcp" as const },
+    ],
+    waysOut: ["br-0123456789ab", 'x" accept; #'],
+  };
+  await firewall.allow("dns", rights);
+  await firewall.allow("dns", rights);
+  const udp =
+    "ct original ip daddr 192.0.2.1 meta l4proto udp ct original proto-dst 53 accept";
+  const tcp = "meta l4proto tcp ct original proto-dst 5000-5010 accept";
+  expect(read(join(folder, "dns.nft"))!.trimEnd().split("\n")).toEqual([
+    "add chain inet snakeden published",
+    "add chain inet snakeden tailnet",
+    `add rule inet snakeden allowed ${udp}`,
+    `add rule inet snakeden published ${udp}`,
+    `add rule inet snakeden allowed ${tcp}`,
+    `add rule inet snakeden published ${tcp}`,
+    'add rule inet snakeden tailnet iifname "br-0123456789ab" accept',
+  ]);
   expect(commands).toEqual(["systemctl reload snakeden-firewall.service"]);
-  await firewall.open("dns", []);
-  await firewall.open("dns", []);
+  const nothing = { openings: [], waysOut: [] };
+  await firewall.allow("dns", nothing);
+  await firewall.allow("dns", nothing);
   expect(allIn(folder)).toEqual([]);
   expect(commands).toHaveLength(2);
   code = 1;
-  await expect(firewall.open("dns", ports)).rejects.toThrow("doesn't take");
+  await expect(firewall.allow("dns", rights)).rejects.toThrow("doesn't take");
   expect(allIn(folder)).toEqual([]);
 });
 

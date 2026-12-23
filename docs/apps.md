@@ -31,7 +31,7 @@ You can move data to `apps/<app>` before the first deploy. The agent makes a sub
 The first part changes nothing. The app still runs, and any problem ends the deploy with a message.
 
 1. Get the main branch from Git, and make sure that the commit is on it. After a force push, an old commit isn't.
-2. Read the folder of the app and run the checks of the config repo.
+2. Read the folder of the app and run the checks of the config repo, also against the other apps of this machine in the same commit.
 3. Write the files next to the ones in use, and decrypt the secrets with the key of the machine.
 4. Let Compose read its file with all variables, and check the result once more.
 5. Make sure that no other container has the same name or port.
@@ -44,7 +44,7 @@ The second part is the change:
 1. Write down what is about to happen.
 2. Remove the containers of the app.
 3. Make a snapshot of its data, files and secrets.
-4. Put the new files and secrets in place, then the file for Traefik and the ports for the firewall.
+4. Put the new files and secrets in place, then the file for Traefik and the ports for the firewall. The firewall gets the ports of the machine that lead to this app, never the ones in its containers, because other apps have the same.
 5. Start the app, and wait until it's healthy.
 6. Write down that the new version has worked.
 7. Delete old snapshots and images. The five newest snapshots stay for up to 14 days, and the newest one stays however old it is. The images of the version before stay too.
@@ -164,6 +164,8 @@ sudo env "PATH=$PATH" DOCKER_TEST=1 bun test src/agent/apps/docker.test.ts
 ```
 
 They install real apps, let updates fail, and kill the process of the agent at many points. Everything that they make in Docker has a name with `dentest-`, except for the network `proxy`. With `RESTART_DOCKER="systemctl restart docker"`, they also restart Docker in the middle of a change. Don't do that on a computer whose containers you need.
+
+`src/agent/apps/firewall.test.ts` tests the firewall of the system image, with `DOCKER_TEST=firewall`. It starts a Docker of its own and plays a visitor from the internet and another machine in Tailscale.
 
 ## Why it is built this way
 

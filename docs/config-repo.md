@@ -130,19 +130,20 @@ Keep these things in mind:
 
 ## app.toml
 
-| Key              | Meaning                                                                                                                                                                                                                                      |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `updates`        | `"auto"` installs a new version as soon as its checks have passed. `"ask"` waits for you. Default `"ask"`.                                                                                                                                   |
-| `name`           | The name in SnakeDen. Without it, the label `homepage.name` counts, and then the name of the folder.                                                                                                                                         |
-| `ports`          | Ports that the firewall opens for this app, such as `["53/udp", "8000-8010/tcp"]`. Write the port in the container, not the one of the machine. `[]` keeps them closed on purpose: only devices in Tailscale reach the published ports then. |
-| `needs`          | Mount points that must be there before the app starts, such as `["/mnt/tank"]`. Without them, Docker would make an empty folder, and the app would start anew in it.                                                                         |
-| `owner`          | Who owns new folders in `APP_DATA` and `APP_CACHE`, as numbers of the user and the group, such as `"1000:1000"`. Default: [as each service needs it](#composeyaml).                                                                          |
-| `backup`         | `false` leaves the app out of the [backups](backups.md). Default `true`.                                                                                                                                                                     |
-| `provides`       | What the app does for the others of its machine: `"login"` or `"dns"`. [A login and DNS for your apps](services.md#use-another-app-for-it) explains both.                                                                                    |
-| `middleware`     | Only with `provides = "login"`, and needed there: the middleware in its `traefik.yaml` that asks for the login                                                                                                                               |
-| `[[job]]`        | Something that the app does once and then ends, see below                                                                                                                                                                                    |
-| `[[build]]`      | An image that the machine makes from the code of a project. See [Automations](automations.md#build-an-image-on-the-machine).                                                                                                                 |
-| `[secret_files]` | Who owns a file from `secrets/`, such as `"push.json" = "1000:1000"`. Default root, and only the owner can read it.                                                                                                                          |
+| Key              | Meaning                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `updates`        | `"auto"` installs a new version as soon as its checks have passed. `"ask"` waits for you. Default `"ask"`.                                                                                                                                                                                                                                                                    |
+| `name`           | The name in SnakeDen. Without it, the label `homepage.name` counts, and then the name of the folder.                                                                                                                                                                                                                                                                          |
+| `ports`          | Ports that the firewall opens for this app, such as `["53/udp", "8000-8010/tcp"]`. Write the port in the container. The firewall then opens the port of the machine that leads there, and nothing of another app: with `"8081:80"` in the Compose file, `["80/tcp"]` opens 8081. `[]` keeps them closed on purpose: only devices in Tailscale reach the published ports then. |
+| `tailscale`      | `true` lets the app reach other devices in Tailscale, see [below](#the-way-to-tailscale). Default `false`.                                                                                                                                                                                                                                                                    |
+| `needs`          | Mount points that must be there before the app starts, such as `["/mnt/tank"]`. Without them, Docker would make an empty folder, and the app would start anew in it.                                                                                                                                                                                                          |
+| `owner`          | Who owns new folders in `APP_DATA` and `APP_CACHE`, as numbers of the user and the group, such as `"1000:1000"`. Default: [as each service needs it](#composeyaml).                                                                                                                                                                                                           |
+| `backup`         | `false` leaves the app out of the [backups](backups.md). Default `true`.                                                                                                                                                                                                                                                                                                      |
+| `provides`       | What the app does for the others of its machine: `"login"` or `"dns"`. [A login and DNS for your apps](services.md#use-another-app-for-it) explains both.                                                                                                                                                                                                                     |
+| `middleware`     | Only with `provides = "login"`, and needed there: the middleware in its `traefik.yaml` that asks for the login                                                                                                                                                                                                                                                                |
+| `[[job]]`        | Something that the app does once and then ends, see below                                                                                                                                                                                                                                                                                                                     |
+| `[[build]]`      | An image that the machine makes from the code of a project. See [Automations](automations.md#build-an-image-on-the-machine).                                                                                                                                                                                                                                                  |
+| `[secret_files]` | Who owns a file from `secrets/`, such as `"push.json" = "1000:1000"`. Default root, and only the owner can read it.                                                                                                                                                                                                                                                           |
 
 A job is a service in the Compose file that doesn't start with the app:
 
@@ -161,6 +162,21 @@ schedule = "0 4 * * *"
 ```
 
 `schedule` has the five fields of cron, in the time zone of the machine: minute, hour, day, month, weekday. Without it, the job runs only when somebody presses its button. With `repo` and `ref`, it runs when a project has a new version. [Automations](automations.md) explains all of that.
+
+### The way to Tailscale
+
+An app can't reach other devices in Tailscale. To them, everything that leaves a container has the address of the machine, so an app that somebody broke into could use all that is open only over Tailscale. Devices in Tailscale can still open the app, and the app reaches the internet, your network and the names that Tailscale gives to devices.
+
+If an app needs other devices, for example Traefik with an address that leads to another machine, write `tailscale = true` in its `app.toml`. The way out is a network that only this app has. A service that is in `proxy` too needs `gw_priority`, or Docker could send everything through `proxy`:
+
+```yaml
+networks:
+  default:
+    gw_priority: 1
+  proxy: {}
+```
+
+An app with `network_mode: host` reaches every device in any case. The checks warn about it until `tailscale = true` says that this is right.
 
 ## traefik.yaml
 
@@ -325,7 +341,8 @@ The agent runs the same checks again before it changes an app, and refuses one w
 - `volumes_from`, and `container:` in `network_mode`, `pid` or `ipc`, because they lead to other apps
 - a mount of `./` or `${APP_SECRETS}` without `:ro`, and a file from `${APP_DATA}` that Compose itself would read
 - folders of SnakeDen and other apps, and paths with `..`
-- a published port that isn't in `ports`, and one in `ports` that no service publishes
+- a published port whose port in the container isn't in `ports`, and one in `ports` that no service publishes
+- a service in `proxy` without a first way out of its own, for an app with `tailscale = true`
 - a file, a secret or a variable that the app uses and that isn't there
 - secrets that aren't encrypted, or that are encrypted for another machine
 - `include`, `extends`, profiles other than `job`, and networks from elsewhere, because the checks can't see behind them

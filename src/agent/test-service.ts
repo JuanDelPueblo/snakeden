@@ -132,14 +132,14 @@ const options: Partial<EngineOptions> =
           command[0] === "sync"
             ? { code: 0, out: "", error: "" }
             : await (isMoved ? runGit : run)(command, options),
-        firewall: { open: async () => {} },
+        firewall: { allow: async () => {} },
         // Nothing listens there.
         traefik: { host: "127.0.0.1", port: 9 },
         timing: { limitMs: 50, crashingMs: -1, everyMs: 5, steadyMs: 0 },
       }
     : {
         socket: process.env.REAL_DOCKER,
-        firewall: { open: async () => {} },
+        firewall: { allow: async () => {} },
         timing: { crashingMs: 3000 },
       };
 

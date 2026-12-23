@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
+import { planApp } from "../../config/plan.ts";
 import {
   homeFiles,
   homeUrlOf,
   imageIn,
   siteBelow,
   withImage,
+  withWayOut,
 } from "./files.ts";
 
 const image = "ghcr.io/example/snakeden:1.2.3@sha256:" + "a".repeat(64);
@@ -26,7 +28,7 @@ test("the files are complete, and have no secret", () => {
     },
   });
   expect(Bun.TOML.parse(files["app.toml"]!)).toEqual({
-    ...{ updates: "ask", owner: "1000:1000" },
+    ...{ updates: "ask", owner: "1000:1000", tailscale: true },
   });
   const { http } = Bun.YAML.parse(files["traefik.yaml"]!) as {
     http: { routers: Record<string, { rule: string; middlewares: string[] }> };
@@ -49,8 +51,8 @@ test("a den at the top of a domain would share its login with other sites", () =
 
 test("a new version changes one line, whatever else somebody has written there", () => {
   const before = files["compose.yaml"]!.replace(
-    "    networks: [proxy]",
-    "    networks: [proxy]\n    cpus: 2 # Slow machine",
+    "    labels:",
+    "    cpus: 2 # Slow machine\n    labels:",
   );
   const after = withImage(before, "ghcr.io/example/snakeden:1.3.0");
   expect(imageIn(after)).toBe("ghcr.io/example/snakeden:1.3.0");
@@ -58,4 +60,30 @@ test("a new version changes one line, whatever else somebody has written there",
   const other = "services:\n  web:\n    image: wiki:1.0.0\n";
   expect(withImage(other, image)).toBe(other);
   expect(imageIn(other)).toBeUndefined();
+});
+
+test("a home den from before still gets to the main den", () => {
+  const now = files["compose.yaml"]!;
+  const networks = "networks: { default: { gw_priority: 1 }, proxy: {} }";
+  const compose = now.replace(networks, "networks: [proxy]");
+  const settings = 'updates = "ask"\n';
+  const after = withWayOut({ compose, settings });
+  expect(after).toEqual({
+    compose: now,
+    settings: 'tailscale = true\nupdates = "ask"\n',
+  });
+  expect(withWayOut(after)).toEqual(after);
+  const before = new Map([
+    ["compose.yaml", after.compose],
+    ["app.toml", after.settings],
+  ]);
+  const { problems } = planApp({
+    ...{ app: "home-den", machine: "home", files: before },
+  });
+  expect(problems.filter((one) => /Tailscale|gw_/.test(one))).toEqual([]);
+  // Somebody's own networks stay, and nothing asks for what they can't do.
+  const own = now.replace(networks, "networks: [proxy, mine]");
+  expect(withWayOut({ compose: own, settings })).toEqual({
+    ...{ compose: own, settings },
+  });
 });

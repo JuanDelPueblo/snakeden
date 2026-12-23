@@ -1,6 +1,7 @@
 # Shares of the folder tank/media, which an app uses too. Source this after lib.sh.
 smb() { smbclient --max-protocol=SMB3 --user "alice%$smb_password" "//$VM_HOST/media" --command "$1"; }
-open_port() { on "echo 'add rule inet snakeden allowed tcp dport $1 accept' > /etc/snakeden/firewall.d/$1.nft; systemctl reload snakeden-firewall"; }
+# For a program of the machine and for a container, whichever it is.
+open_port() { on "{ echo 'add rule inet snakeden allowed tcp dport $1 accept'; echo 'add rule inet snakeden published meta l4proto tcp ct original proto-dst $1 accept'; } > /etc/snakeden/firewall.d/$1.nft; systemctl reload snakeden-firewall"; }
 
 make_shares() {
   say "Share a folder that an app uses"

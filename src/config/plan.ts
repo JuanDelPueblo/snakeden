@@ -7,6 +7,7 @@ import {
 } from "./app.ts";
 import type { Build, Job, Owner } from "./app-settings.ts";
 import { checkReadApp } from "./check-app.ts";
+import { checkNextTo } from "./check-repo.ts";
 import type { Files } from "./files.ts";
 import { type Identity, identify } from "./identity.ts";
 import { readMachine, rightsOf } from "./machine.ts";
@@ -51,6 +52,7 @@ export function planApp({
   app: name,
   machine,
   files,
+  others,
   machineToml = "",
   sopsYaml,
 }: {
@@ -58,6 +60,8 @@ export function planApp({
   machine: string;
   /** The text of each file in the folder of the app, by its path there. */
   files: Files;
+  /** The files of the other apps of the machine, by their names. Without them, nobody compares. */
+  others?: ReadonlyMap<string, Files>;
   /** From the same commit, when the repo has them. */
   machineToml?: string;
   sopsYaml?: string;
@@ -74,6 +78,12 @@ export function planApp({
       recipients: recipientsIn(sopsYaml, app),
     }),
   );
+  if (others) {
+    const neighbours = [...others].map(
+      ([other, files]) => readApp(`${machine}/${other}`, files).app,
+    );
+    problems.push(...checkNextTo(app, neighbours, settings));
+  }
   const { updates, jobs, needs, ports, secretFiles, owner, builds } =
     app.settings;
   return {

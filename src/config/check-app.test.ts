@@ -223,8 +223,15 @@ test("a port of the machine is open on purpose", () => {
     "open for nothing",
   );
   expect(
-    inCompose("network_mode: host", "", { "app.toml": 'ports = ["53/udp"]' }),
+    inCompose("network_mode: host", "", {
+      "app.toml": 'ports = ["53/udp"]\ntailscale = true',
+    }),
   ).toEqual([]);
+  // Whoever writes the number of the machine learns which one counts.
+  const mixedUp = { "app.toml": 'ports = ["8053/udp"]' };
+  expect(inCompose(service, "", mixedUp)[0]).toBe(
+    'compose.yaml:4 ports in app.toml has the number that visitors use. Write the one in the container there, ports = ["53/udp"]. The firewall then opens 8053/udp of the machine, and nothing else.',
+  );
 });
 
 test("ports are written in full", () => {
@@ -309,7 +316,7 @@ test("an app waits for the pools that it uses", () => {
 test("app.toml has only settings that exist", () => {
   const settings = (text: string) => inCompose("", "", { "app.toml": text });
   expect(settings('update = "auto"')).toEqual([
-    'app.toml "update" isn\'t a setting here. Remove it, or check the spelling. The settings are updates, name, ports, needs, backup, provides, owner, job, build, secret_files.',
+    'app.toml "update" isn\'t a setting here. Remove it, or check the spelling. The settings are updates, name, ports, tailscale, needs, backup, provides, owner, job, build, secret_files.',
   ]);
   expect(settings('updates = "never"')[0]).toContain('Write "ask" or "auto"');
   expect(settings("name = 5")[0]).toContain("has to be a text in quotes");
@@ -495,7 +502,12 @@ test("a service that could leave its container needs a line in machine.toml", ()
     ...["security_opt: [systempaths=unconfined]"],
     ...["post_start: [{ command: id, privileged: true }]"],
   ]) {
-    const files = { "compose.yaml": compose(service) };
+    const files = {
+      "compose.yaml": compose(service),
+      ...(service.includes("network_mode") && {
+        "app.toml": "tailscale = true",
+      }),
+    };
     const problems = problemsOf(files);
     expect(problems, service).toHaveLength(1);
     expect(problems[0]).toContain('add "app" to system_access');
@@ -507,7 +519,8 @@ test("a service that could leave its container needs a line in machine.toml", ()
     ...["security_opt: [no-new-privileges:true, seccomp=unconfined]"],
     ...["network_mode: host", "pre_stop: [{ command: save }]", "x-mine: 1"],
   ]) {
-    expect(inCompose(service), service).toEqual([]);
+    const files = { "app.toml": "tailscale = true" };
+    expect(inCompose(service, "", files), service).toEqual([]);
   }
 });
 
@@ -603,4 +616,17 @@ test("a build only has its own image, a repo on the internet and paths in it", (
   expect(problemsOf(building('token = "CODE"'))).toEqual([
     'app.toml The build "Build it" needs CODE, which isn\'t in secrets.env. Add it there, encrypted.',
   ]);
+});
+
+test("the way to other devices in Tailscale needs a word, and a network of its own", () => {
+  const right = { "app.toml": "tailscale = true" };
+  expect(inCompose("network_mode: host")[0]).toContain("tailscale = true");
+  const networks = "networks: { proxy: { external: true } }\n";
+  const both = "networks: [default, proxy]";
+  expect(inCompose(both, networks)).toEqual([]);
+  expect(inCompose(both, networks, right)[0]).toContain("gw_priority: 1");
+  expect(inCompose("networks: [proxy]", networks, right)).toHaveLength(1);
+  const first = "networks: { default: { gw_priority: 1 }, proxy: {} }";
+  expect(inCompose(first, networks, right)).toEqual([]);
+  expect(inCompose("", "", right)).toEqual([]);
 });

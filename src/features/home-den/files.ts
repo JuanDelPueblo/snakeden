@@ -52,7 +52,8 @@ services:
       ${homeSecret}: \${${homeSecret}}
     volumes:
       - \${APP_DATA}:/data
-    networks: [proxy]
+    # It reaches the main den over Tailscale, and only a network of its own leads there.
+    networks: { default: { gw_priority: 1 }, proxy: {} }
     labels:
       homepage.group: System
       homepage.name: Home den
@@ -66,6 +67,7 @@ networks:
 `,
     "app.toml": `updates = "ask"  # The main den updates it.
 owner = "1000:1000"
+tailscale = true  # It reaches the main den that way.
 `,
     "traefik.yaml": `http:
   middlewares:
@@ -105,5 +107,24 @@ export function withImage(compose: string, image: string): string {
     (_, start: string) => `${start}${image}`,
   );
 }
+
+/**
+ * Lets a home den from before out to Tailscale, which was open to all containers then. When somebody has
+ * changed its networks, everything stays as it is.
+ */
+export function withWayOut(files: { compose: string; settings: string }) {
+  const { settings } = files;
+  const compose = files.compose.replace(
+    /^( +)networks: \[proxy\]$/m,
+    "$1networks: { default: { gw_priority: 1 }, proxy: {} }",
+  );
+  const isNeeded =
+    compose.includes("gw_priority:") && !/^tailscale\s*=/m.test(settings);
+  return {
+    compose,
+    settings: isNeeded ? `tailscale = true\n${settings}` : settings,
+  };
+}
+
 export const imageIn = (compose: string): string | undefined =>
   /^\s+image:\s*["']?((?:\S*\/)?snakeden[:@][^\s"']+)/m.exec(compose)?.[1];

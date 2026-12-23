@@ -124,9 +124,12 @@ export class TestMachine {
       ...{ root: this.root, home: this.home },
       docker: this.docker,
       firewall: {
-        open: async (app, ports) => {
-          const text = ports.map(({ from, protocol }) => `${from}/${protocol}`);
-          if (text.length > 0) this.openPorts.set(app, text.join());
+        allow: async (app, { openings, waysOut }) => {
+          const ports = openings.map(
+            ({ from, protocol }) => `${from}/${protocol}`,
+          );
+          const text = [...ports, ...waysOut].join();
+          if (text) this.openPorts.set(app, text);
           else this.openPorts.delete(app);
         },
       },

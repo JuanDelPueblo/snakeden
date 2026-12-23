@@ -344,9 +344,12 @@ export class Reports {
     folder: string,
   ): Promise<Comparison> {
     const id = changeIdOf(deployed, folder);
-    const known = this.comparisons.get(`${app} ${id}`);
+    const { repo, machine } = this.options;
+    // The other apps count too, because two can't have the same address.
+    const all = await repo.folderAt(commit, machine);
+    const key = `${app} ${id} ${all}`;
+    const known = this.comparisons.get(key);
     if (known) return known;
-    const { repo } = this.options;
     let comparison: Comparison;
     try {
       const plan = await readPlan(this.options, app, commit, folder);
@@ -368,7 +371,7 @@ export class Reports {
       };
     }
     if (this.comparisons.size > 200) this.comparisons.clear();
-    this.comparisons.set(`${app} ${id}`, comparison);
+    this.comparisons.set(key, comparison);
     return comparison;
   }
 }

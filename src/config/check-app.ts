@@ -21,6 +21,7 @@ import {
 } from "./compose.ts";
 import { type Files, has, isName, nameRule } from "./files.ts";
 import { readImage, whyNotExact } from "./image.ts";
+import { isOnlyForMachine, isOpen } from "./openings.ts";
 import { overlaps, portText } from "./ports.ts";
 import { isLocalImage } from "./source.ts";
 import { type Problem, type Report, reportTo } from "./problem.ts";
@@ -89,6 +90,7 @@ export function checkReadApp(app: App, surroundings: Surroundings): Problem[] {
   checkNested(compose, report);
   checkVariables(app, compose, report);
   checkOpenPorts(app, compose, reportIn);
+  checkWayOut(app, compose, report);
   checkJobs(app, compose, reportIn);
   checkBuilds(app, compose, reportIn, surroundings);
   checkNeeds(app, compose, reportIn(settingsFile));
@@ -476,13 +478,19 @@ function checkOpenPorts(
       );
     }
     if (isOnlyForMachine(address) || settings.isClosed) continue;
-    const isOpen = settings.ports.some(
-      (open) =>
-        open.protocol === container.protocol &&
-        open.from <= container.from &&
-        container.to <= open.to,
-    );
-    if (!isOpen) {
+    if (!isOpen(settings.ports, { address, published, container, line })) {
+      const isMixedUp =
+        published &&
+        settings.ports.some((port) =>
+          overlaps(port, { ...published, protocol: container.protocol }),
+        );
+      if (isMixedUp) {
+        report(
+          `ports in ${settingsFile} has the number that visitors use. Write the one in the container there, ports = ["${portText(container)}"]. The firewall then opens ${portText({ ...published, protocol: container.protocol })} of the machine, and nothing else.`,
+          { line },
+        );
+        continue;
+      }
       report(
         `The firewall keeps the port ${portText(container)} closed. Add ports = ["${portText(container)}"] to ${settingsFile}, or ports = [] if only devices in Tailscale may use it. Remove the port here if only Traefik uses it.`,
         { line },
@@ -509,8 +517,28 @@ function checkOpenPorts(
   }
 }
 
-const isOnlyForMachine = (address: string | undefined) =>
-  address !== undefined && (address.startsWith("127.") || address === "::1");
+/** Containers get to other devices in Tailscale only through a network that belongs to an app with the right. */
+function checkWayOut({ settings }: App, compose: Compose, report: Report) {
+  const sharedKey = sharedNetworkKey(compose);
+  for (const { name, networkMode, networks, line } of compose.services) {
+    if (networkMode === "host" && !settings.tailscale) {
+      report(
+        `${name} uses the network of the machine, so it reaches every other device in Tailscale too. If that is right, add tailscale = true to ${settingsFile}. Otherwise remove network_mode.`,
+        { line, level: "warning" },
+      );
+    }
+    if (!settings.tailscale) continue;
+    const shared = networks.find(({ key }) => key === sharedKey);
+    const isOwnFirst = networks.some(
+      (one) => one !== shared && one.priority > (shared?.priority ?? 0),
+    );
+    if (!shared || isOwnFirst) continue;
+    report(
+      `${name} would leave through the network ${sharedNetwork}, and from there nothing reaches Tailscale. Write "networks: { default: { gw_priority: 1 }, ${shared.key}: {} }" for it.`,
+      { line },
+    );
+  }
+}
 
 /** Whether both want the same port of the machine. */
 export function collide(a: PublishedPort, b: PublishedPort): boolean {

@@ -21,6 +21,7 @@ import {
   imageIn,
   siteBelow,
   withImage,
+  withWayOut,
 } from "./files.ts";
 import type { MainSide } from "./main-side.ts";
 
@@ -148,16 +149,21 @@ export async function addHome(
     { name: homeSecret, value: writeHomeKey(key) },
   ]);
   progress.step("Saving its files in Git");
+  let compose = "";
   await github.changeFiles(
     [
       ...Object.entries(files).map(([path, text]) => ({
         file: inGit(path),
-        change: (before: string) =>
-          before === ""
-            ? text
-            : path === "compose.yaml"
-              ? withImage(before, image)
-              : before,
+        change(before: string) {
+          if (before === "") return text;
+          if (path === "compose.yaml") {
+            compose = withImage(before, image);
+            return withWayOut({ compose, settings: "" }).compose;
+          }
+          return path === "app.toml"
+            ? withWayOut({ compose, settings: before }).settings
+            : before;
+        },
       })),
       { file: sealed.file, change: () => sealed.text },
     ],
@@ -247,18 +253,25 @@ export async function updateHome(
   if (!github || !repo) throw new Problem("This needs GitHub.", 409);
   const file = gitFile(repo, "main", `${app.id}/compose.yaml`);
   progress.step("Saving the version in Git");
+  let compose = "";
   await github.changeFiles(
     [
       {
         file,
         change(text) {
-          const next = withImage(text, image);
-          if (imageIn(next) === image) return next;
+          compose = withImage(text, image);
+          if (imageIn(compose) === image) {
+            return withWayOut({ compose, settings: "" }).compose;
+          }
           throw new Problem(
             `SnakeDen can't change the version in ${app.id}/compose.yaml. Write ${image} there yourself.`,
             409,
           );
         },
+      },
+      {
+        file: gitFile(repo, "main", `${app.id}/app.toml`),
+        change: (settings) => withWayOut({ compose, settings }).settings,
       },
     ],
     "Give the home den the version of the main den",

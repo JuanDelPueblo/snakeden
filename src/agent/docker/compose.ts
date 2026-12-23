@@ -28,6 +28,11 @@ export class Compose {
     await this.run(project, all, { timeoutMs: 120 * minute });
   }
 
+  async create(project: Project): Promise<void> {
+    const command = ["create", "--remove-orphans", "--pull", "missing"];
+    await this.run(project, command, { timeoutMs: 60 * minute });
+  }
+
   async up(project: Project): Promise<void> {
     // It waits for health checks and for services that others need the end of.
     const command = ["up", "--detach", "--remove-orphans", "--pull", "missing"];

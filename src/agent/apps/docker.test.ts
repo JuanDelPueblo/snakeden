@@ -211,7 +211,7 @@ describe.skipIf(!wanted)("with a real Docker", () => {
     const startEngine = () => {
       engine = createAppEngine({
         ...options,
-        firewall: { open: async () => {} },
+        firewall: { allow: async () => {} },
       });
       return engine;
     };
@@ -454,7 +454,7 @@ networks: { proxy: { external: true } }
         must("btrfs", "--quiet", "subvolume", "delete", within);
         // The app can still make one while the new version is prepared.
         engine = createAppEngine({
-          ...{ ...options, firewall: { open: async () => {} } },
+          ...{ ...options, firewall: { allow: async () => {} } },
           atPoint: async (point) => {
             if (point === "begun") make();
           },
