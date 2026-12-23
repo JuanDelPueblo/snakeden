@@ -130,7 +130,7 @@ To install without a screen, copy `image/install/answers.txt` to a second stick 
 
 ### On a disk, from another Linux
 
-This also works from the rescue system that many providers have.
+This also works from the rescue system that many providers have, when it has enough memory for the image. For one with less, see [In place of a running Linux](#in-place-of-a-running-linux).
 
 ```bash
 sudo podman run --rm --privileged --pid=host --security-opt label=type:unconfined_t \
@@ -155,6 +155,20 @@ podman run --rm --privileged --pid=host --network=host \
 A system can't erase the disk that it runs from. So this makes a small system in memory out of the image, and the machine goes on in it without a restart. That small system downloads the image, installs it and restarts. The keys that may log in as `root` stay the same. An address that doesn't come from DHCP is taken over, IPv4 only.
 
 In a rescue system, add `--rescue`. Without it, the program refuses a disk that the running system isn't on.
+
+A rescue system keeps everything in memory, and the image takes more than 4 GB there. Let podman use the disk that gets erased anyway. This deletes everything on `/dev/vda`:
+
+```bash
+lsblk # nothing of the disk may be mounted
+wipefs --all /dev/vda
+mkfs.ext4 -F /dev/vda
+mkdir -p /var/lib/containers && mount /dev/vda /var/lib/containers
+podman run --rm --privileged --pid=host --network=host \
+  ghcr.io/juandelpueblo/snakeden-os:stable \
+  /usr/libexec/snakeden/replace-linux --disk /dev/vda --name server --rescue
+```
+
+There is no old system then that could come back. Tell the provider's panel to start from the disk again before the machine restarts.
 
 Before anything changes, it checks the key, the name, the disk, the network card and whether the image can be fetched. It doesn't work with a RAID, LVM, an encrypted disk, or a network over a bond, a bridge or a VLAN. If the small system can't fetch the image, it restarts, and the old system is back.
 
