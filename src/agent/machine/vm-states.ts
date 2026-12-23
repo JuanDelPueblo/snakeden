@@ -21,7 +21,7 @@ const mostStates = 100;
 /** After this many, somebody has to delete one. The one before going back is always saved. */
 const enoughStates = 50;
 
-/** The earlier states of the disks of VMs, newest first, by the name of the volume. */
+/** The snapshots of the disks of VMs, newest first, by the name of the volume. */
 export async function readStates(
   disks: string[],
   run: Run,
@@ -64,7 +64,7 @@ export async function saveState(
   let at = now.getTime();
   if (reason === "person" && known.length >= enoughStates) {
     throw new MachineProblem(
-      `${vm} has ${known.length} earlier states already. Delete one first.`,
+      `${vm} has ${known.length} snapshots already. Delete one first.`,
     );
   }
   // Two can be saved in one second.
@@ -75,7 +75,7 @@ export async function saveState(
       ...["zfs", "snapshot", "-o", `${property}=${reason}`],
       `${disk}@${prefix}${nameAt(at)}`,
     ],
-    `Couldn't save the state of ${vm}. Its pool may not have enough free space.`,
+    `Couldn't take a snapshot of ${vm}. Its pool may not have enough free space.`,
   );
 }
 
@@ -83,7 +83,7 @@ export async function saveState(
 async function find(vm: string, disk: string, id: string, run: Run) {
   const states = (await readStates([disk], run)).get(disk);
   if (!states?.some((one) => one.id === id)) {
-    throw new MachineProblem(`This state of ${vm} isn't there anymore.`);
+    throw new MachineProblem(`This snapshot of ${vm} isn't there anymore.`);
   }
   return `${prefix}${id}`;
 }
@@ -98,7 +98,7 @@ export async function deleteState(
   await must(
     run,
     ["zfs", "destroy", `${disk}@${snapshot}`],
-    `Couldn't delete this state of ${vm}. Something else may be made from it.`,
+    `Couldn't delete this snapshot of ${vm}. Something else may be made from it.`,
   );
 }
 
@@ -116,7 +116,7 @@ export async function copyBack(
   step: Step,
 ): Promise<void> {
   const snapshot = await find(vm, disk, id, run);
-  const sentence = `Couldn't read the earlier state of ${vm}.`;
+  const sentence = `Couldn't read the snapshot of ${vm}.`;
   const size = await sizeOf(disk, run);
   await must(run, ["zfs", "set", `${halfProperty}=yes`, disk], sentence);
   await must(run, ["zfs", "set", "snapdev=visible", disk], sentence);
@@ -126,11 +126,11 @@ export async function copyBack(
       if (waited > 30_000) throw new MachineProblem(sentence);
       await sleep(200);
     }
-    step("Putting the earlier state back");
+    step("Putting the snapshot back");
     await copyDifferences(from, join(dev, "zvol", disk), (done) => {
       const percent = size ? Math.floor((done / size) * 10) * 10 : 0;
       if (percent > 0 && percent < 100) {
-        step(`Putting the earlier state back, ${percent} %`);
+        step(`Putting the snapshot back, ${percent} %`);
       }
     });
     await must(

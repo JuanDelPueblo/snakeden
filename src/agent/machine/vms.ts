@@ -141,7 +141,7 @@ export async function lookAtVms(
     const now = instances.find(({ name }) => name === vm.name);
     if (now && now.config[mark] !== "yes") {
       found.problems.push(
-        `There already is a VM named ${vm.name} on this machine that SnakeDen hasn't made. Rename one of them.`,
+        `Another VM on this machine is named ${vm.name}, and SnakeDen hasn't made that one. Rename one of them.`,
       );
       continue;
     }
@@ -288,13 +288,13 @@ const macsOf = ({ config, devices }: Instance) => [
 ];
 
 const describe = ({ cpus, memory, disk, autostart }: Vm) => [
-  `${cpus} ${cpus === 1 ? "processor" : "processors"} and ${
+  `${cpus} ${cpus === 1 ? "thread" : "threads"} and ${
     memory % 1024 === 0 ? `${memory / 1024} GB` : `${memory} MB`
   } of memory`,
   `The disk is ${disk}.`,
   autostart
-    ? "It starts together with the machine."
-    : "It doesn't start by itself.",
+    ? "The VM starts together with the machine."
+    : "The VM doesn't start by itself.",
 ];
 
 // Changing
@@ -418,7 +418,7 @@ async function turnOff(name: string, place: Place): Promise<void> {
   const { incus, memory } = place;
   if (busy.get(memory)?.has(name)) {
     throw new MachineProblem(
-      `${name} is going back to an earlier state right now. Try again when that's done.`,
+      `${name} is going back to a snapshot right now. Try again when that's done.`,
     );
   }
   forget(name, memory);
@@ -614,7 +614,7 @@ async function checkDisks(
   if (!other) return;
   throw new MachineProblem(
     other.status === "Stopped"
-      ? `${what}, because ${other.name} has the same disk and is going back to an earlier state.`
+      ? `${what}, because ${other.name} has the same disk and is going back to a snapshot.`
       : `${what} while ${other.name} runs, because they have the same disk. Shut down ${other.name} first.`,
   );
 }
@@ -741,7 +741,7 @@ const busy = new WeakMap<Memory, Set<string>>();
 const isGoingBack = (name: string, memory: Memory) =>
   memory.read().goingBack?.includes(name) === true;
 const halfDone = (name: string) =>
-  `Going back to an earlier state of ${name} was interrupted, so its disk is incomplete. Go back again.`;
+  `Going back to a snapshot of ${name} was interrupted, so its disk is incomplete. Go back again.`;
 
 /**
  * Makes the disk of a VM what it was. Whatever ends this in the middle leaves the VM off, and it can't
@@ -779,7 +779,7 @@ export async function undoVm(
     }
     const states = (await readStates([disk], run)).get(disk);
     if (!states?.some(({ id }) => id === state)) {
-      throw new MachineProblem(`This state of ${name} isn't there anymore.`);
+      throw new MachineProblem(`This snapshot of ${name} isn't there anymore.`);
     }
     const isAgain = isGoingBack(name, memory);
     const wasOn = before.status !== "Stopped";
@@ -794,7 +794,7 @@ export async function undoVm(
       await checkDisks(before, incus, memory, paths, `${name} can't go back`);
       if (!isAgain) {
         // Half of a disk is no state that anybody wants back.
-        step("Saving how it is now");
+        step("Taking a snapshot");
         await saveState(name, disk, "undo", run, now);
       }
       // Incus would start it with the machine, whatever is on its disk.

@@ -313,7 +313,7 @@ test("while a VM goes back, others can be used, but nothing starts from its disk
   const tried = Promise.withResolvers<string>();
   await one.undoVm("dev", first!.id, (title) => {
     steps.push(title);
-    if (title !== "Putting the earlier state back") return;
+    if (title !== "Putting the snapshot back") return;
     // Nothing waits for the copying, or this would never end.
     one
       .controlVm("twin", "start")
@@ -324,12 +324,12 @@ test("while a VM goes back, others can be used, but nothing starts from its disk
       .then(tried.resolve);
   });
   expect(await tried.promise).toBe(
-    "twin can't start, because dev has the same disk and is going back to an earlier state.",
+    "twin can't start, because dev has the same disk and is going back to a snapshot.",
   );
   expect(steps.at(-1)).toBe("Starting dev");
 });
 
-test("all earlier states can be seen and deleted, and there is an end", async () => {
+test("all snapshots can be seen and deleted, and there is an end", async () => {
   await apply();
   const one = settings();
   for (let day = 1; day <= 50; day++) {
@@ -383,7 +383,7 @@ test("half a disk is never used, and is made anew", async () => {
   machine.toml = machine.toml.replace("12:34:56", "12:34:57");
   machine.datasets.set("tank/vms/other-unfinished", { type: "volume" });
   expect((await apply()).failed.at(-1)?.problem).toBe(
-    "There already is something called tank/vms/other-unfinished. Rename it.",
+    "Something else is called tank/vms/other-unfinished. Rename that.",
   );
 });
 
@@ -410,7 +410,7 @@ test("a VM is only deleted after it's gone from the file, and its disk only when
   await settings().deleteVm("dev", "tank/vms/dev");
 });
 
-test("a VM goes back to an earlier state, and comes back from there", async () => {
+test("a VM goes back to a snapshot, and comes back from there", async () => {
   await apply();
   const one = settings();
   const states = async () => (await one.state()).vms[0]!.states!;
@@ -449,7 +449,7 @@ test("a VM goes back to an earlier state, and comes back from there", async () =
   await one.deleteVmState("dev", first!.id);
   expect(await states()).toHaveLength(2);
   await expect(one.undoVm("dev", first!.id)).rejects.toThrow(
-    "This state of dev isn't there anymore.",
+    "This snapshot of dev isn't there anymore.",
   );
   // What somebody else has saved is nobody's business here.
   machine.snapshots.set("tank/vms/dev@snakeden-saved-20260101T000000Z", {});

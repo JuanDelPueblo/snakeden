@@ -207,7 +207,7 @@ mac = "02:00:00:5d:0e:01"
   );
 
   test(
-    "grows, goes back to an earlier state, and comes back from there",
+    "grows, goes back to a snapshot, and comes back from there",
     async () => {
       const { address } = await vm();
       await inGuest(address!, "echo before > note; sync");

@@ -163,8 +163,11 @@ export function readItemId(id: string): Item | undefined {
 }
 
 /** One folder can be there for several clients. */
-export const exportId = ({ path, client }: OwnState["exports"][number]) =>
-  `${path} ${client}`;
+export const exportId = ({
+  path,
+  client,
+  clients = [client],
+}: OwnState["exports"][number]) => [path, ...clients].join(" ");
 export const snapshotId = ({
   dataset,
   schedule,

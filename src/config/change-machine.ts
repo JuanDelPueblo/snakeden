@@ -6,7 +6,12 @@ import {
   removeTable,
 } from "./edit-toml.ts";
 import { diskSizeText } from "./disk-size.ts";
-import { type Machine, readMachine, writersOf } from "./machine.ts";
+import {
+  exportClients,
+  type Machine,
+  readMachine,
+  writersOf,
+} from "./machine.ts";
 import { hasErrors, type Problem as Mistake, reportTo } from "./problem.ts";
 
 /** The mistake is a sentence for people, for when the machine wouldn't take it. */
@@ -47,12 +52,13 @@ export type NewShare =
   | {
       kind: "nfs";
       path: string;
-      client: string;
+      /** Addresses and networks. */
+      clients: string[];
       user: string;
       isWritable: boolean;
     };
 /** Which one of machine.toml somebody means. */
-export type ShareRef = { name: string } | { path: string; client: string };
+export type ShareRef = { name: string } | { path: string; clients: string[] };
 
 const strange = {
   mistake:
@@ -69,7 +75,7 @@ export const addVm = (text: string, vm: NewVm): Changed =>
       ...machine.vms.map(({ disk }) => disk),
     ]);
     if (others.has(vm.name)) {
-      return { mistake: `There already is a VM named ${vm.name}.` };
+      return { mistake: `Another VM is named ${vm.name}.` };
     }
     const next = addTable(text, "vm", {
       ...{ name: vm.name, cpus: vm.cpus, memory: memoryText(vm.memory) },
@@ -131,14 +137,17 @@ export const saveShare = (
   owners: number[] = [],
 ): Changed =>
   change(text, (text, machine) => {
-    const isSame = (one: { path: string; client: string }) =>
-      "client" in share &&
-      one.path === share.path &&
-      one.client === share.client;
-    const isItself =
-      before !== undefined && "client" in before && isSame(before);
-    if (!isItself && machine.exports.some(isSame)) {
-      return { mistake: "This folder is shared with this address already." };
+    const now = before && findShare(machine, before);
+    if (before && !now) return gone("this share");
+    if (share.kind === "nfs") {
+      // Two entries for one address can say different things.
+      const taken = machine.exports
+        .filter((one) => one !== now && one.path === share.path)
+        .flatMap(exportClients)
+        .find((client) => share.clients.includes(client));
+      if (taken) {
+        return { mistake: `This folder is shared with ${taken} already.` };
+      }
     }
     const people = share.kind === "smb" ? share.users : [share.user];
     const pool = share.path.split("/")[2] ?? "";
@@ -148,8 +157,6 @@ export const saveShare = (
     }
     // An empty file is one too.
     if (next === undefined) return undefined;
-    const now = before && findShare(machine, before);
-    if (before && !now) return gone("this share");
     const values =
       share.kind === "smb"
         ? {
@@ -157,14 +164,13 @@ export const saveShare = (
             writable: writableOf(share, now),
           }
         : {
-            ...{ path: share.path, client: share.client, user: share.user },
+            ...{ path: share.path, user: share.user },
+            client: clientOf(share.clients, now),
             // Without it, a client can write.
             writable: share.isWritable ? undefined : false,
           };
     const key = share.kind === "smb" ? "share" : "export";
     if (!before || !now) return addTable(next, key, values);
-    const isEqual = (a: unknown, b: unknown) =>
-      JSON.stringify(a) === JSON.stringify(b);
     const old: Record<string, unknown> =
       "users" in now
         ? { ...now }
@@ -174,7 +180,7 @@ export const saveShare = (
         ([key, value]) => !isEqual(old[key], value),
       ),
     );
-    return changeTable(next, placeOf(before), different);
+    return changeTable(next, placeOf(before, machine), different);
   });
 
 /** `true` when all can write and `false` when nobody can, unless the file already says the same in its way. */
@@ -198,7 +204,7 @@ function writableOf(
 }
 
 export const removeShare = (text: string, share: ShareRef): Changed =>
-  change(text, (text) => removeTable(text, placeOf(share)));
+  change(text, (text, machine) => removeTable(text, placeOf(share, machine)));
 
 export const findShare = (
   { shares, exports }: Pick<Machine, "shares" | "exports">,
@@ -207,13 +213,31 @@ export const findShare = (
   "name" in share
     ? shares.find(({ name }) => name === share.name)
     : exports.find(
-        ({ path, client }) => path === share.path && client === share.client,
+        (one) =>
+          one.path === share.path && isEqual(exportClients(one), share.clients),
       );
 
-const placeOf = (share: ShareRef): Place =>
-  "name" in share
-    ? { key: "share", by: { name: share.name } }
-    : { key: "export", by: { path: share.path, client: share.client } };
+function placeOf(share: ShareRef, machine: Machine): Place {
+  if ("name" in share) return { key: "share", by: { name: share.name } };
+  const { path, clients } = share;
+  const now = findShare(machine, share);
+  // As the file has it, which can be a list with only one.
+  const client = now && "client" in now ? now.client : clients;
+  return { key: "export", by: { path, client } };
+}
+
+/** One address is a text, unless the file already has the same as a list. */
+function clientOf(clients: string[], now?: object): string | string[] {
+  const old =
+    now && "client" in now ? (now.client as string | string[]) : undefined;
+  if (old !== undefined && isEqual(exportClients({ client: old }), clients)) {
+    return old;
+  }
+  return clients.length === 1 ? clients[0]! : clients;
+}
+
+const isEqual = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
 
 const gone = (what: string) => ({
   mistake: `Git doesn't have ${what} anymore. Look again.`,

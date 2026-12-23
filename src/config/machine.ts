@@ -10,9 +10,9 @@ import { findRepeated, readToml, type Table } from "./toml.ts";
 
 /**
  * Goes up when a file can have something that an older agent refuses. The den then doesn't write one for it.
- * 2: sizes of disks in GB, and a list in "writable".
+ * 2: sizes of disks in GB, and a list in "writable". 3: a list in "client".
  */
-export const machineFormat = 2;
+export const machineFormat = 3;
 
 /** What machine.toml says. Whatever is missing stays as the system has it. */
 export type Machine = {
@@ -63,12 +63,12 @@ export type Machine = {
     /** Addresses and networks that may use it. Empty means the network that the machine is in. */
     clients: string[];
   }[];
-  /** Folders for one client, over NFS. */
+  /** Folders over NFS. */
   exports: {
     path: string;
-    /** An address, or a network such as "192.0.2.0/24". */
-    client: string;
-    /** Everything that the client does counts as done by this user. */
+    /** An address, a network such as "192.0.2.0/24", or a list of these. */
+    client: string | string[];
+    /** Everything that a client does counts as done by this user. */
     user: string;
     isReadOnly?: true;
   }[];
@@ -134,7 +134,7 @@ const folders = {
   // Samba and NFS give a meaning to these characters.
   is: (path: string) =>
     path.startsWith("/mnt/") && isPlain(path) && !/[\p{Cc}"\\%]/u.test(path),
-  hint: "Write a full path below /mnt without a slash at the end, such as /mnt/tank/photos. It can't have \", % or a backslash in it.",
+  hint: 'Write a full path below /mnt without a slash at the end, such as /mnt/tank/photos. Leave out ", % and backslashes.',
 };
 const disks = {
   is: (text: string) =>
@@ -310,7 +310,15 @@ export function readMachine(text: string, report: Report): Machine {
   });
   readAll(file, "export", "path", machine.exports, (table) => {
     const path = table.need("path", table.text("path", folders));
-    const client = table.need("client", table.text("client", clients));
+    const client = table.need(
+      "client",
+      table.isList("client")
+        ? table.texts("client", clients)
+        : table.text("client", clients),
+    );
+    if (client?.length === 0) {
+      table.report('"client" is empty. Add an address, or remove the export.');
+    }
     const user = table.need("user", table.text("user", accounts));
     // Most of those that want NFS are programs with a place for their files.
     const isWritable = table.boolean("writable") ?? true;
@@ -443,6 +451,12 @@ export const writersOf = ({
     typeof writable === "boolean" ? writable : writable.includes(user),
   );
 
+/** Everybody who may open a folder over NFS. */
+export const exportClients = ({
+  client,
+}: Pick<Machine["exports"][number], "client">): string[] =>
+  typeof client === "string" ? [client] : client;
+
 /** The name of the value in secrets.env that holds the password of a user for shares. */
 export const sharePasswordName = (user: string) =>
   `SHARE_PASSWORD_${user.toUpperCase().replaceAll("-", "_")}`;
@@ -522,7 +536,7 @@ function checkTogether(machine: Machine, report: Report) {
     snapshots,
     ({ dataset, schedule }) =>
       `${dataset} at "${schedule.trim().split(/\s+/).join(" ")}"`,
-    (entry) => `There are two [[snapshots]] of ${entry}.`,
+    (entry) => `Two [[snapshots]] are of ${entry}.`,
   );
   repeated(
     registries,

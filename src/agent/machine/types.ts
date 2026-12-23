@@ -127,6 +127,8 @@ export type MachineState = {
   }[];
   exports: {
     path: string;
+    clients: string[];
+    /** All of them as one text. An older den only knows this. */
     client: string;
     user: string;
     isReadOnly?: true;
@@ -176,7 +178,7 @@ export type VmState = {
   state: "running" | "stopped" | "missing" | "failed" | "unknown";
   /** Where it can be reached, as far as this machine has heard from it. */
   address?: string;
-  /** The earlier states of its disk, newest first. Undefined when its disk can't have any. */
+  /** The snapshots of its disk, newest first. Undefined when its disk can't have any. */
   states?: VmSavedState[];
   /** The path of a file, or the name of a volume. */
   disk?: string;

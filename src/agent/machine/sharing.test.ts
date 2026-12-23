@@ -311,7 +311,7 @@ test("a new share can have a new folder, but none where a pool is missing", asyn
   expect(left).toEqual([]);
   const title = "Make the folder /mnt/tank/photos/new";
   expect(changes.find((one) => one.title === title)?.details).toEqual([
-    "It belongs to sam.",
+    "The folder belongs to sam.",
   ]);
   await apply(toml);
   expect(machine.calls.find((one) => one.startsWith("install"))).toBe(
@@ -346,4 +346,37 @@ test("a new folder never lands behind a link", async () => {
   const { changes, problems } = await machine.settings().look();
   expect(changes.map(({ title }) => title).join()).not.toContain("folder");
   expect(problems[0]?.text).toContain("would be behind a link to another one.");
+});
+
+test("a folder over NFS is open for several addresses, and one that goes is named", async () => {
+  const nfs = (client: string) => `${base}${network}
+[[export]]
+path = "/mnt/tank/photos/all"
+client = ${client}
+user = "sam"
+`;
+  const settings = await apply(nfs('["192.0.2.20", "100.64.0.7"]'));
+  const file = () =>
+    machine
+      .file("etc/exports.d/snakeden.exports")!
+      .split("\n")
+      .filter((line) => line.startsWith('"'))
+      .map((line) => line.split("(")[0]);
+  expect(file()).toEqual([
+    '"/mnt/tank/photos/all" 192.0.2.20',
+    '"/mnt/tank/photos/all" 100.64.0.7',
+  ]);
+  expect(ports()).toContain("ip saddr 100.64.0.7 tcp dport 2049 accept");
+  expect((await settings.state()).exports).toMatchObject([
+    {
+      clients: ["192.0.2.20", "100.64.0.7"],
+      client: "192.0.2.20, 100.64.0.7",
+    },
+  ]);
+  machine.toml = nfs('"192.0.2.20"');
+  const { changes } = await machine.settings().look();
+  expect(changes).toContainEqual({
+    ...{ topic: "exports", title: "Change the folders for NFS" },
+    details: ["/mnt/tank/photos/all is closed for 100.64.0.7."],
+  });
 });

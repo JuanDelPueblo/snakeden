@@ -346,7 +346,7 @@ export type Vm = {
   startsWithMachine: boolean;
   /** Where it can be reached, as far as its machine has heard from it. */
   address?: string;
-  /** The earlier states of its disk, newest first. Undefined when it can't have any. */
+  /** The snapshots of its disk, newest first. Undefined when it can't have any. */
   states?: VmSavedState[];
   /** The path of a file, or the name of a volume such as "tank/vms/dev". */
   disk?: string;

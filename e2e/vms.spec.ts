@@ -174,14 +174,14 @@ test("the console says why it's closed, and opens again", async ({ page }) => {
   await expect(page.getByText("The console is closed")).toBeHidden();
 });
 
-test("a VM goes back to an earlier state", async ({ page, isMobile }) => {
+test("a VM goes back to a snapshot", async ({ page, isMobile }) => {
   // Both sizes share one den, and a VM does one thing at a time.
   test.skip(isMobile);
   const patience = { timeout: 20_000 };
   await logIn(page, "/vms/home-server/linux-test");
-  const card = page.getByRole("region", { name: "Earlier states" });
-  await expect(card).toContainText("Nothing saved yet");
-  await card.getByRole("button", { name: "Save now" }).click();
+  const card = page.getByRole("region", { name: "Snapshots" });
+  await expect(card).toContainText("No snapshots yet");
+  await card.getByRole("button", { name: "Take snapshot" }).click();
   await expect(card.getByRole("listitem")).toHaveCount(1, patience);
   const goBack = card.getByRole("button", { name: /^Go back to/ });
   await expect(goBack).toBeEnabled(patience);
@@ -198,8 +198,8 @@ test("a VM goes back to an earlier state", async ({ page, isMobile }) => {
     .getByRole("button", { name: /^Delete/ })
     .click();
   await page
-    .getByRole("alertdialog", { name: /^Delete the state of/ })
-    .getByRole("button", { name: "Delete state" })
+    .getByRole("alertdialog", { name: /^Delete the snapshot of/ })
+    .getByRole("button", { name: "Delete snapshot" })
     .click();
   await expect(states).toHaveCount(1, patience);
   await expect(card).not.toContainText("Before going back");

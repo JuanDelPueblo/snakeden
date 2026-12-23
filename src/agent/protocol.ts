@@ -756,6 +756,8 @@ const ownState = object({
     object({
       path: text(1000),
       client: text(100),
+      /** Missing from an older agent, whose exports have only one. */
+      clients: optional(list(text(100))),
       user: text(100),
       isReadOnly: optional(oneOfTrue),
       problem: optional(words),

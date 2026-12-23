@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
-test("the shares and earlier states of a machine are below its pools", async ({
+test("the shares and snapshots of a machine are below its pools", async ({
   page,
 }) => {
   await logIn(page, "/storage");
@@ -17,7 +17,7 @@ test("the shares and earlier states of a machine are below its pools", async ({
     shares.getByText("For sam and ada, read only for kids"),
   ).toBeVisible();
 
-  const states = page.getByRole("region", { name: "Earlier states" });
+  const states = page.getByRole("region", { name: "Snapshots" });
   await expect(
     states.getByText(/^Every day at 0?3:00.*The last 28 stay/),
   ).toBeVisible();
@@ -107,7 +107,9 @@ test("a folder is shared, changed and taken back", async ({
   await expect(title(page, "Share a folder")).toBeFocused();
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByLabel("Folder").fill("/mnt/tank/new");
-  await expect(page.getByText("This folder is new.")).toBeVisible();
+  await expect(
+    page.getByText("The machine makes this new folder."),
+  ).toBeVisible();
   const save = page.getByRole("button", { name: "Share folder" });
   await expect(save).toBeDisabled();
   await page.getByLabel("Another person").fill("Not a name");
@@ -132,12 +134,12 @@ test("a folder is shared, changed and taken back", async ({
   await shares.getByRole("link", { name }).click();
   await expect(page.getByRole("checkbox", { name: person })).toBeChecked();
   const row = shares.getByRole("listitem").filter({ hasText: name });
-  await page.getByLabel(`What ${person} can do`).selectOption("Can only read");
+  await page.getByLabel(`Rights of ${person}`).selectOption("Can only read");
   await saveWith(page, "Save share");
   await expect(row).toContainText(`For sam, read only for ${person}`);
 
   await shares.getByRole("link", { name }).click();
-  await expect(page.getByLabel(`What ${person} can do`)).toHaveValue("read");
+  await expect(page.getByLabel(`Rights of ${person}`)).toHaveValue("read");
   await page.getByRole("checkbox", { name: "sam" }).uncheck();
   await saveWith(page, "Save share");
   await expect(row).toContainText(`For ${person}, read only`);
@@ -152,4 +154,45 @@ test("a folder is shared, changed and taken back", async ({
     await expect(title(page, "Storage")).toBeVisible({ timeout: 2000 });
   }).toPass(patience);
   await expect(shares.getByRole("link", { name })).toBeHidden(patience);
+});
+
+test("a folder over NFS says how Linux opens it", async ({
+  page,
+  isMobile,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await logIn(page, "/storage");
+  const shares = page.getByRole("region", { name: "Shares" });
+  await expect(shares).toContainText("NFS. For 192.0.2.20");
+  await shares.getByRole("link", { name: "projects" }).click();
+  await expect(page.getByLabel("Addresses")).toHaveValue("192.0.2.20");
+  const mount = page.getByRole("region", { name: "Open the folder on Linux" });
+  await expect(mount).toContainText(
+    "sudo mount -t nfs4 192.0.2.10:/mnt/fast/projects /mnt/projects",
+  );
+  await mount.getByRole("button", { name: "Copy line" }).click();
+  const copied = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect.poll(copied).toContain("softerr");
+  await mount
+    .getByLabel("Open the folder after every start")
+    .selectOption("On a server");
+  await expect(mount).toContainText("x-systemd.mount-timeout=30s,hard 0 0");
+  // Both sizes share one den.
+  if (isMobile) return;
+
+  await page.goto("/storage/shares/add?machine=home-server");
+  await page.getByText("NFS", { exact: true }).click();
+  await page.getByLabel("Folder").fill("/mnt/tank/desk");
+  await page.getByLabel("Addresses").fill("192.0.2.30, 100.64.0.7");
+  await expect(async () => {
+    const button = page.getByRole("button", { name: "Share folder" });
+    if (await button.isEnabled()) await button.click({ timeout: 1000 });
+    // The page of the new one says how to go on.
+    await expect(title(page, "desk settings")).toBeVisible({ timeout: 8000 });
+  }).toPass({ timeout: 40_000 });
+  await expect(page.getByLabel("Addresses")).toHaveValue(
+    "192.0.2.30, 100.64.0.7",
+  );
+  await expect(mount).toContainText("use the Tailscale address of Home server");
 });

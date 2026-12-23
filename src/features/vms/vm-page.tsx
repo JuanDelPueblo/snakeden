@@ -169,7 +169,7 @@ function VmState({ vm }: { vm: Vm }) {
               </span>
             </Fact>
           )}
-          <Fact name="Processors">{cpus}</Fact>
+          <Fact name="Threads">{cpus}</Fact>
           <Fact name="Memory">{formatMemory(memoryBytes)}</Fact>
           <Fact name="Starts with the machine">
             {vm.startsWithMachine ? "Yes" : "No"}

@@ -31,12 +31,12 @@ function formatSize(bytes: number, base: number): string {
   }).format(value);
 }
 
-/** For example "2 processors, 4 GB of memory". */
+/** For example "2 threads, 4 GB of memory". */
 export function formatVmSize({
   cpus,
   memoryBytes,
 }: Pick<Vm, "cpus" | "memoryBytes">): string {
-  return `${cpus} ${cpus === 1 ? "processor" : "processors"}, ${formatMemory(memoryBytes)} of memory`;
+  return `${cpus} ${cpus === 1 ? "thread" : "threads"}, ${formatMemory(memoryBytes)} of memory`;
 }
 
 /** From 0 to 1, as a whole percentage. */

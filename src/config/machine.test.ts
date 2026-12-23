@@ -136,6 +136,8 @@ test.each([
   ['groups = ["family"]', 'groups = ["work"]', "in the group work"],
   ['"192.0.2.10/24"', '"192.0.2.10"', "such as 192.0.2.10/24"],
   ['"192.0.2.1"', '"192.0.2.300"', '"gateway" isn\'t right'],
+  ['"192.0.2.20"', '["192.0.2.20", "*"]', '"*" in client isn\'t right'],
+  ['"192.0.2.20"', "[]", '"client" is empty'],
   ['"192.0.2.20"', '"*"', '[[export]] "/mnt/tank/projects": "client"'],
   ["uid = 1000", "uid = 0", '[[user]] "sam": "uid" isn\'t right'],
   ['"0 3 * * *"', '"daily"', "Write five fields"],
@@ -154,7 +156,7 @@ test.each([
   [
     "[[share]]",
     '[[snapshots]]\ndataset = "tank/photos"\nschedule = "0  3 * * *"\nkeep = 3\n[[share]]',
-    'There are two [[snapshots]] of tank/photos at "0 3 * * *".',
+    'Two [[snapshots]] are of tank/photos at "0 3 * * *".',
   ],
   ['name = "Photos"', 'name = "homes"', "Samba keeps global, homes"],
   ['path = "/mnt/tank/photos"', 'path = "/mnt/tank/%U"', '"path" isn\'t right'],

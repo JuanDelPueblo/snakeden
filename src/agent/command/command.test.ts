@@ -305,7 +305,7 @@ mac = "02:00:00:12:34:56"
   await startService();
   const before = await snakeden("machine");
   expect(before.out).toContain('Git has changes for this machine. "snakeden');
-  expect(before.out).toContain("  Keep earlier states of tank/photos\n");
+  expect(before.out).toContain("  Keep snapshots of tank/photos\n");
   expect((await snakeden("check")).out).toStartWith("Git has ");
 
   const applied = await snakeden("apply");
@@ -315,7 +315,7 @@ mac = "02:00:00:12:34:56"
   expect(applied.error).toContain("Add the VM wiki");
   const { out } = await snakeden("machine");
   expect(out).toStartWith("This machine is as Git has it.");
-  expect(out).toContain("NFS    /mnt/tank/photos  192.0.2.20  On");
+  expect(out).toContain("photos  /mnt/tank/photos  NFS   192.0.2.20  On");
   expect(out).toContain("tank/photos   28     Never");
   expect((await snakeden("apply")).out).toBe("This machine is as Git has it.");
 

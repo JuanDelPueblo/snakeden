@@ -842,7 +842,7 @@ gateway=192.0.2.1
   const interrupted = {
     topic: "network",
     problem:
-      "This was interrupted before the new settings had proven to work, so the old ones are back.",
+      "The change was interrupted before the new settings had proven to work, so the old ones are back.",
   };
 
   /** Ends the agent in the middle of a trial, as a kill would. */

@@ -50,7 +50,7 @@ export class VmCopies {
     }
     if ((await zfs.property(disk, halfProperty)) === "yes") {
       throw new BackupProblem(
-        `${vm.name} is going back to an earlier state, so its disk is incomplete. The next backup copies it.`,
+        `${vm.name} is going back to a snapshot, so its disk is incomplete. The next backup copies it.`,
       );
     }
     const known = await zfs.marksOf(to);

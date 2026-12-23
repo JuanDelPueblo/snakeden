@@ -187,7 +187,7 @@ export async function workOnDisk(
     ]);
     if (mark?.trim() !== "yes") {
       throw new MachineProblem(
-        `There already is something called ${draft}. Rename it.`,
+        `Something else is called ${draft}. Rename that.`,
       );
     }
     await must(run, ["zfs", "destroy", draft], `Couldn't delete ${draft}.`);
@@ -365,7 +365,8 @@ export async function download(
   try {
     for await (const part of response.body) {
       bytes += part.byteLength;
-      if (bytes > largestImage) throw problem("It's larger than it should be.");
+      if (bytes > largestImage)
+        throw problem("The file is larger than it should be.");
       digest.update(part);
       if (!target.write(part)) {
         await new Promise((resolve) => target.once("drain", resolve));
@@ -379,7 +380,7 @@ export async function download(
     target.end();
     await finished(target);
     if (digest.digest("hex") !== sum) {
-      throw problem("What arrived has another checksum than it should.");
+      throw problem("The file has another checksum than it should.");
     }
     renameSync(draft, path);
     return path;

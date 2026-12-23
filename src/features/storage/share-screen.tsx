@@ -22,10 +22,12 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { Input } from "@/web/components/ui/input.tsx";
 import { useDen } from "@/web/live.ts";
 import { leaveTo } from "@/web/navigation.ts";
+import { changeSharePath } from "@/web/paths.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { useChangeForm } from "@/web/use-change-form.ts";
 import { useLoaded } from "@/web/use-loaded.ts";
 import type { ShareOptions } from "./share-options.ts";
+import { MountCard } from "./mount-card.tsx";
 import { shareName } from "./words.ts";
 
 const back = { href: "/storage", label: "Storage" };
@@ -103,7 +105,7 @@ type Person = {
 function Form({
   machine,
   id,
-  options: { folders, isCut, people: known, share },
+  options: { folders, isCut, address, people: known, share },
 }: {
   machine: Machine;
   id?: string;
@@ -114,7 +116,7 @@ function Form({
   const [kind, setKind] = useState<NewShare["kind"]>(share?.kind ?? "smb");
   const [name, setName] = useState(now?.name ?? "");
   const [path, setPath] = useState(share?.path ?? "");
-  const [client, setClient] = useState(now?.client ?? "");
+  const [clients, setClients] = useState(now?.clients?.join(", ") ?? "");
   const [user, setUser] = useState(now?.user ?? known[0]?.name ?? "");
   const [isWritable, setIsWritable] = useState(now?.isWritable ?? true);
   // Whoever comes to those who can only read shouldn't get more than they have.
@@ -129,12 +131,18 @@ function Form({
     })),
   );
   const [isTouched, setIsTouched] = useState(false);
+  const trimmed = path.trim().replace(/\/+$/, "");
   const { submit, problem, operation, isBusy } = useChangeForm(
     isTouched,
     back.href,
+    // The page of a new one says how to open the folder.
+    kind === "nfs" && !share
+      ? changeSharePath(
+          `${machine.id}/export ${[trimmed, ...clientsIn(clients)].join(" ")}`,
+        )
+      : back.href,
   );
   const list = useId();
-  const trimmed = path.trim().replace(/\/+$/, "");
   const isNew =
     /^\/mnt\/[^/]+\/./.test(trimmed) &&
     trimmed !== share?.path &&
@@ -157,186 +165,197 @@ function Form({
               isIn && password ? [{ name, password }] : [],
             ),
           }
-        : { client: client.trim(), user: user.trim(), isWritable }),
+        : { clients: clientsIn(clients), user: user.trim(), isWritable }),
     });
   }
 
   return (
-    <form
-      onSubmit={save}
-      onChange={() => setIsTouched(true)}
-      className="flex flex-col gap-4"
-    >
-      {!share && (
-        <SectionCard title="Who is it for?">
-          <div
-            role="radiogroup"
-            aria-label="Who is it for?"
-            className="grid gap-2 @lg:grid-cols-2"
-          >
-            <OptionCard
-              {...{ group: "kind", value: "smb", chosen: kind }}
-              {...{ icon: LaptopIcon, title: "People" }}
-              detail="On Windows, Mac, Linux and phones"
-              onChoose={setKind}
-            />
-            <OptionCard
-              {...{ group: "kind", value: "nfs", chosen: kind }}
-              {...{ icon: ServerIcon, title: "Another server" }}
-              detail="Over NFS, without a password"
-              onChoose={setKind}
-            />
-          </div>
-        </SectionCard>
-      )}
-
-      <Card className="flex flex-col gap-5 p-4">
-        {kind === "smb" && (
-          <Field label="Name">
-            {(props) => (
-              <Input
-                {...props}
-                value={name}
-                required
-                maxLength={60}
-                autoComplete="off"
-                onChange={({ target }) => setName(target.value)}
-              />
-            )}
-          </Field>
-        )}
-        <Field
-          label="Folder"
-          hint={
-            isNew
-              ? "This folder is new. The machine makes it."
-              : "Choose one, or write a new one, such as /mnt/tank/photos."
-          }
-        >
-          {(props) => (
-            <>
-              <Input
-                {...props}
-                list={list}
-                value={path}
-                required
-                pattern="/mnt/[^/]+/.+"
-                title="A folder on a pool, such as /mnt/tank/photos"
-                maxLength={300}
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                onChange={({ target }) => setPath(target.value)}
-              />
-              <datalist id={list}>
-                {folders
-                  .filter((one) => one.split("/").length > 3)
-                  .map((one) => (
-                    <option key={one} value={one} />
-                  ))}
-              </datalist>
-            </>
-          )}
-        </Field>
-        {kind === "nfs" && (
-          <>
-            <Field
-              label="Address of the server"
-              hint="Such as 192.0.2.20, or 192.0.2.0/24 for a whole network"
+    <div className="flex flex-col gap-4">
+      <form
+        onSubmit={save}
+        onChange={() => setIsTouched(true)}
+        className="flex flex-col gap-4"
+      >
+        {!share && (
+          <SectionCard title="Protocol">
+            <div
+              role="radiogroup"
+              aria-label="Protocol"
+              className="grid gap-2 @lg:grid-cols-2"
             >
+              <OptionCard
+                {...{ group: "kind", value: "smb", chosen: kind }}
+                {...{ icon: LaptopIcon, title: "SMB" }}
+                detail="For Windows, Mac, Linux and phones, with a name and password"
+                onChoose={setKind}
+              />
+              <OptionCard
+                {...{ group: "kind", value: "nfs", chosen: kind }}
+                {...{ icon: ServerIcon, title: "NFS" }}
+                detail="For Linux computers and servers, by address, without a password"
+                onChoose={setKind}
+              />
+            </div>
+          </SectionCard>
+        )}
+
+        <Card className="flex flex-col gap-5 p-4">
+          {kind === "smb" && (
+            <Field label="Name">
               {(props) => (
                 <Input
                   {...props}
-                  value={client}
+                  value={name}
                   required
+                  maxLength={60}
                   autoComplete="off"
-                  spellCheck={false}
-                  onChange={({ target }) => setClient(target.value)}
+                  onChange={({ target }) => setName(target.value)}
                 />
               )}
             </Field>
-            <Field
-              label="Files belong to"
-              hint="Whatever the server saves there belongs to this user."
-            >
-              {(props) => (
+          )}
+          <Field
+            label="Folder"
+            hint={
+              isNew
+                ? "The machine makes this new folder."
+                : "Choose one, or write a new one, such as /mnt/tank/photos."
+            }
+          >
+            {(props) => (
+              <>
                 <Input
                   {...props}
-                  value={user}
+                  list={list}
+                  value={path}
                   required
-                  pattern="[a-z_][a-z0-9_\-]*"
+                  pattern="/mnt/[^/]+/.+"
+                  title="A folder on a pool, such as /mnt/tank/photos"
+                  maxLength={300}
                   autoComplete="off"
                   autoCapitalize="none"
                   spellCheck={false}
-                  onChange={({ target }) => setUser(target.value)}
+                  onChange={({ target }) => setPath(target.value)}
                 />
-              )}
-            </Field>
-            <SwitchField
-              label="Allow changes"
-              checked={isWritable}
-              onChange={(next) => {
-                setIsWritable(next);
-                setIsTouched(true);
-              }}
-            />
-          </>
-        )}
-      </Card>
+                <datalist id={list}>
+                  {folders
+                    .filter((one) => one.split("/").length > 3)
+                    .map((one) => (
+                      <option key={one} value={one} />
+                    ))}
+                </datalist>
+              </>
+            )}
+          </Field>
+          {kind === "nfs" && (
+            <>
+              <Field
+                label="Addresses"
+                hint="Such as 192.0.2.20, 192.0.2.21, or 192.0.2.0/24 for a whole network. Tailscale addresses work too. Anyone with one of these addresses can open the folder."
+              >
+                {(props) => (
+                  <Input
+                    {...props}
+                    value={clients}
+                    required
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={({ target }) => setClients(target.value)}
+                  />
+                )}
+              </Field>
+              <Field
+                label="Files belong to"
+                hint="Everything saved over NFS belongs to this user."
+              >
+                {(props) => (
+                  <Input
+                    {...props}
+                    value={user}
+                    required
+                    pattern="[a-z_][a-z0-9_\-]*"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    onChange={({ target }) => setUser(target.value)}
+                  />
+                )}
+              </Field>
+              <SwitchField
+                label="Allow changes"
+                checked={isWritable}
+                onChange={(next) => {
+                  setIsWritable(next);
+                  setIsTouched(true);
+                }}
+              />
+            </>
+          )}
+        </Card>
 
-      {kind === "smb" && (
-        <People
-          people={people}
-          canWriteFirst={canWriteFirst}
-          onChange={setPeople}
+        {kind === "smb" && (
+          <People
+            people={people}
+            canWriteFirst={canWriteFirst}
+            onChange={setPeople}
+          />
+        )}
+
+        <FormProblem problem={problem} />
+        {operation && (
+          <Card className="p-4">
+            <OperationProgress operation={operation} />
+          </Card>
+        )}
+        <div className="flex flex-wrap justify-between gap-3">
+          <Button
+            type="submit"
+            className="max-sm:grow"
+            disabled={isBusy || (kind === "smb" && !isOpen)}
+            focusableWhenDisabled
+          >
+            {isBusy && <Spinner />}
+            {share ? "Save share" : "Share folder"}
+          </Button>
+          {share && id && (
+            <Button
+              type="button"
+              variant="outline"
+              className="max-sm:grow"
+              disabled={isBusy}
+              focusableWhenDisabled
+              onClick={() =>
+                confirm({
+                  title: `Remove the share ${now?.name ?? share.path}?`,
+                  description: "Its files stay.",
+                  action: "Remove share",
+                  destructive: true,
+                  async run() {
+                    await send("/api/shares/remove", { id });
+                    setIsTouched(false);
+                    setTimeout(() => leaveTo(back.href));
+                  },
+                })
+              }
+            >
+              <Trash2Icon />
+              Remove share
+            </Button>
+          )}
+        </div>
+      </form>
+      {share?.kind === "nfs" && (
+        <MountCard
+          {...{ machine, address, path: share.path, clients: share.clients }}
         />
       )}
-
-      <FormProblem problem={problem} />
-      {operation && (
-        <Card className="p-4">
-          <OperationProgress operation={operation} />
-        </Card>
-      )}
-      <div className="flex flex-wrap justify-between gap-3">
-        <Button
-          type="submit"
-          className="max-sm:grow"
-          disabled={isBusy || (kind === "smb" && !isOpen)}
-          focusableWhenDisabled
-        >
-          {isBusy && <Spinner />}
-          {share ? "Save share" : "Share folder"}
-        </Button>
-        {share && id && (
-          <Button
-            type="button"
-            variant="outline"
-            className="max-sm:grow"
-            disabled={isBusy}
-            focusableWhenDisabled
-            onClick={() =>
-              confirm({
-                title: `Remove the share ${now?.name ?? share.path}?`,
-                description: "Its files stay.",
-                action: "Remove share",
-                destructive: true,
-                async run() {
-                  await send("/api/shares/remove", { id });
-                  setIsTouched(false);
-                  setTimeout(() => leaveTo(back.href));
-                },
-              })
-            }
-          >
-            <Trash2Icon />
-            Remove share
-          </Button>
-        )}
-      </div>
-    </form>
+    </div>
   );
 }
+
+const clientsIn = (text: string) => [
+  ...new Set(text.split(/[\s,]+/).filter(Boolean)),
+];
 
 function People({
   people,
@@ -438,7 +457,7 @@ function PersonRow({
         </label>
         {isIn && (
           <Select
-            aria-label={`What ${name} can do`}
+            aria-label={`Rights of ${name}`}
             value={canWrite ? "write" : "read"}
             onChange={(value) => onChange({ canWrite: value === "write" })}
           >

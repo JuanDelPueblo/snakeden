@@ -7,5 +7,3 @@ cf334a329ee183955374ba79ea69601b0454d928:src/agent/age-key.test.ts:generic-api-k
 7bca97f34bb51141cdaae06e572d4b8db452946a:src/agent/seal-backup.test.ts:generic-api-key:14
 # The first line of a private key, with nothing behind it, in a test.
 55daa6191ec832f78d37fa57d663e5adb73f14ba:src/features/apps/install/own-file.test.ts:private-key:521
-# The made-up password of a test with a USB disk, on a branch.
-6a3317c3da6b6b07277a91c6a37ef6e9f08f9a1e:src/whole-system.usb-disk.test.ts:generic-api-key:40

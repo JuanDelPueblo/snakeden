@@ -233,7 +233,7 @@ export async function lookAtShares(
   );
   if (!isIncluded) {
     found.problems.push(
-      `There can't be shares, because ${main} doesn't include ${file}. Add "include = ${file}" at the end of its part [global].`,
+      `Shares can't work, because ${main} doesn't include ${file}. Add "include = ${file}" at the end of its part [global].`,
     );
     return found;
   }
@@ -343,7 +343,7 @@ async function checkShares(
     );
     if (code === 0 && !complaint && lost === undefined) return;
     throw new MachineProblem(
-      `Samba doesn't take the new shares, so they stay as they were. ${complaint?.trim() ?? `It doesn't see ${lost ?? "them"}.`}`,
+      `Samba doesn't take the new shares, so they stay as they were. ${complaint?.trim() ?? `Samba doesn't see ${lost ?? "them"}.`}`,
     );
   } finally {
     rmSync(folder, { recursive: true, force: true });

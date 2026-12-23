@@ -62,7 +62,7 @@ test("a VM is added, changed and removed, and the rest stays as it was", () => {
   expect(machineOf(added).vms).toEqual([
     { ...dev, sshKeys: dev.sshKeys!, memory: 2048 },
   ]);
-  expect(mistakeOf(addVm(added, dev))).toBe("There already is a VM named dev.");
+  expect(mistakeOf(addVm(added, dev))).toBe("Another VM is named dev.");
   expect(mistakeOf(addVm(added, { ...dev, name: "other" }))).toContain(
     "MAC address",
   );
@@ -190,10 +190,13 @@ test("a disk keeps its size in GiB until somebody wants a larger one", () => {
 test("a folder for NFS is told apart by its client", () => {
   const nfs = {
     ...{ kind: "nfs" as const, path: "/mnt/tank/films", user: "ada" },
-    ...{ client: "192.0.2.20", isWritable: true },
+    ...{ clients: ["192.0.2.20"], isWritable: true },
   };
   const both = textOf(
-    saveShare(textOf(saveShare(base, nfs)), { ...nfs, client: "192.0.2.21" }),
+    saveShare(textOf(saveShare(base, nfs)), {
+      ...nfs,
+      clients: ["192.0.2.21"],
+    }),
   );
   const next = textOf(
     saveShare(both, { ...nfs, isWritable: false }, { ...nfs }),
@@ -209,6 +212,38 @@ test("a folder for NFS is told apart by its client", () => {
   expect(machineOf(left).exports).toHaveLength(1);
 });
 
+test("several computers can have the same folder over NFS", () => {
+  const nfs = {
+    ...{ kind: "nfs" as const, path: "/mnt/tank/films", user: "ada" },
+    ...{ clients: ["192.0.2.20"], isWritable: true },
+  };
+  const line = (text: string) => /^client = .*$/m.exec(text)?.[0];
+  const one = textOf(saveShare(base, nfs));
+  expect(line(one)).toBe('client = "192.0.2.20"');
+  const clients = ["192.0.2.20", "100.64.0.7", "198.51.100.0/24"];
+  const several = textOf(saveShare(one, { ...nfs, clients }, nfs));
+  expect(line(several)).toBe(
+    'client = ["192.0.2.20", "100.64.0.7", "198.51.100.0/24"]',
+  );
+  expect(machineOf(several).exports).toHaveLength(1);
+  // The same folder is there over SMB too.
+  expect(machineOf(several).shares[0]?.path).toBe("/mnt/tank/films");
+  const read = textOf(
+    saveShare(
+      several,
+      { ...nfs, clients, isWritable: false },
+      { ...nfs, clients },
+    ),
+  );
+  expect(read).toBe(several.trimEnd() + "\nwritable = false\n");
+  const listed = one.replace('"192.0.2.20"', '["192.0.2.20"]');
+  expect(textOf(saveShare(listed, nfs, nfs))).toBe(listed);
+  expect(machineOf(textOf(removeShare(listed, nfs))).exports).toEqual([]);
+  expect(
+    mistakeOf(saveShare(several, { ...nfs, clients: ["100.64.0.7"] })),
+  ).toBe("This folder is shared with 100.64.0.7 already.");
+});
+
 test("a number that owns files already isn't given to a new person", () => {
   const share = {
     ...{ kind: "smb" as const, name: "Photos", path: "/mnt/tank/photos" },
@@ -221,12 +256,12 @@ test("a number that owns files already isn't given to a new person", () => {
 test("a folder is shared only once with the same address", () => {
   const nfs = {
     ...{ kind: "nfs" as const, path: "/mnt/tank/films", user: "ada" },
-    ...{ client: "192.0.2.20", isWritable: true },
+    ...{ clients: ["192.0.2.20"], isWritable: true },
   };
   const one = textOf(saveShare(base, nfs));
-  const twice = "This folder is shared with this address already.";
+  const twice = "This folder is shared with 192.0.2.20 already.";
   expect(mistakeOf(saveShare(one, { ...nfs, isWritable: false }))).toBe(twice);
-  const other = { ...nfs, client: "192.0.2.21" };
+  const other = { ...nfs, clients: ["192.0.2.21"] };
   const both = textOf(saveShare(one, other));
   expect(mistakeOf(saveShare(both, nfs, other))).toBe(twice);
   expect(mistakeOf(saveShare(both, nfs, nfs))).toBe("none");

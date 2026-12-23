@@ -5,7 +5,7 @@ export type Value = string | number | boolean | string[];
 export type Values = Record<string, Value | undefined>;
 
 /** One `[[key]]` of a file, found by one of its values, such as the VM with the name "dev". */
-export type Place = { key: string; by: Record<string, string> };
+export type Place = { key: string; by: Record<string, string | string[]> };
 
 /**
  * Changes a file of TOML the way a careful person does: only the lines that have to change. Comments, the
@@ -355,7 +355,9 @@ function find(
   if (!data) return undefined;
   const all = tablesIn(data, key);
   const matches = all.flatMap((one, index) =>
-    Object.entries(by).every(([name, value]) => one[name] === value)
+    Object.entries(by).every(([name, value]) =>
+      Bun.deepEquals(one[name], value),
+    )
       ? [index]
       : [],
   );
