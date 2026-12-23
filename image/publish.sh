@@ -8,7 +8,7 @@
 set -euo pipefail
 number="$1"
 from=localhost:5000/snakeden-os:second
-to=ghcr.io/juandelpueblo/snakeden-os
+to="${PUBLISH_TO:-ghcr.io/juandelpueblo/snakeden-os}" # Another place only in the proof.
 work="$(mktemp --directory)"
 trap 'rm --recursive --force "$work"' EXIT
 
@@ -16,12 +16,12 @@ trap 'rm --recursive --force "$work"' EXIT
 [ -n "${DEN_VERSION:-}" ] || { echo "There is no published version of the den" >&2; exit 1; }
 
 # The machines know only this key. An image without it could never be replaced.
-public=image/root/usr/share/snakeden/image-signing.pub
+public="${PUBLIC_KEY:-image/root/usr/share/snakeden/image-signing.pub}"
 [ -s "$public" ] || { echo "There is no public key in $public" >&2; exit 1; }
 (umask 077; printf '%s\n' "$SIGNING_KEY" > "$work/key"; printf '%s\n' "$SIGNING_PASSWORD" > "$work/password")
 sudo mkdir -p /etc/containers/registries.d
 printf 'docker:\n  %s:\n    use-sigstore-attachments: true\n' "$to" | sudo tee /etc/containers/registries.d/snakeden.yaml > /dev/null
-skopeo login --username "$REGISTRY_USER" --password-stdin ghcr.io <<< "$REGISTRY_TOKEN"
+[ -z "${REGISTRY_TOKEN:-}" ] || skopeo login --username "$REGISTRY_USER" --password-stdin ghcr.io <<< "$REGISTRY_TOKEN"
 
 # Machines with Secure Boot know the lasting key only.
 sudo podman pull --quiet --tls-verify=false "$from" > /dev/null
@@ -46,7 +46,7 @@ skopeo copy --src-tls-verify=false --preserve-digests \
   "docker://$from" "docker://$to:$number"
 
 # As a machine would take it: with the public key, or not at all.
-jq --null-input --arg name "$to" --arg key "$PWD/$public" \
+jq --null-input --arg name "$to" --arg key "$(realpath "$public")" \
   '{ default: [{ type: "reject" }], transports: { docker: { ($name): [{ type: "sigstoreSigned", keyPath: $key, signedIdentity: { type: "matchRepository" } }] } } }' > "$work/policy.json"
 skopeo copy --policy "$work/policy.json" "docker://$to:$number" "dir:$work/image" > /dev/null
 skopeo copy --policy "$work/policy.json" --preserve-digests "docker://$to:$number" "docker://$to:stable"

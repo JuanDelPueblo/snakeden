@@ -53,3 +53,27 @@ vm_reboot; vm_settled
 [ "$(on uname -r)" != "$old" ] || fail "The signed update did not start"
 result "Update that is signed with the right key" "installed and started"
 vm_stop
+
+say "Publish, as the workflow does after all proofs"
+sudo ip address add 10.0.2.2/32 dev lo
+printf '[[registry]]\nlocation = "10.0.2.2:5000"\ninsecure = true\n' | sudo tee /etc/containers/registries.conf.d/50-test.conf > /dev/null
+export PUBLISH_TO=10.0.2.2:5000/published PUBLIC_KEY="$WORK/right.pub" SIGNING_PASSWORD=test
+SIGNING_KEY="$(cat "$WORK/right.private")"; export SIGNING_KEY
+# publish NUMBER: "nothing" when there was nothing to publish.
+publish() { (cd ../.. && DEN_VERSION="${2-1.2.3}" image/publish.sh "$1" 2>&1) | tee "$answers/publish-$1.txt" | tail -2 || true; }
+digest() { skopeo inspect --format '{{.Digest}}' "docker://$PUBLISH_TO:$1" 2> /dev/null || true; }
+publish 1
+grep -q 'lasting key' "$answers/publish-1.txt" && [ -z "$(digest 1)" ] || fail "An image with a throwaway key for ZFS is published"
+# The same image with another certificate for the module stands for one with the lasting key.
+mkdir -p "$WORK/lasting"
+openssl req -new -x509 -newkey rsa:2048 -noenc -days 30 -subj '/CN=SnakeDen test key/' -keyout /dev/null -outform DER -out "$WORK/lasting/module-signing.der" 2> /dev/null
+printf 'FROM %s\nCOPY module-signing.der /usr/share/snakeden/\n' "$REGISTRY/$NAME:second" > "$WORK/lasting/Containerfile"
+sudo podman build --quiet --tag "$REGISTRY/$NAME:second" "$WORK/lasting"
+sudo podman push --quiet --tls-verify=false "$REGISTRY/$NAME:second"
+publish 2 ''
+[ -z "$(digest 2)" ] || fail "An image without the version of the den is published"
+publish 3
+[ -n "$(digest 3)" ] && [ "$(digest 3)" = "$(digest stable)" ] || { cat "$answers/publish-3.txt"; fail "Nothing is published"; }
+publish 4
+grep -q 'Nothing to do' "$answers/publish-4.txt" && [ -z "$(digest 4)" ] || fail "The same image is published again"
+result "publish.sh signs and publishes, refuses a throwaway key, and publishes the same image only once" yes

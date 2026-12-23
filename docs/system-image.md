@@ -423,7 +423,7 @@ Measured in virtual machines with four processors and 6 GB of memory on GitHub's
 | `machine`      | What the agent makes of `machine.toml`: users, shares, exports, snapshots, network, virtual machines, an encrypted dataset, a missing pool and a UPS                                                                      |
 | `truenas-pool` | A pool from an installed TrueNAS 25.10.10, with an encrypted dataset and access lists                                                                                                                                     |
 | `secureboot`   | Refused and enrolled keys, driven through the screen of MokManager                                                                                                                                                        |
-| `signed`       | Updates without a signature and with the wrong one are refused, and one with the right one is taken                                                                                                                       |
+| `signed`       | Updates without a signature and with the wrong one are refused, and one with the right one is taken. The script that publishes, against a registry in the test                                                            |
 | `iso`          | Installation from the ISO, by answering the questions on the screen and with a second stick, and installing again with the data kept, with UEFI and BIOS                                                                  |
 | `replace`      | A running Debian replaced, with UEFI and an address from DHCP, and with BIOS and a fixed address                                                                                                                          |
 
@@ -435,5 +435,5 @@ Not tested:
 - A USB device or a graphics card handed to a virtual machine.
 - Tailscale with an account. Only its service and its network device were checked.
 - An update to a new minor release of AlmaLinux, months of updates, and a new version of Incus over an old one.
-- A registry on the internet. Publishing has never run.
+- A registry on the internet. Nothing has been published yet.
 - Loss of power while the system writes or updates.
