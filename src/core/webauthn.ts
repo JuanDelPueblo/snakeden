@@ -59,7 +59,10 @@ export function readNewPasskey(
 ): { id: string; publicKey: PublicKey; counter: number } {
   readClientData(answer.clientData, "webauthn.create", expected);
   const { value: attestation, end } = read(answer.attestation);
-  must(end === answer.attestation.length, "There is more after the answer.");
+  must(
+    end === answer.attestation.length,
+    "The answer is longer than it should be.",
+  );
   must(attestation instanceof Map, "The attestation isn't a map.");
   const authenticatorData = attestation.get("authData");
   must(
@@ -147,7 +150,7 @@ function readAuthenticatorData(bytes: Uint8Array, { rpId }: Expected) {
   let end = passkey?.end ?? 37;
   // What browsers and devices add, such as how well the passkey is protected.
   if (flag & flags.hasMore) end += read(bytes.subarray(end)).end;
-  must(end === bytes.length, "There is more after the data.");
+  must(end === bytes.length, "The data is longer than it should be.");
   return { counter, passkey };
 }
 

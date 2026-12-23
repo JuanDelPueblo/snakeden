@@ -82,6 +82,6 @@ export function readCbor(bytes: Uint8Array): { value: Cbor; end: number } {
 
 export class CborError extends Error {
   constructor() {
-    super("This isn't CBOR that belongs to a passkey.");
+    super("The data isn't CBOR of a passkey.");
   }
 }

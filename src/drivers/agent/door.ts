@@ -276,7 +276,7 @@ export function machineDoor(
         refuse(
           socket,
           databaseProblem(error) ??
-            "Something unexpected went wrong. The log of SnakeDen has the details.",
+            "Something unexpected went wrong. The server log has the details.",
         );
       }
     },

@@ -29,7 +29,7 @@ const minute = 60_000;
 const slowApp = "Frigate";
 
 const anotherUpdate = () =>
-  new Problem("There is another update by now. Look at it and try again.", 409);
+  new Problem("Another update has come out. Look at it and try again.", 409);
 
 const now = () => new Date().toISOString();
 
