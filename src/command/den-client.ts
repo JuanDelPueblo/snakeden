@@ -169,7 +169,7 @@ export class DenClient {
       // Something that stands before the den has answered.
       if (status >= 500) throw this.silent();
       throw new CommandProblem(
-        `What answers at ${this.address} isn't SnakeDen, or something before it wants a login of its own (${status}).`,
+        `${this.address} isn't SnakeDen, or something in front of it wants a login of its own (${status}).`,
       );
     }
     if (status === 401) {

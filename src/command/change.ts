@@ -113,7 +113,7 @@ function sayOthers(
 ): void {
   if (json) return;
   for (const { path } of others?.files ?? []) {
-    terminal.error(`This also installs what Git has in ${path}`);
+    terminal.error(`Also installs what Git has in ${path}`);
   }
 }
 
@@ -154,9 +154,7 @@ export async function updateApp(
       terminal.error(`${service}: ${from} -> ${to}`);
     }
     if (next?.major) {
-      terminal.error(
-        "This is a major version, so it can change how the app works.",
-      );
+      terminal.error("This major version can change how the app works.");
     }
     if (next?.unsure) {
       terminal.error(aboutUnsure(next.why));
@@ -185,7 +183,7 @@ export async function undoApp(
   }
   await agree(
     options,
-    `Take ${app.id} back to how it was ${timeWords(found.at)}? What it has saved since then is taken back too.`,
+    `Take ${app.id} back to how it was ${timeWords(found.at)}? Everything that it has saved since then is taken back too.`,
   );
   const body = { id: app.id, earlier, installed: app.installed };
   return (await carryOut(options, "/api/apps/undo", body)).code;
@@ -212,7 +210,7 @@ export async function runJob(
   });
   if (stops) {
     await options.client.post("/api/automations/stop", { id });
-    options.terminal.out("It's stopped.");
+    options.terminal.out("Stopped.");
     return 0;
   }
   return (await carryOut(options, "/api/automations/run", { id })).code;
@@ -256,7 +254,7 @@ export async function restoreApp(
   }
   await agree(
     options,
-    `Give ${machine}/${app} its data from ${timeWords(backup.at)}? It takes the place of what is there now.`,
+    `Give ${machine}/${app} its data from ${timeWords(backup.at)}? The data that is there now is replaced.`,
   );
   const body = {
     ...{ target: backup.target, backup: backup.id, item: `app:${app}` },
