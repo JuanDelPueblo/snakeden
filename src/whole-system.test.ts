@@ -172,8 +172,8 @@ test("a version that doesn't work is taken back, on the machine and in Git", asy
 }, 30_000);
 
 test("a den that restarts in the middle of an update sees its end", async () => {
-  system.publish("wiki:4.0.0");
-  const request = await update("4.0.0");
+  system.publish("wiki:2.1.0");
+  const request = await update("2.1.0");
   const goOn = system.holdDocker();
   const id = await system.begin("/api/apps/action", request);
   await system.until(
@@ -192,12 +192,12 @@ test("a den that restarts in the middle of an update sees its end", async () => 
   );
   goOn();
   expect(await system.endOf(id)).toMatchObject({ status: "succeeded" });
-  expect(versionOf(await appNow())).toBe("4.0.0");
+  expect(versionOf(await appNow())).toBe("2.1.0");
 }, 30_000);
 
 test("an agent that is killed in the middle of an update takes it back and says so", async () => {
-  system.publish("wiki:5.0.0");
-  const request = await update("5.0.0");
+  system.publish("wiki:2.2.0");
+  const request = await update("2.2.0");
   const goOn = system.holdDocker();
   const id = await system.begin("/api/apps/action", request);
   await system.until(
@@ -214,7 +214,7 @@ test("an agent that is killed in the middle of an update takes it back and says 
   expect(failed.status).toBe("failed");
   expect(failed.problem).toContain("This stopped before it was done.");
   expect(failed.problem).toContain("The version before runs again");
-  expect(versionOf(await appNow())).toBe("4.0.0");
+  expect(versionOf(await appNow())).toBe("2.1.0");
 }, 30_000);
 
 test("an automation runs", async () => {
