@@ -12,7 +12,7 @@ import { agentApps, agentDns } from "./apps-driver.ts";
 import { describeApps, type Place } from "./apps.ts";
 import { agentDetails } from "./connection.ts";
 import { agentBackups, describeBackups } from "./backups.ts";
-import { aboutGit } from "./git-alerts.ts";
+import { aboutGit, mistakesOfMachine } from "./git-alerts.ts";
 import type { Link } from "./link.ts";
 import { agentMachine, agentVms } from "./machines-driver.ts";
 import type { Pace } from "./pace.ts";
@@ -67,6 +67,7 @@ export function agentDriver(
       parts?.shares.length ||
       parts?.snapshots.length;
     const { secretsKey, keyInGit } = link.apps ?? {};
+    const mistakes = link.apps ? mistakesOfMachine(place, link.apps) : [];
     const canChange = own && config.repo ? (true as const) : undefined;
     last = {
       id: machineId,
@@ -79,6 +80,7 @@ export function agentDriver(
             hasOther: keyInGit === "other",
           },
         }),
+      ...(mistakes.length > 0 && { mistakesInGit: mistakes }),
       startedAt: report.startedAt,
       capabilities: [
         ...(link.apps ? (["apps"] as const) : []),

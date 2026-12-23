@@ -41,6 +41,8 @@ export type Machine = {
   /** The app on it that answers for the names at home. */
   dns?: HomeDns;
   /** What the last change of its settings couldn't do, for as long as it's still to do. */
+  /** Why it takes over nothing from its machine.toml. */
+  mistakesInGit?: MistakeInGit[];
   failedChanges?: {
     /** ISO date */
     at: string;
@@ -242,6 +244,8 @@ export type App = {
   usage?: { memoryBytes: number; /** For example 0.5 */ cores?: number };
   /** Why it can't be installed yet, for one that only Git has. */
   installProblem?: string;
+  /** Why its machine refuses what Git has for it now. */
+  mistakesInGit?: MistakeInGit[];
   /** Its machine is changing it or runs one of its automations, whoever has started that. */
   isBusy?: true;
   /** New versions are installed without asking, as soon as nothing speaks against them. */
@@ -254,6 +258,19 @@ export type App = {
   canRemove?: true;
   /** Set when its machine can take over changes of its automations. The time zone is that of schedules. */
   automations?: { timeZone: string };
+};
+
+/** Something in the config repo that a person has to correct there. */
+export type MistakeInGit = {
+  /** From the folder of the machine, for example "wiki/compose.yaml". */
+  path: string;
+  line?: number;
+  /** What is wrong, and what to do. */
+  text: string;
+  /** Set when the path is that of a folder, or of a file that isn't there and should be. */
+  kind?: "folder" | "missing";
+  /** Where it can be corrected. */
+  url?: string;
 };
 
 /** An app as it was right before it changed. */
@@ -556,6 +573,8 @@ export type Alert = {
   /** Set when it is about pools, disks or backups. */
   isAboutStorage?: boolean;
   isAboutBackups?: true;
+  /** Set when it's about many changes that wait in Git. */
+  isAboutGit?: true;
   source: ConnectionId;
   level: Level;
   /** Everything that somebody has to know, in one short line. Lists and notifications have nothing else. */
@@ -565,8 +584,6 @@ export type Alert = {
    * it already, and for advice that everybody knows.
    */
   text?: string;
-  /** Where to solve it, when that isn't here. */
-  link?: Link;
   /** What to say when it's over, where "Resolved: " in front of the title would sound wrong. */
   endTitle?: string;
   /**

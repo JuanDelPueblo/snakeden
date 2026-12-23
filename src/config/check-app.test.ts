@@ -458,6 +458,13 @@ test("secrets are encrypted", () => {
     "secrets.env KEY has no value. Fill it in with: sops home/app/secrets.env",
   ]);
 
+  // The last line of a key looks like a name with a value.
+  const tail = "VJTUt9Us8cKjMzEfYyjiWA4R4SECRETbQ";
+  const spread = `KEY=-----BEGIN KEY-----\n${tail}==\n${encryptedValues(["KEY"])}`;
+  const problems = inCompose(service, "", { "secrets.env": spread }).join();
+  expect(problems).toContain("The value of KEY, line 2 isn't encrypted.");
+  expect(problems).not.toContain(tail);
+
   const [file] = inCompose("", "", { "secrets/a.json": '{"key":"hello"}' });
   expect(file).toStartWith("secrets/a.json This file isn't encrypted.");
   const structured = '{"key":"ENC[abc]","sops":{"mac":"ENC[abc]"}}';

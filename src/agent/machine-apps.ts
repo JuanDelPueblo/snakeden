@@ -481,7 +481,8 @@ export class MachineApps {
       return await this.options.findMistakes?.(commit);
     } catch (error) {
       console.error("Couldn't check the config repo:", error);
-      return undefined;
+      // Nothing was corrected, so what was found before still counts.
+      return this.mistakes;
     }
   }
 

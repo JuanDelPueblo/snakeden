@@ -1404,3 +1404,37 @@ test("an app gets out to Tailscale only while its files say so", async () => {
   expect(home.openPorts.get("wiki")).toBe("5353/udp");
   expect(home.docker.calls.filter((one) => /^(up|down)/.test(one))).toEqual([]);
 });
+
+test("what was found in Git still counts when the next look can't be finished", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  let isStuck = false;
+  const engine = home.start({
+    run: async (command, options) => {
+      if (isStuck && command.includes("blob")) {
+        throw new Error("git took too long.");
+      }
+      return await run(command, options);
+    },
+  });
+  const bad = films()["compose.yaml"]!.replace("films:1.0", "films");
+  home.repo.save("films", { "compose.yaml": bad });
+  const look = async () =>
+    (await engine.check()).map(({ id, state, changes }) => ({
+      ...{ id, state },
+      files: changes?.mistakes.map(({ file, line }) => `${file}:${line}`),
+    }));
+  const before = await look();
+  expect(before).toEqual([
+    { id: "films", state: "missing", files: ["home/films/compose.yaml:3"] },
+  ]);
+  // Another app has changed, so this one is compared again.
+  home.repo.save("wiki", wiki("1"));
+  isStuck = true;
+  const [same, other] = await look();
+  expect(same).toEqual(before[0]!);
+  // Nobody knows anything about this one yet.
+  expect(other).toMatchObject({ id: "wiki", files: ["home/wiki:undefined"] });
+  isStuck = false;
+  expect((await look())[1]!.files).toEqual([]);
+  log.mockRestore();
+});

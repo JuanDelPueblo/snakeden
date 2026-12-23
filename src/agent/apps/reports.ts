@@ -10,6 +10,8 @@ import { emptyTree } from "./config-repo.ts";
 import { stateOf } from "./health.ts";
 import type { NewerImages } from "./newer-images.ts";
 import type { PrepareOptions } from "./prepare.ts";
+import { toMistakes } from "../mistakes.ts";
+import { shorten } from "../store.ts";
 import { missingMount, missingWords, readPlan } from "./prepare.ts";
 import type { Snapshots } from "./snapshots.ts";
 import type { AppState, AppStates, Version } from "./state.ts";
@@ -47,6 +49,8 @@ export class Reports {
   private inGit?: InGit;
   /** Two folders always differ in the same way, so each pair is only compared once. */
   private readonly comparisons = new Map<string, Comparison>();
+  /** The last one of each app. */
+  private readonly latest = new Map<string, Comparison>();
   /** By the name of the folder, which always holds the same. */
   private readonly files = new Map<string, string[]>();
   private readonly lastCpu = new Map<string, { at: number; used: number }>();
@@ -383,22 +387,43 @@ export class Reports {
     try {
       const plan = await readPlan(this.options, app, commit, folder);
       const compose = await repo.text(folder, composeFile);
+      const paths = await this.filesOf(folder);
       const from = deployed?.folder ?? emptyTree;
       const isThere = !deployed || (await repo.has(from));
       comparison = {
-        ...{ id, folder, about: plan.about, problems: plan.problems },
+        ...{ id, folder, about: plan.about },
+        problems: plan.problems.map((one) => shorten(one, 2000)).slice(0, 100),
+        mistakes: toMistakes(
+          plan.mistakes,
+          new Map(paths.map((path) => [`${machine}/${app}/${path}`, ""])),
+        ),
         // Without the old folder, for example after the copy of the repo was made anew, there is no diff.
         files: isThere ? await repo.compare(from, folder) : [],
         images: compareImages(deployed?.services ?? [], imagesIn(compose)),
       };
     } catch (error) {
       // What is wrong in Git must not hide how the app is now.
-      if (!(error instanceof AppProblem)) throw error;
+      const place = { file: `${machine}/${app}`, kind: "folder" as const };
+      const nothing = { files: [], images: [] };
+      if (!(error instanceof AppProblem)) {
+        console.error(`Couldn't check what Git has for ${app}:`, error);
+        // What was found before is the best that is known. The next look tries again.
+        const before = this.latest.get(app);
+        if (before?.folder === folder) return before;
+        const text =
+          "This app couldn't be checked. The log of the machine has the details.";
+        return {
+          ...{ id, folder, about: aboutOf(app), ...nothing },
+          ...{ problems: [text], mistakes: [{ ...place, text }] },
+        };
+      }
+      const { message: text } = error;
       comparison = {
-        ...{ id, folder, about: aboutOf(app), files: [], images: [] },
-        problems: [error.message],
+        ...{ id, folder, about: aboutOf(app), ...nothing },
+        ...{ problems: [text], mistakes: [{ ...place, text }] },
       };
     }
+    this.latest.set(app, comparison);
     if (this.comparisons.size > 200) this.comparisons.clear();
     this.comparisons.set(key, comparison);
     return comparison;

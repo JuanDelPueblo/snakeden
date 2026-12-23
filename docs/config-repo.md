@@ -366,7 +366,12 @@ A change here waits under "Config changes" until somebody applies it. [Machines]
 
 ## Checks
 
-Each machine checks what is about it as soon as it sees a new commit, and again before it installs anything. An app with an error stays as it is. Until you have corrected it, Home and the page of the app or the machine say which file and which line have the mistake. Nothing else has to check the repo.
+Each machine reads a new commit after ten minutes at most, or at once after "Check for changes" under "Config changes". What it finds shows up in two ways:
+
+- **What keeps an app from being installed, or `machine.toml` from being taken over.** Home has it as a problem, a notification tells you, and the page of the app or the machine leads to each line. The machine finds this out with the same checks as before an install. The app that runs stays as it is until you have corrected it.
+- **Everything else**, such as a `docker-compose.yml` that nobody looks at, or a mistake in an app that has nothing new in Git. That is only a note under "Config changes".
+
+A machine sees only its own folder and `.sops.yaml`. What is wrong in the folder of a machine that is off shows up when it's on again. When a file of one app can't be read, what follows from it in others isn't told, so there can be more to correct after that.
 
 To find a mistake before you push it, run the same checks on your computer:
 

@@ -137,3 +137,43 @@ networks: { proxy: { external: true }, den: { external: true } }
     problemsNextTo("{ proxy: {}, den: { ipv4_address: 172.30.254.2 } }"),
   ).toEqual([]);
 });
+
+test("a mistake says when something else may be its cause", () => {
+  const login = `http:
+  middlewares: { login: { forwardAuth: { address: "http://login" } } }
+`;
+  const web = (middleware: string) => `http:
+  routers:
+    wiki:
+      rule: Host(\`wiki.example.com\`)
+      service: wiki
+      middlewares: [${middleware}]
+  services: { wiki: { loadBalancer: { servers: [{ url: "http://web:80" }] } } }
+`;
+  const compose = `services:
+  web: { image: "wiki:1.0.0", restart: always, networks: [proxy] }
+networks: { proxy: { external: true } }
+`;
+  const causes = (traefik: string) =>
+    planApp({
+      ...{ app: "wiki", machine: "home" },
+      files: new Map([
+        ["compose.yaml", compose],
+        ["traefik.yaml", web("login@file")],
+      ]),
+      others: new Map([
+        [
+          "login",
+          new Map([
+            ["compose.yaml", compose],
+            ["traefik.yaml", traefik],
+          ]),
+        ],
+      ]),
+    }).mistakes.flatMap(({ text, cause }) =>
+      text.includes("middleware") ? [cause] : [],
+    );
+  expect(causes(login)).toEqual([]);
+  expect(causes("http: {}\n")).toEqual([undefined]);
+  expect(causes("http: [\n")).toEqual(["other-file"]);
+});

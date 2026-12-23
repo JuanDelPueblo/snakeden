@@ -5,7 +5,6 @@ import { Link, Redirect, useParams } from "wouter";
 import type { ListedConnection } from "@/core/connection-list.ts";
 import type { ConnectionToken } from "@/core/drivers.ts";
 import { useAction } from "@/web/api.ts";
-import { AlertNote } from "@/web/components/alert-note.tsx";
 import { Fact, Facts } from "@/web/components/facts.tsx";
 import { List, ListRow, RowTime } from "@/web/components/list.tsx";
 import { EmptyState, ProblemNote } from "@/web/components/notes.tsx";
@@ -149,8 +148,10 @@ function Page({ connection }: { connection: ListedConnection }) {
                   />
                 }
               />
-              {connection.alerts?.map((alert) => (
-                <AlertNote key={alert.id} alert={alert} />
+              {connection.alerts?.map(({ id, title, text }) => (
+                <ProblemNote key={id} title={title}>
+                  {text}
+                </ProblemNote>
               ))}
               {page ? (
                 <>

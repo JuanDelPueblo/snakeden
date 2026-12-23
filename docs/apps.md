@@ -164,7 +164,9 @@ The [checks of the config repo](config-repo.md#checks) run again on the machine.
 | Less than 1 GB of free space                                    | A full disk breaks more than this app                                                 |
 | A second change of the same app                                 | Different apps can change at the same time                                            |
 
-A mistake counts before anybody presses "Install". After each new commit, `src/agent/mistakes.ts` runs the checks over the whole folder of the machine and `.sops.yaml`, and the agent reports each error with its file and its line. That also finds what belongs to no app, such as a folder whose Compose file has another name. The den makes one alert for each app and one for the machine itself (`src/drivers/agent/git-alerts.ts`), with a link to the line on GitHub. While Git doesn't have the key of the machine, it leaves out the encrypted files, because then all of them would be wrong for the same reason.
+A mistake shows before anybody presses "Install". The agent compares each app with Git after a new commit, and runs all the checks for that. An app that it would refuse gets an alert, with the file and the line (`src/drivers/agent/git-alerts.ts`). Alert and refusal come from the same checks, so they can't say different things. Two kinds of mistakes have no alert of their own, because something else has to be corrected: a secret for the key of the machine while Git doesn't have that key, and a middleware that is missing while the file of another app can't be read. With more than five apps, one alert speaks for all.
+
+`src/agent/mistakes.ts` runs the checks over the whole folder of the machine too. That finds what belongs to no app, and mistakes in apps that have nothing new. Only a mistake in `machine.toml` that keeps the machine from taking it over gets an alert. The rest are notes on the page of the changes. A message never repeats a value from an encrypted file or from `.sops.yaml`, nor a name that could be a part of a secret. It gives the line.
 
 ## Secrets
 

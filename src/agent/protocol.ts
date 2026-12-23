@@ -582,6 +582,26 @@ const appResult = object({
   stopped: optional(oneOfTrue),
   snapshot: optional(id),
 });
+const mistakeFields = {
+  /** From the top of the repo. */
+  file: text(1000),
+  line: optional(whole()),
+  text: sentences,
+  /** Set when the file is a folder, or isn't there and should be. */
+  kind: optional(oneOf("folder", "missing")),
+  /** As in `Problem`. */
+  cause: optional(oneOf("key", "other-file")),
+};
+const mistake = object(mistakeFields);
+/** Something in the config repo that a person has to correct. */
+export type Mistake = ReturnType<typeof mistake>;
+const repoMistake = object({
+  ...mistakeFields,
+  /** The machine takes over nothing from its machine.toml until then. */
+  stopsMachine: optional(oneOfTrue),
+});
+export type RepoMistake = ReturnType<typeof repoMistake>;
+
 const appReport = object({
   id: appName,
   about: object({
@@ -649,6 +669,8 @@ const appReport = object({
         }),
       ),
       problems: list(sentences),
+      /** The same with their places. An older agent doesn't say them. */
+      mistakes: optional(list(mistake, 50)),
       failedBefore: optional(object({ at: date, message: sentences })),
     }),
   ),
@@ -708,20 +730,10 @@ const apps = object({
   keyInGit: optional(oneOf("yes", "no", "other")),
   apps: list(appReport, 300),
   /**
-   * What is wrong in the part of the config repo that is about this machine. Missing from an older agent,
-   * and before the first look.
+   * What is wrong in the part of the config repo that is about this machine, besides what `changes` says.
+   * Missing from an older agent, and before the first look.
    */
-  mistakes: optional(
-    list(
-      object({
-        /** From the top of the repo. A folder, when it's about the folder as a whole. */
-        file: text(1000),
-        line: optional(whole()),
-        text: sentences,
-      }),
-      50,
-    ),
-  ),
+  mistakes: optional(list(repoMistake, 50)),
   /** When automations run next. */
   nextRuns: list(object({ app: appName, job: service, at: date }), 500),
   /**

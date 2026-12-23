@@ -261,6 +261,9 @@ path = "tank"
 users = ["sam"]
 `;
   expect(linesOf(shares)).toEqual([9]);
+  // From a computer with Windows.
+  const text = "pools = []\r\n\r\n[ups]\r\nshutdown_after =\r\n";
+  expect(linesOf(text)).toEqual([4]);
   // Without the key, the table is the place.
   expect(linesOf(shares.replace('path = "tank"\n', ""))).toEqual([6]);
   expect(linesOf("[[shares]]\nname = 1\n")).toEqual([1]);

@@ -12,7 +12,7 @@ import { AutomationsCard } from "@/features/automations/app-card.tsx";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { Fact } from "@/web/components/facts.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
-import { AlertNote } from "@/web/components/alert-note.tsx";
+import { MistakesNote } from "@/web/components/mistakes-note.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import {
   AppsOutdatedNote,
@@ -261,8 +261,8 @@ function AppState({
   );
   const result = useResult(app.id);
   const isOld = useAppsOutdated() !== undefined;
-  // The lists of problems have no room for the reason.
-  const troubles = useDen("alerts")?.filter(
+  // The state next to it says what the title does. The lists of problems have no room for the reason.
+  const trouble = useDen("alerts")?.find(
     ({ appId, text }) => appId === app.id && text,
   );
 
@@ -311,15 +311,22 @@ function AppState({
           <ProblemNote>
             {machine?.name} is offline, so nothing can be done here.
           </ProblemNote>
-        ) : troubles && troubles.length > 0 && !busy ? (
-          troubles.map((alert) => (
-            // Of one about the app itself, the state next to it says what the title does.
-            <AlertNote
-              key={alert.id}
-              alert={alert}
-              withTitle={alert.link !== undefined}
-            />
-          ))
+        ) : (trouble || app.mistakesInGit) && !busy ? (
+          <>
+            {trouble && (
+              <ProblemNote level={trouble.level}>{trouble.text}</ProblemNote>
+            )}
+            {app.mistakesInGit && (
+              <MistakesNote
+                title={
+                  app.installed
+                    ? "The changes in Git can't be installed"
+                    : `${app.name} can't be installed yet`
+                }
+                mistakes={app.mistakesInGit}
+              />
+            )}
+          </>
         ) : (
           offered.length === 0 &&
           !busy &&

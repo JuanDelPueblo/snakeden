@@ -22,7 +22,7 @@ export function readToml(text: string, report: Report): Table | undefined {
 
 /** Bun doesn't say it: the one after the longest beginning of the file that can be read. */
 function lineOfMistake(text: string): number | undefined {
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
   if (lines.length > mostLines) return undefined;
   const canRead = (count: number) => {
     try {

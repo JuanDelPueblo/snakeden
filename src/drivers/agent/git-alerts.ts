@@ -1,96 +1,134 @@
-import type { AppsState } from "../../agent/protocol.ts";
-import type { Alert } from "../../core/types.ts";
+import type {
+  AppsState,
+  Mistake,
+  ReportedApp,
+  RepoMistake,
+} from "../../agent/protocol.ts";
+import type { MistakeInGit } from "../../core/types.ts";
 import type { Place } from "./apps.ts";
 import type { Found } from "./own-alerts.ts";
 
-type Mistake = NonNullable<AppsState["mistakes"]>[number];
-
-/** So many are named. Whoever has corrected them sees the others. */
-const mostShown = 5;
+/** With more apps, one alert says it for all of them, because they surely have one reason. */
+const mostApps = 5;
 /** What only the machine with the right key can open. */
 const encrypted = /\/(secrets|backup)(\.env|\/[^/]+)$/;
 
 /**
- * What is wrong in the config repo, one alert for each app and one for the machine itself. The machine
- * installs nothing from there until it's right, and nobody else may have said so.
+ * What keeps an app from being installed as Git has it now, so what somebody has to correct there. The
+ * machine has found it out with the same checks as before an install. What follows from something else
+ * isn't in it: a key that Git doesn't have yet, or a file of another app that can't be read.
  */
-export function aboutGit(
-  { machine, repo }: Place,
-  { mistakes = [], keyInGit, apps }: AppsState,
-): Found[] {
-  const known = new Map(apps.map(({ id, about }) => [id, about.name]));
-  const own = Map.groupBy(
-    // Without the key of the machine in Git, all secrets are wrong. The page of the machine says why.
-    mistakes.filter(({ file, line }) => {
-      if (keyInGit === "yes") return true;
-      return !encrypted.test(file) && (file !== sopsFile || line !== undefined);
-    }),
-    (one) => {
-      const app = appOf(one, machine.id);
-      return app !== undefined && known.has(app) ? app : undefined;
-    },
+export function mistakesOf(
+  place: Place,
+  { changes }: ReportedApp,
+  { keyInGit }: Pick<AppsState, "keyInGit">,
+): MistakeInGit[] {
+  const own = changes?.mistakes?.filter(
+    ({ cause }) =>
+      cause !== "other-file" && (cause !== "key" || keyInGit === "yes"),
   );
-  return [...own].map(([app, all]) => {
-    const [first] = all;
-    return {
-      key: app === undefined ? "git" : `git/${app}`,
-      level: "warning" as const,
-      ...(app !== undefined && { appId: `${machine.id}/${app}` }),
-      title: titleOf(all, app, known.get(app ?? "") ?? machine.name),
-      text: textOf(
-        all,
-        app === undefined ? machine.id : `${machine.id}/${app}`,
-      ),
-      ...(repo && { link: linkTo(repo, first!) }),
-    };
+  return (own ?? []).map((one) => describe(place, one, `${idOf(place)}/`));
+}
+
+/** What keeps the machine from taking over its own settings. */
+export const mistakesOfMachine = (
+  place: Place,
+  { mistakes = [] }: Pick<AppsState, "mistakes">,
+): MistakeInGit[] =>
+  mistakes
+    .filter(({ stopsMachine }) => stopsMachine)
+    .map((one) => describe(place, one, `${idOf(place)}/`));
+
+/** Everything else, as notes for the page of the changes. Nothing waits for it, so nobody is called. */
+export function notesOf(
+  place: Place,
+  { mistakes = [], keyInGit, apps }: AppsState,
+): string[] {
+  // The change of such an app has its mistakes next to it.
+  const told = apps
+    .filter(({ changes }) => changes && changes.problems.length > 0)
+    .map(({ id }) => `${idOf(place)}/${id}`);
+  const isTold = ({ file }: RepoMistake) =>
+    told.some((folder) => file === folder || file.startsWith(`${folder}/`));
+  // The page of the machine says that its key is missing.
+  const isKnown = ({ file, cause, kind }: RepoMistake) =>
+    keyInGit !== "yes" &&
+    (cause === "key" ||
+      (kind === "missing" && (file === sopsFile || encrypted.test(file))));
+  return mistakes
+    .filter((one) => !one.stopsMachine && one.cause !== "other-file")
+    .filter((one) => !isTold(one) && !isKnown(one))
+    .map((one) => {
+      const { path, line, text } = describe(place, one, `${idOf(place)}/`);
+      return `${path}${line === undefined ? "" : `, line ${line}`}: ${text}`;
+    });
+}
+
+/** One alert for each app that is refused, and one for the machine. Their pages have the details. */
+export function aboutGit(place: Place, state: AppsState): Found[] {
+  const level = "warning" as const;
+  const { machine } = place;
+  const own = mistakesOfMachine(place, state);
+  const apps = state.apps.flatMap((app) => {
+    const all = mistakesOf(place, app, state);
+    if (all.length === 0) return [];
+    const { name } = app.about;
+    const appId = `${idOf(place)}/${app.id}`;
+    const title = titleOf(all, name);
+    return [{ key: `git/${app.id}`, level, appId, title }];
   });
+  return [
+    ...(own.length > 0
+      ? [{ key: "git", level, title: titleOf(own, machine.name) }]
+      : []),
+    ...(apps.length > mostApps
+      ? [
+          {
+            ...{ key: "git/many", level, isAboutGit: true as const },
+            title: `${apps.length} apps for ${machine.name} have mistakes in Git`,
+          },
+        ]
+      : apps),
+  ];
 }
 
 const sopsFile = ".sops.yaml";
+const idOf = ({ machine }: Place) => machine.id;
 
-const appOf = ({ file }: Mistake, machine: string) =>
-  file.startsWith(`${machine}/`) ? file.split("/")[1] : undefined;
-
-/** A folder has no name with a dot, and is meant as a whole. */
-const isFolder = (path: string) => !path.split("/").at(-1)!.includes(".");
-
-function titleOf(all: Mistake[], app: string | undefined, name: string) {
+function titleOf(all: MistakeInGit[], name: string): string {
+  const [first] = all;
   if (all.length > 1) return `Git has ${all.length} mistakes for ${name}`;
-  const { file, line } = all[0]!;
-  if (file === sopsFile) return `${name} can't use ${sopsFile}`;
-  const path = file.split("/").slice(app === undefined ? 1 : 2);
-  const what = isFolder(file)
-    ? app === undefined && path.length > 0
-      ? `The folder ${path.join("/")}`
-      : "The folder"
-    : path.join("/");
-  return `${what} of ${name} has a mistake${line === undefined ? "" : ` in line ${line}`}`;
+  const { path, line, kind } = first!;
+  const file = path.split("/").slice(1).join("/") || path;
+  if (kind === "missing") return `${file} of ${name} is missing in Git`;
+  if (kind === "folder") return `The folder of ${name} in Git has a mistake`;
+  const where = line === undefined ? "" : ` in line ${line}`;
+  return `${file} of ${name} has a mistake${where}`;
 }
 
-/** The title of a single one says already where it is. */
-function textOf(all: Mistake[], folder: string): string {
-  if (all.length === 1) return all[0]!.text;
-  const lines = all
-    .slice(0, mostShown)
-    .map((one) => `${placeOf(one, folder)}: ${one.text}`);
-  const more = all.length - lines.length;
-  return [...lines, ...(more > 0 ? [`And ${more} more.`] : [])].join("\n");
-}
-
-/** For example "compose.yaml, line 12". */
-export function placeOf({ file, line }: Mistake, folder: string): string {
-  const path = file.startsWith(`${folder}/`)
-    ? file.slice(folder.length + 1)
-    : file;
-  return line === undefined ? path : `${path}, line ${line}`;
-}
-
-/** Where to correct it. */
-function linkTo(repo: string, { file, line }: Mistake): Alert["link"] {
-  const kind = isFolder(file) ? "tree" : "blob";
-  const path = file.split("/").map(encodeURIComponent).join("/");
+/** The path begins below the folder of the machine. */
+function describe(
+  { repo }: Place,
+  { file, line, text, kind }: Mistake,
+  above: string,
+): MistakeInGit {
   return {
-    label: "Open on GitHub",
-    url: `https://github.com/${repo}/${kind}/main/${path}${line === undefined ? "" : `#L${line}`}`,
+    path: file.startsWith(above) ? file.slice(above.length) : file,
+    ...(line !== undefined && { line }),
+    text,
+    ...(kind && { kind }),
+    ...(repo && { url: urlOf(repo, { file, line, kind }) }),
   };
+}
+
+/** Where to correct it. Of a file that isn't there, that is its folder. */
+function urlOf(
+  repo: string,
+  { file, line, kind }: Pick<Mistake, "file" | "line" | "kind">,
+): string {
+  const parts = file.split("/").map(encodeURIComponent);
+  const path = (kind === "missing" ? parts.slice(0, -1) : parts).join("/");
+  const view = kind ? "tree" : "blob";
+  const anchor = line === undefined || kind ? "" : `#L${line}`;
+  return `https://github.com/${repo}/${view}/main/${path}${anchor}`;
 }

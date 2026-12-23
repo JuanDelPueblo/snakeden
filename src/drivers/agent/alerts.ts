@@ -195,7 +195,6 @@ export function alertsOf(
     }
 
     found.push(...aboutApps(machine, apps));
-    found.push(...inGit);
     if (own) found.push(...aboutMachine(machine, own, report, pools, now));
     if (backups) found.push(...aboutBackups(machine, backups));
 
@@ -204,12 +203,16 @@ export function alertsOf(
     const sinceOf = ({ key, since }: Found) =>
       since ?? known.get(key)?.since ?? now.toISOString();
     before = new Map(
-      found.map((one) => [one.key, { level: one.level, since: sinceOf(one) }]),
+      [...found, ...inGit].map((one) => [
+        one.key,
+        { level: one.level, since: sinceOf(one) },
+      ]),
     );
     const worst = found
       .toSorted((a, b) => order[a.level] - order[b.level])
       .slice(0, mostAlerts);
-    return limited(worst).map(({ key, ...alert }) => ({
+    // At the end, and besides the limit, so that they never take the place of something else.
+    return limited([...worst, ...inGit]).map(({ key, ...alert }) => ({
       ...alert,
       id: `${source}/${key}`,
       source,

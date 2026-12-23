@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ConfigRepo } from "./apps/config-repo.ts";
 import { layoutOf } from "./apps/layout.ts";
 import { TestRepo } from "./apps/test-machine.ts";
-import { mistakeFinder } from "./mistakes.ts";
+import { mistakeFinder, toMistakes } from "./mistakes.ts";
 import { run, type Run } from "./run.ts";
 
 let folder: string;
@@ -44,24 +44,124 @@ const bad = `services:
     volumes: ["/etc:/config"]
 `;
 
-test("a commit that somebody pushed by hand is checked, and only the part about this machine", async () => {
+test("everything about this machine is checked, and nothing about others", async () => {
   expect(await look(repo.save("wiki", { "compose.yaml": good }))).toEqual([]);
   const commit = write({
     "home/wiki/compose.yaml": bad,
-    "home/machine.toml": "[ups]\nshutdown_after = 5\nshutdown_now = true\n",
+    "home/machine.toml": `docker_socket = ["coming"]
+
+[ups]
+shutdown_after = 5
+shutdown_now = true
+`,
     // Nobody else would say that SnakeDen doesn't look at this name.
     "home/films/docker-compose.yml": good,
+    // Only notes, and an app on the way.
+    ...{ "home/docs/README.md": "Hello", "home/.vscode/x.json": "{}" },
+    "home/empty/.gitkeep": "",
     // Another machine sees to its own.
     "attic/wiki/compose.yaml": bad,
     "attic/machine.toml": "x = 1\n",
   });
   const found = await look(commit);
   expect(places(found)).toEqual([
+    "home/machine.toml:5",
     "home/films",
-    "home/machine.toml:3",
     "home/wiki/compose.yaml:5",
   ]);
-  expect(found[0]!.text).toContain("Rename docker-compose.yml");
+  expect(found.map(({ kind, stopsMachine }) => [kind, stopsMachine])).toEqual([
+    [undefined, true],
+    ["folder", undefined],
+    [undefined, undefined],
+  ]);
+  expect(found[1]!.text).toContain("Rename docker-compose.yml");
+});
+
+test("a file that isn't there is told apart from one that is wrong", async () => {
+  const commit = write({
+    "home/wiki/compose.yaml": good,
+    "home/wiki/secrets.env.example": "KEY=\n",
+    // Its name has no dot, and it's no folder.
+    "home/wiki/secrets/password": "hello",
+  });
+  const found = await look(commit);
+  expect(found.map(({ file, kind }) => [file, kind])).toEqual([
+    [".sops.yaml", "missing"],
+    ["home/wiki/secrets.env", "missing"],
+    ["home/wiki/secrets/password", undefined],
+  ]);
+});
+
+test("an app that is too large hides nothing, and what others need of it still counts", async () => {
+  const web = `http:
+  middlewares: { login: { forwardAuth: { address: "http://login" } } }
+`;
+  const uses = `http:
+  routers:
+    wiki: { rule: "Host(\`wiki.example.com\`)", service: api@internal, middlewares: [login] }
+`;
+  const many = Object.fromEntries(
+    Array.from({ length: 501 }, (_, i) => [`home/login/data/${i}.txt`, `${i}`]),
+  );
+  const commit = write({
+    ...many,
+    "home/machine.toml": 'docker_socket = ["login"]\n',
+    "home/login/compose.yaml": good,
+    "home/login/traefik.yaml": web,
+    "home/wiki/compose.yaml": good,
+    "home/wiki/traefik.yaml": uses,
+  });
+  const found = await look(commit);
+  expect(found.map(({ file, text }) => `${file} ${text}`)).toContainEqual(
+    expect.stringMatching(/^home\/login The folder of this app is too large/),
+  );
+  expect(JSON.stringify(found)).not.toContain("middleware");
+});
+
+test("many files need only a few Gits, and arrive as they are", async () => {
+  const texts = Object.fromEntries(
+    Array.from({ length: 60 }, (_, i) => [
+      `home/app-${i}/notes.txt`,
+      `${i} blob ä\n\n${"x".repeat(i)}`,
+    ]),
+  );
+  const commit = write(texts);
+  const own = new ConfigRepo({
+    run: (command, options) => {
+      commands.push(command);
+      return run(command, options);
+    },
+    ...{ folder: layoutOf(folder).repo, url: repo.folder },
+  });
+  await own.fetch();
+  const home = await own.folderAt(commit, "home");
+  commands = [];
+  const { texts: read } = await own.textsBelow(home!);
+  expect(commands).toHaveLength(2);
+  for (const [path, text] of Object.entries(texts)) {
+    expect(read.get(path.slice("home/".length))).toBe(text);
+  }
+});
+
+test("a strange name or text still fits into a report", () => {
+  const long = `home/wiki/${"a/".repeat(600)}x`;
+  const text = `The service "w\uD800" ${"is wrong ".repeat(500)}`;
+  const level = "error" as const;
+  const found = toMistakes(
+    [
+      { file: long, line: 3, text, level },
+      { file: "home/wiki/a\uD800", text, level },
+    ],
+    new Map([[long, ""]]),
+  );
+  expect(found).toMatchObject([
+    { file: "home/wiki", kind: "folder" },
+    { file: "home/wiki", kind: "folder" },
+  ]);
+  for (const one of found) {
+    expect(one.line).toBeUndefined();
+    expect(one.text.isWellFormed() && one.text.length <= 1000).toBe(true);
+  }
 });
 
 test("the same content isn't read again, and a correction is seen", async () => {
@@ -72,6 +172,8 @@ test("the same content isn't read again, and a correction is seen", async () => 
   expect(commands).toEqual([]);
   // A commit about something else.
   expect(await look(write({ "notes.md": "Hello" }))).toHaveLength(1);
-  expect(commands.some((one) => one.includes("blob"))).toBe(false);
+  expect(
+    commands.some((one) => one.some((word) => word.startsWith("--batch"))),
+  ).toBe(false);
   expect(await look(repo.save("wiki", { "compose.yaml": good }))).toEqual([]);
 });
