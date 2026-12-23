@@ -15,9 +15,21 @@ export const topicSettings = {
 };
 
 const patienceMs = 15_000;
-const rememberMs = 60_000;
+const rememberMs = 5 * 60_000;
+/** ntfy counts requests, so it isn't asked at once again after a mistake either. */
+const askAgainMs = 60_000;
 /** A page doesn't wait longer for what is only nice to know. */
 const soonMs = 1000;
+
+/** The address also goes to the browser. */
+export function withoutLogin(address: string): string {
+  if (!URL.canParse(address)) return address;
+  const url = new URL(address);
+  if (!url.username && !url.password) return address;
+  url.username = "";
+  url.password = "";
+  return url.href.replace(/\/+$/, "");
+}
 
 type Account = { username?: string; endsAt?: string };
 
@@ -41,6 +53,7 @@ export function ntfyDetails({
   onTokenEnd?: (endsAt: string | undefined) => void;
 }): ConnectionDetails {
   const address = url.replace(/\/+$/, "");
+  const shown = withoutLogin(address);
   let known: { at: number; account: Account } | undefined;
   let asking: Promise<Account> | undefined;
 
@@ -59,7 +72,8 @@ export function ntfyDetails({
 
   /** What is known soon. The next one to ask gets the rest. */
   async function readAccount(): Promise<Account> {
-    if (known && Date.now() - known.at < rememberMs) return known.account;
+    const enough = known?.account.username ? rememberMs : askAgainMs;
+    if (known && Date.now() - known.at < enough) return known.account;
     asking ??= askAccount()
       .catch((): Account => known?.account ?? {})
       .then((account) => {
@@ -94,43 +108,54 @@ export function ntfyDetails({
   /** Throws a `Problem` when this token can't read every topic. */
   async function check(token: string, isNew: boolean): Promise<void> {
     const wanted = topics();
+    if (wanted.length === 0) {
+      const { ok, status } = await ask("v1/account", token);
+      if (!ok) throw refuse(status, isNew);
+      return;
+    }
+    // One request for all of them, because ntfy allows only few.
+    if (await mayRead(wanted, token, isNew)) return;
     for (const topic of wanted) {
-      const response = await ask(`${encodeURIComponent(topic)}/auth`, token);
-      const { ok, status } = response;
-      const answer = (await response.json().catch(() => undefined)) as unknown;
-      if (ok && Object(answer).success !== true) {
-        throw new Problem("Something else than ntfy answers at NTFY_URL.");
-      }
-      if (ok) continue;
-      if (status === 401 && isNew) {
-        throw new Problem(
+      if (await mayRead([topic], token, isNew)) continue;
+      throw new Problem(
+        `${isNew ? "This token" : "NTFY_TOKEN"} can't read ${topic}. Let its user read the topic in ntfy.`,
+        422,
+      );
+    }
+  }
+
+  async function mayRead(
+    topics: string[],
+    token: string,
+    isNew: boolean,
+  ): Promise<boolean> {
+    const path = topics.map(encodeURIComponent).join(",");
+    const response = await ask(`${path}/auth`, token);
+    const answer = (await response.json().catch(() => undefined)) as unknown;
+    if (response.status === 403) return false;
+    if (!response.ok) throw refuse(response.status, isNew);
+    if (Object(answer).success === true) return true;
+    throw new Problem("Something else than ntfy answers at NTFY_URL.");
+  }
+
+  const refuse = (status: number, isNew: boolean) =>
+    status === 401 && isNew
+      ? new Problem(
           "ntfy doesn't accept this token. Copy it again, or create a new one.",
           422,
-        );
-      }
-      if (status === 403) {
-        throw new Problem(
-          `${isNew ? "This token" : "NTFY_TOKEN"} can't read ${topic}. Let its user read the topic in ntfy.`,
-          422,
-        );
-      }
-      throw words.refusal(status);
-    }
-    if (wanted.length > 0) return;
-    const { ok, status } = await ask("v1/account", token);
-    if (!ok) throw words.refusal(status);
-  }
+        )
+      : words.refusal(status);
 
   return {
     without: "No messages from your apps. ntfy keeps them for some hours.",
-    link: { label: "Open ntfy", url: address },
+    link: { label: "Open ntfy", url: shown },
     settings: topicSettings,
 
     async read() {
       const { username, endsAt } = await readAccount();
       const names = topics();
       const facts: ConnectionFact[] = [
-        { name: "Address", value: address.replace(/^https?:\/\//, "") },
+        { name: "Address", value: shown.replace(/^https?:\/\//, "") },
         ...(username ? [{ name: "User", value: username }] : []),
         ...(names.length > 0
           ? [{ name: "Topics", value: names.join(", ") }]
@@ -142,7 +167,7 @@ export function ntfyDetails({
           {
             ...{ name: "NTFY_TOKEN", about: "Reads the topics" },
             ...(endsAt && { endsAt }),
-            newAt: { label: "Create token", url: `${address}/account` },
+            newAt: { label: "Create token", url: `${shown}/account` },
           },
         ],
       };

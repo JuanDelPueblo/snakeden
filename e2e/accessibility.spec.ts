@@ -160,6 +160,13 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("alert")).toBeVisible();
       await check(page, "a name that is taken");
 
+      await page.goto("/settings");
+      await page.getByRole("button", { name: "More for cameras" }).click();
+      await page.getByRole("menuitem", { name: "Connect an app" }).click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await check(page, "how an app sends to a topic");
+      await page.keyboard.press("Escape");
+
       if (isMobile) {
         await page.getByRole("button", { name: "More", exact: true }).click();
         await expect(page.getByRole("dialog", { name: "More" })).toBeVisible();

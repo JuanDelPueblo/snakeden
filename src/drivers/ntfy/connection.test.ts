@@ -25,7 +25,7 @@ function ntfy(tokens: Record<string, string[]>, expires = 0) {
         return Response.json({ username: "den", tokens: all });
       }
       const [, topic = ""] = /^\/(.+)\/auth$/.exec(pathname) ?? [];
-      return topics.includes(topic)
+      return topic.split(",").every((one) => topics.includes(one))
         ? Response.json({ success: true })
         : Response.json({ code: 40301 }, { status: 403 });
     },
@@ -82,7 +82,9 @@ test("a new token has to read every topic", async () => {
   expect(await attempt("tk_that_reads_everything", "OTHER")).toContain(
     "doesn't use OTHER",
   );
-  expect(new Set(asked)).toEqual(new Set(["/alerts/auth", "/backups/auth"]));
+  expect(new Set(asked)).toEqual(
+    new Set(["/alerts,backups/auth", "/alerts/auth", "/backups/auth"]),
+  );
 });
 
 test("a token never follows ntfy to another address", async () => {
@@ -119,4 +121,10 @@ test("a page doesn't wait for a silent ntfy, and has the account later", async (
   wait.resolve(Response.json({ username: "den", tokens: [] }));
   await Bun.sleep(20);
   expect((await read()).facts).toContainEqual({ name: "User", value: "den" });
+});
+
+test("a login in the address doesn't reach the browser", async () => {
+  const page = await detailsFor("http://sam:hidden@127.0.0.1:1").read();
+  expect(JSON.stringify(page)).not.toContain("hidden");
+  expect(page.facts[0]).toEqual({ name: "Address", value: "127.0.0.1:1" });
 });

@@ -62,7 +62,7 @@ export const githubSample = (wait: Wait): ConnectionDetails => ({
 
 export const ntfySample = (
   wait: Wait,
-  topics: string[],
+  topics: () => string[],
 ): ConnectionDetails => ({
   without: "No messages from your apps. ntfy keeps them for some hours.",
   link: { label: "Open ntfy", url: "https://ntfy.example.com" },
@@ -71,7 +71,7 @@ export const ntfySample = (
     facts: [
       { name: "Address", value: "ntfy.example.com" },
       { name: "User", value: "den" },
-      { name: "Topics", value: topics.join(", ") },
+      { name: "Topics", value: topics().join(", ") || "None" },
     ],
     tokens: [
       {

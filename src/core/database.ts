@@ -119,6 +119,13 @@ const migrations = [
     used_at INTEGER
   ) STRICT;`,
 
+  // Where to continue a topic that isn't up to date: the id of a message, or "all".
+  `ALTER TABLE ntfy_topics ADD COLUMN behind TEXT;
+  CREATE TABLE followed_topics (
+    topic TEXT PRIMARY KEY,
+    added_at INTEGER NOT NULL
+  ) STRICT;`,
+
   `CREATE TABLE connection_states (
     -- As in ListedConnection.
     connection TEXT NOT NULL,

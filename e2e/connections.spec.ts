@@ -43,6 +43,8 @@ test("a connection is tested, and says what went wrong", async ({ page }) => {
   await logIn(page, "/settings/connections/ntfy");
   await button(page, "Test connection").click();
   await expect(page.getByText("ntfy answered")).toBeVisible();
+  await page.getByRole("link", { name: "Change topics" }).click();
+  await expect(card(page, "Messages from ntfy")).toBeInViewport();
   await page.goto("/settings/connections/machine/workshop-server");
   await expect(card(page, "State")).toContainText("Not connected");
   await expect(card(page, "State")).toContainText("Restart the machine.");
@@ -66,9 +68,13 @@ test("a token is replaced only by one that works", async ({
   await expect(field).toHaveAttribute("type", "password");
   await field.fill("wrong_token_of_somebody");
   const replace = dialog.getByRole("button", { name: "Replace token" });
-  await replace.click();
-  await expect(dialog.getByRole("alert")).toContainText("doesn't accept");
-  // Both sizes share one den, and an app does one thing at a time.
+  // Both sizes share one den, and it tests one token at a time.
+  await expect(async () => {
+    await replace.click();
+    await expect(dialog.getByRole("alert")).toContainText("doesn't accept", {
+      timeout: 2000,
+    });
+  }).toPass(slow);
   if (isMobile) return;
   await field.fill("ghp_a_new_one_that_works");
   await replace.click();
@@ -89,6 +95,8 @@ test("a page says since when nothing answers, and what to do after a while", asy
   await logIn(page, "/settings/connections/github");
   const show = (more: Partial<Connection>) =>
     say("/api/events", "state", {
+      // Another test may be replacing a token.
+      operations: [],
       connections: [
         {
           ...{ id: "github", name: "GitHub", purpose: "New versions" },
@@ -123,11 +131,12 @@ test("both tokens are replaced together when both have ended", async ({
 }) => {
   const sent: unknown[] = [];
   let mark: object = { isRefused: true };
-  await page.route("**/api/connections/one?*", async (route) => {
-    const answer = await route.fetch();
-    const body = (await answer.json()) as ConnectionPage;
+  await logIn(page, "/settings");
+  const answer = await page.request.get("/api/connections/one?id=github");
+  const body = (await answer.json()) as ConnectionPage;
+  await page.route("**/api/connections/one?*", (route) => {
     const tokens = body.tokens.map((token) => ({ ...token, ...mark }));
-    await route.fulfill({ response: answer, json: { ...body, tokens } });
+    return route.fulfill({ json: { ...body, tokens } });
   });
   await page.route("**/api/connections/replace-token", (route) => {
     sent.push(route.request().postDataJSON());
@@ -135,7 +144,7 @@ test("both tokens are replaced together when both have ended", async ({
       ...{ status: 502, json: { problem: "Workshop server doesn't answer." } },
     });
   });
-  await logIn(page, "/settings/connections/github");
+  await page.goto("/settings/connections/github");
   const tokens = card(page, "Tokens");
   await expect(tokens.getByText("Doesn't work anymore")).toHaveCount(2);
   await button(page, "Replace token GITHUB_TOKEN").click();
@@ -172,6 +181,7 @@ test("something wrong with a connection that works is in the list too", async ({
   const say = await speakForDen(page);
   await logIn(page, "/settings");
   await say("/api/events", "state", {
+    operations: [],
     connections: [
       {
         ...{ id: "github", name: "GitHub", purpose: "New versions" },
@@ -197,6 +207,7 @@ test("a token that ends soon counts as something to do", async ({ page }) => {
   await logIn(page, "/settings");
   const endsAt = new Date(Date.now() + 5 * 24 * 3_600_000).toISOString();
   await say("/api/events", "state", {
+    operations: [],
     connections: [
       {
         ...{ id: "github", name: "GitHub", purpose: "New versions" },

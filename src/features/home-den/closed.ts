@@ -10,6 +10,8 @@ const paths = [
   ...["/api/passkeys/begin", "/api/passkeys/add"],
   ...["/api/passkeys/rename", "/api/passkeys/remove"],
   ...["/api/notifications/sources", "/api/notifications/devices"],
+  ...["/api/notifications/topics", "/api/notifications/topics/remove"],
+  ...["/api/notifications/topics/test"],
   ...["/api/notifications/devices/change", "/api/apps/settings"],
   ...["/api/notifications/devices/remove", "/api/backups/targets"],
   "/api/connections/replace-token",
