@@ -28,7 +28,7 @@ When a system stops answering, its driver reports the failed connection and noth
 
 An operation that takes too long stays open and says so. It ends when the driver knows the result, because a change that was sent can't be called back, and a second one on top of it could do harm.
 
-A change of an app goes on without the den. Its driver calls `progress.continues` with the id of the request, and the den that starts next asks the machine for the result under that id. It shows the same operation until then. This is also how an update of SnakeDen itself ends with its real result.
+A change of an app goes on without the den. Its driver calls `progress.continues` with the id of the request, and the den that starts next asks the machine for the result under that id. It shows the same operation until then. This is also how an update of SnakeDen itself ends with its real result. When config changes are applied, SnakeDen comes last, and only if everything before has worked.
 
 All other operations are interrupted when the den restarts, and it does not resume them. It shows the real state again before anyone can retry. The exception is a step that restarts the den itself, such as a restart of its machine. The driver marks it with `restartsDen`, and the next den takes it as done.
 

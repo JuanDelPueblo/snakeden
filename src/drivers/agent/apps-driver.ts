@@ -7,6 +7,7 @@ import {
   Problem,
   type Progress,
 } from "../../core/drivers.ts";
+import { secretsFile } from "../../config/app.ts";
 import type {
   AppRequest,
   AppsState,
@@ -16,6 +17,7 @@ import { copiedAdvice, copiedProblem } from "./alerts.ts";
 import {
   appIdOf,
   changeOf,
+  imageLine,
   fileOf,
   isDen,
   type Place,
@@ -136,6 +138,40 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
       ),
     );
 
+  /**
+   * Whether the files of a new version differ from before in more than its images. Somebody can push to
+   * the same file while GitHub merges, and nobody has seen that.
+   */
+  function hasMore(
+    before: ReportedApp,
+    now: ReportedApp,
+    { files, images, settings }: NewVersion,
+  ): boolean {
+    // Those are compared by what each file holds.
+    if (settings) return false;
+    const imagesOf = ({ changes }: ReportedApp) =>
+      JSON.stringify(
+        changes?.images.filter(({ service }) => !(service in images)) ?? [],
+      );
+    /** What else differs from the installed files. Undefined when it was too long to send. */
+    const linesOf = (app: ReportedApp) => {
+      const own = (app.changes?.files ?? []).filter(({ path }) =>
+        files.includes(fileOf(place, app, path)),
+      );
+      if (own.some(({ diff }) => diff === undefined)) return undefined;
+      return own
+        .flatMap(({ diff = "" }) => diff.split("\n"))
+        .filter((line) => /^[+-]/.test(line) && !imageLine.test(line))
+        .join("\n");
+    };
+    const lines = linesOf(now);
+    return (
+      imagesOf(now) !== imagesOf(before) ||
+      lines === undefined ||
+      lines !== linesOf(before)
+    );
+  }
+
   /** Puts a new version or new settings into Git, and installs what Git has then. */
   async function install(
     appId: string,
@@ -157,6 +193,15 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
       );
     }
     if (before.changes?.id !== version.undeployed) throw moreChanges(name);
+    // Otherwise Git would have the new version, and the machine would refuse it.
+    if (before.busy) {
+      throw new Problem(
+        before.busy.action === "job"
+          ? `An automation of ${name} is running. Try again when it's done.`
+          : `${name} is still being changed. Try again when that's done.`,
+        409,
+      );
+    }
 
     await version.accept(before.deployed?.commit);
     progress.step(
@@ -177,7 +222,10 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
       await Bun.sleep(pace.askMs);
     }
     const now = find(appId);
-    if (othersOf(now, version) !== othersOf(before, version)) {
+    const isOnlyThis =
+      othersOf(now, version) === othersOf(before, version) &&
+      !hasMore(before, now, version);
+    if (!isOnlyThis) {
       throw new Problem(
         `Git has the new ${settings ? "settings" : "version"}, but also got other changes for ${name}. Look at them and try again.`,
         409,
@@ -293,7 +341,7 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
       const app = find(appId);
       const { commit } = state();
       if (!commit) throw link.silent();
-      const { file: path, text } = await link.seal(
+      const text = await link.seal(
         {
           ...{ kind: "seal-secrets", app: app.id },
           ...{ commit: commit.id, values },
@@ -301,8 +349,8 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
         quick(`${machine} hasn't encrypted the secrets. Try again.`),
       );
       return {
-        file: fileOf(place, app, path),
-        seen: app.files?.find((one) => one.path === path)?.id ?? "",
+        file: fileOf(place, app, secretsFile),
+        seen: app.files?.find((one) => one.path === secretsFile)?.id ?? "",
         text,
       };
     },
@@ -339,9 +387,17 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
         const verb = { add: "Adding", change: "Changing", remove: "Removing" };
         const step = `${verb[change.kind]} ${app.about.name}`;
         const endsDen = place.hasDen && isDen(app);
+        if (endsDen && problems.length > 0) {
+          // The next den would only know about its own change.
+          problems.push(`${app.about.name} waits until this is solved.`);
+          break;
+        }
         progress.step(step, endsDen ? { restartsDen: true } : undefined);
         // One line for each app is enough here. The page of the app has the rest.
-        const quiet: Progress = { step() {} };
+        const quiet: Progress = {
+          step() {},
+          ...(endsDen && { continues: progress.continues }),
+        };
         try {
           if (app.changes) await deploy(app, app.changes, quiet);
           else if (app.deployed) {
@@ -357,6 +413,7 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
         } catch (error) {
           if (!(error instanceof Problem) || !link.isReady) throw error;
           problems.push(`${app.about.name}: ${error.message}`);
+          progress.fail?.();
         }
       }
       if (problems.length > 0) throw new Problem(problems.join(" "));

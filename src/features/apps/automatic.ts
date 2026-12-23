@@ -8,6 +8,8 @@ const defaultTiming = {
   lookMs: 30_000,
   /** How long to wait after a try that said nothing about the version, for example without a connection. */
   againMs: 60 * 60_000,
+  /** The same for one that has changed nothing, because the machine was busy or didn't answer. */
+  soonMs: 5 * 60_000,
 };
 const mostTries = 3;
 
@@ -20,7 +22,7 @@ export function updateByItself(
   signal: AbortSignal,
   timing: Partial<typeof defaultTiming> = {},
 ): void {
-  const { lookMs, againMs } = { ...defaultTiming, ...timing };
+  const { lookMs, againMs, soonMs } = { ...defaultTiming, ...timing };
   /** By app and commit. After a restart of the den, everything gets its tries again. */
   const tries = new Map<string, { count: number; notBefore: number }>();
 
@@ -44,11 +46,13 @@ export function updateByItself(
       if (count >= mostTries || performance.now() < notBefore) continue;
       const version = den.state.findUpdate(app, update.id);
       if (!version) continue;
-      tries.set(key, {
-        count: count + 1,
-        notBefore: performance.now() + againMs,
-      });
-      startUpdate(den, app, version, true);
+      tries.set(key, { count, notBefore: performance.now() + soonMs });
+      startUpdate(den, app, version, true, () =>
+        tries.set(key, {
+          count: count + 1,
+          notBefore: performance.now() + againMs,
+        }),
+      );
       busy.add(machineId);
     }
   }
@@ -66,7 +70,10 @@ export function updateByItself(
 }
 
 function nextOf(app: App) {
-  const { updatesItself, state, actions, updates = [], otherChanges } = app;
+  const { updatesItself, isBusy, state, actions } = app;
+  const { updates = [], otherChanges } = app;
+  // An automation can take hours, and an update would end it.
+  if (isBusy) return undefined;
   // Nobody could tell afterwards whether the new version has broken it.
   if (!updatesItself || state !== "running" || otherChanges) return undefined;
   if (!actions.includes("update")) return undefined;

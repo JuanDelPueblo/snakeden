@@ -630,3 +630,14 @@ test("nothing is taken back when somebody has changed the same line since", asyn
   );
   expect(await github.file(films)).toBe(newer);
 });
+
+test("a path that leads somewhere else never becomes a request", async () => {
+  const den = startDriver();
+  await den.connection();
+  const before = github.requests.length;
+  for (const path of ["films/../../x", "./films/a", "films//a", "/films"]) {
+    const file = gitFile(repo, "main", path);
+    await expect(den.driver.readFiles([file])).rejects.toThrow("isn't the path");
+  }
+  expect(github.requests.slice(before).filter((one) => /x$|a$/.test(one))).toEqual([]);
+});

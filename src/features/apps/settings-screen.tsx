@@ -143,6 +143,7 @@ function useDrafts(appId: string) {
   const [problem, setProblem] = useState<string>();
   /** The names of the secrets. Undefined when they can't be changed here. */
   const [secrets, setSecrets] = useState<string[]>();
+  const [secretsVersion, setSecretsVersion] = useState<string>();
   /** Until then nobody knows whether what was typed is in Git by now. */
   const [isLoading, setLoading] = useState(true);
   const latest = useRef(drafts);
@@ -153,7 +154,7 @@ function useDrafts(appId: string) {
     setProblem(undefined);
     setLoading(true);
     try {
-      const { files, secrets } = await load<AppSettings>(
+      const { files, secrets, secretsVersion } = await load<AppSettings>(
         `/api/apps/settings?${new URLSearchParams({ id: appId })}`,
       );
       const conflicts: Record<string, SettingsFile> = {};
@@ -170,6 +171,7 @@ function useDrafts(appId: string) {
       });
       setDrafts(next);
       setSecrets(secrets);
+      setSecretsVersion(secretsVersion);
       setNewer(conflicts);
       return !next.some(isChanged);
     } catch (error) {
@@ -201,7 +203,10 @@ function useDrafts(appId: string) {
         : others,
     );
   };
-  return { drafts, newer, problem, secrets, isLoading, reload, change };
+  return {
+    ...{ drafts, newer, problem, secrets, secretsVersion },
+    ...{ isLoading, reload, change },
+  };
 }
 
 function Editor({
@@ -210,6 +215,7 @@ function Editor({
   newer,
   problem: loadProblem,
   secrets,
+  secretsVersion,
   isLoading,
   reload,
   change: changeDraft,
@@ -222,6 +228,13 @@ function Editor({
   const settled = useDeferredValue(drafts);
   const [secretDrafts, setSecretDrafts] = useState<SecretDraft[]>([]);
   const newSecrets = filledSecrets(secretDrafts);
+  /** The version of the secrets from before the last save. */
+  const [savedOver, setSavedOver] = useState<string>();
+  if (savedOver !== undefined && savedOver !== secretsVersion) {
+    // Git has them now, whether or not the app works with them.
+    setSavedOver(undefined);
+    setSecretDrafts([]);
+  }
   const fromFiles = useMemo(() => reviewOf(settled), [settled]);
   const review = {
     ...fromFiles,
@@ -238,6 +251,7 @@ function Editor({
     app,
     drafts,
     secrets: newSecrets,
+    onSent: () => setSavedOver(secretsVersion),
     running,
     isDirty,
     reload,
@@ -357,6 +371,7 @@ function useSaving({
   app,
   drafts,
   secrets,
+  onSent,
   running,
   isDirty,
   reload,
@@ -364,6 +379,8 @@ function useSaving({
   app: App;
   drafts: Draft[];
   secrets: { name: string; value: string }[];
+  /** Called when the den saves new secrets. */
+  onSent: () => void;
   running?: Operation;
   isDirty: boolean;
   reload: () => Promise<boolean>;
@@ -411,6 +428,7 @@ function useSaving({
         otherChanges: app.settingsInGit?.otherChanges?.id,
       });
       setWatched({ id, isMine: true });
+      if (secrets.length > 0) onSent();
     } catch (error) {
       if (!(error instanceof Problem)) throw error;
       setRefusal(error.message);

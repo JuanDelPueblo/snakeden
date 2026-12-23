@@ -146,6 +146,12 @@ export type App = {
   actions: AppAction[];
   /** How much space the app's data takes, where the machine can tell. */
   dataBytes?: number;
+  /** What it needs now, where the machine can tell. */
+  usage?: { memoryBytes: number; /** For example 0.5 */ cores?: number };
+  /** Why it can't be installed yet, for one that only Git has. */
+  installProblem?: string;
+  /** Its machine is changing it or runs one of its automations, whoever has started that. */
+  isBusy?: true;
   /** New versions are installed without asking, as soon as nothing speaks against them. */
   updatesItself?: true;
   /** Names the version that is installed, so that nobody changes another one by mistake. */
@@ -162,7 +168,7 @@ export type EarlierState = {
   /** ISO date */
   at: string;
   /** What came after it. */
-  before: "update" | "undo";
+  before: "update" | "undo" | "restore";
   /** The image of each service at that time. */
   images: { service: string; image: string }[];
 };

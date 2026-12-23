@@ -28,6 +28,14 @@ test("a slow reader loses old lines and learns of it, and no memory is lost", ()
   expect(taken).toBeLessThan(300);
 });
 
+test("lines without text take memory too", () => {
+  const feed = new LogFeed();
+  for (let i = 0; i < 100; i++) feed.add(Array(1000).fill(line("")));
+  let taken = 0;
+  for (let size = -1; size !== 0; taken += size) size = feed.take(1e9).length;
+  expect(taken).toBeLessThan(25_000);
+});
+
 test("follows an app across a restart, with each line once", async () => {
   const written = [line("one", 1), line("two", 2)];
   let follow: ((lines: AppLogLine[]) => void) | undefined;

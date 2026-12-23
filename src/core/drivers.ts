@@ -102,6 +102,8 @@ export type Report = (update: DriverUpdate) => void;
 export type Progress = {
   /** Finishes the current step and starts the next one. */
   step: (title: string, options?: { restartsDen?: boolean }) => void;
+  /** The current step didn't work, but the change goes on with others. */
+  fail?: () => void;
   /**
    * Whatever happens to this den now, the next one can find out how the change ends. `job` is what the
    * driver needs for that in `resumeChange`.

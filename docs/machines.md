@@ -110,6 +110,8 @@ A value for `seal-secrets` is in no job, no log and no message that comes back. 
 
 The agent sends the state of all apps when something has changed, once a second at most: what runs, what Git has that isn't installed, the earlier states, and the last changes. It asks Git every ten minutes, and when the den wants to know. A long difference between files is left out when the message would be larger than 512 KB.
 
+Every 30 seconds, it also sends how much memory and processor each app needs.
+
 Logs share the line with everything else. The agent waits when the line is full, and drops the oldest lines when more than 2 MB wait. The reader sees how many are missing.
 
 The agent runs the automations of `app.toml` itself, by the clock of the machine, so they also run while the den is away. One that can't start, because the app or the machine is just being changed, is tried again for an hour.

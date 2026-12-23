@@ -37,10 +37,14 @@ export type AppSettings = {
   files: SettingsFile[];
   /** The names of the secrets. Missing when they can't be changed here. */
   secrets?: string[];
+  /** Another one when any of their values has changed. */
+  secretsVersion?: string;
 };
 
 const timeoutMs = 60 * 60_000;
 const longestText = 200_000;
+/** All of them go to the machine in one message, in which strange characters take more room. */
+const longestSecrets = 64 * 1024;
 
 /** The history says this much about new settings, and never what is in them. */
 export const settingsWords = (name: string) => ({
@@ -112,6 +116,7 @@ export function settingsApi({ state, operations }: Den): Api {
           files,
           ...(driver.sealSecrets && {
             secrets: readEncryptedValues(encrypted?.text ?? "")?.names ?? [],
+            secretsVersion: encrypted?.version ?? "",
           }),
         };
         return Response.json(answer);
@@ -284,6 +289,13 @@ function readSecrets(value: unknown): { name: string; value: string }[] {
   });
   if (new Set(secrets.map(({ name }) => name)).size < secrets.length) {
     throw new Problem("Each secret can have only one value.", 422);
+  }
+  const length = secrets.reduce((sum, { value }) => sum + value.length, 0);
+  if (length > longestSecrets) {
+    throw new Problem(
+      "These secrets are too long to save at once. Save them one after the other.",
+      413,
+    );
   }
   if (secrets.length > 20) {
     throw new Problem("Save 20 secrets at a time at most.", 422);

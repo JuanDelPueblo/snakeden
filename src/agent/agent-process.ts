@@ -114,8 +114,7 @@ export async function runAgent(
         await reporter.startDiskTest(disk.id, length);
       },
       apps,
-      tellSealed: (id, text) =>
-        connection.send({ type: "sealed", id, file: "secrets.env", text }),
+      tellSealed: (id, text) => connection.send({ type: "sealed", id, text }),
     },
     tell: (job) => connection.sendJob(job),
     finished: (job: Job) =>
@@ -135,11 +134,24 @@ export async function runAgent(
     .start(signal)
     .catch(report("look after the apps"))
     .then(() => requests.settle());
+  let isAsking = false;
+  const clock = setInterval(async () => {
+    // Nobody else wants to know it all the time.
+    if (!connection.isOpen || isAsking) return;
+    isAsking = true;
+    await tellUsage().catch(report("tell what the apps need"));
+    isAsking = false;
+  }, options.timing?.usageMs ?? 30_000);
+  async function tellUsage() {
+    const usage = await apps.usage();
+    if (usage.length > 0) connection.send({ type: "usage", apps: usage });
+  }
   try {
     const watching = requests.watch(signal);
     await connection.keep(signal);
     await watching;
   } finally {
+    clearInterval(clock);
     logs.stopAll();
     await local.stop();
   }
@@ -171,5 +183,6 @@ export type AgentOptions = {
   timing?: {
     connection?: ConnectionOptions["timing"];
     apps?: MachineAppsOptions["timing"];
+    usageMs?: number;
   };
 };

@@ -71,6 +71,9 @@ export class Link {
   report: Report | undefined;
   /** What the machine last said about its apps, on the clock of the den. */
   apps: AppsState | undefined;
+  /** What each app that runs needed a moment ago. */
+  usage: ReadonlyMap<string, { cores?: number; memoryBytes: number }> =
+    new Map();
   /** Whether there is a line on which a report has arrived. */
   isReady = false;
   /** Aborted when the machine was removed. */
@@ -84,10 +87,7 @@ export class Link {
   private readonly waiting = new Map<string, Waiting>();
   private readonly readers = new Map<string, LogReader>();
   /** Those who wait for an encrypted file. */
-  private readonly sealed = new Map<
-    string,
-    (answer: { file: string; text: string }) => void
-  >();
+  private readonly sealed = new Map<string, (text: string) => void>();
   private readonly listeners = new Set<(event: LinkEvent) => void>();
   /** The processes of the agent that have connected, the last one at the end. */
   private runs: string[] = [];
@@ -173,6 +173,11 @@ export class Link {
       this.tell("apps");
       return;
     }
+    if (message.type === "usage") {
+      this.usage = new Map(message.apps.map((one) => [one.app, one]));
+      this.tell("apps");
+      return;
+    }
     if (message.type === "log" || message.type === "log-end") {
       const reader = this.readers.get(message.id);
       if (message.type === "log") reader?.tell(message.lines);
@@ -181,7 +186,7 @@ export class Link {
       return;
     }
     if (message.type === "sealed") {
-      this.sealed.get(message.id)?.(message);
+      this.sealed.get(message.id)?.(message.text);
       return;
     }
     const { report } = message;
@@ -259,16 +264,16 @@ export class Link {
   async seal(
     request: Extract<Request, { kind: "seal-secrets" }>,
     options: Follow,
-  ): Promise<{ file: string; text: string }> {
+  ): Promise<string> {
     const id = randomUUID();
-    let answer: { file: string; text: string } | undefined;
-    this.sealed.set(id, (given) => (answer = given));
+    let answer: string | undefined;
+    this.sealed.set(id, (text) => (answer = text));
     try {
       await this.request(request, options, id).done;
     } finally {
       this.sealed.delete(id);
     }
-    if (!answer) throw new Problem(options.late, 502);
+    if (answer === undefined) throw new Problem(options.late, 502);
     return answer;
   }
 

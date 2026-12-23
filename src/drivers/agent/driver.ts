@@ -75,7 +75,7 @@ export function agentDriver(
       machines: [{ ...last, online: true }],
       pools,
       alerts,
-      ...(link.apps && describeApps(place, link.apps, report.jobs)),
+      ...(link.apps && describeApps(place, link.apps, report.jobs, link.usage)),
     });
     onAnswer(true);
   }
