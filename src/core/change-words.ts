@@ -100,7 +100,7 @@ const parts: Record<
     plain: "restore",
     doing: "Restoring",
     done: "Restored",
-    what: "all apps",
+    what: "missing apps",
     at: "from",
   },
   "update-agent": {
@@ -134,6 +134,8 @@ export function describeChange(operation: Operation): string {
       return `${upperFirst(from)}${target.name} ${doneWord(operation)}`;
     case "failed":
       return isRun ? `${target.name} failed` : `Couldn't ${lowerFirst(title)}`;
+    case "stopped":
+      return `Stopped ${lowerFirst(doing(operation))} ${from}${target.name}`;
     case "interrupted":
       return isRun
         ? `${target.name} didn't finish`
@@ -153,6 +155,8 @@ export function describeChangeHere(operation: Operation): string {
       return upperFirst(doneWord(operation));
     case "failed":
       return `Couldn't ${operation.action}`;
+    case "stopped":
+      return `Stopped ${lowerFirst(doing(operation))}`;
     case "interrupted":
       return `${doing(operation)} didn't finish`;
   }
@@ -167,6 +171,7 @@ function ofPart(
     running: `${doing} ${what}${where}`,
     succeeded: `${done} ${what}${where}`,
     failed: `Couldn't ${plain} ${what}${where}`,
+    stopped: `Stopped ${lowerFirst(doing)} ${what}${where}`,
     interrupted: `${doing} ${what}${where} didn't finish`,
   }[status];
 }

@@ -65,9 +65,9 @@ export function backupsApi({ state, operations }: Den): Api {
   const nameOf = (machineId: string) =>
     state.read().machines.find(({ id }) => id === machineId)?.name ?? machineId;
 
-  /** Starts a change of what is in a target. */
+  /** Starts a change of what is in a target, one at a time. */
   function change(
-    { id, name }: BackupTarget,
+    { id, name }: Pick<BackupTarget, "id" | "name">,
     action: string,
     title: string,
     run: (progress: Progress) => Promise<void>,
@@ -104,7 +104,20 @@ export function backupsApi({ state, operations }: Den): Api {
         const { target, driver } = findTarget(
           textField(await readBody(request), "id"),
         );
-        await driver.stopBackup(target.id);
+        // Nothing else can be stopped, and least of all the next backup by mistake.
+        if (!target.busy) {
+          throw new Problem(`Nothing goes to ${target.name} right now.`, 409);
+        }
+        const goesOn = operations.expectStop(
+          { kind: "backup", id: target.id },
+          Object.keys(works),
+        );
+        try {
+          await driver.stopBackup(target.id);
+        } catch (error) {
+          goesOn();
+          throw error;
+        }
         return new Response(null, { status: 204 });
       },
     },
@@ -160,7 +173,8 @@ export function backupsApi({ state, operations }: Den): Api {
         const path = textField(body, "path");
         const name = path.split("/").at(-1);
         return change(
-          target,
+          // Whoever has lost something doesn't want to wait for the backup that runs.
+          { id: `${target.id}/files`, name: target.name },
           "restore-files",
           `Restore ${name} from ${target.name}`,
           (progress) =>
@@ -178,11 +192,14 @@ export function backupsApi({ state, operations }: Den): Api {
         const item = machine.items.find(({ id }) => id === body.item);
         const name = /^app:(.+)$/.exec(textField(body, "item"))?.[1];
         if (!name) throw new Problem("Only an app can be restored so.", 400);
-        const from = {
+        const restores = {
           target: target.id,
           backup: textField(body, "backup"),
           version:
             body.version === "then" ? ("then" as const) : ("now" as const),
+        };
+        const from = {
+          ...restores,
           ...(typeof body.accepts === "string" && { accepts: body.accepts }),
         };
         const id = item?.appId ?? `${machine.machineId}/${name}`;
@@ -191,7 +208,7 @@ export function backupsApi({ state, operations }: Den): Api {
           operations.start(
             {
               ...{ title: `Restore ${app.name}`, action: "restore" },
-              ...{ target: app, timeoutMs: 12 * hour },
+              ...{ target: app, timeoutMs: 12 * hour, restores },
             },
             (progress) =>
               driver.restoreApp(
@@ -212,7 +229,7 @@ export function backupsApi({ state, operations }: Den): Api {
         return change(
           target,
           "restore-machine",
-          `Restore all apps from ${target.name}`,
+          `Restore missing apps from ${target.name}`,
           (progress) => driver.restoreMachine(target.id, progress),
         );
       },
@@ -246,7 +263,7 @@ export function backupsApi({ state, operations }: Den): Api {
         const file = driver.machineFile(machineId);
         // What can go wrong with the settings goes wrong here, before anything is in Git.
         const [now] = await github.readFiles([file]);
-        addTo(now!.text, wanted);
+        addTo(now!.text, withRemote(wanted, "new"));
 
         const operation = operations.start(
           {
@@ -261,18 +278,23 @@ export function backupsApi({ state, operations }: Den): Api {
               ...(!hasPassword && password && { password }),
               ...(rclone && { rclone }),
             };
-            if (Object.keys(secrets).length > 0) {
+            const hasSecrets = Object.keys(secrets).length > 0;
+            if (hasSecrets) {
               progress.step("Encrypting what only the machine may read");
-              const files = await driver.sealBackupSecrets(machineId, secrets);
-              progress.step("Saving it in Git");
-              // First, so that the machine never sees a place that it can't sign in to.
-              for (const { file, text } of files) {
-                await github.changeFile(file, () => text, message);
-              }
-            } else progress.step("Saving it in Git");
-            await github.changeFile(
-              file,
-              (text) => addTo(text, wanted),
+            }
+            const { files, remote } = hasSecrets
+              ? await driver.sealBackupSecrets(machineId, secrets)
+              : { files: [], remote: undefined };
+            const target = remote ? withRemote(wanted, remote) : wanted;
+            progress.step("Saving it in Git");
+            // All at once, so that the machine never sees a place that it can't sign in to.
+            await github.changeFiles(
+              [
+                ...files.map(({ file, text }) => ({
+                  ...{ file, change: () => text },
+                })),
+                { file, change: (text) => addTo(text, target) },
+              ],
               message,
             );
             progress.step(`Waiting until ${nameOf(machineId)} has it`);
@@ -287,6 +309,18 @@ export function backupsApi({ state, operations }: Den): Api {
     },
   };
 }
+
+/**
+ * With another name for the online storage. Only the machine knows whether there is one with the given
+ * name already, which can be another account with the same folder in it.
+ */
+const withRemote = (
+  target: NewBackupTarget,
+  remote: string,
+): NewBackupTarget =>
+  target.kind === "rclone"
+    ? { ...target, path: target.path.replace(/^[^:]*/, remote) }
+    : target;
 
 function addTo(text: string, target: NewBackupTarget): string {
   const result = addBackupTarget(text, target);

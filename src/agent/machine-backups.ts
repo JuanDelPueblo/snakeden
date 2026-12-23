@@ -58,6 +58,9 @@ const outcomes = {
   failed: "didn't work",
 };
 
+/** What the den takes in one message, with room for what is around the entries. */
+const largestEntries = 480 * 1024;
+
 /** The backups of this machine: does what was asked, and tells how they are. */
 export class MachineBackups {
   private readonly options: MachineBackupsOptions;
@@ -193,12 +196,15 @@ export class MachineBackups {
       // Longer names, or ones that are no text, can only be restored with their folder.
       .filter(({ name }) => name.length <= 1000 && name.isWellFormed())
       .slice(0, mostEntries)
-      // Quotes grow when the text goes into the sealed message.
-      .filter(({ name }) => (bytes += name.length * 2 + 120) < 350 * 1024)
       .map(({ changedAt, ...entry }) => ({
         ...entry,
         ...(changedAt && { changedAt: new Date(changedAt).toISOString() }),
-      }));
+      }))
+      // Quotes and letters from other languages grow when the text goes into the sealed message.
+      .filter((entry) => {
+        bytes += Buffer.byteLength(JSON.stringify(JSON.stringify(entry)));
+        return bytes < largestEntries;
+      });
     return { entries, ...(entries.length < all.length && { isCut: true }) };
   }
 

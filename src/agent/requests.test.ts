@@ -491,3 +491,24 @@ test("a backup that isn't whole asks before anything changes", async () => {
     ...{ asks: "One file is missing.", problem: "One file is missing. Hm." },
   });
 });
+
+test("a start that takes long doesn't lose what was interrupted", async () => {
+  jobs.add("app", change("wiki"), true);
+  jobs.add("own", apply(), true);
+  const requests = new Requests({
+    ...{ jobs, machine, tell() {}, timing: { watchMs: 2, lostMs: 10 } },
+    runner: { start: async () => {}, isRunning: async () => false },
+  });
+  const stopping = new AbortController();
+  const watching = requests.watch(stopping.signal);
+  stops.push(async () => {
+    stopping.abort();
+    await watching;
+  });
+  // The pools are unlocked and the apps recover first.
+  await Bun.sleep(60);
+  expect(jobs.list().every(({ status }) => status === "running")).toBe(true);
+  await requests.settle();
+  expect(jobs.read("app")).toMatchObject({ note: "It went well." });
+  expect(jobs.read("own")).toMatchObject({ status: "succeeded" });
+});

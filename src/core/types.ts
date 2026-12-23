@@ -582,7 +582,10 @@ export type TargetKind =
   | "automation"
   | "config"
   | "machine"
-  /** `id` is that of a `BackupTarget`. */
+  /**
+   * `id` is that of a `BackupTarget`. With "/files" at the end, files come back from there, which can
+   * happen while something else runs.
+   */
   | "backup";
 
 /** One change that SnakeDen made or is making. Every change goes through this. */
@@ -592,7 +595,8 @@ export type Operation = {
   /** In words, for example "Restart Jellyfin". */
   title: string;
   target: { kind: TargetKind; id: string; name: string };
-  status: "running" | "succeeded" | "failed" | "interrupted";
+  /** "stopped" is what somebody wanted, so it's no bad news. */
+  status: "running" | "succeeded" | "failed" | "interrupted" | "stopped";
   steps: OperationStep[];
   startedAt: string;
   finishedAt?: string;
@@ -605,13 +609,15 @@ export type Operation = {
   outcome?: string;
   /** Nothing has changed yet. Whoever wants it anyway agrees to exactly this. */
   asks?: string;
+  /** Which backup an app gets its data from, for whoever agrees to `asks`. */
+  restores?: { target: string; backup: string; version: "now" | "then" };
   /** Nobody has started it. The app is set to update by itself. */
   automatic?: true;
 };
 
 export type OperationStep = {
   title: string;
-  status: "waiting" | "running" | "succeeded" | "failed";
+  status: "waiting" | "running" | "succeeded" | "failed" | "stopped";
   /** This step ends the den itself, so a den that starts again proves that it worked. */
   restartsDen?: true;
 };

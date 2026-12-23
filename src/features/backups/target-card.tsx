@@ -45,6 +45,14 @@ const icons: Record<BackupTarget["kind"], LucideIcon> = {
   disk: UsbIcon,
 };
 
+/** What the person stops, by the action that runs. */
+const stops: Record<string, string> = {
+  "back-up": "backup",
+  "check-backups": "check",
+  "repair-backups": "repair",
+  "test-backups": "test",
+};
+
 /** One place that copies go to: how they are, and what can be done with them. */
 export function TargetCard({
   target,
@@ -67,6 +75,8 @@ export function TargetCard({
   const stop = useAction("/api/backups/stop");
   const Icon = icons[kind];
   const isBusy = operation !== undefined || busy !== undefined || run.pending;
+  // Only the machine knows when something can be stopped, and what brings data back never can.
+  const whatStops = stops[operation?.action ?? "back-up"] ?? (busy && "backup");
   // A disk that is somewhere else can't be written to.
   const isAway = target.disk?.isThere === false;
   const disabled = isBusy || isOutdated || isAway;
@@ -85,18 +95,21 @@ export function TargetCard({
     >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-          <State target={target} isShown={operation !== undefined} />
+          <State
+            target={target}
+            isShown={operation !== undefined && whatStops !== undefined}
+          />
           <div className="flex grow gap-2 *:first:grow @sm:grow-0 @sm:*:first:grow-0">
-            {isBusy && !isOutdated ? (
+            {isBusy && whatStops && !isOutdated ? (
               <Button
                 variant="outline"
-                disabled={stop.pending}
+                disabled={stop.pending || !busy}
                 focusableWhenDisabled
-                aria-label={`Stop backup to ${name}`}
+                aria-label={`Stop ${whatStops} ${whatStops === "backup" ? "to" : "of"} ${name}`}
                 onClick={() => stop.run({ id })}
               >
                 <SquareIcon />
-                Stop
+                Stop {whatStops}
               </Button>
             ) : (
               <Button
@@ -139,7 +152,7 @@ export function TargetCard({
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => askForAll(target, machine)}>
                   <ArchiveRestoreIcon />
-                  Restore all apps
+                  Restore missing apps
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -301,9 +314,7 @@ const askToDelete = ({ id, name }: BackupTarget, count: number) =>
 
 const askForAll = ({ id, name }: BackupTarget, machine: string) =>
   confirm({
-    title: `Restore all apps of ${machine} from ${name}?`,
-    description:
-      "This is for a machine that was installed anew. Apps that are there already stay as they are.",
+    title: `Restore the apps that are missing on ${machine} from ${name}?`,
     action: "Restore apps",
     run: () => send("/api/backups/restore-machine", { id }),
   });

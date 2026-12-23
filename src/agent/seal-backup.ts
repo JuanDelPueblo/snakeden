@@ -9,7 +9,12 @@ import { BackupProblem } from "./backups/types.ts";
 import { recipientsOf, type SealOptions } from "./seal-secrets.ts";
 
 /** The new texts of the two encrypted files for backups, as far as they change. */
-export type SealedBackup = { secrets?: string; rclone?: string };
+export type SealedBackup = {
+  secrets?: string;
+  rclone?: string;
+  /** What the new service is called in the config of rclone. */
+  remote?: string;
+};
 
 /**
  * Encrypts a new password for the backups, and how rclone signs in to a service. Nothing on this machine or
@@ -65,6 +70,12 @@ export async function sealBackup(
     return await readFile(file, "utf8");
   }
 
+  async function sealRemote(config: string): Promise<SealedBackup> {
+    const { text, remote } = withRemote(await readRclone(), config);
+    const sealed = await encrypt(text, rcloneFile, "binary");
+    return { rclone: sealed, remote };
+  }
+
   try {
     return {
       ...(password && {
@@ -73,25 +84,36 @@ export async function sealBackup(
           ...([backupSecretsFile, "dotenv"] as const),
         ),
       }),
-      ...(rclone && {
-        rclone: await encrypt(
-          withRemote(await readRclone(), rclone),
-          ...([rcloneFile, "binary"] as const),
-        ),
-      }),
+      ...(rclone && (await sealRemote(rclone))),
     };
   } finally {
     if (existsSync(folder)) await rm(folder, { recursive: true, force: true });
   }
 }
 
-/** Puts a service into a config of rclone, in the place of one with the same name. */
-function withRemote(before: string, config: string): string {
-  const [, name = ""] = /^\s*\[(.+)\]\s*$/m.exec(config) ?? [];
-  const { text } = readRemote(config, name);
+/**
+ * Adds a service to a config of rclone. The one that is pasted is usually called "drive", whoever signed in,
+ * so it gets another name when there is one with its name already. Nobody's sign-in is ever replaced.
+ */
+function withRemote(
+  before: string,
+  config: string,
+): { text: string; remote: string } {
+  const [, given = ""] = /^\s*\[(.+)\]\s*$/m.exec(config) ?? [];
+  const { text } = readRemote(config, given);
   const others = before
     .split(/^(?=\s*\[.+\]\s*$)/m)
     .map((part) => part.trim())
-    .filter((part) => part && !part.startsWith(`[${name}]`));
-  return [...others, text.trim()].join("\n\n") + "\n";
+    .filter(Boolean);
+  const called = (name: string) =>
+    text.trim().replace(/^\[.*\]/, () => `[${name}]`);
+  let remote = given;
+  for (let number = 2; ; number++) {
+    const other = others.find((part) => part.startsWith(`[${remote}]`));
+    // After an attempt that didn't get to its end, the same one is there already.
+    if (other === called(remote)) return { text: before, remote };
+    if (!other) break;
+    remote = `${given}-${number}`;
+  }
+  return { text: `${[...others, called(remote)].join("\n\n")}\n`, remote };
 }

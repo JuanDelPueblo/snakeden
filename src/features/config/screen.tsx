@@ -31,6 +31,7 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
 import { parseDiff } from "@/web/diff.ts";
+import { formatSchedule } from "@/web/format.ts";
 import { DiffView } from "@/web/components/diff-view.tsx";
 
 /** What gets removed comes first, because nobody should have to look for it. */
@@ -231,7 +232,7 @@ function Change({
       {fate}
       {details?.map((line, index) => (
         <span key={index} className="block">
-          {line}
+          {/^(Every|On) /.test(line) ? formatSchedule(line) : line}
         </span>
       ))}
       {warning && <span className="block text-foreground">{warning}</span>}

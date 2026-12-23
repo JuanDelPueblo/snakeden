@@ -21,8 +21,8 @@ test("backups are found from the storage, run now, and can be stopped", async ({
   await expect(drive).toContainText(/Backed up \d+ hr ago/);
   await drive.getByRole("button", { name: /^Back up/ }).click();
   await expect(drive.getByText(/^Backing up everything to/)).toBeVisible();
-  await drive.getByRole("button", { name: /^Stop/ }).click();
-  await expect(drive.getByText("Somebody has stopped this.")).toBeVisible();
+  await drive.getByRole("button", { name: /^Stop backup/ }).click();
+  await expect(drive.getByText(/^Stopped backing up/)).toBeVisible();
 
   await drive.getByRole("button", { name: /^Back up/ }).click();
   await expect(drive.getByText(/^Backed up everything to/)).toBeVisible(
@@ -30,9 +30,18 @@ test("backups are found from the storage, run now, and can be stopped", async ({
   );
   await drive.getByRole("button", { name: /^More for/ }).click();
   await page.getByRole("menuitem", { name: "Restore a sample" }).click();
+  await expect(drive.getByRole("button", { name: /^Stop test/ })).toBeVisible();
   await expect(drive.getByText(/^Restored a sample from/)).toBeVisible(
     patience,
   );
+
+  // What brings data back can't be stopped, so nothing offers that.
+  await drive.getByRole("button", { name: /^More for/ }).click();
+  await page.getByRole("menuitem", { name: "Restore missing apps" }).click();
+  await page.getByRole("button", { name: "Restore apps" }).click();
+  await expect(drive.getByText(/^Restoring missing apps/)).toBeVisible();
+  await expect(drive.getByRole("button", { name: /^Stop/ })).toBeHidden();
+  await expect(drive.getByText(/^Restored missing apps/)).toBeVisible(patience);
 });
 
 test("an app gets its data back from a backup, after a question", async ({
@@ -52,13 +61,16 @@ test("an app gets its data back from a backup, after a question", async ({
     .filter({ hasText: "Some files are missing in it" });
   await incomplete.getByRole("button", { name: "Restore" }).click();
   const question = page.getByRole("alertdialog", { name: `Restore ${name}` });
-  await expect(question).toContainText("under Earlier states");
+  await expect(question).toContainText("Also go back to its version from then");
   await question.getByRole("button", { name: "Restore app" }).click();
-  await page
-    .getByRole("button", { name: "Restore anyway" })
-    .click({ timeout: 20_000 });
+  await expect(
+    page.getByRole("button", { name: "Restore anyway" }),
+  ).toBeVisible(patience);
+  // The question is still there for whoever comes back later.
+  await page.reload();
+  await expect(page.getByText(/^3 files couldn't be read/)).toBeVisible();
+  await page.getByRole("button", { name: "Restore anyway" }).click();
   const again = page.getByRole("alertdialog", { name: "this backup anyway" });
-  await expect(again).toContainText("3 files couldn't be read");
   await again.getByRole("button", { name: "Restore anyway" }).click();
   await expect(page.getByText(`${name} restored`).first()).toBeVisible(
     patience,
@@ -92,7 +104,6 @@ test("a single file is found in a backup and restored", async ({
   const question = page.getByRole("alertdialog", {
     name: "Restore IMG_2040.jpg?",
   });
-  await expect(question).toContainText("Nothing is replaced.");
   await question.getByRole("button", { name: "Restore file" }).click();
   await expect(page.getByText(/^It's in IMG_2040.jpg.restored-/)).toBeVisible(
     patience,
@@ -152,6 +163,13 @@ test("a mistake in the sign-in is explained, and nothing is lost", async ({
   await page.getByRole("button", { name: "Start backups" }).click();
   await expect(page.getByRole("alert")).toContainText(
     "This isn't what rclone shows.",
+  );
+  // It says nothing about another kind.
+  await page.getByText("Another pool", { exact: true }).click();
+  await expect(page.getByRole("alert")).toBeHidden();
+  await page.getByText("Google Drive", { exact: true }).click();
+  await expect(page.getByLabel("Sign-in from rclone")).toHaveValue(
+    "type = drive",
   );
   await page.getByRole("link", { name: "Backups" }).click();
   await expect(

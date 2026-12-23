@@ -112,17 +112,24 @@ export function alertsFor(
       text: `Some backups in "${name}" are damaged, so they can't be trusted. Repair them. A check says: ${state.damage}`,
     });
   }
-  if ((state.failures ?? 0) >= 2 && last) {
-    alerts.push({
-      kind: "failed",
-      text: `The backup to "${name}" went wrong ${state.failures} times in a row. ${last.message ?? ""}`.trim(),
-    });
-  }
   const good = timeOf(state.goodAt, now);
   const since = good ?? timeOf(state.since, now) ?? now.getTime();
   const age = now.getTime() - since;
   const old = Math.floor(age / days);
   const ago = `${old} ${old === 1 ? "day" : "days"}`;
+  const isLate = target.kind !== "disk" && age > 2 * intervalOf(target, now);
+  const lateText = good
+    ? `The last good backup in "${name}" is ${ago} old.`
+    : `"${name}" has no good backup yet.`;
+  if ((state.failures ?? 0) >= 2 && last) {
+    const parts = [
+      `The backup to "${name}" went wrong ${state.failures} times in a row.`,
+      last.message,
+      // That is why it's late, so nobody has to hear of it twice.
+      isLate && lateText,
+    ];
+    alerts.push({ kind: "failed", text: parts.filter(Boolean).join(" ") });
+  } else if (isLate) alerts.push({ kind: "late", text: lateText });
   if (target.kind === "disk") {
     if (age > target.everyDays * days) {
       alerts.push({
@@ -132,13 +139,6 @@ export function alertsFor(
           : `"${name}" has no good backup yet. Plug the disk in.`,
       });
     }
-  } else if (age > 2 * intervalOf(target, now)) {
-    alerts.push({
-      kind: "late",
-      text: good
-        ? `The last good backup in "${name}" is ${ago} old.`
-        : `"${name}" has no good backup yet.`,
-    });
   }
   if (state.test && !state.test.succeeded) {
     alerts.push({

@@ -181,6 +181,8 @@ export async function wholeSystem(
         (response) => response.json() as Promise<T>,
       );
     },
+    /** The same for changes of the machine itself and its VMs. */
+    holdMachine: () => system.hold("machine-waits"),
     /** The same for automations. */
     holdJobs: () => system.hold("job-waits"),
     hold(name: string) {

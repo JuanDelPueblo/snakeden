@@ -42,8 +42,8 @@ export function BrowsePage({
     entries: BackupEntry[];
     isCut?: boolean;
   }>(`/api/backups/browse?${new URLSearchParams({ target, backup, path })}`);
-  const running = useRunningOperation(target);
-  const operation = useResult(target) ?? running;
+  const running = useRunningOperation(`${target}/files`);
+  const operation = useResult(`${target}/files`) ?? running;
   const parts = path ? path.split("/") : [];
   const placeOf = (path: string) =>
     `${restorePath(machineId, item, { target, backup, path })}${at ? `&${new URLSearchParams({ at })}` : ""}`;
@@ -66,8 +66,6 @@ export function BrowsePage({
   ) {
     confirm({
       title: `Restore ${name}?`,
-      description:
-        "It comes back next to where it was, with the date in its name. Nothing is replaced.",
       action: kind === "folder" ? "Restore folder" : "Restore file",
       run: () => send("/api/backups/restore-files", { target, backup, path }),
     });

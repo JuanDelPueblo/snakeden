@@ -20,7 +20,7 @@ import {
   networkTitle,
   recoverNetwork,
 } from "./network.ts";
-import { readNews } from "./news.ts";
+import { keepNews, rememberedNews } from "./news.ts";
 import { lookAtPools, startScrubs, unlockAll } from "./pools.ts";
 import { lookAtPorts } from "./ports.ts";
 import { lookAtShares } from "./shares.ts";
@@ -50,7 +50,6 @@ import {
   startWaiting,
 } from "./vms.ts";
 
-const mostNews = 100;
 /** How many rounds lie between two looks at everything. */
 const roundsToRepair = 5;
 const scrubPauseMs = 60 * 60_000;
@@ -87,7 +86,9 @@ export function createMachineSettings(
   const paths: Paths = { ...systemPaths, ...options.paths };
   const memory = new Memory(paths.data);
   const changes = new Queue();
-  let news: News[] = [];
+  /** Undefined until the first look after the start. */
+  let latest: News[] | undefined;
+  const news = () => (latest ??= rememberedNews(memory));
   let onBatterySince: string | undefined;
   /** What `repair` couldn't do. It's tried again when something else differs, or after a while. */
   let given: { what: string; at: number } | undefined;
@@ -290,11 +291,10 @@ export function createMachineSettings(
         await startScrubs(machine, run, memory, now());
       }
     }
-    const fresh = await readNews(run, memory).catch((error: unknown) => {
+    latest = await keepNews(run, memory, now()).catch((error: unknown) => {
       console.error("Couldn't read the journal:", error);
-      return [];
+      return latest;
     });
-    news = [...fresh, ...news].slice(0, mostNews);
   }
 
   async function readUpsState(): Promise<UpsState> {
@@ -306,7 +306,7 @@ export function createMachineSettings(
 
   async function state(): Promise<MachineState> {
     const machine = agreedMachine();
-    if (!machine) return { ...emptyState, news };
+    if (!machine) return { ...emptyState, news: news() };
     const [storage, ups, vms] = await Promise.all([
       readStorage(machine).catch((error: unknown) => {
         if (!(error instanceof MachineProblem)) throw error;
@@ -341,7 +341,7 @@ export function createMachineSettings(
       ),
       ...(ups && { ups }),
       vms,
-      news,
+      news: news(),
     };
   }
 

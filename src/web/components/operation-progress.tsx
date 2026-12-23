@@ -16,6 +16,7 @@ const words: Record<OperationStep["status"], string> = {
   running: "in progress",
   succeeded: "done",
   failed: "failed",
+  stopped: "stopped",
 };
 
 /** The steps of a change while it runs, and how it ended. */
@@ -52,15 +53,16 @@ export function OperationIcon({
     succeeded: CircleCheckIcon,
     failed: CircleXIcon,
     interrupted: CircleSlashIcon,
+    stopped: CircleSlashIcon,
   }[status];
   return (
     <Icon
       aria-hidden
       className={cn(
         "size-4 shrink-0",
-        status !== "succeeded"
+        status === "failed" || status === "interrupted"
           ? "text-warning"
-          : isNews
+          : isNews && status === "succeeded"
             ? "text-primary"
             : "text-muted-foreground",
       )}
@@ -99,6 +101,7 @@ function StepIcon({ status }: { status: OperationStep["status"] }) {
     waiting: CircleIcon,
     succeeded: CircleCheckIcon,
     failed: CircleXIcon,
+    stopped: CircleSlashIcon,
   }[status];
   return (
     <Icon

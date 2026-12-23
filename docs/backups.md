@@ -28,6 +28,8 @@ SnakeDen makes a password for the backups and shows it once. Save it in your pas
 
 The den then sends the password and the sign-in to the machine, which encrypts them, and commits the encrypted files and the new part of `machine.toml` to Git. It doesn't keep them itself. The first backup begins at once.
 
+Several targets can be in different accounts, although rclone calls each of them `drive` at first. The machine then adds a number to the name of the new one, such as `drive-2`. It never replaces a sign-in that is there. To renew one, [replace the file in Git](#google-drive).
+
 Everything else, such as folders of pools, disks of VMs, and how long backups stay, is only in `machine.toml`.
 
 ## Settings
@@ -126,7 +128,7 @@ A backup of a target takes one thing after the other:
 
 Once a week, it also removes backups that are too old and reads a part of the data again. After about two months, it has read everything. The first good backup and then one each month is followed by a test: something chosen at random is restored to a place where nobody uses it, compared, and thrown away. When it's too large for the disk of the machine, only 20 files of it are.
 
-If a backup fails, the next try comes after ten minutes, then after an hour, then every six hours or at the next scheduled time. SnakeDen raises an alert when it fails twice in a row, when the last good backup is older than two intervals, when a test or a check finds something wrong, and when a disk stays away for too long.
+If a backup fails, the next try comes after ten minutes, then after an hour, then every six hours or at the next scheduled time. SnakeDen raises an alert when it fails twice in a row, when the last good backup is older than two intervals for another reason, when a test or a check finds something wrong, and when a disk stays away for too long.
 
 An interruption is harmless at any moment. The next backup goes on with what has already arrived.
 
