@@ -91,7 +91,7 @@ trust_world() {
   fi
   on 'cat > /etc/pki/ca-trust/source/anchors/world.pem; update-ca-trust; systemctl restart tailscaled' < "$world/trust.pem"
   # Containers bring certificates of their own, so Docker gives them these.
-  on 'mkdir -p /usr/local/bin; cat > /usr/local/bin/runc-trusting; chmod 755 /usr/local/bin/runc-trusting' <<'PY'
+  on 'mkdir -p /var/opt; cat > /var/opt/runc-trusting; chmod 755 /var/opt/runc-trusting; chcon -t bin_t /var/opt/runc-trusting' <<'PY'
 #!/usr/bin/python3
 import json, os, sys
 args = sys.argv[1:]
@@ -103,7 +103,7 @@ if "create" in args:
     with open(path, "w") as file: json.dump(config, file)
 os.execvp("runc", ["runc", *args])
 PY
-  on 'python3 -c "import json; path=\"/etc/docker/daemon.json\"; config=json.load(open(path)); config.update({\"runtimes\": {\"trusting\": {\"path\": \"/usr/local/bin/runc-trusting\"}}, \"default-runtime\": \"trusting\"}); json.dump(config, open(path, \"w\"))" && systemctl restart docker'
+  on 'python3 -c "import json; path=\"/etc/docker/daemon.json\"; config=json.load(open(path)); config.update({\"runtimes\": {\"trusting\": {\"path\": \"/var/opt/runc-trusting\"}}, \"default-runtime\": \"trusting\"}); json.dump(config, open(path, \"w\"))" && systemctl restart docker'
 }
 
 old_server() {
@@ -148,7 +148,7 @@ install_over_debian() {
   local before
   on 'DEBIAN_FRONTEND=noninteractive apt-get install -q -y podman > /dev/null'
   before="$(boot_id)"
-  on podman run --rm --privileged --pid=host --network=host "$os" /usr/libexec/snakeden/replace-linux --disk /dev/disk/by-id/virtio-system --name cloud
+  on podman run --quiet --rm --privileged --pid=host --network=host "$os" /usr/libexec/snakeden/replace-linux --disk /dev/disk/by-id/virtio-system --name cloud
   wait_for_system "$before"
 }
 make_rescue() {
@@ -170,8 +170,8 @@ install_from_rescue() {
   trust_world
   on 'apt-get update -q > /dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -q -y podman > /dev/null; df -h /'
   # The image needs more space than a rescue system has in memory. The disk is empty anyway, so it goes there first.
-  on 'set -e; disk=/dev/disk/by-id/virtio-system; wipefs --all --quiet $disk* || true; mkfs.ext4 -q -F $disk; mount $disk /var/lib/containers'
-  on podman run --rm --privileged --pid=host --network=host "$os" /usr/libexec/snakeden/replace-linux --disk /dev/disk/by-id/virtio-system --name cloud
+  on 'set -e; disk=/dev/disk/by-id/virtio-system; wipefs --all --quiet $disk* || true; mkfs.ext4 -q -F $disk; mkdir -p /var/lib/containers; mount $disk /var/lib/containers'
+  on podman run --quiet --rm --privileged --pid=host --network=host "$os" /usr/libexec/snakeden/replace-linux --disk /dev/disk/by-id/virtio-system --name cloud
   pid="$(sudo cat "$WORK/pid")"
   for _ in $(seq 180); do
     sudo kill -0 "$pid" 2> /dev/null || break
