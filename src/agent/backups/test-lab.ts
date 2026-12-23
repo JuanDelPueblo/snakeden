@@ -174,10 +174,14 @@ export class Lab {
     return disk;
   }
 
-  /** The same disk after somebody has pulled it out, with whatever has reached it by then. */
+  /**
+   * The same disk after somebody has pulled it out, with whatever has reached it by then. Its file has to be
+   * on btrfs, as with the name "system/usb". Only there, all of the copy is from the same moment: otherwise
+   * its beginning is older than its end, and it has errors that no disk could have.
+   */
   copyDisk({ file }: TestDisk): TestDisk {
     const copy = `${file}.${Date.now()}`;
-    sh(["cp", "--sparse=always", file, copy]);
+    sh(["cp", "--reflink=always", file, copy]);
     const disk = new TestDisk(copy);
     this.disks.push(disk);
     return disk;
@@ -341,7 +345,8 @@ ${more}
     for (const place of [this.pool, this.system]) {
       Bun.spawnSync(["umount", "--lazy", place]);
     }
-    for (const disk of this.disks) disk.detach();
+    // The files of some are on others.
+    for (const disk of this.disks.toReversed()) disk.detach();
     const mounts = readFileSync("/proc/self/mountinfo", "utf8");
     if (mounts.includes(this.folder) || mounts.includes(this.pool)) {
       throw new Error("Something is still mounted.");
