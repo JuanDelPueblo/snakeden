@@ -31,6 +31,15 @@ export type NewPasskeyRequest = {
 /** What a browser needs to log in with one. It isn't told which ones exist. */
 export type PasskeyRequest = { challenge: string; rpId: string };
 
+/** One as it goes to the home den. Nobody can log in with it. */
+export type SharedPasskey = {
+  id: string;
+  name: string;
+  /** As JSON. */
+  publicKey: string;
+  addedAt: number;
+};
+
 type Row = {
   id: string;
   name: string;
@@ -49,9 +58,9 @@ const longestName = 40;
 const most = 50;
 
 /**
- * The passkeys that open this den. They belong to a host, and also work for the names below it, so a den at
- * `home.den.example.com` can take the ones of `den.example.com`: it needs that host as `rpId`, its own
- * address as `url`, and the rows of the table `passkeys`, which hold nothing secret.
+ * The passkeys that open this den. They belong to a host, and also work for the names below it, so the home
+ * den at `home.den.example.com` takes those of `den.example.com`. Each den counts by itself how often one
+ * was used.
  */
 export class Passkeys {
   private readonly rpId: string;
@@ -153,6 +162,31 @@ export class Passkeys {
     } catch {
       // A full disk must not keep anyone out.
     }
+  }
+
+  /** All of them, as the home den needs them. */
+  export(): SharedPasskey[] {
+    return this.database
+      .query<SharedPasskey, []>(
+        "SELECT id, name, public_key AS publicKey, created_at AS addedAt FROM passkeys ORDER BY id",
+      )
+      .all();
+  }
+
+  /** Takes over those of the main den, and forgets all others. */
+  replace(passkeys: SharedPasskey[]): void {
+    this.database.transaction(() => {
+      const wanted = new Set(passkeys.map(({ id }) => id));
+      for (const { id } of this.rows()) if (!wanted.has(id)) this.remove(id);
+      for (const { id, name, publicKey, addedAt } of passkeys) {
+        this.database
+          .query(
+            `INSERT INTO passkeys VALUES (?, ?, ?, 0, ?, NULL)
+            ON CONFLICT (id) DO UPDATE SET name = excluded.name, public_key = excluded.public_key`,
+          )
+          .run(id, name, publicKey, addedAt);
+      }
+    })();
   }
 
   private rows(): Row[] {

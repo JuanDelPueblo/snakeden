@@ -166,6 +166,8 @@ const parseStatus = object({
   version: whole(1),
   connected: flag,
   address: optional(text(300)),
+  /** Whether the den at home has answered. Missing without one. */
+  homeConnected: optional(flag),
 });
 export type Status = ReturnType<typeof parseStatus>;
 

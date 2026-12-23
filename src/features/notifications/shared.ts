@@ -112,3 +112,9 @@ export const fullDisk = {
   title: "SnakeDen's disk is full",
   text: "Free up space on its machine. Until then, SnakeDen can't save anything or send other notifications.",
 };
+
+/** After a change of the login, which is how a person ends what somebody may have stolen. */
+export const lostHome = {
+  title: "The home den has to be added again",
+  text: "The password or the session key of this den has changed, so the home den is closed. Add it again on the page of its machine.",
+};

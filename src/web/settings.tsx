@@ -25,6 +25,7 @@ import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
+import { useIsHome } from "@/web/dens.ts";
 import { endSession, readLive, useDen } from "@/web/live.ts";
 import { isInstalled, useInstall } from "@/web/pwa.ts";
 import { LoginSettings } from "@/web/login-settings.tsx";
@@ -33,6 +34,7 @@ import { setTheme, type Theme, useTheme } from "@/web/theme.ts";
 
 export default function SettingsScreen() {
   const logOut = useAction("/api/logout");
+  const isHome = useIsHome();
 
   async function leave() {
     const hasLeft = await leaveDevices();
@@ -50,7 +52,7 @@ export default function SettingsScreen() {
     <>
       <PageHeader title="Settings" />
       <div className="flex max-w-2xl flex-col gap-4">
-        <NameSetting />
+        {!isHome && <NameSetting />}
         <SectionCard title="This device">
           <div className="divide-y">
             <Setting title="Theme">
@@ -72,27 +74,29 @@ export default function SettingsScreen() {
             </Setting>
           </div>
         </SectionCard>
-        <Card>
-          <List>
-            <ListRow
-              href={commandLineSection.href}
-              icon={
-                <TerminalIcon
-                  aria-hidden
-                  className="size-5 shrink-0 text-muted-foreground"
-                />
-              }
-              title={commandLineSection.label}
-              detail="Use SnakeDen from a terminal on another computer"
-            />
-          </List>
-        </Card>
+        {!isHome && (
+          <Card>
+            <List>
+              <ListRow
+                href={commandLineSection.href}
+                icon={
+                  <TerminalIcon
+                    aria-hidden
+                    className="size-5 shrink-0 text-muted-foreground"
+                  />
+                }
+                title={commandLineSection.label}
+                detail="Use SnakeDen from a terminal on another computer"
+              />
+            </List>
+          </Card>
+        )}
         <SectionCard title="Connections" padded={false}>
           <Connections />
         </SectionCard>
-        <LoginSettings />
+        {!isHome && <LoginSettings />}
         {/* These ask the den first and grow when it answers, so nothing comes below them. */}
-        <NotificationSettings />
+        {!isHome && <NotificationSettings />}
       </div>
     </>
   );

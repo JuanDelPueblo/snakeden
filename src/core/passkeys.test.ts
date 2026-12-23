@@ -138,3 +138,29 @@ test("a den below the host of the passkeys can open with the same ones", () => {
     "didn't work",
   );
 });
+
+test("the home den gets the passkeys without anything that opens the den", () => {
+  const { passkeys } = setUp();
+  const { device, passkey } = add(passkeys, "Phone");
+  const shared = passkeys.export();
+  expect(Object.keys(shared[0]!).sort()).toEqual([
+    ...["addedAt", "id", "name", "publicKey"],
+  ]);
+  const other = new Passkeys(setUp().database, {
+    url: new URL("https://home.den.example.com"),
+    rpId: "den.example.com",
+  });
+  other.replace(shared);
+  const origin = "https://home.den.example.com";
+  device.counter = 7;
+  const logIn = () => other.logIn(device.use(challengeOf(other), { origin }));
+  logIn();
+  // What the main den says again changes nothing here.
+  passkeys.rename(passkey.id, "Old phone");
+  other.replace(passkeys.export());
+  expect(other.list()[0]).toMatchObject({ name: "Old phone" });
+  expect(other.list()[0]!.usedAt).toBeString();
+  expect(logIn).toThrow("didn't work");
+  other.replace([]);
+  expect(other.beginLogin()).toBeUndefined();
+});

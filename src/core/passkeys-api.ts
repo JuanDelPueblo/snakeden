@@ -1,6 +1,6 @@
 import type { Server } from "bun";
 import { Problem } from "./drivers.ts";
-import { type Api, readBody, textField } from "./http.ts";
+import { type Api, readBody, textField, withCookies } from "./http.ts";
 import type { Passkeys } from "./passkeys.ts";
 import type { Sessions } from "./session.ts";
 
@@ -37,10 +37,7 @@ export const passkeysApi = (
       };
       const refused = attempt(request, server, () => passkeys.logIn(answer));
       if (refused) return refused;
-      return Response.json(
-        { loggedIn: true },
-        { headers: { "Set-Cookie": sessions.create() } },
-      );
+      return withCookies(Response.json({ loggedIn: true }), sessions.create());
     },
   },
 

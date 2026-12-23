@@ -12,8 +12,10 @@ import {
   readBody,
   sessionEnds,
   textField,
+  withCookies,
 } from "./http.ts";
 import { type CommandKey, isOpenTo, keyIn, type Keys } from "./keys.ts";
+import { loginSecret } from "./login-secret.ts";
 import { logError } from "./log.ts";
 import { clientOf, LoginLimit } from "./login-limit.ts";
 import type { Passkeys } from "./passkeys.ts";
@@ -27,7 +29,11 @@ const publicPaths = new Set([
   ...["/api/login/passkey/begin", "/api/login/passkey"],
 ]);
 /** What a computer asks before it has a key. A session opens nothing here. */
-const keyPaths = new Set(["/api/keys/ask", "/api/keys/own", "/api/keys/end"]);
+const keyPaths = new Set([
+  ...["/api/keys/ask", "/api/keys/own", "/api/keys/end"],
+  // The home den proves by itself who it is.
+  ...["/api/home-den/shared", "/api/home-den/alive"],
+]);
 
 /** The routes of the web app itself. */
 export type App = Awaited<ReturnType<typeof appFromSource>>;
@@ -47,14 +53,29 @@ export function serveDen(
   features: Api[],
   app: App,
   door?: MachineDoor,
-  /** For the command line. Without them, only browsers get in. */
-  keys?: Keys,
-  passkeys?: Passkeys,
+  {
+    keys,
+    passkeys,
+    sessions = new Sessions(settings.url, () => loginSecret(settings)),
+    whyClosed = () => undefined,
+  }: {
+    /** For the command line. Without them, only browsers get in. */
+    keys?: Keys;
+    passkeys?: Passkeys;
+    sessions?: Sessions;
+    /** Says why this den doesn't do something, for whoever is logged in. */
+    whyClosed?: (method: string, path: string) => string | undefined;
+  } = {},
 ): Server<undefined> {
-  const sessions = new Sessions(settings);
   const limit = new LoginLimit();
 
   const attempt: Attempt = (request, server, work) => {
+    if (!sessions.isReady) {
+      throw new Problem(
+        "This home den hasn't heard from the main den yet. Try again when the main den answers.",
+        503,
+      );
+    }
     const client = clientOf(
       server.requestIP(request)?.address,
       request.headers.get("x-forwarded-for"),
@@ -90,18 +111,15 @@ export function serveDen(
           throw new Problem("That password isn't right. Try again.", 401);
         });
         if (refused) return refused;
-        return Response.json(
-          { loggedIn: true },
-          { headers: { "Set-Cookie": sessions.create() } },
+        return withCookies(
+          Response.json({ loggedIn: true }),
+          sessions.create(),
         );
       },
     },
     "/api/logout": {
       POST: () =>
-        Response.json(
-          { loggedIn: false },
-          { headers: { "Set-Cookie": sessions.clear() } },
-        ),
+        withCookies(Response.json({ loggedIn: false }), sessions.clear()),
     },
     "/api/events": {
       GET: (request) =>
@@ -155,8 +173,10 @@ export function serveDen(
     }
 
     const session = sessions.read(request);
-    if (session) sessionEnds.set(request, session.expiresAt);
-    else if (!publicPaths.has(pathname) && !keyPaths.has(pathname)) {
+    if (session) {
+      sessionEnds.set(request, session.expiresAt);
+      accessEnds.set(request, sessions.ended);
+    } else if (!publicPaths.has(pathname) && !keyPaths.has(pathname)) {
       return problemResponse("Log in to continue.", 401);
     }
 
@@ -164,11 +184,13 @@ export function serveDen(
     // Every open page has this stream, and it answers at once. A slow answer could arrive after a
     // log-out and bring the cookie back.
     if (session?.renewal && pathname === "/api/events") {
-      response.headers.append("Set-Cookie", session.renewal);
+      withCookies(response, session.renewal);
     }
     return response;
 
     async function reply(): Promise<Response> {
+      const problem = whyClosed(method, pathname!);
+      if (problem) return problemResponse(problem, 409);
       const handler = Object.hasOwn(apis, pathname!)
         ? apis[pathname as keyof Api]?.[method]
         : undefined;
