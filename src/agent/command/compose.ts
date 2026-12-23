@@ -5,6 +5,7 @@ import { isName } from "../../config/files.ts";
 import { layoutOf } from "../apps/layout.ts";
 import { renderGroupOf, timeZoneOf } from "../apps/machine.ts";
 import { projectOf } from "../apps/prepare.ts";
+import { composeByHand } from "../docker/by-hand.ts";
 import { AgentProblem } from "../system.ts";
 
 /** These only look. */
@@ -38,17 +39,9 @@ export function composeCommand(
     ...([app, paths.folder, paths.secrets] as const),
   );
   mkdirSync(layout.empty, { recursive: true, mode: 0o700 });
-  const { PATH = "/usr/sbin:/usr/bin:/sbin:/bin", TERM } = environment;
-  return [
-    // As the engine does it: Compose prefers what is in its environment to the file with the secrets.
-    ...["env", "--ignore-environment", `--chdir=${layout.empty}`],
-    ...[`PATH=${PATH}`, "HOME=/root", ...(TERM ? [`TERM=${TERM}`] : [])],
-    ...["DOCKER_HOST=unix:///var/run/docker.sock"],
-    ...Object.entries(project.variables).map((one) => one.join("=")),
-    ...["docker", "compose", "--project-name", app],
-    ...["--project-directory", project.folder, "--file", project.file],
-    ...["--env-file", project.envFile, ...command],
-  ];
+  return composeByHand(project, command, {
+    ...{ emptyFolder: layout.empty, environment },
+  });
 }
 
 type ComposeOptions = {
