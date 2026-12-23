@@ -8,10 +8,8 @@ import type { Answers } from "./answers.ts";
 import { Cloudflare } from "./cloudflare.ts";
 import { denOn, keysOf, machinesIn } from "./files.ts";
 import {
-  createRepo,
   type Hosts,
   isPublic,
-  isVisible,
   problemWithReadToken,
   problemWithWriteToken,
   readImagesToken,
@@ -50,7 +48,7 @@ Under "Repository access", choose "Only select repositories" and your config rep
 The permissions are filled in already. Press "Generate token" and copy it.`;
 
 async function askRepo(
-  { run, answers, hosts, say }: Asking,
+  { run, answers, hosts }: Asking,
   tokenName: "SNAKEDEN_REPO_TOKEN" | "SNAKEDEN_READ_TOKEN",
 ): Promise<{ repo: Repo; files: Files }> {
   const name = await answers.need("SNAKEDEN_REPO", {
@@ -63,12 +61,6 @@ async function askRepo(
     before: isWriter ? writeTokenText(name) : readTokenText(name),
     async check(token) {
       const repo = repoWith(token);
-      if (isWriter && !(await isVisible(repo))) {
-        // Most tokens can't, and then the sentence says what to do by hand.
-        await createRepo(repo).catch(() => {});
-        if (await isVisible(repo))
-          say(`Created the private repository ${name}.`);
-      }
       const problem = await (
         isWriter ? problemWithWriteToken : problemWithReadToken
       )(repo);
@@ -112,7 +104,8 @@ export type FirstMachine = {
   denAddress: string;
   cloudflare: Cloudflare;
   cloudflareToken: string;
-  password: string;
+  /** Undefined when the config repo already has one, and nobody gave another. */
+  password?: string;
   key: AgeKey;
 };
 
@@ -173,29 +166,60 @@ export async function askFirstMachine(asking: Asking): Promise<FirstMachine> {
   const timeZone = await answers.need("SNAKEDEN_TIME_ZONE", {
     suggestion: timeZoneOf(),
   });
-  const domain = await answers.need("SNAKEDEN_DOMAIN");
-  const cloudflareToken = await answers.need("SNAKEDEN_CLOUDFLARE_TOKEN", {
-    before: `Open https://dash.cloudflare.com/profile/api-tokens and press "Create Token".
-Choose the template "Edit zone DNS". Press "Add more" and choose Zone, Zone, Read.
-Under "Zone Resources", choose ${domain}. Go on until you see the token, and copy it.`,
-    check: (token) =>
-      new Cloudflare(token, asking.cloudflareApi).problemWith(domain),
-  });
+  const machine = machineIdOf(name);
+  // One that an earlier run has saved. Its address is in several files, so the repo decides.
+  const den = denOn(files, machine);
+  const before = den && new URL(den.address).hostname;
+  const domain = before
+    ? before.replace(/^[^.]+\./, "")
+    : await answers.need("SNAKEDEN_DOMAIN");
+  const cloudflareToken = await askCloudflareToken(asking, domain);
   const cloudflare = new Cloudflare(cloudflareToken, asking.cloudflareApi);
-  const denAddress = await askAddress(asking, domain, cloudflare);
+  if (before) await requirePoint(asking, before, cloudflare, repo.name);
+  const denAddress = before ?? (await askAddress(asking, domain, cloudflare));
 
-  // A den that is in the repo already has its password there.
-  const isThere =
-    denOn(files, machineIdOf(name)) &&
-    answers.find("SNAKEDEN_PASSWORD") === undefined;
-  const password = isThere ? "" : await askPassword(asking);
+  // The kept answers of an earlier run say the same as the repo.
+  const hasPassword =
+    den &&
+    !answers.find("SNAKEDEN_PASSWORD") &&
+    answers.recall("MADE_PASSWORD") === undefined;
+  const password = hasPassword ? undefined : await askPassword(asking);
   const key = asking.ageKey ?? (await askNewKey(asking));
   return {
     ...{ repo, files, readToken, name, timeZone, domain, denAddress },
-    ...{ machine: machineIdOf(name), cloudflare, cloudflareToken },
+    ...{ machine, cloudflare, cloudflareToken },
     ...{ password, key },
     ...(imagesToken && { images: { user, token: imagesToken } }),
   };
+}
+
+export const askCloudflareToken = (asking: Asking, domain: string) =>
+  asking.answers.need("SNAKEDEN_CLOUDFLARE_TOKEN", {
+    before: `Open https://dash.cloudflare.com/profile/api-tokens and press "Create token".
+Choose the template "Edit zone DNS", which allows to edit the DNS of a zone, and add one more
+permission: to read the zone. Choose only the zone ${domain}. Go on to the summary, press
+"Create token", and copy it.`,
+    check: (token) =>
+      new Cloudflare(token, asking.cloudflareApi).problemWith(domain),
+  });
+
+/** For an address that is in the config repo already. */
+export async function requirePoint(
+  asking: Asking,
+  name: string,
+  cloudflare: Cloudflare,
+  repo: string,
+): Promise<void> {
+  const other = asking.answers.find("SNAKEDEN_ADDRESS");
+  if (other && other !== name) {
+    asking.say(
+      `SnakeDen stays at ${name}, because ${repo} says so. To use ${other}, change it there in compose.yaml and traefik.yaml of the app snakeden.`,
+    );
+  }
+  if (await mayPoint(asking, name, cloudflare)) return;
+  throw new AgentProblem(
+    `SnakeDen can't work while ${name} leads somewhere else. Run setup again and allow the change, or without a terminal, set SNAKEDEN_CHANGE_DNS=yes.`,
+  );
 }
 
 async function askAddress(

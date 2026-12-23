@@ -4,41 +4,37 @@ import { asData, readYaml } from "../../config/data.ts";
 import { keyFileIn } from "../age-key.ts";
 import { envFile, layoutOf } from "../apps/layout.ts";
 import { readEnv } from "../docker/env-file.ts";
-import { AgentProblem } from "../system.ts";
+import type { State } from "../store.ts";
 import { Answers } from "./answers.ts";
 import { updateApp } from "./apps.ts";
-import { decryptValues, encryptValues } from "./encrypt.ts";
-import { denApp, denOn, keysOf } from "./files.ts";
+import { denApp } from "./files.ts";
 import {
+  addressOf,
   hasEnded,
   problemWithReadToken,
   problemWithWriteToken,
   type Repo,
-  urlOf,
 } from "./github.ts";
 import type { SetupOptions } from "./index.ts";
 import { readTokenText, writeTokenText } from "./questions.ts";
-import { changeRepo } from "./repo.ts";
+import { RepoSecrets, requireReadable, saveSecretsStep } from "./secrets.ts";
+import { apply } from "./steps.ts";
 
 /**
  * Replaces the tokens of the den that GitHub doesn't accept anymore. The den can't do it itself, because it
  * needs one of them to save the other. Resolves to whether there was one.
  */
-export async function renewTokens(options: SetupOptions): Promise<boolean> {
-  const { run, root, say, store, access, service, client } = options;
+export async function renewTokens(
+  options: SetupOptions,
+  { machineId: machine }: State,
+): Promise<boolean> {
+  const { run, root, say, access, service, client, temporary } = options;
   const { folder, secrets } = layoutOf(root).app(denApp);
-  const machine = store.read()!.machineId;
   if (!existsSync(join(secrets, envFile))) return false;
   const now = readEnv(readFileSync(join(secrets, envFile), "utf8"));
-  const compose = new Map([
-    [
-      `${machine}/${denApp}/compose.yaml`,
-      readFileSync(join(folder, "compose.yaml"), "utf8"),
-    ],
-  ]);
-  const name = repoOf(compose.values().next().value!);
+  const name = repoOf(readFileSync(join(folder, "compose.yaml"), "utf8"));
   const { GITHUB_TOKEN: writer, GITHUB_MACHINES_TOKEN: reader } = now;
-  if (!denOn(compose, machine) || !name || !writer) return false;
+  if (!name || !writer) return false;
 
   const { hosts } = options.forTests ?? {};
   const isWriterOver = await hasEnded({ token: writer, hosts });
@@ -53,13 +49,13 @@ export async function renewTokens(options: SetupOptions): Promise<boolean> {
     ...{ ask: options.ask, path: join(root, "renew.env") },
   });
   const repoWith = (token: string): Repo => ({ name, token, run, hosts });
-  const writeToken = isWriterOver
-    ? await answers.need("SNAKEDEN_REPO_TOKEN", {
-        before: writeTokenText(name),
-        check: (token) => problemWithWriteToken(repoWith(token)),
-      })
-    : writer;
-  const next: Record<string, string> = { GITHUB_TOKEN: writeToken };
+  const next: Record<string, string> = {};
+  if (isWriterOver) {
+    next.GITHUB_TOKEN = await answers.need("SNAKEDEN_REPO_TOKEN", {
+      before: writeTokenText(name),
+      check: (token) => problemWithWriteToken(repoWith(token)),
+    });
+  }
   if (isReaderOver) {
     const token = await answers.need("SNAKEDEN_READ_TOKEN", {
       before: readTokenText(name),
@@ -67,34 +63,18 @@ export async function renewTokens(options: SetupOptions): Promise<boolean> {
     });
     next.GITHUB_MACHINES_TOKEN = token;
     // Without it, this machine couldn't see what comes next.
-    access.update({ repo: { url: urlOf(repoWith(token)), token } });
-    await service.restart();
+    const repo = { url: addressOf(name), token };
+    access.update({ repo }, { byHand: true });
   }
+  if (!(await service.isRunning())) await service.install();
 
-  say("Saving it in the config repo");
-  const path = `${machine}/${denApp}/secrets.env`;
-  const { temporary } = options;
   const privateKey = readFileSync(keyFileIn(root), "utf8");
-  await changeRepo(
-    repoWith(writeToken),
-    async (files) => {
-      const before = await decryptValues(
-        ...([run, temporary, privateKey, files.get(path)] as const),
-      );
-      if (!before.GITHUB_TOKEN) {
-        throw new AgentProblem(`This machine can't open ${path} in ${name}.`);
-      }
-      const isDone = Object.entries(next).every(
-        ([key, value]) => before[key] === value,
-      );
-      if (isDone) return {};
-      const keys = keysOf(files, machine).join(",");
-      const values = { ...before, ...next };
-      return { [path]: await encryptValues(run, temporary, keys, values) };
-    },
-    `Replace a token of ${machine}/${denApp}`,
-  );
-  say("Giving it to SnakeDen");
+  const repoSecrets = new RepoSecrets({ run, temporary, machine, privateKey });
+  const writeRepo = repoWith(next.GITHUB_TOKEN ?? writer);
+  await requireReadable(writeRepo, repoSecrets, denApp);
+  const wanted = { [denApp]: next };
+  await apply([saveSecretsStep(writeRepo, repoSecrets, wanted)], say);
+  say("Give it to SnakeDen");
   await updateApp(client, denApp, (line) => say(`  ${line}`));
   answers.forget();
   say(

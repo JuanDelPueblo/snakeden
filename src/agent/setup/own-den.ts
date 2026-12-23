@@ -85,6 +85,12 @@ export function ownDenStep(options: OwnDenOptions): Step {
   };
 }
 
+/** Whether the den of this machine is on the machine itself, but was never installed. */
+export function isDenMissing(root: string, app: string, state: State): boolean {
+  const { data, folder } = layoutOf(root).app(app);
+  return readKeys(data)?.publicKey === state.denKey && !existsSync(folder);
+}
+
 /** Whether the den has yet to read who this machine is. */
 export const hasNote = (data: string) => existsSync(join(data, ownMachineFile));
 
@@ -95,7 +101,7 @@ function writeFor(user: number, path: string, text: string): void {
 }
 
 /** Damaged keys are none, because they get replaced anyway. */
-function readState(store: Store): State | undefined {
+export function readState(store: Store): State | undefined {
   try {
     return store.read();
   } catch {

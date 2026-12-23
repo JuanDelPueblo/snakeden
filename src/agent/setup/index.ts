@@ -1,44 +1,61 @@
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Access } from "../access.ts";
 import { type AgeKey, readAgeKey, saveAgeKey } from "../age-key.ts";
-import { layoutOf } from "../apps/layout.ts";
+import { envFile, layoutOf } from "../apps/layout.ts";
 import { timeZoneOf } from "../apps/machine.ts";
 import type { Client } from "../command/client.ts";
 import { pinImage } from "../docker/pin.ts";
 import type { JoinOptions } from "../join.ts";
 import type { ConfigAccess } from "../protocol.ts";
 import type { Run } from "../run.ts";
-import type { Store } from "../store.ts";
+import type { State, Store } from "../store.ts";
 import { AgentProblem } from "../system.ts";
 import { asData, readYaml } from "../../config/data.ts";
 import { type Files, foldersIn } from "../../config/files.ts";
+import { registrySecretOf } from "../../config/machine.ts";
 import { Answers, invitationIn } from "./answers.ts";
 import { appStep, installApp, readApp, restartApp } from "./apps.ts";
 import { certificateStep, type IsTrusted } from "./certificate.ts";
 import { checkDisk, checkDocker, checkInternet, checkPorts } from "./checks.ts";
 import { Cloudflare } from "./cloudflare.ts";
 import { checksCommit, denImage } from "./build.ts";
-import { decryptValues, encryptValues } from "./encrypt.ts";
+import { encryptValues } from "./encrypt.ts";
 import {
   denApp,
   denOn,
+  imagesHost,
   keepsData,
   missingIn,
   newFiles,
   proxyApp,
   type Wanted,
 } from "./files.ts";
-import { type Hosts, urlOf } from "./github.ts";
-import { hasNote, ownDenStep } from "./own-den.ts";
 import {
+  addressOf,
+  hasEnded,
+  type Hosts,
+  problemWithWriteToken,
+  type Repo,
+} from "./github.ts";
+import { hasNote, isDenMissing, ownDenStep, readState } from "./own-den.ts";
+import {
+  askCloudflareToken,
   askFirstMachine,
   type Asking,
   askKnownMachine,
   isPointed,
-  mayPoint,
+  requirePoint,
+  writeTokenText,
 } from "./questions.ts";
 import { changeRepo, readRepo } from "./repo.ts";
+import {
+  type AppSecrets,
+  hasSecrets,
+  machineItself,
+  RepoSecrets,
+  saveSecretsStep,
+} from "./secrets.ts";
 import { apply, plan, type Say, type Step } from "./steps.ts";
 import { renewTokens } from "./renew.ts";
 import { readTailscale, signInToTailscale } from "./tailscale.ts";
@@ -88,15 +105,18 @@ export async function setUp(options: SetupOptions): Promise<number> {
     ...{ environment: options.environment, file: options.file, say },
     ...{ ask: options.ask, path: answersFile },
   });
-  const isJoined = options.store.read() !== undefined;
-  if (isJoined && !answers.hasKept) {
-    if (await renewTokens(options)) return 0;
+  const state = readState(options.store);
+  // Whoever deletes the answers in the middle wants to answer anew.
+  const isOver = state && !isDenMissing(root, denApp, state);
+  if (isOver && !answers.hasKept) {
+    if (await renewTokens(options, state)) return 0;
     if (await service.isConnected()) {
       say("This machine is set up and connected. There is nothing to do.");
       return 0;
     }
-    return await repair(options);
+    return await repair(options, state);
   }
+  if (!state) recall(options, answers);
 
   say(
     answers.hasKept
@@ -153,6 +173,17 @@ Turn that off: open https://login.tailscale.com/admin/machines, find this machin
   return code;
 }
 
+/** With damaged keys, everything else that setup needs may still be here, so nobody has to answer anything. */
+function recall({ root, access }: SetupOptions, answers: Answers): void {
+  const repo = access.repo();
+  const [, name] = /([^/]+\/[^/]+)\.git$/.exec(repo?.url ?? "") ?? [];
+  const isDamaged = existsSync(join(root, "state.json"));
+  if (!isDamaged || !name || !repo?.tokenFile || answers.hasKept) return;
+  answers.keep("SNAKEDEN_BEFORE", "yes");
+  answers.keep("SNAKEDEN_REPO", name);
+  answers.keep("SNAKEDEN_READ_TOKEN", readFileSync(repo.tokenFile, "utf8"));
+}
+
 type Work = {
   steps: Step[];
   /** Says what to do next. Gets the password when setup has made it. */
@@ -186,46 +217,72 @@ async function firstMachine(
   const all = await askFirstMachine(asking);
   const { repo, readToken, images, machine, name, key, denAddress } = all;
   const { cloudflare, cloudflareToken, password, domain } = all;
+  const den = denOn(all.files, machine);
+  const app = den?.app ?? denApp;
+  const url = `https://${denAddress}`;
   const wanted: Wanted = {
     ...{ machine, publicKey: key.publicKey, repo: repo.name, domain },
     ...{ address: denAddress, checks: checksCommit },
     secrets: {
-      ...{ cloudflareToken, password, writeToken: repo.token, readToken },
+      ...{ cloudflareToken, writeToken: repo.token, readToken },
+      ...(password && { password }),
       ...(images && { images }),
     },
   };
-  // The person may have chosen another address in the repo before.
-  const den = denOn(all.files, machine);
-  const url = den?.address ?? `https://${denAddress}`;
-  const app = den?.app ?? denApp;
-  const access: ConfigAccess = {
-    repo: { url: urlOf(repo), token: readToken },
+  // An earlier run may have saved others, which were wrong or have ended.
+  const values: AppSecrets = {
+    [proxyApp]: { CF_DNS_API_TOKEN: cloudflareToken },
+    [app]: {
+      ...{ GITHUB_TOKEN: repo.token, GITHUB_MACHINES_TOKEN: readToken },
+      ...(password && { DEN_PASSWORD: password }),
+    },
+    ...(images && {
+      [machineItself]: { [registrySecretOf(imagesHost)]: images.token },
+    }),
   };
+  const access: ConfigAccess = {
+    repo: { url: addressOf(repo.name), token: readToken },
+  };
+  const { privateKey } = key;
+  const secrets = new RepoSecrets({ run, temporary, machine, privateKey });
 
   const steps: Step[] = [
     timeZoneStep(run, all.timeZone),
     keyStep(root, key),
     {
       title: `Write the files of this machine into ${repo.name}`,
-      needed: async () =>
-        missingIn(await readRepo(repo), wanted).map(
-          (path) => `Add ${path} to ${repo.name}`,
-        ),
+      async needed() {
+        const files = await readRepo(repo);
+        const changed = await secrets.differences(files, values);
+        return [
+          ...missingIn(files, wanted).map(
+            (path) => `Add ${path} to ${repo.name}`,
+          ),
+          ...changed.map((name) => `Change ${name} in ${repo.name}`),
+        ];
+      },
       async apply() {
         const encrypt = (values: Record<string, string>) =>
           encryptValues(run, temporary, key.publicKey, values);
         const findImage = () => pinImage(run, image);
-        await changeRepo(
-          repo,
-          (files) => newFiles(files, wanted, { findImage, encrypt }),
-          `Add ${machine}, the first machine`,
-        );
+        const change = async (files: Files) => ({
+          ...(await secrets.changed(files, values)),
+          ...(await newFiles(files, wanted, { findImage, encrypt })),
+        });
+        const message = den
+          ? `Correct ${machine}`
+          : `Add ${machine}, the first machine`;
+        await changeRepo(repo, change, message);
       },
     },
-    dnsStep(cloudflare, new URL(url).hostname, asking.address),
-    ...ownDen(options, { app, url, machine, name, access }),
+    dnsStep(cloudflare, denAddress, asking.address),
+    ...ownDen(options, { app, url, machine, name, access, values }),
   ];
-  return { steps, finish: async (made) => tellNext(options, url, made) };
+  return {
+    steps,
+    finish: async (made) =>
+      tellNext(options, url, layoutOf(root).app(app).secrets, made),
+  };
 }
 
 /** Everything from the keys of the den to a machine that is connected to it. */
@@ -237,29 +294,36 @@ function ownDen(
     machine,
     name,
     access,
+    values,
   }: {
     app: string;
     url: string;
     machine: string;
     name: string;
     access: ConfigAccess;
+    /** What Traefik and the den must have in their secrets. */
+    values: AppSecrets;
   },
 ): Step[] {
   const { run, root, store, service, client, forTests = {} } = options;
   const { data } = layoutOf(root).app(app);
   const { denUser, isTrusted } = forTests;
   const names = { app, url, machine, name };
+  const isCurrent = (app: string) => () => hasSecrets(root, app, values[app]);
   return [
     ownDenStep({ run, root, store, service, denUser, ...names }),
-    accessStep(options, access),
+    accessStep(options, access, { byHand: true }),
     serviceStep(options),
-    appStep(client, proxyApp, "Traefik"),
+    appStep(client, proxyApp, "Traefik", { isCurrent: isCurrent(proxyApp) }),
     certificateStep(
       new URL(url).hostname,
       () => restartApp(client, proxyApp),
       isTrusted,
     ),
-    appStep(client, app, "SnakeDen", () => hasNote(data)),
+    appStep(client, app, "SnakeDen", {
+      needsRestart: () => hasNote(data),
+      isCurrent: isCurrent(app),
+    }),
     {
       title: "Connect this machine to SnakeDen",
       needed: async () =>
@@ -321,6 +385,7 @@ const dnsStep = (
 function accessStep(
   { access, service }: SetupOptions,
   wanted: ConfigAccess,
+  how: { byHand?: boolean } = {},
 ): Step {
   const { url } = wanted.repo!;
   return {
@@ -330,7 +395,7 @@ function accessStep(
     async apply() {
       await service.stop();
       if (access.repo() && access.repo()!.url !== url) access.chooseRepo(url);
-      access.update(wanted);
+      access.update(wanted, how);
     },
   };
 }
@@ -353,6 +418,8 @@ const serviceStep = ({ service, client }: SetupOptions): Step => ({
 function tellNext(
   { say, ask }: SetupOptions,
   url: string,
+  /** The folder with the secrets of the den on this machine. */
+  secrets: string,
   madePassword?: string,
 ): number {
   say(`
@@ -360,13 +427,12 @@ SnakeDen runs. Open it on a device in your Tailscale network:
 
   ${url}
 `);
-  if (madePassword) {
-    say(
-      ask
-        ? `Your password, which isn't shown again:\n\n  ${madePassword}\n`
-        : `Setup has made a password. It's DEN_PASSWORD in ${layoutOf("/var/lib/snakeden").app(denApp).secrets}/.env.\n`,
-    );
+  if (madePassword && ask) {
+    say(`Your password, which isn't shown again:\n\n  ${madePassword}\n`);
   }
+  say(
+    `If you ever forget the password: it's DEN_PASSWORD in ${join(secrets, envFile)} on this machine.\n`,
+  );
   say(`What to do next:
 - Open the address on your phone too, and add it to the home screen.
 - Turn on Renovate for the config repo, so that SnakeDen hears of new versions: https://github.com/apps/renovate
@@ -383,49 +449,43 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
   const apps = foldersIn(filesOf(files, machine)).filter((app) =>
     files.has(`${machine}/${app}/compose.yaml`),
   );
-  const access: ConfigAccess = {
-    repo: {
-      // As the den writes it. Both sides compare it letter by letter.
-      url: urlOf({ ...repo, name: repoNameIn(files, repo.name) }),
-      token: repo.token,
-    },
-  };
+  // As the den writes it. Both sides compare it letter by letter.
+  const url = addressOf(repoNameIn(files, repo.name));
   const steps: Step[] = [keyStep(root, key)];
 
   if (den) {
-    const valuesOf = async (app: string) =>
-      await decryptValues(
-        ...([run, temporary, key.privateKey] as const),
-        files.get(`${machine}/${app}/secrets.env`),
-      );
-    // A machine that signs in to Tailscale again gets another address there.
-    const host = new URL(den.address).hostname;
-    const { CF_DNS_API_TOKEN } = await valuesOf(proxyApp);
-    if (CF_DNS_API_TOKEN) {
-      const cloudflare = new Cloudflare(CF_DNS_API_TOKEN, asking.cloudflareApi);
-      if (!(await mayPoint(asking, host, cloudflare))) {
-        throw new AgentProblem(
-          `SnakeDen can't work while ${host} leads to another machine. Run setup again and allow the change, or change the DNS record at Cloudflare yourself.`,
-        );
-      }
-      steps.push(dnsStep(cloudflare, host, asking.address));
+    const { privateKey } = key;
+    const secrets = new RepoSecrets({ run, temporary, machine, privateKey });
+    const name = new URL(den.address).hostname;
+    const found = await replaceEnded(asking, {
+      ...{ repo, files, secrets, app: den.app, name },
+    });
+    const { cloudflare, values } = found;
+    if (Object.keys(values).length > 0) {
+      steps.push(saveSecretsStep(found.writeRepo, secrets, values));
+    }
+    if (cloudflare) {
+      // A machine that signs in to Tailscale again gets another address there.
+      await requirePoint(asking, name, cloudflare, repo.name);
+      steps.push(dnsStep(cloudflare, name, asking.address));
     } else {
       say(
-        `Setup can't change the DNS record of ${host}. It has to lead to ${asking.address}.`,
+        `Setup can't change the DNS record of ${name}. It has to lead to ${asking.address}.`,
       );
     }
     steps.push(
       ...ownDen(options, {
-        ...{ app: den.app, url: den.address, machine, name: machine, access },
+        ...{ app: den.app, url: den.address, machine, name: machine, values },
+        access: { repo: { url, token: found.readToken } },
       }),
     );
   } else {
     steps.push(
-      accessStep(options, access),
+      accessStep(options, { repo: { url, token: repo.token } }),
       joinStep(options, asking, machine),
       serviceStep(options),
     );
-    if (options.store.read()?.machineId !== machine) {
+    if (readState(options.store)?.machineId !== machine) {
       await askCommand(asking, machine);
     }
   }
@@ -487,6 +547,79 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
   };
 }
 
+/** Looks which of the den's tokens don't work anymore, and asks for others. */
+async function replaceEnded(
+  asking: Asking,
+  {
+    repo,
+    files,
+    secrets,
+    app,
+    name,
+  }: {
+    /** With the token that the person has given, which can only read. */
+    repo: Repo;
+    files: Files;
+    secrets: RepoSecrets;
+    /** The app that is the den, and where it opens. */
+    app: string;
+    name: string;
+  },
+): Promise<{
+  /** Undefined when the repo has no token for Cloudflare. */
+  cloudflare?: Cloudflare;
+  readToken: string;
+  writeRepo: Repo;
+  values: AppSecrets;
+}> {
+  const { hosts, cloudflareApi, answers } = asking;
+  const own = await secrets.read(files, app);
+  const values: AppSecrets = {};
+  const change = (app: string, name: string, value: string) => {
+    values[app] = { ...values[app], [name]: value };
+    return value;
+  };
+
+  let readToken = own.GITHUB_MACHINES_TOKEN ?? repo.token;
+  if (await hasEnded({ token: readToken, hosts })) {
+    readToken = change(app, "GITHUB_MACHINES_TOKEN", repo.token);
+  }
+
+  let { CF_DNS_API_TOKEN: cloudflareToken } = await secrets.read(
+    files,
+    proxyApp,
+  );
+  if (cloudflareToken) {
+    const domain = name.replace(/^[^.]+\./, "");
+    const problem = await new Cloudflare(
+      cloudflareToken,
+      cloudflareApi,
+    ).problemWith(domain);
+    if (problem) {
+      asking.say(`The token in ${repo.name} doesn't work anymore. ${problem}`);
+      const token = await askCloudflareToken(asking, domain);
+      cloudflareToken = change(proxyApp, "CF_DNS_API_TOKEN", token);
+    }
+  }
+
+  let writeToken = own.GITHUB_TOKEN;
+  if (writeToken && (await hasEnded({ token: writeToken, hosts }))) {
+    asking.say("GitHub doesn't accept the token that can write anymore.");
+    const token = await answers.need("SNAKEDEN_REPO_TOKEN", {
+      before: writeTokenText(repo.name),
+      check: (token) => problemWithWriteToken({ ...repo, token }),
+    });
+    writeToken = change(app, "GITHUB_TOKEN", token);
+  }
+  return {
+    ...(cloudflareToken && {
+      cloudflare: new Cloudflare(cloudflareToken, cloudflareApi),
+    }),
+    ...{ readToken, values },
+    writeRepo: { ...repo, token: writeToken ?? repo.token },
+  };
+}
+
 const askCommand = ({ answers }: Asking, machine: string) =>
   answers.need("SNAKEDEN_COMMAND", {
     before: `The SnakeDen of this machine runs somewhere else, and has to accept it again. Open it there, go to
@@ -499,7 +632,7 @@ function joinStep(
   machine: string,
 ): Step {
   const { answers } = asking;
-  const isIn = () => store.read()?.machineId === machine;
+  const isIn = () => readState(store)?.machineId === machine;
   return {
     title: "Join the den again",
     needed: async () => (isIn() ? [] : ["Join the den again"]),
@@ -522,9 +655,11 @@ function joinStep(
 }
 
 /** Everything was done once, but the machine has no connection. */
-async function repair(options: SetupOptions): Promise<number> {
-  const { say, store, service, client, root } = options;
-  const { given, machineId } = store.read()!;
+async function repair(
+  options: SetupOptions,
+  { given, machineId }: State,
+): Promise<number> {
+  const { say, service, client, root } = options;
   say(`This machine is set up as ${machineId}, but it isn't connected.`);
   const isUp = async (app: string) =>
     (await readApp(client, app))?.state === "running";

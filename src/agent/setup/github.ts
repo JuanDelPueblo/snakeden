@@ -19,6 +19,9 @@ export type Repo = {
   hosts?: Hosts;
 };
 
+/** The address that the den and all machines use. */
+export const addressOf = (name: string) => `${githubHosts.git}/${name}.git`;
+
 /** What Git gets. It never has a token in it. */
 export const urlOf = ({ name, hosts = githubHosts }: Repo) =>
   `${hosts.git}/${name}.git`;
@@ -31,7 +34,6 @@ export const loginOf = ({ token }: Pick<Repo, "token">) =>
 export async function askGithub(
   { token, hosts = githubHosts }: Pick<Repo, "token" | "hosts">,
   path: string,
-  body?: object,
 ): Promise<{
   status: number;
   body: Record<string, unknown>;
@@ -40,13 +42,11 @@ export async function askGithub(
   let response: Response;
   try {
     response = await fetch(`${hosts.api}${path}`, {
-      method: body ? "POST" : "GET",
       headers: {
         accept: "application/vnd.github+json",
         authorization: `Bearer ${token}`,
         "user-agent": "SnakeDen",
       },
-      body: body && JSON.stringify(body),
       signal: AbortSignal.timeout(patience),
     });
   } catch {
@@ -74,12 +74,6 @@ export async function hasEnded(
   );
 }
 
-/** Whether GitHub shows the repo to this token. */
-export async function isVisible(repo: Repo): Promise<boolean> {
-  const { status } = await askGithub(repo, `/repos/${repo.name}`);
-  return status !== 404;
-}
-
 /** What is wrong with the token that the den uses, or nothing. */
 export async function problemWithWriteToken(
   repo: Repo,
@@ -88,7 +82,7 @@ export async function problemWithWriteToken(
   const { status, body } = await askGithub(repo, `/repos/${name}`);
   if (status === 401) return notAccepted;
   if (status === 404) {
-    return `This token doesn't see ${name}. Check the name. If it's right, choose this repository for the token under "Repository access".`;
+    return `This token doesn't see ${name}. Check the name, and whether the repository exists. If it does, choose it for the token under "Repository access".`;
   }
   if (status !== 200) return refused(status);
   if (body.archived === true) {
@@ -152,30 +146,6 @@ export async function readImagesToken(
 /** Whether everybody can read the repo. */
 export async function isPublic(repo: Repo): Promise<boolean> {
   return (await gitStatus({ ...repo, token: "" }, "upload-pack")) === 200;
-}
-
-/** Creates the repo as a private one. */
-export async function createRepo(repo: Repo): Promise<void> {
-  const [owner = "", name] = repo.name.split("/");
-  const user = await askGithub(repo, "/user");
-  const isOwn = `${user.body.login}`.toLowerCase() === owner.toLowerCase();
-  const { status } = await askGithub(
-    repo,
-    isOwn ? "/user/repos" : `/orgs/${owner}/repos`,
-    { name, private: true },
-  );
-  if (status !== 201) {
-    throw new AgentProblem(
-      status === 422
-        ? `GitHub has ${repo.name} already, but the token can't see it. Give the token access to it.`
-        : `This token may not create ${repo.name}. Create it yourself at https://github.com/new, private and empty, and give the token access to it.`,
-    );
-  }
-  // GitHub needs a moment until Git finds a new repository.
-  for (let attempt = 0; attempt < 10; attempt++) {
-    if ((await gitStatus(repo, "upload-pack")) === 200) return;
-    await Bun.sleep(1000);
-  }
 }
 
 /** What Git asks before it reads or writes. It tells about the rights without using them. */

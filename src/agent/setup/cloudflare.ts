@@ -84,7 +84,12 @@ export class Cloudflare {
       if (status !== 200 || !Array.isArray(result)) {
         return { problem: strange(status) };
       }
-      const [first] = result as { id: string }[];
+      const [first] = result as { id: string; status: string }[];
+      if (first && first.status !== "active") {
+        return {
+          problem: `Cloudflare doesn't manage ${name} yet. Open the domain at https://dash.cloudflare.com, and enter the two name servers that it shows where you have bought the domain. The change can take a day.`,
+        };
+      }
       if (first) return { id: first.id, name };
     }
     return {

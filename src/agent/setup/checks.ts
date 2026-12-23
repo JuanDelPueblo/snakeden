@@ -1,5 +1,6 @@
 import { existsSync, statfsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { Run } from "../run.ts";
 
@@ -65,6 +66,14 @@ export async function checkDocker(run: Run): Promise<string[]> {
     : ["Docker isn't running. Start it with: systemctl start docker"];
 }
 
+/** Whether some network of this machine has IPv4, besides those that it makes itself. */
+const hasIpv4Address = () =>
+  Object.entries(networkInterfaces()).some(
+    ([name, list = []]) =>
+      !/^(lo|docker|br-|veth|tailscale)/.test(name) &&
+      list.some(({ family }) => family === "IPv4"),
+  );
+
 /** Everything that setup needs. A name server that fails for one of them would only be noticed later. */
 const places = [
   "https://github.com",
@@ -79,6 +88,7 @@ const places = [
 export async function checkInternet(
   urls = places,
   now = Date.now,
+  hasIpv4 = hasIpv4Address,
 ): Promise<string[]> {
   const answers = await Promise.all(
     urls.map(async (url) => {
@@ -105,6 +115,12 @@ export async function checkInternet(
   if (isOff) {
     return [
       `The clock of this machine is wrong. It says ${new Date(now()).toUTCString()}. Correct it with: timedatectl set-ntp true`,
+    ];
+  }
+  // Neither GitHub nor its registry answers over IPv6.
+  if (!hasIpv4()) {
+    return [
+      "This machine needs an IPv4 address, because GitHub can't be reached without one. Turn it on at your provider or in your router.",
     ];
   }
   const away = answers

@@ -25,6 +25,7 @@ import { machineCare } from "../../drivers/agent/index.ts";
 import { start } from "../../start.ts";
 import { Access } from "../access.ts";
 import { Client } from "../command/client.ts";
+import { readEnv } from "../docker/env-file.ts";
 import { join } from "../join.ts";
 import { run as realRun, type Run } from "../run.ts";
 import { Store } from "../store.ts";
@@ -81,11 +82,13 @@ async function newWorld() {
     [tokens.read]: { contents: "read" },
     [tokens.images]: { login: "Someone", scopes: "read:packages" },
   };
+  /** The same for Cloudflare. */
+  const cloudflare: Record<string, "edit"> = { [tokens.cloudflare]: "edit" };
   const served = serveHosts(
     pretendGithub({ folder: joinPath(folder, "git"), tokens: rights }),
     pretendCloudflare({
       ...{ domain, records },
-      tokens: { [tokens.cloudflare]: "edit" },
+      tokens: cloudflare,
     }),
   );
   cleanups.push(served.stop);
@@ -94,9 +97,16 @@ async function newWorld() {
     await $`git clone -q ${bare} ${copy}`.quiet();
     return await readFolder(copy);
   };
-  return { ...{ folder, records, bare, files, rights }, ...served };
+  return { ...{ folder, records, bare, files, rights, cloudflare }, ...served };
 }
 type World = Awaited<ReturnType<typeof newWorld>>;
+
+/** What the den tells its machines, from the settings that setup has written. */
+function accessFrom(root: string) {
+  const path = joinPath(root, "secrets/snakeden/.env");
+  const { GITHUB_MACHINES_TOKEN: token } = readEnv(readFileSync(path, "utf8"));
+  return { repo: { url: `https://github.com/${repo}.git`, token } };
+}
 
 /** Runs the den on a machine for as long as Docker there says so. */
 function denOn(root: string) {
@@ -142,8 +152,7 @@ function denOn(root: string) {
             {
               ...{ database, dataFolder, url, machines, repo },
               agentFolder: joinPath(root, "programs"),
-              // As in the settings that setup writes. Another address would be refused.
-              access: {},
+              access: accessFrom(root),
             },
             { pace: { lookMs: 20, askMs: 300, reportEveryMs: 1 } },
           ),
@@ -235,10 +244,13 @@ function newMachine(
             process.execPath,
             joinPath(import.meta.dir, "../test-service.ts"),
           ],
-          ...[root, world.bare],
+          ...[root, "named by the den"],
         ],
         {
-          env: { ...process.env, DEN_AT: denAt ?? den.origin },
+          env: {
+            ...process.env,
+            ...{ DEN_AT: denAt ?? den.origin, GIT_AT: world.hosts.git },
+          },
           ...{ stdout: Bun.file(log), stderr: "ignore" },
         },
       );
@@ -404,7 +416,6 @@ test.skipIf(!hasSops)(
       { type: "A", name: `den.${domain}`, content: address },
     ]);
     // The agent has decrypted what setup has encrypted, letter by letter.
-    const { readEnv } = await import("../docker/env-file.ts");
     const values = readEnv(
       readFileSync(joinPath(machine.root, "secrets/snakeden/.env"), "utf8"),
     );
@@ -516,7 +527,7 @@ test.skipIf(!hasSops)(
       SNAKEDEN_KEY: key,
     };
     const refused = second.setUp({ environment, again: true });
-    await expect(refused).rejects.toThrow("leads to another machine");
+    await expect(refused).rejects.toThrow("leads somewhere else");
     await interruptEverywhere(second, {
       environment: { ...environment, SNAKEDEN_CHANGE_DNS: "yes" },
       again: true,
@@ -683,7 +694,6 @@ test.skipIf(!hasSops)(
     await machine.setUp({ environment });
     const { rights } = world;
     const env = joinPath(machine.root, "secrets/snakeden/.env");
-    const { readEnv } = await import("../docker/env-file.ts");
     const before = readEnv(readFileSync(env, "utf8"));
     delete rights[tokens.write];
     delete rights[tokens.read];
@@ -702,7 +712,7 @@ test.skipIf(!hasSops)(
     const stop = machine.setUp({
       environment: fresh,
       until(point) {
-        if (point === "Giving it to SnakeDen") throw new Error("Interrupted");
+        if (point === "Give it to SnakeDen") throw new Error("Interrupted");
       },
     });
     await expect(stop).rejects.toThrow("Interrupted");
@@ -715,12 +725,204 @@ test.skipIf(!hasSops)(
       "new-r",
     );
     const log = await $`git -C ${world.bare} log --format=%s main`.text();
-    expect(log.split("\n")[0]).toBe("Replace a token of home-server/snakeden");
+    expect(log.split("\n")[0]).toBe("Replace tokens");
     expect(log.trim().split("\n")).toHaveLength(2);
     expect(readdirSync(machine.root)).not.toContain("renew.env");
     await machine.den.until(hasApps("snakeden", "traefik"));
     expect(await machine.setUp()).toBe(0);
     expect(machine.said.at(-1)).toContain("nothing to do");
+  },
+  60_000,
+);
+
+/** What an app runs with. */
+const secretsOn = (machine: TestMachine, app: string) =>
+  readEnv(readFileSync(joinPath(machine.root, `secrets/${app}/.env`), "utf8"));
+const tokenOn = (machine: TestMachine) =>
+  readFileSync(joinPath(machine.root, "repo-token"), "utf8");
+/** Ends setup when it says this. */
+const at = (title: string) => (point: string) => {
+  if (point.startsWith(title)) throw new Error("Interrupted");
+};
+const commitsIn = async (world: World) =>
+  (await $`git -C ${world.bare} log --format=%s main`.text())
+    .trim()
+    .split("\n");
+
+test.skipIf(!hasSops)(
+  "only the token of the machines has ended, and the den goes on with the old one for a while",
+  async () => {
+    const world = await newWorld();
+    const machine = newMachine(world);
+    const key = await newKey();
+    await machine.setUp({ environment: { ...answers, SNAKEDEN_KEY: key } });
+    await machine.den.until(hasApps("snakeden", "traefik"));
+    delete world.rights[tokens.read];
+    world.rights["new-r"] = { contents: "read" };
+    // The service begins anew, and the den tells it the old token once more.
+    const environment = { SNAKEDEN_READ_TOKEN: "new-r" };
+    await expect(
+      machine.setUp({ environment, until: at("Save the new tokens") }),
+    ).rejects.toThrow("Interrupted");
+    await machine.service.restart();
+    expect(await machine.service.isConnected()).toBe(true);
+    await Bun.sleep(200);
+    expect(tokenOn(machine)).toBe("new-r");
+    expect(await machine.setUp()).toBe(0);
+    expect(secretsOn(machine, "snakeden")).toMatchObject({
+      ...{ GITHUB_TOKEN: tokens.write, GITHUB_MACHINES_TOKEN: "new-r" },
+    });
+    await machine.den.until(hasApps("snakeden", "traefik"));
+    // From now on, the den decides again.
+    for (let i = 0; i < 100; i++) {
+      const access = readFileSync(joinPath(machine.root, "access.json"));
+      if (!access.includes("ByHand")) return;
+      await Bun.sleep(50);
+    }
+    throw new Error("The machine still doesn't listen to the den.");
+  },
+  60_000,
+);
+
+test.skipIf(!hasSops)(
+  "a machine comes back although all tokens from before have ended",
+  async () => {
+    const world = await newWorld();
+    const first = newMachine(world);
+    const key = await newKey();
+    await first.setUp({ environment: { ...answers, SNAKEDEN_KEY: key } });
+    await addNotes(world);
+    await first.service.stop();
+    await first.den.stop();
+    delete world.rights[tokens.read];
+    delete world.rights[tokens.write];
+    delete world.cloudflare[tokens.cloudflare];
+    Object.assign(world.rights, { "new-w": allRights });
+    world.rights["new-r"] = { contents: "read" };
+    world.cloudflare["new-cf"] = "edit";
+
+    const second = newMachine(world);
+    mkdirSync(joinPath(second.root, "apps/notes"), { recursive: true });
+    const environment: Record<string, string> = {
+      SNAKEDEN_REPO: repo,
+      SNAKEDEN_READ_TOKEN: "new-r",
+      SNAKEDEN_KEY: key,
+    };
+    for (const [name, value] of [
+      ["SNAKEDEN_CLOUDFLARE_TOKEN", "new-cf"],
+      ["SNAKEDEN_REPO_TOKEN", "new-w"],
+    ] as const) {
+      await expect(second.setUp({ environment, again: true })).rejects.toThrow(
+        name,
+      );
+      environment[name] = value;
+    }
+    expect(await second.setUp({ environment, again: true })).toBe(0);
+    await second.den.until(hasApps("notes", "snakeden", "traefik"));
+    expect(secretsOn(second, "traefik")).toEqual({
+      CF_DNS_API_TOKEN: "new-cf",
+    });
+    expect(secretsOn(second, "snakeden")).toMatchObject({
+      ...{ GITHUB_TOKEN: "new-w", GITHUB_MACHINES_TOKEN: "new-r" },
+      DEN_PASSWORD: password,
+    });
+  },
+  60_000,
+);
+
+test.skipIf(!hasSops).each([
+  ["Let den.example.org", "before anything runs"],
+  ["Start Traefik", "after the machine has its keys"],
+])(
+  'answers can be given anew after "%s", %s',
+  async (point) => {
+    const world = await newWorld();
+    const machine = newMachine(world);
+    const { SNAKEDEN_PASSWORD: _, ...others } = answers;
+    const environment = { ...others, SNAKEDEN_KEY: await newKey() };
+    await expect(
+      machine.setUp({ environment, until: at(point) }),
+    ).rejects.toThrow("Interrupted");
+    const kept = joinPath(machine.root, "setup.env");
+    const [, made] = /MADE_PASSWORD=(.*)/.exec(readFileSync(kept, "utf8"))!;
+    rmSync(kept);
+    machine.said.length = 0;
+
+    // Everything is another one now, and somebody uses the address.
+    delete world.rights[tokens.read];
+    delete world.rights[tokens.write];
+    delete world.cloudflare[tokens.cloudflare];
+    Object.assign(world.rights, { "new-w": allRights });
+    world.rights["new-r"] = { contents: "read" };
+    world.cloudflare["new-cf"] = "edit";
+    const name = `den.${domain}`;
+    const other = { id: "z", name, type: "A", content: "203.0.113.5" };
+    world.records.splice(0, 9, other);
+    const next = {
+      ...environment,
+      SNAKEDEN_REPO_TOKEN: "new-w",
+      SNAKEDEN_READ_TOKEN: "new-r",
+      SNAKEDEN_CLOUDFLARE_TOKEN: "new-cf",
+      SNAKEDEN_ADDRESS: `panel.${domain}`,
+    };
+    await expect(machine.setUp({ environment: next })).rejects.toThrow(
+      "den.example.org leads somewhere else",
+    );
+    expect(world.records).toEqual([other]);
+    const agreed = { ...next, SNAKEDEN_CHANGE_DNS: "yes" };
+    expect(await machine.setUp({ environment: agreed })).toBe(0);
+
+    await machine.den.until(hasApps("snakeden", "traefik"));
+    expect(world.records).toMatchObject([{ name, content: address }]);
+    expect(secretsOn(machine, "traefik")).toEqual({
+      CF_DNS_API_TOKEN: "new-cf",
+    });
+    expect(secretsOn(machine, "snakeden")).toMatchObject({
+      ...{ GITHUB_TOKEN: "new-w", GITHUB_MACHINES_TOKEN: "new-r" },
+      DEN_PASSWORD: made,
+    });
+    const said = machine.said.join("\n");
+    expect(said).toContain("SnakeDen stays at den.example.org");
+    expect(said).toContain("DEN_PASSWORD in ");
+    expect(await commitsIn(world)).toEqual([
+      ...["Correct home-server", "Add home-server, the first machine"],
+    ]);
+  },
+  60_000,
+);
+
+test.skipIf(!hasSops)(
+  "deleting the answers near the end doesn't leave setup stuck",
+  async () => {
+    const machine = newMachine(await newWorld());
+    const environment = { ...answers, SNAKEDEN_KEY: await newKey() };
+    await expect(
+      machine.setUp({ environment, until: at("Start Traefik") }),
+    ).rejects.toThrow("Interrupted");
+    rmSync(joinPath(machine.root, "setup.env"));
+    // Nothing is known anymore, so it asks.
+    await expect(machine.setUp()).rejects.toThrow("SNAKEDEN_REPO: ");
+    expect(await machine.setUp({ environment })).toBe(0);
+    await machine.den.until(hasApps("snakeden", "traefik"));
+  },
+  60_000,
+);
+
+test.skipIf(!hasSops)(
+  "damaged keys of the machine are replaced without a question",
+  async () => {
+    const world = await newWorld();
+    const machine = newMachine(world);
+    const environment = { ...answers, SNAKEDEN_KEY: await newKey() };
+    await machine.setUp({ environment });
+    await machine.den.until(hasApps("snakeden", "traefik"));
+    for (const name of ["state.json", "state.copy.json"]) {
+      writeFileSync(joinPath(machine.root, name), "");
+    }
+    await machine.service.stop();
+    expect(await machine.setUp()).toBe(0);
+    await machine.den.until(hasApps("snakeden", "traefik"));
+    expect(await commitsIn(world)).toHaveLength(1);
   },
   60_000,
 );

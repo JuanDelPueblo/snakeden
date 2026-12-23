@@ -198,7 +198,7 @@ async function serve(folder: string, domain: string) {
   const github = pretendGithub({
     folder: join(folder, "git"),
     tokens: {
-      [tokens.write]: { ...allRights, login, create: true },
+      [tokens.write]: { ...allRights, login },
       [tokens.read]: { contents: "read", login },
       [tokens.images]: { login, scopes: "read:packages" },
     },

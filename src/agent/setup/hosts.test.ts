@@ -1,7 +1,7 @@
 // What setup asks GitHub, Cloudflare and Tailscale, and what it says when they refuse.
 import { $ } from "bun";
 import { afterAll, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run as realRun, type Run } from "../run.ts";
@@ -15,8 +15,6 @@ import {
   serveHosts,
 } from "./fake-hosts.ts";
 import {
-  createRepo,
-  isVisible,
   problemWithReadToken,
   problemWithWriteToken,
   readImagesToken,
@@ -29,12 +27,12 @@ const root = mkdtempSync(join(tmpdir(), "snakeden-hosts-test-"));
 const bare = join(root, "git/someone/config.git");
 const domain = "example.com";
 const records: PretendRecord[] = [];
+let status: "active" | "pending" = "active";
 const world = serveHosts(
   pretendGithub({
     folder: join(root, "git"),
     tokens: {
       write: allRights,
-      creator: { ...allRights, create: true },
       reader: { contents: "read" },
       weak: { contents: "write" },
       "no-workflows": { ...allRights, workflows: false },
@@ -43,7 +41,7 @@ const world = serveHosts(
     },
   }),
   pretendCloudflare({
-    ...{ domain, records },
+    ...{ domain, records, status: () => status },
     tokens: { edit: "edit", read: "read", nothing: "nothing" },
   }),
 );
@@ -99,17 +97,6 @@ test("only a classic token with the right scope reads private images", async () 
   expect(await read("other")).toMatchObject({
     problem: expect.stringContaining("can't read packages"),
   });
-});
-
-test("a missing repository is created, or the person hears how to do it", async () => {
-  const mine = repoWith("creator", "someone/new");
-  expect(await isVisible(mine)).toBe(false);
-  await createRepo(mine);
-  expect(await isVisible(mine)).toBe(true);
-  expect(existsSync(join(root, "git/someone/new.git"))).toBe(true);
-  await expect(createRepo(repoWith("write", "someone/other"))).rejects.toThrow(
-    "Create it yourself",
-  );
 });
 
 const add = async () => ({ "a/x.yaml": "x: 1\n", "README.md": "ours\n" });
@@ -195,6 +182,17 @@ test("a Cloudflare token that can only read is noticed, and nothing is changed",
   expect(await cloudflare("edit").problemWith("example.org")).toContain(
     "doesn't see the domain example.org",
   );
+});
+
+test("a domain whose name servers are still elsewhere is noticed", async () => {
+  status = "pending";
+  try {
+    expect(await cloudflare("edit").problemWith(domain)).toContain(
+      "Cloudflare doesn't manage example.com yet",
+    );
+  } finally {
+    status = "active";
+  }
 });
 
 test("one name leads to the machine, and the others stay", async () => {

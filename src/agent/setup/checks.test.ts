@@ -57,6 +57,8 @@ test("the clock, one place and the whole internet have different sentences", asy
     expect((await checkInternet([away]))[0]).toContain("reach the internet");
     const late = () => Date.now() + 3_600_000;
     expect((await checkInternet([here], late))[0]).toContain("clock");
+    const onlyIpv6 = await checkInternet([here, away], Date.now, () => false);
+    expect(onlyIpv6[0]).toStartWith("This machine needs an IPv4 address");
   } finally {
     await server.stop(true);
   }

@@ -11,8 +11,6 @@ export type Rights = {
   statuses?: boolean;
   actions?: boolean;
   workflows?: boolean;
-  /** May create repositories. */
-  create?: boolean;
   /** Only classic tokens have them, for example "read:packages". */
   scopes?: string;
 };
@@ -41,15 +39,6 @@ export function pretendGithub(options: {
     if (path === "/user") {
       const headers = { ...(scopes && { "x-oauth-scopes": scopes }) };
       return Response.json({ login }, { headers });
-    }
-    const [, organization] = /^\/orgs\/([^/]+)\/repos$/.exec(path) ?? [];
-    if (request.method === "POST" && (path === "/user/repos" || organization)) {
-      if (!rights.create) return refuse(403, "Resource not accessible");
-      const { name } = (await request.json()) as { name: string };
-      const full = `${(organization ?? login).toLowerCase()}/${name}`;
-      if (existsSync(place(full))) return refuse(422, "name already exists");
-      await emptyRepository(place(full));
-      return Response.json({ full_name: full }, { status: 201 });
     }
     const [, name = "", rest = ""] =
       /^\/repos\/([^/]+\/[^/]+)(\/.*)?$/.exec(path) ?? [];
@@ -173,9 +162,14 @@ export function pretendCloudflare(options: {
   /** What each token may do with the records. */
   tokens: Record<string, "nothing" | "read" | "edit">;
   records: PretendRecord[];
+  /** "pending" until the name servers of the domain are those of Cloudflare. */
+  status?: () => "active" | "pending";
 }): Handler {
   const { domain, tokens, records } = options;
-  const zone = { id: "pretend-zone", name: domain, status: "active" };
+  const zone = () => ({
+    ...{ id: "pretend-zone", name: domain },
+    status: options.status?.() ?? "active",
+  });
   const success = (result: unknown) =>
     Response.json({
       ...{ success: true, errors: [], messages: [], result },
@@ -201,7 +195,7 @@ export function pretendCloudflare(options: {
     if (!rights) return failure(403, 9109, "Invalid access token");
     const name = query.get("name");
     if (path === "/zones") {
-      return success(!name || name === domain ? [zone] : []);
+      return success(!name || name === domain ? [zone()] : []);
     }
     const [isRecords, id] =
       /^\/zones\/pretend-zone\/dns_records(?:\/([^/]+))?$/.exec(path) ?? [];

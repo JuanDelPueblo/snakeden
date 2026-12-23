@@ -37,6 +37,7 @@ If the answer in step 4 gets lost, the same command works again on the same mach
 | `github.ts`, `cloudflare.ts`, `tailscale.ts` | What setup asks the outside                   |
 | `files.ts`, `traefik.ts`                     | The files for the config repo                 |
 | `own-den.ts`                                 | The keys of the machine and its den           |
+| `secrets.ts`, `renew.ts`                     | Tokens in the config repo that have ended     |
 | `steps.ts`, `index.ts`                       | The steps in their order                      |
 
 Setup has no memory of what it has done. Each step looks at what is there and does what is missing, so it can be interrupted anywhere. Only the answers are kept, in `/var/lib/snakeden/setup.env`, until everything is done.
@@ -52,6 +53,8 @@ The machine joins without a command:
 After a new installation, the same happens again. The den may still know the machine under its old key, and the note replaces it. That gives nobody a new way in: whoever can write into the data folder of the den has its private key and its database anyway.
 
 This is a file and not a setting in Git, because a setting would stay there and could let an old key back in.
+
+A new token for the config repo reaches the den only through that repo, and until then the den would tell the machine the old one again. So a token from setup stays in place until the den says the same one. After that, the den decides again.
 
 A machine whose den runs elsewhere needs a new command from "Set up again", as for any other new key.
 

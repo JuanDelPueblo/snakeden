@@ -24,7 +24,8 @@ export type Wanted = {
   address: string;
   secrets: {
     cloudflareToken: string;
-    password: string;
+    /** Undefined when the den in the repo has one already. */
+    password?: string;
     writeToken: string;
     readToken: string;
     images?: { user: string; token: string };
@@ -66,17 +67,26 @@ export function denOn(
   return undefined;
 }
 
+const workflow = ".github/workflows/checks.yaml";
+/** All the names under which Renovate looks for its settings. */
+const isRenovateFile = (path: string) =>
+  /^((\.github|\.gitlab)\/)?renovate\.json5?$|^\.renovaterc(\.json5?)?$/.test(
+    path,
+  );
+
 /** What the repo doesn't have yet, by its path. A file or an app that is there stays as it is. */
 export function missingIn(files: Files, wanted: Wanted): string[] {
   const { machine, publicKey } = wanted;
+  const toml = `${machine}/machine.toml`;
   return [
     ...(keysOf(files, machine).includes(publicKey) ? [] : [".sops.yaml"]),
-    ...["renovate.json", ".github/workflows/checks.yaml"].filter(
-      (path) => !files.has(path),
-    ),
-    ...(files.has(`${machine}/machine.toml`)
-      ? []
-      : [`${machine}/machine.toml`]),
+    ...([...files.keys()].some(isRenovateFile) ? [] : ["renovate.json"]),
+    ...(files.has(workflow) ? [] : [workflow]),
+    // One that nobody has changed can still get the registry for private images.
+    ...(!files.has(toml) ||
+    (wanted.secrets.images && files.get(toml) === machineToml())
+      ? [toml]
+      : []),
     ...[proxyApp, denApp]
       .filter((app) => !has(files, `${machine}/${app}`))
       .map((app) => `${machine}/${app}/`),
@@ -121,7 +131,6 @@ export async function newFiles(
     added[".sops.yaml"] = next;
   }
   if (missing.has("renovate.json")) added["renovate.json"] = renovate;
-  const workflow = ".github/workflows/checks.yaml";
   if (missing.has(workflow)) added[workflow] = workflowFile(wanted.checks);
   if (missing.has(`${machine}/machine.toml`)) {
     const { images } = secrets;
@@ -138,6 +147,7 @@ export async function newFiles(
   }
   if (missing.has(`${machine}/${denApp}/`)) {
     const { password, writeToken, readToken } = secrets;
+    if (!password) throw new Error("A new den needs a password.");
     const image = await findImage();
     await addApp(denApp, denFiles({ image, address, repo }), {
       DEN_PASSWORD: password,
@@ -177,7 +187,7 @@ const sopsStart = `# Each machine opens only its own secrets. The keys here are 
 `;
 
 /** The registry of GitHub, where the images of most private apps are. */
-const imagesHost = "ghcr.io";
+export const imagesHost = "ghcr.io";
 
 const machineToml = (
   imagesUser?: string,

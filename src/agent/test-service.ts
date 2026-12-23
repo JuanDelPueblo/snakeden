@@ -12,7 +12,7 @@ import { FakeDocker } from "./docker/fake-docker.ts";
 import type { Project } from "./docker/types.ts";
 import { join } from "./join.ts";
 import { createReporter } from "./report.ts";
-import { run } from "./run.ts";
+import { type Run, run } from "./run.ts";
 import { JobStore, Store } from "./store.ts";
 import type { SystemUpdater } from "./system.ts";
 
@@ -79,6 +79,20 @@ class TestStore extends Store {
   }
 }
 
+/** Finds GitHub elsewhere, for the repo that the den or setup has named. */
+const gitAt = process.env.GIT_AT;
+const runGit: Run = (command, options = {}) => {
+  const move = (text: string) => text.replaceAll("https://github.com", gitAt!);
+  const environment = Object.entries({
+    ...options.environment,
+    GIT_ALLOW_PROTOCOL: "http",
+  }).map(([name, value]) => [name, move(value)]);
+  return run(command[0] === "git" ? command.map(move) : command, {
+    ...options,
+    environment: Object.fromEntries(environment),
+  });
+};
+
 const store = new TestStore(folder);
 const updater: SystemUpdater = {
   findUpdates: async () => ({}),
@@ -129,9 +143,10 @@ await runAgent(
     runner: { start: async () => {}, isRunning: async () => false },
     reporter: createReporter(updater),
     architecture: "x64",
-    makeEngine: (machine) => () =>
+    makeEngine: (machine) => (repo) =>
       createAppEngine({
-        ...{ machine, repo: { url: repoUrl }, root: folder },
+        ...(gitAt && { run: runGit }),
+        ...{ machine, repo: gitAt ? repo : { url: repoUrl }, root: folder },
         ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, ...options },
       }),
     ...{ run, folder, runtimeFolder: inFolder("run") },

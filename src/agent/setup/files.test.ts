@@ -62,3 +62,26 @@ test("a file that setup can't change safely is explained", async () => {
   const files = new Map([[".sops.yaml", "creation_rules: []\n"]]);
   await expect(make(files)).rejects.toThrow("path_regex: ^attic/");
 });
+
+test("other names of Renovate's settings count too", async () => {
+  for (const name of [
+    ...["renovate.json5", ".renovaterc", ".renovaterc.json"],
+    ...[".github/renovate.json", ".github/renovate.json5"],
+  ]) {
+    const files = new Map([[name, "{}"]]);
+    expect(Object.keys(await make(files))).not.toContain("renovate.json");
+  }
+});
+
+test("a token for private images can come later", async () => {
+  const files = new Map(Object.entries(await make(new Map())));
+  const images = { user: "Someone", token: "i" };
+  const secrets = { ...wanted.secrets, images };
+  const next = await make(files, { secrets });
+  expect(Object.keys(next)).toEqual([
+    ...["attic/machine.toml", "attic/secrets.env"],
+  ]);
+  expect(next["attic/machine.toml"]).toContain('user = "Someone"');
+  files.set("attic/machine.toml", "# Mine\n");
+  expect(await make(files, { secrets })).toEqual({});
+});
