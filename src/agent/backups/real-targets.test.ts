@@ -15,10 +15,12 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statfsSync,
   statSync,
+  symlinkSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
@@ -596,6 +598,37 @@ every = "30d"
       exfat.breakRecord("Notes.txt");
       expect((await backUp()).succeeded).toBe(true);
     });
+
+    test.each(["records", "top"] as const)(
+      "isn't used when Linux can't read some of what it knows (%s)",
+      async (part) => {
+        add();
+        change((folder) => {
+          mkdirSync(join(folder, "Photos"));
+          writeFileSync(join(folder, "Photos/one.jpg"), "one");
+        });
+        const at = Math.floor(exfat.placesOf("Photos")[part] / 512);
+        const name = `snakeden-${lab.name}`;
+        const { device } = usb;
+        const all = Number(sh(["blockdev", "--getsz", device]));
+        const table = [
+          `0 ${at} linear ${device} 0`,
+          `${at} 1 error`,
+          `${at + 1} ${all - at - 1} linear ${device} ${at + 1}`,
+        ].join("\n");
+        const command = 'printf "%s\\n" "$1" | dmsetup create "$2"';
+        sh(["sh", "-c", command, "sh", table, name]);
+        try {
+          const broken = realpathSync(`/dev/mapper/${name}`);
+          symlinkSync(broken, join(lab.links, usb.uuid));
+          expect(() => sh(["dd", `if=${broken}`, "of=/dev/null"])).toThrow();
+          await expectRefused();
+        } finally {
+          lab.start();
+          sh(["dmsetup", "remove", "--retry", name]);
+        }
+      },
+    );
 
     test("isn't written to while somebody else has it open", async () => {
       add();

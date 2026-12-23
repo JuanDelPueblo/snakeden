@@ -40,6 +40,15 @@ export class Exfat {
     this.write(106, next);
   }
 
+  /** Where the disk keeps what it knows about a folder, and where the next part of the top one is noted. */
+  placesOf(folder: string): { records: number; top: number } {
+    const { cluster } = this.find(folder);
+    return {
+      records: this.placeOf(cluster),
+      top: this.tableAt + 4 * this.root,
+    };
+  }
+
   /** Damages the record of a file or a folder, as when only half of it was written. */
   breakRecord(path: string): void {
     const { at } = this.find(path);
