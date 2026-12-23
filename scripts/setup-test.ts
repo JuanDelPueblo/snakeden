@@ -269,7 +269,9 @@ async function startEverything() {
   }
   await $`nsenter --target ${machine} --net --mount sh -euc ${`
     mount -t overlay overlay -o lowerdir=/etc,upperdir=${place("etc")},workdir=${place("etc-work")} /etc
-    cat ${place("trust-all.pem")} > ${bundle}
+    # These can be links to places outside of /etc, where a change would reach this computer.
+    rm -f /etc/resolv.conf ${bundle} /etc/localtime
+    cp ${place("trust-all.pem")} ${bundle}
     echo nameserver ${world.address} > /etc/resolv.conf
     ln -sfn /usr/share/zoneinfo/Etc/UTC /etc/localtime
     mkdir -p /etc/snakeden/firewall.d
@@ -465,6 +467,11 @@ async function testAll() {
   );
   await onMachine(
     `ln -s /var/lib/snakeden/bin/snakeden ${place("bin")}/snakeden`,
+  );
+
+  // Says more about a mistake in this test than setup would.
+  await onMachine(
+    "curl -sS --max-time 10 https://api.github.com/ https://ghcr.io/v2/",
   );
 
   say("A person answers the questions");
