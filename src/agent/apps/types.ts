@@ -218,8 +218,10 @@ export type AppPlan = {
   needs: string[];
   /** What the firewall lets in: the ports that the containers listen on. */
   ports: { from: number; to: number; protocol: "tcp" | "udp" }[];
-  /** Where Traefik must reach it when it is healthy. */
-  addresses: { host: string; path: string }[];
+  /** Where Traefik must reach it when it is healthy, and which server Traefik asks then. */
+  addresses: { host: string; path: string; server?: string }[];
+  /** The image of each service, as the Compose file has it. */
+  images: { service: string; image: string }[];
   /** Who owns a file from secrets/. Root, for one that isn't here. */
   secretOwners: Record<string, { user: number; group: number }>;
 };
