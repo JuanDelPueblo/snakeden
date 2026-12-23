@@ -56,7 +56,7 @@ After a new installation, the same happens again. The den may still know the mac
 
 This is a file and not a setting in Git, because a setting would stay there and could let an old key back in.
 
-A new token for the config repo reaches the den only through that repo, and until then the den would tell the machine the old one again. So a token from setup stays in place until the den says the same one. After that, the den decides again.
+A new token for the config repo reaches the den only through that repo, and until then the den would tell the machine the old one again. So after setup has given one, the machine ignores the token that the den had before, and only that one. It remembers its hash for this. As soon as the den says any other token, the den decides again.
 
 A machine whose den runs elsewhere needs a new command from "Set up again", as for any other new key.
 
