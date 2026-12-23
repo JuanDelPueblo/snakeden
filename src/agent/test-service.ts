@@ -11,6 +11,7 @@ import { createAppEngine, type EngineOptions } from "./apps/engine.ts";
 import { FakeDocker } from "./docker/fake-docker.ts";
 import type { Project } from "./docker/types.ts";
 import { join } from "./join.ts";
+import { TestMachine } from "./machine/test-machine.ts";
 import { createReporter } from "./report.ts";
 import { run } from "./run.ts";
 import { JobStore, Store } from "./store.ts";
@@ -99,6 +100,31 @@ if (command === "join") {
   };
   process.exit(await join(address, secret, { store, service }));
 }
+/** Its pools, VMs and UPS only exist in memory. A test changes them through a file. */
+const home = new TestMachine(inFolder("pretend"));
+home.addPool("tank", {
+  "tank/photos": {},
+  "tank/vms": {},
+  "tank/vms/dev": { type: "volume" },
+});
+const pool = home.pools.get("tank")!;
+const datasets = new Map(home.datasets);
+setInterval(() => {
+  if (!existsSync(inFolder("pretend.json"))) return;
+  const {
+    ups = "",
+    hasPool = true,
+    isDenThere = true,
+  } = JSON.parse(readFileSync(inFolder("pretend.json"), "utf8"));
+  Object.assign(home, { ups, isDenThere });
+  if (hasPool) {
+    home.pools.set("tank", pool);
+    home.datasets = new Map(datasets);
+  } else {
+    home.pools.clear();
+    home.datasets.clear();
+  }
+}, 20);
 const stopping = new AbortController();
 process.once("SIGTERM", () => stopping.abort());
 await runAgent(
@@ -122,6 +148,8 @@ await runAgent(
         ...{ machine, repo: { url: repoUrl }, root: folder },
         ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, ...options },
       }),
+    makeSettings: (readConfig) =>
+      home.settings({ readConfig, roundMs: 200, now: () => new Date() }),
     ...{ run, folder, runtimeFolder: inFolder("run") },
     timing: {
       connection: { firstWaitMs: 50, longestWaitMs: 100 },

@@ -7,6 +7,10 @@ import { Connection, type ConnectionOptions } from "./connection.ts";
 import { startLocalServer } from "./local.ts";
 import { followApp, LogStreams } from "./log-feed.ts";
 import { MachineApps, type MachineAppsOptions } from "./machine-apps.ts";
+import { readMachineFiles } from "./machine-files.ts";
+import type { MachineSettings } from "./machine/types.ts";
+import { OwnMachine, type OwnMachineOptions } from "./own-machine.ts";
+import { placeOf, reachDen } from "./reach.ts";
 import {
   type Architecture,
   agentVersion,
@@ -18,7 +22,7 @@ import { readMain } from "./read-main.ts";
 import type { createReporter } from "./report.ts";
 import { type JobRunner, type Machine, Requests } from "./requests.ts";
 import type { Run } from "./run.ts";
-import type { JobStore, Store } from "./store.ts";
+import { addressesOf, type JobStore, type Store } from "./store.ts";
 import { AgentProblem } from "./system.ts";
 
 /** The service: keeps the line to the den, looks after the apps, and answers the command line. */
@@ -70,7 +74,12 @@ export async function runAgent(
           console.error("Couldn't use the config repo:", error),
         );
     },
-    opened: () => apps.tellNow().catch(report("tell about the apps")),
+    opened: async () => {
+      await Promise.all([
+        apps.tellNow().catch(report("tell about the apps")),
+        tellMachine(true),
+      ]);
+    },
     changed(address) {
       if (address === undefined) logs.stopAll();
       options.changed?.(address);
@@ -92,6 +101,8 @@ export async function runAgent(
       temporary: runtimeFolder,
     }),
     tell: (state) => connection.send({ type: "apps", apps: state }),
+    // Git may have something else for the machine too.
+    checked: () => own.look(),
     runByItself: (app, job) =>
       requests.receive(
         randomUUID(),
@@ -100,6 +111,30 @@ export async function runAgent(
       ),
     timing: options.timing?.apps,
   });
+  const own = new OwnMachine({
+    folder,
+    readFiles: () =>
+      readMachineFiles({
+        ...{ run, root: folder, machine: state.machineId },
+        ...{ keyFile: keyFileIn(folder), temporary: runtimeFolder },
+      }),
+    makeSettings: (readConfig) =>
+      options.makeSettings(readConfig, () => {
+        const repo = access.repo();
+        return reachDen({
+          // It may have moved since the start.
+          addresses: addressesOf(store.read() ?? state),
+          outside: apps.hasDen && repo ? placeOf(repo.url) : undefined,
+        });
+      }),
+    tell: (state) => connection.send({ type: "machine", machine: state }),
+  });
+  let isReady = false;
+  async function tellMachine(isNewLine = false) {
+    // Before the end of `recover`, half of it is still missing.
+    if (!isReady) return;
+    await own.tellNow(isNewLine).catch(report("tell about the machine"));
+  }
   const requests = new Requests({
     jobs,
     runner: options.runner,
@@ -114,26 +149,37 @@ export async function runAgent(
         await reporter.startDiskTest(disk.id, length);
       },
       apps,
+      own,
       tellSealed: (id, text) => connection.send({ type: "sealed", id, text }),
     },
     tell: (job) => connection.sendJob(job),
-    finished: (job: Job) =>
-      job.app
-        ? apps.tellNow().catch(report("tell about the apps"))
-        : connection.sendReport(false).catch(report("report")),
+    async finished(job: Job) {
+      if (job.app) {
+        return await apps.tellNow().catch(report("tell about the apps"));
+      }
+      if (job.kind === "control-vm") return await tellMachine();
+      if (job.kind === "apply-machine") await tellMachine();
+      // Pools and disks can be others by now.
+      await connection.sendReport(false).catch(report("report"));
+    },
   });
 
   mkdirSync(runtimeFolder, { recursive: true, mode: 0o700 });
   // A kill in the wrong moment leaves a secret there, which only root can read.
   for (const name of readdirSync(runtimeFolder)) {
-    if (!name.startsWith("seal-")) continue;
+    if (!/^(seal|machine)-/.test(name)) continue;
     rmSync(join(runtimeFolder, name), { recursive: true, force: true });
   }
-  const local = startLocalServer(runtimeFolder, { apps, requests });
-  const ready = apps
-    .start(signal)
-    .catch(report("look after the apps"))
-    .then(() => requests.settle());
+  const local = startLocalServer(runtimeFolder, { apps, own, requests });
+  const ready = getReady();
+  /** The apps need the pools, so the machine comes first. */
+  async function getReady() {
+    await own.recover();
+    isReady = true;
+    await apps.start(signal).catch(report("look after the apps"));
+    await requests.settle();
+    void own.watch(signal).catch(report("look after the machine"));
+  }
   let isAsking = false;
   const clock = setInterval(async () => {
     // Nobody else wants to know it all the time.
@@ -167,13 +213,17 @@ export type AgentOptions = {
   /** Undefined when this machine has none. */
   ageKey(): AgeKey | undefined;
   /** What the service adds itself is missing. */
-  machine: Omit<Machine, "report" | "testDisk" | "apps" | "tellSealed">;
+  machine: Omit<Machine, "report" | "testDisk" | "apps" | "own" | "tellSealed">;
   runner: JobRunner;
   reporter: ReturnType<typeof createReporter>;
   architecture: Architecture;
   makeEngine: (
     machine: string,
   ) => (repo: RepoAccess) => ReturnType<MachineAppsOptions["makeEngine"]>;
+  makeSettings: (
+    readConfig: Parameters<OwnMachineOptions["makeSettings"]>[0],
+    reachDen: () => Promise<boolean>,
+  ) => MachineSettings;
   run: Run;
   /** Where everything is kept. */
   folder: string;

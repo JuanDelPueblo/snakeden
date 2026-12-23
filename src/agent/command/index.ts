@@ -1,5 +1,6 @@
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { Usage } from "../join.ts";
+import { applyMachine, changeVm, showMachine, showVms } from "./machine.ts";
 import {
   changeApp,
   checkGit,
@@ -21,7 +22,9 @@ type Command = {
   run(options: Options, names: string[], flags: Values): Promise<number>;
 };
 
-/** The commands about apps, which the service answers. */
+const vmActions = ["start", "stop", "restart"] as const;
+
+/** The commands that the service answers. */
 const commands: Record<string, Command> = {
   apps: { takes: [], run: showApps },
   start: {
@@ -50,6 +53,20 @@ const commands: Record<string, Command> = {
     run: (options, [app = "", job = ""]) => runAppJob(options, app, job),
   },
   check: { takes: [], run: checkGit },
+  machine: { takes: [], run: showMachine },
+  apply: { takes: [], run: applyMachine },
+  vms: { takes: [], run: showVms },
+  // An app and a VM can have the same name, so a VM never answers to "snakeden start".
+  vm: {
+    takes: ["start|stop|restart", "vm"],
+    run(options, [given = "", vm = ""]) {
+      const action = vmActions.find((one) => one === given);
+      if (!action) {
+        throw new Usage("Usage: snakeden vm <start|stop|restart> <vm>");
+      }
+      return changeVm(options, action, vm);
+    },
+  },
   logs: {
     takes: ["app", "[service]"],
     flags: {
@@ -77,10 +94,11 @@ const commands: Record<string, Command> = {
   },
 };
 
-export const isAppCommand = (name: string) => Object.hasOwn(commands, name);
+/** Whether the service answers it. */
+export const isServiceCommand = (name: string) => Object.hasOwn(commands, name);
 
 /** Answers with the exit code, and throws `Usage` for a wrong command. */
-export async function runAppCommand(
+export async function runServiceCommand(
   name: string,
   values: string[],
   options: Omit<Options, "json">,

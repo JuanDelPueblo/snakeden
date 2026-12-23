@@ -65,6 +65,19 @@ beforeEach(() => {
           ? { status: "succeeded", note: "It went well." }
           : { status: "failed", problem: "The version before runs again." },
     },
+    own: {
+      change: async (request, step) => {
+        const what = request.kind === "control-vm" ? request.vm : "machine";
+        step(`Changing ${what}`);
+        done.push(`change ${what}`);
+        await changing[what]?.promise;
+      },
+      changesNetwork: (seen) => seen === "network",
+      endingOf: async ({ kind }) =>
+        kind === "apply-machine"
+          ? { status: "succeeded" }
+          : { status: "failed", problem: "Look at the VM." },
+    },
   };
 });
 afterEach(async () => {
@@ -327,4 +340,68 @@ test("a secret is in no record", async () => {
   expect(JSON.stringify([told, requests.list(), jobs.list()])).not.toContain(
     "hunter2",
   );
+});
+
+const apply = (seen = "look") => ({ kind: "apply-machine" as const, seen });
+const stopVm = (vm: string) => ({
+  ...{ kind: "control-vm" as const, vm, action: "stop" as const },
+});
+
+test("the machine changes next to its apps, but each VM only once at a time", async () => {
+  const { requests, last } = service();
+  changing.machine = Promise.withResolvers();
+  changing.dev = Promise.withResolvers();
+  await requests.receive("apply", apply(), fresh);
+  await requests.receive("vm", stopVm("dev"), fresh);
+  await requests.receive("other", stopVm("other"), fresh);
+  await requests.receive("app", change("wiki"), fresh);
+  await until(() => last("app")?.status === "succeeded");
+  await until(() => last("other")?.status === "succeeded");
+  expect(held).toEqual([]);
+  expect(last("apply")).toMatchObject({ step: "Changing machine" });
+
+  await requests.receive("again", apply(), fresh);
+  expect(last("again")?.problem).toContain("already being applied");
+  await requests.receive("same", stopVm("dev"), fresh);
+  expect(last("same")?.problem).toContain("This VM is still busy");
+  await requests.receive("update", update, fresh);
+  expect(last("update")?.problem).toContain("This machine is still busy");
+
+  changing.machine.resolve();
+  changing.dev.resolve();
+  await until(() => last("apply")?.status === "succeeded");
+  await until(() => last("vm")?.status === "succeeded");
+  await requests.receive("later", update, fresh);
+  expect(last("later")?.status).not.toBe("failed");
+});
+
+test("no app changes while the network does", async () => {
+  const { requests, last } = service();
+  changing.wiki = Promise.withResolvers();
+  await requests.receive("app", change("wiki"), fresh);
+  await requests.receive("early", apply("network"), fresh);
+  expect(last("early")?.problem).toContain("Apps are being changed");
+  changing.wiki.resolve();
+  await until(() => last("app")?.status === "succeeded");
+
+  changing.machine = Promise.withResolvers();
+  await requests.receive("apply", apply("network"), fresh);
+  await until(() => held.length === 1);
+  await requests.receive("late", change("wiki"), fresh);
+  expect(last("late")?.problem).toContain("This machine is still busy");
+  expect(held).toEqual(["hold"]);
+  changing.machine.resolve();
+  await until(() => last("apply")?.status === "succeeded");
+  await until(() => held.at(-1) === "let go");
+});
+
+test("a change of the machine that was interrupted ends with what became of it", async () => {
+  jobs.add("apply", apply(), true);
+  jobs.add("vm", stopVm("dev"), true);
+  const { last } = service();
+  await until(() => last("apply") && last("vm"));
+  expect(last("apply")).toMatchObject({ status: "succeeded" });
+  expect(last("vm")).toMatchObject({
+    ...{ status: "failed", problem: "Look at the VM." },
+  });
 });

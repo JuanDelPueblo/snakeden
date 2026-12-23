@@ -54,6 +54,10 @@ SnakeDen doesn't know about changes that you make with it. The next update or re
 | Command                         | What it does                                                                                                                            |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `snakeden status`               | Shows whether the machine is connected, how many apps run, and what is being changed                                                    |
+| `snakeden machine`              | Asks Git, and shows what differs from `machine.toml`. Also shows the shares, the snapshots and the UPS.                                 |
+| `snakeden apply`                | Shows the same and makes the changes. Look at `snakeden machine` first, because it doesn't ask.                                         |
+| `snakeden vms`                  | Lists the VMs                                                                                                                           |
+| `snakeden vm start <vm>`        | Starts a VM. `stop` shuts it down, and `restart` does both.                                                                             |
 | `snakeden join <address> <key>` | Joins a den, with the key from "Add machine". `--key` asks for the [key for secrets](#the-key-for-secrets) that the machine had before. |
 | `snakeden address <address>`    | Uses another address of the same den                                                                                                    |
 | `snakeden repo`                 | Shows the address of the config repo                                                                                                    |
@@ -61,6 +65,8 @@ SnakeDen doesn't know about changes that you make with it. The next update or re
 | `snakeden key`                  | Shows the public key for secrets, which belongs into `.sops.yaml`                                                                       |
 | `snakeden leave`                | Leaves the den, and deletes the program, its passwords and its keys, except the one for secrets. Apps and their data stay.              |
 | `snakeden version`              | Shows the version of the program                                                                                                        |
+
+An app and a VM can have the same name. So `snakeden start` is only for apps, and `snakeden vm start` only for VMs.
 
 ### The key for secrets
 
@@ -90,6 +96,6 @@ Steps and warnings are on the error output too, so the output holds only the ans
 
 ## How it works
 
-The commands about apps talk to the service of SnakeDen on the same machine, through the socket `/run/snakeden/agent.sock`. Only root can open it. The service treats them like requests from the den: the same checks, one change at a time for each app, and none while the system itself is being updated. The den sees these changes too.
+The commands about apps, VMs and `machine.toml` talk to the service of SnakeDen on the same machine, through the socket `/run/snakeden/agent.sock`. Only root can open it. The service treats them like requests from the den: the same checks, one change at a time for each app and VM, and none while the system itself is being updated. The den sees these changes too.
 
 The code is in `src/agent/command` and `src/agent/local.ts`.

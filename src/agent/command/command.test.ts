@@ -7,13 +7,15 @@ import { TestMachine, wiki } from "../apps/test-machine.ts";
 import { Usage } from "../join.ts";
 import { socketIn, startLocalServer } from "../local.ts";
 import { MachineApps } from "../machine-apps.ts";
+import { TestMachine as PretendMachine } from "../machine/test-machine.ts";
+import { OwnMachine } from "../own-machine.ts";
 import { readMain } from "../read-main.ts";
 import { type Machine, Requests } from "../requests.ts";
 import { run } from "../run.ts";
 import { JobStore } from "../store.ts";
 import { Client } from "./client.ts";
 import { composeCommand } from "./compose.ts";
-import { runAppCommand } from "./index.ts";
+import { runServiceCommand } from "./index.ts";
 
 const job = `name = "Wiki"
 ports = ["53/udp"]
@@ -24,16 +26,19 @@ schedule = "0 4 * * *"
 `;
 
 let home: TestMachine;
+let machine: PretendMachine;
 let runtimeFolder: string;
 let stops: (() => unknown)[];
 beforeEach(() => {
   home = new TestMachine();
+  machine = new PretendMachine();
   runtimeFolder = join(home.folder, "run");
   stops = [];
 });
 afterEach(async () => {
   for (const stop of stops.reverse()) await stop();
   home.remove();
+  await machine.remove();
 });
 
 /** Everything of the service that the command line needs. There is no den. */
@@ -52,17 +57,29 @@ async function startService() {
     tell() {},
     runByItself: async () => true,
     timing: { tellMs: 1 },
+    checked: () => own.look(),
   });
+  const own = new OwnMachine({
+    folder: home.root,
+    readFiles: async () => ({ toml: machine.toml, secrets: machine.secrets }),
+    makeSettings: (readConfig) => machine.settings({ readConfig }),
+    tell() {},
+  });
+  await own.recover();
+  await own.look();
   const requests = new Requests({
     jobs: new JobStore(home.root),
     runner: { start: async () => {}, isRunning: async () => false },
-    machine: { apps } as unknown as Machine,
+    machine: { apps, own } as unknown as Machine,
     tell() {},
-    finished: () => apps.tellNow(),
+    finished: async () => {
+      await apps.tellNow();
+      await own.tellNow();
+    },
     timing: { watchMs: 2 },
   });
   await Bun.$`mkdir -p ${runtimeFolder}`;
-  const server = startLocalServer(runtimeFolder, { apps, requests });
+  const server = startLocalServer(runtimeFolder, { apps, own, requests });
   await apps.start(stopping.signal);
   await requests.settle();
   void requests.watch(stopping.signal);
@@ -75,7 +92,7 @@ async function startService() {
 async function snakeden(command: string) {
   const [name = "", ...values] = command.split(" ");
   const said = { out: [] as string[], error: [] as string[] };
-  const code = await runAppCommand(name, values, {
+  const code = await runServiceCommand(name, values, {
     client: new Client(runtimeFolder),
     terminal: {
       out: (text) => said.out.push(text),
@@ -210,4 +227,77 @@ test("Docker Compose gets the files and variables of the app", async () => {
   expect(() => composeCommand(options, "../wiki", ["ps"])).toThrow(
     "isn't installed",
   );
+});
+
+test("shows what differs on the machine, applies it, and changes a VM", async () => {
+  machine.addPool("tank", {
+    ...{ "tank/photos": {}, "tank/vms": {} },
+    "tank/vms/wiki": { type: "volume" },
+  });
+  machine.toml = `pools = ["tank"]
+[network]
+address = "192.0.2.10/24"
+gateway = "192.0.2.1"
+dns = []
+bridge = "br0"
+[ups]
+shutdown_after = 300
+[[group]]
+name = "family"
+gid = 1000
+[[user]]
+name = "sam"
+uid = 1000
+groups = ["family"]
+[[snapshots]]
+dataset = "tank/photos"
+schedule = "0 3 * * *"
+keep = 28
+[[export]]
+path = "/mnt/tank/photos"
+client = "192.0.2.20"
+user = "sam"
+[[vm]]
+name = "wiki"
+cpus = 4
+memory = "16GiB"
+disk = "tank/vms/wiki"
+mac = "02:00:00:12:34:56"
+`;
+  home.repo.save("wiki", wiki("1"));
+  await startService();
+  const before = await snakeden("machine");
+  expect(before.out).toContain('Git has changes for this machine. "snakeden');
+  expect(before.out).toContain("  Keep earlier states of tank/photos\n");
+  expect((await snakeden("check")).out).toStartWith("Git has ");
+
+  const applied = await snakeden("apply");
+  expect(applied).toMatchObject({
+    ...{ code: 0, out: "This machine is as Git has it now." },
+  });
+  expect(applied.error).toContain("Add the VM wiki");
+  const { out } = await snakeden("machine");
+  expect(out).toStartWith("This machine is as Git has it.");
+  expect(out).toContain("NFS    /mnt/tank/photos  192.0.2.20  On");
+  expect(out).toContain("tank/photos   28     Never");
+  expect((await snakeden("apply")).out).toBe("This machine is as Git has it.");
+
+  // An app has the same name.
+  const { out: vms } = await snakeden("vms");
+  expect(vms.split("\n")[1]).toBe(
+    "wiki  Running  4     16 GiB  Starts with the machine",
+  );
+  expect((await snakeden("vm stop wiki")).out).toBe("wiki is shut down.");
+  expect(machine.instances.get("wiki")?.status).toBe("Stopped");
+  expect((await snakeden("vms")).out).toContain("wiki  Stopped");
+  expect((await snakeden("vm start wiki")).out).toBe("wiki runs.");
+  await expect(snakeden("vm start other")).rejects.toThrow("no VM called");
+  await expect(snakeden("vm delete wiki")).rejects.toThrow(Usage);
+});
+
+test("a machine that can't be changed says why", async () => {
+  machine.toml = '[[export]]\npath = "/tmp"\n';
+  await startService();
+  expect((await snakeden("machine")).out).toContain("machine.toml has a");
+  await expect(snakeden("apply")).rejects.toThrow("machine.toml has a mistake");
 });

@@ -4,9 +4,11 @@ import { join } from "node:path";
 import type { LogOptions } from "./apps/types.ts";
 import { followApp, LogFeed } from "./log-feed.ts";
 import type { MachineApps } from "./machine-apps.ts";
+import type { OwnMachine } from "./own-machine.ts";
 import {
   type AppsState,
   type Job,
+  type OwnState,
   parseRequest,
   type RequestKind,
 } from "./protocol.ts";
@@ -22,9 +24,10 @@ export const socketIn = (runtimeFolder: string) =>
 const allowed: RequestKind[] = [
   ...(["check-apps", "deploy", "app-action"] as const),
   ...(["undo-app", "remove-app", "run-job"] as const),
+  ...(["apply-machine", "control-vm"] as const),
 ];
 
-export type LocalState = { apps: AppsState; jobs: Job[] };
+export type LocalState = { apps: AppsState; machine: OwnState; jobs: Job[] };
 
 /**
  * Answers on a socket that only root can open. Whoever is root here can do all of this anyway, also
@@ -34,9 +37,11 @@ export function startLocalServer(
   runtimeFolder: string,
   {
     apps,
+    own,
     requests,
   }: {
     apps: MachineApps;
+    own: Pick<OwnMachine, "current">;
     requests: Pick<Requests, "receive" | "listen" | "list">;
   },
 ): { stop(): Promise<void> } {
@@ -69,7 +74,10 @@ export function startLocalServer(
   async function answer(request: Request): Promise<Response> {
     const { pathname, searchParams } = new URL(request.url);
     if (request.method === "GET" && pathname === "/state") {
-      const state: LocalState = { apps: apps.state(), jobs: requests.list() };
+      const state: LocalState = {
+        ...{ apps: apps.state(), machine: own.current() },
+        jobs: requests.list(),
+      };
       return Response.json(state);
     }
     if (request.method === "GET" && pathname === "/usage") {

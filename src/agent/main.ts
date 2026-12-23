@@ -10,12 +10,20 @@ import {
 } from "./age-key.ts";
 import { runAgent } from "./agent-process.ts";
 import { createAppEngine } from "./apps/engine.ts";
+import { createFirewall } from "./apps/firewall.ts";
+import { Queue } from "./apps/queue.ts";
 import { bootcUpdater } from "./bootc.ts";
 import { countStates } from "./command/apps.ts";
+import { describeUps } from "./command/machine.ts";
 import { Client } from "./command/client.ts";
 import { runCompose } from "./command/compose.ts";
-import { isAppCommand, readCommand, runAppCommand } from "./command/index.ts";
+import {
+  isServiceCommand,
+  readCommand,
+  runServiceCommand,
+} from "./command/index.ts";
 import { denAddress } from "./connection.ts";
+import { createMachineSettings } from "./machine/settings.ts";
 import { join, Usage } from "./join.ts";
 import {
   type Architecture,
@@ -74,6 +82,12 @@ Apps
 
 Machine
   status                     Show how this machine is
+  machine                    Show what differs from its machine.toml, and its
+                             shares, snapshots and UPS
+  apply                      Make this machine what its machine.toml says
+  vms                        List the VMs
+  vm <start|stop|restart> <vm>
+                             Start, shut down or restart a VM
   join <address> <key>       Join a den, with the key from "Add machine"
                              --key: give this machine its old key for secrets
   address <address>          Use another address of the same den
@@ -111,6 +125,10 @@ const machine: Machine = {
     ...{ check: onlyInService, change: onlyInService, hold: onlyInService },
     ...{ seal: onlyInService, endingOf: onlyInService },
   },
+  own: {
+    ...{ change: onlyInService, changesNetwork: onlyInService },
+    endingOf: onlyInService,
+  },
   restart: restartMachine,
   async replaceProgram(program, step) {
     const options = {
@@ -145,6 +163,7 @@ async function runService(): Promise<number> {
   process.on("unhandledRejection", (error) =>
     console.error("An error was not handled:", error),
   );
+  const firewallChanges = new Queue();
   try {
     await runAgent(
       {
@@ -156,7 +175,10 @@ async function runService(): Promise<number> {
           createAppEngine({
             ...{ machine, repo, root: dataFolder },
             keyFile: keyFileIn(dataFolder),
+            firewall: createFirewall(run, undefined, firewallChanges),
           }),
+        makeSettings: (readConfig, reachDen) =>
+          createMachineSettings({ readConfig, reachDen, firewallChanges }),
         changed(address) {
           try {
             const connected = address !== undefined;
@@ -324,10 +346,13 @@ async function showStatus(json: boolean): Promise<number> {
       JSON.stringify({
         ...{ joined: true, machine: state.machineId, version, connected },
         ...{ den: addressesOf(state), running, apps: local?.apps },
+        own: local?.machine,
       }),
     );
     return connected ? 0 : 1;
   }
+  const changes = local?.machine.look?.changes.length ?? 0;
+  const ups = local?.machine.ups;
   const facts = [
     ["Machine", state.machineId],
     ["Den", addressesOf(state).join(", ")],
@@ -339,6 +364,15 @@ async function showStatus(json: boolean): Promise<number> {
     ],
     ["Version", `${version}`],
     ...(local ? [["Apps", countStates(local.apps)]] : []),
+    ...(changes > 0
+      ? [
+          [
+            "Changes",
+            `${changes} in Git for this machine, see "snakeden machine"`,
+          ],
+        ]
+      : []),
+    ...(ups ? [["UPS", describeUps(ups)]] : []),
     ...(local?.apps.problem ? [["Problem", local.apps.problem]] : []),
     ...running.map(({ kind, app, step }) => [
       "Running",
@@ -369,7 +403,7 @@ async function main([command = "", ...values]: string[]): Promise<number> {
     version: [],
   };
   const isKnown = Object.hasOwn(expected, command);
-  if (!isKnown && !isAppCommand(command) && command !== "compose") {
+  if (!isKnown && !isServiceCommand(command) && command !== "compose") {
     throw new Usage(usage);
   }
   if (!architecture) {
@@ -386,7 +420,7 @@ async function main([command = "", ...values]: string[]): Promise<number> {
   }
   if (command === "compose") return await compose(values);
   if (!isKnown) {
-    return await runAppCommand(command, values, { client, terminal });
+    return await runServiceCommand(command, values, { client, terminal });
   }
   const flags: Record<string, { type: "boolean" }> =
     command === "join" ? { key: { type: "boolean" } } : {};

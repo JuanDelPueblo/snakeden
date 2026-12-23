@@ -1,3 +1,4 @@
+import { isImageOf } from "../config/image.ts";
 import type { Access, RepoAccess } from "./access.ts";
 import { fitApps } from "./app-reports.ts";
 import {
@@ -134,6 +135,7 @@ export class MachineApps {
     } finally {
       // Whoever hears that the look is over also knows what it has found.
       this.tell();
+      await this.options.checked?.();
     }
   }
 
@@ -153,6 +155,13 @@ export class MachineApps {
         ...{ app, memoryBytes: Math.round(memoryBytes / 1e6) * 1e6 },
         ...(cores !== undefined && { cores: Math.round(cores * 100) / 100 }),
       }));
+  }
+
+  /** Whether the den itself runs here. */
+  get hasDen(): boolean {
+    return this.apps.some(({ services }) =>
+      services.some(({ image }) => isImageOf(image, "snakeden")),
+    );
   }
 
   /** What the den and the command line get to see. */
@@ -364,6 +373,8 @@ export type MachineAppsOptions = {
   /** What sealing a secret needs. Without a public key, this machine has none. */
   seal(): Omit<SealOptions, "publicKey"> & { publicKey?: string };
   tell(state: AppsState): void;
+  /** Called after each look at Git, before anybody hears that it's over. */
+  checked?(): Promise<void>;
   /** Starts an automation whose time has come. False when it has to wait. */
   runByItself(app: string, job: string): Promise<boolean>;
   now?: () => number;

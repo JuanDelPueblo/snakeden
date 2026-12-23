@@ -37,6 +37,8 @@ const machineId = text(100, /^[a-z0-9]+(-[a-z0-9]+)*$/);
 /** Linux makes a new one with each start. */
 const bootId = text(36, /^[0-9a-f-]{36}$/);
 const id = text(64, /^[A-Za-z0-9][\w-]*$/);
+/** One spelling for what the rules of machine.toml call a name. */
+const vmName = text(40, /^[a-z0-9]+(-[a-z0-9]+)*$/);
 const words = text(500);
 const bytes = whole();
 /** The folder of an app in the config repo. */
@@ -161,6 +163,18 @@ const requests = {
     seen: id,
   }),
   "run-job": object({ kind: oneOf("run-job"), app: appName, job: service }),
+
+  /** Makes the machine what its machine.toml on the main branch says. */
+  "apply-machine": object({
+    kind: oneOf("apply-machine"),
+    /** The `id` of the differences that the person agreed to. */
+    seen: id,
+  }),
+  "control-vm": object({
+    kind: oneOf("control-vm"),
+    vm: vmName,
+    action: oneOf("start", "stop", "restart"),
+  }),
   /** Answered with `log` messages until `stop-logs`, or until `log-end`. */
   "follow-logs": object({
     kind: oneOf("follow-logs"),
@@ -454,7 +468,110 @@ const logLine = object({
 export type LogLine = ReturnType<typeof logLine>;
 export const parseLogLine = logLine;
 
+/** What the agent says about the machine itself, as `machine/types.ts` explains it. */
+const ownState = object({
+  /** The clock of the machine, as in a report. */
+  now: date,
+  /** Why it can't tell what differs from Git. */
+  problem: optional(words),
+  /** What differs between the machine and its machine.toml. Missing until it has looked. */
+  look: optional(
+    object({
+      /** Names exactly these changes, so that nobody agrees to others. */
+      id,
+      at: date,
+      changes: list(
+        object({
+          title: text(300),
+          details: optional(list(text(500), 100)),
+          warning: optional(words),
+        }),
+        200,
+      ),
+      /** What a person has to do on the machine or in Git. */
+      problems: list(text(1000), 50),
+    }),
+  ),
+  /** What the last change of the machine couldn't do. */
+  failed: optional(
+    object({
+      at: date,
+      changes: list(object({ title: text(300), problem: text(1500) }), 50),
+    }),
+  ),
+  missingPools: list(text(100), 50),
+  shares: list(
+    object({
+      name: text(200),
+      path: text(1000),
+      users: list(text(100)),
+      isWritable: flag,
+      problem: optional(words),
+    }),
+    200,
+  ),
+  exports: list(
+    object({
+      path: text(1000),
+      client: text(100),
+      user: text(100),
+      problem: optional(words),
+    }),
+    200,
+  ),
+  snapshots: list(
+    object({
+      dataset: text(300),
+      schedule: text(100),
+      keep: whole(),
+      lastAt: optional(date),
+      nextAt: optional(date),
+      problem: optional(words),
+    }),
+    200,
+  ),
+  ups: optional(
+    object({
+      name: optional(text(200)),
+      power: oneOf("outlet", "battery", "unknown"),
+      since: optional(date),
+      isLow: flag,
+      needsNewBattery: flag,
+      charge: optional(number(0, 100)),
+      runtimeSeconds: optional(number(0, 10_000_000)),
+      load: optional(number(0, 1000)),
+      problem: optional(words),
+    }),
+  ),
+  vms: list(
+    object({
+      name: vmName,
+      cpus: whole(0, 10_000),
+      memory: whole(),
+      autostart: flag,
+      state: oneOf("running", "stopped", "missing", "failed", "unknown"),
+      problem: optional(words),
+    }),
+    100,
+  ),
+  news: list(
+    object({
+      at: date,
+      about: oneOf("pool", "disk"),
+      name: text(100),
+      text: words,
+      isUrgent: flag,
+      isGood: optional(oneOfTrue),
+    }),
+    100,
+  ),
+});
+export type OwnState = ReturnType<typeof ownState>;
+export const parseOwnState = ownState;
+
 const agentMessages = {
+  /** The machine itself, when something has changed. */
+  machine: object({ type: oneOf("machine"), machine: ownState }),
   /** All apps of the machine, when something has changed. */
   apps: object({ type: oneOf("apps"), apps }),
   /** Lines for the request `id`. */
