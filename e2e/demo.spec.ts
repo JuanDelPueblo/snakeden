@@ -257,7 +257,7 @@ test("a folder is shared and changed", async ({ page }) => {
   const music = shares.getByRole("listitem").filter({ hasText: "Music" });
   await expect(music).toBeVisible(slow);
   await music.getByRole("link", { name: "Music" }).click();
-  await page.getByLabel("What sam can do").selectOption("Can only read");
+  await page.getByLabel("Rights of sam").selectOption("Can only read");
   await button(page, "Save share").click();
   await expect(title(page, "Storage")).toBeVisible(slow);
   await expect(music).toContainText("read only");

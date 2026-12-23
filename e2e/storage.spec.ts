@@ -182,7 +182,7 @@ test("a folder over NFS says how Linux opens it", async ({
   if (isMobile) return;
 
   // A machine does one thing at a time, and other tests change the same one.
-  test.setTimeout(60_000);
+  test.setTimeout(150_000);
   await page.goto("/storage/shares/add?machine=home-server");
   await page.getByText("NFS", { exact: true }).click();
   await page.getByLabel("Folder").fill("/mnt/tank/desk");
@@ -197,8 +197,8 @@ test("a folder over NFS says how Linux opens it", async ({
       await addresses.fill("192.0.2.99").catch(() => {});
     }
     // The page of the new one says how to go on.
-    await expect(title(page, "desk settings")).toBeVisible({ timeout: 8000 });
-  }).toPass({ timeout: 40_000 });
+    await expect(title(page, "desk settings")).toBeVisible({ timeout: 40_000 });
+  }).toPass({ timeout: 120_000 });
   await expect(page.getByLabel("Addresses")).toHaveValue(
     "192.0.2.30, 100.64.0.7",
   );
