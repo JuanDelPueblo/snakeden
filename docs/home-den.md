@@ -50,13 +50,13 @@ If both dens work and only the way between them is broken, each reports the othe
 
 ## What each den does
 
-|                                                             | Main den | Home den                                        |
-| ----------------------------------------------------------- | -------- | ----------------------------------------------- |
-| Shows and changes machines                                  | All      | Those that you chose                            |
-| Starts, stops, updates and restores apps                    | Yes      | Yes, with what the machine has last seen in Git |
-| Updates apps by itself                                      | Yes      | No                                              |
-| Changes settings, secrets, machines, keys and notifications | Yes      | No                                              |
-| Sends notifications                                         | All      | Only that the main den is down                  |
+|                                                                                | Main den | Home den                                        |
+| ------------------------------------------------------------------------------ | -------- | ----------------------------------------------- |
+| Shows and changes machines                                                     | All      | Those that you chose                            |
+| Starts, stops, updates and restores apps                                       | Yes      | Yes, with what the machine has last seen in Git |
+| Updates apps by itself                                                         | Yes      | No                                              |
+| Installs apps, and changes settings, secrets, machines, keys and notifications | Yes      | No                                              |
+| Sends notifications                                                            | All      | Only that the main den is down                  |
 
 Both can ask at the same time. The machine makes one change after the other, and both dens show what the other one does. What a den has missed, it adds to its history later. The schedules of apps and backups go on without any den, because the machines run them.
 
