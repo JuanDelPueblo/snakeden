@@ -9,6 +9,7 @@ import {
   Field,
   FormProblem,
   OptionCard,
+  Select,
   SwitchField,
 } from "@/web/components/form.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
@@ -93,6 +94,7 @@ function Options({ machine, id }: { machine: Machine; id?: string }) {
 type Person = {
   name: string;
   isIn: boolean;
+  canWrite: boolean;
   hasPassword: boolean;
   /** Undefined while nobody changes it. */
   password?: string;
@@ -114,11 +116,16 @@ function Form({
   const [path, setPath] = useState(share?.path ?? "");
   const [client, setClient] = useState(now?.client ?? "");
   const [user, setUser] = useState(now?.user ?? known[0]?.name ?? "");
-  const [isWritable, setIsWritable] = useState(share?.isWritable ?? true);
+  const [isWritable, setIsWritable] = useState(now?.isWritable ?? true);
+  // Whoever comes to those who can only read shouldn't get more than they have.
+  const canWriteFirst = !now?.users?.some((one) => !now.writers?.includes(one));
   const [people, setPeople] = useState<Person[]>(() =>
     known.map((one) => ({
       ...one,
       isIn: now?.users?.includes(one.name) ?? false,
+      canWrite: now?.users?.includes(one.name)
+        ? now.writers!.includes(one.name)
+        : canWriteFirst,
     })),
   );
   const [isTouched, setIsTouched] = useState(false);
@@ -138,16 +145,19 @@ function Form({
   function save(event: SubmitEvent) {
     event.preventDefault();
     void submit("/api/shares/save", {
-      ...{ machine: machine.id, id, kind, path: trimmed, isWritable },
+      ...{ machine: machine.id, id, kind, path: trimmed },
       ...(kind === "smb"
         ? {
             name: name.trim(),
             users: people.flatMap(({ isIn, name }) => (isIn ? [name] : [])),
+            writers: people.flatMap(({ isIn, canWrite, name }) =>
+              isIn && canWrite ? [name] : [],
+            ),
             passwords: people.flatMap(({ isIn, name, password }) =>
               isIn && password ? [{ name, password }] : [],
             ),
           }
-        : { client: client.trim(), user: user.trim() }),
+        : { client: client.trim(), user: user.trim(), isWritable }),
     });
   }
 
@@ -262,21 +272,25 @@ function Form({
                 />
               )}
             </Field>
+            <SwitchField
+              label="Allow changes"
+              checked={isWritable}
+              onChange={(next) => {
+                setIsWritable(next);
+                setIsTouched(true);
+              }}
+            />
           </>
         )}
-        <SwitchField
-          label={
-            kind === "smb" ? "They can change files" : "It can change files"
-          }
-          checked={isWritable}
-          onChange={(next) => {
-            setIsWritable(next);
-            setIsTouched(true);
-          }}
-        />
       </Card>
 
-      {kind === "smb" && <People people={people} onChange={setPeople} />}
+      {kind === "smb" && (
+        <People
+          people={people}
+          canWriteFirst={canWriteFirst}
+          onChange={setPeople}
+        />
+      )}
 
       <FormProblem problem={problem} />
       {operation && (
@@ -326,9 +340,11 @@ function Form({
 
 function People({
   people,
+  canWriteFirst,
   onChange,
 }: {
   people: Person[];
+  canWriteFirst: boolean;
   onChange: (people: Person[]) => void;
 }) {
   const [name, setName] = useState("");
@@ -342,8 +358,8 @@ function People({
     );
   function add() {
     if (!isGood) return;
-    const person = { name: wanted, isIn: true, hasPassword: false };
-    onChange([...people, { ...person, password: "" }]);
+    const person = { name: wanted, isIn: true, canWrite: canWriteFirst };
+    onChange([...people, { ...person, hasPassword: false, password: "" }]);
     setName("");
   }
 
@@ -401,7 +417,7 @@ function People({
 }
 
 function PersonRow({
-  person: { name, isIn, hasPassword, password },
+  person: { name, isIn, canWrite, hasPassword, password },
   onChange,
 }: {
   person: Person;
@@ -410,7 +426,7 @@ function PersonRow({
   const isAsked = isIn && (!hasPassword || password !== undefined);
   return (
     <li className="flex flex-col gap-2">
-      <div className="flex min-h-8 items-center justify-between gap-3 pointer-coarse:min-h-11">
+      <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 pointer-coarse:min-h-11">
         <label className="flex min-w-0 grow cursor-pointer items-center gap-2.5 self-stretch">
           <input
             type="checkbox"
@@ -420,11 +436,23 @@ function PersonRow({
           />
           <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
         </label>
+        {isIn && (
+          <Select
+            aria-label={`What ${name} can do`}
+            value={canWrite ? "write" : "read"}
+            onChange={(value) => onChange({ canWrite: value === "write" })}
+          >
+            <option value="write">Can change files</option>
+            <option value="read">Can only read</option>
+          </Select>
+        )}
         {isIn && hasPassword && (
           <Button
             type="button"
             size="sm"
             variant="ghost"
+            // Below the name on a phone.
+            className="max-sm:ml-4 sm:w-32"
             aria-label={
               password === undefined
                 ? `Change password of ${name}`

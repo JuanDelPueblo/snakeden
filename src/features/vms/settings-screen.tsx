@@ -1,6 +1,7 @@
 import { type SubmitEvent, useState } from "react";
 import { useParams } from "wouter";
 import type { Vm } from "@/core/types.ts";
+import { gigabytes } from "@/config/disk-size.ts";
 import { confirm } from "@/web/components/confirm.tsx";
 import { FormProblem, SwitchField } from "@/web/components/form.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
@@ -15,7 +16,7 @@ import { NotFoundScreen } from "@/web/not-found.tsx";
 import { vmPath } from "@/web/paths.ts";
 import { useChangeForm } from "@/web/use-change-form.ts";
 import { useLoaded } from "@/web/use-loaded.ts";
-import { Sizes } from "./sizes.tsx";
+import { diskField, Sizes } from "./sizes.tsx";
 import type { VmSettings } from "./vm-options.ts";
 
 export default function VmSettingsScreen() {
@@ -68,15 +69,17 @@ function Settings({ vm }: { vm: Vm }) {
 function Form({ vm: { id, name, state }, now }: { vm: Vm; now: VmSettings }) {
   const [cpus, setCpus] = useState(String(now.cpus));
   const [memory, setMemory] = useState(String(now.memory));
-  const [size, setSize] = useState(String(now.size ?? ""));
+  const nowSize = now.diskBytes && gigabytes(now.diskBytes);
+  const [size, setSize] = useState(String(nowSize ?? ""));
   const [autostart, setAutostart] = useState(now.autostart);
   const [hasIso, setHasIso] = useState(now.iso !== undefined);
   // What machine.toml doesn't say, it can't change here either.
-  const canGrow = now.canGrow && now.size !== undefined;
+  const canGrow = now.canGrow && nowSize !== undefined;
+  const isOtherSize = canGrow && Number(size) !== nowSize;
   const needsRestart =
     Number(cpus) !== now.cpus ||
     Number(memory) !== now.memory ||
-    Number(size) !== (now.size ?? 0) ||
+    isOtherSize ||
     hasIso !== (now.iso !== undefined);
   const isTouched = needsRestart || autostart !== now.autostart;
   const { submit, problem, operation, isBusy } = useChangeForm(
@@ -87,11 +90,20 @@ function Form({ vm: { id, name, state }, now }: { vm: Vm; now: VmSettings }) {
   const save = () =>
     submit("/api/vms/settings", {
       ...{ id, autostart, cpus: Number(cpus), memory: Number(memory) },
-      ...(canGrow && { size: Number(size) }),
+      // The number on the page can be a rounded one.
+      ...(isOtherSize && { size: Number(size) }),
       ...(now.iso && !hasIso && { withoutIso: true }),
     });
-  function ask(event: SubmitEvent) {
+  function ask(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    // A disk with 34.4 GB may stay as it is, although nobody could write that number.
+    const wrong = [...event.currentTarget.elements].find(
+      (one): one is HTMLInputElement =>
+        one instanceof HTMLInputElement &&
+        !one.validity.valid &&
+        (one.name !== diskField || isOtherSize),
+    );
+    if (wrong) return void wrong.reportValidity();
     if (!needsRestart || state !== "running") return void save();
     confirm({
       title: `Restart ${name} to change it?`,
@@ -101,12 +113,13 @@ function Form({ vm: { id, name, state }, now }: { vm: Vm; now: VmSettings }) {
   }
 
   return (
-    <form onSubmit={ask} className="flex flex-col gap-4">
+    <form noValidate onSubmit={ask} className="flex flex-col gap-4">
       <Card className="flex flex-col gap-5 p-4">
         <Sizes
           {...{ cpus, memory, setCpus, setMemory, setSize }}
           {...(canGrow && { size })}
-          minSize={now.size ?? 1}
+          // The next whole number, which the arrows of the field also go to.
+          minSize={Math.ceil(nowSize ?? 1)}
         />
         {canGrow && (
           <p className="-mt-3 text-muted-foreground">

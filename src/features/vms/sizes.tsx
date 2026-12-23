@@ -1,6 +1,9 @@
 import { Field } from "@/web/components/form.tsx";
 import { Input } from "@/web/components/ui/input.tsx";
 
+/** The name of the field, for a form that checks it itself. */
+export const diskField = "disk";
+
 /** How large a VM is. All values are texts, as somebody types them. */
 export function Sizes({
   cpus,
@@ -44,12 +47,13 @@ export function Sizes({
         )}
       </Field>
       {size !== undefined && (
-        <Field label="Disk in GiB">
+        <Field label="Disk in GB">
           {(props) => (
             <Input
               {...props}
               type="number"
               {...{ required: true, min: minSize, max: 65_536, step: 1 }}
+              name={diskField}
               value={size}
               onChange={({ target }) => setSize(target.value)}
             />
