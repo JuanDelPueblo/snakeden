@@ -191,7 +191,11 @@ leave_truenas() {
     done
     nfs4xdr_getfacl /mnt/terra/media/films/film.mkv; stat -c "%A %u:%g %n" /mnt/terra/* /mnt/terra/media/films/film.mkv /mnt/terra/projects/den/*
   ' 2>&1 | tee "$answers/truenas-plain.txt"
-  pc Media 'ls films/*' | grep -q film.mkv || fail "The shares do not work with plain permissions"
+  local limit=$((SECONDS + 180))
+  until pc Media 'ls films/*' > "$WORK/pc/list" 2>&1 && grep -q film.mkv "$WORK/pc/list"; do
+    [ "$SECONDS" -lt "$limit" ] || { cat "$WORK/pc/list"; fail "The shares do not work with plain permissions"; }
+    echo "RETRIED: the share Media in TrueNAS: $(tail -1 "$WORK/pc/list")"; sleep 3
+  done
   tn '
     zpool get -H compatibility,feature@block_cloning_endian ignis terra 2>&1 | head
     zpool scrub -w ignis; zpool scrub -w terra; zpool status ignis terra' 2>&1 | tee -a "$answers/truenas-last.txt"

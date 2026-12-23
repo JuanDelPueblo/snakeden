@@ -4,6 +4,8 @@ name: Rehearsal at home
 # explains it.
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 6"
   push:
     branches: [rehearse-home]
 
@@ -47,8 +49,6 @@ jobs:
     name: Build the system and the installer
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      BASE: quay.io/almalinuxorg/almalinux-bootc@sha256:4e2f007b123c0ab3e2e4552aa29a95de9b9eece1be85d6300682be0ec6895f81
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,7 +61,8 @@ jobs:
             iso/snakeden-os.iso
           key: home-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/install/**', 'image/test/build.sh', 'scripts/build-agent.ts', 'bun.lock', 'src/**') }}
       - if: steps.cache.outputs.cache-hit != 'true'
-        run: image/test/build.sh first "$BASE"
+        # The base that the image names itself.
+        run: image/test/build.sh first "$(sed -n 's/^ARG BASE=//p' image/Containerfile)"
       - if: steps.cache.outputs.cache-hit != 'true'
         name: Build the installer
         run: |
@@ -114,6 +115,16 @@ jobs:
         with:
           path: artifacts
       - run: image/test/prepare.sh
+      # Between the rounds, 15 GB of disks are copied. On XFS, that writes nothing.
+      - name: Make a disk where a copy costs nothing
+        if: matrix.number != 2
+        run: |
+          sudo apt-get install -q -y --no-install-recommends xfsprogs
+          truncate -s 75G "$HOME/disk"
+          loop="$(sudo losetup --find --show --direct-io=on "$HOME/disk")"
+          sudo mkfs.xfs -q "$loop"
+          mkdir "$HOME/snakeden-os" && sudo mount "$loop" "$HOME/snakeden-os"
+          sudo chown "$USER" "$HOME/snakeden-os"
       - name: Get SOPS
         env:
           SOPS: ghcr.io/getsops/sops:v3.13.3-alpine@sha256:ae501277bf742f1662e0f881f43dd8fd6798b489a8058e921dbf6cda597140ea

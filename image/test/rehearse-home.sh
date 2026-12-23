@@ -12,6 +12,9 @@ TN_SHA256=af5c8cea73d6258429aa0cad4b1a30732bd85db36b1ce9ce14a55be8f419d7bc
 . ./truenas.sh; . ./rehearsal/home-before.sh; . ./rehearsal/home-day.sh
 part="$1"
 answers="$WORK/answers"; mkdir -p "$answers"
+# How long this computer lets its programs wait, for whoever wonders why something was slow.
+(while sleep 10; do echo "$(date +%T) $SECONDS s $(awk '{ printf "%s", FILENAME " " $1 " " $2 " " $3 " " }' /proc/pressure/{cpu,io,memory}) load $(cat /proc/loadavg)"; done | sed 's|/proc/pressure/||g' > "$WORK/answers/pressure.txt") &
+trap 'kill %1 2> /dev/null || true' EXIT
 # Whoever waits for this sees in the statuses of the commit how far it is.
 say() {
   printf '\n=== [%s s] %s\n' "$SECONDS" "$*"
@@ -50,14 +53,14 @@ make_cloud
 say "Wait for TrueNAS"
 wait "$preparing" || { cat "$WORK/make-home.txt"; fail "The server at home cannot be prepared"; }
 cat "$WORK/make-home.txt"
-for file in boot ignis terra1 terra2; do cp --sparse=always "$WORK/$file.raw" "$WORK/$file-before.raw"; done
+for file in boot ignis terra1 terra2; do cp --reflink=auto --sparse=always "$WORK/$file.raw" "$WORK/$file-before.raw"; done
 cp "$WORK/home.vars" "$WORK/home-before.vars"
 df -h /
 
 for round in $(seq "${2:-1}"); do
   say "ROUND $round"
   answers="$WORK/answers/round-$round"; mkdir -p "$answers"
-  for file in boot ignis terra1 terra2; do cp --sparse=always "$WORK/$file-before.raw" "$WORK/$file.raw"; done
+  for file in boot ignis terra1 terra2; do cp --reflink=auto --sparse=always "$WORK/$file-before.raw" "$WORK/$file.raw"; done
   cp "$WORK/home-before.vars" "$WORK/home.vars"
   start_cloud
   at_home

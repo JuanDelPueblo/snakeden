@@ -53,11 +53,11 @@ make_cloud() {
   den_shows '.machines[0].online'
   # A copy without the server at home, so that each round adds it for the first time.
   vm_stop
-  cp --sparse=always "$WORK/cloud.raw" "$WORK/cloud-new.raw"
+  cp --reflink=auto --sparse=always "$WORK/cloud.raw" "$WORK/cloud-new.raw"
 }
 start_cloud() {
   at_cloud
-  cp --sparse=always "$WORK/cloud-new.raw" "$WORK/cloud.raw"
+  cp --reflink=auto --sparse=always "$WORK/cloud-new.raw" "$WORK/cloud.raw"
   # shellcheck disable=SC2046
   vm_start cloud -smp 2 $(disk "$WORK/cloud.raw" system)
   vm_wait

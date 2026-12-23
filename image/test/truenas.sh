@@ -27,7 +27,9 @@ tn_calls='
     for try in 1 2 3 4 5 6; do
       code=0; midclt "$@" < /dev/null 2> "$says" || code=$?
       if [ "$code" = 0 ] || ! grep -q "Failed connection handshake" "$says"; then break; fi
-      echo "RETRIED: TrueNAS did not greet midclt, try $try: $*" >&2; sleep 5
+      echo "RETRIED: TrueNAS did not greet midclt, try $try: $*" >&2
+      if [ "$try" = 1 ]; then { grep some /proc/pressure/{cpu,io,memory}; top -b -n 1 | head -14; } >&2; fi
+      sleep 5
     done
     cat "$says" >&2; return "$code"
   }

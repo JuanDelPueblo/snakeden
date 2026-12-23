@@ -501,6 +501,8 @@ Measured in virtual machines with four processors and 6 GB of memory on GitHub's
 
 Once a week, `.github/workflows/rehearsal.yml` also moves a whole server: a Debian with Docker and data becomes a machine with SnakeDen, with a config repo, Traefik with certificates, Tailscale, updates, a backup, and a disk that is lost. GitHub, Cloudflare, Let's Encrypt and the server of Tailscale are played by programs next to it. Run it by hand under Actions before you change something in setup, in the installation or in the firewall.
 
+Also once a week, `.github/workflows/rehearsal-home.yml` changes a server at home from TrueNAS 25.10.8 to SnakeDen and back, twice in a row: two pools with shares, an export and a VM from a zvol, then the installation from the stick, "Add machine", `machine.toml`, apps with their old data, a restart, a power cut and a UPS. After each step, a PC over SMB, the VM over NFS and the apps have to see the same files with the right owners. At the end, TrueNAS is installed again and gets only the file with its settings. In a round of its own, a disk of the mirror is replaced.
+
 Not tested:
 
 - Real computers, disks with real errors, and a real UPS.
