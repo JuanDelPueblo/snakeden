@@ -48,10 +48,22 @@ den_shows() {
     sleep 2
   done
 }
+# den_starts PATH BODY: like a person who presses the button again when the den says that something else is
+# still running, such as its look at Git.
+den_starts() {
+  local answer start=$SECONDS
+  until answer="$(den "$1" --data "$2")"; do
+    echo "$answer" >&2
+    [ "$((SECONDS - start))" -lt 120 ] || fail "The den does not start $1"
+    sleep 3
+  done
+  if [ "$((SECONDS - start))" -gt 2 ]; then result "The den was busy before $1" "$((SECONDS - start)) seconds"  >&2; fi
+  echo "$answer"
+}
 # den_does PATH BODY: starts a change in the den, and waits for its end.
 den_does() {
   local id status limit=$((SECONDS + 1500))
-  id="$(den "$1" --data "$2" | tee /dev/stderr | jq -r .id)"
+  id="$(den_starts "$1" "$2" | jq -r .id)"
   while :; do
     status="$(den_state | jq -r --arg id "$id" '.operations[] | select(.id == $id) | .status' 2> /dev/null || true)"
     case "$status" in
@@ -318,8 +330,7 @@ system_update() {
 restart_from_den() {
   local before start=$SECONDS body; before="$(boot_id)"
   body="$(den_state | jq -c --arg update "${2:-}" '{id: "cloud", seen: .machines[0].system.bootId, apps: [.apps[] | select(.state == "running") | .id]} + if $update == "" then {} else {$update} end')"
-  # The den refuses while something else runs, such as a look at Git, and says so. A person presses the button again.
-  for _ in $(seq 30); do den /api/machines/restart --data "$body" && break; sleep 3; done; echo
+  den_starts /api/machines/restart "$body"
   vm_wait_new_boot "$before" 400
   for _ in $(seq 60); do den_login 2> /dev/null && break; sleep 2; done
   den_shows '([.apps[] | select(.state == "running")] | length) == 4' 240
