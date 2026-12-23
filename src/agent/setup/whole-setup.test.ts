@@ -115,6 +115,8 @@ function denOn(root: string) {
   void free.stop(true);
   const origin = `http://localhost:${port}`;
   const data = joinPath(root, "apps/snakeden");
+  /** The pretended Docker looks at it. */
+  const runs = joinPath(root, "snakeden-runs");
   let den: ReturnType<typeof start> | undefined;
   let running: string | undefined;
 
@@ -133,6 +135,7 @@ function denOn(root: string) {
     running = now;
     await den?.stop();
     den = undefined;
+    rmSync(runs, { force: true });
     if (!now) return;
     const settings = {
       ...readSettings({
@@ -141,6 +144,7 @@ function denOn(root: string) {
       }),
       port: port!,
     };
+    writeFileSync(runs, "");
     den = start(
       settings,
       (database: Database) => {
@@ -213,6 +217,7 @@ function denOn(root: string) {
       isOver = true;
       await looking;
       await den?.stop();
+      rmSync(runs, { force: true });
     },
   };
 }
@@ -767,7 +772,9 @@ test.skipIf(!hasSops)(
       machine.setUp({ environment, until: at("Save the new tokens") }),
     ).rejects.toThrow("Interrupted");
     await machine.service.restart();
-    expect(await machine.service.isConnected()).toBe(true);
+    for (let i = 0; !(await machine.service.isConnected()); i++) {
+      expect(i).toBeLessThan(50);
+    }
     await Bun.sleep(200);
     expect(tokenOn(machine)).toBe("new-r");
     expect(await machine.setUp()).toBe(0);
