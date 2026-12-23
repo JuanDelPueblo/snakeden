@@ -71,7 +71,6 @@ const welcome = object({
 });
 const refused = object({ type: oneOf("refused"), problem: words });
 
-export type Hello = ReturnType<typeof hello>;
 export type Join = ReturnType<typeof join>;
 export type Connect = ReturnType<typeof connect>;
 export type Welcome = ReturnType<typeof welcome>;

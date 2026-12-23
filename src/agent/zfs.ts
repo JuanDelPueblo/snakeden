@@ -62,8 +62,8 @@ type ZfsDataset = {
   properties?: Record<string, { value?: unknown }>;
 };
 
-export const statusCommand = ["zpool", "status", "--json", "--json-int"];
-export const datasetsCommand = (pool: string) => [
+const statusCommand = ["zpool", "status", "--json", "--json-int"];
+const datasetsCommand = (pool: string) => [
   "zfs",
   "list",
   "--json",

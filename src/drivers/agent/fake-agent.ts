@@ -261,7 +261,6 @@ export async function greet(url: string, wanted: Wanted, client?: string) {
       parseDenMessage(seal.open(await socket.next())),
   };
 }
-export type AgentLine = Awaited<ReturnType<typeof greet>>;
 
 /** Invites a machine and lets it join. */
 export async function joinDen(

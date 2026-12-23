@@ -522,7 +522,7 @@ test("a button for new settings says so, and there is only one", async ({
   await expect(page.getByRole("button", { name: "Restart app" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Update app" })).toHaveCount(0);
 
-  // An app in a swarm offers nothing else, and still can be changed.
+  // An app that offers nothing else can still be changed.
   await say("/api/events", "state", {
     apps: [{ ...app, actions: ["update"] }],
   });

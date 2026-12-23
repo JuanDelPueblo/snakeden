@@ -29,7 +29,7 @@ export type Block = {
   parts: string[];
 };
 
-export const lsblkCommand = [
+const lsblkCommand = [
   "lsblk",
   "--json",
   "--bytes",
