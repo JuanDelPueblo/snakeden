@@ -323,7 +323,8 @@ export type Report = ReturnType<typeof parseReport>;
 const sentences = text(2000);
 const place = text(4096);
 const action = oneOf(
-  ...(["deploy", "start", "stop", "restart", "remove", "undo", "job"] as const),
+  ...(["deploy", "start", "stop", "restart", "remove", "undo"] as const),
+  ...(["restore", "job"] as const),
 );
 const appResult = object({
   id,
@@ -490,7 +491,7 @@ const denMessages = {
   /** Ends what `follow-logs` with this id has begun. */
   "stop-logs": object({ type: oneOf("stop-logs"), id }),
   /**
-   * What the machine needs to read the config repo and to download private images. The den sends it at
+   * What the machine needs to read the config repo. The den sends it at
    * the start of each connection, and again when something changes.
    */
   "config-access": object({
@@ -501,13 +502,6 @@ const denMessages = {
         url: text(300, repoAddress),
         /** It can only read. */
         token: optional(exactly(1000)),
-      }),
-    ),
-    registry: optional(
-      object({
-        host: text(200, /^[\w.-]+(:\d+)?$/),
-        user: text(200, /^[^:]+$/),
-        token: exactly(4000),
       }),
     ),
   }),

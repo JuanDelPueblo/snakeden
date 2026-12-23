@@ -10,6 +10,8 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Access } from "./access.ts";
+import { layoutOf } from "./apps/layout.ts";
+import { Registries } from "./apps/registries.ts";
 import { sleep } from "./connection.ts";
 import {
   programBefore,
@@ -21,7 +23,7 @@ import {
 import type { JobRunner } from "./requests.ts";
 import { run } from "./run.ts";
 import { flag, object, optional, text, whole } from "./shape.ts";
-import { readJson, type Store, writeSafely } from "./store.ts";
+import { dataFolder, readJson, type Store, writeSafely } from "./store.ts";
 import { AgentProblem } from "./system.ts";
 
 const unitFolder = "/etc/systemd/system";
@@ -146,7 +148,10 @@ export async function leave(store: Store, access: Access): Promise<boolean> {
     const folder = dirname(programPath);
     for (const name of readdirSync(folder)) rmSync(join(folder, name));
   });
-  await attempt("delete the passwords", () => access.forget());
+  await attempt("delete the passwords", () => {
+    access.forget();
+    Registries.signOut({ layout: layoutOf(dataFolder), home: "/root" });
+  });
   await attempt("delete the keys", () => store.forget());
   return complete;
 }

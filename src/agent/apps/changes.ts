@@ -3,7 +3,7 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import type { Docker } from "../docker/types.ts";
 import type { Step } from "../system.ts";
 import type { ConfigRepo } from "./config-repo.ts";
-import { isStoppedByHand } from "./health.ts";
+import { isRunning, isStoppedByHand } from "./health.ts";
 import type { Layout } from "./layout.ts";
 import type { Runner } from "./runner.ts";
 import type { Snapshots } from "./snapshots.ts";
@@ -52,7 +52,8 @@ export class Changes {
     change: Change & { version: Version; snapshot: string },
     step: Step,
   ): Promise<Outcome> {
-    const { states, docker, runner, snapshots, atPoint } = this.options;
+    const { states, docker, runner, snapshots, volumes, atPoint } =
+      this.options;
     const { deployed, images, stopped } = states.read(app);
     const isStopped =
       stopped || (deployed && isStoppedByHand(await docker.containers(app)));
@@ -73,9 +74,15 @@ export class Changes {
       await runner.takeDown(app);
       await atPoint("stopped");
       if (deployed) say("Saving its data");
+      const { data } = this.options.layout.app(app);
+      await volumes.repair(data);
+      // Again, because the app could still change it until now.
+      await volumes.requireWhole(data);
+      await volumes.adopt(data);
+      await atPoint("adopted");
       await snapshots.take(app, {
         ...{ id: change.snapshot, at: change.startedAt },
-        before: change.action === "undo" ? "undo" : "deploy",
+        before: change.action === "remove" ? "deploy" : change.action,
         ...(deployed && { version: deployed }),
       });
       await atPoint("saved");
@@ -123,7 +130,7 @@ export class Changes {
     return {
       state: {
         ...{ change: undefined, deployed: undefined, stopped: undefined },
-        ...{ waitsFor: undefined, data: undefined },
+        ...{ down: undefined, data: undefined },
       },
       ...(keepDataIn && { message: `Its data is in ${keepDataIn} now.` }),
     };
@@ -131,7 +138,7 @@ export class Changes {
 
   /** Ends a change that was interrupted, or that got stuck. */
   async settle(app: string, step: Step): Promise<Outcome> {
-    const { states, runner } = this.options;
+    const { states, docker, runner } = this.options;
     const { change, stopped } = states.read(app);
     if (change?.phase === "removing") return await this.remove(app, step);
     if (change?.phase !== "proven") {
@@ -140,33 +147,47 @@ export class Changes {
     }
     // The version has worked, so whatever is wrong now isn't about it.
     const version = change.version!;
-    const waitsFor = stopped ? undefined : runner.missingMount(version);
-    let message: string | undefined;
-    if (waitsFor) {
-      await runner.takeDown(app);
-    } else if (!stopped) {
+    let down: AppState["down"];
+    const runs =
+      !stopped &&
+      !runner.missingMount(version) &&
+      isRunning(version.services, await docker.containers(app));
+    if (!runs) await runner.takeDown(app);
+    if (!runs && !stopped) {
       step("Starting the app");
       try {
+        runner.requireMounts(version);
         await runner.start(app, version);
       } catch (error) {
-        message = `The new version is installed, but it doesn't start. ${runner.explain(app, error)}`;
+        const why = runner.explain(app, error);
+        down = { id: change.id, why, mount: runner.missingMount(version) };
       }
     }
     const { state, ...outcome } = await this.finish(app);
     return {
       ...outcome,
-      state: { ...state, waitsFor },
-      ...(message && { message }),
+      state: { ...state, down },
+      ...(down && {
+        message: `The new version is installed, but it doesn't start. ${down.why}`,
+      }),
     };
   }
 
   private async install(app: string, change: Change): Promise<void> {
     const { layout, volumes, snapshots, runner, atPoint } = this.options;
     const paths = layout.app(app);
+    if (change.data) {
+      if (change.keepDataIn && existsSync(paths.data)) {
+        await mkdir(layout.removed, { recursive: true, mode: 0o700 });
+        await rename(paths.data, change.keepDataIn);
+      }
+      await volumes.remove(paths.data);
+      await atPoint("removed the old data");
+      await rename(change.data, paths.data);
+    }
     if (change.from) {
       await snapshots.restore(app, change.from);
-    } else {
-      await volumes.create(paths.data);
+    } else if (!change.keepsFiles) {
       for (const [now, next] of [
         [paths.folder, paths.nextFolder],
         [paths.secrets, paths.nextSecrets],
@@ -175,9 +196,8 @@ export class Changes {
         await atPoint("removed the old files");
         await rename(next, now);
       }
-      await volumes.sync(layout.root);
     }
-    await volumes.create(paths.cache);
+    await volumes.sync(layout.root);
     await atPoint("files are there");
     await runner.connect(app, change.version);
   }
@@ -186,7 +206,7 @@ export class Changes {
   private async finish(app: string): Promise<Outcome> {
     const { states, snapshots, atPoint } = this.options;
     const { change, deployed, failed } = states.read(app);
-    const { version, action, snapshot } = change!;
+    const { version, action, snapshot, keepDataIn } = change!;
     // There is nothing to go back to when this is its first version.
     if (snapshot && !deployed) await snapshots.remove(app, snapshot);
     await this.tidy(app, version);
@@ -203,11 +223,14 @@ export class Changes {
         : [];
     return {
       state: {
-        change: undefined,
+        ...{ change: undefined, down: undefined },
         deployed: { ...version!, at: new Date().toISOString() },
         failed: [...left, ...others],
       },
       ...(snapshot && deployed && { snapshot }),
+      ...(keepDataIn && {
+        message: `The data that was here before is in ${keepDataIn} now.`,
+      }),
     };
   }
 
@@ -216,7 +239,7 @@ export class Changes {
     const { layout, states, snapshots, volumes, runner, atPoint } =
       this.options;
     const { change, deployed, stopped, failed } = states.read(app);
-    const { version, snapshot } = change!;
+    const { version, snapshot, action, data, keepDataIn } = change!;
     step(deployed ? "Going back to the version before" : "Removing it again");
     if (change!.phase === "switching") {
       await runner.takeDown(app, "failed");
@@ -224,20 +247,27 @@ export class Changes {
       await snapshots.restore(app, snapshot!);
       await atPoint("back: restored");
       await runner.connect(app, deployed);
+      // It is back at its place, from the snapshot.
+      if (keepDataIn) await volumes.remove(keepDataIn);
       // From here on it's all as before, so this is never done twice.
       states.update(app, {
         change: { ...change!, phase: "untouched", why },
-        failed: [failureOf(version!, why), ...failed],
+        // Other data says nothing about the version.
+        ...(action !== "restore" && {
+          failed: [failureOf(version!, why), ...failed],
+        }),
       });
       await atPoint("back: written down");
     } else {
       // After a kill, Docker may still be stopping what looks as if it ran.
       await runner.takeDown(app);
+      await volumes.repair(layout.app(app).data);
     }
+    if (data) await volumes.remove(data);
 
     let now = "It isn't on this machine any more.";
     let isAsBefore = true;
-    let waitsFor: string | undefined;
+    let down: AppState["down"];
     if (deployed && stopped) {
       now = "The version before is back, and it stays stopped.";
     } else if (deployed) {
@@ -247,8 +277,9 @@ export class Changes {
         now = "The version before runs again, with its data from before.";
       } catch (error) {
         isAsBefore = false;
-        waitsFor = runner.missingMount(deployed);
-        now = `The version before is back, but it doesn't work now either. ${runner.explain(app, error)}`;
+        const why = runner.explain(app, error);
+        down = { id: change!.id, why, mount: runner.missingMount(deployed) };
+        now = `The version before is back, but it doesn't work now either. ${why}`;
       }
     } else {
       await volumes.remove(layout.app(app).cache);
@@ -256,7 +287,7 @@ export class Changes {
     if (isAsBefore) await snapshots.remove(app, snapshot!);
     await this.tidy(app, deployed);
     return {
-      state: { change: undefined, waitsFor },
+      state: { change: undefined, down },
       problem: `${why} ${now}`,
       ...(!isAsBefore && { snapshot }),
     };
@@ -266,7 +297,7 @@ export class Changes {
   private async tidy(app: string, version: Version | undefined): Promise<void> {
     const { docker, repo, states, snapshots, keep } = this.options;
     try {
-      await repo.keep(app, version?.commit);
+      // First what frees space.
       await snapshots.prune(app, keep);
       const [before] = snapshots.list(app);
       const own = [version, before?.version].flatMap(imagesOf);
@@ -279,6 +310,7 @@ export class Changes {
         if (!needed.has(image)) await docker.removeImage(image);
       }
       states.update(app, { images: own });
+      await repo.keep(app, version?.commit);
     } catch (error) {
       console.error(`Couldn't tidy up after ${app}:`, error);
     }

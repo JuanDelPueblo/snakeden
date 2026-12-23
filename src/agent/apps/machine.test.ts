@@ -45,6 +45,9 @@ add rule inet snakeden allowed tcp dport 5000-5010 accept
 test("knows the machine", () => {
   expect(isMountPoint("/proc")).toBe(true);
   expect(isMountPoint(folder)).toBe(false);
+  // As /mnt is one on the system image.
+  symlinkSync("/", join(folder, "link"));
+  expect(isMountPoint(join(folder, "link", "proc"))).toBe(true);
   const file = join(folder, "group");
   writeFileSync(file, "root:x:0:\nmyrender:x:5:\nrender:x:105:me\n");
   expect(renderGroupOf(file)).toBe("105");

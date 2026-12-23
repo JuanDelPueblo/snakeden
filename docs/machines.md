@@ -39,7 +39,7 @@ Joining works only where both of these exist:
 
 ### The config repo of a machine
 
-The machine reads the [config repo](config-repo.md) itself, with a token that can only read. The den sends the address and the token at the start of each connection, and the machine keeps them in files that only root can open: `access.json` and `repo-token` in `/var/lib/snakeden`, and the password of a registry in `/root/.docker/config.json`.
+The machine reads the [config repo](config-repo.md) itself, with a token that can only read. The den sends the address and the token at the start of each connection, and the machine keeps them in files that only root can open: `access.json` and `repo-token` in `/var/lib/snakeden`.
 
 Whoever chooses the repo chooses what runs on the machine as root. So the machine keeps the first address that it hears, and refuses another one from the den. If the repo has moved, change `GITHUB_REPO` and run this on each machine:
 
@@ -67,7 +67,7 @@ The signatures cover a transcript: a fixed label with the version of the protoco
 
 After that, both sides send sealed messages: `[number, text, signature]`. The signature covers the hash of the transcript, the direction, the number and the text. The number starts at 1 and grows by one. Whoever receives anything else closes the connection.
 
-TLS already protects the way to the den, but it often ends at a reverse proxy, or at a company that offers a tunnel. Because the messages are signed end to end, neither can add an order here. They can still read the reports.
+TLS already protects the way to the den, but it often ends at a reverse proxy, or at a company that offers a tunnel. Because the messages are signed end to end, neither can add an order here. They can still read what passes: the reports, the logs, the token for the config repo, and the value of a secret while you save it. Use only a proxy that you trust like the den itself.
 
 A signature alone doesn't say when a request was sent. So the agent sends something at least every 20 seconds, and each request names the last message that the den had received. The agent refuses a request when it sent the next one more than a minute ago. Nobody can hold a restart back and deliver it at night.
 

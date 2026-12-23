@@ -10,6 +10,7 @@ import {
   DockerError,
   type Image,
   type LogLine,
+  type Network,
   type Project,
   type ResolvedProject,
 } from "./types.ts";
@@ -33,6 +34,9 @@ export class FakeDocker implements Docker {
   readonly codes = new Map<string, number>();
   /** Projects whose containers look as if they ran, but Docker has already told them to end. */
   readonly stopping = new Set<string>();
+  /** Automations that only end when somebody ends them. */
+  readonly endless = new Set<string>();
+  private readonly ends = new Map<string, () => void>();
   private number = 0;
   private tell: ((project: string | undefined) => void) | undefined;
 
@@ -94,8 +98,9 @@ export class FakeDocker implements Docker {
     this.tell?.(project);
   }
 
-  async ensureNetwork(name: string): Promise<void> {
+  async ensureNetwork({ name }: Network): Promise<boolean> {
     this.networks.add(name);
+    return true;
   }
 
   async resolve(project: Project): Promise<ResolvedProject> {
@@ -123,8 +128,9 @@ export class FakeDocker implements Docker {
           return { type, source, target, read_only: mode === "ro" };
         }),
         ports: service.ports?.map((port) => {
-          const [published, target] = port.split(":");
-          return { published, target, protocol: "tcp" };
+          const [published, target = ""] = port.split(":");
+          const [number, protocol = "tcp"] = target.split("/");
+          return { published, target: number, protocol };
         }),
       },
     ]);
@@ -194,6 +200,10 @@ export class FakeDocker implements Docker {
     return image;
   }
 
+  async endRuns(project: string): Promise<void> {
+    this.ends.get(project)?.();
+  }
+
   /** Called while containers are being stopped. */
   whileStopping = async () => {};
 
@@ -212,6 +222,12 @@ export class FakeDocker implements Docker {
   ): Promise<number> {
     this.calls.push(`run ${project.name} ${service}`);
     onLine(`${service} did something`);
+    if (this.endless.has(service)) {
+      await new Promise<void>((resolve) =>
+        this.ends.set(project.name, resolve),
+      );
+      return 137;
+    }
     return this.codes.get(service) ?? 0;
   }
 }

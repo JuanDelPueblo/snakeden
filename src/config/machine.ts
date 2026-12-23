@@ -9,6 +9,8 @@ import { findRepeated, readToml, type Table } from "./toml.ts";
 export type Machine = {
   /** Apps that may control Docker, and with it the machine. */
   dockerSocket: string[];
+  /** Apps that may reach out of their containers, for example into "/" or to a disk. */
+  systemAccess: string[];
   /** Ports of the machine itself that the firewall lets in, besides the ones that SnakeDen opens. */
   ports: OpenPort[];
   /** ZFS pools that have to be open before apps start. They are at /mnt/<name>. */
@@ -62,6 +64,7 @@ export type Machine = {
 
 const emptyMachine = (): Machine => ({
   dockerSocket: [],
+  systemAccess: [],
   ports: [],
   pools: [],
   registries: [],
@@ -134,6 +137,7 @@ export function readMachine(text: string, report: Report): Machine {
   if (!file) return machine;
 
   machine.dockerSocket = file.texts("docker_socket", names);
+  machine.systemAccess = file.texts("system_access", names);
   machine.ports = file
     .texts("ports", openPortRule)
     .map((port) => readOpenPort(port)!);
@@ -271,12 +275,25 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
   };
 }
 
+/** The name of the value in secrets.env next to machine.toml with the password for a registry. */
+export const registrySecretOf = (host: string) =>
+  `REGISTRY_PASSWORD_${host.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+
+/** What an app may do on the machine that others may not. */
+export const rightsOf = (
+  { dockerSocket, systemAccess }: Machine,
+  app: string,
+) => ({
+  mayUseDocker: dockerSocket.includes(app),
+  mayUseSystem: systemAccess.includes(app) || dockerSocket.includes(app),
+});
+
 /** The names of the values in secrets.env next to machine.toml, and what each is for. */
 export function secretsOf({ registries, shares }: Machine) {
   const users = new Set(shares.flatMap(({ users }) => users));
   return [
     ...registries.map(({ host, user }) => ({
-      name: `REGISTRY_PASSWORD_${host.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`,
+      name: registrySecretOf(host),
       about: `the password or token of ${user} for ${host}`,
     })),
     ...[...users].map((user) => ({

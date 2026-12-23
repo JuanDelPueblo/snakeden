@@ -150,8 +150,8 @@ export class Requests {
   private readonly reads = new Map<string, Job>();
   /** Those that this process carries out itself. After a restart of the service, nobody does. */
   private readonly own = new Set<string>();
-  /** The apps that are being changed. */
-  private readonly apps = new Set<string>();
+  /** The requests that change an app now. */
+  private readonly apps = new Map<string, AppRequest>();
   private readonly turns = new Turns(mostAppsAtOnce);
   /** Something is changing that stops the apps. The answer lets them change again. */
   private held: Promise<() => void> | undefined;
@@ -198,7 +198,7 @@ export class Requests {
       if (problem) return refuse(problem);
       this.own.add(id);
       if (!jobs.add(id, request, handler.how !== "job")) return false;
-      if (changesAnApp(request)) this.apps.add(request.app);
+      if (changesAnApp(request)) this.apps.set(id, request);
       else if (handler.stopsApps) this.hold();
     } catch (error) {
       // For example a full disk. Without a record, nothing may start.
@@ -208,6 +208,11 @@ export class Requests {
 
     this.added.resolve();
     void this.carryOn(id, request, async () => {
+      // An automation can take hours, and is no work for the machine that others have to wait for.
+      if (request.kind === "run-job") {
+        await carryOut(id, request, this.options);
+        return;
+      }
       if (changesAnApp(request)) {
         const wait = () =>
           jobs.change(id, { step: "Waiting until other apps are done" });
@@ -246,7 +251,7 @@ export class Requests {
         console.error("Couldn't write down how a job ended:", problem);
       }
     } finally {
-      if (changesAnApp(request)) this.apps.delete(request.app);
+      this.apps.delete(id);
       this.own.delete(id);
       this.added.resolve();
     }
@@ -262,7 +267,17 @@ export class Requests {
     if (this.ending || running.some(({ app }) => app === undefined)) {
       return "This machine is still busy with another change. Try again when it's done.";
     }
-    if (changesAnApp(request) && this.apps.has(request.app)) {
+    // Stopping an app ends its automation.
+    const isStop = request.kind === "app-action" && request.action === "stop";
+    const isBusy =
+      changesAnApp(request) &&
+      this.apps
+        .values()
+        .some(
+          ({ app, kind }) =>
+            app === request.app && !(isStop && kind === "run-job"),
+        );
+    if (isBusy) {
       return "This app is still busy with another change. Try again when it's done.";
     }
     if (handler.stopsApps && this.apps.size > 0) {

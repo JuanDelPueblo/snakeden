@@ -32,8 +32,6 @@ export type Settings = {
     /** Can only read the repository. Every machine gets it. */
     machinesToken?: string;
   };
-  /** A registry with private images. Every machine signs in to it. */
-  registry?: { host: string; user: string; token: string };
 };
 
 type Environment = Record<string, string | undefined>;
@@ -176,22 +174,6 @@ export function readSettings(
         }
       }
     }
-    if (["REGISTRY", "REGISTRY_USER", "REGISTRY_TOKEN"].some(read)) {
-      const host = need("REGISTRY", "Set it to a name such as ghcr.io.");
-      if (host !== "" && !/^[\w.-]+(:\d+)?$/.test(host)) {
-        mistakes.push(
-          "REGISTRY isn't the name of a registry. Write it like ghcr.io, without https:// in front.",
-        );
-      }
-      settings.registry = {
-        host,
-        user: need("REGISTRY_USER", "Set it to your user name there."),
-        token: need(
-          "REGISTRY_TOKEN",
-          "Create a token there that can only read packages.",
-        ),
-      };
-    }
   }
 
   if (mistakes.length > 0) throw new SettingsError(mistakes);
@@ -278,7 +260,6 @@ export function secretsOf(settings: Settings): string[] {
     settings.ntfy?.token,
     settings.github?.token,
     settings.github?.machinesToken,
-    settings.registry?.token,
   ].filter((value) => value !== undefined);
 }
 

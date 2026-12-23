@@ -11,7 +11,6 @@ import { createAppEngine, type EngineOptions } from "./apps/engine.ts";
 import { FakeDocker } from "./docker/fake-docker.ts";
 import type { Project } from "./docker/types.ts";
 import { join } from "./join.ts";
-import { readApp } from "./read-app.ts";
 import { createReporter } from "./report.ts";
 import { run } from "./run.ts";
 import { JobStore, Store } from "./store.ts";
@@ -95,7 +94,7 @@ await runAgent(
   {
     store,
     jobs: new JobStore(folder),
-    access: new Access(folder, inFolder("docker-login.json")),
+    access: new Access(folder),
     ageKey: () => readAgeKey(folder),
     machine: {
       bootId: "aaaaaaaa-0000-4000-8000-000000000000",
@@ -109,7 +108,7 @@ await runAgent(
     architecture: "x64",
     makeEngine: (machine) => () =>
       createAppEngine({
-        ...{ machine, repo: { url: repoUrl }, readApp, root: folder },
+        ...{ machine, repo: { url: repoUrl }, root: folder },
         ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, ...options },
       }),
     ...{ run, folder, runtimeFolder: inFolder("run") },

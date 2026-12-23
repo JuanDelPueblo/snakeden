@@ -10,8 +10,10 @@ import {
   whole,
 } from "../shape.ts";
 import { readJson, writeSafely } from "../store.ts";
-import { isName, type Layout } from "./layout.ts";
-import { type AppPlan, AppProblem, type AppResult } from "./types.ts";
+import type { Layout } from "./layout.ts";
+import { isName } from "../../config/files.ts";
+import type { About } from "../../config/plan.ts";
+import { AppProblem, type AppResult } from "./types.ts";
 
 const keptResults = 30;
 const keptFailures = 20;
@@ -21,7 +23,7 @@ const path = text(4096);
 const sentences = text(2000);
 const port = whole(0, 65_535);
 
-const parseAbout: Shape<AppPlan["about"]> = object({
+const parseAbout: Shape<About> = object({
   name: word,
   description: optional(sentences),
   icon: optional(sentences),
@@ -31,7 +33,10 @@ const parseAbout: Shape<AppPlan["about"]> = object({
   jobs: list(object({ name: word, service: word, schedule: optional(word) })),
 });
 
-/** A version of an app, with all that is needed to start it again. */
+/**
+ * A version of an app, with all that is needed to start it again. States and snapshots outlive updates of
+ * the agent, so whatever gets added here must be optional.
+ */
 export const parseVersion = object({
   commit: word,
   /** What the folder held, whichever commit it came from. */
@@ -55,8 +60,9 @@ export const parseVersion = object({
       image: sentences,
     }),
   ),
-  /** Folders in its data and its cache that it mounts, and who writes to them. */
-  folders: list(object({ path, user: whole(), group: whole() }), 1000),
+  /** Folders in its data and its cache that it mounts, and who owns new ones. */
+  folders: list(object({ in: oneOf("APP_DATA", "APP_CACHE"), path }), 1000),
+  owner: optional(object({ user: whole(), group: whole() })),
   /** It is what listens where Traefik does. */
   isTraefik: flag,
 });
@@ -64,7 +70,7 @@ export type Version = ReturnType<typeof parseVersion>;
 
 const parseChange = object({
   id: word,
-  action: oneOf("deploy", "undo", "remove"),
+  action: oneOf("deploy", "undo", "restore", "remove"),
   startedAt: word,
   /**
    * "untouched": everything is as it was before, except that the app may not run.
@@ -79,7 +85,11 @@ const parseChange = object({
   version: optional(parseVersion),
   /** The snapshot that an undo goes back to. */
   from: optional(word),
-  /** Where the data of a removed app goes. Without it, the data is deleted. */
+  /** The data to put in the place of the app's. */
+  data: optional(path),
+  /** The files and secrets that are deployed stay. */
+  keepsFiles: optional(flag),
+  /** Where the data goes that is there. Without it, the data is deleted. */
   keepDataIn: optional(path),
   /** Why it is being taken back. */
   why: optional(sentences),
@@ -92,7 +102,16 @@ export type Change = ReturnType<typeof parseChange>;
 const parseResult: Shape<AppResult> = object({
   id: word,
   app: word,
-  action: oneOf("deploy", "start", "stop", "restart", "remove", "undo", "job"),
+  action: oneOf(
+    "deploy",
+    "start",
+    "stop",
+    "restart",
+    "remove",
+    "undo",
+    "restore",
+    "job",
+  ),
   startedAt: word,
   endedAt: word,
   succeeded: flag,
@@ -109,8 +128,15 @@ const parseState = object({
   stopped: optional(flag),
   /** It is being stopped to be started again. */
   restarts: optional(flag),
-  /** The mount point that was missing when it should have started. */
-  waitsFor: optional(path),
+  /** Why it doesn't run, although it should. It's started again when that may have changed. */
+  down: optional(
+    object({
+      id: word,
+      why: sentences,
+      /** The mount point that was missing. */
+      mount: optional(path),
+    }),
+  ),
   change: optional(parseChange),
   /** Versions that aren't installed again by themselves, newest first. */
   failed: list(object({ folder: word, at: word, message: sentences })),

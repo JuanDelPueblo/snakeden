@@ -1,0 +1,149 @@
+# How the agent runs apps
+
+Each app is a Compose project from its folder in [the config repo](config-repo.md). The agent installs it, updates it, takes it back when it doesn't work, and tells how it is. This page explains how it does that, what it refuses, and why it was built this way. The code is in `src/agent/apps`, and `src/agent/docker` is the only folder that talks to Docker.
+
+The agent has only fixed operations: deploy, start, stop, restart, remove, undo, restore data, run a job, and read logs. A request names an app, and for a deploy also a commit. It never holds a command, a path or a file.
+
+## Folders
+
+Everything is in `/var/lib/snakeden`, which only root can open.
+
+| Folder                 | What it holds                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------- |
+| `repo.git`             | A bare copy of the config repo. It's only a copy, so the agent makes a new one when it's damaged. |
+| `deployed/<app>`       | The files of the app as they are in Git. Paths with `./` in the Compose file begin here.          |
+| `apps/<app>`           | The data, `APP_DATA`                                                                              |
+| `cache/<app>`          | What the app can make again, `APP_CACHE`                                                          |
+| `secrets/<app>`        | The decrypted files from `secrets/`, and `.env` with the values from `secrets.env`                |
+| `snapshots/<app>/<id>` | The app at one moment: its data, its files and its secrets                                        |
+| `traefik/<app>.yaml`   | The addresses of the app. Traefik watches this folder.                                            |
+| `state/<app>.json`     | What is deployed, a change that isn't over, versions that failed, and the last 30 results         |
+| `logs/<app>`           | What containers said before they were removed                                                     |
+| `removed/<app>-<id>`   | The data of a removed app                                                                         |
+
+On btrfs, each folder in `apps` and `cache` is a subvolume, so a copy of it takes a moment and no space. On other file systems the agent copies every file. That is enough for development.
+
+You can move data to `apps/<app>` before the first deploy. The agent makes a subvolume of an ordinary folder and keeps everything in it as it is, with owners and rights. New folders belong to the `owner` in `app.toml`. The agent never changes the owner of a folder that is there.
+
+## A deploy
+
+The first part changes nothing. The app still runs, and any problem ends the deploy with a message.
+
+1. Get the main branch from Git, and make sure that the commit is on it. After a force push, an old commit isn't.
+2. Read the folder of the app and run the checks of the config repo.
+3. Write the files next to the ones in use, and decrypt the secrets with the key of the machine.
+4. Let Compose read its file with all variables, and check the result once more.
+5. Make sure that no other container has the same name or port.
+6. Sign in to the registries in `machine.toml` that the images need, and download the images.
+7. Make sure that the disks in `needs` are there.
+
+The second part is the change:
+
+1. Write down what is about to happen.
+2. Remove the containers of the app.
+3. Make a snapshot of its data, files and secrets.
+4. Put the new files and secrets in place, then the file for Traefik and the ports for the firewall.
+5. Start the app, and wait until it's healthy.
+6. Write down that the new version has worked.
+7. Delete old snapshots and images. The five newest snapshots stay for up to 14 days, and the newest one stays however old it is. The images of the version before stay too.
+
+An app that somebody has stopped goes through the same steps, but isn't started. It doesn't matter whether they stopped it in SnakeDen or with `docker stop`.
+
+### When a version doesn't work
+
+If anything fails in the second part, the agent removes the containers, puts back the snapshot, and starts the version before. The result says what failed, and how the app is now. The logs of the failed version stay.
+
+The agent remembers the exact content of the folder that failed. It doesn't install that again by itself, only when a person asks for it. A new app that doesn't work is taken away again. Data that was there before it stays.
+
+If even going back fails, for example because the disk is full, the snapshot stays, the app has a `problem` in the report, and the agent tries again every 10 minutes.
+
+### When the agent or the machine stops in the middle
+
+What the agent has written down says how far it got. When it starts again, it ends the change before it takes any request:
+
+| Written down | What it means                                       | What the agent does                    |
+| ------------ | --------------------------------------------------- | -------------------------------------- |
+| `untouched`  | Everything is as before, but the app may not run    | Starts the version before              |
+| `switching`  | The snapshot is complete, the rest can be half done | Puts the snapshot back, and starts it  |
+| `proven`     | The new version has worked                          | Makes sure that it runs, and cleans up |
+| `removing`   | A person has removed the app                        | Goes on with it                        |
+
+Each of these steps can stop in the middle again, and then starts from the beginning.
+
+If an app should run and doesn't start, for example because another program holds its port for a moment, the report says why, and the agent tries again every 10 minutes. An app whose disk was missing starts as soon as the disk is back.
+
+The agent always removes containers and never only stops them. Otherwise, Docker could start half of a change by itself when the machine starts.
+
+## Data from a backup
+
+The backups can hand the engine a folder with other data, and the commit of the version that belongs to it. The engine then does the same as for a deploy, with this data in the place of the app's: a snapshot first, the way back when the app doesn't work with it, and an undo later. The version that was left doesn't count as failed.
+
+When the app isn't on the machine, it's deployed with this data. Data that was in its folder moves to `removed`.
+
+## Jobs
+
+A job runs in a container of its own. Other changes to the app wait until somebody asks again after its end, and a job ends after six hours at most. Stopping the app ends its job. The last lines of a job stay as a log.
+
+## Undo
+
+Each snapshot in the report is a moment before an update, an undo or a restore. An undo makes a snapshot of now first, so it can be undone too. After that, it takes the same steps as a deploy, with the files and secrets of the snapshot instead of the ones in Git. The version that was left counts as one that failed, or the next automatic update would bring it back.
+
+## When an app is healthy
+
+The app has five minutes until all of this is true. While a health check says that the app is still starting, it has 30.
+
+- Every service runs. One without a health check has to run for ten seconds.
+- A service with `restart: "no"`, or one that another service waits for the end of, may also have ended without an error.
+- Health checks pass, where the Compose file or the image has them.
+- Traefik answers for each address that leads to the app. A login page counts. Traefik's own 404, 502, 503 and 504 don't. If Traefik doesn't run, nobody asks it.
+
+A service that ends again and again for 90 seconds won't get better, so the agent stops waiting. It doesn't judge the certificate.
+
+Some programs answer with the same 404 as Traefik. The agent then asks the app directly. If it says the same, the address works.
+
+## What the agent refuses
+
+The [checks of the config repo](config-repo.md#checks) run again on the machine. They keep an app inside its containers: it can't run a program on the machine, use a disk, or mount what belongs to others, unless `machine.toml` allows it. The agent also refuses:
+
+| What                                                            | Why                                                                                   |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| An image that declares a volume, when nothing is mounted there  | Docker would keep the data in a volume without a name, which is in no snapshot        |
+| A file system that is mounted in the data, or a subvolume in it | A snapshot doesn't have what is in it, so going back would delete it                  |
+| A link that leads out of the folder of the app                  | It could show the app files of others                                                 |
+| A link in the way to a folder that the app mounts from its data | A program that was broken into could put it there, and Docker would follow it as root |
+| A folder in Git with more than 500 files or 20 MB               | An app is a few text files, so this is a mistake                                      |
+| A new app whose name has containers that aren't from SnakeDen   | The agent would remove them                                                           |
+| Less than 1 GB of free space                                    | A full disk breaks more than this app                                                 |
+| A second change of the same app                                 | Different apps can change at the same time                                            |
+
+## Secrets
+
+- The token for the config repo is in a file that only root can read. Git gets it from a small script, only for the host of the repo.
+- Values go to Compose through a file, and never through a command.
+- Messages never show a value from `secrets.env`. Values with fewer than five characters are an exception, because they are also part of ordinary words. Use longer ones.
+- The sign-ins for registries are in `/root/.docker/config.json`. The agent changes only the ones that it wrote. An undo uses the passwords that Git has now.
+- Logs of containers are shown as they are.
+
+## The network `proxy`
+
+The agent makes it with fixed addresses, so that Traefik can have one of its own. If the network has other addresses, the agent makes it anew the next time that it starts an app and no container uses it.
+
+## Tests
+
+`bun test src/agent/apps src/agent/docker` needs no Docker. It plays one in memory, and stops the engine for good at every step of every change.
+
+The tests with a real Docker need root rights, `sops`, `age` and `btrfs-progs`:
+
+```bash
+sudo env "PATH=$PATH" DOCKER_TEST=1 bun test src/agent/apps/docker.test.ts
+```
+
+They install real apps, let updates fail, and kill the process of the agent at many points. Everything that they make in Docker has a name with `dentest-`, except for the network `proxy`. With `RESTART_DOCKER="systemctl restart docker"`, they also restart Docker in the middle of a change. Don't do that on a computer whose containers you need.
+
+## Why it is built this way
+
+- **One snapshot for data, files and secrets.** A database that a new version has changed is worth nothing to the old version. So all of it goes back together, in the same way for a failed update and for an undo.
+- **The snapshot is made while the app is stopped.** A copy of a running database can be broken. The app is away for some seconds during each update.
+- **`docker compose` for changes, the API of Docker for reading.** Compose knows best how to start its own files. The API says how things are, and tells at once when something changes.
+- **Whatever was interrupted goes back.** To go on would need to know how far the new version got with the data. The snapshot is known to be right.
+- **Traefik is asked from the machine itself.** An app can run and still not be reachable. The request doesn't depend on DNS or on the internet.
