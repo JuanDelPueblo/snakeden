@@ -14,6 +14,7 @@ import { run, type Run } from "../run.ts";
 import {
   allIn,
   type AppFiles,
+  copyAll,
   fakeValues,
   imageOf,
   read,
@@ -405,6 +406,68 @@ test("an undo brings back data and version, and can be undone", async () => {
   expect(home.data("wiki")).toBe("1\n2\n");
   const missing = home.engine.undo("wiki", "../../../etc");
   await expect(missing).rejects.toThrow("isn't a snapshot");
+});
+
+test("snapshots have no decrypted secret, and going back decrypts those of its version", async () => {
+  const owned = { "app.toml": settings('[secret_files]\n"key.pem" = "0:0"\n') };
+  await deploy("1", owned);
+  await deploy("2", owned);
+  const { snapshots, secrets, folder } = home.layout.app("wiki");
+  const text = allIn(snapshots)
+    .map((path) => join(snapshots, path))
+    .filter((path) => statSync(path).isFile())
+    .map((path) => read(path))
+    .join("\n");
+  expect(text).toContain("ENC[");
+  expect(text).not.toContain("password of 1");
+  expect(text).not.toContain("key of 1");
+
+  // Without GitHub. The one that this needs is on the machine.
+  rmSync(home.repo.folder, { recursive: true });
+  const { snapshots: all } = await report();
+  await home.engine.undo("wiki", all[0]!.id);
+  expectVersion("1");
+  expect(statSync(join(secrets, "key.pem")).mode & 0o777).toBe(0o400);
+  expect(statSync(secrets).mode & 0o777).toBe(0o700);
+  expect(read(join(folder, "secrets/key.pem"))).toContain("ENC[");
+});
+
+test("an undo whose secrets can't be opened leaves the app as it is", async () => {
+  await deploy("1");
+  await deploy("2");
+  home.isKeyGone = true;
+  const [before] = (await report()).snapshots;
+  const undo = () => home.engine.undo("wiki", before!.id);
+  const stops = downs().length;
+  await expect(undo()).rejects.toThrow("can't decrypt secrets.env");
+  expect(downs()).toHaveLength(stops);
+  expectVersion("2");
+});
+
+test("an update that fails goes back without the key", async () => {
+  await deploy("1");
+  const commit = home.repo.save("wiki", wiki("2-crashes"));
+  home.docker.whileStopping = async () => void (home.isKeyGone = true);
+  await expect(home.engine.deploy("wiki", commit)).rejects.toThrow(
+    "The version before runs again",
+  );
+  expectVersion("1");
+  expect(allIn(join(home.root, "secrets")).sort()).toEqual([
+    ...["wiki", "wiki/.env", "wiki/key.pem"],
+  ]);
+});
+
+test("snapshots of an agent from before lose their secrets once", async () => {
+  await deploy("1");
+  await deploy("2");
+  const { snapshots, secrets } = home.layout.app("wiki");
+  const [id] = allIn(snapshots);
+  copyAll(secrets, join(snapshots, id!, "secrets"));
+  home.start();
+  await home.engine.recover();
+  expect(existsSync(join(snapshots, id!, "secrets"))).toBe(false);
+  await home.engine.undo("wiki", id!);
+  expectVersion("1");
 });
 
 test("keeps a few snapshots and the image from before", async () => {

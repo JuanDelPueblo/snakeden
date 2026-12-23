@@ -196,7 +196,7 @@ export class Changes {
       await rename(change.data, paths.data);
     }
     if (change.from) {
-      await snapshots.restore(app, change.from);
+      await snapshots.restore(app, change.from, paths.nextSecrets);
     } else if (!change.keepsFiles) {
       for (const [now, next] of [
         [paths.folder, paths.nextFolder],
@@ -254,7 +254,8 @@ export class Changes {
     if (change!.phase === "switching") {
       await runner.takeDown(app, "failed");
       await atPoint("back: stopped");
-      await snapshots.restore(app, snapshot!);
+      const { oldSecrets } = layout.app(app);
+      await snapshots.restore(app, snapshot!, oldSecrets);
       await atPoint("back: restored");
       await runner.connect(app, deployed);
       // It is back at its place, from the snapshot.
@@ -352,6 +353,7 @@ export class Changes {
   private async tidy(app: string, version: Version | undefined): Promise<void> {
     const { docker, repo, states, snapshots, keep } = this.options;
     try {
+      await snapshots.forgetSecrets(app);
       // First what frees space.
       await snapshots.prune(app, keep);
       const earlier = snapshots.list(app).map((one) => one.version);

@@ -15,7 +15,7 @@ Everything is in `/var/lib/snakeden`, which only root can open.
 | `apps/<app>`           | The data, `APP_DATA`                                                                                                    |
 | `cache/<app>`          | What the app can make again, `APP_CACHE`                                                                                |
 | `secrets/<app>`        | The decrypted files from `secrets/`, and `.env` with the values from `secrets.env`                                      |
-| `snapshots/<app>/<id>` | The app at one moment: its data, its files and its secrets                                                              |
+| `snapshots/<app>/<id>` | The app at one moment: its data and its files from Git                                                                  |
 | `traefik/<app>.yaml`   | The addresses of the app. Traefik watches this folder.                                                                  |
 | `state/<app>.json`     | What is deployed, a change that isn't over, versions and builds that failed, the newest builds, and the last 30 results |
 | `logs/<app>`           | What containers said before they were removed                                                                           |
@@ -43,7 +43,7 @@ The second part is the change:
 
 1. Write down what is about to happen.
 2. Remove the containers of the app.
-3. Make a snapshot of its data, files and secrets.
+3. Make a snapshot of its data and files. A copy of the decrypted secrets waits in `secrets/<app>.before` until the change is over.
 4. Put the new files and secrets in place, then the file for Traefik and the ports for the firewall.
 5. Start the app, and wait until it's healthy.
 6. Write down that the new version has worked.
@@ -111,7 +111,7 @@ The tag of the image is the tag in Git. For a branch, it's the date and the firs
 
 ## Undo
 
-Each snapshot in the report is a moment before an update, an undo or a restore. An undo makes a snapshot of now first, so it can be undone too. After that, it takes the same steps as a deploy, with the files and secrets of the snapshot instead of the ones in Git. The version that was left counts as one that failed, or the next automatic update would bring it back.
+Each snapshot in the report is a moment before an update, an undo or a restore. An undo makes a snapshot of now first, so it can be undone too. After that, it takes the same steps as a deploy, with the files of the snapshot instead of the ones in Git. The agent decrypts the secrets of that version before it stops the app, which needs no internet. The version that was left counts as one that failed, or the next automatic update would bring it back.
 
 ## When an app is healthy
 
@@ -167,7 +167,8 @@ They install real apps, let updates fail, and kill the process of the agent at m
 
 ## Why it is built this way
 
-- **One snapshot for data, files and secrets.** A database that a new version has changed is worth nothing to the old version. So all of it goes back together, in the same way for a failed update and for an undo.
+- **No decrypted secret in a snapshot.** A snapshot stays for weeks, and the encrypted files in it are enough. Only while a change goes on, the agent keeps the decrypted ones too, so the way back from a failed update doesn't depend on the key. The agent removes the secrets from snapshots that an older version has made.
+- **One snapshot for data and files.** A database that a new version has changed is worth nothing to the old version. So all of it goes back together, in the same way for a failed update and for an undo.
 - **The snapshot is made while the app is stopped.** A copy of a running database can be broken. The app is away for some seconds during each update.
 - **`docker compose` for changes, the API of Docker for reading.** Compose knows best how to start its own files. The API says how things are, and tells at once when something changes.
 - **Whatever was interrupted goes back.** To go on would need to know how far the new version got with the data. The snapshot is known to be right.

@@ -21,17 +21,28 @@ export type Snapshot = ReturnType<typeof parseSnapshot>;
 /** It's written last and deleted first, so a snapshot that has it is complete. */
 const recordFile = "snapshot.json";
 
+/** Decrypts the secrets of an app, which are among its files, into another folder. */
+export type Decrypt = (
+  app: string,
+  folder: string,
+  to: string,
+) => Promise<void>;
+
 /**
- * Everything of an app at one moment: its data, its files from Git and its secrets. So there is one way
- * back for everything, whether an update has failed or somebody has changed their mind.
+ * An app at one moment: its data and its files from Git. So there is one way back for everything, whether
+ * an update has failed or somebody has changed their mind. Its secrets are only there as Git has them,
+ * encrypted, because a snapshot stays for weeks.
  */
 export class Snapshots {
   private readonly layout: Layout;
   private readonly volumes: Volumes;
 
-  constructor(layout: Layout, volumes: Volumes) {
+  private readonly decrypt: Decrypt;
+
+  constructor(layout: Layout, volumes: Volumes, decrypt: Decrypt) {
     this.layout = layout;
     this.volumes = volumes;
+    this.decrypt = decrypt;
   }
 
   /** Only while the app is stopped. */
@@ -41,11 +52,15 @@ export class Snapshots {
     await mkdir(target, { recursive: true, mode: 0o700 });
     for (const [name, from] of [
       ["folder", paths.folder],
-      ["secrets", paths.secrets],
       ["data", paths.data],
     ] as const) {
       if (!existsSync(from)) continue;
       await this.volumes.copy(from, join(target, name), { readOnly: true });
+    }
+    // The way back from a change that fails must not need anything else, not even the key.
+    await rm(paths.oldSecrets, { recursive: true, force: true });
+    if (existsSync(paths.secrets)) {
+      await this.volumes.copy(paths.secrets, paths.oldSecrets);
     }
     await this.volumes.sync(target);
     writeSafely(join(target, recordFile), JSON.stringify(snapshot));
@@ -55,29 +70,44 @@ export class Snapshots {
 
   /**
    * Puts everything back as it was. Whatever is there now is gone afterwards. After a kill, it can start
-   * again from the beginning.
+   * again from the beginning. `secrets` has those that belong to it, when somebody has decrypted them
+   * already.
    */
-  async restore(app: string, id: string): Promise<void> {
+  async restore(app: string, id: string, secrets?: string): Promise<void> {
     this.require(app, id);
     const paths = this.layout.app(app);
     const source = this.folder(app, id);
     for (const [name, target] of [
       ["data", paths.data],
       ["folder", paths.folder],
-      ["secrets", paths.secrets],
     ] as const) {
       // The space for the copy may only be there when the old data is gone.
       await this.volumes.remove(target);
       if (!existsSync(join(source, name))) continue;
       await this.volumes.copy(join(source, name), target);
     }
+    await rm(paths.secrets, { recursive: true, force: true });
+    if (existsSync(paths.folder)) {
+      // An agent from before has begun a change, and left them in the snapshot.
+      const all = [secrets, join(source, "secrets")];
+      const ready = all.find((one) => one && existsSync(one));
+      if (ready) await this.volumes.copy(ready, paths.secrets);
+      else await this.decrypt(app, paths.folder, paths.secrets);
+    }
     await this.volumes.sync(this.layout.root);
   }
 
-  /** The files and secrets of a snapshot, to look at them before it is used. */
-  contents(app: string, id: string): { folder: string; secrets: string } {
-    const source = this.folder(app, id);
-    return { folder: join(source, "folder"), secrets: join(source, "secrets") };
+  /** The files of a snapshot, to look at them before it is used. */
+  contents(app: string, id: string): string {
+    return join(this.folder(app, id), "folder");
+  }
+
+  /** Snapshots of agents from before have the secrets in them, decrypted. */
+  async forgetSecrets(app: string): Promise<void> {
+    for (const id of this.ids(app)) {
+      const path = join(this.folder(app, id), "secrets");
+      if (existsSync(path)) await this.volumes.remove(path);
+    }
   }
 
   require(app: string, id: string): Snapshot {

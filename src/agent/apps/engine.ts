@@ -35,6 +35,7 @@ import { KeptLogs, LastLines, readLogs } from "./logs.ts";
 import { isMountPoint, renderGroupOf, timeZoneOf } from "./machine.ts";
 import {
   clearPrepared,
+  decryptSecrets,
   missingWords,
   prepare,
   type PrepareOptions,
@@ -152,7 +153,9 @@ class Engine implements AppEngine {
     });
     this.states = new AppStates(this.layout);
     this.volumes = new Volumes(run);
-    this.snapshots = new Snapshots(this.layout, this.volumes);
+    this.snapshots = new Snapshots(this.layout, this.volumes, (...of) =>
+      decryptSecrets(this.preparing, ...of),
+    );
     this.keptLogs = new KeptLogs(this.layout);
     const isMounted = options.isMounted ?? isMountPoint;
     this.atPoint = options.atPoint ?? (async () => {});
@@ -390,8 +393,10 @@ class Engine implements AppEngine {
       this.runner.requireMounts(version);
       await this.volumes.requireWhole(this.layout.app(app).data);
       requireSpace(this.layout.root, this.preparing.leastFreeBytes);
+      const { nextSecrets: secrets } = this.layout.app(app);
+      const folder = this.snapshots.contents(app, snapshot);
+      await decryptSecrets(this.preparing, app, folder, secrets);
       step("Downloading images");
-      const { folder, secrets } = this.snapshots.contents(app, snapshot);
       const wanted = version.services.map(({ image }) => image);
       const work = { secrets, step };
       await this.builds.ensure(app, version.builds ?? [], wanted, work);
@@ -942,6 +947,8 @@ class Engine implements AppEngine {
         this.changes.settle(app, step),
       );
     }
+    await rm(this.layout.app(app).oldSecrets, { recursive: true, force: true });
+    await this.snapshots.forgetSecrets(app);
     if (!deployed) return undefined;
     const begun = newBegun();
     const mount = stopped ? undefined : this.runner.missingMount(deployed);
