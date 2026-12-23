@@ -6,6 +6,7 @@ import {
   type UpdatesDriver,
 } from "../../core/drivers.ts";
 import { fileOf } from "./files.ts";
+import { sampleConfig } from "./installs.ts";
 import type { Homelab } from "./homelab.ts";
 import type { Wait } from "./index.ts";
 
@@ -17,17 +18,19 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
   const find = (id: string) =>
     homelab.proposals.find(({ update }) => update.id === id);
 
-  const all = [...homelab.files.values()];
+  const all = () => [...homelab.files.values()];
   function readFile(file: string) {
-    const text = all.find((files) => files.has(file))?.get(file);
+    const text = all()
+      .find((files) => files.has(file))
+      ?.get(file);
     if (text === undefined) return { file, version: "", text: "" };
     return { file, version: contentId(text), text };
   }
   /** A new file belongs to the app whose folder it is in. */
   const write = (file: string, text: string) =>
     (
-      all.find((files) => files.has(file)) ??
-      all.find((files) =>
+      all().find((files) => files.has(file)) ??
+      all().find((files) =>
         [...files.keys()].some((one) =>
           file.startsWith(one.slice(0, one.lastIndexOf("/") + 1)),
         ),
@@ -88,6 +91,8 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
     },
 
     updateNotes: (id) => find(id)?.notes,
+
+    ...sampleConfig(homelab, wait),
 
     async readFiles(files) {
       await wait(300);

@@ -431,6 +431,17 @@ const secretName =
 const isHarmless =
   /(^|_)(public|min|max)_|_(file|path|dir|url|id|length|expir\w*|ttl|enabled?)$/i;
 
+/** Whether a setting looks like a password or a key, by its name. */
+export const isSecret = (name: string, value: string) =>
+  value !== "" &&
+  !/^(true|false|yes|no|on|off|null|\d)$/i.test(value) &&
+  secretName.test(name) &&
+  !isHarmless.test(name);
+
+/** The password in an address, such as postgres://user:password@database. */
+export const passwordIn = (text: string): string | undefined =>
+  /:\/\/[^\s/@:]*:([^\s/@]+)@/.exec(text)?.[1];
+
 /**
  * The settings whose value would be readable in Git and wasn't before, by name. A value that is a name
  * of something stored outside of Git is fine.
@@ -441,14 +452,7 @@ export function findExposed(files: File[], before: File[]): string[] {
     .filter((one) => !old.has(JSON.stringify(one)))
     .filter(({ name, value }) => {
       const plain = plainPartOf(value);
-      if (plain === "" || /^(true|false|yes|no|on|off|null|\d)$/i.test(plain)) {
-        return false;
-      }
-      return (
-        (secretName.test(name) && !isHarmless.test(name)) ||
-        // An address with a password in it, such as postgres://user:password@database.
-        /:\/\/[^\s/@:]*:[^\s/@]+@/.test(plain)
-      );
+      return isSecret(name, plain) || passwordIn(plain) !== undefined;
     })
     .map(({ name }) => name);
   return [...new Set(names)];

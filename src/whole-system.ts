@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { DescribeImage } from "./core/drivers.ts";
 import { MachineList } from "./core/machine-list.ts";
 import { readSettings } from "./core/settings.ts";
 import type { App, DenState, LogLine, Operation } from "./core/types.ts";
@@ -25,7 +26,13 @@ export type Files = Record<string, string>;
 
 export async function wholeSystem(
   files: Files,
-  { environment = {} }: { environment?: Record<string, string> } = {},
+  {
+    environment = {},
+    describeImage = async (image) => ({ image, volumes: [], ports: [] }),
+  }: {
+    environment?: Record<string, string>;
+    describeImage?: DescribeImage;
+  } = {},
 ) {
   const folder = mkdtempSync(join(tmpdir(), "whole-"));
   let repoFolder = "";
@@ -73,6 +80,7 @@ export async function wholeSystem(
             ...([5, 500] as const),
           ),
         ],
+        describeImage,
       };
     };
     den = start(settings, connect, {}, { updates: { lookMs: 50 } });

@@ -1,0 +1,4 @@
+website = "https://stirling.com"
+service = "stirling-pdf"
+port = 8080
+first_step = "Open Stirling PDF and drop a file on the page."

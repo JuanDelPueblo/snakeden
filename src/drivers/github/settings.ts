@@ -20,6 +20,28 @@ const secretFound = /secret detected|push protection/i;
 const rules =
   /protected branch|rule violation|pull request|approving review|status check|signed commit|not permitted to push|not authorized to push/i;
 
+/** What GitHub has against a change, whatever its files are. */
+export function refusedChange(
+  error: RequestError,
+  branch: string,
+): Problem | undefined {
+  if (secretFound.test(error.message)) {
+    return new Problem(
+      "GitHub found a password or key in the new settings and refused them. Keep it in the secrets of the app and write only its name here, such as ${NAME}.",
+      409,
+      { cause: error },
+    );
+  }
+  if (rules.test(error.message)) {
+    return new Problem(
+      `The rules of the repository don't let SnakeDen change the branch ${branch}. Allow it on GitHub for the owner of the token, or change the file there.`,
+      409,
+      { cause: error },
+    );
+  }
+  return undefined;
+}
+
 /** Changes files in one repository, and remembers what an app may not run with yet. */
 export function settingsFiles(
   client: Client,
@@ -123,20 +145,8 @@ export function settingsFiles(
         if (error.isRateLimit || ![403, 409, 422].includes(error.status!)) {
           throw error;
         }
-        if (secretFound.test(error.message)) {
-          throw new Problem(
-            "GitHub found a password or key in the new settings and refused them. Keep it in the secrets of the app and write only its name here, such as ${NAME}.",
-            409,
-            { cause: error },
-          );
-        }
-        if (rules.test(error.message)) {
-          throw new Problem(
-            `The rules of the repository don't let SnakeDen change the branch ${branch}. Allow it on GitHub for the owner of the token, or change the file there.`,
-            409,
-            { cause: error },
-          );
-        }
+        const refused = refusedChange(error, branch);
+        if (refused) throw refused;
         if ((await read(file, seen === "")).version !== seen) {
           throw changedInGit();
         }

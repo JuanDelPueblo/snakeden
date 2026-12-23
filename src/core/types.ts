@@ -424,6 +424,12 @@ export type Operation = {
   outcome?: string;
   /** Nobody has started it. The app is set to update by itself. */
   automatic?: true;
+  /** What to do with a new app once it's there. */
+  firstStep?: {
+    text: string;
+    /** Until somebody has done that, a stranger could get into the app. */
+    isOpenUntilThen?: true;
+  };
 };
 
 export type OperationStep = {

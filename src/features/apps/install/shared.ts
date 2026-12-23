@@ -1,0 +1,104 @@
+/** What the browser and the den say to each other about installing. */
+
+export type CatalogEntry = {
+  /** The name of its folder in `templates`. */
+  id: string;
+  name: string;
+  description: string;
+  group: string;
+  /** A full address of an image. */
+  icon?: string;
+  website: string;
+  questions: Question[];
+};
+
+export type Question = {
+  id: string;
+  kind: "folder" | "text" | "password" | "choice" | "file";
+  label: string;
+  hint?: string;
+  default?: string;
+  options?: { value: string; label: string }[];
+  /** Without an answer, the app does without what it is about. */
+  optional?: true;
+};
+
+/** What a machine has already, and what an install there can use. */
+export type InstallSite = {
+  /** Why nothing can be installed there now. */
+  problem?: string;
+  /** What the person should know before. */
+  warning?: string;
+  /** Folders of apps that are taken. */
+  taken: string[];
+  /** The addresses of other apps. */
+  hosts: string[];
+  /** What the addresses of most apps end with, for example "example.com". */
+  domain?: string;
+  /** The names of its pools. */
+  pools: string[];
+};
+
+/** A Compose file that somebody has pasted, once the den has read it. */
+export type OwnApp = {
+  name: string;
+  questions: Question[];
+  /** The services that people could open, the best guess first. */
+  services: { name: string; port?: number }[];
+  /** An address that the file names itself. */
+  address?: string;
+  changes: Change[];
+};
+
+/** What SnakeDen writes differently from what was pasted. */
+export type Change = { what: string; why: string };
+
+export type InstallRequest = {
+  machine: string;
+  /** As people write it, for example "Jellyfin". The name of the folder comes from it. */
+  name: string;
+  /** One of the two. */
+  template?: string;
+  compose?: string;
+  /** What is in the ".env" next to a pasted file. */
+  env?: string;
+  /** By the id of the question. */
+  answers: Record<string, string>;
+  /** A host name such as "films.example.com". */
+  address?: string;
+  /** Only for a pasted file: the service behind the address, and where it listens. */
+  opens?: { service: string; port: number };
+  updatesItself: boolean;
+};
+
+export type InstallPlan = {
+  /** Names exactly this plan. */
+  id: string;
+  appId: string;
+  name: string;
+  url?: string;
+  /** Folders on the pools of the machine that the app uses. */
+  folders: string[];
+  /** Ports that the machine opens, such as "53/udp". */
+  ports: string[];
+  /** The names of the passwords. Never a value. */
+  secrets: string[];
+  updatesItself: boolean;
+  changes: Change[];
+  /** What the person should know before. */
+  warnings: string[];
+  files: { path: string; text: string }[];
+};
+
+/** One wrong answer. `field` is a key of the request, or the id of a question. */
+export type AnswerMistake = { field: string; line?: number; text: string };
+
+/** The name of the folder for an app that people call like this. */
+export const folderFor = (name: string): string =>
+  name
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 40)
+    .replace(/^-|-$/g, "");

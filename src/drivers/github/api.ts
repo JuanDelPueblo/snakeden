@@ -106,6 +106,17 @@ export function connect(api: string, repo: string, token: string) {
     );
   }
   type Options = { accept?: string; method?: string; body?: string };
+  async function change<T>(
+    method: string,
+    path: string,
+    body: unknown,
+  ): Promise<T> {
+    const response = await request(path, {
+      method,
+      body: JSON.stringify(body),
+    });
+    return (await whole(response.json())) as T;
+  }
   function contents(path: string): string {
     const parts = path.split("/");
     // `fetch` would follow these to another file, or out of the repository.
@@ -148,12 +159,9 @@ export function connect(api: string, repo: string, token: string) {
       };
       return commit.sha;
     },
-    put: async <T>(path: string, body: unknown) =>
-      (await whole(
-        (
-          await request(path, { method: "PUT", body: JSON.stringify(body) })
-        ).json(),
-      )) as T,
+    put: <T>(path: string, body: unknown) => change<T>("PUT", path, body),
+    post: <T>(path: string, body: unknown) => change<T>("POST", path, body),
+    patch: (path: string, body: unknown) => change("PATCH", path, body),
   };
 }
 

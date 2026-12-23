@@ -1,0 +1,31 @@
+services:
+  stirling-pdf:
+    image: ghcr.io/stirling-tools/stirling-pdf:3.6.2
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      # Everybody who can open the page can use it. It keeps no files.
+      SECURITY_ENABLELOGIN: "false"
+    volumes:
+      - ${APP_DATA}/configs:/configs
+    networks: [proxy]
+    labels:
+      homepage.name: Stirling PDF
+      homepage.group: Documents
+      homepage.icon: stirling-pdf.png
+      homepage.description: Joins, splits, signs and converts PDF files
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -fsS http://localhost:8080/api/v1/info/status | grep -q UP",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 5m
+      start_interval: 2s
+
+networks:
+  proxy:
+    external: true

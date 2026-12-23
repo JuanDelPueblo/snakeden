@@ -10,6 +10,7 @@ import type { Systems } from "./drivers/index.ts";
 import { activityApi } from "./features/activity/api.ts";
 import { appsApi } from "./features/apps/api.ts";
 import { updateByItself } from "./features/apps/automatic.ts";
+import { installApi } from "./features/apps/install/api.ts";
 import { settingsApi } from "./features/apps/settings-api.ts";
 import { resumeAppChanges } from "./features/apps/update-app.ts";
 import { automationsApi } from "./features/automations/api.ts";
@@ -54,6 +55,7 @@ export function start(
     topics = [],
     care,
     door,
+    describeImage,
     ...systems
   } = connect(database, (event) => notifications.receive(event));
   const den = startDen({ ...systems, database }, stopping.signal);
@@ -65,6 +67,7 @@ export function start(
   const features = [
     appsApi,
     settingsApi,
+    installApi(describeImage),
     vmsApi,
     automationsApi,
     configApi,

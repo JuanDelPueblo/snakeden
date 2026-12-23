@@ -1,6 +1,8 @@
 import type { Den } from "../../core/den.ts";
 import type { NewVersion, Progress } from "../../core/drivers.ts";
 import type { App, Operation } from "../../core/types.ts";
+import { resumeInstall } from "./install/install.ts";
+import { takeOutOfGit } from "./remove-app.ts";
 import { settingsWords } from "./settings-api.ts";
 
 const minute = 60_000;
@@ -94,9 +96,8 @@ const endingOf = (
 
 /** Goes on with the changes of apps that began under the den before this one. */
 export function resumeAppChanges({ state, operations }: Den): void {
-  for (const { id, action, target, job, context } of [
-    ...operations.listUnfinished(),
-  ]) {
+  for (const unfinished of [...operations.listUnfinished()]) {
+    const { id, action, target, job, context } = unfinished;
     // For a config, this was the change of SnakeDen itself, which comes last.
     const isOfApp = ["app", "automation", "config"].includes(target.kind);
     if (!isOfApp) continue;
@@ -106,21 +107,31 @@ export function resumeAppChanges({ state, operations }: Den): void {
     const { update } = context;
     const version =
       update && updates ? endingOf(target.name, update, updates) : undefined;
-    const owner = state
-      .appsDrivers()
-      .find((driver) => driver.canResume?.(appId));
+    const owner = state.appsDrivers().find((driver) => driver.isFor?.(appId));
     if (!owner?.resumeChange) continue;
+    if (action === "install") {
+      operations.resume(
+        id,
+        (progress) => resumeInstall(unfinished, owner, updates, progress),
+        updateTimeoutMs,
+      );
+      continue;
+    }
     const ending =
       action === "settings" ? { ...version, takeBack: undefined } : version;
     operations.resume(
       id,
-      (progress) =>
-        owner.resumeChange!(
+      async (progress) => {
+        await owner.resumeChange!(
           appId,
           job,
           progress,
           ending as Pick<NewVersion, "arrived" | "takeBack"> | undefined,
-        ),
+        );
+        if (context.fromGit && updates) {
+          await takeOutOfGit(target, owner, updates, progress);
+        }
+      },
       updateTimeoutMs,
     );
   }

@@ -1,0 +1,29 @@
+services:
+  audiobookshelf:
+    image: ghcr.io/advplyr/audiobookshelf:3.0.1
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ${APP_DATA}/config:/config
+      - ${APP_DATA}/metadata:/metadata
+      - "{{audiobooks}}:/audiobooks"
+      - "{{podcasts}}:/podcasts"
+    networks: [proxy]
+    labels:
+      homepage.name: Audiobookshelf
+      homepage.group: Media
+      homepage.icon: audiobookshelf.png
+      homepage.description: Plays your audiobooks and podcasts and remembers where you stopped
+    healthcheck:
+      test:
+        ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 1m
+      start_interval: 2s
+
+networks:
+  proxy:
+    external: true

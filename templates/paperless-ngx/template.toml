@@ -1,0 +1,42 @@
+website = "https://docs.paperless-ngx.com"
+service = "paperless-ngx"
+port = 8000
+first_step = "Open Paperless-ngx, log in and drop your first document on the page."
+
+[[question]]
+id = "language"
+kind = "choice"
+label = "Language of most of your documents"
+default = "eng"
+options = [
+  { value = "eng", label = "English" },
+  { value = "deu", label = "German" },
+  { value = "fra", label = "French" },
+  { value = "ita", label = "Italian" },
+  { value = "spa", label = "Spanish" },
+]
+
+[[question]]
+id = "consume"
+kind = "folder"
+label = "A folder for new documents"
+hint = "Paperless-ngx imports each file in it and then deletes it there."
+
+[[question]]
+id = "admin_user"
+kind = "text"
+label = "Your user name"
+default = "admin"
+
+[[question]]
+id = "admin_password"
+kind = "password"
+label = "Your password"
+hint = "Only for the first start. Change it in Paperless-ngx later."
+
+[[secret]]
+name = "DB_PASSWORD"
+
+[[secret]]
+name = "SECRET_KEY"
+length = 64

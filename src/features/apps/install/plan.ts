@@ -1,0 +1,450 @@
+import { stringify } from "yaml";
+import {
+  type App,
+  composeFile,
+  isFreeName,
+  secretsExample,
+  secretsFile,
+  settingsFile,
+  traefikFile,
+} from "../../../config/app.ts";
+import {
+  checkRepo,
+  machineFile,
+  type MachineFolder,
+  readRepo,
+} from "../../../config/check-repo.ts";
+import { readCompose, sharedNamesOf } from "../../../config/compose.ts";
+import {
+  asData,
+  asList,
+  type Data,
+  isData,
+  readYaml,
+} from "../../../config/data.ts";
+import { type Files, isName } from "../../../config/files.ts";
+import { readImage } from "../../../config/image.ts";
+import { portText } from "../../../config/ports.ts";
+import { readSopsRules, recipientsFor } from "../../../config/sops.ts";
+import { exposeOwn } from "./own-file.ts";
+import {
+  type AnswerMistake,
+  type Change,
+  folderFor,
+  type InstallPlan,
+  type InstallRequest,
+  type InstallSite,
+} from "./shared.ts";
+import {
+  checkAnswers,
+  fillTemplate,
+  passwordName,
+  type Secret,
+  type Template,
+} from "./template.ts";
+import { renameService } from "./yaml-text.ts";
+
+/** What a plan depends on besides the request. */
+export type Surroundings = {
+  machine: { id: string; name: string };
+  /** The config repo. Files that don't matter here can be empty. */
+  repo: Files;
+  /** The pools that the machine has now, as far as it says. */
+  pools: string[];
+  /** Folders of apps on the machine that Git doesn't have. */
+  others: string[];
+  /** Whether Git doesn't have the key of the machine. */
+  isKeyMissing: boolean;
+};
+
+export type Planned = {
+  plan: InstallPlan;
+  /** Without the secrets. By their path in the folder of the app. */
+  files: Map<string, string>;
+  /** With the values that a person has typed. */
+  secrets: Secret[];
+};
+
+const isHost = (host: string) =>
+  host.length <= 253 &&
+  /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/.test(host);
+
+const hostsOf = (apps: App[]) => [
+  ...new Set(
+    apps.flatMap(({ traefik }) =>
+      (traefik?.routers ?? [])
+        .filter(({ protocol }) => protocol === "http")
+        .flatMap(({ hosts }) => hosts),
+    ),
+  ),
+];
+
+const isTraefik = ({ compose }: App) =>
+  compose?.services.some(
+    ({ image }) =>
+      image && readImage(image).name.split("/").at(-1) === "traefik",
+  ) ?? false;
+
+/** What the form has to know about a machine before anything is typed. */
+export function siteOf({
+  machine,
+  repo,
+  pools,
+  others,
+}: Surroundings): InstallSite {
+  const { machines } = readRepo(repo);
+  const own = machines.find(({ id }) => id === machine.id);
+  const hosts = hostsOf(machines.flatMap(({ apps }) => apps));
+  const ownHosts = own ? hostsOf(own.apps) : [];
+  const domain = mostCommon(
+    (ownHosts.length > 0 ? ownHosts : hosts).flatMap((host) => {
+      const rest = host.slice(host.indexOf(".") + 1);
+      return rest.includes(".") ? [rest] : [];
+    }),
+  );
+  return {
+    ...(!own && {
+      problem: `Git has no folder for ${machine.name} yet. Add an empty file ${machine.id}/${machineFile} to the repository first.`,
+    }),
+    ...(own &&
+      !own.apps.some(isTraefik) && {
+        warning: `${machine.name} has no Traefik yet, so an address doesn't lead to its apps. Install Traefik there first.`,
+      }),
+    taken: takenIn(repo, machine.id, others),
+    hosts,
+    ...(domain && { domain }),
+    pools: [...new Set([...pools, ...(own?.machine.pools ?? [])])],
+  };
+}
+
+const takenIn = (repo: Files, machine: string, others: string[]) => [
+  ...new Set([
+    ...others,
+    ...[...repo.keys()].flatMap((path) => {
+      const [folder, name, rest] = path.split("/");
+      return folder === machine && name && rest !== undefined ? [name] : [];
+    }),
+  ]),
+];
+
+function mostCommon(all: string[]): string | undefined {
+  const counts = Map.groupBy(all, (one) => one);
+  const [first] = [...counts].sort(([, a], [, b]) => b.length - a.length);
+  return first?.[0];
+}
+
+/** Everything that an install would write, or what is wrong with the answers. */
+export function planInstall(
+  template: Template,
+  request: InstallRequest,
+  surroundings: Surroundings,
+  ownChanges: Change[] = [],
+): Planned | { mistakes: AnswerMistake[] } {
+  const { machine, repo } = surroundings;
+  const site = siteOf(surroundings);
+  if (site.problem) {
+    return { mistakes: [{ field: "machine", text: site.problem }] };
+  }
+  const isOwn = request.template === undefined;
+  const opens = isOwn ? request.opens : template.opens;
+  const name = request.name.trim();
+  const id = folderFor(name);
+  const mistakes: AnswerMistake[] = [];
+  const wrong = (field: string, text: string) => mistakes.push({ field, text });
+
+  if (!isName(id) || name.length > 60 || /\p{Cc}/u.test(name)) {
+    wrong("name", "Give the app a name with letters or digits.");
+  } else if (site.taken.includes(id)) {
+    wrong("name", `${machine.name} already has an app with this name.`);
+  }
+  const host = (request.address ?? "").trim().toLowerCase();
+  if (opens && !isHost(host)) {
+    wrong(
+      "address",
+      `Write an address such as ${id || "films"}.${site.domain ?? "example.com"}.`,
+    );
+  } else if (opens && site.hosts.includes(host)) {
+    wrong("address", "Another app already has this address.");
+  }
+  mistakes.push(...checkAnswers(template, request.answers, site.pools));
+  const isKnown = readCompose(template.compose);
+  const services =
+    "compose" in isKnown ? isKnown.compose.services.map((one) => one.name) : [];
+  if (isOwn && opens) {
+    if (!services.includes(opens.service)) {
+      wrong("opens", "Choose a service of the file.");
+    }
+    if (!Number.isInteger(opens.port) || opens.port < 1 || opens.port > 65535) {
+      wrong("opens", "Write the port on which it listens, up to 65535.");
+    }
+  }
+  if (mistakes.length > 0) return { mistakes };
+
+  const { machines } = readRepo(repo);
+  const own = machines.find((one) => one.id === machine.id)!;
+  const url = opens && `https://${host}`;
+  let compose = fillTemplate(template, request.answers, {
+    ...{ url: url ?? "", host },
+  });
+  const changes = [...ownChanges];
+  let isInHostNetwork = false;
+  if (isOwn) {
+    const exposed = exposeOwn(compose, { name, opens });
+    ({ compose, isInHostNetwork } = exposed);
+    changes.push(...exposed.changes);
+  }
+  const isOpened = opens !== undefined && !isInHostNetwork;
+  let service = opens?.service ?? "";
+  if (isOpened && isNameTaken(own.apps, service)) {
+    const before = service;
+    service = services.includes(id) ? `${id}-web` : id;
+    compose = renameService(compose, before, service);
+    if (isOwn) {
+      changes.push({
+        what: `The service ${before} is called ${service}.`,
+        why: `Another app on ${machine.name} has a service with that name, and Traefik couldn't tell them apart.`,
+      });
+    }
+  }
+
+  const { traefik, warning } = isOpened
+    ? addressFile(own, { id, host, service, port: opens.port })
+    : {};
+  const hostPorts = isInHostNetwork && opens ? [`${opens.port}/tcp`] : [];
+  const ports = [...new Set([...portsIn(compose), ...hostPorts])];
+  const { folders, needs } = foldersIn(compose);
+  const updatesItself = request.updatesItself;
+  const settings = [
+    `updates = "${updatesItself ? "auto" : "ask"}"`,
+    ...(!isOwn && name !== template.name
+      ? [`name = ${JSON.stringify(name)}`]
+      : []),
+    ...(needs.length > 0 ? [`needs = ${listText(needs)}`] : []),
+    ...(ports.length > 0 ? [`ports = ${listText(ports)}`] : []),
+  ];
+  const files = new Map([
+    [composeFile, compose],
+    [settingsFile, `${settings.join("\n")}\n${template.settings}`],
+    ...(traefik ? [[traefikFile, traefik] as const] : []),
+    ...Object.entries(template.files).map(
+      ([path, question]) => [path, request.answers[question] ?? ""] as const,
+    ),
+  ]);
+  const secrets = [
+    ...template.secrets,
+    ...template.questions
+      .filter(({ kind }) => kind === "password")
+      .map((question) => ({
+        ...{ name: passwordName(question.id), length: 0 },
+        value: request.answers[question.id]!,
+      })),
+  ];
+  for (const { name: secret, value } of secrets) {
+    if (!isFreeName(secret)) {
+      wrong(
+        "compose",
+        `Docker uses the name ${secret} itself. Rename it in the file.`,
+      );
+    }
+    if (value && /[\r\n\0]/.test(value)) {
+      wrong(
+        "compose",
+        `The value of ${secret} has several lines, which doesn't work here.`,
+      );
+    }
+  }
+  if (secrets.length > 20) {
+    wrong(
+      "compose",
+      "This app has more than 20 passwords, which is too many to install it here.",
+    );
+  }
+  if (secrets.length > 0 && !hasKey(surroundings)) {
+    wrong(
+      "machine",
+      `Git doesn't have the key of ${machine.name} yet, so nobody could encrypt the passwords of this app. Open the page of ${machine.name} and save its key first.`,
+    );
+  }
+  if (mistakes.length > 0) return { mistakes };
+  mistakes.push(...problemsWith(files, secrets, id, surroundings));
+  if (mistakes.length > 0) return { mistakes };
+
+  const known = {
+    ...{ appId: `${machine.id}/${id}`, name },
+    ...(url && isOpened && { url }),
+    ...{ folders, ports, updatesItself, changes },
+    secrets: secrets.map((one) => one.name),
+    warnings: [
+      ...(isOpened && site.warning ? [site.warning] : []),
+      ...(warning ? [warning] : []),
+      ...(isInHostNetwork
+        ? [
+            `${opens?.service ?? "The app"} uses the network of the machine itself, so it can reach everything there and has no address of its own.`,
+          ]
+        : []),
+    ],
+    files: [...files].map(([path, text]) => ({
+      ...{ path: `${machine.id}/${id}/${path}`, text },
+    })),
+  };
+  const hash = new Bun.CryptoHasher("sha256").update(JSON.stringify(known));
+  return {
+    plan: { id: hash.digest("hex").slice(0, 32), ...known },
+    ...{ files, secrets },
+  };
+}
+
+const listText = (all: string[]) =>
+  `[${all.map((one) => JSON.stringify(one)).join(", ")}]`;
+
+const isNameTaken = (apps: App[], service: string) =>
+  apps.some(
+    ({ compose }) =>
+      compose?.services.some((one) =>
+        sharedNamesOf(compose, one).includes(service),
+      ) ?? false,
+  );
+
+function hasKey({ machine, repo, isKeyMissing }: Surroundings): boolean {
+  const read = readSopsRules(repo.get(".sops.yaml") ?? "");
+  if (isKeyMissing || "mistake" in read) return false;
+  const file = `${machine.id}/any-app/${secretsFile}`;
+  return (recipientsFor(read.rules, file) ?? []).length > 0;
+}
+
+/** The ports that the machine has to open, as app.toml writes them. */
+function portsIn(compose: string): string[] {
+  const read = readCompose(compose);
+  if ("mistake" in read) return [];
+  return read.compose.services
+    .flatMap(({ ports }) => ports)
+    .filter(
+      ({ address = "" }) => !address.startsWith("127.") && address !== "::1",
+    )
+    .map(({ container }) => portText(container));
+}
+
+function foldersIn(compose: string): { folders: string[]; needs: string[] } {
+  const read = readCompose(compose);
+  if ("mistake" in read) return { folders: [], needs: [] };
+  const folders = read.compose.services
+    .flatMap(({ mounts }) => mounts)
+    .flatMap(({ source = "" }) => (source.startsWith("/mnt/") ? [source] : []));
+  const pools = folders.map((path) => path.split("/").slice(0, 3).join("/"));
+  return { folders: [...new Set(folders)], needs: [...new Set(pools)] };
+}
+
+/** The address of the app, in the way in which the other apps of the machine have theirs. */
+function addressFile(
+  { apps }: MachineFolder,
+  app: { id: string; host: string; service: string; port: number },
+): { traefik: string; warning?: string } {
+  const routers = apps.flatMap(({ files }) => {
+    const yaml = readYaml(files.get(traefikFile) ?? "");
+    const http = "data" in yaml ? asData(yaml.data.http) : {};
+    return Object.values(asData(http.routers)).filter(
+      (one): one is Data =>
+        isData(one) && /Host\(/i.test(String(one.rule ?? "")),
+    );
+  });
+  const usual = mostCommon(
+    routers.map(({ entryPoints, tls }) => JSON.stringify({ entryPoints, tls })),
+  );
+  const { entryPoints, tls } = JSON.parse(usual ?? "{}") as Data;
+  const taken = new Set(
+    apps.flatMap(({ traefik }) =>
+      [...(traefik?.routers ?? []), ...(traefik?.services ?? [])].map(
+        ({ name }) => name,
+      ),
+    ),
+  );
+  let name = app.id;
+  for (let i = 2; taken.has(name); i++) name = `${app.id}-${i}`;
+  const traefik = stringify({
+    http: {
+      routers: {
+        [name]: {
+          rule: `Host(\`${app.host}\`)`,
+          ...(entryPoints !== undefined && { entryPoints }),
+          service: name,
+          ...(tls !== undefined && { tls }),
+        },
+      },
+      services: {
+        [name]: {
+          loadBalancer: {
+            servers: [{ url: `http://${app.service}:${app.port}` }],
+          },
+        },
+      },
+    },
+  });
+  // Something like a login in front of all apps would be missed.
+  const middlewares = routers.map(({ middlewares: list }) =>
+    asList(list).map(String),
+  );
+  const shared =
+    middlewares.length > 1
+      ? middlewares[0]!.filter((one) =>
+          middlewares.every((list) => list.includes(one)),
+        )
+      : [];
+  return {
+    traefik,
+    ...(shared.length > 0 && {
+      warning: `All other apps on this machine use ${shared.join(", ")} of Traefik. This one doesn't, because not every app works with it. Add it to traefik.yaml in the settings of the app if you want it.`,
+    }),
+  };
+}
+
+/** What the checks of the config repo say about the new app, and about it next to the others. */
+function problemsWith(
+  files: Map<string, string>,
+  secrets: Secret[],
+  id: string,
+  { machine, repo }: Surroundings,
+): AnswerMistake[] {
+  const options = { secretsCanWait: true };
+  const keyOf = ({ file, text }: { file: string; text: string }) =>
+    `${file} ${text}`;
+  const before = new Set(checkRepo(repo, options).map(keyOf));
+  const folder = `${machine.id}/${id}`;
+  const after = new Map([
+    ...repo,
+    ...[...files].map(([path, text]) => [`${folder}/${path}`, text] as const),
+    // The names alone tell the checks what will be there.
+    ...(secrets.length > 0
+      ? [
+          [
+            `${folder}/${secretsExample}`,
+            secrets.map(({ name }) => `${name}=\n`).join(""),
+          ] as const,
+        ]
+      : []),
+  ]);
+  const found = checkRepo(after, options).filter(
+    (one) => one.level === "error" && !before.has(keyOf(one)),
+  );
+  return [...new Set(found.map(({ text }) => text))].map((text) => ({
+    ...{ field: "app", text },
+  }));
+}
+
+/** Checks the finished files once more, now with the encrypted secrets. */
+export function checkFinished(
+  files: Map<string, string>,
+  id: string,
+  { machine, repo }: Surroundings,
+): string[] {
+  const folder = `${machine.id}/${id}`;
+  const keyOf = ({ file, text }: { file: string; text: string }) =>
+    `${file} ${text}`;
+  const before = new Set(checkRepo(repo).map(keyOf));
+  const after = new Map([
+    ...repo,
+    ...[...files].map(([path, text]) => [`${folder}/${path}`, text] as const),
+  ]);
+  return checkRepo(after)
+    .filter((one) => one.level === "error" && !before.has(keyOf(one)))
+    .map(({ text }) => text);
+}

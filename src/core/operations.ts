@@ -7,7 +7,7 @@ import type { Operation, TargetKind } from "./types.ts";
 
 export type NewOperation = Pick<
   Operation,
-  "title" | "action" | "target" | "automatic"
+  "title" | "action" | "target" | "automatic" | "firstStep"
 > & {
   /** After this long, the operation tells people that something may be wrong. It still goes on. */
   timeoutMs: number;
@@ -61,7 +61,15 @@ export class Operations {
 
   /** Returns at once. The operation goes on by itself and never rejects. */
   start(
-    { title, action, target, timeoutMs, automatic, context = {} }: NewOperation,
+    {
+      title,
+      action,
+      target,
+      timeoutMs,
+      automatic,
+      firstStep,
+      context = {},
+    }: NewOperation,
     run: (progress: Progress) => Promise<void>,
   ): Operation {
     const lock = lockOf({ target });
@@ -83,6 +91,7 @@ export class Operations {
       steps: [],
       startedAt: new Date().toISOString(),
       ...(automatic && { automatic }),
+      ...(firstStep && { firstStep }),
     };
     this.save(operation);
     this.carryOut(operation, run, timeoutMs, context);

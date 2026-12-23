@@ -10,8 +10,8 @@ import type { Run } from "./run.ts";
 
 /**
  * Puts secrets into the file with the secrets of an app, as it is in Git at a commit, and answers with
- * the encrypted text. Nothing on this machine or in Git changes. The values are in no command, because
- * everybody on the machine can read those.
+ * the encrypted text. Git may not have the app yet. Nothing on this machine or in Git changes. The values
+ * are in no command, because everybody on the machine can read those.
  */
 export async function sealSecrets(
   { run, root, machine, keyFile, publicKey, temporary }: SealOptions,
@@ -28,9 +28,6 @@ export async function sealSecrets(
   if (values.length === 0) throw new AppProblem("There is nothing to encrypt.");
   const repo = new ConfigRepo({ run, folder: layoutOf(root).repo, url: "" });
   await repo.requireOnMain(commit);
-  if (!(await repo.folderAt(commit, `${machine}/${app}`))) {
-    throw new AppProblem("Git doesn't have this app for this machine.");
-  }
   const path = `${machine}/${app}/${secretsFile}`;
   const before = await repo.text(commit, path);
 

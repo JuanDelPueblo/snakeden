@@ -1,0 +1,19 @@
+website = "https://miniflux.app"
+service = "miniflux"
+port = 8080
+first_step = "Open Miniflux, log in and add your first feed."
+
+[[question]]
+id = "admin_user"
+kind = "text"
+label = "Your user name"
+default = "admin"
+
+[[question]]
+id = "admin_password"
+kind = "password"
+label = "Your password"
+hint = "Only for the first start. Change it in Miniflux later."
+
+[[secret]]
+name = "DB_PASSWORD"
