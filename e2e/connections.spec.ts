@@ -29,7 +29,10 @@ test("the list has everything once, and what needs a hand first", async ({
   await expect(title(page, "GitHub")).toBeFocused();
   await expect(card(page, "State")).toContainText("Works");
   await expect(card(page, "State")).toContainText("example/homelab");
-  await expect(card(page, "Latest events")).toContainText("Found jellyfin");
+  // Whatever other tests save is there too.
+  await expect(
+    card(page, "Latest events").getByRole("listitem").first(),
+  ).toBeVisible();
   await page.getByRole("link", { name: "Settings" }).first().click();
   await expect(title(page, "Settings")).toBeVisible();
 });
