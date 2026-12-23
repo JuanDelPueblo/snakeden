@@ -2,7 +2,7 @@ name: Checks
 
 on:
   push:
-    branches: [main, system-care]
+    branches: [main]
   pull_request:
 
 permissions:
