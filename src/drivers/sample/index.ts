@@ -6,7 +6,9 @@ import {
   type MachinesDriver,
   moreChanges,
   newerChanges,
+  type NewVersion,
   Problem,
+  type Progress,
   type Report,
   type TopicEvent,
   type TopicsDriver,
@@ -18,19 +20,25 @@ import type { Api } from "../../core/http.ts";
 import type { MachineCare } from "../../core/machine-care.ts";
 import { MachineList } from "../../core/machine-list.ts";
 import type { SampleKind } from "../../core/settings.ts";
-import type { AppAction, LogLine } from "../../core/types.ts";
+import type { App, AppAction, LogLine } from "../../core/types.ts";
+import {
+  automationsIn,
+  describeIn,
+  failsIn,
+  sampleLog,
+} from "./automations.ts";
 import { backupsDriver } from "./backups.ts";
 import { seal, secretsOf } from "./files.ts";
 import {
   buildHomelab,
   cleanUpProblem,
+  forgetTrouble,
   home,
   type Homelab,
   setAppState,
   stubbornVm,
   withActions,
   withVmActions,
-  sampleLog,
 } from "./homelab.ts";
 import { sampleHomeDen } from "./home-den.ts";
 import { describeSampleImage, sampleInstalls } from "./installs.ts";
@@ -38,6 +46,12 @@ import { logLine, newestLine, untilLine } from "./logs.ts";
 import { sampleMachine } from "./machine-settings.ts";
 import { sampleCare } from "./machines.ts";
 import { messagesDriver, sampleTopics } from "./messages.ts";
+import {
+  requireOnline,
+  sampleTrouble,
+  type Trouble,
+  waitOn,
+} from "./trouble.ts";
 import { updatesDriver } from "./updates.ts";
 
 /**
@@ -55,6 +69,8 @@ export function sampleHomelab(
   messages?: { driver: TopicsDriver; topics: string[] };
   homeDen?: (den: Den, url: URL) => Api;
   describeImage: DescribeImage;
+  /** Nothing uses it by itself. */
+  trouble: Trouble;
 } {
   const homelab = buildHomelab(kind);
   const wait = (ms: number) => Bun.sleep(ms * pace);
@@ -86,6 +102,7 @@ export function sampleHomelab(
         sampleHomeDen({ den, url, wait, homelab, publish: apps.publish }),
     }),
     describeImage: describeSampleImage,
+    trouble: sampleTrouble(homelab, apps.publish, wait),
   };
 }
 
@@ -113,6 +130,17 @@ function appsDriver(
   const stops = new Map<string, () => void>();
   const reportAutomations = () =>
     report({ automations: homelab.automations.map((one) => ({ ...one })) });
+  /** After the files of an app have changed. */
+  function readAutomations(app: App) {
+    const { automations, files } = homelab;
+    const since = new Date().toISOString();
+    const own = automationsIn(app, files.get(app.id), automations).map((one) =>
+      automations.some(({ id }) => id === one.id) ? one : { ...one, since },
+    );
+    const isOwn = ({ appId }: { appId?: string }) => appId === app.id;
+    homelab.automations = [...automations.filter((one) => !isOwn(one)), ...own];
+    reportAutomations();
+  }
   const reportConfig = () =>
     report({ configSources: homelab.configSources.map((one) => ({ ...one })) });
 
@@ -132,6 +160,59 @@ function appsDriver(
     return app;
   }
 
+  function findReachable(id: string) {
+    const app = findApp(id);
+    requireOnline(homelab, app.machineId);
+    return app;
+  }
+  const waitWith = ({ machineId }: App) => waitOn(homelab, machineId, wait);
+
+  /** The way back from a new version that doesn't work. */
+  async function goBack(
+    app: App,
+    version: NewVersion | undefined,
+    progress: Progress,
+  ): Promise<never> {
+    const wait = waitWith(app);
+    const before = app.services.map(({ image }) => image);
+    progress.step("Stopping the app");
+    await wait(1500);
+    for (const service of app.services) {
+      service.image = version?.images[service.name] ?? service.image;
+    }
+    progress.step("Starting the app");
+    setAppState(app, "starting");
+    reportApps();
+    await wait(1500);
+    progress.step("Waiting until it's healthy");
+    setAppState(app, "unhealthy");
+    reportApps();
+    await wait(3000);
+    progress.step("Going back to the version before");
+    setAppState(app, "stopped");
+    reportApps();
+    await wait(1500);
+    for (const [index, service] of app.services.entries()) {
+      service.image = before[index]!;
+    }
+    setAppState(app, "running");
+    // Git keeps a version that nobody has proposed there, but it isn't offered again.
+    app.updateAvailable = false;
+    await version?.takeBack?.();
+    reportApps();
+    throw new Problem(
+      `${app.name} ends again and again. The version before runs again, with its data from before.${version?.takeBack ? " Git has the version before again too." : ""}`,
+    );
+  }
+
+  function commandOf(automationId: string): string {
+    const [machine, name, id = ""] = automationId.split("/");
+    const files = homelab.files.get(`${machine}/${name}`);
+    if (!files) return "";
+    const { work } = describeIn(files, id) ?? {};
+    return work?.command ?? "";
+  }
+
   return {
     id: "sample-apps",
     name: "Apps",
@@ -139,6 +220,7 @@ function appsDriver(
     publish() {
       reportMachines();
       reportApps();
+      report({ alerts: homelab.alerts });
     },
 
     async run(send, signal) {
@@ -170,7 +252,8 @@ function appsDriver(
     },
 
     async changeApp(appId, action, progress, version) {
-      const app = findApp(appId);
+      const app = findReachable(appId);
+      const wait = waitWith(app);
       const stop = async () => {
         progress.step("Stopping the app");
         await wait(1500);
@@ -197,9 +280,7 @@ function appsDriver(
           app.installed = `installed-${Date.now()}`;
           app.canRemove = true;
         }
-        homelab.alerts = homelab.alerts.filter(
-          ({ id }) => !id.endsWith(`/unhealthy/${appId.split("/")[1]}`),
-        );
+        forgetTrouble(homelab, app);
         reportApps();
         report({ alerts: homelab.alerts });
       };
@@ -229,6 +310,19 @@ function appsDriver(
             );
             await wait(1500);
           }
+          if (version?.leavesStopped) {
+            progress.step("Changing the automations");
+            await wait(800);
+            readAutomations(app);
+            // The app itself is another one only without its build.
+            const changed = Object.keys(version.images).some((name) =>
+              app.services.some((one) => one.name === name),
+            );
+            if (!changed) {
+              version.arrived();
+              return;
+            }
+          }
           if (!version?.settings || Object.keys(version.images).length > 0) {
             progress.step("Downloading the new version");
             await wait(3000);
@@ -240,6 +334,14 @@ function appsDriver(
                 "Git has the new settings, but Uptime Kuma isn't using them yet. Something else uses the same address. Stop that and try again.",
               );
             }
+          }
+          if (
+            homelab.nextUpdateFails &&
+            !version?.settings &&
+            app.state === "running"
+          ) {
+            homelab.nextUpdateFails = false;
+            await goBack(app, version, progress);
           }
           app.updateAvailable = false;
           const at = new Date().toISOString();
@@ -263,6 +365,7 @@ function appsDriver(
             await start();
           }
           version?.arrived();
+          readAutomations(app);
           reportApps();
         },
       };
@@ -272,7 +375,8 @@ function appsDriver(
     ...sampleInstalls(homelab, wait, () => reportApps()),
 
     async undoApp(appId, earlier, installed, progress) {
-      const app = findApp(appId);
+      const app = findReachable(appId);
+      const wait = waitWith(app);
       const state = app.earlier?.find(({ id }) => id === earlier);
       if (!state || app.installed !== installed) {
         throw new Problem("Another version of this app runs by now.", 409);
@@ -305,7 +409,8 @@ function appsDriver(
     },
 
     async removeApp(appId, { keepData }, progress) {
-      const app = findApp(appId);
+      const app = findReachable(appId);
+      const wait = waitWith(app);
       progress.step("Stopping the app");
       await wait(1000);
       setAppState(app, "stopped");
@@ -376,7 +481,14 @@ function appsDriver(
       const startedAt = new Date().toISOString();
       const stopping = Promise.withResolvers<true>();
       stops.set(automationId, () => stopping.resolve(true));
-      const fails = automation.id === "clean-up-images";
+      const command = commandOf(automationId);
+      const problem =
+        automation.id === "clean-up-images"
+          ? cleanUpProblem
+          : failsIn(command)
+            ? "Exit code 127. The log says more."
+            : undefined;
+      const fails = problem !== undefined;
       progress.step("Getting ready");
       await wait(1000);
       progress.step(automation.shortName ?? automation.name);
@@ -387,10 +499,10 @@ function appsDriver(
         ...{ at: new Date().toISOString(), startedAt },
         succeeded: !fails && !isStopped,
         ...(isStopped && { stopped: true }),
-        problem: fails ? cleanUpProblem : undefined,
+        ...{ problem },
       };
       reportAutomations();
-      if (fails) throw new Problem(cleanUpProblem);
+      if (fails) throw new Problem(problem);
       if (isStopped) {
         throw new Problem("Somebody stopped it before it was done.");
       }
@@ -406,7 +518,7 @@ function appsDriver(
         ({ id }) => id === automationId,
       );
       await wait(200);
-      const lines = sampleLog(automationId);
+      const lines = sampleLog(automationId, commandOf(automationId));
       const at = automation?.lastRun?.at;
       return (automation?.running ? lines.slice(0, 2) : lines).map((text) => ({
         ...{ service: "", stream: "stdout" as const, text },

@@ -25,7 +25,8 @@ import type { Passkeys } from "./passkeys.ts";
 import { type Attempt, passkeysApi } from "./passkeys-api.ts";
 import { Sessions } from "./session.ts";
 import type { Settings } from "./settings.ts";
-import { type appFromSource, securityHeaders } from "./web-files.ts";
+import { securityHeaders } from "./security-headers.ts";
+import type { appFromSource } from "./web-files.ts";
 
 const publicPaths = new Set([
   ...["/api/health", "/api/session", "/api/login"],
@@ -131,8 +132,10 @@ export function serveDen(
     },
     "/api/events": {
       GET: (request) =>
-        eventStream(request, (send) =>
-          den.state.subscribe((json) => send("state", json)),
+        eventStream(
+          request,
+          (send) => den.state.subscribe((json) => send("state", json)),
+          { zip: true },
         ),
     },
   };

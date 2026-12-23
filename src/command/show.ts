@@ -198,19 +198,23 @@ export async function showJobs(
     listOr(
       "There are no automations.",
       ["AUTOMATION", "LAST RUN", "NEXT RUN"],
-      automations.map(({ id, running, lastRun, nextRunAt, waitsFor }) => [
-        id,
-        running
-          ? "Running now"
-          : lastRun
-            ? `${lastRun.succeeded ? "Worked" : lastRun.stopped ? "Stopped" : "Failed"} ${timeWords(lastRun.at)}`
-            : "Never",
-        nextRunAt
-          ? timeWords(nextRunAt)
-          : waitsFor
-            ? "With a new version"
-            : "Only by hand",
-      ]),
+      automations.map(
+        ({ id, running, lastRun, nextRunAt, waitsFor, isOff }) => [
+          id,
+          running
+            ? "Running now"
+            : lastRun
+              ? `${lastRun.succeeded ? "Worked" : lastRun.stopped ? "Stopped" : "Failed"} ${timeWords(lastRun.at)}`
+              : "Never",
+          nextRunAt
+            ? timeWords(nextRunAt)
+            : isOff
+              ? "Off"
+              : waitsFor
+                ? "With a new version"
+                : "Only by hand",
+        ],
+      ),
     ),
   );
 }
@@ -226,7 +230,7 @@ async function showJobLog(options: Options, name: string): Promise<number> {
   );
   return answer(options, lines, () =>
     lines.length === 0
-      ? "It hasn't said anything yet."
+      ? "No output yet"
       : lines
           .map(({ at, text }) =>
             [at?.slice(0, 19).replace("T", " "), text]

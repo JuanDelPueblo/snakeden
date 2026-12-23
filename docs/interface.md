@@ -51,7 +51,7 @@ A device hears "Resolved: " and the title when an alert is over. Where that soun
 - `load(path)` reads what isn't part of the live state, such as older operations.
 - `send(path, body)` is for everything else. It throws a `Problem` with a sentence for people.
 
-When the reply is an operation, a toast tells how it ended, whatever screen the person is on. Only the page of the app, VM or machine itself and the list of automations show the result in its place. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `StateCard` or `OperationProgress` to show the steps, and disable the buttons meanwhile. `describeChange(operation)` says how a change ended, in the same words everywhere.
+When the reply is an operation, a toast tells how it ended, whatever screen the person is on. Only the page of the app, VM or machine itself, the list of automations and the form of one show the result in its place. `useRunningOperation(id)` returns the change that is being made to something now. Give it to `StateCard` or `OperationProgress` to show the steps, and disable the buttons meanwhile. `describeChange(operation)` says how a change ended, in the same words everywhere.
 
 ## Choose a component
 
@@ -183,6 +183,14 @@ The service worker never touches `/api`. The last known state is in the browser'
 Use `recall` and `remember` from `src/web/storage.ts` for anything else that the browser should keep. They never throw, although the browser can be out of space or refuse to store anything.
 
 While developing, the service worker runs but keeps nothing. Use `bun run build` and `bun start` to try the app offline.
+
+## The demo
+
+`bun run build:demo` writes the whole app to `dist-demo` as a page without a server. It has the pretend homelab, and everything in it can be clicked and changed. Any web host can serve the folder at any address, also in a frame that allows only scripts. The page asks no other host, and a new visit starts anew.
+
+It runs the real den, not a copy: `src/demo/platform` stands in for the parts of Bun and Node that a browser doesn't have, and `src/demo/page.ts` leads the requests of the app to the den in the page and keeps its address there. When the den begins to use another part of Bun or Node, the build names it, and `scripts/build-demo.ts` needs something in its place. The line above the app has what nobody can do in the app itself, such as taking a server offline. That comes from `src/drivers/sample/trouble.ts`, for tests as well.
+
+The build gets the pictures of the apps from their host. Without a connection, the demo shows letters. No other build has any of this. `e2e/demo.spec.ts` clicks through the built page.
 
 ## Tests in a browser
 

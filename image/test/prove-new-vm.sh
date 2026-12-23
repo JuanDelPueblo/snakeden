@@ -91,8 +91,9 @@ image="$(on docker inspect --format '{{.Config.Image}}' notes-db-1)"
 usage() {
   on 'nohup sh -c "vmstat 20 2 | tail -1 > /run/vmstat & top -b -d 20 -n 2 -p $(pgrep -x qemu-kvm) | tail -1 > /run/top" > /dev/null 2>&1 &'
   agent usage > "$answers/usage-$1.json"
-  on 'sleep 22; set -x; cat /run/vmstat /run/top; free -b; docker stats --no-stream; grep -E "^(size|c_min|c_max) " /proc/spl/kstat/zfs/arcstats
+  on 'sleep 22; set -x; cat /run/vmstat /run/top; free -b; docker stats --no-stream; grep -E "^(size|c_min|c_max|dnode_size|dbuf_size|bonus_size|scatter_data_size) " /proc/spl/kstat/zfs/arcstats /proc/spl/kstat/zfs/abdstats | cut -d: -f2
     grep -E "^Pss_(Anon|Shmem)" "/proc/$(pgrep -x qemu-kvm)/smaps_rollup"' > "$answers/system-$1.txt" 2>&1
+  on 'grep -E "^(MemTotal|MemAvailable|SReclaimable|SUnreclaim)" /proc/meminfo' >> "$answers/system-$1.txt"
   jq -c . "$answers/usage-$1.json"; cat "$answers/system-$1.txt"
 }
 # number NAME FILTER: from what the agent has said.
@@ -107,7 +108,7 @@ within "What the idle virtual machine keeps busy" "$(number idle '.vms[0].cores'
 # next time. The same in the virtual machine, whose files are inside its memory anyway.
 on "docker run --detach --name busy --label com.docker.compose.project=busy --shm-size 400m --entrypoint sh $image \
   -c 'head -c 300000000 /dev/zero > /dev/shm/x; head -c 200000000 /dev/zero > /tmp/x; while :; do :; done'"
-in_guest 'head -c 500000000 /dev/zero > /dev/shm/x; nohup sh -c "while :; do :; done" > /dev/null 2>&1 & echo $! > busy'
+in_guest 'head -c 300000000 /dev/zero > /dev/shm/x; nohup sh -c "while :; do :; done" > /dev/null 2>&1 & echo $! > busy'
 sleep 10
 usage busy
 app="$(number busy '.apps[] | select(.app == "busy")')"
@@ -117,9 +118,9 @@ within "What the virtual machine keeps busy" "$(number busy '.vms[0].cores')" 0.
 within "What top says about it" "$(on cat /run/top | awk '{ print $9 / 100 }')" 0.85 1.4
 shown="$(awk '/^Pss_/ { sum += $2 * 1024 } END { printf "%d", sum }' "$answers/system-busy.txt")"
 within "The memory of the virtual machine" "$(number busy '.vms[0].memoryBytes')" "$((shown - 50000000))" "$((shown + 50000000))"
-within "The memory of the virtual machine" "$shown" 500000000 2300000000
-# vmstat: 13 user, 14 system, 15 idle, 16 waiting, 17 taken by others.
-within "What the machine keeps busy" "$(number busy .machine.cores)" $(on cat /run/vmstat | awk -v t="$(number busy .machine.threads)" '{ busy = t * ($13 + $14) / 100; print busy - 0.3, busy + 0.3 }')
+within "The memory of the virtual machine" "$shown" 300000000 2300000000
+# vmstat: 15 idle, 16 waiting, 17 taken by others. The rest is work, also what it names on its own for virtual machines.
+within "What the machine keeps busy" "$(number busy .machine.cores)" $(on cat /run/vmstat | awk -v t="$(number busy .machine.threads)" '{ busy = t * (100 - $15 - $16 - $17) / 100; print busy - 0.3, busy + 0.3 }')
 [ "$(number busy .machine.threads)" = "$(on nproc)" ] || fail "The machine has another number of threads"
 result "One full thread in a container and in a virtual machine" "$(jq .cores <<< "$app") and $(number busy '.vms[0].cores') of the $(number busy .machine.cores) that are busy"
 result "300 MB in a container, and a virtual machine of 2 GiB" "$(jq .memoryBytes <<< "$app") and $(number busy '.vms[0].memoryBytes') bytes"
@@ -128,18 +129,29 @@ cache() { awk '$1 == "size" { print $3 }' "$answers/system-$1.txt"; }
 used_by_linux() { awk '/^Mem:/ { print $2 - $7 }' "$answers/system-$1.txt"; }
 on 'head -c 2500M /dev/urandom > /mnt/tank/notes/large; sync; cat /mnt/tank/notes/large > /dev/null'
 usage large
-on 'echo 400000000 > /sys/module/zfs/parameters/zfs_arc_max
+on 'echo 400000000 > /sys/module/zfs/parameters/zfs_arc_max; echo 2 > /proc/sys/vm/drop_caches
   for _ in $(seq 60); do [ "$(awk "\$1 == \"size\" { print \$3 }" /proc/spl/kstat/zfs/arcstats)" -gt 600000000 ] || break; sleep 2; done'
 usage small
 fallen="$(($(cache large) - $(cache small)))"
 within "What the cache of ZFS has given back" "$fallen" 500000000 9000000000
 within "What Linux counts less" "$(($(used_by_linux large) - $(used_by_linux small)))" "$((fallen / 2))" 9000000000
 large="$(number large .machine.memory.usedBytes)" small="$(number small .machine.memory.usedBytes)"
-within "What the agent counts less" "$((large - small))" -300000000 300000000
+# Rather a little too much than too little.
+within "What the agent counts less" "$((large - small))" -150000000 400000000
 within "All parts together" "$(jq '[.apps[], .vms[]] | map(.memoryBytes) | add' "$answers/usage-small.json")" 1 "$small"
 result "The machine uses $((small / 1000000)) MB" "and $((large / 1000000)) MB while the cache of ZFS is $((fallen / 1000000)) MB larger"
 on /usr/libexec/snakeden/limit-zfs-memory
-on 'docker rm --force busy; rm /mnt/tank/notes/large'
+# What ZFS knows about very many small files is in its cache too, in lists that Linux may count as free by itself.
+on 'echo 1500000000 > /sys/module/zfs/parameters/zfs_arc_dnode_limit; mkdir /mnt/tank/notes/many; cd /mnt/tank/notes/many
+  for folder in $(seq 100); do mkdir "$folder"; (cd "$folder"; seq 4000 | split -l 1 -a 3 -); done; sync'
+usage many
+known="$(awk '$1 == "dnode_size" { print $3 }' "$answers/system-many.txt")"
+within "What ZFS knows about the small files" "$known" 250000000 1500000000
+many="$(number many .machine.memory.usedBytes)"
+# Never too little, and at worst what Linux says itself.
+within "What the agent counts more" "$((many - small))" -100000000 "$(($(used_by_linux many) - $(used_by_linux small) + 50000000))"
+result "With 400,000 small files, of which ZFS holds $((known / 1000000)) MB" "the machine uses $((many / 1000000)) MB, and $(($(used_by_linux many) / 1000000)) MB for Linux"
+on 'docker rm --force busy; rm -r /mnt/tank/notes/large /mnt/tank/notes/many; echo 0 > /sys/module/zfs/parameters/zfs_arc_dnode_limit'
 in_guest 'kill "$(cat busy)"; rm busy /dev/shm/x'
 
 say "A snapshot, and a larger disk"

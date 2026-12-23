@@ -8,6 +8,7 @@ import {
 import { type ReactNode, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "wouter";
 import type { App, Machine } from "@/core/types.ts";
+import { AutomationsCard } from "@/features/automations/app-card.tsx";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import { Fact } from "@/web/components/facts.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
@@ -174,6 +175,7 @@ function AppPage({ app }: { app: App }) {
             <RecentChanges kind="app" id={app.id} />
             {/* Nothing can be changed on a machine that is off. */}
             {!isOffline && <EarlierCard app={app} />}
+            <AutomationsCard app={app} />
             <BackupsCard app={app} />
             {!isOffline && (
               <RemoveCard app={app} machine={machine?.name ?? app.machineId} />

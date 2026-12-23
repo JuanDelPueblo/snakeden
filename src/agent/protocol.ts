@@ -475,8 +475,8 @@ const pool = object({
       volume: optional(text(500)),
       /** The dataset that is all of this, such as "tank/photos". */
       folder: optional(text(500)),
-      /** Unset for apps and files. */
-      kind: optional(oneOf("snapshots", "vms")),
+      /** Unset for files, and for whatever nobody can name. */
+      kind: optional(oneOf("apps", "vms", "snapshots", "system", "reserved")),
     }),
     200,
   ),
@@ -613,6 +613,8 @@ const appReport = object({
         source: optional(source),
         /** Set for one that builds an image. */
         builds: optional(object({ image: localImage, ...sourceFields })),
+        /** It never runs by itself, whatever its schedule says. */
+        isOff: optional(oneOfTrue),
       }),
     ),
   }),
@@ -686,6 +688,7 @@ const appReport = object({
     ),
   ),
   jobProblems: optional(list(object({ job: service, text: sentences }), 100)),
+  jobsSince: optional(list(object({ job: service, at: date }), 100)),
 });
 /** What the engine says about one app, as it travels. */
 export type ReportedApp = ReturnType<typeof appReport>;
@@ -706,6 +709,11 @@ const apps = object({
   apps: list(appReport, 300),
   /** When automations run next. */
   nextRuns: list(object({ app: appName, job: service, at: date }), 500),
+  /**
+   * Set when it knows automations that run a command in a part of an app or are turned off, and takes
+   * over changes of automations while the app runs. The time zone is that of all schedules.
+   */
+  automations: optional(object({ timeZone: text(100) })),
 });
 export type AppsState = ReturnType<typeof apps>;
 export const parseApps = apps;

@@ -1,27 +1,16 @@
-import { traefikFile } from "../../config/app.ts";
-import { checkApp } from "../../config/check-app.ts";
 import { readEncryptedValues } from "../../config/sops.ts";
-import { readTraefik } from "../../config/traefik.ts";
-import { whyTooClose } from "../../core/below-den.ts";
-import { contentId } from "../../core/content-id.ts";
 import type { Den } from "../../core/den.ts";
-import {
-  changedInGit,
-  moreChanges,
-  type NewVersion,
-  Problem,
-  type Progress,
-} from "../../core/drivers.ts";
+import { changedInGit, moreChanges, Problem } from "../../core/drivers.ts";
 import { type Api, readBody, textField } from "../../core/http.ts";
 import { type AccessInfo, readAccess } from "./access.ts";
+import { keepsRunning } from "./keeps-running.ts";
 import {
-  isCompose,
-  isEncrypted,
-  isValues,
-  placeOf,
-  ownFiles,
-} from "./settings-files.ts";
-import { changedImages, findMistakes } from "./compose-check.ts";
+  checkNewFiles,
+  findAppInGit,
+  readTexts,
+  saveNewFiles,
+} from "./save-files.ts";
+import { isEncrypted, isValues } from "./settings-files.ts";
 
 /** One file behind an app, as the page of its settings gets it. */
 export type SettingsFile = {
@@ -47,7 +36,6 @@ export type AppSettings = {
   access?: AccessInfo;
 };
 
-const timeoutMs = 60 * 60_000;
 const longestText = 200_000;
 /** All of them go to the machine in one message, in which strange characters take more room. */
 const longestSecrets = 64 * 1024;
@@ -59,56 +47,18 @@ export const settingsWords = (name: string) => ({
 });
 
 /** Reads and changes the files in Git that an app is made from. */
-export function settingsApi({ state, operations }: Den): Api {
-  function findApp(id: string) {
-    const found = state.find("apps", id);
-    if (!found) throw new Problem("This app doesn't exist anymore.", 404);
-    const { entry: app, driver } = found;
-    const git = state.findFiles(app);
-    if (!git) {
-      throw new Problem(
-        `The settings of ${app.name} can't be changed here.`,
-        409,
-      );
-    }
-    const files = git.files.toSorted(
-      (a, b) =>
-        placeOf(a.file) - placeOf(b.file) || a.file.localeCompare(b.file),
-    );
-    return { app, driver, git: { ...git, files } };
-  }
-
-  type Git = ReturnType<typeof findApp>["git"];
-  /** Those that are text. A picture or a long list isn't something to change here. */
-  async function readFiles({ files, driver }: Git) {
-    const read = files.filter(({ file }) => !isEncrypted(file));
-    const found = await Promise.all(
-      read.map(({ file }) =>
-        driver
-          .readFiles([file])
-          .then(([one]) => one)
-          .catch((error: unknown) => {
-            const isOwn = ownFiles.length > placeOf(file);
-            if (error instanceof Problem && error.status === 409 && !isOwn) {
-              return undefined;
-            }
-            throw error;
-          }),
-      ),
-    );
-    return found.flatMap((one) => one ?? []);
-  }
-
+export function settingsApi(den: Den): Api {
+  const { state } = den;
   return {
     "/api/apps/settings": {
       async GET(request) {
         const id = new URL(request.url).searchParams.get("id") ?? "";
-        const { app, driver, git } = findApp(id);
+        const { app, driver, git } = findAppInGit(state, id);
         // New settings install whatever else Git has, so the page needs to know about that.
         void driver.checkFiles(id);
         const values = git.files.find(({ file }) => isValues(file));
         const [found, [encrypted], access] = await Promise.all([
-          readFiles(git),
+          readTexts(git),
           values ? git.driver.readFiles([values.file]) : [],
           // The other settings don't need it.
           readAccess(app, git.driver).catch(() => undefined),
@@ -133,7 +83,8 @@ export function settingsApi({ state, operations }: Den): Api {
 
       async POST(request) {
         const body = await readBody(request);
-        const { app, driver, git } = findApp(textField(body, "id"));
+        const found = findAppInGit(state, textField(body, "id"));
+        const { app, driver, git } = found;
         const secrets = readSecrets(body.secrets);
         const changes = readChanges(body.files, secrets.length > 0);
         for (const { file } of changes) {
@@ -159,7 +110,7 @@ export function settingsApi({ state, operations }: Den): Api {
 
         const values = git.files.find(({ file }) => isValues(file));
         const before = [
-          ...(await readFiles(git)),
+          ...(await readTexts(git)),
           // Its names tell whether every variable has a value.
           ...(values ? await git.driver.readFiles([values.file]) : []),
         ];
@@ -182,116 +133,28 @@ export function settingsApi({ state, operations }: Den): Api {
           if (change && change.seen !== one.version) throw changedInGit();
           return { file: one.file, text: change?.text ?? one.text };
         });
-        const [mistake] = findMistakes(
-          after.filter(isCompose),
-          before.filter(isCompose),
-        );
-        if (mistake) {
-          const place = mistake.line ? `Line ${mistake.line}: ` : "";
-          throw new Problem(place + mistake.text, 422);
-        }
-        const [problem] = findProblems(app.id, git.files, after, before);
-        if (problem) throw new Problem(problem, 422);
-        const known = hostsIn(before);
-        const tooClose = whyTooClose(
-          state.read().dens,
-          hostsIn(after).filter((host) => !known.includes(host)),
-        );
-        if (tooClose) throw new Problem(tooClose, 422);
-        const files = changes.filter(
-          ({ text, seen }) => contentId(text) !== seen,
-        );
-        if (files.length === 0) {
-          throw new Problem("Git has exactly these settings already.", 409);
-        }
-
+        checkNewFiles(den, found, { before, after });
         const words = settingsWords(app.name);
-        const images = changedImages(
-          after.filter(isCompose),
-          before.filter(isCompose),
+        const isCalm = keepsRunning(
+          app,
+          changes.map(({ file, text }) => ({
+            path: file,
+            before: before.find((one) => one.file === file)?.text ?? "",
+            after: text,
+          })),
+          secrets,
         );
-        /** Known once Git has the settings. */
-        let id = "";
-        const install = (progress: Progress): NewVersion => ({
-          files: files.map(({ file }) => file),
-          images,
-          undeployed: git.undeployed,
-          settings: {
-            contents: Object.fromEntries(
-              files.map(({ file, text }) => [file, contentId(text)]),
-            ),
-            findIn: async (commit) =>
-              id === "" ? undefined : git.driver.findSettings(id, commit),
-          },
-          accept: async (replaces) => {
-            id = await git.driver.saveSettings(
-              // A name can come from a label, and this has to stay one line.
-              {
-                files,
-                message: words.title.replace(/\s+/g, " "),
-                images,
-                replaces,
-              },
-              progress,
-            );
-          },
-          arrived: () => git.driver.updateArrived(id),
-        });
-        const operation = operations.start(
-          {
-            ...words,
-            target: { kind: "app", id: app.id, name: app.name },
-            timeoutMs,
-          },
-          (progress) =>
-            driver.changeApp(app.id, "update", progress, install(progress)),
+        const operation = saveNewFiles(
+          den,
+          found,
+          { before, after, changes },
+          words,
+          isCalm ? { leavesStopped: true } : {},
         );
         return Response.json(operation);
       },
     },
   };
-}
-
-type Text = { file: string; text: string };
-
-/** The addresses that Traefik leads to the app. */
-const hostsIn = (files: Text[]) =>
-  files.flatMap(({ file, text }) => {
-    if (!file.endsWith(`/${traefikFile}`)) return [];
-    const read = readTraefik(text);
-    return "traefik" in read
-      ? read.traefik.routers.flatMap(({ hosts }) => hosts)
-      : [];
-  });
-
-/**
- * What the machine would refuse. Something that was wrong before doesn't count, because the app runs with
- * it. Files that nobody can read here are empty for the checks.
- */
-function findProblems(
-  appId: string,
-  all: { file: string }[],
-  after: Text[],
-  before: Text[],
-): string[] {
-  const check = (texts: Text[]) => {
-    const pathOf = (file: string) =>
-      file.replace(/^[^:]*:/, "").slice(appId.length + 1);
-    const files = new Map([
-      ...all.map(({ file }) => [pathOf(file), ""] as const),
-      ...texts.map(({ file, text }) => [pathOf(file), text] as const),
-    ]);
-    return checkApp(appId, files).flatMap(({ level, file, line, text }) => {
-      const name = file.slice(appId.length + 1);
-      // The den hasn't read these, so the machine checks them.
-      if (level !== "error" || name.startsWith("secrets/")) return [];
-      return { text, place: line ? `${name}, line ${line}` : name };
-    });
-  };
-  const known = new Set(check(before).map(({ text }) => text));
-  return check(after)
-    .filter(({ text }) => !known.has(text))
-    .map(({ place, text }) => `${place}: ${text}`);
 }
 
 function readSecrets(value: unknown): { name: string; value: string }[] {

@@ -245,6 +245,8 @@ export type App = {
   earlier?: EarlierState[];
   /** Whether it can be taken off its machine here. */
   canRemove?: true;
+  /** Set when its machine can take over changes of its automations. The time zone is that of schedules. */
+  automations?: { timeZone: string };
 };
 
 /** An app as it was right before it changed. */
@@ -418,8 +420,8 @@ export type Pool = {
     vmId?: string;
     /** For a folder that is shared. */
     shareId?: string;
-    /** Unset for apps and files. */
-    kind?: "snapshots" | "vms";
+    /** Unset for files, and for whatever nobody can name. */
+    kind?: "apps" | "vms" | "snapshots" | "system" | "reserved";
   }[];
 };
 
@@ -647,6 +649,10 @@ export type Automation = {
     /** The version that was built last. */
     newest?: string;
   };
+  /** Since when it's there. A run from before belongs to another one with the same name. */
+  since?: string;
+  /** Somebody has turned it off, so it only runs when somebody asks. */
+  isOff?: true;
   /** Why nobody can tell whether there is something new. */
   problem?: string;
   /** Set when a run can be stopped, and when it leaves a log. */
@@ -717,7 +723,7 @@ export type Connection = {
   tokens?: TokenEnd[];
 };
 
-/** Everything that the browser shows live. The den sends whole keys, never parts of them. */
+/** Everything that the browser shows live. The den sends whole keys, but for `StateMessage.changed`. */
 export type DenState = {
   connections: Connection[];
   machines: Machine[];
@@ -737,6 +743,15 @@ export type DenState = {
   notifications: NotificationCount;
   profile: Profile;
   dens: Dens;
+};
+
+/** What a browser gets: first everything, and then the keys that have changed. */
+export type StateMessage = Partial<DenState> & {
+  /**
+   * Only the machines whose entries have changed, for lists that change every few seconds. It never comes
+   * together with the whole list.
+   */
+  changed?: Partial<Pick<DenState, "loads">>;
 };
 
 /** Which den this is, and what it knows about the other one. */

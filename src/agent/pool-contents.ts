@@ -86,7 +86,11 @@ export function poolContents(root: Dataset): Entry[] {
 
     const name = lastPart(dataset.id);
     const holdsApps = !inside && isAppFolder(dataset);
-    const own = inside ?? (holdsApps ? { label: "Other app data" } : choose());
+    const own =
+      inside ??
+      (holdsApps
+        ? { label: "Other app data", kind: "apps" as const }
+        : choose());
     function choose() {
       const passThrough =
         dataset === root || dataset.children.some(leadsToKnown);
@@ -107,17 +111,23 @@ export function poolContents(root: Dataset): Entry[] {
       const used = child.used;
       const reserved = Math.max(0, child.reservation - used);
       children += used + reserved;
-      add({ label: "Reserved space" }, reserved);
+      add({ label: "Reserved space", kind: "reserved" }, reserved);
       visit(
         child,
         holdsApps && child.type !== "VOLUME"
-          ? { label: lastPart(child.id), app: lastPart(child.id) }
+          ? {
+              ...{ label: lastPart(child.id), kind: "apps" },
+              app: lastPart(child.id),
+            }
           : own,
       );
     }
     // Those that belong to the system aren't in the tree, such as the one with all app images.
     const hidden = dataset.usedbychildren - children;
-    add({ label: "App images and system files" }, Math.max(0, hidden));
+    add(
+      { label: "App images and system files", kind: "system" },
+      Math.max(0, hidden),
+    );
   }
 
   visit(root, null);

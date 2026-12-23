@@ -8,6 +8,7 @@ import {
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { YAML } from "bun";
+import { run } from "../run.ts";
 import { readProject } from "./compose.ts";
 import { readEnv } from "./env-file.ts";
 import {
@@ -16,6 +17,7 @@ import {
   type ContainerName,
   type Docker,
   DockerError,
+  type ExecOptions,
   type Image,
   type LogLine,
   type Network,
@@ -324,6 +326,30 @@ export class FakeDocker implements Docker {
       return 137;
     }
     return this.codes.get(service) ?? 0;
+  }
+
+  /** Runs in a real shell, outside of any container. */
+  async exec(
+    { project = "", service }: Container,
+    { command, user, id, onLine }: ExecOptions,
+  ): Promise<number | undefined> {
+    this.calls.push(`exec ${project} ${service}${user ? ` as ${user}` : ""}`);
+    if (this.endless.has(command)) {
+      onLine("It goes on");
+      await new Promise<void>((resolve) => this.ends.set(id, resolve));
+      return 137;
+    }
+    const { code } = await run(["sh", "-c", command], { onLine });
+    return code;
+  }
+
+  /** Whether commands wait for something that not even SIGKILL ends. */
+  isStuck = false;
+
+  async endExec(id: string): Promise<boolean> {
+    this.calls.push(`end exec ${id}`);
+    if (!this.isStuck) this.ends.get(id)?.();
+    return !this.isStuck;
   }
 }
 

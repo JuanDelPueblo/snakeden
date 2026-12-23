@@ -75,8 +75,12 @@ test("a typical pool becomes a short list in which every byte counts once", () =
     kind ? [[label, kind]] : [],
   );
   expect(kinds).toEqual([
+    ["immich", "apps"],
+    ["jellyfin", "apps"],
     ["Disk of windows-disk", "vms"],
+    ["App images and system files", "system"],
     ["Snapshots", "snapshots"],
+    ["Other app data", "apps"],
     ["Disk of unused-disk", "vms"],
   ]);
   const list = contents(root);
@@ -125,6 +129,7 @@ test("space set aside for a folder is not called system files", () => {
     dataset("tank/media", { own: 10 * mb, reservation: 100 * mb }),
   ]);
   expect(contents(root)).toEqual({ "Reserved space": 90, Media: 10 });
+  expect(poolContents(root)[0]!.kind).toBe("reserved");
 });
 
 test("numbers that disagree during writes never add up to more than what is used", () => {
@@ -143,7 +148,7 @@ test("an app isn't mixed up with an entry of the same name", () => {
   ]);
   expect(poolContents(root)).toEqual([
     { label: "Media", bytes: 5 * mb, folder: "tank/media" },
-    { label: "Media", bytes: 2 * mb, app: "Media" },
+    { label: "Media", bytes: 2 * mb, kind: "apps", app: "Media" },
   ]);
 });
 
@@ -163,7 +168,7 @@ test("a disk of a VM, an app and a folder say which one they are", () => {
       ...{ label: "Disk of dev", kind: "vms", volume: "tank/vms/dev" },
       bytes: 30 * mb,
     },
-    { label: "wiki", bytes: 20 * mb, app: "wiki" },
+    { label: "wiki", bytes: 20 * mb, kind: "apps", app: "wiki" },
     { label: "Photos", bytes: 10 * mb, folder: "tank/photos" },
     { label: "Music", bytes: 5 * mb },
   ]);

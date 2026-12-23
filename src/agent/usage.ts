@@ -64,6 +64,7 @@ export class UsageReader {
   /** For somebody who asks once. A look now would cut the next one of the service short. */
   async readOnce(): Promise<UsageReport> {
     const { last } = this;
+    if (this.looking) return this.looking;
     return last && this.now() - last.at < oldMs ? last.usage : this.read();
   }
 
@@ -114,29 +115,27 @@ export class UsageReader {
       if (before === undefined || seconds <= 0) return undefined;
       return Math.max(0, sum - before) / seconds;
     };
-    const coresOf = (key: string, cpuSeconds: number): number | undefined => {
-      const cores = perSecond(key, cpuSeconds);
-      return cores === undefined ? undefined : round(cores, 0.01);
-    };
     const apps = new Map<string, UsageReport["apps"][number]>();
     for (const { key, app, found } of ofContainers) {
       // It has stopped a moment ago.
       if (!found) continue;
-      const cores = coresOf(key, found.cpuSeconds);
+      const cores = perSecond(key, found.cpuSeconds);
       const entry = apps.get(app) ?? { app, memoryBytes: 0 };
-      entry.memoryBytes += round(found.memoryBytes, 1e6);
-      if (cores !== undefined) {
-        entry.cores = round((entry.cores ?? 0) + cores, 0.01);
-      }
+      entry.memoryBytes += found.memoryBytes;
+      if (cores !== undefined) entry.cores = (entry.cores ?? 0) + cores;
       apps.set(app, entry);
     }
-    const runningVms = ofVms.flatMap(({ key, vm, found, cards }) => {
+    const vmsNow = ofVms.flatMap(({ key, vm, found, cards }) => {
       if (!found) return [];
-      const cores = coresOf(key, found.cpuSeconds);
-      const memoryBytes = round(found.memoryBytes, 1e6);
+      const cores = perSecond(key, found.cpuSeconds);
+      const { memoryBytes } = found;
       return [
         {
-          ...{ vm, ...(cores !== undefined && { cores }), memoryBytes },
+          ...rounded({
+            vm,
+            ...(cores !== undefined && { cores }),
+            memoryBytes,
+          }),
           ...(cards.length > 0 && {
             cards: cards.map(({ mac, received, sent }) => {
               const card = `${key} card ${mac}`;
@@ -155,22 +154,31 @@ export class UsageReader {
         },
       ];
     });
+    const parts = { apps: [...apps.values()].map(rounded), vms: vmsNow };
+    const all = [...parts.apps, ...parts.vms];
     // The parts are read a moment apart, and must not add up to more than the whole.
-    const parts = [...apps.values(), ...runningVms];
-    const partBytes = parts.reduce((sum, one) => sum + one.memoryBytes, 0);
-    const partCores = parts.reduce((sum, one) => sum + (one.cores ?? 0), 0);
+    const atLeast = rounded({
+      cores: all.reduce((sum, one) => sum + (one.cores ?? 0), 0),
+      memoryBytes: all.reduce((sum, one) => sum + one.memoryBytes, 0),
+    });
     const { threads, totalBytes } = machine;
-    const cores = coresOf("machine", machine.cpuSeconds);
-    const usedBytes = Math.max(round(machine.memoryBytes, 1e6), partBytes);
+    const cores = perSecond("machine", machine.cpuSeconds);
+    const whole = rounded({
+      ...(cores !== undefined && { cores: Math.max(cores, atLeast.cores) }),
+      memoryBytes: Math.max(machine.memoryBytes, atLeast.memoryBytes),
+    });
     const usage: UsageReport = {
       machine: {
         threads,
-        ...(cores !== undefined && {
-          cores: Math.min(threads, Math.max(cores, round(partCores, 0.01))),
+        ...(whole.cores !== undefined && {
+          cores: Math.min(threads, whole.cores),
         }),
-        memory: { usedBytes: Math.min(usedBytes, totalBytes), totalBytes },
+        memory: {
+          usedBytes: Math.min(whole.memoryBytes, totalBytes),
+          totalBytes,
+        },
       },
-      ...{ apps: [...apps.values()], vms: runningVms },
+      ...parts,
     };
     this.before = used;
     this.last = { at, usage };
@@ -180,21 +188,28 @@ export class UsageReader {
   private async readMachine(): Promise<
     Reading & { threads: number; totalBytes: number }
   > {
-    const [stat, memory, arc] = await Promise.all([
+    const [stat, memory, arc, buffers] = await Promise.all([
       this.readText("/proc/stat"),
       this.readText("/proc/meminfo"),
       // Only a machine with ZFS has it.
       this.readText("/proc/spl/kstat/zfs/arcstats").catch(() => ""),
+      this.readText("/proc/spl/kstat/zfs/abdstats").catch(() => ""),
     ]);
     // proc_stat(5): user, nice, system, idle, iowait, irq, softirq. The rest is in "user" already, or it
     // was taken by the machines that a rented one shares its processor with.
     const [user, nice, system, , , irq, softirq] = numbersAfter(stat, "cpu ");
     const kib = (name: string) => numbersAfter(memory, `${name}:`)[0]! * 1024;
     const totalBytes = kib("MemTotal");
-    // Linux doesn't know that ZFS gives its cache back, all but the least that it keeps.
+    // Linux doesn't know that ZFS gives its cache back, all but the least that it keeps. The large buffers
+    // are pages of their own. What is small, such as all about a file, is in lists of Linux, and those that
+    // can be shortened count as free already. Nobody says which these are, so as much as could be there
+    // stays: rather too much is in use than too little.
     const [, size = 0] = numbersAfter(arc, "size ");
     const [, least = 0] = numbersAfter(arc, "c_min ");
-    const freeable = Math.max(0, size - least);
+    const [, large = 0] = numbersAfter(buffers, "scatter_data_size ");
+    const small = Math.max(0, size - large);
+    const counted = Math.min(small, kib("SReclaimable"));
+    const freeable = Math.max(0, size - least - counted);
     return {
       cpuSeconds: (user! + nice! + system! + irq! + softirq!) / ticksPerSecond,
       memoryBytes: Math.max(0, totalBytes - kib("MemAvailable") - freeable),
@@ -344,8 +359,14 @@ function readStat(text: string): { ticks: number; startedAt: string } {
   };
 }
 
-/** Without digits that only make noise. */
-function round(value: number, step: number): number {
-  const steps = Math.round(value / step);
-  return step < 1 ? steps / Math.round(1 / step) : steps * step;
+/** Without digits that only make noise. Only at the end, because many small parts would all become nothing. */
+function rounded<T extends { cores?: number; memoryBytes: number }>(
+  needs: T,
+): T {
+  const { cores, memoryBytes } = needs;
+  return {
+    ...needs,
+    ...(cores !== undefined && { cores: Math.round(cores * 1000) / 1000 }),
+    memoryBytes: Math.round(memoryBytes / 1e6) * 1e6,
+  };
 }

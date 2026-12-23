@@ -217,11 +217,13 @@ Every ten seconds, the agent sends how many threads of the processor are busy an
 | App     | `cpu.stat` in the cgroup of each container | `memory.current` minus files and lists that Linux can drop at once                                        |
 | VM      | `/proc/<pid>/stat` of its process          | The memory of the process, without the files of the program. A VM keeps what it has used once             |
 
+A part of that cache, such as what ZFS knows about files, is in lists of Linux, and `MemAvailable` may count it as free already. Linux doesn't say how much of these lists belongs to ZFS. So the agent takes off only what surely isn't counted yet, and says too much rather than too little. With 400,000 small files on a pool, that was 1 GB of 9 GB, at most as much as Linux says itself.
+
 Docker lists the containers that run each time. For their cgroups, and for the process of each VM, the agent asks Docker and Incus only once, until they start again. Whatever belongs to no app and no VM of the machine is the share of the system, also a container that somebody has started by hand. The parts never add up to more than the machine.
 
-The den keeps the last values in memory and never in its database. In the live state they are in `loads`, apart from machines and apps, so an open browser gets a few kB every ten seconds and not all lists. An agent from before December 2026 only tells what each app needs.
+The den keeps the last values in memory and never in its database. In the live state they are in `loads`, apart from machines and apps. An open browser gets the news of five seconds together, and only the machines that have changed. With five machines that have twelve apps and a VM each, that makes 30 kB a minute, or 3 kB as they go over the line with gzip. An agent from before December 2026 only tells what each app needs.
 
-For a pool of ZFS, the report also says which entry of its contents is snapshots and which is the disk of a VM, an app or a dataset. The den compares that with the VMs, apps and shares of the machine, so the entry leads to the right page. An entry that belongs to none of them stays without a link.
+For a pool of ZFS, the report also says which entries of its contents belong to apps, VMs, snapshots, the system or space that is only reserved. The rest are files. An entry for an app, for the disk of a VM or for one dataset names it. The den compares that with the apps, VMs and shares of the machine, so the entry leads to the right page.
 
 ### Reports about the machine itself
 

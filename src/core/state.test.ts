@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Driver, ProposedUpdate } from "./drivers.ts";
 import { LiveState } from "./state.ts";
-import type { App, DenState, Pool, Vm } from "./types.ts";
+import type { App, DenState, Pool, StateMessage, Vm } from "./types.ts";
 
 const driver = (id: string): Driver => ({ id, name: id, run: async () => {} });
 const machine = { id: "home-server", name: "Home server" };
@@ -182,19 +182,32 @@ test("browsers get whole keys, once per burst and only when they changed", async
   expect(messages).toHaveLength(2);
 });
 
-test("how busy a machine is doesn't bring the machines and apps along", async () => {
-  const { state, messages } = setUp();
-  const loads = (cores: number) => [
-    { machineId: machine.id, cores, threads: 4, apps: [], vms: [] },
+test("how busy the machines are comes together, and only of those that changed", async () => {
+  const state = new LiveState([machine], [driver("one"), driver("two")], 300);
+  const messages: StateMessage[] = [];
+  state.subscribe((json) => messages.push(JSON.parse(json)));
+  const load = (machineId: string, cores: number) => [
+    { machineId, cores, threads: 4, apps: [], vms: [] },
   ];
-  state.report("one", { apps: [app("a")], loads: loads(1) });
+  state.report("one", { loads: load("a", 1) });
+  state.report("two", { loads: load("b", 1) });
   await afterBurst();
-  state.report("one", { loads: loads(2) });
-  await afterBurst();
-  expect(messages).toHaveLength(3);
-  expect(messages[2]?.loads).toEqual(loads(2));
-  expect(messages[2]).not.toHaveProperty("apps");
-  expect(messages[2]).not.toHaveProperty("machines");
+  const news = () => messages.filter((one) => one.loads ?? one.changed);
+  // Nothing else has changed, so there is nothing to hear yet.
+  expect(messages).toHaveLength(1);
+  await Bun.sleep(300);
+  // Two new machines, so the list comes whole.
+  expect(news()[1]).toEqual({ loads: [...load("a", 1), ...load("b", 1)] });
+  state.report("one", { loads: load("a", 2) });
+  state.report("one", { loads: load("a", 3) });
+  state.report("two", { loads: load("b", 1) });
+  await Bun.sleep(400);
+  expect(news()).toHaveLength(3);
+  expect(news()[2]).toEqual({ changed: { loads: load("a", 3) } });
+  // Whoever comes later gets everything at first.
+  const later: StateMessage[] = [];
+  state.subscribe((json) => later.push(JSON.parse(json)));
+  expect(later[0]!.loads).toEqual([...load("a", 3), ...load("b", 1)]);
 });
 
 test("a machine that goes offline keeps the values it had", () => {

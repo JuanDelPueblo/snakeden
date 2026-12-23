@@ -230,7 +230,7 @@ function Form({
                   list={list}
                   value={path}
                   required
-                  pattern="/mnt/[^/]+/.+"
+                  pattern="/mnt/[^\/]+/.+"
                   title="A folder on a pool, such as /mnt/tank/photos"
                   maxLength={300}
                   autoComplete="off"
