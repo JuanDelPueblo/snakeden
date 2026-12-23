@@ -133,19 +133,25 @@ test("looks at everything, and changes nothing", async () => {
 }, 20_000);
 
 test("runs an automation, stops it, and shows its log", async () => {
-  const { run } = await computer("change");
-  const job = "home-server/nextcloud/scan";
+  const { run, key } = await computer("change");
+  const job = "home-server/nextcloud/run.look-for-new-files";
   const running = run(["run", job]);
   for (;;) {
     const { out } = await run(["jobs"]);
-    if (/nextcloud\/scan\s+Running now/.test(out)) break;
+    if (/new-files\s+Running now/.test(out)) break;
     await Bun.sleep(20);
   }
   expect(await run(["run", job, "--stop"])).toMatchObject({ code: 0 });
   expect((await running).code).not.toBe(0);
   const { out } = await run(["jobs"]);
-  expect(out).toMatch(/nextcloud\/scan\s+Stopped/);
+  expect(out).toMatch(/new-files\s+Stopped/);
   expect((await run(["jobs", job])).out).toContain("Starting scan");
+  // To change what runs is only for the app itself.
+  const answer = await fetch(`${origin}/api/automations/remove`, {
+    ...{ method: "POST", body: JSON.stringify({ id: job }) },
+    headers: { origin, authorization: `Bearer ${key}` },
+  });
+  expect(answer.status).toBe(403);
 }, 20_000);
 
 test("makes changes, and the history says from where", async () => {

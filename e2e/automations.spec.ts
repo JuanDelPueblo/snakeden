@@ -107,11 +107,11 @@ test("an automation is added, tried, edited, turned off and removed", async ({
     .selectOption({ label: `${app} on Cloud server` });
   await field(page, "Name").fill(name);
   await field(page, "Command").fill("oops --all");
-  await expect(page.getByText("Every day at 04:00")).toBeVisible();
+  await expect(page.getByText("Every day at 4:00 AM")).toBeVisible();
   await field(page, "Repeat").selectOption("week");
   await field(page, "Day").selectOption("Sunday");
   await field(page, "Time").fill("05:30");
-  await expect(page.getByText("Every Sunday at 05:30")).toBeVisible();
+  await expect(page.getByText("Every Sunday at 5:30 AM")).toBeVisible();
   await expect(page.getByText(/Next run on Sunday|Next run to/)).toBeVisible();
   await page.getByRole("button", { name: "Changes in Git" }).click();
   await expect(page.getByText('command = "oops --all"').first()).toBeVisible();
@@ -135,7 +135,7 @@ test("an automation is added, tried, edited, turned off and removed", async ({
   const row = page
     .getByRole("listitem")
     .filter({ has: page.getByRole("heading", { name, exact: true }) });
-  await expect(row).toContainText("Runs on Sunday at 05:30");
+  await expect(row).toContainText(/Runs (on Sunday|tomorrow|today) at 5:30/);
   const more = row.getByRole("button", { name: `More for ${name}` });
   await more.click();
   await page.getByRole("menuitem", { name: "Turn off" }).click();

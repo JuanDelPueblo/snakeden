@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { AutomationLog } from "./features/automations/api.ts";
+import type { SavedAutomation } from "./features/automations/edit-api.ts";
 import {
   type Files,
   machineId,
@@ -164,6 +166,52 @@ describe.skipIf(!isWanted)("the whole system with a real Docker", () => {
     expect(
       await system.change("/api/automations/run", { id: automation!.id }),
     ).toMatchObject({ status: "succeeded" });
+  }, 120_000);
+
+  test("runs a new command in the app, ends all of it, and never restarts the app", async () => {
+    const container = () =>
+      docker([
+        ...["container", "ls", "--quiet", "--no-trunc", "--filter"],
+        `label=com.docker.compose.project=${app}`,
+      ]);
+    const before = container();
+    const id = `${appId}/run.look`;
+    const save = async (command: string, seen?: string) => {
+      const response = await system.post("/api/automations/save", {
+        ...(seen ? { id, seen } : { app: appId }),
+        ...{ name: "Look", when: { by: "hand" } },
+        work: { kind: "command", part: "web", user: "daemon", command },
+      });
+      const answer = (await response.json()) as SavedAutomation;
+      expect(response.status).toBe(200);
+      expect(await system.endOf(answer.id)).toMatchObject({
+        status: "succeeded",
+      });
+      return answer.seen;
+    };
+    const log = async () => {
+      const path = `/api/automations/log?id=${id}`;
+      const { lines } = await system.get<AutomationLog>(path);
+      return lines.map(({ text }) => text);
+    };
+    const seen = await save(
+      `whoami; printf '%s\\n' "$PASSWORD" | wc -l; exit 3`,
+    );
+    expect(await system.change("/api/automations/run", { id })).toMatchObject({
+      ...{ status: "failed", problem: "Exit code 3. The log says more." },
+    });
+    expect((await log()).map((text) => text.trim())).toEqual(["daemon", "1"]);
+
+    await save("sleep 9871 & echo waits; env -i sleep 9872", seen);
+    const run = await system.begin("/api/automations/run", { id });
+    while (!(await log()).includes("waits")) await Bun.sleep(100);
+    const processes = () => docker(["container", "top", before]);
+    expect(processes()).toContain("sleep 9872");
+    await system.post("/api/automations/stop", { id });
+    expect(await system.endOf(run)).toMatchObject({ status: "stopped" });
+    expect(processes()).not.toContain("sleep 987");
+    await system.change("/api/automations/remove", { id });
+    expect(container()).toBe(before);
   }, 120_000);
 
   test("takes a version back that ends again and again", async () => {

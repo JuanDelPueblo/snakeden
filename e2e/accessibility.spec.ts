@@ -36,6 +36,8 @@ const paths = [
   "/machines/add",
   "/machines/add?machine=backup-server",
   "/automations",
+  "/automations/add?app=home-server/immich",
+  "/automations/change?automation=cloud-server%2Flinkding%2Fbuild",
   "/config",
   "/activity",
   "/activity/history",
