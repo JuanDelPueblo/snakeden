@@ -52,6 +52,51 @@ test("btrfs is as full as it says itself", () => {
   expect(readBtrfs("ERROR: not a btrfs filesystem")).toBeUndefined();
 });
 
+/** From two real disks of 1 and 4 GB with copies of each other, when nothing more could be written. */
+const fullPair = `Overall:
+    Device size:\t\t        5368709120
+    Device allocated:\t\t        2145386496
+    Device unallocated:\t\t        3223322624
+    Device missing:\t\t                 0
+    Device slack:\t\t                 0
+    Used:\t\t\t        1593638912
+    Free (estimated):\t\t        1611661312\t(min: 1611661312)
+    Free (statfs, df):\t\t                 0
+    Data ratio:\t\t\t              2.00
+    Metadata ratio:\t\t              2.00
+    Global reserve:\t\t           5767168\t(used: 0)
+    Multiple profiles:\t\t                no
+
+Data,RAID1: Size:795869184, Used:795869184 (100.00%)
+   /dev/loop0\t 795869184
+   /dev/loop2\t 795869184
+
+Metadata,RAID1: Size:268435456, Used:933888 (0.35%)
+   /dev/loop0\t 268435456
+   /dev/loop2\t 268435456
+
+System,RAID1: Size:8388608, Used:16384 (0.20%)
+   /dev/loop0\t   8388608
+   /dev/loop2\t   8388608
+
+Unallocated:
+   /dev/loop0\t   1048576
+   /dev/loop2\t3222274048
+`;
+
+test("space that btrfs counts and can never use isn't free", async () => {
+  const full = { usedBytes: 2684354560, totalBytes: 2684354560 };
+  expect(readBtrfs(fullPair)).toEqual(full);
+  expect(isTight(full)).toBe(true);
+  // Also with an older btrfs that doesn't say what Linux thinks.
+  const older = fullPair.replace(/.*statfs.*\n/, "");
+  const run: Run = async ([program]) => ({
+    ...{ code: 0, error: "" },
+    out: program === "stat" ? "4096 655360 459416 0 btrfs\n" : older,
+  });
+  expect(await readSpace(run, "/x")).toEqual(full);
+});
+
 test("other file systems, and a btrfs that doesn't answer, are as full as Linux says", async () => {
   const asked: string[] = [];
   const runWith =
@@ -66,9 +111,10 @@ test("other file systems, and a btrfs that doesn't answer, are as full as Linux 
   expect(await readSpace(runWith("xfs", 0), "/x")).toEqual(plain);
   expect(asked).toEqual(["stat"]);
   expect(await readSpace(runWith("btrfs", 1), "/x")).toEqual(plain);
-  expect((await readSpace(runWith("btrfs", 0), "/x"))!.totalBytes).toBe(
-    200 * GiB,
-  );
+  // The smaller number counts.
+  expect(await readSpace(runWith("btrfs", 0), "/x")).toEqual({
+    ...{ usedBytes: 200 * GiB - 30 * 4096, totalBytes: 200 * GiB },
+  });
 });
 
 test("cleaning begins before the den warns, and goes on for a bit", () => {

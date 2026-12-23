@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { sleep } from "./connection.ts";
 import type { MachineApps } from "./machine-apps.ts";
 import {
@@ -39,7 +40,7 @@ export type Machine = {
   apps: Pick<
     MachineApps,
     | ("check" | "change" | "hold" | "seal" | "endingOf")
-    | ("stopJob" | "readJobLog" | "makeSpace")
+    | ("stopJob" | "readJobLog" | "makeSpace" | "canMakeSpace")
   >;
   own: Pick<
     OwnMachine,
@@ -336,6 +337,12 @@ export class Requests {
   private readonly own = new Map<string, OwnRequest & { stopsApps: boolean }>();
   /** Those that work on backups now. */
   private readonly backups = new Set<string>();
+  private isMakingSpace = false;
+  /** What was removed from a full disk, until there is room to write it down. */
+  private readonly unwritten: [
+    id: string,
+    about: Parameters<JobStore["record"]>[2],
+  ][] = [];
   private readonly turns = new Turns(mostAppsAtOnce);
   /** Something is changing that stops the apps. The answer lets them change again. */
   private held: Promise<() => void> | undefined;
@@ -564,13 +571,21 @@ export class Requests {
    */
   async settle(): Promise<void> {
     const { jobs, machine } = this.options;
+    /** On a full disk, the service starts all the same, and `watch` ends these when there is room. */
+    const end = (id: string, change: Parameters<typeof jobs.change>[1]) => {
+      try {
+        jobs.change(id, change);
+      } catch (error) {
+        console.error("Couldn't write down how a job ended:", error);
+      }
+    };
     for (const { id, status, app } of jobs.list()) {
       if (status !== "running") continue;
       const request = jobs.request(id);
       const kind = request?.kind;
       const isRestore = kind === "restore-files" || kind === "restore-machine";
       if (isRestore || isBackup(request)) {
-        jobs.change(id, { status: "failed", problem: wasStopped });
+        end(id, { status: "failed", problem: wasStopped });
         continue;
       }
       if (!isOwn(request) && !(app && changesAnApp(request))) {
@@ -584,15 +599,43 @@ export class Requests {
         const ending = isOwn(request)
           ? await machine.own.endingOf(request)
           : await machine.apps.endingOf(request, startedAt);
-        jobs.change(id, { ...ending, step: undefined });
+        end(id, { ...ending, step: undefined });
       } catch (error) {
-        jobs.change(id, { status: "failed", problem: problemOf(error) });
+        end(id, { status: "failed", problem: problemOf(error) });
       }
       this.mine.delete(id);
     }
     this.isSettled = true;
     this.added.resolve();
     this.started.resolve();
+  }
+
+  /**
+   * Removes what is old when the disk gets full. A disk that is full already has no room for a record, so
+   * this one is only written at the end. After a kill, the next look goes on.
+   */
+  async makeSpace(): Promise<void> {
+    const { jobs, machine } = this.options;
+    const id = randomUUID();
+    if (this.ending || this.isMakingSpace) return;
+    this.isMakingSpace = true;
+    try {
+      if (await machine.apps.canMakeSpace()) {
+        const startedAt = new Date().toISOString();
+        const note = await machine.apps.makeSpace(() => {});
+        const endedAt = new Date().toISOString();
+        if (note) this.unwritten.push([id, { startedAt, endedAt, note }]);
+      }
+    } finally {
+      this.isMakingSpace = false;
+      // What didn't fit before may fit now.
+      while (this.unwritten.length > 0) {
+        const [id, about] = this.unwritten[0]!;
+        jobs.record(id, { kind: "make-space" }, about);
+        this.unwritten.shift();
+      }
+      this.added.resolve();
+    }
   }
 
   listen(listener: (job: Job) => void): () => void {

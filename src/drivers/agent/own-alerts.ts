@@ -1,6 +1,7 @@
 import type { OwnState, Report } from "../../agent/protocol.ts";
 import { registryTodo } from "../../agent/token-ends.ts";
 import { aboutTokenEnd } from "../../config/token-end.ts";
+import { upperFirst } from "../../core/change-words.ts";
 import type { Alert, Level, Pool } from "../../core/types.ts";
 import { vmIdOf } from "./own.ts";
 
@@ -9,6 +10,8 @@ export type Found = Omit<Alert, "id" | "source" | "machineId" | "since"> & {
   key: string;
   since?: string;
 };
+
+const together = new Intl.ListFormat("en-GB", { type: "conjunction" });
 
 /** What a disk or ZFS has said once counts for this long, because nobody says when it's over. */
 const newsMs = 24 * 60 * 60 * 1000;
@@ -23,6 +26,7 @@ export function aboutMachine(
 ): Found[] {
   return [
     ...aboutUps(name, own.ups),
+    ...aboutComeback(name, own.comeback),
     ...aboutShares(name, own),
     ...own.snapshots.flatMap(({ dataset, schedule, problem }) =>
       problem && !isOnMissing(dataset, own)
@@ -42,6 +46,13 @@ export function aboutMachine(
       const title = `${found.title} on ${name}`;
       return { ...found, title, key: `token/${one.name}` };
     }),
+    ...(own.untestedDisks ?? []).map(({ id: diskId, name: disk, problem }) => ({
+      key: `untested/${diskId}`,
+      level: "warning" as const,
+      ...{ isAboutStorage: true, diskId },
+      title: `Disk ${disk} in ${name} hasn't tested itself for long`,
+      text: problem ?? "Start a test on the page of the machine.",
+    })),
     ...aboutVms(id, name, own.vms),
     ...aboutNews(id, name, own.news, report, pools, now),
   ];
@@ -85,6 +96,41 @@ function aboutUps(machine: string, ups: OwnState["ups"]): Found[] {
     });
   }
   return found;
+}
+
+/** Says once after an outage what became of everything. The machine leaves it out after a day. */
+function aboutComeback(
+  machine: string,
+  comeback: OwnState["comeback"],
+): Found[] {
+  if (!comeback) return [];
+  const { at, cause, apps, vms, missingApps, missingVms } = comeback;
+  const why =
+    cause === "battery"
+      ? "It had shut down because its UPS was almost empty."
+      : "It had gone off without shutting down, for example because of a power cut.";
+  const missing = [...missingApps, ...missingVms.map((vm) => `the VM ${vm}`)];
+  const count = (number: number, one: string) =>
+    number === 0 ? [] : `${number} ${number === 1 ? one : `${one}s`}`;
+  const running = [count(apps, "app"), count(vms, "VM")].flat().join(" and ");
+  if (missing.length > 0) {
+    return [
+      {
+        ...{ key: `comeback/${at}`, level: "warning", since: at },
+        title: `Not everything on ${machine} came back after an outage`,
+        text: `${why} ${upperFirst(together.format(missing))} ${missing.length === 1 ? "doesn't" : "don't"} run.`,
+      },
+    ];
+  }
+  return [
+    {
+      ...{ key: `comeback/${at}`, level: "info", since: at },
+      title: `${machine} is back after an outage`,
+      text: [why, running && `Everything runs again: ${running}.`]
+        .filter(Boolean)
+        .join(" "),
+    },
+  ];
 }
 
 /** Whatever is on a pool that is missing has the same cause, and the pool has an alert already. */

@@ -19,14 +19,16 @@ export async function readSpace(
     { timeoutMs: 5_000 },
   );
   const [size, blocks, free, available, type] = out.trim().split(" ");
+  const isKnown = Number(blocks) > 0;
   if (type === "btrfs") {
     const own = await run(["btrfs", "filesystem", "usage", "-b", path], {
       timeoutMs: 10_000,
     }).catch(() => undefined);
-    const usage = own?.code === 0 ? readBtrfs(own.out) : undefined;
+    const most = isKnown ? Number(available) * Number(size) : Infinity;
+    const usage = own?.code === 0 ? readBtrfs(own.out, most) : undefined;
     if (usage) return usage;
   }
-  if (!(Number(blocks) > 0)) return undefined;
+  if (!isKnown) return undefined;
   const used = Number(blocks) - Number(free);
   // As df does it: what is kept for root is neither used nor available.
   return {
@@ -37,13 +39,19 @@ export async function readSpace(
 
 /**
  * What `btrfs filesystem usage -b` says. Linux itself only gives a guess for btrfs, and that knows nothing
- * of the records of the file system, which have a part of the disk for themselves.
+ * of the records of the file system, which have a part of the disk for themselves. But btrfs counts space
+ * that it can never use, for example when two disks with copies of each other differ in size. So the
+ * smaller number is right, and `most` is the one of Linux.
  */
-export function readBtrfs(text: string): Usage | undefined {
+export function readBtrfs(text: string, most = Infinity): Usage | undefined {
   const number = (pattern: RegExp) => Number(pattern.exec(text)?.[1] ?? NaN);
   const size = number(/Device size:\s+(\d+)/);
   const copies = number(/Data ratio:\s+([\d.]+)/);
-  const files = number(/Free \(estimated\):\s+(\d+)/);
+  const linux = number(/Free \(statfs, df\):\s+(\d+)/);
+  const files = Math.min(
+    ...[number(/Free \(estimated\):\s+(\d+)/), most],
+    ...(Number.isNaN(linux) ? [] : [linux]),
+  );
   const [, kept, used] = /^Metadata,.*Size:(\d+), Used:(\d+)/m.exec(text) ?? [];
   const recordRoom =
     Number(kept) -

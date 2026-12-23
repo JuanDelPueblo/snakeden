@@ -153,7 +153,7 @@ if (command === "join") {
   process.exit(await join(address, secret, { store, service }));
 }
 /** Its pools, VMs and UPS only exist in memory. A test changes them through a file. */
-const home = new TestMachine(inFolder("pretend"));
+const home = new TestMachine(process.env.PRETEND_AT ?? inFolder("pretend"));
 home.addPool("tank", {
   "tank/photos": {},
   "tank/vms": {},
@@ -203,7 +203,8 @@ await runAgent(
       // The test starts it again.
       async restart() {
         system.restart();
-        process.exit(0);
+        // As systemd does it before the machine goes off.
+        stopping.abort();
       },
       replaceProgram: async () => {},
       leave: async () => {},
@@ -231,9 +232,11 @@ await runAgent(
         ...(isMoved && { run: runGit }),
         ...{ machine, repo: gitAt ? repo : { url: repoUrl }, root: folder },
         ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, ...options },
-        readSpace: async () => ({
-          usedBytes: existsSync(inFolder("disk-is-full")) ? 99e9 : 10e9,
-          totalBytes: 100e9,
+        ...(process.env.REAL_SPACE === undefined && {
+          readSpace: async () => ({
+            usedBytes: existsSync(inFolder("disk-is-full")) ? 99e9 : 10e9,
+            totalBytes: 100e9,
+          }),
         }),
       }),
     makeBackups: (_, files, engine) =>
@@ -274,6 +277,7 @@ await runAgent(
       connection: { firstWaitMs: 50, longestWaitMs: 100, refusedMs: 300 },
       apps: { tellMs: 20, ...(projectsAt && { watchMs: 200 }) },
       ...{ usageMs: 200, disksMs: 50, holdMs: 100, spaceMs: 100 },
+      comeback: { everyMs: 50, patienceMs: 5_000 },
       dns: {
         ...{
           everyMs: 100,

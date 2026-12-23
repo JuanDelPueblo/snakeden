@@ -1134,6 +1134,8 @@ class Engine implements AppEngine {
       if (!this.busy.has(app) && !this.isHeld) await removeImages(app);
     }
     step("Removing old snapshots");
+    // Otherwise a snapshot would go for the space that the images are just giving back.
+    await this.volumes.settle(this.layout.root);
     while (!this.isHeld && (await this.isTight(true))) {
       const [oldest] = this.spareSnapshots();
       if (!oldest) break;

@@ -65,6 +65,7 @@ beforeEach(() => {
         return `${request.app} is new`;
       },
       hold: async () => () => {},
+      canMakeSpace: async () => true,
       makeSpace: async () => "2 old images",
       seal: async ({ values }) => ({ text: `${values[0]!.name}=ENC[]` }),
       endingOf: async ({ app }) =>
@@ -194,6 +195,49 @@ test("the end of a job comes after the report that shows its effect, unless that
   await stuck.requests.receive("two", update, fresh);
   await runJob("two", { jobs, machine });
   await until(() => stuck.last("two")?.status === "succeeded");
+});
+
+test("a full disk is cleaned without a record, which comes when there is room", async () => {
+  let isFull = true;
+  const record = spyOn(jobs, "record");
+  const real = JobStore.prototype.record.bind(jobs);
+  record.mockImplementation((...given) => {
+    if (isFull) throw new Error("ENOSPC: no space left on device");
+    real(...given);
+  });
+  let cleaned = 0;
+  machine.apps.canMakeSpace = async () => cleaned === 0;
+  machine.apps.makeSpace = async (step) => {
+    step("Removing old images");
+    cleaned++;
+    return "3 old snapshots";
+  };
+  const { requests, told } = service();
+  await expect(requests.makeSpace()).rejects.toThrow("ENOSPC");
+  expect(cleaned).toBe(1);
+  expect(jobs.list()).toEqual([]);
+  isFull = false;
+  await requests.makeSpace();
+  await requests.makeSpace();
+  expect(cleaned).toBe(1);
+  expect(jobs.list()).toMatchObject([
+    { kind: "make-space", status: "succeeded", note: "3 old snapshots" },
+  ]);
+  await until(() => told.some(({ kind }) => kind === "make-space"));
+});
+
+test("the service starts although it can't write down what was interrupted", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  jobs.add("one", { kind: "back-up", target: "drive" }, true);
+  const change = spyOn(jobs, "change").mockImplementation(() => {
+    throw new Error("ENOSPC: no space left on device");
+  });
+  const { requests, last } = service();
+  await requests.settle();
+  change.mockRestore();
+  // It ends as soon as there is room.
+  await until(() => last("one")?.status === "failed");
+  log.mockRestore();
 });
 
 test("does nothing twice", async () => {

@@ -166,7 +166,7 @@ const machine: Machine = {
   apps: {
     ...{ check: onlyInService, change: onlyInService, hold: onlyInService },
     ...{ seal: onlyInService, endingOf: onlyInService },
-    makeSpace: onlyInService,
+    ...{ makeSpace: onlyInService, canMakeSpace: onlyInService },
     ...{ stopJob: onlyInService, readJobLog: onlyInService },
   },
   dns: { pause: onlyInService },

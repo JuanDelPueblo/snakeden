@@ -53,14 +53,14 @@ An app that somebody has stopped goes through the same steps, but isn't started.
 
 ### When the disk gets full
 
-A full disk stops every app. So the agent looks every ten minutes how much room there is, and begins to clean when less than 12% and less than 60 GB are free. That is a bit earlier than the warning of the den, which comes with 10% and 50 GB.
+A full disk stops every app. So the agent looks at its start and every ten minutes how much room there is, and begins to clean when less than 12% and less than 60 GB are free. That is a bit earlier than the warning of the den, which comes with 10% and 50 GB.
 
 1. It removes images that no app runs and that the last undo doesn't need.
 2. It removes snapshots, the oldest first, until there is some room again. The newest one of each app always stays, with its image.
 
-The history then says what is gone, such as "Removed 3 old snapshots on Home server, because its disk was almost full". If there is nothing left to remove, the warning comes and a person has to look.
+The history then says what is gone, such as "Removed 3 old snapshots on Home server, because its disk was almost full". The agent only writes that down when it's done, because a full disk has no room for a record. If there is nothing left to remove, the warning comes and a person has to look.
 
-On btrfs, the agent asks `btrfs filesystem usage` instead of Linux. Btrfs keeps a part of the disk for its own records, and when that is full, nothing can be written, although `df` still shows free space.
+On btrfs, the agent asks `btrfs filesystem usage` instead of Linux. Btrfs keeps a part of the disk for its own records, and when that is full, nothing can be written, although `df` still shows free space. If `df` shows less, that counts, because btrfs also counts space that it can never use, for example on two disks with copies of each other that differ in size.
 
 ### When a version doesn't work
 
