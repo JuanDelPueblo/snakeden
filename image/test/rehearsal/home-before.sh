@@ -157,6 +157,7 @@ truenas_works() {
 
 # What is in the pools: datasets and snapshots with their numbers, the sums of all files, and who owns them.
 inventory='
+  export LC_ALL=C
   zfs get -H -p -o name,property,value guid,volsize -t filesystem,volume,snapshot -r ignis terra | sort
   cd /mnt; find ignis terra -type f -print0 | sort -z | xargs -0 sha256sum
   find ignis terra -printf "%s %U:%G %m %p\n" | sort -k4
