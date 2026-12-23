@@ -100,7 +100,8 @@ export function buildHomelab(kind: SampleKind): Homelab {
     return {
       machines: machines()
         .filter(({ id }) => id === home)
-        .map(({ ups: _, ...machine }) => machine),
+        // Without GitHub, nothing about it can change.
+        .map(({ ups: _, canChange: __, ...machine }) => machine),
       systems: new Map([[home, homeSystem()]]),
       apps: [],
       bookmarks: [],
