@@ -192,7 +192,7 @@ jobs:
           SOPS: ghcr.io/getsops/sops:v3.13.3-alpine@sha256:ae501277bf742f1662e0f881f43dd8fd6798b489a8058e921dbf6cda597140ea
         run: |
           sudo apt-get update
-          sudo apt-get install --yes age btrfs-progs exfatprogs "linux-modules-extra-$(uname -r)"
+          sudo apt-get install --yes age btrfs-progs exfatprogs
           sudo modprobe exfat
           get() {
             id=$(docker create "$1")
