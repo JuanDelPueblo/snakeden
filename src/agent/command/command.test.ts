@@ -1,0 +1,213 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
+import { join } from "node:path";
+import { Access } from "../access.ts";
+import { TestMachine, wiki } from "../apps/test-machine.ts";
+import { Usage } from "../join.ts";
+import { socketIn, startLocalServer } from "../local.ts";
+import { MachineApps } from "../machine-apps.ts";
+import { readMain } from "../read-main.ts";
+import { type Machine, Requests } from "../requests.ts";
+import { run } from "../run.ts";
+import { JobStore } from "../store.ts";
+import { Client } from "./client.ts";
+import { composeCommand } from "./compose.ts";
+import { runAppCommand } from "./index.ts";
+
+const job = `name = "Wiki"
+ports = ["53/udp"]
+[[job]]
+name = "Clean up"
+service = "clean"
+schedule = "0 4 * * *"
+`;
+
+let home: TestMachine;
+let runtimeFolder: string;
+let stops: (() => unknown)[];
+beforeEach(() => {
+  home = new TestMachine();
+  runtimeFolder = join(home.folder, "run");
+  stops = [];
+});
+afterEach(async () => {
+  for (const stop of stops.reverse()) await stop();
+  home.remove();
+});
+
+/** Everything of the service that the command line needs. There is no den. */
+async function startService() {
+  const stopping = new AbortController();
+  const access = new Access(home.root);
+  access.update({ repo: { url: "https://git.example.com/sam/config.git" } });
+  const apps = new MachineApps({
+    access,
+    makeEngine: () => home.start(),
+    readMain: () => readMain(run, home.root, "home"),
+    seal: () => ({
+      ...{ run, root: home.root, machine: "home" },
+      ...{ keyFile: "", temporary: runtimeFolder },
+    }),
+    tell() {},
+    runByItself: async () => true,
+    timing: { tellMs: 1 },
+  });
+  const requests = new Requests({
+    jobs: new JobStore(home.root),
+    runner: { start: async () => {}, isRunning: async () => false },
+    machine: { apps } as unknown as Machine,
+    tell() {},
+    finished: () => apps.tellNow(),
+    timing: { watchMs: 2 },
+  });
+  await Bun.$`mkdir -p ${runtimeFolder}`;
+  const server = startLocalServer(runtimeFolder, { apps, requests });
+  await apps.start(stopping.signal);
+  await requests.settle();
+  void requests.watch(stopping.signal);
+  stops.push(
+    () => stopping.abort(),
+    () => server.stop(),
+  );
+}
+
+async function snakeden(command: string) {
+  const [name = "", ...values] = command.split(" ");
+  const said = { out: [] as string[], error: [] as string[] };
+  const code = await runAppCommand(name, values, {
+    client: new Client(runtimeFolder),
+    terminal: {
+      out: (text) => said.out.push(text),
+      error: (text) => said.error.push(text),
+    },
+  });
+  return { code, out: said.out.join("\n"), error: said.error.join("\n") };
+}
+
+test("installs, stops, starts and updates apps without a den", async () => {
+  home.repo.save("wiki", wiki("1", { "app.toml": job }));
+  await startService();
+  expect(statSync(socketIn(runtimeFolder)).mode & 0o777).toBe(0o600);
+
+  expect((await snakeden("check")).out).toContain("web: wiki:1.0 (new)");
+  expect((await snakeden("apps")).out).toContain("wiki  Not installed");
+  const installed = await snakeden("update wiki");
+  expect(installed).toMatchObject({ code: 0, out: "wiki is updated." });
+  expect(installed.error).toContain("Downloading images");
+  expect((await snakeden("check")).out).toBe("Everything runs as Git has it.");
+  expect((await snakeden("update wiki")).out).toBe("wiki is up to date.");
+
+  const { out } = await snakeden("apps");
+  expect(out.split("\n")[0]).toBe("APP   STATE    VERSION  MEMORY  DATA");
+  expect(out.split("\n")[1]).toStartWith("wiki  Running  1.0      1 kB");
+  expect(out.split("\n").every((line) => line.length <= 80)).toBe(true);
+
+  await snakeden("stop wiki");
+  expect(home.docker.running.has("wiki")).toBe(false);
+  expect((await snakeden("start wiki")).out).toBe("wiki runs.");
+  expect((await snakeden("restart wiki --json")).out).toMatch(
+    /^\{.*"status":"succeeded".*\}$/,
+  );
+  await expect(snakeden("stop photos")).rejects.toThrow(
+    "There is no app called photos",
+  );
+});
+
+test("a version that fails is taken back, and the exit code says so", async () => {
+  home.repo.save("wiki", wiki("1"));
+  await startService();
+  await snakeden("update wiki");
+  home.repo.save("wiki", wiki("2-crashes"));
+  const failed = await snakeden("update wiki");
+  expect(failed.code).toBe(1);
+  expect(failed.error).toContain("The version before runs again");
+  expect((await snakeden("check")).out).toContain("It was tried just now.");
+  home.repo.save("wiki", wiki("3"));
+  await snakeden("update wiki");
+
+  const list = await snakeden("undo wiki");
+  const id = /^(\S+)\s+just now\s+wiki:1\.0/m.exec(list.out)?.[1];
+  expect(id).toBeString();
+  expect(await snakeden(`undo wiki ${id}`)).toMatchObject({ code: 0 });
+  expect(home.data("wiki")).toBe("1\n");
+  await expect(snakeden("undo wiki 1234")).rejects.toThrow("no earlier state");
+});
+
+test("shows automations and logs", async () => {
+  home.repo.save("wiki", wiki("1", { "app.toml": job }));
+  await startService();
+  await snakeden("update wiki");
+  expect((await snakeden("jobs")).out).toMatch(
+    /^wiki {2}clean {2}Never\s+in \d+ (hour|minute)s?$/m,
+  );
+  expect((await snakeden("run wiki clean")).out).toBe("clean is done.");
+  expect((await snakeden("jobs")).out).toMatch(
+    /^wiki {2}clean {2}Worked just now/m,
+  );
+  home.docker.codes.set("clean", 3);
+  expect(await snakeden("run wiki clean")).toMatchObject({
+    code: 1,
+    error: expect.stringContaining("exit code 3"),
+  });
+
+  expect((await snakeden("logs wiki")).out).toBe(
+    "2026-01-01 00:00:00  wiki:1.0 says hello",
+  );
+  expect((await snakeden("logs wiki --job clean")).out).toContain(
+    "clean did something",
+  );
+  const lines: string[] = [];
+  const following = new Client(runtimeFolder).logs(
+    { app: "wiki", follow: "1" },
+    ({ text }) => void lines.push(text),
+  );
+  while (lines.length === 0) await Bun.sleep(5);
+  expect(lines).toEqual(["wiki:1.0 says hello"]);
+  for (const stop of stops.splice(0).reverse()) await stop();
+  await following;
+});
+
+test("explains a wrong command, and what to do without the service", async () => {
+  await expect(snakeden("apps")).rejects.toThrow("systemctl start");
+  for (const wrong of ["start", "start a b", "logs wiki -n x", "apps --all"]) {
+    await expect(snakeden(wrong)).rejects.toThrow(Usage);
+  }
+});
+
+test("the socket takes nothing that isn't a command", async () => {
+  await startService();
+  const ask = (body: unknown) =>
+    fetch("http://localhost/request", {
+      ...{ method: "POST", body: JSON.stringify(body) },
+      unix: socketIn(runtimeFolder),
+    } as RequestInit);
+  for (const wrong of [
+    { kind: "restart", bootId: randomUUID() },
+    { kind: "leave" },
+    { kind: "deploy", app: "../etc", commit: "a".repeat(40) },
+    { kind: "deploy", app: "wiki", commit: "main" },
+    "deploy",
+  ]) {
+    expect((await ask(wrong)).ok).toBe(false);
+  }
+});
+
+test("Docker Compose gets the files and variables of the app", async () => {
+  const commit = home.repo.save("wiki", wiki("1"));
+  await home.engine.deploy("wiki", commit);
+  const environment = { PATH: "/bin", TERM: "xterm", PASSWORD: "wrong" };
+  const options = { root: home.root, machine: "home", environment };
+  const command = composeCommand(options, "wiki", ["ps", "--all"]);
+  const { folder, data, secrets } = home.layout.app("wiki");
+  expect(command.slice(-9)).toEqual([
+    ...["wiki", "--project-directory", folder],
+    ...["--file", join(folder, "compose.yaml")],
+    ...["--env-file", join(secrets, ".env"), "ps", "--all"],
+  ]);
+  expect(command).toContain(`APP_DATA=${data}`);
+  expect(command.join(" ")).not.toContain("wrong");
+  expect(() => composeCommand(options, "../wiki", ["ps"])).toThrow(
+    "isn't installed",
+  );
+});

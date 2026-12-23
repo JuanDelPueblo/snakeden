@@ -1,15 +1,9 @@
 import type { Den } from "../../core/den.ts";
-import {
-  alsoInstalled,
-  moreChanges,
-  type NewVersion,
-  Problem,
-  type Progress,
-} from "../../core/drivers.ts";
+import { alsoInstalled, moreChanges, Problem } from "../../core/drivers.ts";
 import { type Api, eventStream, readBody, textField } from "../../core/http.ts";
 import { logError } from "../../core/log.ts";
 import type { App, AppAction } from "../../core/types.ts";
-import { settingsWords } from "./settings-api.ts";
+import { startUpdate, updateTimeoutMs } from "./update-app.ts";
 
 const minute = 60_000;
 
@@ -17,11 +11,12 @@ const actions: Record<AppAction, { verb: string; timeoutMs: number }> = {
   start: { verb: "Start", timeoutMs: 10 * minute },
   stop: { verb: "Stop", timeoutMs: 10 * minute },
   restart: { verb: "Restart", timeoutMs: 10 * minute },
-  // A large image on a slow connection takes a while.
-  update: { verb: "Update", timeoutMs: 60 * minute },
+  update: { verb: "Update", timeoutMs: updateTimeoutMs },
 };
 
-export function appsApi({ state, operations }: Den): Api {
+export function appsApi(den: Den): Api {
+  const { state, operations } = den;
+
   function findApp(id: string) {
     const found = state.find("apps", id);
     if (!found) {
@@ -79,31 +74,71 @@ export function appsApi({ state, operations }: Den): Api {
         if (otherChanges && otherChanges.id !== body.otherChanges) {
           throw moreChanges(app.name);
         }
+        if (version) return Response.json(startUpdate(den, app, version));
         const { verb, timeoutMs } = actions[action];
         const operation = operations.start(
           {
-            ...(version?.update.settings
-              ? settingsWords(app.name)
-              : {
-                  title: [
-                    verb,
-                    app.name,
-                    version && newVersionOf(version.update),
-                  ]
-                    .filter(Boolean)
-                    .join(" "),
-                  action,
-                }),
+            title: `${verb} ${app.name}`,
+            action,
             target: { kind: "app", id: app.id, name: app.name },
             timeoutMs,
           },
+          (progress) => driver.changeApp(app.id, action, progress),
+        );
+        return Response.json(operation);
+      },
+    },
+
+    "/api/apps/undo": {
+      async POST(request) {
+        const body = await readBody(request);
+        const { entry: app, driver } = findApp(textField(body, "id"));
+        const earlier = textField(body, "earlier");
+        const installed = textField(body, "installed");
+        if (!driver.undoApp || app.installed !== installed) {
+          throw otherVersion(app.name);
+        }
+        if (!app.earlier?.some(({ id }) => id === earlier)) {
+          throw new Problem(
+            `${app.name} can't go back that far anymore. Choose another moment.`,
+            409,
+          );
+        }
+        const operation = operations.start(
+          {
+            title: `Take ${app.name} back to an earlier state`,
+            action: "undo",
+            target: { kind: "app", id: app.id, name: app.name },
+            timeoutMs: updateTimeoutMs,
+          },
+          (progress) => driver.undoApp!(app.id, earlier, installed, progress),
+        );
+        return Response.json(operation);
+      },
+    },
+
+    "/api/apps/remove": {
+      async POST(request) {
+        const body = await readBody(request);
+        const { entry: app, driver } = findApp(textField(body, "id"));
+        const installed = textField(body, "installed");
+        const { keepData } = body;
+        if (typeof keepData !== "boolean") {
+          throw new Problem("The request isn't valid. Reload the page.", 400);
+        }
+        if (!driver.removeApp || !app.canRemove) {
+          throw new Problem(`${app.name} can't be removed here.`, 409);
+        }
+        if (app.installed !== installed) throw otherVersion(app.name);
+        const operation = operations.start(
+          {
+            title: `Remove ${app.name}`,
+            action: "remove",
+            target: { kind: "app", id: app.id, name: app.name },
+            timeoutMs: 10 * minute,
+          },
           (progress) =>
-            driver.changeApp(
-              app.id,
-              action,
-              progress,
-              version && toInstall(version, progress),
-            ),
+            driver.removeApp!(app.id, { keepData, installed }, progress),
         );
         return Response.json(operation);
       },
@@ -164,28 +199,8 @@ export function appsApi({ state, operations }: Den): Api {
   };
 }
 
-type Found = NonNullable<ReturnType<Den["state"]["findUpdate"]>>;
-
-function newVersionOf({ changes }: Found["update"]): string | undefined {
-  const [change, ...others] = changes;
-  return change && others.length === 0 ? `to ${change.to}` : undefined;
-}
-
-function toInstall(
-  { update, driver, undeployed }: Found,
-  progress: Progress,
-): NewVersion {
-  return {
-    undeployed,
-    files: update.files,
-    images: update.images,
-    accept: () => driver.acceptUpdate(update, progress),
-    arrived: () => driver.updateArrived(update.id),
-    ...(update.settings && {
-      settings: {
-        contents: update.contents ?? {},
-        findIn: (commit) => driver.findSettings(update.id, commit),
-      },
-    }),
-  };
-}
+const otherVersion = (name: string) =>
+  new Problem(
+    `Another version of ${name} is installed by now. Look at it and try again.`,
+    409,
+  );

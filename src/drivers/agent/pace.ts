@@ -34,4 +34,8 @@ export const realPace = {
   /** A browser waits for these, and its connection ends after two minutes. */
   quickMs: 100 * second,
   leaveMs: minute,
+  /** How long a machine may take to see what GitHub has just accepted. */
+  arrivalMs: 2 * minute,
+  /** How often to ask it until then. */
+  askMs: 2 * second,
 };

@@ -1,3 +1,5 @@
+import { checkApp } from "../../config/check-app.ts";
+import { readEncryptedValues } from "../../config/sops.ts";
 import { contentId } from "../../core/content-id.ts";
 import type { Den } from "../../core/den.ts";
 import {
@@ -8,6 +10,13 @@ import {
   type Progress,
 } from "../../core/drivers.ts";
 import { type Api, readBody, textField } from "../../core/http.ts";
+import {
+  isCompose,
+  isEncrypted,
+  isValues,
+  placeOf,
+  ownFiles,
+} from "./settings-files.ts";
 import { changedImages, findMistakes } from "./compose-check.ts";
 
 /** One file behind an app, as the page of its settings gets it. */
@@ -23,8 +32,19 @@ export type SettingsFile = {
   others: string[];
 };
 
+/** What the page of the settings gets. */
+export type AppSettings = {
+  files: SettingsFile[];
+  /** The names of the secrets. Missing when they can't be changed here. */
+  secrets?: string[];
+  /** Another one when any of their values has changed. */
+  secretsVersion?: string;
+};
+
 const timeoutMs = 60 * 60_000;
 const longestText = 200_000;
+/** All of them go to the machine in one message, in which strange characters take more room. */
+const longestSecrets = 64 * 1024;
 
 /** The history says this much about new settings, and never what is in them. */
 export const settingsWords = (name: string) => ({
@@ -45,7 +65,32 @@ export function settingsApi({ state, operations }: Den): Api {
         409,
       );
     }
-    return { app, driver, git };
+    const files = git.files.toSorted(
+      (a, b) =>
+        placeOf(a.file) - placeOf(b.file) || a.file.localeCompare(b.file),
+    );
+    return { app, driver, git: { ...git, files } };
+  }
+
+  type Git = ReturnType<typeof findApp>["git"];
+  /** Those that are text. A picture or a long list isn't something to change here. */
+  async function readFiles({ files, driver }: Git) {
+    const read = files.filter(({ file }) => !isEncrypted(file));
+    const found = await Promise.all(
+      read.map(({ file }) =>
+        driver
+          .readFiles([file])
+          .then(([one]) => one)
+          .catch((error: unknown) => {
+            const isOwn = ownFiles.length > placeOf(file);
+            if (error instanceof Problem && error.status === 409 && !isOwn) {
+              return undefined;
+            }
+            throw error;
+          }),
+      ),
+    );
+    return found.flatMap((one) => one ?? []);
   }
 
   return {
@@ -55,26 +100,37 @@ export function settingsApi({ state, operations }: Den): Api {
         const { driver, git } = findApp(id);
         // New settings install whatever else Git has, so the page needs to know about that.
         void driver.checkFiles(id);
-        const found = await git.driver.readFiles(
-          git.files.map(({ file }) => file),
-        );
-        const files = found.map(({ file, version, text }, i): SettingsFile => ({
+        const values = git.files.find(({ file }) => isValues(file));
+        const [found, [encrypted]] = await Promise.all([
+          readFiles(git),
+          values ? git.driver.readFiles([values.file]) : [],
+        ]);
+        const files = found.map(({ file, version, text }): SettingsFile => ({
           file,
           path: file.replace(/^[^:]*:/, ""),
           version,
           text,
-          others: git.files[i]!.others,
+          others: git.files.find((one) => one.file === file)!.others,
         }));
-        return Response.json({ files });
+        const answer: AppSettings = {
+          files,
+          ...(driver.sealSecrets && {
+            secrets: readEncryptedValues(encrypted?.text ?? "")?.names ?? [],
+            secretsVersion: encrypted?.version ?? "",
+          }),
+        };
+        return Response.json(answer);
       },
 
       async POST(request) {
         const body = await readBody(request);
         const { app, driver, git } = findApp(textField(body, "id"));
-        const changes = readChanges(body.files);
+        const secrets = readSecrets(body.secrets);
+        const changes = readChanges(body.files, secrets.length > 0);
         for (const { file } of changes) {
           const own = git.files.find((one) => one.file === file);
-          if (!own) {
+          // A text that somebody typed would replace the secrets and could be read by everybody.
+          if (!own || isEncrypted(file)) {
             throw new Problem(
               `${app.name} isn't made from this file anymore. Open its settings again.`,
               409,
@@ -92,19 +148,41 @@ export function settingsApi({ state, operations }: Den): Api {
           throw moreChanges(app.name);
         }
 
-        const before = await git.driver.readFiles(
-          git.files.map(({ file }) => file),
-        );
+        const values = git.files.find(({ file }) => isValues(file));
+        const before = [
+          ...(await readFiles(git)),
+          // Its names tell whether every variable has a value.
+          ...(values ? await git.driver.readFiles([values.file]) : []),
+        ];
+        if (secrets.length > 0) {
+          if (!driver.sealSecrets) {
+            throw new Problem(
+              `The secrets of ${app.name} can't be changed here.`,
+              409,
+            );
+          }
+          const { file, seen, text } = await driver.sealSecrets(
+            app.id,
+            secrets,
+          );
+          changes.push({ file, seen, text });
+          if (!values) before.push({ file, version: "", text: "" });
+        }
         const after = before.map((one) => {
           const change = changes.find(({ file }) => file === one.file);
           if (change && change.seen !== one.version) throw changedInGit();
           return { file: one.file, text: change?.text ?? one.text };
         });
-        const [mistake] = findMistakes(after, before);
+        const [mistake] = findMistakes(
+          after.filter(isCompose),
+          before.filter(isCompose),
+        );
         if (mistake) {
           const place = mistake.line ? `Line ${mistake.line}: ` : "";
           throw new Problem(place + mistake.text, 422);
         }
+        const [problem] = findProblems(app.id, git.files, after, before);
+        if (problem) throw new Problem(problem, 422);
         const files = changes.filter(
           ({ text, seen }) => contentId(text) !== seen,
         );
@@ -113,7 +191,10 @@ export function settingsApi({ state, operations }: Den): Api {
         }
 
         const words = settingsWords(app.name);
-        const images = changedImages(after, before);
+        const images = changedImages(
+          after.filter(isCompose),
+          before.filter(isCompose),
+        );
         /** Known once Git has the settings. */
         let id = "";
         const install = (progress: Progress): NewVersion => ({
@@ -156,7 +237,73 @@ export function settingsApi({ state, operations }: Den): Api {
   };
 }
 
-function readChanges(value: unknown) {
+type Text = { file: string; text: string };
+
+/**
+ * What the machine would refuse. Something that was wrong before doesn't count, because the app runs with
+ * it. Files that nobody can read here are empty for the checks.
+ */
+function findProblems(
+  appId: string,
+  all: { file: string }[],
+  after: Text[],
+  before: Text[],
+): string[] {
+  const check = (texts: Text[]) => {
+    const pathOf = (file: string) =>
+      file.replace(/^[^:]*:/, "").slice(appId.length + 1);
+    const files = new Map([
+      ...all.map(({ file }) => [pathOf(file), ""] as const),
+      ...texts.map(({ file, text }) => [pathOf(file), text] as const),
+    ]);
+    return checkApp(appId, files).flatMap(({ level, file, line, text }) => {
+      const name = file.slice(appId.length + 1);
+      // The den hasn't read these, so the machine checks them.
+      if (level !== "error" || name.startsWith("secrets/")) return [];
+      return { text, place: line ? `${name}, line ${line}` : name };
+    });
+  };
+  const known = new Set(check(before).map(({ text }) => text));
+  return check(after)
+    .filter(({ text }) => !known.has(text))
+    .map(({ place, text }) => `${place}: ${text}`);
+}
+
+function readSecrets(value: unknown): { name: string; value: string }[] {
+  if (value === undefined) return [];
+  const secrets = (Array.isArray(value) ? value : [undefined]).map((one) => {
+    const { name, value } = (one ?? {}) as Record<string, unknown>;
+    if (typeof name !== "string" || typeof value !== "string") {
+      throw new Problem("The request isn't valid. Reload the page.", 400);
+    }
+    if (!/^[A-Za-z_]\w{0,99}$/.test(name)) {
+      throw new Problem(
+        "The name of a secret has only letters, digits and underscores, and doesn't start with a digit.",
+        422,
+      );
+    }
+    if (value === "" || value.length > 32_768 || value.includes("\0")) {
+      throw new Problem(`${name} needs a value that isn't too long.`, 422);
+    }
+    return { name, value };
+  });
+  if (new Set(secrets.map(({ name }) => name)).size < secrets.length) {
+    throw new Problem("Each secret can have only one value.", 422);
+  }
+  const length = secrets.reduce((sum, { value }) => sum + value.length, 0);
+  if (length > longestSecrets) {
+    throw new Problem(
+      "These secrets are too long to save at once. Save them one after the other.",
+      413,
+    );
+  }
+  if (secrets.length > 20) {
+    throw new Problem("Save 20 secrets at a time at most.", 422);
+  }
+  return secrets;
+}
+
+function readChanges(value: unknown, canBeEmpty: boolean) {
   const changes = (Array.isArray(value) ? value : []).map((one) => {
     const { file, seen, text } = (one ?? {}) as Record<string, unknown>;
     if (
@@ -172,7 +319,8 @@ function readChanges(value: unknown) {
     return { file, seen, text };
   });
   const names = new Set(changes.map(({ file }) => file));
-  if (changes.length === 0 || names.size < changes.length) {
+  const isEmpty = changes.length === 0 && !canBeEmpty;
+  if (isEmpty || names.size < changes.length) {
     throw new Problem("The request isn't valid. Reload the page.", 400);
   }
   return changes;

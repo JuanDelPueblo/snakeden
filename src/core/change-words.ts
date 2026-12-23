@@ -37,6 +37,13 @@ const parts: Record<
     what: "to the previous system",
     at: "on",
   },
+  undo: {
+    plain: "take back",
+    doing: "Taking back",
+    done: "Took back",
+    what: "the last changes",
+    at: "of",
+  },
   /** After a restart that also ended the den. */
   check: {
     plain: "check",

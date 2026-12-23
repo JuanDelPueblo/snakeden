@@ -8,7 +8,13 @@ export type Proposal = {
   savedAt?: number;
   /** For those too: the `contentId` that each file had before, which tells when someone takes them back. */
   before?: Record<string, string>;
+  /** For versions: the image that each service had before, which leads back when the version doesn't work. */
+  images?: { service: string; before: string; image: string }[];
 };
+
+type Version = Pick<ProposedUpdate, "files" | "images">;
+const nameOf = ({ files, images }: Version) =>
+  JSON.stringify([files.toSorted(), Object.entries(images).toSorted()]);
 
 /**
  * The versions that someone accepted and whose app may not run them yet. An entry is written before
@@ -55,5 +61,20 @@ export class Accepted {
 
   remove(id: string): void {
     this.database.query("DELETE FROM accepted_updates WHERE id = ?").run(id);
+  }
+
+  /** The bot proposes a version again after it was taken back, and then it has another id. */
+  hasFailed(update: Version): boolean {
+    return (
+      this.database
+        .query("SELECT 1 FROM failed_updates WHERE version = ?")
+        .get(nameOf(update)) !== null
+    );
+  }
+
+  rememberFailure(update: Version): void {
+    this.database
+      .query("INSERT OR REPLACE INTO failed_updates VALUES (?, ?)")
+      .run(nameOf(update), Date.now());
   }
 }

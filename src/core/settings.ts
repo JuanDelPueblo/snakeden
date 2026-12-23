@@ -29,6 +29,8 @@ export type Settings = {
     /** The account of the bot. */
     bot: string;
     token: string;
+    /** Can only read the repository. Every machine gets it. */
+    machinesToken?: string;
   };
 };
 
@@ -145,7 +147,8 @@ export function readSettings(
           .filter(Boolean),
       };
     }
-    if (["GITHUB_REPO", "GITHUB_BOT", "GITHUB_TOKEN"].some(read)) {
+    const github = ["REPO", "BOT", "TOKEN", "MACHINES_TOKEN"];
+    if (github.some((name) => read(`GITHUB_${name}`))) {
       const repo = need(
         "GITHUB_REPO",
         'Set it to the repository with the config of your apps, like "owner/name".',
@@ -161,6 +164,15 @@ export function readSettings(
           "Create a token on GitHub that can use this repository.",
         ),
       };
+      const machinesToken = read("GITHUB_MACHINES_TOKEN");
+      if (machinesToken) {
+        settings.github.machinesToken = machinesToken;
+        if (machinesToken === settings.github.token) {
+          mistakes.push(
+            "GITHUB_MACHINES_TOKEN is the same as GITHUB_TOKEN. Create another one that can only read, because every machine gets it.",
+          );
+        }
+      }
     }
   }
 
@@ -247,6 +259,7 @@ export function secretsOf(settings: Settings): string[] {
     settings.sessionKey,
     settings.ntfy?.token,
     settings.github?.token,
+    settings.github?.machinesToken,
   ].filter((value) => value !== undefined);
 }
 

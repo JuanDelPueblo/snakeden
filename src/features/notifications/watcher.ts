@@ -255,7 +255,7 @@ export class Watcher {
   }
 
   private report(operation: Operation, now: number): void {
-    const { id, status, startedAt, finishedAt, problem } = operation;
+    const { id, status, startedAt, finishedAt, problem, automatic } = operation;
     if (status === "running") {
       if (problem) this.reportStuck(operation, now);
       return;
@@ -290,7 +290,10 @@ export class Watcher {
           title: describeChange(operation),
           text: problem,
         },
-        status === "failed" && tookMs < noticedMs ? "none" : "loud",
+        // Nobody was there to see a change fail that nobody has started.
+        status === "failed" && tookMs < noticedMs && !automatic
+          ? "none"
+          : "loud",
       );
     }
   }

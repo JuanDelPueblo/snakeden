@@ -23,6 +23,14 @@ export type Machine = {
   offlineSince?: string;
   /** What the agent on it says. Missing until the first report. */
   system?: MachineSystem;
+  /** The public key that opens its secrets in Git, set while Git doesn't name it. */
+  missingKey?: {
+    /** The file that has to name it, as `gitFile` writes it. */
+    file: string;
+    publicKey: string;
+    /** Git names another key for this machine, so its secrets have to be encrypted again. */
+    hasOther: boolean;
+  };
   /** Its agent doesn't answer or lost its key, so another command can set it up again. */
   canSetUpAgain?: true;
 };
@@ -138,6 +146,31 @@ export type App = {
   actions: AppAction[];
   /** How much space the app's data takes, where the machine can tell. */
   dataBytes?: number;
+  /** What it needs now, where the machine can tell. */
+  usage?: { memoryBytes: number; /** For example 0.5 */ cores?: number };
+  /** Why it can't be installed yet, for one that only Git has. */
+  installProblem?: string;
+  /** Its machine is changing it or runs one of its automations, whoever has started that. */
+  isBusy?: true;
+  /** New versions are installed without asking, as soon as nothing speaks against them. */
+  updatesItself?: true;
+  /** Names the version that is installed, so that nobody changes another one by mistake. */
+  installed?: string;
+  /** Moments that the app can go back to, with its data. Newest first. */
+  earlier?: EarlierState[];
+  /** Whether it can be taken off its machine here. */
+  canRemove?: true;
+};
+
+/** An app as it was right before it changed. */
+export type EarlierState = {
+  id: string;
+  /** ISO date */
+  at: string;
+  /** What came after it. */
+  before: "update" | "undo" | "restore";
+  /** The image of each service at that time. */
+  images: { service: string; image: string }[];
 };
 
 export type AppService = {
@@ -184,6 +217,8 @@ export type AppUpdate = {
   accepted?: true;
   /** It is a change of settings that was made here. `changes` is empty and `accepted` is set then. */
   settings?: true;
+  /** This version was tried before and went wrong. Nobody installs it again without being asked. */
+  failedBefore?: true;
   /** Why it can't be accepted now, in words for people. */
   problem?: string;
   /** Set when the problem is only that something hasn't finished. */
@@ -307,6 +342,8 @@ export type ConfigChange = {
   title: string;
   /** Unified diff text. */
   diff?: string;
+  /** What speaks against it, in words for people. */
+  problem?: string;
 };
 
 /** Where the config comes from, and what it holds that the servers don't have yet. */
@@ -385,6 +422,8 @@ export type Operation = {
   problem?: string;
   /** Takes the place of the usual words when it failed only in part. */
   outcome?: string;
+  /** Nobody has started it. The app is set to update by itself. */
+  automatic?: true;
 };
 
 export type OperationStep = {

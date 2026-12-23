@@ -106,8 +106,14 @@ export function connect(api: string, repo: string, token: string) {
     );
   }
   type Options = { accept?: string; method?: string; body?: string };
-  const contents = (path: string) =>
-    `/contents/${path.split("/").map(encodeURIComponent).join("/")}`;
+  function contents(path: string): string {
+    const parts = path.split("/");
+    // `fetch` would follow these to another file, or out of the repository.
+    if (parts.some((part) => ["", ".", ".."].includes(part))) {
+      throw new Error(`${path} isn't the path of a file.`);
+    }
+    return `/contents/${parts.map(encodeURIComponent).join("/")}`;
+  }
 
   return {
     get: async <T>(path: string) =>
@@ -125,12 +131,13 @@ export function connect(api: string, repo: string, token: string) {
           await request(`${contents(path)}?${new URLSearchParams({ ref })}`)
         ).json(),
       )) as Content,
-    /** Answers with the id of the new commit. */
+    /** Answers with the id of the new commit. Without `sha`, GitHub refuses when the file is there. */
     save: async (
       path: string,
       change: { message: string; branch: string; sha: string; text: string },
     ) => {
-      const { text, ...rest } = change;
+      const { text, sha, ...others } = change;
+      const rest = { ...others, ...(sha && { sha }) };
       const content = Buffer.from(text).toString("base64");
       const response = await request(contents(path), {
         method: "PUT",

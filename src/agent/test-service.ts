@@ -1,0 +1,134 @@
+/**
+ * The real service in a process of its own, with a folder in place of the machine and a Docker that only
+ * exists in a file. Tests start and kill it: bun src/agent/test-service.ts <folder> <repo> [join …]
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join as joinPath } from "node:path";
+import { Access } from "./access.ts";
+import { runAgent } from "./agent-process.ts";
+import { keyFileIn, newAgeKey, readAgeKey, saveAgeKey } from "./age-key.ts";
+import { createAppEngine, type EngineOptions } from "./apps/engine.ts";
+import { FakeDocker } from "./docker/fake-docker.ts";
+import type { Project } from "./docker/types.ts";
+import { join } from "./join.ts";
+import { createReporter } from "./report.ts";
+import { run } from "./run.ts";
+import { JobStore, Store } from "./store.ts";
+import type { SystemUpdater } from "./system.ts";
+
+const [folder = "", repoUrl = "", command, address = "", secret = ""] =
+  process.argv.slice(2);
+mkdirSync(folder, { recursive: true });
+const inFolder = (name: string) => joinPath(folder, name);
+
+/** Its containers and images are still there when the service starts again, as with the real one. */
+class LastingDocker extends FakeDocker {
+  private readonly file = inFolder("docker.json");
+
+  constructor() {
+    super();
+    if (!existsSync(this.file)) return;
+    const { running, images } = JSON.parse(readFileSync(this.file, "utf8"));
+    this.running = new Map(running);
+    for (const image of images) this.images.add(image);
+  }
+
+  override async up(project: Project): Promise<void> {
+    // So that a test can end the process while the change is under way.
+    while (existsSync(inFolder("wait"))) await Bun.sleep(10);
+    try {
+      await super.up(project);
+    } finally {
+      for (const one of this.running.get(project.name) ?? []) {
+        if (Date.parse(one.startedAt!) > 0) continue;
+        one.startedAt = new Date().toISOString();
+      }
+      this.save();
+    }
+  }
+
+  override async runOnce(
+    ...options: Parameters<FakeDocker["runOnce"]>
+  ): Promise<number> {
+    while (existsSync(inFolder("job-waits"))) await Bun.sleep(10);
+    return await super.runOnce(...options);
+  }
+
+  override async down(project: string): Promise<void> {
+    await super.down(project);
+    this.save();
+  }
+
+  private save() {
+    writeFileSync(
+      this.file,
+      JSON.stringify({ running: [...this.running], images: [...this.images] }),
+    );
+  }
+}
+
+const store = new Store(folder);
+const updater: SystemUpdater = {
+  findUpdates: async () => ({}),
+  install: async () => {},
+  restartNeededSince: async () => undefined,
+  previous: async () => undefined,
+  goBack: async () => {},
+};
+const options: Partial<EngineOptions> =
+  process.env.REAL_DOCKER === undefined
+    ? {
+        docker: new LastingDocker(),
+        firewall: { open: async () => {} },
+        // Nothing listens there.
+        traefik: { host: "127.0.0.1", port: 9 },
+        timing: { limitMs: 50, crashingMs: -1, everyMs: 5, steadyMs: 0 },
+      }
+    : {
+        socket: process.env.REAL_DOCKER,
+        firewall: { open: async () => {} },
+        timing: { crashingMs: 3000 },
+      };
+
+if (command === "join") {
+  saveAgeKey(folder, newAgeKey());
+  const nothing = async () => {};
+  const service = {
+    ...{ stop: nothing, restart: nothing, install: nothing },
+    isConnected: async () => true,
+  };
+  process.exit(await join(address, secret, { store, service }));
+}
+const stopping = new AbortController();
+process.once("SIGTERM", () => stopping.abort());
+await runAgent(
+  {
+    store,
+    jobs: new JobStore(folder),
+    access: new Access(folder),
+    ageKey: () => readAgeKey(folder),
+    machine: {
+      bootId: "aaaaaaaa-0000-4000-8000-000000000000",
+      updater,
+      restart: async () => {},
+      replaceProgram: async () => {},
+      leave: async () => {},
+    },
+    runner: { start: async () => {}, isRunning: async () => false },
+    reporter: createReporter(updater),
+    architecture: "x64",
+    makeEngine: (machine) => () =>
+      createAppEngine({
+        ...{ machine, repo: { url: repoUrl }, root: folder },
+        ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, ...options },
+      }),
+    ...{ run, folder, runtimeFolder: inFolder("run") },
+    timing: {
+      connection: { firstWaitMs: 50, longestWaitMs: 100 },
+      apps: { tellMs: 20 },
+      usageMs: 200,
+    },
+  },
+  stopping.signal,
+);
+process.exit(0);

@@ -62,14 +62,14 @@ const past: Past[] = [
   },
   app("Stop", "Mealie", "home-server", 4),
   {
-    title: "Apply changes from homelab-config",
+    title: "Apply changes from Git for Home server",
     kind: "config",
-    id: "homelab-config",
-    name: "homelab-config",
+    id: "agent:home-server",
+    name: "Git for Home server",
     steps: [
       "Reading the newest config",
       "Changing Grafana on Home server",
-      "Adding Miniflux on Cloud server",
+      "Adding Mealie on Home server",
     ],
     seconds: 41,
   },

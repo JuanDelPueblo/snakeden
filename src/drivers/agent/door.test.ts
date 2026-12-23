@@ -81,7 +81,7 @@ test("a machine joins, connects and shows its state", async () => {
     system: { name: "AlmaLinux 10.3" },
   });
   expect(den.connection("cloud-server")?.name).toBe(
-    "Disks and updates on Cloud server",
+    "Apps and system of Cloud server",
   );
 });
 
@@ -378,10 +378,10 @@ test("a machine that says too much is cut off", async () => {
   const den = start();
   const identity = await joinDen(den);
   const line = await greet(den.url, { kind: "connect", ...identity });
-  for (let i = 0; i < 110; i++) line.send({ type: "alive" });
+  for (let i = 0; i < 210; i++) line.send({ type: "alive" });
   await line.socket.closed;
 
-  // Connecting again doesn't give it another hundred.
+  // Connecting again doesn't give it another two hundred.
   const next = await greet(den.url, { kind: "connect", ...identity });
   next.send({ type: "alive" });
   // A line that only stays silent ends much later.

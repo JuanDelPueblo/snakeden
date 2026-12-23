@@ -58,6 +58,8 @@ export type Line = {
   /** Where the den says that it can be reached. */
   url: string;
   send(message: AgentMessage): void;
+  /** What the network hasn't taken yet. */
+  waitingBytes(): number;
   /** Whether a request that names `after` can't have been held back for long. */
   isFresh(after: number): boolean;
   close(why: string): void;
@@ -167,6 +169,7 @@ export function openLine(options: {
       send: (message) => {
         if (!over) socket.send(seal.close(message));
       },
+      waitingBytes: () => socket.bufferedAmount,
       close: (why) => end(new LineProblem(why)),
       closed: closed.promise,
     });
@@ -303,8 +306,21 @@ export class Connection {
     }
   }
 
+  /** Nothing happens without a line. The next one starts with a new report. */
+  send(message: AgentMessage): void {
+    this.line?.send(message);
+  }
+
   sendJob(job: Job): void {
-    this.line?.send({ type: "job", job });
+    this.send({ type: "job", job });
+  }
+
+  get isOpen(): boolean {
+    return this.line !== undefined;
+  }
+
+  waitingBytes(): number {
+    return this.line?.waitingBytes() ?? 0;
   }
 
   /** Reads everything and sends it. Throws when that isn't possible. */
@@ -386,7 +402,8 @@ export class Connection {
         reading = false;
       }
     };
-    void report();
+    // What the first report says has ended, the den wants to see. A slow Docker must not hold it up.
+    void Promise.race([this.options.opened?.(), sleep(5000)]).then(report);
     const reports = setInterval(() => void report(), this.timing.reportMs);
     const alive = setInterval(
       () => line.send({ type: "alive" }),
@@ -429,7 +446,7 @@ export class Connection {
       this.options.receive(message.id, message.request, {
         fresh: line.isFresh(message.after),
       });
-    }
+    } else this.options.hear?.(message);
   }
 }
 
@@ -437,6 +454,10 @@ export type ConnectionOptions = {
   store: Store;
   readReport(findUpdates: boolean): Promise<Report>;
   receive(id: string, request: Request, arrival: { fresh: boolean }): void;
+  /** Everything from the den that isn't a request and needs no answer. */
+  hear?(message: Exclude<DenMessage, { type: "request" | "heard" }>): void;
+  /** Called on each new line. The first report waits for it, but not for long. */
+  opened?(): Promise<void>;
   /** The address on which the den has answered just now, or undefined when the line is gone. */
   changed?(address: string | undefined): void;
   timing?: Partial<Timing>;

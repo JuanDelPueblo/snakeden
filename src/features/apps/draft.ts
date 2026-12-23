@@ -8,6 +8,7 @@ import {
   type Rows,
 } from "./compose-form.ts";
 import type { SettingsFile } from "./settings-api.ts";
+import { isCompose } from "./settings-files.ts";
 
 /** What a person has made of one file so far. */
 export type Draft = {
@@ -22,7 +23,8 @@ export type Draft = {
 type FormEdit = { by: "form"; start: string; form: ComposeForm; rows: Rows };
 
 export function openDraft(git: SettingsFile): Draft {
-  return { git, edit: editForm(git.text) ?? { by: "text", text: git.text } };
+  const form = isCompose(git) ? editForm(git.text) : undefined;
+  return { git, edit: form ?? { by: "text", text: git.text } };
 }
 
 function editForm(start: string): FormEdit | undefined {

@@ -1,3 +1,4 @@
+import { addKey } from "../../config/add-key.ts";
 import type { Den } from "../../core/den.ts";
 import { Problem, type Progress } from "../../core/drivers.ts";
 import { type Api, readBody, textField } from "../../core/http.ts";
@@ -95,6 +96,42 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
             throw new Problem(`${name} is already set up.`, 409);
           }
           return Response.json(care.invite({ id }));
+        },
+      },
+
+      "/api/machines/save-key": {
+        async POST(request) {
+          const body = await readBody(request);
+          const { id, name, missingKey } = findMachine(body);
+          const seen = textField(body, "publicKey");
+          if (missingKey?.publicKey !== seen || missingKey.hasOther) {
+            throw new Problem(
+              `Something about the key of ${name} has changed. Look at it again.`,
+              409,
+            );
+          }
+          const github = state.updatesDriver();
+          if (!github) throw new Problem("This needs GitHub.", 409);
+          await github.changeFile(
+            missingKey.file,
+            (text) => {
+              const next = addKey(text, id, seen);
+              if (next !== undefined) return next;
+              throw new Problem(
+                `SnakeDen can't change .sops.yaml. Add a rule for ${id} there yourself, with the key ${seen}.`,
+                409,
+              );
+            },
+            `Add the key of ${name}`.replace(/\s+/g, " "),
+          );
+          // The machine sees it with its next look at Git.
+          const app = `${id}/`;
+          void state
+            .appsDrivers()
+            .find((driver) => driver.canResume?.(app))
+            ?.checkConfig(`agent:${id}`)
+            .catch(() => {});
+          return new Response(null, { status: 204 });
         },
       },
 

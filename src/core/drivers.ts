@@ -46,6 +46,8 @@ export type AppFiles = {
   undeployed?: Undeployed;
   /** The commit that the app was last started from, in the way that its system writes it. */
   runs?: string;
+  /** The image of each service as it is installed, also of those that `App.services` leaves out. */
+  images?: Record<string, string>;
 };
 
 /**
@@ -81,7 +83,7 @@ export type FileInGit = {
 };
 
 export type SettingsChange = {
-  /** Only those that change. `seen` is the version that the person started from. */
+  /** Only those that change. `seen` is the version that the person started from, or empty for a new file. */
   files: { file: string; seen: string; text: string }[];
   /** For the history of Git. */
   message: string;
@@ -100,6 +102,13 @@ export type Report = (update: DriverUpdate) => void;
 export type Progress = {
   /** Finishes the current step and starts the next one. */
   step: (title: string, options?: { restartsDen?: boolean }) => void;
+  /** The current step didn't work, but the change goes on with others. */
+  fail?: () => void;
+  /**
+   * Whatever happens to this den now, the next one can find out how the change ends. `job` is what the
+   * driver needs for that in `resumeChange`.
+   */
+  continues?: (job: string) => void;
 };
 
 export interface Driver {
@@ -122,6 +131,39 @@ export interface AppsDriver extends Driver {
     progress: Progress,
     version?: NewVersion,
   ): Promise<void>;
+  /** Whether this driver can go on with a change of this app that began under another den. */
+  canResume?(appId: string): boolean;
+  /** Goes on with it. `job` is what `Progress.continues` got. */
+  resumeChange?(
+    appId: string,
+    job: string,
+    progress: Progress,
+    version?: Pick<NewVersion, "takeBack" | "arrived">,
+  ): Promise<void>;
+  /**
+   * Puts the app and its data back to one of `App.earlier`. `installed` is that of `App`, and the driver
+   * refuses when it is another one by now.
+   */
+  undoApp?(
+    appId: string,
+    earlier: string,
+    installed: string,
+    progress: Progress,
+  ): Promise<void>;
+  /** Takes the app off its machine. Git still has it. */
+  removeApp?(
+    appId: string,
+    options: { keepData: boolean; installed: string },
+    progress: Progress,
+  ): Promise<void>;
+  /**
+   * Encrypts secrets of an app for its machine. The answer is the whole file with them. `seen` is the
+   * version of the file that they were put into, or empty when Git had none.
+   */
+  sealSecrets?(
+    appId: string,
+    values: { name: string; value: string }[],
+  ): Promise<{ file: string; seen: string; text: string }>;
   /** Asks Git for news about the files of an app. The result arrives through `Report`. It never fails. */
   checkFiles(appId: string): Promise<void>;
   /** The last `lines` lines, then new ones until `signal` aborts. */
@@ -161,6 +203,13 @@ export type NewVersion = Pick<ProposedUpdate, "files" | "images"> & {
   };
   /** Called when the app runs it. */
   arrived: () => void;
+  /**
+   * Called when the machine has tried this version, and the one before runs again. It puts that one back
+   * into Git, or throws a `Problem` when somebody has changed the same lines.
+   */
+  takeBack?: () => Promise<void>;
+  /** Nobody has asked for it. The driver then refuses a version that has failed on the machine before. */
+  automatic?: true;
 };
 
 /** Finds new versions that were proposed in Git and accepts them, and changes files there. */
@@ -175,10 +224,21 @@ export interface UpdatesDriver extends Driver {
   ): Promise<void>;
   /** The app runs it, so there is nothing left to try again. */
   updateArrived(id: string): void;
+  /**
+   * Puts the version from before an accepted update back into Git, and remembers that this one went
+   * wrong. It changes only what the update has changed. `message` is for the history of Git.
+   */
+  takeBackUpdate(id: string, message: string): Promise<void>;
   /** Plain text. */
   updateNotes(id: string): string | undefined;
   /** In the same order. */
   readFiles(files: string[]): Promise<FileInGit[]>;
+  /** Changes one file that belongs to no app. `change` gets its text, or nothing when it isn't there. */
+  changeFile(
+    file: string,
+    change: (text: string) => string,
+    message: string,
+  ): Promise<void>;
   /**
    * Refuses when Git has another version of a file than the person saw. Afterwards the change is
    * reported as accepted until it has arrived, also by the next den. Resolves to its id.

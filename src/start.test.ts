@@ -374,10 +374,9 @@ test("nobody installs other changes in Git without having seen them", async () =
 
 test("config changes from another commit than the person saw aren't applied", async () => {
   const response = await post("/api/config/apply", {
-    id: "homelab-config",
+    id: "agent:cloud-server",
     commit: "0000000",
     seen: [
-      { id: "jellyfin", kind: "change" },
       { id: "memos", kind: "add" },
       { id: "old-wiki", kind: "remove" },
     ],
@@ -390,20 +389,17 @@ test("config changes from another commit than the person saw aren't applied", as
     status: "failed",
     problem: "Git has newer changes. Look at them and apply again.",
   });
-  expect(state.configSources[0]?.changes).not.toEqual([]);
+  expect(state.configSources[1]?.changes).not.toEqual([]);
 });
 
 test("config changes that nobody has seen aren't applied", async () => {
-  const seen = [
-    { id: "jellyfin", kind: "change" },
-    { id: "memos", kind: "add" },
-  ];
+  const seen = [{ id: "memos", kind: "add" }];
   for (const body of [
-    { id: "homelab-config" },
-    { id: "homelab-config", seen },
+    { id: "agent:cloud-server" },
+    { id: "agent:cloud-server", seen },
     // It was going to be changed when the person looked, and now it would be removed.
     {
-      id: "homelab-config",
+      id: "agent:cloud-server",
       seen: [...seen, { id: "old-wiki", kind: "change" }],
     },
   ]) {
@@ -419,15 +415,14 @@ test("virtual machines, automations and config changes reach their driver", asyn
   const { configSources } = await until((state) =>
     Boolean(state.configSources?.length),
   );
-  const commit = configSources[0]?.commit?.id;
+  const commit = configSources[1]?.commit?.id;
   const requests = [
     post("/api/vms/action", { id: "home-server/linux-test", action: "start" }),
     post("/api/automations/run", { id: "clean-up-images" }),
     post("/api/config/apply", {
-      id: "homelab-config",
+      id: "agent:cloud-server",
       commit,
       seen: [
-        { id: "jellyfin", kind: "change" },
         { id: "memos", kind: "add" },
         { id: "old-wiki", kind: "remove" },
       ],
@@ -452,7 +447,7 @@ test("virtual machines, automations and config changes reach their driver", asyn
   expect(automation).toMatchObject({ status: "failed" });
   expect(automation!.problem).toContain("Workshop server is offline");
   expect(config!.status).toBe("succeeded");
-  expect(state.configSources[0]?.changes).toEqual([]);
+  expect(state.configSources[1]?.changes).toEqual([]);
   expect(state.vms.find(({ name }) => name === "Linux test")?.state).toBe(
     "running",
   );
@@ -484,7 +479,11 @@ test("only the state stream renews a session, so a slow answer can't undo a log-
   expect(stream.headers.get("set-cookie")).toContain("snakeden_session=");
   await stream.body?.cancel();
 
-  const check = await post("/api/config/check", { id: "homelab-config" }, old);
+  const check = await post(
+    "/api/config/check",
+    { id: "agent:cloud-server" },
+    old,
+  );
   expect(check.status).toBe(204);
   expect(check.headers.get("set-cookie")).toBeNull();
 });
