@@ -1,5 +1,6 @@
 #!/bin/bash
 # build.sh VERSION BASE: builds the image and packs a registry that holds it.
+# With MODULE_KEY and MODULE_CERT, the modules are signed with the lasting key.
 set -euo pipefail
 version="$1"; base="$2"
 name=localhost:5000/snakeden-os
@@ -10,7 +11,12 @@ podman run --detach --name registry --publish 127.0.0.1:5000:5000 --volume "$PWD
   docker.io/library/registry@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
 
 start=$SECONDS
-podman build --file image/Containerfile --build-arg "BASE=$base" --tag "$name:$version" .
+options=()
+if [ -n "${MODULE_KEY:-}" ]; then
+  options=(--build-arg MODULE_KEY=lasting --secret id=module_key,env=MODULE_KEY --secret id=module_cert,env=MODULE_CERT)
+fi
+podman build --file image/Containerfile --build-arg "BASE=$base" "${options[@]}" \
+  --build-arg "VERSION=${NUMBER:-dev}" --build-arg "SOURCE=$(git rev-parse HEAD:image)" --tag "$name:$version" .
 echo "- $version: built in $((SECONDS - start)) seconds" >> "$summary"
 podman push --quiet --tls-verify=false "$name:$version"
 

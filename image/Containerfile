@@ -154,8 +154,17 @@ RUN set -eux; \
     rm --recursive --force /var/log/* /var/cache/* /var/lib/dnf /var/lib/rpm-state /run/*; \
     bootc container lint
 
+# Once the public key is in the repository, machines refuse updates that are not
+# signed with the other half of it.
+RUN set -eux; \
+    if [ -e /usr/share/snakeden/image-signing.pub ]; then \
+      /usr/libexec/snakeden/require-signature ghcr.io/juandelpueblo/snakeden-os; \
+    fi
+
 # The system's own name. What it is made of stays visible in ID_LIKE.
 ARG VERSION=dev
+# What it was built from: the ID of the folder image/ in Git.
+ARG SOURCE=unknown
 LABEL org.opencontainers.image.title="SnakeDen" \
       org.opencontainers.image.description="The system for machines in SnakeDen" \
       org.opencontainers.image.source="https://github.com/JuanDelPueblo/snakeden" \
@@ -167,6 +176,6 @@ RUN set -eux; \
       'HOME_URL="https://github.com/JuanDelPueblo/snakeden"' \
       'BUG_REPORT_URL="https://github.com/JuanDelPueblo/snakeden/issues"' \
       > /tmp/os-release; \
-    printf '%s\n' 'NAME="SnakeDen"' "VERSION=\"${version}\"" "BASE=\"${NAME} ${VERSION_ID}\"" > /usr/share/snakeden/release; \
+    printf '%s\n' 'NAME="SnakeDen"' "VERSION=\"${version}\"" "BASE=\"${NAME} ${VERSION_ID}\"" "SOURCE=\"${SOURCE}\"" > /usr/share/snakeden/release; \
     mv /tmp/os-release /usr/lib/os-release; \
     bootc container lint
