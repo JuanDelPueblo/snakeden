@@ -74,7 +74,40 @@ export async function lookAtPools(
       });
     }
   }
+  for (const { name } of unmounted(datasets, pools)) {
+    found.changes.push({
+      title: `Mount the dataset ${name}`,
+      make: () => mount(name, run),
+    });
+  }
   return found;
+}
+
+/** Those that should be mounted and could be, from the top down, because the lower ones are mounted into the others. */
+function unmounted(datasets: Dataset[], pools: string[]): Dataset[] {
+  const missing = datasets.filter(
+    ({ mountpoint, mounts, isMounted }) =>
+      mountpoint && mounts === "on" && !isMounted,
+  );
+  return missing
+    .filter(
+      ({ name, isLocked, mountpoint }) =>
+        !isLocked &&
+        pools.includes(name.split("/")[0]!) &&
+        // It would vanish under the locked one as soon as that is open.
+        !missing.some(
+          (one) => one.isLocked && mountpoint!.startsWith(`${one.mountpoint}/`),
+        ),
+    )
+    .toSorted((a, b) => (a.mountpoint! < b.mountpoint! ? -1 : 1));
+}
+
+async function mount(name: string, run: Run): Promise<void> {
+  await must(
+    run,
+    ["zfs", "mount", name],
+    `Couldn't mount the dataset ${name}.`,
+  );
 }
 
 /** Each pool that is open, with its properties. */
@@ -168,18 +201,11 @@ async function unlock(
     ["zfs", "load-key", "-L", place, root],
     `Couldn't unlock the dataset ${root}.`,
   );
-  // A dataset from the top down, because the lower ones are mounted into it.
-  for (const { name } of datasets
-    .filter(
-      ({ keyOf, mountpoint, mountsByItself, isMounted }) =>
-        keyOf === root && mountpoint && mountsByItself && !isMounted,
-    )
-    .toSorted((a, b) => (a.mountpoint! < b.mountpoint! ? -1 : 1))) {
-    await must(
-      run,
-      ["zfs", "mount", name],
-      `Couldn't mount the dataset ${name}.`,
-    );
+  const open = datasets
+    .filter(({ keyOf }) => keyOf === root)
+    .map((one) => ({ ...one, isLocked: false }));
+  for (const { name } of unmounted(open, [root.split("/")[0]!])) {
+    await mount(name, run);
   }
 }
 
@@ -231,7 +257,9 @@ export async function startScrubs(
   // One that a person has stopped doesn't start again the next night.
   const isDue = (pool: string) => {
     const last = memory.task(`scrub ${pool}`);
-    return !last || now.getTime() - Date.parse(last.at) > 7 * days;
+    // One in the future comes from a clock that was wrong.
+    const age = last ? now.getTime() - Date.parse(last.at) : Infinity;
+    return age < 0 || age > 7 * days;
   };
   const due = pools.filter(isDue);
   if (due.length === 0) return;
@@ -241,9 +269,8 @@ export async function startScrubs(
     const { state, scan_stats: scan } = status.pools?.[pool] ?? {};
     if (state !== "ONLINE" || scan?.state === "SCANNING") continue;
     const isChecked = scan?.function === "SCRUB" && scan.state === "FINISHED";
-    const age = isChecked
-      ? (now.getTime() - (scan.end_time ?? 0) * 1000) / days
-      : 31;
+    const passed = (now.getTime() - (scan?.end_time ?? 0) * 1000) / days;
+    const age = isChecked && passed >= 0 ? passed : 31;
     if (age < longest) continue;
     try {
       await must(

@@ -12,6 +12,8 @@ export type Instance = {
   profiles: string[];
   config: Record<string, string>;
   devices: Record<string, Record<string, string>>;
+  /** With what comes from its profiles. */
+  expanded_devices?: Record<string, Record<string, string>>;
 };
 
 const parseError = object({

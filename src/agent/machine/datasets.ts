@@ -10,7 +10,8 @@ export type Dataset = {
   /** Undefined when it has none, for example a volume. */
   mountpoint?: string;
   isMounted: boolean;
-  mountsByItself: boolean;
+  /** "noauto" waits for a person, and "off" never has files that anybody could see. */
+  mounts: "on" | "noauto" | "off";
   isLocked: boolean;
   /** The dataset whose key opens it. */
   keyOf?: string;
@@ -48,7 +49,7 @@ export async function readDatasets(run: Run): Promise<Dataset[]> {
       isVolume: type === "volume",
       ...(place.startsWith("/") && { mountpoint: place }),
       isMounted: mounted === "yes",
-      mountsByItself: canMount === "on",
+      mounts: canMount === "on" || canMount === "noauto" ? canMount : "off",
       isLocked: key === "unavailable",
       ...(root && root !== "-" && { keyOf: root }),
     };
@@ -121,10 +122,37 @@ export function datasetOf(
 ): Dataset | undefined {
   return datasets
     .filter(
-      ({ mountpoint, mountsByItself, isMounted }) =>
+      ({ mountpoint, mounts, isMounted }) =>
         mountpoint !== undefined &&
-        (mountsByItself || isMounted) &&
+        (mounts !== "off" || isMounted) &&
         (path === mountpoint || path.startsWith(`${mountpoint}/`)),
     )
-    .toSorted((a, b) => b.mountpoint!.length - a.mountpoint!.length)[0];
+    .toSorted(
+      (a, b) =>
+        b.mountpoint!.length - a.mountpoint!.length ||
+        // Two can have the same place, for example an old one that is kept.
+        Number(b.isMounted) - Number(a.isMounted),
+    )[0];
+}
+
+/**
+ * Says that a dataset below a folder isn't there. In its place is an empty folder, and what somebody
+ * saves in it can't be seen any more when the dataset is back.
+ */
+export function gapIn(path: string, datasets: Dataset[]): string | undefined {
+  const isIn = ({ mountpoint = "" }: Dataset) =>
+    mountpoint.startsWith(`${path}/`);
+  const gap = datasets.find(
+    (one) =>
+      isIn(one) &&
+      one.mounts !== "off" &&
+      !one.isMounted &&
+      !datasets.some(
+        ({ mountpoint, isMounted }) =>
+          isMounted && mountpoint === one.mountpoint,
+      ),
+  );
+  if (!gap) return undefined;
+  const state = gap.isLocked ? "is locked" : "isn't mounted";
+  return `The dataset ${gap.name} in it ${state}, so its folder ${gap.mountpoint} is empty. Save nothing there.`;
 }

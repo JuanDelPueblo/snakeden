@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { Machine } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
 import { networkOf } from "./addresses.ts";
-import { type Dataset, datasetOf } from "./datasets.ts";
+import { type Dataset, datasetOf, gapIn } from "./datasets.ts";
 import {
   header,
   isAsWanted,
@@ -65,6 +65,9 @@ export async function lookAtExports(
     const problem = broken.get(path);
     if (problem)
       found.problems.push(`The export of ${path} is off. ${problem}`);
+    const gap = !problem && gapIn(path, datasets);
+    if (gap)
+      found.problems.push(`The export of ${path} isn't complete. ${gap}`);
   }
   if (!isFree(file, paths)) {
     found.problems.push(

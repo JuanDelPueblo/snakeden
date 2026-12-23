@@ -1,9 +1,3 @@
-/** Names that Compose or Docker themselves listen to, and those that `compose` gives them. */
-const taken = /^(COMPOSE_|DOCKER_|BUILDKIT_)|^(PATH|HOME|PWD|LC_ALL)$/;
-
-export const isFreeName = (name: string) =>
-  /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !taken.test(name);
-
 /**
  * Writes values so that Compose reads exactly these again. Inside double quotes, it replaces variables
  * and what begins with a backslash.

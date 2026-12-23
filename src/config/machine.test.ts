@@ -10,6 +10,7 @@ function read(text: string) {
 
 const full = `
 docker_socket = ["watcher"]
+system_access = ["monitor"]
 ports = ["22/tcp"]
 pools = ["tank"]
 
@@ -67,6 +68,7 @@ test("reads everything about a machine", () => {
   expect(read(full)).toEqual({
     machine: {
       dockerSocket: ["watcher"],
+      systemAccess: ["monitor"],
       ports: [{ from: 22, to: 22, protocol: "tcp" }],
       pools: ["tank"],
       network: {
@@ -138,6 +140,16 @@ test.each([
   ['"tank/vms/dev"', '"tank"', "Write a ZFS volume with its pool"],
   ["cpus = 4", 'cpus = "4"', '"cpus" has to be a whole number'],
   ["writable = true", "writeable = true", '"writeable" isn\'t a setting'],
+  ['"br0"', '"br-lan"', '"bridge" isn\'t right'],
+  ['"br0"', '"docker0"', '"bridge" isn\'t right'],
+  ['"br0"', '"lo"', '"bridge" isn\'t right'],
+  ['"192.0.2.10/24"', '"192.0.2.10/0"', '"address" isn\'t right'],
+  ['"192.0.2.20"', '"0.0.0.0/0"', '"client" isn\'t right'],
+  [
+    "[[share]]",
+    '[[snapshots]]\ndataset = "tank/photos"\nschedule = "0  3 * * *"\nkeep = 3\n[[share]]',
+    'There are two [[snapshots]] of tank/photos at "0 3 * * *".',
+  ],
   ['name = "Photos"', 'name = "homes"', "Samba keeps global, homes"],
   ['path = "/mnt/tank/photos"', 'path = "/mnt/tank/%U"', '"path" isn\'t right'],
   ['clients = ["192.0.2.0/24"]', 'clients = ["all"]', '"all" in clients'],

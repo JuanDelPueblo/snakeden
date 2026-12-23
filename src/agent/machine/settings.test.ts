@@ -276,9 +276,9 @@ test("a ZFS that doesn't answer turns nothing off", async () => {
   expect(log).toHaveBeenCalled();
 });
 
-test("after the system went back, only what was agreed to before is put back", async () => {
+test("after the system went back, what was agreed to is put back, unless Git wants something else", async () => {
   await applyAll();
-  // /etc is as it was before the update, and Git has something new in the meantime.
+  // /etc is as it was before the update, and Git has something new for the shares in the meantime.
   for (const file of ["samba/shares.conf", "exports.d/snakeden.exports"]) {
     rmSync(join(machine.paths.etc, file));
   }
@@ -287,16 +287,56 @@ test("after the system went back, only what was agreed to before is put back", a
   machine.secrets = { SHARE_PASSWORD_SAM: "a new password" };
   const settings = machine.settings();
   nothingFailed(await settings.recover());
-  expect(machine.file("etc/samba/shares.conf")).toContain("[Photos]");
+  expect(machine.file("etc/exports.d/snakeden.exports")).toContain("projects");
   expect(machine.users.join("\n")).toContain("sam:x:1000");
+  expect(machine.file("etc/samba/shares.conf")).toBeUndefined();
   const { changes } = await settings.look();
   expect(changes.map(({ title, details }) => [title, details])).toEqual([
     ["Change the password of sam for shares", undefined],
-    [
-      "Change the shares for computers",
-      ["Pictures is added.", "Photos is taken away. Its files stay."],
-    ],
+    ["Change the shares for computers", ["Pictures is added."]],
   ]);
+  machine.toml = full;
+  nothingFailed(await settings.repair());
+  expect(machine.file("etc/samba/shares.conf")).toContain("[Photos]");
+});
+
+test("a change that went wrong and was taken back in Git doesn't come back", async () => {
+  const ports = (list: string) => `ports = [${list}]\n`;
+  machine.toml = ports('"443/tcp"');
+  await applyAll();
+  machine.toml = ports('"443/tcp", "1-65535/tcp"');
+  machine.broken.set("nft", "trouble");
+  const settings = machine.settings();
+  const { failed } = await settings.apply((await settings.look()).id);
+  expect(failed).toHaveLength(1);
+
+  machine.toml = ports('"443/tcp"');
+  machine.broken.clear();
+  nothingFailed(await machine.settings().recover());
+  const file = () => machine.file("etc/snakeden/firewall.d/_machine.nft");
+  expect(file()).not.toContain("65535");
+  expect(machine.file("data/agreed.toml")).toBe(machine.toml);
+
+  // Also when something is left of the change that differs from both.
+  rmSync(join(machine.paths.etc, "snakeden/firewall.d/_machine.nft"));
+  machine.toml = ports('"80/tcp"');
+  nothingFailed(await machine.settings().recover());
+  expect(file()).toBeUndefined();
+});
+
+test("a machine that is as Git wants it counts as agreed", async () => {
+  machine.toml = 'pools = ["tank"]\n';
+  const settings = machine.settings();
+  expect((await settings.look()).changes).toEqual([]);
+  machine.time = new Date("2026-03-02T02:00:00Z");
+  await settings.repair();
+  await settings.tend();
+  expect(machine.scrubbed).toEqual(["tank"]);
+  // Not while a problem hides what it would do.
+  machine.toml +=
+    '[[export]]\npath = "/mnt/tank/none"\nclient = "192.0.2.9"\nuser = "sam"\n[[user]]\nname = "sam"\nuid = 0\ngroups = []\n';
+  await settings.repair();
+  expect(machine.file("data/agreed.toml")).toBe('pools = ["tank"]\n');
 });
 
 test("a repair that fails isn't tried again and again", async () => {
@@ -305,6 +345,10 @@ test("a repair that fails isn't tried again and again", async () => {
   machine.broken.set("nft", "nft: syntax error");
   expect((await settings.repair()).failed).toHaveLength(1);
   expect(await settings.repair()).toEqual({ done: [], failed: [] });
+  // Later, the reason may be gone.
+  machine.broken.clear();
+  machine.time = new Date(machine.time.getTime() + 61 * 60_000);
+  expect((await settings.repair()).done).toHaveLength(1);
 });
 
 test("nobody's file is overwritten", async () => {

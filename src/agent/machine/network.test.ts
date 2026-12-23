@@ -178,7 +178,7 @@ test("a part of the new settings is taken away after a restart", async () => {
     "snakeden-lan-new.nmconnection",
   ];
   memory.update({
-    trial: { phase: "proven", card: "02:00:00:00:00:01", files },
+    trial: { phase: "proven", card: "02:00:00:00:00:01", files, ports: [] },
   });
   writeFileSync(
     join(folder, files[0]!),
@@ -203,4 +203,46 @@ test("the network stays as it is when no card leads out", async () => {
   const { problems, changes } = await machine.settings().look();
   expect(changes).toEqual([]);
   expect(problems[0]?.text).toContain("Couldn't find the network card");
+});
+
+test("VMs are on the bridge again, whether the new settings stay or not", async () => {
+  await apply();
+  machine.ports.set("tap1", { bridge: "br0" });
+  const bridge = () => machine.ports.get("tap1")?.bridge;
+  machine.toml = toml("192.0.2.20");
+  expect((await apply()).failed).toEqual([]);
+  expect(bridge()).toBe("br0");
+
+  machine.toml = toml("192.0.2.30");
+  machine.isDenThere = false;
+  expect((await apply()).failed).toHaveLength(1);
+  expect(bridge()).toBe("br0");
+
+  // The agent is killed, and NetworkManager goes back alone.
+  machine.isDenThere = true;
+  const settings = machine.settings();
+  const { id } = await settings.look();
+  const death = machine.killAtChange(3, "after");
+  void settings.apply(id);
+  await death;
+  machine.reviveAfterKill();
+  machine.goBackAlone();
+  expect(bridge()).toBeUndefined();
+  await machine.settings().recover();
+  expect(bridge()).toBe("br0");
+});
+
+test("a den that answers proves nothing while the router doesn't", async () => {
+  await apply();
+  machine.toml = toml("192.0.2.20").replace(
+    'gateway = "192.0.2.1"',
+    'gateway = "192.0.2.9"',
+  );
+  const { failed } = await apply();
+  expect(failed[0]?.problem).toBe(
+    "The router 192.0.2.9 doesn't answer with the new settings. The old settings are back.",
+  );
+  // One that never answers can't prove anything.
+  machine.answering = () => false;
+  expect((await apply()).failed).toEqual([]);
 });

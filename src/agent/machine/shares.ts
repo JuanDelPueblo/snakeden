@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type Machine, sharePasswordName } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
 import { networkOf } from "./addresses.ts";
-import { type Dataset, datasetOf } from "./datasets.ts";
+import { type Dataset, datasetOf, gapIn } from "./datasets.ts";
 import {
   header,
   isAsWanted,
@@ -122,6 +122,8 @@ export async function lookAtShares(
   for (const { name, path } of machine.shares) {
     const problem = broken.get(path);
     if (problem) found.problems.push(`The share ${name} is off. ${problem}`);
+    const gap = !problem && gapIn(path, datasets);
+    if (gap) found.problems.push(`The share ${name} isn't complete. ${gap}`);
   }
   const main = join(paths.etc, "samba/smb.conf");
   const isIncluded = lines(readOptional(main)).some(

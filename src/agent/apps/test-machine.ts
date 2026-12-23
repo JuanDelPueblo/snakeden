@@ -6,7 +6,6 @@ import { FakeDocker } from "../docker/fake-docker.ts";
 import { run, type Run } from "../run.ts";
 import { createAppEngine, type EngineOptions } from "./engine.ts";
 import { layoutOf } from "./layout.ts";
-import { readPlainly } from "./plain-reader.ts";
 import type { AppEngine } from "./types.ts";
 
 export const machine = "home";
@@ -65,22 +64,37 @@ export class TestRepo {
   }
 }
 
-/** Secrets that aren't, because SOPS isn't on every computer that runs the tests. */
-export const fakeSecret = (content: unknown) =>
-  `not really encrypted ${JSON.stringify(content)}`;
+const hide = (text: string) =>
+  `ENC[${Buffer.from(text).toString("base64url")}]`;
+const show = (text: string) => Buffer.from(text, "base64url").toString();
+
+/** Values that only look encrypted, because SOPS isn't on every computer that runs the tests. */
+export const fakeValues = (values: Record<string, string>) =>
+  [
+    ...Object.entries(values).map(([name, value]) => `${name}=${hide(value)}`),
+    "sops_mac=ENC[]",
+    "",
+  ].join("\n");
+export const fakeFile = (text: string) =>
+  JSON.stringify({ data: hide(text), sops: {} });
 
 const withFakeSops =
   (run: Run): Run =>
   async (command, options) => {
     if (command[0] !== "sops") return await run(command, options);
     const text = readFileSync(command.at(-1)!, "utf8");
-    const [, content] = /^not really encrypted (.*)$/s.exec(text) ?? [];
-    if (!content) return { code: 1, out: "", error: "sops metadata not found" };
-    const target = command[command.indexOf("--output") + 1];
-    if (!command.includes("--output"))
-      return { code: 0, out: content, error: "" };
-    writeFileSync(target!, JSON.parse(content));
-    return { code: 0, out: "", error: "" };
+    if (!text.includes("sops")) {
+      return { code: 1, out: "", error: "sops metadata not found" };
+    }
+    const hidden = [...text.matchAll(/(?:^(\w+)=|:")ENC\[([^\]]+)\]/gm)];
+    if (command.includes("--output")) {
+      const target = command[command.indexOf("--output") + 1]!;
+      writeFileSync(target, show(hidden[0]![2]!));
+      return { code: 0, out: "", error: "" };
+    }
+    const values = hidden.map(([, name, value]) => [name, show(value!)]);
+    const out = JSON.stringify(Object.fromEntries(values));
+    return { code: 0, out, error: "" };
   };
 
 /** A machine with a Docker that only exists in memory. */
@@ -88,6 +102,8 @@ export class TestMachine {
   readonly folder = mkdtempSync(join(tmpdir(), "apps-"));
   readonly repo = new TestRepo(join(this.folder, "config"));
   readonly root = join(this.folder, "snakeden");
+  /** The home folder of root on it. */
+  readonly home = join(this.folder, "root");
   readonly layout = layoutOf(this.root);
   readonly docker = new FakeDocker();
   /** The mount points that are there. */
@@ -105,8 +121,7 @@ export class TestMachine {
       machine,
       repo: { url: this.repo.folder },
       keyFile: join(this.folder, "key"),
-      readApp: readPlainly,
-      root: this.root,
+      ...{ root: this.root, home: this.home },
       docker: this.docker,
       firewall: {
         open: async (app, ports) => {
@@ -151,16 +166,31 @@ export const allIn = (folder: string): string[] =>
 export const copyAll = (from: string, to: string) =>
   cpSync(from, to, { recursive: true, verbatimSymlinks: true });
 
+/** "wiki:2.0-crashes" for "2-crashes". See `FakeDocker` for what it means. */
+export const imageOf = (tag: string) => `wiki:${tag.replace(/^\d+/, "$&.0")}`;
+
+export const settings = (more = "") => `name = "Wiki"
+ports = ["53/udp"]
+${more}
+[[job]]
+name = "Clean up"
+service = "clean"
+`;
+
 /** An app with a database, a config file, a secret, an address and a port. */
 export const wiki = (tag: string, more: AppFiles = {}): AppFiles => ({
   "compose.yaml": `services:
   web:
-    image: wiki:${tag}
+    image: ${imageOf(tag)}
     restart: unless-stopped
+    environment: ["PASSWORD=\${PASSWORD}"]
     volumes: ["\${APP_DATA}/db:/data", "./wiki.conf:/wiki.conf:ro", "\${APP_SECRETS}/key.pem:/key.pem:ro"]
+    ports: ["5353:53/udp"]
+    networks: { proxy: { aliases: [wiki] } }
   clean:
-    image: cleaner:1
+    image: cleaner:1.0
     profiles: [job]
+networks: { proxy: { external: true } }
 `,
   "wiki.conf": `version = ${tag}\n`,
   "traefik.yaml": `http:
@@ -170,8 +200,8 @@ export const wiki = (tag: string, more: AppFiles = {}): AppFiles => ({
     wiki: { loadBalancer: { servers: [{ url: "http://wiki:80" }] } }
 # ${tag}
 `,
-  "secrets.env": fakeSecret({ PASSWORD: `password of ${tag}` }),
-  "secrets/key.pem": fakeSecret(`key of ${tag}`),
-  "app.toml": 'name = "Wiki"\nports = ["53/udp"]\n',
+  "secrets.env": fakeValues({ PASSWORD: `password of ${tag}` }),
+  "secrets/key.pem": fakeFile(`key of ${tag}`),
+  "app.toml": settings(),
   ...more,
 });

@@ -9,6 +9,8 @@ import { findRepeated, readToml, type Table } from "./toml.ts";
 export type Machine = {
   /** Apps that may control Docker, and with it the machine. */
   dockerSocket: string[];
+  /** Apps that may reach out of their containers, for example into "/" or to a disk. */
+  systemAccess: string[];
   /** Ports of the machine itself that the firewall lets in, besides the ones that SnakeDen opens. */
   ports: OpenPort[];
   /** ZFS pools that have to be open before apps start. They are at /mnt/<name>. */
@@ -77,6 +79,7 @@ export type Machine = {
 
 const emptyMachine = (): Machine => ({
   dockerSocket: [],
+  systemAccess: [],
   ports: [],
   pools: [],
   registries: [],
@@ -137,7 +140,10 @@ const addresses = { is: isIp, hint: "Write an address such as 192.0.2.1." };
 const withSize = (text: string) => {
   const [address = "", size = ""] = text.split("/");
   const isRight =
-    /^\d+$/.test(size) && Number(size) <= (address.includes(":") ? 128 : 32);
+    /^\d+$/.test(size) &&
+    // A smaller number would mean half of the internet or more.
+    Number(size) >= 8 &&
+    Number(size) <= (address.includes(":") ? 128 : 32);
   return isIp(address) && isRight;
 };
 const networkAddress = {
@@ -163,6 +169,7 @@ export function readMachine(text: string, report: Report): Machine {
   if (!file) return machine;
 
   machine.dockerSocket = file.texts("docker_socket", names);
+  machine.systemAccess = file.texts("system_access", names);
   machine.ports = file
     .texts("ports", openPortRule)
     .map((port) => readOpenPort(port)!);
@@ -267,8 +274,11 @@ function readNetwork(table: Table): Machine["network"] {
   const gateway = table.need("gateway", table.text("gateway", addresses));
   const dns = table.need("dns", table.texts("dns", addresses))!;
   const bridge = table.text("bridge", {
-    is: (value) => /^[a-z][a-z0-9-]{0,14}$/.test(value),
-    hint: "Use lower case letters and digits, 15 at most, such as br0.",
+    is: (value) =>
+      /^[a-z][a-z0-9-]{0,14}$/.test(value) &&
+      // The firewall lets in everything from networks with the first names, and the others are taken.
+      !/^(br-|docker|tailscale|veth|tap|lo$)/.test(value),
+    hint: "Use lower case letters and digits, 15 at most, such as br0. Names of Docker and Tailscale, such as br-1 and docker0, are taken.",
   });
   const nicOffload = table.boolean("nic_offload") ?? true;
   table.finish();
@@ -318,12 +328,25 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
 export const sharePasswordName = (user: string) =>
   `SHARE_PASSWORD_${user.toUpperCase().replaceAll("-", "_")}`;
 
+/** The name of the value in secrets.env next to machine.toml with the password for a registry. */
+export const registrySecretOf = (host: string) =>
+  `REGISTRY_PASSWORD_${host.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+
+/** What an app may do on the machine that others may not. */
+export const rightsOf = (
+  { dockerSocket, systemAccess }: Machine,
+  app: string,
+) => ({
+  mayUseDocker: dockerSocket.includes(app),
+  mayUseSystem: systemAccess.includes(app) || dockerSocket.includes(app),
+});
+
 /** The names of the values in secrets.env next to machine.toml, and what each is for. */
 export function secretsOf({ registries, shares }: Machine) {
   const users = new Set(shares.flatMap(({ users }) => users));
   return [
     ...registries.map(({ host, user }) => ({
-      name: `REGISTRY_PASSWORD_${host.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`,
+      name: registrySecretOf(host),
       about: `the password or token of ${user} for ${host}`,
     })),
     ...[...users].map((user) => ({
@@ -374,6 +397,12 @@ function checkTogether(machine: Machine, report: Report) {
     vms,
     ({ disk }) => disk,
     (disk) => `Two VMs use the disk ${disk}.`,
+  );
+  repeated(
+    snapshots,
+    ({ dataset, schedule }) =>
+      `${dataset} at "${schedule.trim().split(/\s+/).join(" ")}"`,
+    (entry) => `There are two [[snapshots]] of ${entry}.`,
   );
   repeated(
     registries,

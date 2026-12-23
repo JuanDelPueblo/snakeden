@@ -22,7 +22,10 @@ import { type Findings, MachineProblem } from "./types.ts";
 type Network = NonNullable<Machine["network"]>;
 
 export type NetworkOptions = {
-  /** Makes a new connection to the den, and says whether it has answered. */
+  /**
+   * Makes a new connection to the den, and says whether it has answered. On the machine that the den
+   * itself runs on, the den always answers, so there it has to ask something outside of the machine.
+   */
   reachDen: () => Promise<boolean>;
   /** How long the den may be away before the old settings come back. */
   patienceMs?: number;
@@ -158,19 +161,33 @@ type Link = {
 const addressOf = ({ permaddr, address }: Link) =>
   (permaddr ?? address ?? "").toLowerCase();
 
+async function readJson<T>(run: Run, command: string[]): Promise<T[]> {
+  const out = await ask(run, command);
+  return out ? (JSON.parse(out) as T[]) : [];
+}
+
+const readLinks = (run: Run) =>
+  readJson<Link>(run, ["ip", "-json", "-details", "link", "show"]);
+
+/** The way out of the network of the machine that is used now. */
+async function readRoute({ address }: Network, run: Run) {
+  const family = isVersion6(address) ? "-6" : "-4";
+  const routes = await readJson<{
+    dev: string;
+    gateway?: string;
+    metric?: number;
+  }>(run, ["ip", "-json", family, "route", "show", "default"]);
+  return routes.toSorted((a, b) => (a.metric ?? 0) - (b.metric ?? 0))[0];
+}
+
 /** The card that the machine is connected with now: the remembered one, else that of the route out. */
 async function findCard(
-  { address }: Network,
+  network: Network,
   remembered: string | undefined,
   run: Run,
   paths: Paths,
 ): Promise<string | undefined> {
-  const json = async <T>(command: string[]): Promise<T[]> => {
-    const out = await ask(run, command);
-    return out ? (JSON.parse(out) as T[]) : [];
-  };
-  const links = await json<Link>(["ip", "-json", "-details", "link", "show"]);
-  const cards = links.filter(
+  const cards = (await readLinks(run)).filter(
     (link) =>
       link.link_type === "ether" &&
       // Bridges and all others that Linux makes up have a kind.
@@ -178,17 +195,53 @@ async function findCard(
       !existsSync(join(paths.sys, "class/net", link.ifname, "wireless")),
   );
   if (cards.some((card) => addressOf(card) === remembered)) return remembered;
-  const family = isVersion6(address) ? "-6" : "-4";
-  const [route] = await json<{ dev: string; metric?: number }>([
-    ...["ip", "-json", family, "route", "show", "default"],
-  ]).then((routes) =>
-    routes.toSorted((a, b) => (a.metric ?? 0) - (b.metric ?? 0)),
-  );
+  const route = await readRoute(network, run);
   const behind = cards.filter(
     ({ ifname, master }) => ifname === route?.dev || master === route?.dev,
   );
   const [card, second] = behind;
   return card && !second ? addressOf(card) : undefined;
+}
+
+type Port = { name: string; bridge: string };
+
+/** Everything else on the bridge that the card is connected to, such as VMs. */
+async function readPorts(card: string, run: Run): Promise<Port[]> {
+  const links = await readLinks(run);
+  const bridge = links.find(
+    (link) => addressOf(link) === card && !link.linkinfo?.info_kind,
+  )?.master;
+  if (!bridge) return [];
+  return links
+    .filter((link) => link.master === bridge && addressOf(link) !== card)
+    .map(({ ifname }) => ({ name: ifname, bridge }));
+}
+
+/**
+ * Connects VMs to the bridge again. NetworkManager takes everything off a bridge that isn't its own when
+ * it sets the bridge up, some moments after it was told to.
+ */
+async function connectPorts(
+  ports: Port[],
+  run: Run,
+  pauseMs: number,
+): Promise<void> {
+  if (ports.length === 0) return;
+  for (let quiet = 0, tries = 0; quiet < 3 && tries < 20; tries++) {
+    if (tries > 0) await sleep(Math.min(pauseMs, 1_000));
+    const links = await readLinks(run);
+    const has = (name: string) => links.some(({ ifname }) => ifname === name);
+    const loose = ports.filter(
+      ({ name, bridge }) =>
+        has(name) &&
+        links.find(({ ifname }) => ifname === name)!.master !== bridge,
+    );
+    for (const { name, bridge } of loose) {
+      if (!has(bridge)) continue;
+      await ask(run, ["ip", "link", "set", "dev", name, "master", bridge]);
+    }
+    quiet = loose.length === 0 ? quiet + 1 : 0;
+  }
 }
 
 // Comparing
@@ -236,7 +289,7 @@ export async function lookAtNetwork(
     exact: profiles,
     needsPerson: true,
     make: (step) =>
-      tryNetwork(profiles, card, run, memory, paths, options, step),
+      tryNetwork(network, card, run, memory, paths, options, step),
   });
   return found;
 }
@@ -272,7 +325,7 @@ async function createCheckpoint(run: Run, seconds: number): Promise<string> {
  * agent, and after a restart of the machine nothing of the new ones is left.
  */
 async function tryNetwork(
-  profiles: Profile[],
+  network: Network,
   card: string,
   run: Run,
   memory: Memory,
@@ -285,8 +338,17 @@ async function tryNetwork(
   }: NetworkOptions,
   step: Step,
 ): Promise<void> {
+  const profiles = networkProfiles(network, card);
+  const { bridge, gateway } = network;
+  const ports = await readPorts(card, run);
+  const oldGateway = (await readRoute(network, run))?.gateway;
+  const answers = (address: string) => doesAnswer(address, run);
+  // Not every router answers. One that never did says nothing about the new settings.
+  const isRouterTalking =
+    oldGateway !== undefined && (await answers(oldGateway));
   // The one that needs the other comes first. Without the other, NetworkManager leaves it alone.
-  const trial = { card, files: profiles.map(fileName).toReversed() };
+  const files = profiles.map(fileName).toReversed();
+  const trial = { card, files, ports };
   // First, so that a kill in between leaves something to clean up.
   memory.update({ trial: { phase: "trying", ...trial } });
   const checkpoint = await createCheckpoint(run, trialSeconds).catch(
@@ -297,23 +359,32 @@ async function tryNetwork(
   );
   memory.update({ trial: { phase: "trying", checkpoint, ...trial } });
   try {
-    const files = profiles.map((one) => fileOf(trialFolder(paths), one));
-    files.forEach(putFile);
+    const drafts = profiles.map((one) => fileOf(trialFolder(paths), one));
+    drafts.forEach(putFile);
     const sentence = "The network doesn't work with the new settings.";
     await must(
       run,
-      ["nmcli", "connection", "load", ...files.map(({ path }) => path)],
+      ["nmcli", "connection", "load", ...drafts.map(({ path }) => path)],
       sentence,
     );
     await activate(profiles, run, sentence);
+    if (bridge) {
+      const moved = ports.map(({ name }) => ({ name, bridge }));
+      await connectPorts(moved, run, pauseMs);
+    }
     // Docker drops the packets of VMs on a bridge that it hasn't been told about.
     await ask(run, ["/usr/libexec/snakeden/let-bridge-through"]);
     step("Waiting until SnakeDen answers");
     const deadline = performance.now() + patienceMs;
-    while (!(await reachDen().catch(() => false))) {
+    for (;;) {
+      const hasDen = await reachDen().catch(() => false);
+      // A den on this machine could answer without any network.
+      if (hasDen && (!isRouterTalking || (await answers(gateway)))) break;
       if (performance.now() > deadline) {
         throw new MachineProblem(
-          "SnakeDen can't be reached with the new settings.",
+          hasDen
+            ? `The router ${gateway} doesn't answer with the new settings.`
+            : "SnakeDen can't be reached with the new settings.",
         );
       }
       await sleep(pauseMs);
@@ -326,7 +397,7 @@ async function tryNetwork(
     );
   } catch (error) {
     step("Going back to the old network settings");
-    await goBack(run, memory, paths);
+    await goBack(run, memory, paths, pauseMs);
     const reason =
       error instanceof MachineProblem
         ? error.message
@@ -353,7 +424,17 @@ async function activate(profiles: Profile[], run: Run, sentence: string) {
   }
 }
 
-async function goBack(run: Run, memory: Memory, paths: Paths): Promise<void> {
+async function doesAnswer(address: string, run: Run): Promise<boolean> {
+  const command = ["ping", "-c", "1", "-W", "2", address];
+  return (await ask(run, command)) !== undefined;
+}
+
+async function goBack(
+  run: Run,
+  memory: Memory,
+  paths: Paths,
+  pauseMs: number,
+): Promise<void> {
   const { trial } = memory.read();
   if (!trial) return;
   // NetworkManager may have done it already, or have forgotten it with a restart.
@@ -365,6 +446,7 @@ async function goBack(run: Run, memory: Memory, paths: Paths): Promise<void> {
     removeFile(join(lastingFolder(paths), file));
   }
   await ask(run, ["nmcli", "connection", "reload"]);
+  await connectPorts(trial.ports, run, pauseMs);
   memory.update({ trial: undefined });
 }
 
@@ -391,6 +473,7 @@ export async function recoverNetwork(
   run: Run,
   memory: Memory,
   paths: Paths,
+  { pauseMs = 3_000 }: Pick<NetworkOptions, "pauseMs">,
 ): Promise<void> {
   const { trial } = memory.read();
   if (!trial) return;
@@ -398,5 +481,5 @@ export async function recoverNetwork(
     trial.files.every((file) => existsSync(join(folder, file)));
   const isComplete = has(lastingFolder(paths)) || has(trialFolder(paths));
   if (trial.phase === "proven" && isComplete) await keep(run, memory, paths);
-  else await goBack(run, memory, paths);
+  else await goBack(run, memory, paths, pauseMs);
 }

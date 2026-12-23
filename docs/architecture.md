@@ -3,12 +3,12 @@
 SnakeDen is an operating system for homelab servers. It has three parts:
 
 - The system image, which each server runs. [A system image for machines](system-image.md) explains it.
-- The agent, a program on each server that knows and changes it. [Machines](machines.md) explains it.
+- The agent, a program on each server that knows and changes it. [Machines](machines.md) explains it, and [How the agent runs apps](apps.md) the part for apps.
 - The den, the server that the app talks to. It is one Bun process that hears from the agents, ntfy and GitHub, keeps what it heard in memory, and serves the PWA.
 
 This page explains the den, how the pieces fit together, and why.
 
-SnakeDen isn't ready to be installed yet. The agent reports the state of a machine, updates its system and restarts it. It can't run apps or VMs yet. The den and the app have everything for that already, and the sample system shows it.
+SnakeDen isn't ready to be installed yet. The agent reports the state of a machine, updates its system and restarts it. The part that runs apps is there and tested, but the den can't reach it yet. It can't run VMs. The den and the app have everything for that already, and the sample system shows it.
 
 ## The path of a change on screen
 
@@ -38,7 +38,10 @@ If the den restarts during an operation, it marks the operation as interrupted a
 | `src/start.ts`         | Puts the parts of the den together                                                                 |
 | `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.                                |
 | `src/drivers/<system>` | Everything that knows one system. `agent` speaks with machines, and `sample` is a pretend homelab. |
+| `src/config`           | Reads and checks the config repo. See [The config repo](config-repo.md).                           |
 | `src/agent`            | The program that runs on each machine. See [Machines](machines.md).                                |
+| `src/agent/apps`       | The part of it that runs apps. See [How the agent runs apps](apps.md).                             |
+| `src/agent/docker`     | All that the agent knows about Docker and Compose                                                  |
 | `src/agent/setup`      | Parts for a command that sets up the first machine. Nothing uses them yet.                         |
 | `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                         |
 | `src/web`              | The app shell, the shared components, the live state and the service worker                        |
