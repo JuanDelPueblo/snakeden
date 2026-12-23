@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { openTestDatabase } from "../../core/test-database.ts";
 import type {
   Alert,
@@ -7,7 +7,7 @@ import type {
   Operation,
 } from "../../core/types.ts";
 import { Inbox, mostEntries } from "./inbox.ts";
-import { Watcher } from "./watcher.ts";
+import { homeKey, Watcher } from "./watcher.ts";
 
 const home = "home-server";
 const start = Date.parse("2026-01-01T00:00:00Z");
@@ -198,6 +198,62 @@ test("other machines keep their voice during an outage", () => {
   state.alerts = [alert({ machineId: "cloud", source: "apps" })];
   pass(minutes(1));
   expect(heard).toEqual(["Home server is offline", "A pool needs you"]);
+});
+
+describe("with a home den", () => {
+  const minutes = 60;
+  function setHome(connected: boolean, machines = [home, "garage"]) {
+    state.dens = {
+      role: "main",
+      home: {
+        ...{ url: "https://home.den.example.com", appId: `${home}/home-den` },
+        ...{ machineId: home, connected, machines },
+      },
+    };
+  }
+  function setLine(isUp: boolean) {
+    setHome(isUp);
+    setOnline(isUp);
+    state.machines[2]!.online = isUp;
+  }
+  beforeEach(() => {
+    state.machines.push({
+      ...{ id: "garage", name: "Garage server", online: true },
+      capabilities: [],
+    });
+    setHome(true);
+    pass(60);
+  });
+
+  test("an outage of the line at home is one message, and so is its end", () => {
+    setLine(false);
+    pass(10 * minutes);
+    expect(heard).toEqual(["Home is offline"]);
+    expect(inbox.openProblems().map(({ key }) => key)).toEqual([homeKey]);
+    setLine(true);
+    pass(10 * minutes);
+    expect(heard).toEqual(["Home is offline", "over: Home is back online"]);
+  });
+
+  test("one machine that is off isn't the whole home, also without the home den", () => {
+    setOnline(false);
+    setHome(false);
+    pass(10 * minutes);
+    expect(heard).toEqual(["Home server is offline"]);
+  });
+
+  test("a machine that stays off after the outage is news of its own", () => {
+    setLine(false);
+    pass(10 * minutes);
+    setHome(true);
+    setOnline(true);
+    pass(10 * minutes);
+    expect(heard).toEqual([
+      "Home is offline",
+      "over: Home is back online",
+      "Garage server is offline",
+    ]);
+  });
 });
 
 test("a connection that keeps failing counts, also while it tries again", () => {

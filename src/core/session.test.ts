@@ -122,7 +122,12 @@ test("with a home den, one cookie is good for both and goes with one logout", ()
   // Whoever was logged in before gets the new cookie, and the old one once the home den is gone.
   const before = withCookie(tokenOf(sessions.create()));
   expect(main.read(before)?.renewal?.[0]).toStartWith("snakeden_shared=");
-  expect(sessions.read(request)?.renewal?.[0]).toStartWith("snakeden_session=");
+  const afterwards = sessions.read(request)!.renewal!;
+  expect(afterwards[0]).toStartWith("snakeden_session=");
+  const gone = "snakeden_shared=; Max-Age=0; Domain=den.example.com;";
+  expect(afterwards[1]).toStartWith(gone);
+  // Logging out before any of that must not leave the shared one behind.
+  expect(sessions.clear()[1]).toStartWith(gone);
 });
 
 test("the cookie goes back to the den's own host and to no other", () => {
@@ -131,6 +136,7 @@ test("the cookie goes back to the den's own host and to no other", () => {
   // At the top of a domain, a cookie for the whole domain would reach every app on it.
   for (const url of ["https://example.com", "https://den.example.com"]) {
     const dens = make({ ...settings, url: new URL(url) });
+    // What clears the shared cookie has to name the domain, and sets nothing.
     for (const cookie of [dens.create(), dens.clear()]) {
       expect(attributes(cookie).join()).not.toContain("domain");
       expect(attributes(cookie)).toContain("httponly");

@@ -6,7 +6,6 @@ import { ProblemNote } from "@/web/components/notes.tsx";
 import { OperationProgress } from "@/web/components/operation-progress.tsx";
 import { useResult } from "@/web/components/recent-changes.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
-import { Spinner } from "@/web/components/spinner.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { Switch } from "@/web/components/ui/switch.tsx";
@@ -50,7 +49,7 @@ export function HomeDenCard({ machine }: { machine: Machine }) {
                   confirm({
                     title: `Add a home den on ${machine.name}?`,
                     description:
-                      "It becomes an app on this machine. All machines but the one with the main den then also listen to it, and your login opens it.",
+                      "It becomes an app on this machine. All machines but the one with the main den will also listen to it, and the same password opens it.",
                     action: "Add home den",
                     run: () =>
                       send("/api/home-den/add", { machine: machine.id }),
@@ -141,7 +140,6 @@ function Existing({ home, machine }: { home: HomeDenState; machine: Machine }) {
           })
         }
       >
-        {use.pending && <Spinner />}
         Remove home den
       </Button>
     </>

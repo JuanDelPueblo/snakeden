@@ -70,7 +70,8 @@ export function sampleHomelab(
     ],
     topics: kind === "empty" ? [] : sampleTopics,
     ...(kind === "homelab" && {
-      homeDen: (den: Den, url: URL) => sampleHomeDen(den, url, wait),
+      homeDen: (den: Den, url: URL) =>
+        sampleHomeDen({ den, url, wait, homelab, publish: apps.publish }),
     }),
   };
 }

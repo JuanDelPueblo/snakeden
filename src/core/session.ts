@@ -20,7 +20,7 @@ export class Sessions {
   private readonly attributes: string;
 
   constructor(
-    url: URL,
+    private readonly url: URL,
     /** Undefined for a home den that has never heard from the main one. */
     private readonly secret: () => LoginSecret | undefined,
     /** The name that both dens are below, once there are two. */
@@ -60,19 +60,25 @@ export class Sessions {
     // With a second den, one cookie has to do for both. Otherwise logging out would leave the other one in.
     const isRightKind = this.shared()
       ? both.length > 0 && own.length === 0
-      : own.length > 0;
+      : both.length === 0;
     return renewed - expiresAt < day && isRightKind
       ? { expiresAt }
-      : { expiresAt, renewal: this.cookies(renewed, loggedInAt, now) };
+      : {
+          expiresAt,
+          renewal: [
+            ...this.cookies(renewed, loggedInAt, now),
+            // Without a home den, nothing below this name should get it anymore.
+            ...(both.length > 0 && !this.shared()
+              ? [this.empty(sharedName)]
+              : []),
+          ],
+        };
   }
 
   /** The `Set-Cookie` values that end a session in one browser. */
   clear(): string[] {
-    const shared = this.shared();
-    return [
-      this.empty(cookieName),
-      ...(shared ? [this.empty(sharedName)] : []),
-    ];
+    // The shared one can be left from a home den that is gone, and would still open this one.
+    return [this.empty(cookieName), this.empty(sharedName)];
   }
 
   private empty(name: string): string {
@@ -80,10 +86,9 @@ export class Sessions {
   }
 
   private attributesOf(name: string): string {
-    const shared = this.shared();
     // Without a Domain, the browser sends it to this one host and not to the names below it.
-    return name === sharedName && shared
-      ? `Domain=${shared}; ${this.attributes}`
+    return name === sharedName
+      ? `Domain=${this.shared() ?? this.url.hostname}; ${this.attributes}`
       : this.attributes;
   }
 

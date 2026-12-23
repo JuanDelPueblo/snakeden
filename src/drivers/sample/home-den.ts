@@ -2,6 +2,7 @@ import type { Den } from "../../core/den.ts";
 import { Problem } from "../../core/drivers.ts";
 import { type Api, readBody, textField } from "../../core/http.ts";
 import type { HomeDenState } from "../../core/types.ts";
+import type { Homelab } from "./homelab.ts";
 import type { Wait } from "./index.ts";
 
 const homeApp = "home-den";
@@ -10,7 +11,20 @@ const machineId = "home-server";
 const mainMachine = "cloud-server";
 
 /** A pretend home den, which nobody can open. */
-export function sampleHomeDen(den: Den, url: URL, wait: Wait): Api {
+export function sampleHomeDen({
+  den,
+  url,
+  wait,
+  homelab,
+  publish,
+}: {
+  den: Den;
+  url: URL;
+  wait: Wait;
+  homelab: Homelab;
+  publish: () => void;
+}): Api {
+  const app = homelab.apps.find(({ id }) => id.endsWith(`/${homeApp}`))!;
   const { state, operations } = den;
   const homeUrl = new URL(url);
   homeUrl.hostname = `home.${url.hostname}`;
@@ -56,6 +70,11 @@ export function sampleHomeDen(den: Den, url: URL, wait: Wait): Api {
                 await wait(700);
               }
               home = homeOn(id);
+              homelab.apps.push({
+                ...app,
+                ...{ id: home.appId, machineId: id },
+              });
+              publish();
               show();
             },
           ),
@@ -74,6 +93,10 @@ export function sampleHomeDen(den: Den, url: URL, wait: Wait): Api {
               progress.step("Taking it out of Git");
               await wait(800);
               home = undefined;
+              homelab.apps = homelab.apps.filter(
+                ({ name }) => name !== app.name,
+              );
+              publish();
               show();
             },
           ),

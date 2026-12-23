@@ -103,7 +103,7 @@ export function readSettings(
   }
   const home = readHome();
   // The login of the main den is good for the home den too.
-  if (home) {
+  if (read("MAIN_DEN_URL")) {
     environment = {
       ...environment,
       ...{ DEN_PASSWORD: "x".repeat(32), DEN_SESSION_KEY: "x".repeat(32) },
