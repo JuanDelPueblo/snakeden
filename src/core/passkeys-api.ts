@@ -37,13 +37,19 @@ export const passkeysApi = (
       };
       const refused = attempt(request, server, () => passkeys.logIn(answer));
       if (refused) return refused;
-      return withCookies(Response.json({ loggedIn: true }), sessions.create());
+      return withCookies(
+        Response.json({ loggedIn: true }),
+        sessions.create(Date.now(), answer.id),
+      );
     },
   },
 
   // The rest needs a session.
   "/api/passkeys": {
-    GET: () => Response.json({ passkeys: passkeys.list() }),
+    GET: (request) =>
+      Response.json({
+        passkeys: passkeys.list(sessions.read(request)?.passkey),
+      }),
   },
   /**
    * Whoever finds an open browser could otherwise leave a key of their own behind, which would work after a
@@ -51,13 +57,17 @@ export const passkeysApi = (
    */
   "/api/passkeys/begin": {
     async POST(request, server) {
-      const password = textField(await readBody(request), "password");
+      const body = await readBody(request);
+      const [password, name] = [
+        textField(body, "password"),
+        textField(body, "name"),
+      ];
       const refused = attempt(request, server, () => {
         if (sessions.passwordIsRight(password)) return;
         // Not 401, because the session is fine.
         throw new Problem("That password isn't right. Try again.", 403);
       });
-      return refused ?? Response.json(passkeys.beginAdd());
+      return refused ?? Response.json(passkeys.beginAdd(name));
     },
   },
   "/api/passkeys/add": {
@@ -77,6 +87,7 @@ export const passkeysApi = (
       return new Response(null, { status: 204 });
     },
   },
+  /** Whoever has logged in with it is logged out, also the browser that asks for this. */
   "/api/passkeys/remove": {
     async POST(request) {
       passkeys.remove(textField(await readBody(request), "id"));

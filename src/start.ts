@@ -165,11 +165,16 @@ export function start(
     machinesApi(care),
     commandLineApi(keys, settings.url),
   ];
-  const sessions = new Sessions(settings.url, login, () =>
-    homeSide || main?.trusted
-      ? new URL(settings.home?.mainUrl ?? settings.url).hostname
-      : undefined,
+  const sessions = new Sessions(
+    settings.url,
+    login,
+    () =>
+      homeSide || main?.trusted
+        ? new URL(settings.home?.mainUrl ?? settings.url).hostname
+        : undefined,
+    (id) => passkeys.has(id),
   );
+  passkeys.whenRemoved = (id) => sessions.endPasskey(id);
   const server = serveDen(
     den,
     settings,

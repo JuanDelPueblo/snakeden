@@ -11,15 +11,21 @@ const longestLifetime = 180 * day;
 
 export type Session = {
   expiresAt: number;
+  /** The id of the passkey that has opened it. Without one, it was the password. */
+  passkey?: string;
   /** Set when the browser should get fresh cookies, so that nobody who keeps coming back is logged out. */
   renewal?: string[];
 };
+
+/** What the cookie says. */
+type Token = { expiresAt: number; loggedInAt: number; passkey?: string };
 
 /** Reads and writes the login cookie. The den keeps no list of sessions: the signature is the proof. */
 export class Sessions {
   private readonly attributes: string;
 
-  private ends = new AbortController();
+  /** By passkey. What the password has opened is under "". */
+  private readonly ends = new Map<string, AbortController>();
 
   constructor(
     private readonly url: URL,
@@ -27,18 +33,27 @@ export class Sessions {
     private readonly secret: () => LoginSecret | undefined,
     /** The name that both dens are below, once there are two. */
     private readonly shared: () => string | undefined = () => undefined,
+    /** Whether a passkey still opens this den. Without it, a session that it has opened is over. */
+    private readonly hasPasskey: (id: string) => boolean = () => false,
   ) {
     this.attributes = `Path=/; HttpOnly; SameSite=Lax${url.protocol === "https:" ? "; Secure" : ""}`;
   }
 
-  /** Aborts when no session from now is good anymore, although its time isn't over. */
-  get ended(): AbortSignal {
-    return this.ends.signal;
+  /** Aborts when this session isn't good anymore, although its time isn't over. */
+  endOf({ passkey = "" }: Session): AbortSignal {
+    let end = this.ends.get(passkey);
+    if (!end) this.ends.set(passkey, (end = new AbortController()));
+    return end.signal;
+  }
+
+  /** A passkey is gone, and with it the sessions that it has opened. Those of the password stay. */
+  endPasskey(id: string): void {
+    this.ends.get(id)?.abort();
+    this.ends.delete(id);
   }
 
   endAll(): void {
-    this.ends.abort();
-    this.ends = new AbortController();
+    for (const id of [...this.ends.keys()]) this.endPasskey(id);
   }
 
   /** Whether this den can tell a right password from a wrong one. */
@@ -54,9 +69,10 @@ export class Sessions {
     );
   }
 
-  /** The `Set-Cookie` values for a browser that just gave the right password. */
-  create(now = Date.now()): string[] {
-    return this.cookies(endOf(now, now), now, now);
+  /** The `Set-Cookie` values for a browser that just gave the right password, or used a passkey. */
+  create(now = Date.now(), passkey?: string): string[] {
+    const expiresAt = endOf(now, now);
+    return this.cookies({ expiresAt, loggedInAt: now, passkey }, now);
   }
 
   read(request: Request, now = Date.now()): Session | undefined {
@@ -67,18 +83,19 @@ export class Sessions {
       .flatMap((token) => this.open(token) ?? [])
       .sort((a, b) => b.expiresAt - a.expiresAt);
     if (!newest || newest.expiresAt <= now) return undefined;
-    const { expiresAt, loggedInAt } = newest;
+    const { expiresAt, loggedInAt, passkey } = newest;
     const renewed = endOf(loggedInAt, now);
     // With a second den, one cookie has to do for both. Otherwise logging out would leave the other one in.
     const isRightKind = this.shared()
       ? both.length > 0 && own.length === 0
       : both.length === 0;
+    const session = { expiresAt, ...(passkey !== undefined && { passkey }) };
     return renewed - expiresAt < day && isRightKind
-      ? { expiresAt }
+      ? session
       : {
-          expiresAt,
+          ...session,
           renewal: [
-            ...this.cookies(renewed, loggedInAt, now),
+            ...this.cookies({ expiresAt: renewed, loggedInAt, passkey }, now),
             // Without a home den, nothing below this name should get it anymore.
             ...(both.length > 0 && !this.shared()
               ? [this.empty(sharedName)]
@@ -104,15 +121,11 @@ export class Sessions {
       : this.attributes;
   }
 
-  private cookies(
-    expiresAt: number,
-    loggedInAt: number,
-    now: number,
-  ): string[] {
+  private cookies(what: Token, now: number): string[] {
     const secret = this.secret();
     if (!secret) return [];
-    const maxAge = Math.floor((expiresAt - now) / 1000);
-    const token = this.sign(secret, expiresAt, loggedInAt);
+    const maxAge = Math.floor((what.expiresAt - now) / 1000);
+    const token = this.sign(secret, what);
     const isShared = this.shared() !== undefined;
     const name = isShared ? sharedName : cookieName;
     return [
@@ -121,22 +134,34 @@ export class Sessions {
     ];
   }
 
-  private sign(secret: LoginSecret, expiresAt: number, loggedInAt: number) {
-    const times = `${expiresAt}.${loggedInAt}`;
-    return `${times}.${hmac(this.key(secret), times).toString("base64url")}`;
+  private sign(
+    secret: LoginSecret,
+    { expiresAt, loggedInAt, passkey }: Token,
+  ): string {
+    // No id has a dot in it, so nobody can take one text for another.
+    const text = [expiresAt, loggedInAt, ...(passkey ? [passkey] : [])].join(
+      ".",
+    );
+    return `${text}.${hmac(this.key(secret), text).toString("base64url")}`;
   }
 
   /** What a token says, unless this den or its twin didn't sign it. */
   private open(token: string) {
     const secret = this.secret();
     if (!secret) return undefined;
-    const [expiresAt = 0, loggedInAt = 0] = token.split(".").map(Number);
-    const expected = Buffer.from(this.sign(secret, expiresAt, loggedInAt));
+    const parts = token.split(".");
+    const [expiresAt = 0, loggedInAt = 0] = parts.map(Number);
+    const passkey = parts.length > 3 ? parts[2] : undefined;
+    const what = { expiresAt, loggedInAt, passkey };
+    const expected = Buffer.from(this.sign(secret, what));
     const actual = Buffer.from(token);
-    return expected.length === actual.length &&
-      timingSafeEqual(expected, actual)
-      ? { expiresAt, loggedInAt }
-      : undefined;
+    if (
+      expected.length !== actual.length ||
+      !timingSafeEqual(expected, actual)
+    ) {
+      return undefined;
+    }
+    return passkey === undefined || this.hasPasskey(passkey) ? what : undefined;
   }
 
   private key({ sessions }: LoginSecret): Buffer {

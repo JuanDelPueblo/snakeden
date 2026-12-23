@@ -284,7 +284,10 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     const place = { origin: main.origin, rpId: "localhost" };
     const device = new TestAuthenticator("ES256", place);
     const password = "a long password";
-    const { challenge } = await ask(main, "/api/passkeys/begin", { password });
+    const { challenge } = await ask(main, "/api/passkeys/begin", {
+      password,
+      name: "Phone",
+    });
     const { id } = await ask(main, "/api/passkeys/add", {
       ...{ name: "Phone", ...inText(device.make(challenge)) },
     });
@@ -302,10 +305,27 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     expect(login.headers.get("set-cookie")).toContain("snakeden_shared=");
     expect((await logIn(main.origin)).status).toBe(401);
 
+    // Without the cookie of the password, only that of the passkey is left.
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    const isIn = async ({ at }: typeof main) =>
+      (
+        (await (
+          await fetch(`${at}/api/session`, { headers: { cookie } })
+        ).json()) as { loggedIn: boolean }
+      ).loggedIn;
+    expect([await isIn(main), await isIn(home)]).toEqual([true, true]);
+    const stream = await fetch(`${home.at}/api/events`, {
+      headers: { cookie },
+    });
+
     const refused = await home.post("/api/passkeys/remove", { id });
     expect(refused.status).toBe(409);
     await main.post("/api/passkeys/remove", { id });
-    while (await beginAtHome()) await Bun.sleep(20);
+    expect(await isIn(main)).toBeFalse();
+    // The home den hears of it a moment later, and ends what is open.
+    for await (const _ of stream.body!);
+    expect(await isIn(home)).toBeFalse();
+    expect(await beginAtHome()).toBeUndefined();
   }, 20_000);
 
   test("without internet at home, the home den works and doesn't blame the main den", async () => {

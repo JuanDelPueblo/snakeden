@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { expect, logIn, test, title } from "./app.ts";
 
 /** Gives the browser a pretend fingerprint reader, which agrees to everything. */
@@ -123,12 +123,99 @@ test("a passkey is added, renamed, used and removed", async ({ page }) => {
     login(page).getByRole("listitem").filter({ hasText: better }),
   ).toContainText("last used just now");
 
+  // It has opened this session, which ends with it.
   await choose(page, better, "Remove passkey");
-  await page
-    .getByRole("alertdialog")
-    .getByRole("button", { name: "Remove passkey" })
-    .click();
+  const question = page.getByRole("alertdialog");
+  await expect(question).toContainText("this one too");
+  await question.getByRole("button", { name: "Remove passkey" }).click();
+  await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+  await expect(page.getByText("Your login has ended.")).toBeVisible();
+  await logIn(page, "/settings");
+  await expect(login(page).getByText("Password").first()).toBeVisible();
   await expect(login(page).getByText(better)).toBeHidden();
+});
+
+test("the keyboard keeps its place after a removal, and nothing else ends", async ({
+  page,
+}) => {
+  const name = nameFor("Removed");
+  await suggestNothing(page);
+  await addAuthenticator(page);
+  await logIn(page, "/settings");
+  await addPasskey(page, name);
+  const more = page.getByRole("button", {
+    name: `More for the passkey ${name}`,
+  });
+  const question = page.getByRole("alertdialog");
+
+  await choose(page, name, "Remove passkey");
+  await expect(question).not.toContainText("this one too");
+  await question.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(more).toBeFocused();
+
+  await choose(page, name, "Remove passkey");
+  await question.getByRole("button", { name: "Remove passkey" }).press("Enter");
+  await expect(more).toBeHidden();
+  await expect(
+    login(page).getByRole("button", { name: "Add passkey" }),
+  ).toBeFocused();
+});
+
+test("closing the dialog stops the passkey, whatever the device still does", async ({
+  page,
+}) => {
+  // Some devices and password managers go on after a page has given up.
+  await page.addInitScript(() => {
+    const create = navigator.credentials.create.bind(navigator.credentials);
+    navigator.credentials.create = async (options) => {
+      Object.assign(globalThis, { signal: options?.signal });
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const made = await create({ ...options, signal: undefined });
+      Object.assign(globalThis, { isMade: true });
+      return made;
+    };
+  });
+  await addAuthenticator(page);
+  await logIn(page, "/settings");
+  let sent = 0;
+  await page.route("**/api/passkeys/add", (route) => {
+    sent++;
+    return route.continue();
+  });
+  await login(page).getByRole("button", { name: "Add passkey" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add passkey" });
+  await dialog.getByLabel("Password").fill("snakeden-sample");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => "signal" in globalThis);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  const isStopped = () =>
+    (globalThis as unknown as { signal: AbortSignal }).signal.aborted;
+  expect(await page.evaluate(isStopped)).toBe(true);
+  await page.waitForFunction(() => "isMade" in globalThis);
+  await page.waitForTimeout(300);
+  expect(sent).toBe(0);
+  await expect(page.getByText("Passkey added")).toBeHidden();
+});
+
+test("a name of spaces is refused before the device makes a passkey", async ({
+  page,
+}) => {
+  const { credentials } = await addAuthenticator(page);
+  await logIn(page, "/settings");
+  await login(page).getByRole("button", { name: "Add passkey" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add passkey" });
+  await dialog.getByLabel("Password").fill("snakeden-sample");
+  const name = dialog.getByLabel("Name of the passkey");
+  // The second one looks empty, too.
+  for (const text of ["   ", "\u2060"]) {
+    await name.fill(text);
+    await name.press("Enter");
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Give the passkey a name",
+    );
+  }
+  expect(await credentials()).toHaveLength(0);
 });
 
 test("the browser offers a passkey in the field for the password", async ({
@@ -161,8 +248,15 @@ test("a passkey that doesn't work leaves the password", async ({ page }) => {
   await page.goto("/settings");
 
   await verify(false);
-  await button(page).click();
-  await expect(page.getByRole("alert")).toContainText("use your password");
+  await expect(button(page)).toBeVisible();
+  // Safari shows its question only when nothing comes between the click and the browser. So a click
+  // must not need an answer of the den first.
+  const path = "**/api/login/passkey/begin";
+  await page.route(path, (route) => route.abort());
+  await button(page).press("Enter");
+  await expect(page.getByRole("alert")).toContainText("No passkey was used");
+  await expect(button(page)).toBeFocused();
+  await page.unroute(path);
   await verify(true);
 
   // Somebody has removed it on another device meanwhile.
@@ -187,6 +281,43 @@ test("a passkey that doesn't work leaves the password", async ({ page }) => {
   await page.getByLabel("Password", { exact: true }).fill("snakeden-sample");
   await page.keyboard.press("Enter");
   await expect(title(page, "Settings")).toBeVisible();
+});
+
+test("the button is there again after a moment without the den", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await suggestNothing(page);
+  await addAuthenticator(page);
+  await logIn(page, "/settings");
+  await addPasskey(page, nameFor("Away"));
+  await page.context().clearCookies();
+  const path = "**/api/login/passkey/begin";
+  let refused = 0;
+  const refuse = (route: Route) => {
+    refused++;
+    return route.abort();
+  };
+
+  // The first question gets no answer.
+  await page.route(path, refuse);
+  await page.goto("/apps");
+  await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+  await expect.poll(() => refused).toBe(1);
+  await expect(button(page)).toBeHidden();
+  await page.unroute(path);
+  await page.clock.runFor(6_000);
+  await expect(button(page)).toBeVisible();
+
+  // Neither does a later one, and the button stays.
+  await page.route(path, refuse);
+  await page.clock.runFor(10 * 60_000 + 1_000);
+  await expect.poll(() => refused).toBeGreaterThan(1);
+  await expect(button(page)).toBeVisible();
+  await page.unroute(path);
+  await page.clock.runFor(6_000);
+  await button(page).click();
+  await expect(title(page, "Apps")).toBeVisible();
 });
 
 test("a browser without passkeys gets no button for them", async ({ page }) => {

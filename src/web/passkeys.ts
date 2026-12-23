@@ -8,16 +8,22 @@ export const hasPasskeys = () => typeof PublicKeyCredential !== "undefined";
 /** How long the browser may ask. The challenge of the den lasts longer. */
 const patienceMs = 5 * 60 * 1000;
 
-/** Makes a passkey on this device and tells the den. Throws a `Problem` when that didn't work. */
+/**
+ * Makes a passkey on this device and tells the den. Throws a `Problem` when that didn't work. After `signal`
+ * the den doesn't hear of it anymore, whatever the device still does.
+ */
 export async function addPasskey(
   name: string,
   password: string,
+  signal: AbortSignal,
 ): Promise<void> {
   const request = await send<NewPasskeyRequest>("/api/passkeys/begin", {
-    password,
+    ...{ password, name },
   });
+  signal.throwIfAborted();
   const credential = await navigator.credentials
     .create({
+      signal,
       publicKey: {
         challenge: toBytes(request.challenge),
         rp: { id: request.rpId, name: "SnakeDen" },
@@ -48,6 +54,8 @@ export async function addPasskey(
     .catch((error: unknown) => {
       throw new Problem(whyNotAdded(error), 0, { cause: error });
     });
+  // Not every browser and password manager listens to the signal.
+  signal.throwIfAborted();
   const { response } = credential as PublicKeyCredential;
   await send("/api/passkeys/add", {
     name,
@@ -88,7 +96,10 @@ export async function canSuggest(): Promise<boolean> {
   }
 }
 
-/** Lets the person choose a passkey, and logs in with it. */
+/**
+ * Lets the person choose a passkey, and logs in with it. After a click, nothing may come between that and
+ * this call, because Safari then asks for another click.
+ */
 export async function logInWithPasskey(
   { challenge, rpId }: PasskeyRequest,
   options: Pick<CredentialRequestOptions, "mediation" | "signal"> = {},

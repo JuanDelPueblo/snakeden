@@ -224,11 +224,12 @@ test("a passkey needs the password once, and then opens the den without it", asy
       .request;
   expect(await begin()).toBeUndefined();
 
-  const wrong = await post("/api/passkeys/begin", { password: "wrong" });
+  const name = "Phone";
+  const wrong = await post("/api/passkeys/begin", { password: "wrong", name });
   // With 401, the app would think that the session has ended.
   expect(wrong.status).toBe(403);
   const request = await (
-    await post("/api/passkeys/begin", { password })
+    await post("/api/passkeys/begin", { password, name })
   ).json();
   const { id } = await (
     await post("/api/passkeys/add", {
@@ -251,9 +252,13 @@ test("a passkey needs the password once, and then opens the den without it", asy
   const login = await logIn();
   expect(login.status).toBe(200);
   const own = login.headers.get("set-cookie")!.split(";")[0]!;
-  expect(await (await get("/api/session", { cookie: own })).json()).toEqual({
-    loggedIn: true,
+  const isIn = async (cookie: string) =>
+    (await (await get("/api/session", { cookie })).json()).loggedIn;
+  expect(await isIn(own)).toBeTrue();
+  expect(await (await get("/api/passkeys", { cookie: own })).json()).toEqual({
+    passkeys: [expect.objectContaining({ id, isOwn: true })],
   });
+  expect((await list())[0]).not.toHaveProperty("isOwn");
 
   // Wrong ones count together with wrong passwords.
   const statuses: number[] = [];
@@ -267,8 +272,34 @@ test("a passkey needs the password once, and then opens the den without it", asy
   expect((await logIn({}, "203.0.113.21")).status).toBe(429);
   expect((await logIn({ signature: "no bytes" })).status).toBe(400);
 
-  await post("/api/passkeys/remove", { id });
+  /** Whether an open stream is over a moment later. */
+  const watch = async (cookie: string) => {
+    const stopping = new AbortController();
+    const { body } = await fetch(new URL("/api/events", den.server.url), {
+      headers: { cookie },
+      signal: stopping.signal,
+    });
+    const end = (async () => {
+      for await (const _ of body!);
+      return true;
+    })().catch(() => false);
+    return () =>
+      Promise.race([end, Bun.sleep(300).then(() => false)]).finally(() =>
+        stopping.abort(),
+      );
+  };
+  const [ofPasskey, ofPassword] = [await watch(own), await watch(cookie)];
+  // The browser that asks for it can be the one that has used it.
+  const removed = await post("/api/passkeys/remove", { id }, { cookie: own });
+  expect(removed.status).toBe(204);
   expect(await list()).toEqual([]);
+  expect(await ofPasskey()).toBeTrue();
+  expect(await ofPassword()).toBeFalse();
+  expect(await isIn(own)).toBeFalse();
+  expect(await isIn(cookie)).toBeTrue();
+  expect(
+    (await post("/api/profile", { name: "A" }, { cookie: own })).status,
+  ).toBe(401);
   expect(await begin()).toBeUndefined();
   log.mockRestore();
 });

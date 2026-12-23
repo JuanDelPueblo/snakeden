@@ -26,13 +26,21 @@ export type PublicKey =
   | { kty: "RSA"; n: string; e: string };
 
 /** In the order of preference. The numbers come from the list of COSE algorithms. */
-export const algorithms = [
-  /** ES256 */
-  -7 /** EdDSA with Ed25519 */, -8 /** RS256, which Windows Hello needs */,
-  -257,
-];
+const numbers = {
+  ES256: -7,
+  /** With Ed25519 */
+  EdDSA: -8,
+  /** Windows Hello needs it. */
+  RS256: -257,
+};
+export const algorithms = Object.values(numbers);
 
-const flags = { present: 0x01, verified: 0x04, hasPasskey: 0x40 };
+const flags = {
+  ...{ present: 0x01, verified: 0x04 },
+  /** Other devices may get it, and it is there already. */
+  ...{ canBeCopied: 0x08, isCopied: 0x10 },
+  ...{ hasPasskey: 0x40, hasMore: 0x80 },
+};
 const longestId = 1023;
 
 /** Says what isn't right, for the log and for tests. People get a sentence without details. */
@@ -50,7 +58,8 @@ export function readNewPasskey(
   expected: Expected,
 ): { id: string; publicKey: PublicKey; counter: number } {
   readClientData(answer.clientData, "webauthn.create", expected);
-  const attestation = read(answer.attestation);
+  const { value: attestation, end } = read(answer.attestation);
+  must(end === answer.attestation.length, "There is more after the answer.");
   must(attestation instanceof Map, "The attestation isn't a map.");
   const authenticatorData = attestation.get("authData");
   must(
@@ -128,23 +137,34 @@ function readAuthenticatorData(bytes: Uint8Array, { rpId }: Expected) {
   const flag = view.getUint8(32);
   must(flag & flags.present, "Nobody was there.");
   must(flag & flags.verified, "The device didn't check who holds it.");
+  must(
+    flag & flags.canBeCopied || !(flag & flags.isCopied),
+    "The device says that it has copied what can't be copied.",
+  );
   const counter = view.getUint32(33);
-  if (!(flag & flags.hasPasskey)) return { counter };
+  const passkey =
+    flag & flags.hasPasskey ? readPasskey(bytes, view) : undefined;
+  let end = passkey?.end ?? 37;
+  // What browsers and devices add, such as how well the passkey is protected.
+  if (flag & flags.hasMore) end += read(bytes.subarray(end)).end;
+  must(end === bytes.length, "There is more after the data.");
+  return { counter, passkey };
+}
 
+function readPasskey(bytes: Uint8Array, view: DataView) {
   // 16 bytes name the kind of the device, which nothing here needs.
   must(bytes.length >= 55, "The passkey is cut off.");
   const length = view.getUint16(53);
-  const end = 55 + length;
+  const start = 55 + length;
   must(
-    length > 0 && length <= longestId && bytes.length > end,
+    length > 0 && length <= longestId && bytes.length > start,
     "The id of the passkey has a wrong length.",
   );
+  const key = read(bytes.subarray(start));
   return {
-    counter,
-    passkey: {
-      id: Buffer.from(bytes.subarray(55, end)).toString("base64url"),
-      key: read(bytes.subarray(end)),
-    },
+    id: Buffer.from(bytes.subarray(55, start)).toString("base64url"),
+    key: key.value,
+    end: start + key.end,
   };
 }
 
@@ -173,17 +193,25 @@ function readKey(key: Cbor): PublicKey {
     case "1 -8":
       must(key.get(-1) === 6, "The key is on another curve.");
       return { kty: "OKP", crv: "Ed25519", x: text(-2, is(32)) };
-    case "3 -257":
-      return {
-        kty: "RSA",
-        // From 2048 to 4096 bits.
-        n: text(-1, (length) => length >= 256 && length <= 512),
-        e: text(-2, (length) => length >= 1 && length <= 4),
-      };
+    case "3 -257": {
+      // At most 4096 bits.
+      const n = text(-1, (length) => length <= 512);
+      const e = text(-2, (length) => length >= 1 && length <= 4);
+      // With other numbers, anyone could sign, or find out the private half of the key.
+      const [modulus, exponent] = [toNumber(n), toNumber(e)];
+      must(
+        modulus >> 2047n > 0n && modulus & 1n && exponent > 2n && exponent & 1n,
+        "The key is too weak.",
+      );
+      return { kty: "RSA", n, e };
+    }
     default:
       throw new WebAuthnError("The key is of another kind.");
   }
 }
+
+const toNumber = (text: string) =>
+  BigInt(`0x0${Buffer.from(text, "base64url").toString("hex")}`);
 
 function importKey(key: PublicKey): KeyObject {
   try {
@@ -193,9 +221,9 @@ function importKey(key: PublicKey): KeyObject {
   }
 }
 
-function read(bytes: Uint8Array): Cbor {
+function read(bytes: Uint8Array): ReturnType<typeof readCbor> {
   try {
-    return readCbor(bytes).value;
+    return readCbor(bytes);
   } catch (error) {
     throw new WebAuthnError("The answer can't be read.", { cause: error });
   }

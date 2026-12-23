@@ -14,6 +14,8 @@ type Wrong = {
   rpId?: string;
   crossOrigin?: boolean;
   flags?: number;
+  /** What a device adds behind everything else. */
+  more?: Uint8Array;
 };
 
 const sha256 = (bytes: Uint8Array | string) =>
@@ -75,9 +77,10 @@ export class TestAuthenticator {
   make(challenge: string, wrong: Wrong = {}) {
     const length = Buffer.alloc(2);
     length.writeUInt16BE(this.id.length);
+    const { more = Buffer.alloc(0), ...rest } = wrong;
     const authData = Buffer.concat([
-      this.authenticatorData({ flags: 0x45, ...wrong }),
-      ...[Buffer.alloc(16), length, this.id, this.key],
+      this.authenticatorData({ flags: 0x45, ...rest }),
+      ...[Buffer.alloc(16), length, this.id, this.key, more],
     ]);
     return {
       clientData: this.clientData(challenge, "webauthn.create", wrong),
@@ -106,17 +109,21 @@ export class TestAuthenticator {
 
   private clientData(challenge: string, type: string, wrong: Wrong): Buffer {
     const { origin } = this.place;
-    const { rpId: _, flags: __, ...rest } = wrong;
+    const { rpId: _, flags: __, more: ___, ...rest } = wrong;
     return Buffer.from(
       JSON.stringify({ type, challenge, origin, crossOrigin: false, ...rest }),
     );
   }
 
-  private authenticatorData({ rpId, flags = 0 }: Wrong): Buffer {
+  private authenticatorData({
+    rpId,
+    flags = 0,
+    more = Buffer.alloc(0),
+  }: Wrong): Buffer {
     const counter = Buffer.alloc(4);
     counter.writeUInt32BE(this.counter);
     const host = sha256(rpId ?? this.place.rpId);
-    return Buffer.concat([host, Buffer.from([flags]), counter]);
+    return Buffer.concat([host, Buffer.from([flags]), counter, more]);
   }
 }
 

@@ -109,6 +109,8 @@ const migrations = [
   `CREATE TABLE passkeys (
     -- As the device has named it.
     id TEXT PRIMARY KEY,
+    -- The host that it belongs to. It's worth nothing at any other.
+    host TEXT NOT NULL,
     name TEXT NOT NULL,
     -- As JSON. Nobody can log in with it.
     public_key TEXT NOT NULL,

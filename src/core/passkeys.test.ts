@@ -24,7 +24,7 @@ function setUp() {
 
 function add(passkeys: Passkeys, name = "Chrome on Android") {
   const device = new TestAuthenticator();
-  const { challenge } = passkeys.beginAdd();
+  const { challenge } = passkeys.beginAdd(name);
   return { device, passkey: passkeys.add(name, device.make(challenge)) };
 }
 const challengeOf = (passkeys: Passkeys) => passkeys.beginLogin()!.challenge;
@@ -38,7 +38,7 @@ test("a passkey logs in until it is removed", () => {
     name: "Ed's phone",
     addedAt: "2026-12-23T08:00:00.000Z",
   });
-  expect(passkeys.beginAdd().known).toEqual([passkey.id]);
+  expect(passkeys.beginAdd("Phone").known).toEqual([passkey.id]);
 
   pass(60_000);
   passkeys.logIn(device.use(challengeOf(passkeys)));
@@ -81,7 +81,7 @@ test("every challenge works once, for a while, for its purpose and in one den", 
   pass(challengeMs);
   refused(tooLate);
 
-  refused(passkeys.beginAdd().challenge);
+  refused(passkeys.beginAdd("Phone").challenge);
   refused(challengeOf(open()));
   refused("");
   refused("A".repeat(75));
@@ -89,6 +89,44 @@ test("every challenge works once, for a while, for its purpose and in one den", 
   expect(() =>
     passkeys.add("Other", other.make(challengeOf(passkeys))),
   ).toThrow("couldn't be added");
+});
+
+test("a used challenge stays used, also after the clock was corrected", () => {
+  const { passkeys, pass } = setUp();
+  const { device } = add(passkeys);
+  const answer = device.use(challengeOf(passkeys));
+  pass(-60 * 60_000);
+  passkeys.logIn(answer);
+  // By now it would be forgotten, if its end were counted from its use.
+  pass(16 * 60_000);
+  passkeys.logIn(device.use(challengeOf(passkeys)));
+  expect(() => passkeys.logIn(answer)).toThrow("didn't work");
+});
+
+test("a name that nobody can read is refused before the device makes anything", () => {
+  const { passkeys } = setUp();
+  for (const name of ["   ", "\u200b\u2060"]) {
+    expect(() => passkeys.beginAdd(name)).toThrow("Give the passkey a name");
+  }
+  expect(() => passkeys.beginAdd("a".repeat(41))).toThrow("too long");
+});
+
+test("after a move to another address, the passkeys of the old one open nothing", () => {
+  const { passkeys, open } = setUp();
+  const { device, passkey } = add(passkeys, "Phone");
+  const moved = open({ url: new URL("https://snakeden.example.org") });
+  expect(moved.beginLogin()).toBeUndefined();
+  expect(moved.has(passkey.id)).toBeFalse();
+  expect(moved.export()).toEqual([]);
+  expect(moved.beginAdd("Phone").known).toEqual([]);
+  expect(moved.list()).toMatchObject([{ otherHost: "den.example.com" }]);
+  expect(() => moved.logIn(device.use(challengeOf(passkeys)))).toThrow(
+    "doesn't have this passkey",
+  );
+  // It works again at the old one, unless somebody removes it.
+  passkeys.logIn(device.use(challengeOf(passkeys)));
+  moved.remove(passkey.id);
+  expect(passkeys.list()).toEqual([]);
 });
 
 test("a counter is kept, so an older copy of the passkey is refused", () => {
@@ -107,7 +145,7 @@ test("a counter is kept, so an older copy of the passkey is refused", () => {
 test("nobody adds a passkey twice, or in place of another", () => {
   const { passkeys } = setUp();
   const { device } = add(passkeys);
-  const { challenge } = passkeys.beginAdd();
+  const { challenge } = passkeys.beginAdd("Phone");
   expect(() => passkeys.add("Again", device.make(challenge))).toThrow(
     "already",
   );

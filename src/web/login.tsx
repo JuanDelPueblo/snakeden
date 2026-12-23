@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { Problem } from "@/core/drivers.ts";
+import type { PasskeyRequest } from "@/core/passkeys.ts";
 import { send } from "@/web/api.ts";
 import { Mark } from "@/web/components/mark.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
@@ -23,6 +24,22 @@ import {
 
 /** Before the challenge of the den ends. */
 const renewMs = 10 * 60 * 1000;
+/** How long to wait after a question that the den didn't answer. */
+const retryMs = 5 * 1000;
+
+const wait = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
 
 export function LoginScreen() {
   const isExpired = useLive("isExpired");
@@ -35,10 +52,25 @@ export function LoginScreen() {
   /** Whether SnakeDen has a passkey, and the browser can use it. */
   const [canUsePasskey, setCanUsePasskey] = useState(false);
   const suggesting = useRef<AbortController>(undefined);
+  /** What a click on the button needs. Safari wants the browser to be asked at once. */
+  const ready = useRef<{ request: PasskeyRequest; until: number }>(undefined);
+  const passkeyButton = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     document.title = "Log in · SnakeDen";
+  }, []);
+
+  /** Asks the den what a passkey needs, and shows the button if there is any. */
+  const prepare = useCallback(async () => {
+    const until = Date.now() + renewMs;
+    const request = await beginLogin();
+    ready.current = request && { request, until };
+    if (!request && document.activeElement === passkeyButton.current) {
+      input.current?.focus();
+    }
+    setCanUsePasskey(request !== undefined);
+    return request;
   }, []);
 
   /** Lets the browser offer a passkey in the field for the password, for as long as the page is open. */
@@ -47,24 +79,33 @@ export function LoginScreen() {
     const stop = new AbortController();
     suggesting.current = stop;
     while (!stop.signal.aborted) {
-      // Without an answer there is still the password, and that says what is wrong.
-      const request = await beginLogin().catch(() => undefined);
-      if (stop.signal.aborted) return;
-      setCanUsePasskey(request !== undefined);
-      if (!request || !(await canSuggest())) return;
-      const old = AbortSignal.timeout(renewMs);
+      let request: PasskeyRequest | undefined;
       try {
-        const signal = AbortSignal.any([stop.signal, old]);
-        await logInWithPasskey(request, { mediation: "conditional", signal });
-        return connect();
-      } catch (error) {
-        if (stop.signal.aborted) return;
-        if (error instanceof Problem) setProblem({ text: error.message });
-        // The browser doesn't want to, and would say so again and again.
-        else if (!old.aborted) return;
+        request = await prepare();
+      } catch {
+        // There is still the password, and that says what is wrong. The den may be back soon.
+        await wait(retryMs, stop.signal);
+        continue;
       }
+      if (stop.signal.aborted || !request) return;
+      const old = AbortSignal.timeout(renewMs);
+      const signal = AbortSignal.any([stop.signal, old]);
+      if (await canSuggest()) {
+        try {
+          await logInWithPasskey(request, { mediation: "conditional", signal });
+          return connect();
+        } catch (error) {
+          if (stop.signal.aborted) return;
+          if (error instanceof Problem) {
+            setProblem({ text: error.message });
+            continue;
+          }
+          // The browser may not want to, and would say so again and again.
+        }
+      }
+      if (!old.aborted) await wait(renewMs, signal);
     }
-  }, []);
+  }, [prepare]);
   useEffect(() => {
     void suggest();
     return () => suggesting.current?.abort();
@@ -76,7 +117,8 @@ export function LoginScreen() {
     setPending(true);
     setProblem(undefined);
     try {
-      const request = await beginLogin();
+      const { request: held, until = 0 } = ready.current ?? {};
+      const request = Date.now() < until ? held : await prepare();
       if (!request) {
         throw new Problem(
           "SnakeDen has no passkeys anymore. Use your password.",
@@ -86,6 +128,8 @@ export function LoginScreen() {
       await logInWithPasskey(request);
       connect();
     } catch (error) {
+      // The den doesn't take the same question again, for example after a restart.
+      if (error instanceof Problem) ready.current = undefined;
       // The browser doesn't say whether the person said no.
       const text =
         error instanceof Problem
@@ -172,9 +216,11 @@ export function LoginScreen() {
           <div className="min-h-12">
             {canUsePasskey && (
               <Button
+                ref={passkeyButton}
                 variant="outline"
                 size="lg"
                 disabled={pending}
+                focusableWhenDisabled
                 onClick={askForPasskey}
                 className="w-full"
               >

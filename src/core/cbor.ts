@@ -5,7 +5,10 @@ export type Cbor =
 /** Two levels are enough for a passkey. A certificate next to it can have more. */
 const deepest = 8;
 
-/** Reads one value from the start of the bytes, and says where it ends. Throws when they aren't right. */
+/**
+ * Reads one value from the start of the bytes, and says where it ends. Throws when they aren't right.
+ * Whoever expects nothing behind the value has to look at the end.
+ */
 export function readCbor(bytes: Uint8Array): { value: Cbor; end: number } {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let at = 0;

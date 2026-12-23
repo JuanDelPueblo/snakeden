@@ -55,6 +55,8 @@ export function LoginSettings() {
   const [passkeys, setPasskeys] = useState<Passkey[]>();
   const [problem, setProblem] = useState<string>();
   const [adding, setAdding] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -74,7 +76,9 @@ export function LoginSettings() {
     <SectionCard title="Login" padded={false}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 pt-1 pb-4">
         <div className="min-w-0 grow basis-60">
-          <h3 className="font-medium">Passkeys</h3>
+          <h3 ref={heading} tabIndex={-1} className="font-medium outline-none">
+            Passkeys
+          </h3>
           <p className="text-muted-foreground">
             {hasPasskeys()
               ? "Log in with your fingerprint, your face or the screen lock."
@@ -82,7 +86,11 @@ export function LoginSettings() {
           </p>
         </div>
         {hasPasskeys() && (
-          <Button variant="outline" onClick={() => setAdding(true)}>
+          <Button
+            ref={addButton}
+            variant="outline"
+            onClick={() => setAdding(true)}
+          >
             <KeyRoundIcon />
             Add passkey
           </Button>
@@ -110,6 +118,7 @@ export function LoginSettings() {
                 key={passkey.id}
                 passkey={passkey}
                 onChange={reload}
+                findNext={() => addButton.current ?? heading.current}
               />
             ))}
           </List>
@@ -137,21 +146,34 @@ function AddDialog({
   onOpenChange: (open: boolean) => void;
   onAdd: () => Promise<void>;
 }) {
-  useCloseOnBack(open, () => onOpenChange(false));
+  /** Until the dialog closes, however that happens. */
+  const waiting = useRef<AbortController>(undefined);
+  const change = (open: boolean) => {
+    if (!open) waiting.current?.abort();
+    onOpenChange(open);
+  };
+  useCloseOnBack(open, () => change(false));
+  useEffect(() => () => waiting.current?.abort(), []);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={change}>
       <DialogContent showCloseButton={false}>
         {/* A form of its own, so that nobody finds the password in it the next time. */}
-        <AddForm onClose={() => onOpenChange(false)} onAdd={onAdd} />
+        <AddForm
+          begin={() => (waiting.current = new AbortController()).signal}
+          onClose={() => change(false)}
+          onAdd={onAdd}
+        />
       </DialogContent>
     </Dialog>
   );
 }
 
 function AddForm({
+  begin,
   onClose,
   onAdd,
 }: {
+  begin: () => AbortSignal;
   onClose: () => void;
   onAdd: () => Promise<void>;
 }) {
@@ -159,26 +181,38 @@ function AddForm({
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<{
     text: string;
-    ofPassword: boolean;
+    of?: "password" | "name";
   }>();
   const password = useRef<HTMLInputElement>(null);
+  const nameField = useRef<HTMLInputElement>(null);
 
   async function add(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const name = String(fields.get("name")).trim();
+    if (!name) {
+      setProblem({ text: "Give the passkey a name.", of: "name" });
+      nameField.current?.focus();
+      return;
+    }
+    const signal = begin();
     setPending(true);
     setProblem(undefined);
     try {
-      await addPasskey(name, String(fields.get("password")));
+      await addPasskey(name, String(fields.get("password")), signal);
       toast.add({ type: "success", title: "Passkey added" });
       await onAdd();
       onClose();
     } catch (error) {
+      // Nobody waits for it anymore.
+      if (signal.aborted) return;
       if (!(error instanceof Problem)) throw error;
-      const ofPassword = error.status === 403;
-      setProblem({ text: error.message, ofPassword });
-      if (ofPassword) password.current?.select();
+      const isPassword = error.status === 403;
+      setProblem({
+        text: error.message,
+        of: isPassword ? "password" : undefined,
+      });
+      if (isPassword) password.current?.select();
     } finally {
       setPending(false);
     }
@@ -209,18 +243,21 @@ function AddForm({
           type="password"
           autoComplete="current-password"
           required
-          aria-invalid={problem?.ofPassword}
+          aria-invalid={problem?.of === "password"}
           aria-describedby={problem && `${id}-problem`}
         />
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor={`${id}-name`}>Name of the passkey</Label>
         <Input
+          ref={nameField}
           id={`${id}-name`}
           name="name"
           defaultValue={browserName(navigator.userAgent)}
           maxLength={longestName}
           required
+          aria-invalid={problem?.of === "name"}
+          aria-describedby={problem && `${id}-problem`}
         />
       </div>
       {problem && (
@@ -240,26 +277,32 @@ function AddForm({
 }
 
 function PasskeyRow({
-  passkey: { id, name, addedAt, usedAt },
+  passkey: { id, name, addedAt, usedAt, otherHost, isOwn },
   onChange,
+  findNext,
 }: {
   passkey: Passkey;
   onChange: () => Promise<void>;
+  /** What gets the focus when this row is gone. */
+  findNext: () => HTMLElement | null;
 }) {
   const [renaming, setRenaming] = useState(false);
 
-  const remove = () =>
+  function remove() {
+    let isGone = false;
     confirm({
       title: `Remove the passkey "${name}"?`,
-      description:
-        "Then nobody can log in with it anymore. Your device may still offer it until you delete it there.",
+      description: `This also logs out every browser that has logged in with it${isOwn ? ", and this one too" : ""}. If somebody else may have the device, change your password as well, because the device may know it.`,
       action: "Remove passkey",
       destructive: true,
       async run() {
         await send("/api/passkeys/remove", { id });
+        isGone = true;
         await onChange();
       },
+      focusAfter: () => (isGone ? findNext() : undefined),
     });
+  }
 
   return (
     <>
@@ -280,6 +323,9 @@ function PasskeyRow({
               </>
             ) : (
               "not used yet"
+            )}
+            {otherHost && (
+              <span className="block">Only works at {otherHost}</span>
             )}
           </>
         }

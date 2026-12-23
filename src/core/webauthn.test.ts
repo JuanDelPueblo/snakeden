@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { CborError, readCbor } from "./cbor.ts";
 import { cbor, TestAuthenticator } from "./test-authenticator.ts";
 import { checkLogin, type Expected, readNewPasskey } from "./webauthn.ts";
@@ -104,6 +105,8 @@ for (const kind of ["ES256", "EdDSA", "RS256"] as const) {
       [device.use("two", { crossOrigin: true }), "inside another page"],
       [device.use("two", { flags: 0x01 }), "didn't check who holds it"],
       [device.use("two", { flags: 0x04 }), "Nobody was there"],
+      [device.use("two", { flags: 0x15 }), "copied what can't be copied"],
+      [device.use("two", { more: Buffer.from("a0", "hex") }), "There is more"],
     ] as const;
     for (const [answer, why] of refused) {
       expect(() => check(answer)).toThrow(why);
@@ -194,7 +197,7 @@ test("a new passkey with a damaged or a strange key is refused", () => {
         [-2, Buffer.from([1, 0, 1])],
       ]),
     ),
-  ).toThrow("wrong length");
+  ).toThrow("too weak");
   // The key says one kind and has the numbers of another.
   expect(
     change(
@@ -206,6 +209,72 @@ test("a new passkey with a damaged or a strange key is refused", () => {
       ]),
     ),
   ).toThrow("another kind");
+});
+
+test("a key with RSA has to be as strong as it says", () => {
+  const n = (bits: number) =>
+    Buffer.from(
+      generateKeyPairSync("rsa", { modulusLength: bits }).publicKey.export({
+        format: "jwk",
+      }).n!,
+      "base64url",
+    );
+  const add = (n: Buffer, e: number[]) => () => {
+    const device = new TestAuthenticator("RS256");
+    device.key = cbor(
+      new Map<number, number | Buffer>([
+        ...([
+          [1, 3],
+          [3, -257],
+        ] as const),
+        ...([
+          [-1, n],
+          [-2, Buffer.from(e)],
+        ] as const),
+      ]),
+    );
+    return readNewPasskey(device.make("one"), expected("one"));
+  };
+  const strong = n(2048);
+  add(strong, [1, 0, 1])();
+  add(strong, [3])();
+  const padded = Buffer.concat([Buffer.alloc(128), n(1024)]);
+  const even = Buffer.from(strong);
+  even[255]! &= 0xfe;
+  for (const weak of [
+    ...[add(padded, [1, 0, 1]), add(even, [1, 0, 1])],
+    ...[add(Buffer.alloc(256), [1, 0, 1]), add(strong, [0, 0, 0, 1])],
+    ...[add(strong, [1]), add(strong, [2]), add(strong, [0])],
+  ]) {
+    expect(weak).toThrow("too weak");
+  }
+});
+
+test("nothing stands behind an answer, except what its flags name", () => {
+  const add = (flags: number, more = "", change = (_: Buffer) => _) => {
+    const device = new TestAuthenticator();
+    const { clientData, attestation } = device.make("one", {
+      ...{ flags, more: Buffer.from(more, "hex") },
+    });
+    return () =>
+      readNewPasskey(
+        { clientData, attestation: change(attestation) },
+        expected("one"),
+      );
+  };
+  // {"credProtect": 3}, which some devices add.
+  const extension = "a16b6372656450726f7465637403";
+  add(0xc5, extension)();
+  for (const wrong of [
+    ...[add(0x45, extension), add(0xc5, `${extension}00`), add(0x45, "00")],
+    add(0x45, "", (bytes) => Buffer.concat([bytes, Buffer.from([0])])),
+  ]) {
+    expect(wrong).toThrow("There is more");
+  }
+  expect(add(0xc5)).toThrow("can't be read");
+  // Says that other devices have it, although they can't.
+  expect(add(0x55)).toThrow("copied");
+  add(0x5d)();
 });
 
 test("an answer that is cut off anywhere is refused", () => {

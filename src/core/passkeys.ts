@@ -17,6 +17,10 @@ export type Passkey = {
   /** ISO dates */
   addedAt: string;
   usedAt?: string;
+  /** Set when it belongs to an address that the den had before. It opens nothing here. */
+  otherHost?: string;
+  /** Whether the session of the request was opened with it. */
+  isOwn?: boolean;
 };
 
 /** What a browser needs to make a passkey. The rest is the same everywhere, and the app knows it. */
@@ -42,6 +46,7 @@ export type SharedPasskey = {
 
 type Row = {
   id: string;
+  host: string;
   name: string;
   public_key: string;
   counter: number;
@@ -63,11 +68,13 @@ const most = 50;
  * was used.
  */
 export class Passkeys {
+  /** Hears of each one that is gone. */
+  whenRemoved = (_: string) => {};
   private readonly rpId: string;
   private readonly origin: string;
   /** With every start of the den, the open challenges end. */
   private readonly key = randomBytes(32);
-  /** The challenges that have opened something, until they would have ended anyway. */
+  /** The challenges that have opened something, with their own end. Until then, they stay here. */
   private readonly used = new Map<string, number>();
 
   constructor(
@@ -79,12 +86,28 @@ export class Passkeys {
     this.origin = url.origin;
   }
 
-  list(): Passkey[] {
-    return this.rows().map(toPasskey);
+  /** Also those of another host, so that people can remove them. */
+  list(own?: string): Passkey[] {
+    return this.database
+      .query<Row, []>("SELECT * FROM passkeys ORDER BY created_at DESC, id")
+      .all()
+      .map((row) => ({
+        ...this.describe(row),
+        ...(row.id === own && { isOwn: true }),
+      }));
   }
 
-  /** Only for somebody who has just proved that they know the password. */
-  beginAdd(): NewPasskeyRequest {
+  /** Whether one of them opens this den. */
+  has(id: string): boolean {
+    return this.find(id)?.host === this.rpId;
+  }
+
+  /**
+   * Only for somebody who has just proved that they know the password. The name is checked here already,
+   * because afterwards the device has the passkey.
+   */
+  beginAdd(name: string): NewPasskeyRequest {
+    cleanName(name);
     const rows = this.rows();
     if (rows.length >= most) {
       throw new Problem("There are too many passkeys. Remove one first.", 409);
@@ -109,9 +132,12 @@ export class Passkeys {
     }
     const now = this.now();
     this.database
-      .query("INSERT INTO passkeys VALUES (?, ?, ?, ?, ?, NULL)")
-      .run(id, cleanName(name), JSON.stringify(publicKey), counter, now);
-    return toPasskey(this.find(id)!);
+      .query("INSERT INTO passkeys VALUES (?, ?, ?, ?, ?, ?, NULL)")
+      .run(
+        ...([id, this.rpId, cleanName(name)] as const),
+        ...([JSON.stringify(publicKey), counter, now] as const),
+      );
+    return this.describe(this.find(id)!);
   }
 
   rename(id: string, name: string): void {
@@ -123,6 +149,7 @@ export class Passkeys {
 
   remove(id: string): void {
     this.database.query("DELETE FROM passkeys WHERE id = ?").run(id);
+    this.whenRemoved(id);
   }
 
   /** Undefined when there is none, so that the login doesn't offer what can't work. */
@@ -139,7 +166,7 @@ export class Passkeys {
     signature: Uint8Array;
   }): void {
     const row = this.find(answer.id);
-    if (!row) {
+    if (row?.host !== this.rpId) {
       throw new Problem(
         "SnakeDen doesn't have this passkey anymore. Use your password, and delete the passkey on your device.",
         401,
@@ -167,32 +194,42 @@ export class Passkeys {
   /** All of them, as the home den needs them. */
   export(): SharedPasskey[] {
     return this.database
-      .query<SharedPasskey, []>(
-        "SELECT id, name, public_key AS publicKey, created_at AS addedAt FROM passkeys ORDER BY id",
+      .query<SharedPasskey, [string]>(
+        "SELECT id, name, public_key AS publicKey, created_at AS addedAt FROM passkeys WHERE host = ? ORDER BY id",
       )
-      .all();
+      .all(this.rpId);
   }
 
   /** Takes over those of the main den, and forgets all others. */
   replace(passkeys: SharedPasskey[]): void {
     this.database.transaction(() => {
       const wanted = new Set(passkeys.map(({ id }) => id));
-      for (const { id } of this.rows()) if (!wanted.has(id)) this.remove(id);
+      for (const { id } of this.list()) if (!wanted.has(id)) this.remove(id);
       for (const { id, name, publicKey, addedAt } of passkeys) {
         this.database
           .query(
-            `INSERT INTO passkeys VALUES (?, ?, ?, 0, ?, NULL)
-            ON CONFLICT (id) DO UPDATE SET name = excluded.name, public_key = excluded.public_key`,
+            `INSERT INTO passkeys VALUES (?, ?, ?, ?, 0, ?, NULL)
+            ON CONFLICT (id) DO UPDATE SET host = excluded.host, name = excluded.name,
+              public_key = excluded.public_key`,
           )
-          .run(id, name, publicKey, addedAt);
+          .run(id, this.rpId, name, publicKey, addedAt);
       }
     })();
   }
 
+  /** Those that open this den. */
   private rows(): Row[] {
     return this.database
-      .query<Row, []>("SELECT * FROM passkeys ORDER BY created_at DESC, id")
-      .all();
+      .query<Row, [string]>("SELECT * FROM passkeys WHERE host = ?")
+      .all(this.rpId);
+  }
+
+  private describe({ id, name, host, created_at, used_at }: Row): Passkey {
+    return {
+      ...{ id, name, addedAt: iso(created_at) },
+      ...(used_at !== null && { usedAt: iso(used_at) }),
+      ...(host !== this.rpId && { otherHost: host }),
+    };
   }
 
   private find(id: string): Row | null {
@@ -235,7 +272,7 @@ export class Passkeys {
     const start = bytes.subarray(0, 24);
     return (
       timingSafeEqual(this.sign(purpose, start), bytes.subarray(24)) &&
-      start.readDoubleBE() > this.now() &&
+      endOf(challenge) > this.now() &&
       !this.used.has(challenge)
     );
   }
@@ -255,7 +292,7 @@ export class Passkeys {
     for (const [challenge, end] of this.used) {
       if (end <= now) this.used.delete(challenge);
     }
-    if (used) this.used.set(used, now + challengeMs);
+    if (used) this.used.set(used, endOf(used));
     return result;
   }
 
@@ -286,8 +323,7 @@ function cleanName(name: string): string {
   return clean;
 }
 
+/** When a challenge ends, by the clock of its start. */
+const endOf = (challenge: string) =>
+  Buffer.from(challenge, "base64url").readDoubleBE();
 const iso = (at: number) => new Date(at).toISOString();
-const toPasskey = ({ id, name, created_at, used_at }: Row): Passkey => ({
-  ...{ id, name, addedAt: iso(created_at) },
-  ...(used_at !== null && { usedAt: iso(used_at) }),
-});
