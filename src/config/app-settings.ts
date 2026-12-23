@@ -3,7 +3,9 @@ import type { Report } from "./problem.ts";
 import { isSchedule, scheduleRule } from "./schedule.ts";
 import {
   buildIdOf,
+  commandIdOf,
   isBuildId,
+  isCommandId,
   refRule,
   repoRule,
   type Source,
@@ -12,13 +14,22 @@ import { findRepeated, readToml } from "./toml.ts";
 
 export type Job = {
   name: string;
-  /** The Compose service that does it. */
+  /** The Compose service that does it, or the one in whose running container `command` runs. */
   service: string;
+  /** For a shell, as somebody would type it there. */
+  command?: string;
+  /** Who runs the command in the container, when it isn't who the container runs as. */
+  user?: string;
   /** Five fields of cron, in the time zone of the machine. Without one, it runs when somebody asks. */
   schedule?: string;
   /** It runs when this repo has a new version. */
   source?: Source;
+  /** Somebody has turned it off, so it only runs when somebody asks. */
+  isOff?: true;
 };
+/** Its name for the machine. */
+export const jobIdOf = ({ name, service, command }: Job): string =>
+  command === undefined ? service : commandIdOf(name);
 
 /** An image that the machine builds itself from the code of a project. */
 export type Build = {
@@ -33,6 +44,8 @@ export type Build = {
   schedule?: string;
   /** It only looks when somebody asks. */
   isByHand?: boolean;
+  /** The same for now, and the file still says when it would look. */
+  isOff?: true;
   /** The name of the value in secrets.env that opens a private repo. */
   token?: string;
   /** The names of values in secrets.env that the Dockerfile may ask for. */
@@ -113,6 +126,16 @@ const secretRule = {
   hint: "Write the name of a value in secrets.env.",
 };
 
+const commandRule = {
+  is: (command: string) =>
+    command.trim() !== "" && command.length <= 8000 && !command.includes("\0"),
+  hint: "Write what a shell in the container should run, in at most 8,000 characters.",
+};
+export const userRule = {
+  is: (user: string) => /^[\w][\w.-]{0,63}(:[\w][\w.-]{0,63})?$/.test(user),
+  hint: 'Write a user of the container, such as "www-data" or "1000:1000".',
+};
+
 const pathRule = {
   is: (path: string) => /^(\/[^/\s]+)+$/.test(path) && !path.includes("/.."),
   hint: "Write a full path without a slash at the end, such as /mnt/data.",
@@ -151,9 +174,12 @@ export function readAppSettings(text: string, report: Report): AppSettings {
   for (const table of file.tables("job")) {
     const name = table.need("name", table.text("name"));
     const service = table.need("service", table.text("service"));
+    const command = table.text("command", commandRule);
+    const user = table.text("user", userRule);
     const schedule = table.text("schedule", scheduleRule);
     const repo = table.text("repo", repoRule);
     const ref = table.text("ref", refRule);
+    const isOn = table.boolean("enabled") ?? true;
     table.finish();
     if (repo) table.need("ref", ref);
     if (ref) table.need("repo", repo);
@@ -162,17 +188,25 @@ export function readAppSettings(text: string, report: Report): AppSettings {
         'It has a "schedule" and a "repo". Keep one, or add a second job.',
       );
     }
-    if (service && isBuildId(service)) {
+    if (user && command === undefined) {
       table.report(
-        `A service can't be called ${service}, because builds have such names. Rename it.`,
+        `"user" is for a job with a "command". Write the user of ${service ?? "the service"} into compose.yaml.`,
+      );
+    }
+    if (service && (isBuildId(service) || isCommandId(service))) {
+      table.report(
+        `A service can't be called ${service}, because SnakeDen uses such names itself. Rename it.`,
       );
     }
     if (name && service) {
       settings.jobs.push({
         name,
         service,
+        ...(command !== undefined && { command }),
+        ...(user && { user }),
         ...(schedule && isSchedule(schedule) && { schedule }),
         ...(repo && ref && { source: { repo, ref } }),
+        ...(!isOn && { isOff: true }),
       });
     }
   }
@@ -185,6 +219,7 @@ export function readAppSettings(text: string, report: Report): AppSettings {
     const context = table.text("context", inRepoRule) ?? ".";
     const schedule = table.text("schedule", scheduleRule);
     const watches = table.boolean("watch") ?? true;
+    const isOn = table.boolean("enabled") ?? true;
     const token = table.text("token", secretRule);
     const secrets = table.texts("secrets", secretRule);
     const registries = table.texts("registries");
@@ -198,6 +233,7 @@ export function readAppSettings(text: string, report: Report): AppSettings {
       ...{ secrets, registries },
       ...(schedule && isSchedule(schedule) && { schedule }),
       ...(!watches && { isByHand: true }),
+      ...(!isOn && { isOff: true }),
       ...(token && { token }),
     });
   }
@@ -214,11 +250,25 @@ export function readAppSettings(text: string, report: Report): AppSettings {
   );
 
   findRepeated(
-    settings.jobs,
+    settings.jobs.filter(({ command }) => command === undefined),
     (job) => job.service,
     (service) =>
       report(
         `Two jobs start the service ${service}. Give each a service of its own.`,
+      ),
+  );
+  const names = new Set<string>();
+  findRepeated(
+    settings.jobs.filter(({ command, name }) => {
+      // Two that are the same have been reported already.
+      const isNew = command !== undefined && !names.has(name);
+      names.add(name);
+      return isNew;
+    }),
+    jobIdOf,
+    () =>
+      report(
+        "The names of two jobs differ only in signs or capital letters. Change one of them.",
       ),
   );
 
