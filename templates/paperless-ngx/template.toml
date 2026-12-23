@@ -1,6 +1,7 @@
 website = "https://docs.paperless-ngx.com"
 service = "paperless-ngx"
 port = 8000
+login_hint = "Apps that send documents to Paperless-ngx can't get past another login."
 first_step = "Open Paperless-ngx, log in and drop your first document on the page."
 
 [[question]]

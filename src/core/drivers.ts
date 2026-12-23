@@ -190,6 +190,8 @@ export interface AppsDriver extends Driver {
     contents: Record<string, string>,
     progress: Progress,
   ): Promise<void>;
+  /** Lets the DNS server of a machine answer everything for five minutes, or ends that. */
+  pauseBlocking?(machineId: string, isPaused: boolean): Promise<void>;
   /** Asks the machine whether anything of this app is installed. Throws when it doesn't answer. */
   hasApp?(appId: string): Promise<boolean>;
   /** Takes the app off its machine. Git still has it. */

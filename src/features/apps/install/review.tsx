@@ -1,5 +1,6 @@
 import { FileIcon } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
+import { accessLabels } from "@/config/access.ts";
 import { ExpandableRow } from "@/web/components/expandable-row.tsx";
 import { Fact } from "@/web/components/facts.tsx";
 import { List } from "@/web/components/list.tsx";
@@ -32,7 +33,7 @@ export function Review({
     scrollTo(0, 0);
     region.current?.focus({ preventScroll: true });
   }, [plan]);
-  const { name, url, folders, ports, secrets, updatesItself } = plan;
+  const { name, url, access, folders, ports, secrets, updatesItself } = plan;
 
   return (
     <div
@@ -52,6 +53,9 @@ export function Review({
           <dl className="grid gap-x-8 gap-y-3 @md:grid-cols-2">
             <Fact name="Machine">{machine}</Fact>
             <Fact name="Address">{url ?? "None"}</Fact>
+            {access && (
+              <Fact name="Who can open it">{accessLabels[access]}</Fact>
+            )}
             {folders.length > 0 && (
               <Fact
                 name={folders.length === 1 ? "Your folder" : "Your folders"}

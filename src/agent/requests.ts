@@ -7,6 +7,7 @@ import {
 } from "./machine-backups.ts";
 import type { BackupEntries, ListedBackups } from "./backup-shapes.ts";
 import type { SealedBackup } from "./seal-backup.ts";
+import type { HomeDns } from "./home-dns.ts";
 import type { OwnMachine } from "./own-machine.ts";
 import type { Downloads } from "./system-care.ts";
 import type {
@@ -44,6 +45,7 @@ export type Machine = {
     MachineBackups,
     "work" | "stop" | "list" | "browse" | "seal" | "hold"
   >;
+  dns: Pick<HomeDns, "pause">;
   /** Sends the den what it has asked for. */
   tellListed(id: string, listed: ListedBackups): void;
   tellEntries(id: string, listed: BackupEntries): void;
@@ -190,6 +192,11 @@ const handlers: { [K in Handled]: Handler<K> } = {
   // Nobody wants to begin these again because of an update of the system.
   "restore-files": worksOnBackups("own"),
   "restore-machine": worksOnBackups("own"),
+  // It ends by itself, and a restart of the service changes nothing about it.
+  "pause-blocking": {
+    how: "read",
+    run: ({ pause }, { dns }) => dns.pause(pause),
+  },
   "stop-backup": {
     how: "read",
     run: ({ target }, { backups }) => backups.stop(target),

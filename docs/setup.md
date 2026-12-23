@@ -192,7 +192,7 @@ With these steps, the address is private: only devices in your Tailscale network
 
 To let everybody open an app, without Tailscale:
 
-1. First check which apps must stay private. The next step opens Traefik for all of them. SnakeDen itself is protected already. To each other app that must stay private, add the middleware to its router in `traefik.yaml`:
+1. First check which apps must stay private. The next step opens Traefik for all of them. SnakeDen itself is protected already. For each other app that must stay private, choose ["Only over Tailscale"](services.md#choose-who-can-open-an-app) in its settings. That adds the middleware to its router in `traefik.yaml`, which you can also do by hand:
 
    ```yaml
    middlewares:

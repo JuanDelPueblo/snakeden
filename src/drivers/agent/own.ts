@@ -80,11 +80,16 @@ function describeVm(machineId: string, vm: ReportedVm): Vm {
 }
 
 /** What only the page of the machine shows. */
-export function describeSelf({
-  ups,
-  failed,
-}: OwnState): Pick<Machine, "ups" | "failedChanges"> {
-  return { ups, failedChanges: failed };
+export function describeSelf(
+  machineId: string,
+  { ups, failed, dns }: OwnState,
+): Pick<Machine, "ups" | "failedChanges" | "dns"> {
+  if (!dns) return { ups, failedChanges: failed, dns };
+  const { app, ...rest } = dns;
+  return {
+    ...{ ups, failedChanges: failed },
+    dns: { ...rest, appId: `${machineId}/${app}` },
+  };
 }
 
 /** Pools that machine.toml names and the machine doesn't have. Nothing else would show that they're gone. */

@@ -1,0 +1,49 @@
+# Everything that isn't here has its default: https://www.authelia.com/configuration
+theme: auto
+
+authentication_backend:
+  # The users are in compose.yaml, and their passwords in secrets.env. Authelia can't change them there.
+  password_reset:
+    disable: true
+  password_change:
+    disable: true
+  file:
+    path: /config/users.yml
+
+access_control:
+  default_policy: deny
+  rules:
+    # Rules for single apps go above this one. The first that fits counts.
+    - domain:
+        - "{{domain}}"
+        - "*.{{domain}}"
+      # For a second factor, write two_factor here first. Only then can you add one.
+      policy: one_factor
+
+# The codes below aren't secret enough to change a second factor that is there already.
+identity_validation:
+  elevated_session:
+    require_second_factor: true
+
+# After a few wrong passwords, only the address that they came from has to wait. If the name of the user had
+# to, anybody could keep you out.
+regulation:
+  modes:
+    - ip
+
+session:
+  # After this long without any app, or this long at all, it asks again. "Remember me" lasts a month.
+  inactivity: 2 hours
+  expiration: 12 hours
+  cookies:
+    - domain: "{{domain}}"
+      authelia_url: "{{url}}"
+
+storage:
+  local:
+    path: /data/db.sqlite3
+
+# Authelia writes a code here before it lets anyone add a second factor. The log of "codes" shows it.
+notifier:
+  filesystem:
+    filename: /data/notification.txt

@@ -64,7 +64,7 @@ const surroundings = (
 const request = (more: Partial<InstallRequest> = {}): InstallRequest => ({
   ...{ machine: "home", template: "navidrome", name: "Navidrome" },
   ...{ address: "music.example.com", answers: { music: "/mnt/tank/music" } },
-  ...{ updatesItself: false },
+  ...{ updatesItself: false, access: "everyone" },
   ...more,
 });
 const navidrome = catalog.find(({ id }) => id === "navidrome")!;
@@ -130,7 +130,7 @@ test("the site says what is there already", () => {
   ).toEqual({
     taken: ["old", "wiki", "traefik"],
     hosts: ["traefik.example.com", "wiki.example.com"],
-    ...{ domain: "example.com", pools: ["tank"] },
+    ...{ domain: "example.com", pools: ["tank"], reach: "unknown" },
   });
   expect(siteOf(surroundings()).warning).toContain("has no Traefik yet");
   const empty = surroundings();
@@ -353,4 +353,125 @@ test("an example fits the question", () => {
   expect(refuse({ answers: { music: "x" } })[0]).toEndWith(
     "such as /mnt/tank/music.",
   );
+});
+
+const authelia = {
+  "home/authelia/compose.yaml": `services:
+  authelia:
+    image: authelia/authelia:4.39.28
+    networks: [proxy]
+    labels: { homepage.name: Authelia }
+networks: { proxy: { external: true } }
+`,
+  "home/authelia/app.toml": 'provides = "login"\nmiddleware = "authelia"\n',
+  "home/authelia/traefik.yaml": `http:
+  routers:
+    authelia:
+      rule: Host(\`auth.example.com\`)
+      service: authelia
+  services:
+    authelia: { loadBalancer: { servers: [{ url: "http://authelia:9091" }] } }
+  middlewares:
+    authelia: { forwardAuth: { address: "http://authelia:9091/" } }
+`,
+};
+
+test("a person chooses who can open the new app", () => {
+  const around = surroundings(authelia);
+  expect(siteOf(around).login).toEqual({
+    ...{ name: "Authelia", domain: "example.com" },
+  });
+  const traefikOf = (access: InstallRequest["access"]) => {
+    const { plan, files } = accept({ access }, around);
+    expect(plan.access).toBe(access);
+    return files.get("traefik.yaml");
+  };
+  expect(traefikOf("login")).toContain("middlewares: [authelia]");
+  expect(traefikOf("tailscale")).toContain("- 100.64.0.0/10");
+  expect(traefikOf("everyone")).not.toContain("middlewares");
+
+  // Nobody opens an app to the internet without having said so.
+  const chooses = ["access: Choose who can open it."];
+  expect(refuse({ access: undefined }, around)).toEqual(chooses);
+  const closed = surroundings({
+    ...traefik,
+    "home/traefik/app.toml": "ports = []\n",
+  });
+  expect(siteOf(closed).reach).toBe("tailscale");
+  expect(accept({ access: undefined }, closed).plan.access).toBe("everyone");
+
+  expect(
+    refuse({ access: "login", address: "music.example.org" }, around),
+  ).toEqual([
+    "access: Authelia can only ask for a login at addresses that end with example.com.",
+  ]);
+  expect(refuse({ access: "login" })).toEqual([
+    "access: No app on Home server can ask for a login. Install Authelia first.",
+  ]);
+});
+
+test("Authelia needs a name in front of the domain", () => {
+  const template = catalog.find(({ id }) => id === "authelia")!;
+  const answers = { user: "sam", email: "a@example.com", password: "long one" };
+  const planned = planInstall(
+    template,
+    request({
+      ...{ template: "authelia", name: "Authelia", address: "example.com" },
+      answers,
+    }),
+    surroundings(),
+  );
+  expect(planned).toEqual({
+    mistakes: [
+      {
+        field: "address",
+        text: "Authelia needs a name in front of your domain, such as authelia.example.com.",
+      },
+    ],
+  });
+});
+
+test("a machine says how far it is open, and only an address at home is proposed", () => {
+  const siteAt = (address: string) =>
+    siteOf(
+      surroundings({
+        "home/machine.toml": `[network]
+address = "${address}/24"
+gateway = "${address.replace(/\d+$/, "1")}"
+dns = []
+`,
+      }),
+    );
+  expect(siteAt("10.20.30.40")).toMatchObject({
+    ...{ lan: "10.20.30.40", reach: "unknown" },
+  });
+  const rented = siteAt("203.0.113.5");
+  expect(rented.reach).toBe("internet");
+  expect(rented.lan).toBeUndefined();
+});
+
+test("a login can't count for a domain where everybody gets a name", () => {
+  const template = catalog.find(({ id }) => id === "authelia")!;
+  const planAt = (address: string) =>
+    planInstall(
+      template,
+      request({
+        ...{ template: "authelia", name: "Authelia", address },
+        answers: { user: "sam", email: "a@example.com", password: "long one" },
+      }),
+      surroundings(),
+    );
+  for (const address of ["films.duckdns.org", "films.co.uk", "example.com"]) {
+    expect(planAt(address)).toEqual({
+      mistakes: [
+        {
+          field: "address",
+          text: `Authelia needs a name in front of your domain, such as authelia.${address}.`,
+        },
+      ],
+    });
+  }
+  for (const address of ["auth.films.duckdns.org", "auth.home.example"]) {
+    expect(planAt(address)).toHaveProperty("plan");
+  }
 });

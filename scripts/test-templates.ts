@@ -6,19 +6,29 @@
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
+import { createHmac } from "node:crypto";
+import { Resolver } from "node:dns/promises";
 import { request as requestSecurely } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAppEngine } from "../src/agent/apps/engine.ts";
 import { layoutOf } from "../src/agent/apps/layout.ts";
 import { machine, TestRepo } from "../src/agent/apps/test-machine.ts";
+import { markOf } from "../src/agent/apps/leftovers.ts";
+import { connectDocker } from "../src/agent/docker/docker.ts";
+import { HomeDns } from "../src/agent/home-dns.ts";
+import { run } from "../src/agent/run.ts";
+import { accessOf, withAccess } from "../src/config/access.ts";
+import { readRepo } from "../src/config/check-repo.ts";
+import { accessContext } from "../src/config/services.ts";
 import { catalog } from "../src/features/apps/install/catalog.ts";
-import { makePassword } from "../src/features/apps/install/install.ts";
+import { finalValue } from "../src/features/apps/install/install.ts";
 import {
   checkFinished,
   planInstall,
@@ -40,6 +50,8 @@ type Trial = {
   write: (ask: Ask, app: Place) => Promise<string>;
   /** Returns the same text as `write` when the app still knows it. */
   check: (ask: Ask, app: Place) => Promise<string>;
+  /** What it does for the other apps of its machine. */
+  serve?: (ask: Ask, app: Place) => Promise<void>;
 };
 
 const socket = process.env.DOCKER_SOCKET ?? "/var/run/docker.sock";
@@ -50,6 +62,8 @@ const pool = "dentest-templates";
 // These characters mean something to Compose, YAML and shells.
 const password = `Test $HOME #1: "it's"`;
 const mail = "test@example.com";
+/** This computer in the network of the apps. Nobody else reaches it, and it looks like one at home. */
+const lanAddress = "172.30.255.1";
 
 const json = (body: unknown, headers: Record<string, string> = {}) => ({
   method: "POST",
@@ -92,11 +106,312 @@ const stirlingLogin = async (ask: Ask) => {
   if (isOpen) throw new Error("Strangers can log in.");
   return (await login(password)).user.username;
 };
+const piholeLogin = async (ask: Ask) => {
+  const reply = await ask("/api/auth", json({ password }));
+  const { session } = (await reply.json()) as { session: { valid: boolean } };
+  return String(session.valid);
+};
 const hashOf = (file: string) =>
   new Bun.CryptoHasher("sha256").update(readFileSync(file)).digest("hex");
 const keyOf = (data: string) => hashOf(join(data, "data/rsa_key.pem"));
 
+const autheliaLogin = async (ask: Ask) => {
+  const reply = await ask(
+    "/api/firstfactor",
+    json({ username: "sam", password }),
+  );
+  const cookie = reply.headers.get("set-cookie")?.split(";")[0];
+  if (!cookie) throw new Error("Authelia has let nobody in.");
+  return cookie;
+};
+/** A code of an app for one-time passwords. */
+function totp(secret: string): string {
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bits = [...secret]
+    .map((one) => letters.indexOf(one).toString(2).padStart(5, "0"))
+    .join("");
+  const key = Buffer.from(
+    (bits.match(/.{8}/g) ?? []).map((one) => parseInt(one, 2)),
+  );
+  const time = Buffer.alloc(8);
+  time.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  const hash = createHmac("sha1", key).update(time).digest();
+  const at = hash.at(-1)! & 15;
+  const number = (hash.readUInt32BE(at) & 0x7fffffff) % 1_000_000;
+  return String(number).padStart(6, "0");
+}
+
+const isRefused = (work: Promise<unknown>) =>
+  work.then(
+    () => false,
+    () => true,
+  );
+
+/** Adds a second factor as the guide says, and tries to get past it with the password and the log. */
+async function addSecondFactor(ask: Ask) {
+  const id = "authelia";
+  const files = Object.fromEntries(
+    readdirSync(join(repo.folder, machine, id)).map((name) => [
+      name,
+      readFileSync(join(repo.folder, machine, id, name), "utf8"),
+    ]),
+  );
+  files["configuration.yml"] = files["configuration.yml"]!.replace(
+    "policy: one_factor",
+    "policy: two_factor",
+  );
+  await engine.deploy(id, repo.save(id, files));
+
+  const inSession = async () => {
+    let Cookie = await autheliaLogin(ask);
+    return async (path: string, method = "GET", body?: unknown) => {
+      const reply = await ask(path, {
+        ...{ method, headers: { Cookie, "Content-Type": "application/json" } },
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+      });
+      // Some steps give the session a new name.
+      Cookie = reply.headers.get("set-cookie")?.split(";")[0] ?? Cookie;
+      return (await reply.json()) as { data: Record<string, string> };
+    };
+  };
+  const codes = async () =>
+    (await engine.logs(id, { lines: 1000 })).flatMap(({ service, text }) =>
+      service === "codes" && /^[A-Z0-9]{8}$/.test(text.trim())
+        ? [text.trim()]
+        : [],
+    );
+  const askForCode = async () => {
+    const session = await inSession();
+    const before = await codes();
+    await session("/api/user/session/elevation", "POST");
+    for (let i = 0; i < 20; i++) {
+      await Bun.sleep(250);
+      const now = await codes();
+      if (now.length > before.length) return { session, code: now.at(-1)! };
+    }
+    throw new Error("A code isn't in the log.");
+  };
+  // Authelia gives out three codes within five minutes, and each of them has to be in the log.
+  await askForCode();
+  const { session: owner, code } = await askForCode();
+  await owner("/api/user/info", "POST");
+  await owner("/api/user/session/elevation", "PUT", { otc: code });
+  const { data } = await owner("/api/secondfactor/totp/register", "PUT", {
+    ...{ algorithm: "SHA1", length: 6, period: 30 },
+  });
+  await owner("/api/secondfactor/totp/register", "POST", {
+    token: totp(data.base32_secret!),
+  });
+  const { data: info } = await owner("/api/user/info");
+  if (!info.has_totp) throw new Error("There is no second factor.");
+
+  const { session: stranger, code: stolen } = await askForCode();
+  await stranger("/api/user/session/elevation", "PUT", { otc: stolen });
+  const isSafe =
+    (await isRefused(stranger("/api/secondfactor/totp", "DELETE"))) &&
+    (await owner("/api/user/info")).data.has_totp;
+  if (!isSafe) throw new Error("The password and the log are enough.");
+  console.log("  a second factor stays, also when somebody reads the codes");
+}
+
+/** Somebody else types wrong passwords for the same user, from another address. */
+async function lockOnlyStrangers(ask: Ask) {
+  const format = "{{.NetworkSettings.Networks.proxy.IPAddress}}";
+  const at = docker("inspect", "--format", format, `${traefik}-traefik-1`);
+  const host = "authelia.example.com";
+  const guess = (secret: string) =>
+    `wget -q -O - --no-check-certificate --header "Content-Type: application/json" --post-data '${JSON.stringify({ username: "sam", password: secret }).replaceAll("'", `'\\''`)}' https://${host}/api/firstfactor && echo in`;
+  const wrong = Array.from({ length: 6 }, () => `${guess("wrong")};`).join(" ");
+  const said = docker(
+    ...["run", "--rm", "--network", "proxy", "--add-host", `${host}:${at}`],
+    ...["--entrypoint", "sh", "authelia/authelia:4.39.28", "-c"],
+    `${guess(password)}; ${wrong} ${guess(password)}; true`,
+  );
+  // Only the first one, before the wrong ones, gets in.
+  const times = said.split("\n").filter((line) => line.endsWith("in")).length;
+  if (times !== 1) throw new Error(`Got in ${times} times: ${said}`);
+  await autheliaLogin(ask);
+  console.log("  wrong passwords lock out only the address they come from");
+}
+
+/** Puts the login in front of an app that has none, in the way in which its settings do it. */
+async function openBehindLogin(ask: Ask) {
+  const id = "whoami";
+  const read = readRepo(repoFiles()).machines[0]!;
+  const context = accessContext(read, id);
+  const open = `http:
+  routers:
+    whoami: { rule: "Host(\`whoami.example.com\`)", service: whoami }
+  services:
+    whoami: { loadBalancer: { servers: [{ url: "http://whoami:80" }] } }
+`;
+  const closed = withAccess(open, "login", context);
+  if (!closed || accessOf(closed, context) !== "login") {
+    throw new Error("The settings can't put a login in front of the app.");
+  }
+  const files = {
+    "compose.yaml": `services:
+  whoami:
+    image: traefik/whoami:v1.11.0
+    restart: unless-stopped
+    networks: [proxy]
+networks: { proxy: { external: true } }
+`,
+    "traefik.yaml": closed,
+  };
+  const app = askHost("whoami.example.com");
+  const visit = (path: string, headers = {}) =>
+    app(path, { headers: { Accept: "text/html", ...headers } });
+  try {
+    await engine.deploy(id, repo.save(id, files));
+    const { status, headers } = await visit("/page");
+    const place = headers.get("location") ?? "";
+    const isSent = place.startsWith("https://authelia.example.com/?rd=");
+    if (status !== 302 || !isSent) {
+      throw new Error(`Without a login: ${status} to ${place}`);
+    }
+    const cookie = await autheliaLogin(ask);
+    const text = await (await visit("/page", { Cookie: cookie })).text();
+    if (!text.includes("Remote-User: sam")) {
+      throw new Error(`After the login: ${text}`);
+    }
+    console.log("  a browser without a login is sent away, and then gets in");
+
+    // A person can leave a part open by hand, for the apps on a phone.
+    const byHand = closed.replace(
+      "  services:",
+      `    api: { rule: "Host(\`whoami.example.com\`) && PathPrefix(\`/api\`)", service: whoami }\n  services:`,
+    );
+    if (accessOf(byHand, context) !== "by-hand") {
+      throw new Error("The settings don't see that something is set by hand.");
+    }
+    await engine.deploy(
+      id,
+      repo.save(id, { ...files, "traefik.yaml": byHand }),
+    );
+    await visit("/api");
+    const still = await visit("/page");
+    if (still.status !== 302) throw new Error("The login is gone.");
+    console.log("  a part of it can stay open");
+  } finally {
+    await engine.remove(id, { keepData: false }).catch(() => {});
+    repo.write(`${machine}/${id}`, undefined);
+    repo.commit();
+  }
+}
+
+/** Gives Pi-hole the names of apps as the agent does, and asks it the way a phone would. */
+async function keepNames(data: string) {
+  const lookUp = async (name: string) => {
+    const resolver = new Resolver({ timeout: 2_000, tries: 2 });
+    resolver.setServers([lanAddress]);
+    const none = (error: { code?: string }) => [error.code ?? "?"];
+    const v4 = await resolver.resolve4(name).catch(none);
+    const v6 = await resolver.resolve6(name).catch(none);
+    return `${v4.join()} ${v6.join()}`;
+  };
+  const dns = new HomeDns({
+    ...{ run, root, machine, patienceMs: 0, changed() {} },
+    docker: connectDocker({
+      ...{ run, socket, home: join(folder, "home") },
+      ...{ emptyFolder: layoutOf(root).empty, mark: markOf(root) },
+      builderFolder: join(layoutOf(root).builds, "builder"),
+    }),
+  });
+  const expectSoon = async (name: string, wanted: string) => {
+    let found = "";
+    for (let i = 0; i < 40; i++) {
+      await dns.look();
+      found = await lookUp(name);
+      if (found === wanted) return;
+      await Bun.sleep(500);
+    }
+    throw new Error(`${name} is ${found} and not ${wanted}`);
+  };
+  const add = (id: string, host?: string) => {
+    const traefik = `http:
+  routers:
+    ${id}: { rule: "Host(\`${host}\`)", service: ${id} }
+  services:
+    ${id}: { loadBalancer: { servers: [{ url: "http://192.0.2.1" }] } }
+`;
+    const compose = "services: { web: { image: notes:1.0.0 } }\n";
+    repo.save(id, {
+      "compose.yaml": host && compose,
+      "traefik.yaml": host && traefik,
+    });
+  };
+  // Somebody has written this one in Pi-hole itself.
+  const own = join(data, "data/hosts/by-hand.list");
+  writeFileSync(own, "192.0.2.77 printer.example.com\n");
+  try {
+    add("films", "films.example.com");
+    // The names of the machine itself lead to where it is at home.
+    await engine.check();
+    await expectSoon("films.example.com", `${lanAddress} ENODATA`);
+    add("films", "movies.example.com");
+    await engine.check();
+    await expectSoon("movies.example.com", `${lanAddress} ENODATA`);
+    if ((await lookUp("films.example.com")).startsWith(lanAddress)) {
+      throw new Error("Pi-hole still knows the old name.");
+    }
+    // An app at the top of a domain leaves everything else below it alone.
+    add("site", "example.com");
+    await engine.check();
+    await expectSoon("example.com", `${lanAddress} ENODATA`);
+    await expectSoon("movies.example.com", `${lanAddress} ENODATA`);
+    const other = await lookUp("www.example.com");
+    if (/^E/.test(other) || other.startsWith(lanAddress)) {
+      throw new Error(`www.example.com is ${other}`);
+    }
+    add("site");
+    await engine.check();
+    if (dns.state()?.missing.length !== 0) throw new Error("Names are missing");
+    await dns.pause(true);
+    const paused = dns.state()!;
+    if (paused.blocks !== false || !paused.pausedUntil) {
+      throw new Error(`Paused: ${JSON.stringify(paused)}`);
+    }
+    await dns.pause(false);
+    if (dns.state()!.blocks !== true) throw new Error("It doesn't block.");
+    add("films");
+    await engine.check();
+    await dns.look();
+    await Bun.sleep(1000);
+    // Whoever answers for other names has no part in this one.
+    const printer = await lookUp("printer.example.com");
+    if (!printer.startsWith("192.0.2.77 ")) {
+      throw new Error(`The entry of a person is gone: ${printer}`);
+    }
+    if ((await lookUp("movies.example.com")).startsWith(lanAddress)) {
+      throw new Error("Pi-hole still knows an app that is gone.");
+    }
+    console.log("  names of apps come and go, and blocking can be paused");
+  } finally {
+    repo.write(`${machine}/films`, undefined);
+    repo.write(`${machine}/site`, undefined);
+    repo.commit();
+  }
+}
+
 const trials: Record<string, Trial> = {
+  authelia: {
+    page: "/",
+    // Nobody can log in when it has lost its user.
+    write: async (ask) => (await autheliaLogin(ask)) && "sam",
+    check: async (ask) => (await autheliaLogin(ask)) && "sam",
+    async serve(ask) {
+      await openBehindLogin(ask);
+      await lockOnlyStrangers(ask);
+      await addSecondFactor(ask);
+    },
+  },
+  pihole: {
+    page: "/admin/login",
+    write: async (ask) => await piholeLogin(ask),
+    check: async (ask) => await piholeLogin(ask),
+    serve: (_, { data }) => keepNames(data),
+  },
   audiobookshelf: {
     page: "/",
     async write(ask) {
@@ -301,7 +616,12 @@ const askHost =
           resolve(
             new Response(status === 204 ? null : text, {
               status,
-              headers: { ...(location && { location }) },
+              headers: {
+                ...(location && { location }),
+                ...(headers["set-cookie"] && {
+                  "set-cookie": headers["set-cookie"].join(", "),
+                }),
+              },
             }),
           );
         });
@@ -324,7 +644,17 @@ repo.write(
   ".sops.yaml",
   `creation_rules:\n  - path_regex: ^${machine}/\n    age: ${recipient}\n`,
 );
-repo.write(`${machine}/machine.toml`, `pools = ["${pool}"]\n`);
+repo.write(
+  `${machine}/machine.toml`,
+  `pools = ["${pool}"]\n[network]\naddress = "${lanAddress}/24"\ngateway = "172.30.255.254"\ndns = ["192.0.2.1"]\n`,
+);
+/** Everything in it that is text. */
+const repoFiles = () =>
+  new Map(
+    readdirSync(repo.folder, { recursive: true, encoding: "utf8" })
+      .filter((path) => /^[^.].*\.(yaml|toml)$/.test(path))
+      .map((path) => [path, readFileSync(join(repo.folder, path), "utf8")]),
+  );
 const engine = createAppEngine({
   ...{ machine, repo: { url: repo.folder }, keyFile },
   ...{ root, socket, home: join(folder, "home") },
@@ -357,13 +687,21 @@ function answersFor({ questions }: Template) {
     choice: () => "",
     file: () => "",
   };
+  const ofFormat = { name: "sam", email: mail, lan: lanAddress };
   return Object.fromEntries(
-    questions.map((one) => [one.id, one.default ?? answer[one.kind](one.id)]),
+    questions.map((one) => [
+      one.id,
+      one.options
+        ? one.options[0]!.value
+        : one.format
+          ? ofFormat[one.format]
+          : (one.default ?? answer[one.kind](one.id)),
+    ]),
   );
 }
 
 /** What a den would put into Git. */
-function filesFor(template: Template): Record<string, string> {
+async function filesFor(template: Template): Promise<Record<string, string>> {
   const surroundings = {
     machine: { id: machine, name: "Home" },
     repo: new Map([
@@ -377,6 +715,7 @@ function filesFor(template: Template): Record<string, string> {
     {
       ...{ machine, name: template.name, template: template.id },
       ...{ address: `${template.id}.example.com`, updatesItself: true },
+      access: "everyone",
       answers: answersFor(template),
     },
     surroundings,
@@ -387,11 +726,10 @@ function filesFor(template: Template): Record<string, string> {
     const plain = join(folder, "plain");
     // The encoding of the agent, which takes every character as it is.
     const values = Object.fromEntries(
-      planned.secrets.map(({ name, value, length }) => [
-        name,
-        value ?? makePassword(length),
-      ]),
-    );
+      await Promise.all(
+        planned.secrets.map(async (one) => [one.name, await finalValue(one)]),
+      ),
+    ) as Record<string, string>;
     const lines = Object.keys(values).map((name) => `${name}=x\n`);
     writeFileSync(plain, lines.join(""), { mode: 0o600 });
     const types = ["--input-type", "dotenv", "--output-type", "dotenv"];
@@ -425,7 +763,7 @@ async function test(template: Template) {
   const { id, opens } = template;
   const trial = trials[id];
   if (!trial) throw new Error(`There's no trial for ${id} in this script`);
-  const files = filesFor(template);
+  const files = await filesFor(template);
   const images = imagesOf(files).map((name) => ({
     ...{ name, wasThere: docker("images", "--quiet", name) !== "" },
   }));
@@ -472,6 +810,7 @@ async function test(template: Template) {
     if (found !== written) {
       throw new Error(`It wrote ${written} and found ${found} after a restart`);
     }
+    await trial.serve?.(ask, place);
     const memory = docker(
       ...["stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}"],
     )

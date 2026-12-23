@@ -87,7 +87,9 @@ export function sampleInstalls(
   homelab: Homelab,
   wait: Wait,
   report: () => void,
-): Required<Pick<AppsDriver, "isFor" | "installApp" | "hasApp">> {
+): Required<
+  Pick<AppsDriver, "isFor" | "installApp" | "hasApp" | "pauseBlocking">
+> {
   return {
     isFor: (appId) =>
       homelab.machines.some(({ id }) => appId.startsWith(`${id}/`)),
@@ -117,6 +119,24 @@ export function sampleInstalls(
       app.canRemove = true;
       app.dataBytes = 48e6;
       report();
+    },
+
+    async pauseBlocking(machineId, isPaused) {
+      await wait(500);
+      const { dns } = homelab.machines.find(({ id }) => id === machineId)!;
+      if (!dns) throw new Problem("This machine has no Pi-hole.", 409);
+      const end = Date.now() + 5 * 60_000;
+      Object.assign(dns, {
+        blocks: !isPaused,
+        pausedUntil: isPaused ? new Date(end).toISOString() : undefined,
+      });
+      report();
+      if (!isPaused) return;
+      void wait(5 * 60_000).then(() => {
+        if (dns.pausedUntil !== new Date(end).toISOString()) return;
+        Object.assign(dns, { blocks: true, pausedUntil: undefined });
+        report();
+      });
     },
 
     hasApp: async (appId) =>

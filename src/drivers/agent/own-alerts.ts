@@ -33,6 +33,7 @@ export function aboutMachine(
           }
         : [],
     ),
+    ...aboutDns(id, name, own.dns),
     ...aboutVms(id, name, own.vms),
     ...aboutNews(id, name, own.news, report, pools, now),
   ];
@@ -103,6 +104,22 @@ function aboutShares(machine: string, own: OwnState): Found[] {
       text: problem,
     }),
   );
+}
+
+/** Without it, nobody at home gets anywhere, and they would look for the reason elsewhere. */
+function aboutDns(
+  machineId: string,
+  machine: string,
+  dns: OwnState["dns"],
+): Found[] {
+  if (!dns || dns.answers) return [];
+  return [
+    {
+      ...{ key: "dns", level: "critical", appId: `${machineId}/${dns.app}` },
+      title: `${dns.name} on ${machine} doesn't answer`,
+      text: "Until it does, devices at home can't find websites or your apps. Look at the app, or restart it.",
+    },
+  ];
 }
 
 function aboutVms(

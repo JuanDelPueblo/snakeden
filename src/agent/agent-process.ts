@@ -11,6 +11,7 @@ import {
   knownAccounts,
 } from "./changed-files.ts";
 import { Connection, type ConnectionOptions, sleep } from "./connection.ts";
+import { HomeDns, type HomeDnsOptions } from "./home-dns.ts";
 import { startLocalServer } from "./local.ts";
 import { followApp, LogStreams } from "./log-feed.ts";
 import { MachineApps, type MachineAppsOptions } from "./machine-apps.ts";
@@ -203,7 +204,10 @@ export async function runAgent(
     restoreApp: (request, step) => backups.restoreApp(request, step),
     tell: (state) => tell({ type: "apps", apps: state }),
     // Git may have something else for the machine too.
-    checked: () => own.lookAgain(),
+    async checked() {
+      void homeDns.look().catch(report("look after the names at home"));
+      await own.lookAgain();
+    },
     runByItself: (app, job) =>
       requests.receive(
         randomUUID(),
@@ -228,7 +232,16 @@ export async function runAgent(
           outside: apps.hasDen && repo ? placeOf(repo.url) : undefined,
         });
       }),
+    more: () => {
+      const dns = homeDns.state();
+      return dns ? { dns } : {};
+    },
     tell: (state) => tell({ type: "machine", machine: state }),
+  });
+  const homeDns = new HomeDns({
+    ...{ run, root: folder, machine: state.machineId, docker: options.docker },
+    changed: () => own.hasMore(),
+    ...options.timing?.dns,
   });
   const backups = new MachineBackups({
     ...{ run, root: folder, machine: state.machineId, seal },
@@ -280,6 +293,7 @@ export async function runAgent(
       apps,
       own,
       backups,
+      dns: homeDns,
       downloads,
       showFile: (file) => changedFiles.show(file),
       tellFileChange: (id, diff) =>
@@ -297,6 +311,7 @@ export async function runAgent(
     async finished(job: Job) {
       if (/backup|^back-up$|restore/.test(job.kind)) await tellBackups();
       if (job.app) {
+        void homeDns.look().catch(report("look after the names at home"));
         return await apps.tellNow().catch(report("tell about the apps"));
       }
       if (job.kind === "control-vm") return await tellMachine();
@@ -328,6 +343,7 @@ export async function runAgent(
     void sendReport(false).catch(report("report"));
     void backups.watch(signal).catch(report("look after the backups"));
     void own.watch(signal).catch(report("look after the machine"));
+    void homeDns.watch(signal);
     void careForSystem(
       {
         updater: machine.updater,
@@ -402,11 +418,13 @@ export type AgentOptions = {
   /** What the service adds itself is missing. */
   machine: Omit<
     Machine,
-    | ("report" | "testDisk" | "apps" | "own" | "backups")
+    | ("report" | "testDisk" | "apps" | "own" | "backups" | "dns")
     | ("downloads" | "showFile" | "tellFileChange")
     | ("tellSealed" | "tellListed" | "tellEntries" | "tellSealedBackup")
     | "tellJobLog"
   >;
+  /** To find Pi-hole among the containers. */
+  docker: HomeDnsOptions["docker"];
   runner: JobRunner;
   reporter: ReturnType<typeof createReporter>;
   architecture: Architecture;
@@ -441,5 +459,6 @@ export type AgentOptions = {
     system?: Pick<SystemCareOptions, "now" | "delay" | "roundMs">;
     disksMs?: number;
     holdMs?: number;
+    dns?: Partial<HomeDnsOptions>;
   };
 };

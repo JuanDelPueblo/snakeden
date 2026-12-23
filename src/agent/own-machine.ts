@@ -191,7 +191,13 @@ export class OwnMachine {
       ...(failed &&
         left!.length > 0 && { failed: { ...failed, changes: left! } }),
       ...(state ?? nothing),
+      ...this.options.more?.(),
     });
+  }
+
+  /** What `more` says has changed. */
+  hasMore(): void {
+    this.tell();
   }
 
   private async isAsWanted(): Promise<boolean> {
@@ -246,5 +252,7 @@ export type OwnMachineOptions = {
   makeSettings(
     readConfig: () => Promise<Pick<MachineFiles, "toml" | "secrets">>,
   ): MachineSettings;
+  /** What somebody else knows about the machine. */
+  more?(): Pick<OwnState, "dns">;
   tell(state: OwnState): void;
 };
