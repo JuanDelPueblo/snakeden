@@ -48,7 +48,7 @@ export function lookAtSnapshots(
     }
     const before = agreed.find((one) => keyOf(one) === keyOf(entry));
     const details = [
-      `${describeSchedule(schedule)}. The newest ${keep} stay.`,
+      `${describeSchedule(schedule)}. The last ${keep} stay.`,
       ...(withChildren ? ["The folders below it are included."] : []),
     ];
     if (!before) {

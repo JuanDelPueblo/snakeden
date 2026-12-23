@@ -6,7 +6,11 @@ import { whyNotExact } from "../../../config/image.ts";
 import { catalog } from "./catalog.ts";
 import { planInstall } from "./plan.ts";
 import type { InstallRequest } from "./shared.ts";
-import { parseTemplate, type Template } from "./template.ts";
+import {
+  parseTemplate,
+  type Template,
+  type TemplateFiles,
+} from "./template.ts";
 
 const folder = join(import.meta.dir, "../../../../templates");
 const key = `age1${"q".repeat(58)}`;
@@ -30,7 +34,8 @@ function answersFor({ questions }: Template, isFull: boolean) {
     ...{ choice: "", file: "" },
   };
   return Object.fromEntries(
-    questions.map(({ id, kind, optional, options }) => {
+    questions.map(({ id, kind, optional, options, format }) => {
+      if (format) return [id, ofFormat[format]];
       if (kind === "choice") return [id, options![0]!.value];
       const isLeftOut = !isFull && (optional || kind === "folder");
       return [id, isLeftOut ? "" : answer[kind]];
@@ -38,10 +43,17 @@ function answersFor({ questions }: Template, isFull: boolean) {
   );
 }
 
+const ofFormat = {
+  name: "sam",
+  email: "sam@example.com",
+  lan: "10.20.30.40",
+};
+
 function planFor(template: Template, isFull: boolean) {
   const request: InstallRequest = {
     ...{ machine: "home", template: template.id, name: template.name },
     ...{ address: "app.example.com", updatesItself: isFull },
+    access: "everyone",
     answers: answersFor(template, isFull),
   };
   const planned = planInstall(template, request, surroundings);
@@ -91,6 +103,69 @@ describe.each(catalog.map((one) => [one.name, one] as const))(
   },
 );
 
+test("Authelia gets its domain, a user, and the middleware that others use", () => {
+  const template = catalog.find(({ id }) => id === "authelia")!;
+  const { plan, files, secrets } = planFor(template, true);
+  const text = files.get("configuration.yml")!;
+  expect(text).not.toContain("{{");
+  expect(text).toContain('- "*.example.com"');
+  expect(text).toContain('authelia_url: "https://app.example.com"');
+  expect(files.get("compose.yaml")).toContain('email: "sam@example.com"');
+  expect(files.get("traefik.yaml")).toContain(
+    "address: http://authelia:9091/api/authz/forward-auth",
+  );
+  expect(files.get("app.toml")).toContain('provides = "login"');
+  expect(plan.access).toBeUndefined();
+  expect(secrets.find(({ name }) => name === "PASSWORD")).toMatchObject({
+    hash: "argon2id",
+  });
+});
+
+test("Pi-hole only answers at an address at home", () => {
+  const template = catalog.find(({ id }) => id === "pihole")!;
+  const planAt = (lan: string) =>
+    planInstall(
+      template,
+      {
+        ...{ machine: "home", template: "pihole", name: "Pi-hole" },
+        ...{ address: "dns.example.com", updatesItself: false },
+        ...{
+          access: "everyone",
+          answers: { ...answersFor(template, true), lan },
+        },
+      },
+      surroundings,
+    );
+  for (const lan of ["10.20.30.40", "172.31.0.2", "192.168.0.5"]) {
+    expect(planAt(lan)).toHaveProperty("plan");
+  }
+  for (const lan of [
+    ...["0.0.0.0", "203.0.113.5", "127.0.0.1", "172.32.0.1", "100.64.0.1"],
+    ...["10.1", "10.0.0.300", "::", "fd00::1"],
+  ]) {
+    expect(planAt(lan)).toMatchObject({ mistakes: [{ field: "lan" }] });
+  }
+});
+
+test("answers can't add anything to a file inside of a file", () => {
+  const template = catalog.find(({ id }) => id === "authelia")!;
+  for (const [id, value] of [
+    ["user", 'sam": {}'],
+    ["email", 'a"@example.com'],
+  ] as const) {
+    const answers = { ...answersFor(template, true), [id]: value };
+    const planned = planInstall(
+      template,
+      {
+        ...{ machine: "home", template: "authelia", name: "Authelia" },
+        ...{ address: "app.example.com", updatesItself: false, answers },
+      },
+      surroundings,
+    );
+    expect(planned).toMatchObject({ mistakes: [{ field: id }] });
+  }
+});
+
 const compose = `services:
   notes:
     image: notes:1.4.2
@@ -126,7 +201,7 @@ test("a template says what is wrong with it", () => {
     ...{ opens: { service: "notes", port: 8080 } },
     secrets: [{ name: "DB_PASSWORD", length: 32 }],
   });
-  const cases: [Partial<{ toml: string; compose: string }>, string][] = [
+  const cases: [Partial<TemplateFiles>, string][] = [
     [
       { toml: toml.replace("port = 8080\n", "") },
       '"port" in template.toml has to be a whole number',
@@ -138,6 +213,9 @@ test("a template says what is wrong with it", () => {
     [{ compose: compose.replace("{{files}}", "/x") }, "isn't used"],
     [{ compose: compose.replace("{{files}}", "{{x}}/{{files}}") }, "{{x}}"],
     [{ compose: compose.replace("DB_PASSWORD", "OTHER") }, "${OTHER}"],
+    [{ texts: { "a.yml": "x: {{files}}" } }, "{{files}} can't be in a.yml"],
+    [{ toml: toml.replace("example =", 'format = "x"\nexample =') }, "format"],
+    [{ toml: toml.replace("example =", 'hash = "md5"\nexample =') }, "hash"],
     [{ compose: compose.replace(/ +homepage.icon.*\n/, "") }, "the labels"],
   ];
   for (const [change, reason] of cases) {

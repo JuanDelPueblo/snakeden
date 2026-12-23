@@ -221,3 +221,58 @@ test("an app on the allow list has to exist", () => {
     "home/machine.toml docker_socket names gone, but there is no such app. Remove it.",
   ]);
 });
+
+test("only one app provides the login and the names", () => {
+  const login = {
+    "app.toml": 'provides = "login"\nmiddleware = "door"\n',
+    "traefik.yaml": `http:
+  middlewares:
+    door: { forwardAuth: { address: "http://photos:3000/" } }
+`,
+  };
+  const of = (app: string) =>
+    Object.fromEntries(
+      Object.entries(login).map(([name, text]) => [
+        `home/${app}/${name}`,
+        text,
+      ]),
+    );
+  const others = (all: string[]) =>
+    all.filter((text) => /middleware|provides|dns/.test(text));
+  expect(others(problemsWith(of("watcher")))).toEqual([]);
+  expect(
+    others(
+      problemsWith({
+        ...of("watcher"),
+        "home/watcher/traefik.yaml": undefined,
+      }),
+    ),
+  ).toEqual([
+    "home/watcher/app.toml middleware names door, but traefik.yaml of this app has none with that name. Add it under http.middlewares.",
+  ]);
+
+  const machine = (dns: string) => `
+docker_socket = ["watcher"]
+pools = ["tank"]
+[network]
+address = "192.0.2.10/24"
+gateway = "192.0.2.1"
+dns = ["${dns}"]
+`;
+  const dns = 'provides = "dns"\n';
+  const withDns = (server: string) => ({
+    "home/machine.toml": machine(server),
+    "home/watcher/app.toml": dns,
+  });
+  expect(problemsWith(withDns("192.0.2.1"))).toEqual([]);
+  expect(problemsWith(withDns("192.0.2.10"))[0]).toStartWith(
+    "home/machine.toml This machine would ask its own watcher for names",
+  );
+  const twice = {
+    ...withDns("192.0.2.1"),
+    "home/traefik/app.toml": `ports = ["80/tcp", "443/tcp"]\n${dns}`,
+  };
+  expect(problemsWith(twice)).toEqual([
+    'home/watcher/app.toml traefik provides "dns" on this machine already. Only one app can.',
+  ]);
+});

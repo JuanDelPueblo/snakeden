@@ -3,7 +3,14 @@ import type { Operation } from "@/core/types.ts";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { formatDuration } from "@/web/format.ts";
 import { readDen, subscribe } from "@/web/live.ts";
-import { appSettingsPath, installPath, targetPath } from "@/web/paths.ts";
+import {
+  appSettingsPath,
+  backupsPath,
+  installPath,
+  targetPath,
+} from "@/web/paths.ts";
+
+const restorePage = `${backupsPath}/restore`;
 
 /** Operations that were started here and haven't ended yet. */
 const followed = new Set<string>();
@@ -48,6 +55,8 @@ function isOnScreen({ action, target, status }: Operation): boolean {
   if (action === "install" && pathname.startsWith(`${installPath()}/`)) {
     return true;
   }
+  // Restoring shows its steps and its end next to the backups.
+  if (action.startsWith("restore") && pathname === restorePage) return true;
   // The page of a machine closes when it is gone.
   if (action === "remove" && status === "succeeded") return false;
   return (

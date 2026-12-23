@@ -8,7 +8,7 @@ SnakeDen installs an app from its catalog, or from a Compose file that you paste
 - A machine that has [joined](machines.md) and is online. The repository needs a folder for it with a `machine.toml`, which may be empty.
 - The key of the machine in Git, if the app has a password. The page of the machine shows "Save key in Git" while it's missing. That also adds the folder with `machine.toml`.
 - Traefik on the machine, if people open the app with a browser. An address leads nowhere without it.
-- A name in your DNS that leads to the machine, such as `films.example.com`. SnakeDen doesn't create it.
+- A name in your DNS that leads to the machine, such as `films.example.com`. At home, [Pi-hole](services.md#install-pi-hole) can do that by itself. Otherwise you create it.
 
 ## Install an app from the catalog
 
@@ -16,12 +16,13 @@ SnakeDen installs an app from its catalog, or from a Compose file that you paste
 2. Choose an app.
 3. Choose the machine, if you have several.
 4. Check the name and the address. Both start with something that is still free.
-5. Answer the questions of the app:
+5. Choose [who can open it](services.md#choose-who-can-open-an-app).
+6. Answer the questions of the app:
    - For a folder with your own files, write its full path on a pool, such as `/mnt/tank/films`. If you leave it empty, the files go to the data of the app.
    - For a password, type one or choose "Make one up". Save it in your password manager now, because nobody can read it here later.
-6. Turn on "Update by itself" if new versions shouldn't wait for you.
-7. Choose "Review install". The next page shows what will be there. "Files in Git" has every file.
-8. Choose "Install".
+7. Turn on "Update by itself" if new versions shouldn't wait for you.
+8. Choose "Review install". The next page shows what will be there. "Files in Git" has every file.
+9. Choose "Install".
 
 You see each step. At the end, the page says that the app is installed, and often what to do first. "Open app" leads to it. You can leave the page meanwhile, because the install goes on without it.
 
@@ -33,7 +34,7 @@ Use this for an app that isn't in the catalog. Its makers often have a Compose f
 2. Paste the Compose file.
 3. If the app has a file named `.env`, fill it in and paste its content too.
 4. Choose "Read file". SnakeDen looks up the images now, so this can take some seconds.
-5. Check the name, and what people open. A number that is already there comes from the file or from the image.
+5. Check the name, what people open, and who can open it. A number that is already there comes from the file or from the image.
 6. Fill in what the file leaves open.
 7. Choose "Review install". "Changes to your file" lists what SnakeDen has changed, with a reason for each change.
 8. Choose "Install".

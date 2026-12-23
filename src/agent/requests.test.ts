@@ -45,6 +45,7 @@ beforeEach(() => {
     resume: async () => void done.push("resume"),
   };
   machine = {
+    dns: { pause: async (isPaused) => void done.push(`pause ${isPaused}`) },
     bootId,
     updater,
     report: async (findUpdates) => void done.push(`report ${findUpdates}`),
@@ -52,7 +53,7 @@ beforeEach(() => {
     restart: async () => void done.push("restart"),
     replaceProgram: async () => void done.push("replace"),
     leave: async () => void done.push("leave"),
-    tellSealed: (id, text) => void done.push(`sealed ${id} ${text}`),
+    tellSealed: (id, { text }) => void done.push(`sealed ${id} ${text}`),
     apps: {
       check: async () => void done.push("check"),
       stopJob: async (app, job) => void done.push(`stop ${app} ${job}`),
@@ -64,7 +65,7 @@ beforeEach(() => {
         return `${request.app} is new`;
       },
       hold: async () => () => {},
-      seal: async ({ values }) => `${values[0]!.name}=ENC[]`,
+      seal: async ({ values }) => ({ text: `${values[0]!.name}=ENC[]` }),
       endingOf: async ({ app }) =>
         app === "wiki"
           ? { status: "succeeded", note: "It went well." }
@@ -85,6 +86,7 @@ beforeEach(() => {
     tellFileChange: (id, diff) => void done.push(`changed ${id} ${diff}`),
     tellListed: (id) => void done.push(`listed ${id}`),
     tellEntries: (id) => void done.push(`entries ${id}`),
+    tellPlaces: (id) => void done.push(`places ${id}`),
     tellSealedBackup: (id) => void done.push(`sealed backup ${id}`),
     backups: {
       async work({ kind, target }, step) {
@@ -110,6 +112,13 @@ beforeEach(() => {
         done.push(`change ${what}`);
         await changing[what]?.promise;
       },
+      findPlaces: async () => ({
+        pools: [],
+        folders: [],
+        isos: [],
+        disks: [],
+        owners: [],
+      }),
       changesNetwork: (seen) => seen === "network",
       endingOf: async ({ kind }) =>
         kind === "apply-machine"

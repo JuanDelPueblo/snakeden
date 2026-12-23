@@ -266,13 +266,13 @@ function Change({
           {added > 0 && (
             <span>
               <span aria-hidden>+{added}</span>
-              <span className="sr-only">{added} lines added</span>
+              <span className="sr-only">{countLines(added)} added</span>
             </span>
           )}
           {removed > 0 && (
             <span>
               <span aria-hidden>−{removed}</span>
-              <span className="sr-only">{removed} lines removed</span>
+              <span className="sr-only">{countLines(removed)} removed</span>
             </span>
           )}
         </span>
@@ -382,3 +382,6 @@ function AgreementGroup({
     </div>
   );
 }
+
+const countLines = (count: number) =>
+  `${count} ${count === 1 ? "line" : "lines"}`;

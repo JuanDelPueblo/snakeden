@@ -1,0 +1,41 @@
+services:
+  pihole:
+    image: pihole/pihole:2026.12.0
+    restart: unless-stopped
+    ports:
+      # Only at home. Someone on the internet could use an open one to attack others.
+      - "{{lan}}:53:53/udp"
+      - "{{lan}}:53:53/tcp"
+    environment:
+      TZ: ${TZ}
+      FTLCONF_webserver_api_password: ${WEB_PASSWORD}
+      FTLCONF_dns_upstreams: "{{upstream}}"
+      # Every question comes from outside of its container.
+      FTLCONF_dns_listeningMode: ALL
+      # SnakeDen writes a file there, so that the names of your apps don't get an address from elsewhere.
+      FTLCONF_misc_etc_dnsmasq_d: "true"
+    volumes:
+      - ${APP_DATA}/data:/etc/pihole
+      - ${APP_DATA}/dnsmasq:/etc/dnsmasq.d
+    networks: [proxy]
+    labels:
+      homepage.name: Pi-hole
+      homepage.group: Network
+      homepage.icon: pi-hole.png
+      homepage.description: Blocks ads at home, and knows the addresses of your apps
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "dig +short +norecurse +retry=0 @127.0.0.1 pi.hole || exit 1",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # The first start downloads the lists.
+      start_period: 5m
+      start_interval: 2s
+
+networks:
+  proxy:
+    external: true

@@ -1,4 +1,11 @@
-import { PlayIcon, RotateCwIcon, SquareIcon } from "lucide-react";
+import {
+  PlayIcon,
+  RotateCwIcon,
+  SlidersHorizontalIcon,
+  SquareIcon,
+  TerminalIcon,
+} from "lucide-react";
+import { Link } from "wouter";
 import type { Operation, Vm, VmAction } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
@@ -12,12 +19,14 @@ import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
 import { StateCard, useSteadyActions } from "@/web/components/state-card.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
-import { Button } from "@/web/components/ui/button.tsx";
+import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { formatMemory } from "@/web/format.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
-import { machinePath } from "@/web/paths.ts";
+import { machinePath, vmConsolePath, vmSettingsPath } from "@/web/paths.ts";
 import { useOutdated } from "@/web/problems.ts";
+import { StatesCard } from "./states-card.tsx";
+import { RemoveCard } from "./remove-card.tsx";
 
 const path = "/api/vms/action";
 const back = { href: "/vms", label: "VMs" };
@@ -28,7 +37,11 @@ const patienceMs = 30_000;
 export function VmPage({ id }: { id: string }) {
   const vms = useDen("vms");
   const vm = vms?.find((one) => one.id === id);
-  const outdated = useOutdated(id.split("/")[0]!);
+  const machineId = id.split("/")[0]!;
+  const outdated = useOutdated(machineId);
+  const running = useRunningOperation(id);
+  const machine = useDen("machines")?.find((one) => one.id === machineId);
+  const canChange = vm && machine?.canChange;
   if (vms && !vm) {
     if (vms.length === 0 && outdated) {
       return (
@@ -47,12 +60,56 @@ export function VmPage({ id }: { id: string }) {
   }
   return (
     <>
-      <PageHeader title={vm?.name ?? "VM"} back={back} />
+      <PageHeader
+        title={vm?.name ?? "VM"}
+        back={back}
+        actions={
+          canChange &&
+          !outdated && (
+            <>
+              {vm?.state === "running" && (
+                <Link
+                  href={vmConsolePath(id)}
+                  className={buttonVariants({ variant: "outline" })}
+                >
+                  <TerminalIcon />
+                  Open console
+                </Link>
+              )}
+              <Link
+                href={vmSettingsPath(id)}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                <SlidersHorizontalIcon />
+                Change settings
+              </Link>
+            </>
+          )
+        }
+      />
       {!vm && <CardSkeleton />}
       {vm && (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
-          <VmState vm={vm} />
-          <RecentChanges kind="vm" id={id} />
+          <div className="flex flex-col gap-4">
+            <VmState vm={vm} />
+            {canChange && !outdated && vm.states && (
+              <StatesCard
+                vm={vm}
+                states={vm.states}
+                disabled={running !== undefined}
+              />
+            )}
+          </div>
+          <div className="flex min-w-0 flex-col gap-4">
+            <RecentChanges kind="vm" id={id} />
+            {canChange && !outdated && (
+              <RemoveCard
+                vm={vm}
+                machine={machine.name}
+                disabled={running !== undefined}
+              />
+            )}
+          </div>
         </div>
       )}
     </>
@@ -105,6 +162,13 @@ function VmState({ vm }: { vm: Vm }) {
               machineId
             )}
           </Fact>
+          {vm.address && (
+            <Fact name="Address">
+              <span className="[overflow-wrap:anywhere] select-all">
+                {vm.address}
+              </span>
+            </Fact>
+          )}
           <Fact name="Processors">{cpus}</Fact>
           <Fact name="Memory">{formatMemory(memoryBytes)}</Fact>
           <Fact name="Starts with the machine">

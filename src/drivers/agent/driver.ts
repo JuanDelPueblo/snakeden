@@ -2,15 +2,17 @@ import {
   type AppsDriver,
   type BackupsDriver,
   type DriverUpdate,
+  type MachinesDriver,
   gitFile,
   type Report as Tell,
   type VmsDriver,
 } from "../../core/drivers.ts";
 import { alertsOf, copiedProblem, withLevels } from "./alerts.ts";
-import { agentApps, agentVms } from "./apps-driver.ts";
+import { agentApps, agentDns } from "./apps-driver.ts";
 import { describeApps, type Place } from "./apps.ts";
 import { agentBackups, describeBackups } from "./backups.ts";
 import type { Link } from "./link.ts";
+import { agentMachine, agentVms } from "./machines-driver.ts";
 import type { Pace } from "./pace.ts";
 import type { FindRelease } from "./releases.ts";
 import { describeOwn, describeSelf, missingPools } from "./own.ts";
@@ -26,7 +28,7 @@ export function agentDriver(
   config: { repo?: string; ownBootId?: string },
   /** Called again with the same answer when it hasn't changed. */
   onAnswer: (answers: boolean) => void,
-): AppsDriver & VmsDriver & BackupsDriver {
+): AppsDriver & VmsDriver & BackupsDriver & MachinesDriver {
   const { id: machineId, name } = link;
   const id = `agent:${machineId}`;
   const findAlerts = alertsOf(id, link);
@@ -62,6 +64,7 @@ export function agentDriver(
       parts?.shares.length ||
       parts?.snapshots.length;
     const { secretsKey, keyInGit } = link.apps ?? {};
+    const canChange = own && config.repo ? (true as const) : undefined;
     last = {
       id: machineId,
       ...(config.repo &&
@@ -77,9 +80,12 @@ export function agentDriver(
       capabilities: [
         ...(link.apps ? (["apps"] as const) : []),
         ...(hasStorage ? (["storage"] as const) : []),
-        ...(parts?.vms.length ? (["vms"] as const) : []),
+        ...(parts?.vms.length || (canChange && pools.length > 0)
+          ? (["vms"] as const)
+          : []),
       ],
-      ...(own && describeSelf(own)),
+      ...(canChange && { canChange }),
+      ...(own && describeSelf(machineId, own)),
       system: {
         ...systemOf(report, {
           agentUpdate: findRelease(report) && true,
@@ -114,7 +120,9 @@ export function agentDriver(
   return {
     ...agentApps(link, place, pace),
     ...agentVms(link, pace),
+    ...agentDns(link, pace),
     ...agentBackups(link, place, pace),
+    ...agentMachine(link, place, pace),
     id,
     name: `Apps and system of ${name}`,
     run(tell, signal) {

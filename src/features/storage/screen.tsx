@@ -64,23 +64,32 @@ export default function StorageScreen() {
           />
         ))}
         {machines
-          ?.filter(({ id }) => has([...shares, ...snapshots], id))
-          .map(({ id, name }) => (
-            <div key={id} className="grid items-start gap-4 lg:grid-cols-2">
-              {has(shares, id) && (
-                <SharesCard
-                  shares={shares.filter((one) => one.machineId === id)}
-                  machine={isSingle ? undefined : name}
-                />
-              )}
-              {has(snapshots, id) && (
-                <EarlierStatesCard
-                  schedules={snapshots.filter((one) => one.machineId === id)}
-                  machine={isSingle ? undefined : name}
-                />
-              )}
-            </div>
-          ))}
+          ?.filter(
+            ({ id, canChange }) =>
+              has([...shares, ...snapshots], id) ||
+              // Whoever has a pool can share something from it.
+              (canChange && has(pools ?? [], id)),
+          )
+          .map((machine) => {
+            const { id, name, canChange } = machine;
+            return (
+              <div key={id} className="grid items-start gap-4 lg:grid-cols-2">
+                {(has(shares, id) || canChange) && (
+                  <SharesCard
+                    shares={shares.filter((one) => one.machineId === id)}
+                    machine={machine}
+                    machineName={isSingle ? undefined : name}
+                  />
+                )}
+                {has(snapshots, id) && (
+                  <EarlierStatesCard
+                    schedules={snapshots.filter((one) => one.machineId === id)}
+                    machine={isSingle ? undefined : name}
+                  />
+                )}
+              </div>
+            );
+          })}
       </div>
     </>
   );

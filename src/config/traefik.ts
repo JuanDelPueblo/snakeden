@@ -12,6 +12,18 @@ export type Router = {
   /** The service in the same file. */
   service?: string;
   middlewares: string[];
+  /** Its rule asks for more than a host and a path, for example for the address of the visitor. */
+  isSpecial: boolean;
+  line: number;
+};
+
+export type Middleware = {
+  name: string;
+  protocol: "http" | "tcp";
+  /** What it does, such as "headers" or "forwardAuth". */
+  kind: string;
+  /** The addresses that an `ipAllowList` lets in, unless it has other conditions. */
+  ranges?: string[];
   line: number;
 };
 
@@ -27,7 +39,7 @@ export type TraefikService = {
 export type TraefikFile = {
   routers: Router[];
   services: TraefikService[];
-  middlewares: { name: string; protocol: "http" | "tcp"; line: number }[];
+  middlewares: Middleware[];
 };
 
 export function readTraefik(
@@ -59,6 +71,7 @@ export function readTraefik(
         path: argumentsOf(text, "Path(?:Prefix)?")[0] ?? "/",
         ...(typeof service === "string" && { service }),
         middlewares: asList(middlewares).map(String),
+        isSpecial: /!|\b(?!Host\(|PathPrefix\(|Path\()\w+\(/i.test(text),
         line: lineOf([protocol, "routers", name]),
       });
     }
@@ -84,9 +97,16 @@ export function readTraefik(
       });
     }
     if (protocol === "udp") continue;
-    for (const name of Object.keys(asData(part.middlewares))) {
+    for (const [name, value] of Object.entries(asData(part.middlewares))) {
       const line = lineOf([protocol, "middlewares", name]);
-      traefik.middlewares.push({ name, protocol, line });
+      const [kind = "", settings] = Object.entries(asData(value))[0] ?? [];
+      const { sourceRange, ...conditions } = asData(settings);
+      const isPlain =
+        kind === "ipAllowList" && Object.keys(conditions).length === 0;
+      traefik.middlewares.push({
+        ...{ name, protocol, kind, line },
+        ...(isPlain && { ranges: asList(sourceRange).map(String) }),
+      });
     }
   }
   if (!["http", "tcp", "udp", "tls"].some((key) => isData(data[key]))) {

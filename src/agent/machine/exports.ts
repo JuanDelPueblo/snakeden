@@ -26,13 +26,13 @@ export function exportsFile(
 ): string {
   const lines = exports
     .filter(({ path }) => !broken.has(path))
-    .flatMap(({ path, client, user }) => {
+    .flatMap(({ path, client, user, isReadOnly }) => {
       const account = users.find(({ name }) => name === user);
       const group = groups.find(({ name }) => name === account?.groups[0]);
       if (!account || !group) return [];
       const home = datasetOf(path, datasets)!.mountpoint!;
       const options = [
-        ...["rw", "sync", "no_subtree_check", "all_squash"],
+        ...[isReadOnly ? "ro" : "rw", "sync", "no_subtree_check", "all_squash"],
         `anonuid=${account.uid}`,
         `anongid=${group.gid}`,
         // Datasets below the folder would look like empty folders, and take files that nobody sees later.
@@ -93,7 +93,11 @@ export async function lookAtExports(
     const details = [
       ...next
         .filter((line) => !old.includes(line))
-        .map((line) => `${pathOf(line)}, for ${/" ([^(]+)/.exec(line)?.[1]}`),
+        .map((line) => {
+          const [, client, mode] = /" ([^(]+)\((r[ow])/.exec(line) ?? [];
+          const how = mode === "ro" ? ", to read only" : "";
+          return `${pathOf(line)}, for ${client}${how}`;
+        }),
       ...old
         .filter((line) => !next.some((one) => pathOf(one) === pathOf(line)))
         .map((line) => `${pathOf(line)} is taken away. Its files stay.`),

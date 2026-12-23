@@ -2,6 +2,7 @@ import {
   type AppsDriver,
   type DescribeImage,
   type Driver,
+  type MachinesDriver,
   moreChanges,
   newerChanges,
   Problem,
@@ -32,6 +33,7 @@ import {
 import { sampleHomeDen } from "./home-den.ts";
 import { describeSampleImage, sampleInstalls } from "./installs.ts";
 import { logLine, newestLine, untilLine } from "./logs.ts";
+import { sampleMachine } from "./machine-settings.ts";
 import { sampleCare } from "./machines.ts";
 import { messagesDriver, sampleTopics } from "./messages.ts";
 import { updatesDriver } from "./updates.ts";
@@ -164,13 +166,13 @@ function appsDriver(
     async changeApp(appId, action, progress, version) {
       const app = findApp(appId);
       const stop = async () => {
-        progress.step("Stopping");
+        progress.step("Stopping the app");
         await wait(1500);
         setAppState(app, "stopped");
         reportApps();
       };
       const start = async () => {
-        progress.step("Starting");
+        progress.step("Starting the app");
         setAppState(app, "starting");
         reportApps();
         await wait(1500);
@@ -234,6 +236,16 @@ function appsDriver(
             }
           }
           app.updateAvailable = false;
+          const at = new Date().toISOString();
+          app.earlier = [
+            {
+              ...{ id: `earlier-${at}`, at, before: "update" as const },
+              images: app.services.map(({ name, image }) => ({
+                ...{ service: name, image },
+              })),
+            },
+            ...(app.earlier ?? []),
+          ].slice(0, 5);
           homelab.undeployed.delete(app.id);
           homelab.starts.set(app.id, (homelab.starts.get(app.id) ?? 0) + 1);
           for (const service of app.services) {
@@ -422,11 +434,19 @@ function appsDriver(
   };
 }
 
-function storageDriver(homelab: Homelab, wait: Wait): VmsDriver {
+function storageDriver(
+  homelab: Homelab,
+  wait: Wait,
+): VmsDriver & MachinesDriver {
   let report: Report = () => {};
   const reportVms = () => report({ vms: homelab.vms.map(withVmActions) });
 
+  const showAll = () => {
+    reportVms();
+    report({ shares: homelab.shares });
+  };
   return {
+    ...sampleMachine(homelab, wait, showAll),
     id: `sample-storage:${home}`,
     name: "Storage on Home server",
 

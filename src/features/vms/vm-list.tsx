@@ -1,4 +1,5 @@
-import { MonitorIcon, PlayIcon } from "lucide-react";
+import { MonitorIcon, PlayIcon, PlusIcon } from "lucide-react";
+import { Link } from "wouter";
 import { doing } from "@/core/change-words.ts";
 import type { Vm } from "@/core/types.ts";
 import { useAction } from "@/web/api.ts";
@@ -10,10 +11,10 @@ import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
-import { Button } from "@/web/components/ui/button.tsx";
+import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { formatVmSize } from "@/web/format.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
-import { vmPath } from "@/web/paths.ts";
+import { addVmPath, vmPath } from "@/web/paths.ts";
 import { type Outdated, useOutdated } from "@/web/problems.ts";
 
 export function VmList() {
@@ -26,9 +27,16 @@ export function VmList() {
       members: (vms ?? []).filter(({ machineId }) => machineId === id),
     }))
     .filter(({ members }) => members.length > 0);
+  const canAdd = machines.some(({ canChange }) => canChange);
+  const add = (
+    <Link href={addVmPath} className={buttonVariants()}>
+      <PlusIcon />
+      Add VM
+    </Link>
+  );
   return (
     <>
-      <PageHeader title="VMs" />
+      <PageHeader title="VMs" actions={canAdd && groups.length > 0 && add} />
       <div className="flex flex-col gap-4">
         {!vms && (
           <Card>
@@ -38,7 +46,11 @@ export function VmList() {
         {vms?.length === 0 && (
           <NothingFrom capability="vms">
             <Card>
-              <EmptyState icon={<MonitorIcon />} title="No VMs" />
+              <EmptyState
+                icon={<MonitorIcon />}
+                title="No VMs"
+                action={canAdd && add}
+              />
             </Card>
           </NothingFrom>
         )}

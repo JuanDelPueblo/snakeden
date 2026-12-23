@@ -17,6 +17,11 @@ export function problemResponse(
   return Response.json({ problem: message }, { status, headers });
 }
 
+export function withCookies(response: Response, cookies: string[]): Response {
+  for (const cookie of cookies) response.headers.append("Set-Cookie", cookie);
+  return response;
+}
+
 export async function readBody(
   request: Request,
 ): Promise<Record<string, unknown>> {
@@ -47,6 +52,9 @@ export function textField(body: Record<string, unknown>, name: string): string {
 
 /** When the session of a request ends. The den fills it in before a feature gets the request. */
 export const sessionEnds = new WeakMap<Request, number>();
+
+/** Which login a request belongs to. The den fills it in too. */
+export const logins = new WeakMap<Request, number>();
 
 /** Aborts when nobody may read on, for example because the key of the request was removed. */
 export const accessEnds = new WeakMap<Request, AbortSignal>();
@@ -123,4 +131,91 @@ export function eventStream(
       "X-Accel-Buffering": "no",
     },
   });
+}
+
+/** What a feature does with a browser that stays connected both ways. */
+export type SocketListener = {
+  open(send: (data: string | Uint8Array) => void, close: () => void): void;
+  message(data: string | Buffer): void;
+  /** Called once, whoever has ended it. */
+  closed(): void;
+};
+
+const openLines = new Set<BrowserLine>();
+
+/** Whoever logs out doesn't leave a console open in another tab. */
+export function closeLinesOf(request: Request): void {
+  const login = logins.get(request);
+  if (login === undefined) return;
+  for (const line of [...openLines]) if (line.login === login) line.close();
+}
+
+/** What the den knows about such a line. */
+export class BrowserLine {
+  private timer: Timer | undefined;
+  close = () => {};
+
+  constructor(
+    private readonly listener: SocketListener,
+    private readonly endsAt: number,
+    readonly login?: number,
+    /** Aborts when nobody of this session may read on. */
+    private readonly access?: AbortSignal,
+  ) {}
+
+  open(socket: Bun.ServerWebSocket<unknown>): void {
+    const close = () => socket.close();
+    this.close = close;
+    openLines.add(this);
+    // It can have ended while the line was being opened.
+    if (this.access?.aborted) return close();
+    this.access?.addEventListener("abort", close, { once: true });
+    const leftMs = Math.min(longestStreamMs, this.endsAt - Date.now());
+    this.timer = setTimeout(close, leftMs);
+    this.listener.open((data) => socket.send(data), close);
+  }
+
+  message(data: string | Buffer): void {
+    // Nobody types that much, and a pasted text comes in pieces.
+    if (data.length <= 64 * 1024) this.listener.message(data);
+  }
+
+  closed(): void {
+    clearTimeout(this.timer);
+    openLines.delete(this);
+    this.access?.removeEventListener("abort", this.close);
+    this.listener.closed();
+  }
+}
+
+/**
+ * Keeps a line to a browser open until the session ends. The browser sends the login cookie with it even
+ * when a page of somebody else asks, so the origin decides, and one that is missing doesn't count.
+ */
+export function acceptSocket(
+  request: Request,
+  server: Server<undefined>,
+  origin: string,
+  listener: SocketListener,
+): Response {
+  if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+    throw new Problem("The request isn't valid. Reload the page.", 400);
+  }
+  const endsAt = sessionEnds.get(request);
+  if (request.headers.get("origin") !== origin || endsAt === undefined) {
+    throw new Problem(
+      `This request came from another address. Open ${origin} and try again.`,
+      403,
+    );
+  }
+  const data = new BrowserLine(
+    ...([listener, endsAt, logins.get(request)] as const),
+    accessEnds.get(request),
+  );
+  const isOpen = (server as unknown as Server<BrowserLine>).upgrade(request, {
+    data,
+  });
+  if (!isOpen) throw new Problem("The line couldn't be opened. Try again.");
+  // Bun answers an upgrade itself.
+  return undefined as unknown as Response;
 }
