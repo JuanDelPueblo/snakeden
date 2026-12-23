@@ -1,0 +1,5 @@
+FROM busybox:1.37.0-musl
+# Something that differs after every build, but isn't news.
+RUN date > /tmp/built
+COPY clock /usr/local/bin/clock
+CMD ["sh", "/usr/local/bin/clock"]

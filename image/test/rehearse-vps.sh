@@ -81,7 +81,7 @@ notes() { visit notes.example.org/api/notes -H "Authorization: Bearer $server_se
 # apps_run: what the server shows about its apps.
 apps_run() {
   on snakeden apps | tee "$answers/apps.txt"
-  for app in traefik snakeden ntfy notes films; do grep -qE "^$app +Running" "$answers/apps.txt" || fail "$app does not run"; done
+  for app in traefik snakeden ntfy notes films clock; do grep -qE "^$app +Running" "$answers/apps.txt" || fail "$app does not run"; done
 }
 
 make_images() {
@@ -264,7 +264,7 @@ everything_works() {
   on 'timedatectl show --property Timezone --value' | grep -qx Europe/Berlin || fail "The time zone is another one"
   for _ in $(seq 30); do den_login && break; sleep 2; done
   den_login || { on 'nft list ruleset | grep -v "^#" | head -200; docker logs --tail 30 snakeden-snakeden-1'; fail "The owner cannot log in from the phone"; }
-  den_shows '(.machines | length) == 1 and .machines[0].online and ([.apps[] | select(.state == "running")] | length) == 5'
+  den_shows '(.machines | length) == 1 and .machines[0].online and ([.apps[] | select(.state == "running")] | length) == 6'
   visit notes.example.org/api/about | tee "$answers/about.json"; echo
   jq -e --arg version "$1" '.version == ($version | tonumber) and .project == "pretend" and .user == 1000 and .client == "10.0.2.2"' "$answers/about.json" > /dev/null || fail "The app does not know its secret, its version or its visitors"
   [ "$(visit mcp.notes.example.org)" = "The bridge" ] || fail "The second address of the app does not answer"
@@ -360,7 +360,7 @@ restart_from_den() {
   den_starts /api/machines/restart "$body"
   vm_wait_new_boot "$before" 400
   for _ in $(seq 60); do den_login 2> /dev/null && break; sleep 2; done
-  den_shows '([.apps[] | select(.state == "running")] | length) == 5' 240
+  den_shows '([.apps[] | select(.state == "running")] | length) == 6' 240
   result "$1, until all apps run" "$((SECONDS - start)) seconds"
 }
 

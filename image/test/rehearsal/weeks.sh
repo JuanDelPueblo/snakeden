@@ -98,6 +98,28 @@ topic() {
   message "A message in the new topic" films
   den /api/notifications | jq -e 'any(.notifications[]; .source == "topic:films" and .text == "A message in the new topic")' > /dev/null || fail "The message has another source"
 }
+clock_in_config() { git --git-dir "$in_git" show main:cloud/clock/compose.yaml | grep -oE 'local/clock:20[0-9]{6}\.[0-9]+'; }
+clock_runs() { on docker inspect --format '{{.Config.Image}}' clock-clock-1 | grep -qx "$1"; }
+own_image() {
+  say "An app whose image the machine builds from a folder in the config repo"
+  local first next body
+  # The config had no version of it. The den has written the one from the first build.
+  first="$(clock_in_config)" || fail "Git has no version of the image"
+  clock_runs "$first" || fail "Another image runs"
+  den_does /api/automations/run '{"id":"cloud/clock/build"}'
+  den_shows '.apps[] | select(.id == "cloud/clock") | (.updates // []) == []'
+
+  say "The owner changes the program in it"
+  own_git; git -C "$pc" pull -q
+  sed -i 's/first clock/second clock/' "$pc/cloud/clock/image/clock"; push "Change the clock"
+  den_shows '.apps[] | select(.id == "cloud/clock") | .updates[]?.changes[]?.to' 300
+  next="$(den_state | jq -r '.apps[] | select(.id == "cloud/clock") | .updates[0].changes[0].to')"
+  body="$(accept clock "$next")"
+  den_does /api/apps/action "$body"
+  [ "$(clock_in_config)" = "local/clock:$next" ] || fail "Git has another version"
+  clock_runs "local/clock:$next" || fail "The new image does not run"
+  on docker logs clock-clock-1 | grep -q "second clock" || fail "The old program runs"
+}
 tidied() { on 'wc -l < /var/lib/snakeden/apps/notes/tidied'; }
 automation() {
   say "The owner adds an automation"
@@ -145,7 +167,7 @@ both_tokens_end() {
   if git --git-dir "$in_git" show main:cloud/snakeden/secrets.env | grep pretend-next; then fail "Git has a token that everybody can read"; fi
   den_shows "$github | .state == \"connected\" and .problem == null" 180
   # The machine reads Git with the new one, and the den writes with the other.
-  den_shows '[.apps[] | select(.state == "running")] | length == 5' 180
+  den_shows '[.apps[] | select(.state == "running")] | length == 6' 180
   look_for_versions
 }
 usage() {
@@ -163,6 +185,7 @@ weeks() {
   timed "Updates without a question" automatic_updates
   timed "Updates of the den" den_updates_itself
   timed "A topic" topic
+  timed "An image from a folder" own_image
   timed "An automation" automation
   timed "New tokens of GitHub" both_tokens_end
   usage
@@ -174,5 +197,7 @@ weeks_are_back() {
   den_shows '.automations[] | select(.shortName == "Tidy up") | .nextRunAt != null'
   [ "$(tidied)" -ge 2 ] || fail "What the automation wrote is gone"
   den_runs 0.1.2 || fail "Another den runs"
+  # The old image is gone, so the machine has built one of today, and the den has written that.
+  clock_runs "$(clock_in_config)" || fail "Git has another version of the clock than the machine"
   films_run 4 || fail "The other app has another version or other data"
 }

@@ -1,0 +1,2 @@
+echo "The first clock"
+while true; do date; sleep 60 & wait; done

@@ -8,6 +8,7 @@ image = "local/notes"
 repo = "https://github.com/someone/notes"
 ref = "newest tag"
 token = "NOTES_CODE"
+memory = "3GiB"
 
 [secret_files]
 # The app runs as user 1000 and can't read a file that belongs to root.

@@ -1,0 +1,7 @@
+updates = "ask"
+
+# The machine builds the image from the folder image, because nobody else makes one.
+[[build]]
+name = "Build Clock"
+image = "local/clock"
+folder = "image"
