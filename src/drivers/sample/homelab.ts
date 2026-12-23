@@ -975,17 +975,17 @@ function pools(): Pool[] {
       contents: [
         { label: "Jellyfin", bytes: 7.4 * TB, appId: `${home}/jellyfin` },
         { label: "Immich", bytes: 2.1 * TB, appId: `${home}/immich` },
-        { label: "Computer backups", bytes: 1.1 * TB },
+        { label: "Computer backups", bytes: 0.9 * TB },
         { label: "Nextcloud", bytes: 640 * GB, appId: `${home}/nextcloud` },
+        {
+          label: "Old versions (snapshots)",
+          bytes: 400 * GB,
+          kind: "snapshots",
+        },
         {
           label: "Audiobookshelf",
           bytes: 310 * GB,
           appId: `${home}/audiobookshelf`,
-        },
-        {
-          label: "Old versions (snapshots)",
-          bytes: 200 * GB,
-          kind: "snapshots",
         },
         { label: "Navidrome", bytes: 150 * GB, appId: `${home}/navidrome` },
       ],
