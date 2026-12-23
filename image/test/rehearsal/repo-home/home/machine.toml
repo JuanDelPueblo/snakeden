@@ -1,0 +1,84 @@
+# A server at home with two pools, as it comes from TrueNAS.
+pools = ["ignis", "terra"]
+
+[network]
+address = "10.0.2.30/24"
+gateway = "10.0.2.2"
+# Not the DNS app on this server, because the server needs names before that runs.
+dns = ["10.0.2.2"]
+# The VM is on it too.
+bridge = "br0"
+
+[ups]
+shutdown_after = 20
+
+[[registry]]
+host = "ghcr.io"
+user = "Someone"
+
+# The numbers are the owners of all files in the pools.
+[[group]]
+name = "users"
+gid = 100
+
+[[group]]
+name = "apps"
+gid = 568
+
+[[user]]
+name = "sam"
+uid = 1000
+groups = ["users"]
+
+[[user]]
+name = "apps"
+uid = 568
+groups = ["apps"]
+
+[[snapshots]]
+dataset = "terra/home"
+schedule = "0 3 * * *"
+keep = 28
+
+[[snapshots]]
+dataset = "terra/projects"
+schedule = "0 3 * * *"
+keep = 7
+
+[[snapshots]]
+dataset = "terra/media"
+schedule = "0 3 * * *"
+keep = 14
+
+# A folder that the VM mounts.
+[[export]]
+path = "/mnt/terra/projects"
+client = "10.0.2.31"
+user = "sam"
+
+[[share]]
+name = "Media"
+path = "/mnt/terra/media"
+users = ["sam"]
+writable = true
+
+[[share]]
+name = "Home"
+path = "/mnt/terra/home/sam"
+users = ["sam"]
+writable = true
+
+[[share]]
+name = "Projects"
+path = "/mnt/terra/projects"
+users = ["sam"]
+writable = true
+
+# Its disk is a clone, so the one from TrueNAS stays as it is.
+[[vm]]
+name = "devbox"
+cpus = 1
+memory = "1GiB"
+disk = "ignis/vms/devbox"
+from = "ignis/devbox-abc123@move"
+mac = "52:54:00:12:34:31"

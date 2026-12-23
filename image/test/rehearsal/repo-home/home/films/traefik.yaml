@@ -1,0 +1,10 @@
+http:
+  routers:
+    films:
+      rule: Host(`films.home.example.org`)
+      service: films
+  services:
+    films:
+      loadBalancer:
+        servers:
+          - url: http://films:8080

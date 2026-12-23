@@ -1,0 +1,10 @@
+http:
+  routers:
+    files:
+      rule: Host(`files.home.example.org`)
+      service: files
+  services:
+    files:
+      loadBalancer:
+        servers:
+          - url: http://files:80
