@@ -130,13 +130,13 @@ test("an app can't move to an address below that of SnakeDen", async () => {
 });
 
 test("what else Git has must have been seen", async () => {
-  const id = "home-server/nextcloud";
+  const id = "home-server/grafana";
   const [file] = await read(id);
   const files = [change(file!, `${file!.text}# mine\n`)];
-  const more = "Git has other changes for Nextcloud by now";
+  const more = "Git has other changes for Grafana by now";
   expect(await post({ id, files })).toStartWith(more);
   expect(await post({ id, files, otherChanges: "old" })).toStartWith(more);
-  expect(await post({ id, files, otherChanges: "memory" })).toMatchObject({
+  expect(await post({ id, files, otherChanges: "clock" })).toMatchObject({
     status: "succeeded",
   });
 });
@@ -147,9 +147,8 @@ test("settings that didn't arrive can be used later, also when the app is down",
   const action = (body: object) => post({ id, ...body }, "/api/apps/action");
   await action({ action: "stop" });
   const [file] = await read(id);
-  expect(
-    await post({ id, files: [change(file!, `${file!.text}# x\n`)] }),
-  ).toMatchObject({
+  const text = file!.text.replace("Europe/Zurich", "Europe/Paris");
+  expect(await post({ id, files: [change(file!, text)] })).toMatchObject({
     status: "failed",
     problem: expect.stringContaining("Git has the new settings, but"),
   });
@@ -166,7 +165,7 @@ test("settings that didn't arrive can be used later, also when the app is down",
 });
 
 test("a start that installs what else Git has must have been seen too", async () => {
-  const id = "home-server/nextcloud";
+  const id = "home-server/grafana";
   const { apps } = den.state.read();
   const { driver } = den.state.find("apps", id)!;
   const stopped = { state: "stopped" as const, actions: ["start" as const] };
@@ -180,9 +179,9 @@ test("a start that installs what else Git has must have been seen too", async ()
   const start = (body: object = {}) =>
     post({ id, action: "start", ...body }, "/api/apps/action");
   show({ startInstalls: true });
-  expect(await start()).toStartWith("Git has other changes for Nextcloud");
+  expect(await start()).toStartWith("Git has other changes for Grafana");
   expect(change).not.toHaveBeenCalled();
-  expect(await start({ otherChanges: "memory" })).toMatchObject({
+  expect(await start({ otherChanges: "clock" })).toMatchObject({
     status: "succeeded",
   });
   // Its containers are still there, and they start as they were.

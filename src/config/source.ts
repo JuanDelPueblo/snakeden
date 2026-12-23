@@ -52,8 +52,12 @@ export function slugOf(name: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .slice(0, 50)
     .replace(/^-|-$/g, "");
-  // Nothing is left of a name in another script.
-  return slug || Bun.hash.crc32(name).toString(36);
+  // Letters of other scripts are gone, and two names can differ only in those.
+  const isWhole = !/[^\p{ASCII}\p{P}\p{S}\p{Z}\p{M}]/u.test(
+    name.normalize("NFKD"),
+  );
+  if (isWhole && slug) return slug;
+  return `${slug && `${slug}-`}${Bun.hash.crc32(name).toString(36)}`;
 }
 
 /** A version in numbers, or a date. Others, such as "v2.0-beta", are for people who want to try something. */

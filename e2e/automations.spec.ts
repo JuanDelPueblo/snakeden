@@ -88,6 +88,10 @@ test("an automation says how it starts, shows its log and can be stopped", async
   await expect(log).toBeHidden();
 });
 
+const rowOf = (page: Page, name: string) =>
+  page
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("heading", { name, exact: true }) });
 const field = (page: Page, name: string) =>
   page.getByLabel(name, { exact: true });
 
@@ -119,11 +123,12 @@ test("an automation is added, tried, edited, turned off and removed", async ({
 
   // A mistake in the command shows only when it runs.
   const done = page.getByRole("region", { name: "Added", exact: true });
-  await expect(done).toBeVisible({ timeout: 20_000 });
+  await expect(done).toBeFocused({ timeout: 20_000 });
   await done.getByRole("button", { name: "Run now" }).click();
   await expect(done).toContainText(`${name} failed`, { timeout: 15_000 });
   await expect(done.getByRole("region")).toContainText("oops: not found");
   await done.getByRole("button", { name: "Edit automation" }).click();
+  await expect(field(page, "Name")).toBeFocused();
   await field(page, "Command").fill("tidy --all");
   await page.getByRole("button", { name: "Save automation" }).click();
   const saved = page.getByRole("region", { name: "Saved", exact: true });
@@ -132,11 +137,9 @@ test("an automation is added, tried, edited, turned off and removed", async ({
   await expect(saved).toContainText("Finished", { timeout: 15_000 });
 
   await saved.getByRole("link", { name: "Go to Automations" }).click();
-  const row = page
-    .getByRole("listitem")
-    .filter({ has: page.getByRole("heading", { name, exact: true }) });
+  let row = rowOf(page, name);
   await expect(row).toContainText(/Runs (on Sunday|tomorrow|today) at 5:30/);
-  const more = row.getByRole("button", { name: `More for ${name}` });
+  let more = row.getByRole("button", { name: `More for ${name}` });
   await more.click();
   await page.getByRole("menuitem", { name: "Turn off" }).click();
   await expect(row.getByText("Off", { exact: true })).toBeVisible({
@@ -144,10 +147,24 @@ test("an automation is added, tried, edited, turned off and removed", async ({
   });
   await expect(row.getByRole("button", { name: "Run now" })).toBeEnabled();
   await expect(more).toBeEnabled();
+
+  // The form knows that too, and its address follows another name.
+  await more.click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  await expect(page.getByText("Turned off")).toBeVisible();
+  await expect(page.getByText("Next run")).toHaveCount(0);
+  await field(page, "Name").fill(`${name} again`);
+  await page.getByRole("button", { name: "Save automation" }).click();
+  await expect(saved).toBeFocused({ timeout: 20_000 });
+  await page.reload();
+  await expect(field(page, "Name")).toHaveValue(`${name} again`);
+  await page.getByRole("link", { name: "Automations" }).first().click();
+  row = rowOf(page, `${name} again`);
+  more = row.getByRole("button", { name: `More for ${name} again` });
   await more.click();
   await page.getByRole("menuitem", { name: "Remove" }).click();
   await page
-    .getByRole("alertdialog", { name: `Remove ${name}?` })
+    .getByRole("alertdialog", { name: `Remove ${name} again?` })
     .getByRole("button", { name: "Remove automation" })
     .click();
   await expect(row).toHaveCount(0, { timeout: 20_000 });
@@ -164,9 +181,20 @@ test("an automation can use another image, and says what is missing", async ({
   await field(page, "Name").fill("Copy photos");
   await field(page, "Command").fill("rclone sync /data remote:");
   await field(page, "Runs in").selectOption("database");
+  // Another app only has other parts.
+  await field(page, "App").focus();
+  await field(page, "App").selectOption({ label: "Nextcloud on Home server" });
+  await expect(field(page, "Runs in")).toHaveValue("app");
+  await expect(field(page, "App")).toBeFocused();
+  await expect(field(page, "Name")).toHaveValue("Copy photos");
+  await expect(field(page, "Command")).toHaveValue("rclone sync /data remote:");
+  await field(page, "User (optional)").fill("www-data");
+  await field(page, "App").selectOption({ label: "Immich on Home server" });
+  await expect(field(page, "Runs in")).toHaveValue("server");
   await page.getByRole("button", { name: "More options" }).click();
   await page.getByRole("switch", { name: "Use another image" }).click();
   await expect(field(page, "Runs in")).toBeHidden();
+  await expect(field(page, "User (optional)")).toBeHidden();
   await field(page, "Image").fill("rclone/missing");
   await page.getByText("By hand").click();
   await page.getByRole("button", { name: "Add automation" }).click();

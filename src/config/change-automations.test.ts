@@ -10,6 +10,7 @@ import {
   switchAutomation,
 } from "./change-automations.ts";
 import { checkApp } from "./check-app.ts";
+import { commandIdOf } from "./source.ts";
 import {
   type AutomationFiles,
   differOnlyInAutomations,
@@ -229,6 +230,52 @@ test("a job in a service of its own can be edited, and only its file says the re
     written.compose.replace(/ {2}# Borrowed[^]*30d\n/, ""),
   );
   expect(gone.settings).not.toContain("clean");
+});
+
+test("a command is only for a part that runs all the time", () => {
+  const more = `services:
+  migrate: { image: "photos:1.2", restart: "no" }
+  prepare: { image: "photos:1.2" }
+  spare: { image: "photos:1.2", deploy: { replicas: 0 } }
+  web:
+    image: photos:1.2
+    depends_on: { prepare: { condition: service_completed_successfully } }
+  clean: { image: "photos:1.2", profiles: [job] }
+`;
+  expect(partsOf(more).map(({ name }) => name)).toEqual(["web"]);
+});
+
+test("another image gets the secrets and configs that Compose hands out", () => {
+  const web = `    secrets: [db_password]
+    configs: [{ source: rules, target: /rules }]
+`;
+  const own = compose.replace("    volumes:\n", `${web}$&`);
+  const work = { kind: "image", part: "web", image: "a:1.0" } as const;
+  const { compose: next } = good(
+    addAutomation({ settings, compose: own }, "photos", {
+      ...{ name: "New", when: daily, work: { ...work, command: "true" } },
+    }),
+  );
+  expect(next.slice(own.indexOf("\nnetworks:"))).toMatch(
+    /secrets:\n {6}- db_password\n {4}configs:\n {6}- source: rules/,
+  );
+});
+
+test("names in every script are names of their own", () => {
+  const work = { kind: "command", part: "web", command: "true" } as const;
+  let all = files;
+  for (const name of [
+    "Nextcloud 備份",
+    "Nextcloud 清理",
+    "Nextcloud",
+    "清理",
+  ]) {
+    all = good(addAutomation(all, "photos", { name, when: daily, work }));
+  }
+  expect(problemsOf(all)).toEqual([]);
+  for (const name of ["Aufräumen", "Aufraumen"]) {
+    expect(commandIdOf(name)).toBe("run.aufraumen");
+  }
 });
 
 test("refuses what the machine couldn't do, with a reason", () => {

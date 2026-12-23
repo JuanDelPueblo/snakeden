@@ -10,6 +10,7 @@ import type {
   SavedAutomation,
 } from "./features/automations/edit-api.ts";
 import type { AutomationLog } from "./features/automations/api.ts";
+import { lastResult } from "./web/last-result.ts";
 import { machineId, wholeSystem, type WholeSystem } from "./whole-system.ts";
 
 const files = {
@@ -205,6 +206,35 @@ test("one with another image has a container of its own", async () => {
   expect(inGit("compose.yaml")).toBe(files["compose.yaml"]);
   expect(await find(id)).toBeUndefined();
   expect(containers()).toEqual(before);
+}, 60_000);
+
+test("one that comes back with the same name begins anew, and another name changes nothing", async () => {
+  const wrong = {
+    ...{ app, name: "Try", when: { by: "hand" } },
+    work: { kind: "command", part: "web", command: "echo no; exit 3" },
+  };
+  const { id } = await save(wrong);
+  await system.change("/api/automations/run", { id });
+  const { automation } = await optionsOf(id);
+  const { id: other } = await save({
+    ...{ ...wrong, app: undefined, id, seen: automation!.seen, name: "Again" },
+  });
+  const log = async (id: string) => {
+    const path = `/api/automations/log?id=${id}`;
+    const { lines } = await system.get<AutomationLog>(path);
+    return lines.map(({ text }) => text);
+  };
+  expect((await find(other))?.lastRun).toMatchObject({ succeeded: false });
+  expect(await log(other)).toEqual(["no"]);
+
+  await system.change("/api/automations/remove", { id: other });
+  await save({ ...wrong, name: "Again" });
+  expect((await find(other))?.lastRun).toBeUndefined();
+  expect(await log(other)).toEqual([]);
+  const { automations, operations } = await system.read();
+  const anew = automations.find((one) => one.id === other)!;
+  expect(lastResult(anew, operations)).toBeUndefined();
+  await system.change("/api/automations/remove", { id: other });
 }, 60_000);
 
 test("nothing changes while it runs, or while Git has something else", async () => {

@@ -195,7 +195,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
     ],
     configSources: configSources(),
     proposals: proposals(),
-    undeployed: new Map([[nextcloud, memoryChange(files)]]),
+    undeployed: new Map([[grafana, clockChange(files)]]),
     files,
     machineFiles: new Map([
       [machineFile(home), sampleSettings],
@@ -784,27 +784,26 @@ function apps(): App[] {
   ];
 }
 
-const nextcloud = `${home}/nextcloud`;
+const grafana = `${home}/grafana`;
 
-const memoryChange = (files: Homelab["files"]): Undeployed => ({
-  id: "memory",
+const clockChange = (files: Homelab["files"]): Undeployed => ({
+  id: "clock",
   files: [
     {
-      path: `${nextcloud}/compose.yaml`,
-      url: `https://github.com/example/homelab/blob/main/${nextcloud}/compose.yaml`,
-      diff: `@@ -2,5 +2,5 @@
-   image: nextcloud:32-apache
-   restart: unless-stopped
-   environment:
--    PHP_MEMORY_LIMIT: 512M
-+    PHP_MEMORY_LIMIT: 1024M
-     TRUSTED_PROXIES: 192.0.2.0/24`,
+      path: `${grafana}/compose.yaml`,
+      url: `https://github.com/example/homelab/blob/main/${grafana}/compose.yaml`,
+      diff: `@@ -3,6 +3,6 @@
+     image: grafana/grafana:12.3.1
+     restart: unless-stopped
+     environment:
+-      TZ: UTC
++      TZ: Europe/Zurich
+     volumes:
+       - /mnt/tank/apps/grafana/grafana:/data`,
     },
   ],
   contents: {
-    [fileOf(nextcloud)]: contentId(
-      files.get(nextcloud)!.get(fileOf(nextcloud))!,
-    ),
+    [fileOf(grafana)]: contentId(files.get(grafana)!.get(fileOf(grafana))!),
   },
 });
 
@@ -871,6 +870,10 @@ Turn off apps that don't support version 33 yet. The first start converts the da
       ["2.2.15", "2.2.16"],
       { problem: "One of its checks failed. Look at it before you go on." },
     ),
+    propose(44, grafana, { grafana: "grafana/grafana:12.3.2" }, [
+      "12.3.1",
+      "12.3.2",
+    ]),
   ];
 }
 

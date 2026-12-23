@@ -37,6 +37,8 @@ import { isValues } from "../apps/settings-files.ts";
 
 /** What the form for an automation gets. */
 export type AutomationOptions = {
+  /** The id of the app that they are about. */
+  app: string;
   parts: { name: string; image: string }[];
   /** Set for one that is there. `seen` names what the form shows of it. */
   automation?: AutomationForm & { seen: string };
@@ -204,6 +206,7 @@ export const editAutomationsApi =
             throw new Problem("This automation isn't in Git anymore.", 404);
           }
           const options: AutomationOptions = {
+            app: appId,
             parts: partsOf(files.compose),
             ...(form && { automation: { ...form, seen: nameOf(form) } }),
           };
@@ -217,7 +220,10 @@ export const editAutomationsApi =
           const app = state.find("apps", searchParams.get("app") ?? "")?.entry;
           const schedule = searchParams.get("schedule") ?? "";
           if (!isSchedule(schedule)) {
-            throw new Problem("This isn't a time that ever comes.", 422);
+            throw new Problem(
+              "Write the five fields minute, hour, day, month and weekday, such as 0 4 * * 1, for a time that exists.",
+              422,
+            );
           }
           const tz = app?.automations?.timeZone;
           const next = tz && Bun.cron.parse(schedule, new Date(), { tz });

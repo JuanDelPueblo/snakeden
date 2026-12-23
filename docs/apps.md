@@ -101,7 +101,14 @@ When the app isn't on the machine, it's deployed with this data. Data that was i
 
 A job runs a command in a container of the app that runs already, or has a service with a container of its own. Other changes to the app wait until somebody asks again after its end, and a job ends after six hours at most. Stopping the app ends its job. The last lines of a job stay as a log, without the values of `secrets.env`.
 
-`docker exec` starts a command in a container, but Docker can't end it: when its client goes away, the command goes on. So `src/agent/docker/exec.ts` gives the command a variable in its environment, looks for it among the processes of the machine, and ends these with all that they have started. A shell stays around the command, because some programs overwrite their own environment. The same happens to what an agent before this one has left.
+`docker exec` starts a command in a container, but Docker can't end it: when its client goes away, the command goes on. So `src/agent/docker/exec.ts` ends it as root, among the processes of the machine:
+
+- Each run has an id of its own, which is in the environment of the shell around the command. That shell stays until the command ends, because some programs overwrite or empty their environment.
+- What carries the id belongs to the run, and so does everything that comes from it: children, and whoever is in a session that one of them has begun. The agent remembers each process that it has found, because nothing leads to some of them once their parents are gone.
+- It knows a process by its number and its start, and looks again before each signal. So it never ends another one that got the same number.
+- Each one gets SIGTERM once, and SIGKILL after ten seconds.
+
+The state of the app names the run until it's over. "Stop", the limit of six hours and the next start of the agent end only a run that is still there. What a command leaves running after its own end belongs to the app, for example a daemon that it has restarted.
 
 A commit can change nothing but jobs. `differOnlyInAutomations` in `src/config/change-automations.ts` finds that out from the files of both versions. The agent then checks the new version and downloads its images as always, but replaces only `app.toml` and `compose.yaml` and writes down the new version. The app isn't stopped, and there is no snapshot, because nothing touches its data. A kill in between leaves files of both versions next to each other. That does no harm: only what is written down says which jobs run, and the next try writes the files again.
 

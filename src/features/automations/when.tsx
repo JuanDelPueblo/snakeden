@@ -75,10 +75,12 @@ function addressOf(text: string): string {
 
 export function WhenCard({
   app,
+  isOff,
   draft,
   onChange,
 }: {
-  app: App | undefined;
+  app: App;
+  isOff: boolean;
   draft: WhenDraft;
   onChange: (draft: WhenDraft) => void;
 }) {
@@ -116,7 +118,7 @@ export function WhenCard({
         </div>
         {draft.by === "schedule" && (
           <ScheduleFields
-            app={app}
+            {...{ app, isOff }}
             choice={draft.schedule}
             onChange={(schedule) => onChange({ ...draft, schedule })}
           />
@@ -139,10 +141,12 @@ const days = [1, 2, 3, 4, 5, 6, 0].map((day) => ({
 
 function ScheduleFields({
   app,
+  isOff,
   choice,
   onChange,
 }: {
-  app: App | undefined;
+  app: App;
+  isOff: boolean;
   choice: ScheduleChoice;
   onChange: (choice: ScheduleChoice) => void;
 }) {
@@ -267,7 +271,7 @@ function ScheduleFields({
           </div>
         )}
       </div>
-      {app && <NextTime app={app} schedule={fields} />}
+      <NextTime {...{ app, isOff }} schedule={fields} />
     </div>
   );
 }
@@ -301,7 +305,15 @@ function NumberInput({
 }
 
 /** The schedule in words, with its next time, so that nobody has to work out what they have chosen. */
-function NextTime({ app, schedule }: { app: App; schedule: string }) {
+function NextTime({
+  app,
+  isOff,
+  schedule,
+}: {
+  app: App;
+  isOff: boolean;
+  schedule: string;
+}) {
   const [next, setNext] = useState<{ at?: string; problem?: string }>();
   const machine = useDen("machines")?.find(({ id }) => id === app.machineId);
   const now = useNow();
@@ -340,7 +352,10 @@ function NextTime({ app, schedule }: { app: App; schedule: string }) {
           <span className="font-medium">
             {formatSchedule(describeSchedule(schedule))}
           </span>
-          {next?.at && (
+          {isOff && (
+            <span className="text-muted-foreground"> · Turned off</span>
+          )}
+          {next?.at && !isOff && (
             <span className="text-muted-foreground">
               {" · "}Next run {formatUpcoming(Date.parse(next.at), now)}
               {isElsewhere && " by your clock"}
@@ -348,7 +363,7 @@ function NextTime({ app, schedule }: { app: App; schedule: string }) {
           )}
         </p>
       )}
-      {isElsewhere && (
+      {isElsewhere && !next?.problem && (
         <p className="text-muted-foreground">
           {machine?.name ?? "The machine"} uses the time of{" "}
           {timeZone.split("/").at(-1)!.replaceAll("_", " ")}.

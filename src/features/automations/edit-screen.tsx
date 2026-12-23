@@ -5,8 +5,14 @@ import {
   SlidersHorizontalIcon,
   Trash2Icon,
 } from "lucide-react";
-import { type ReactNode, type SubmitEvent, useEffect, useState } from "react";
-import { Link, useSearchParams } from "wouter";
+import {
+  type SubmitEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { Link, useLocation, useSearchParams } from "wouter";
 import type { AutomationForm, Work } from "@/config/change-automations.ts";
 import { Problem } from "@/core/drivers.ts";
 import type { App, Automation, Operation } from "@/core/types.ts";
@@ -36,7 +42,12 @@ import { parseDiff } from "@/web/diff.ts";
 import { lastResult } from "@/web/last-result.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
-import { appPath, appSettingsPath, automationsPath } from "@/web/paths.ts";
+import {
+  appPath,
+  appSettingsPath,
+  automationsPath,
+  changeAutomationPath,
+} from "@/web/paths.ts";
 import { forgetOperation } from "@/web/operations.ts";
 import { useChangeForm } from "@/web/use-change-form.ts";
 import { useLoaded } from "@/web/use-loaded.ts";
@@ -62,8 +73,23 @@ export default function EditAutomationScreen() {
   // With another name it's another one for the machine, and what is on this page is still about it.
   const [last, setLast] = useState(automation);
   if (automation && automation !== last) setLast(automation);
-  const known = automation ?? (last?.id === id ? last : undefined);
-  const [savedName, onSaved] = useState<string>();
+  const known = automation ?? (last && id !== undefined ? last : undefined);
+  const [savedName, setSavedName] = useState<string>();
+  const [, navigate] = useLocation();
+  /** Its first id, by one that it got here. The page stays what it is when its address follows a new name. */
+  const firstIds = useRef(new Map<string, string>());
+  const firstIdOf = (id: string) => firstIds.current.get(id) ?? id;
+  const onSaved = useCallback(
+    (name: string, automation: string) => {
+      setSavedName(name);
+      if (id === undefined || automation === id) return;
+      firstIds.current.set(automation, firstIds.current.get(id) ?? id);
+      navigate(changeAutomationPath(automation), {
+        ...{ replace: true, state: history.state as unknown },
+      });
+    },
+    [id, navigate],
+  );
   const isLoading = !apps || (id && !automations);
   if (!isLoading && id && !known) {
     return (
@@ -86,9 +112,17 @@ export default function EditAutomationScreen() {
         {isLoading ? (
           <CardSkeleton cards={2} />
         ) : known ? (
-          <Existing key={id} automation={known} {...{ apps, onSaved }} />
+          <Existing
+            key={firstIdOf(id!)}
+            automation={known}
+            {...{ apps, onSaved }}
+          />
         ) : (
-          <New chosen={search.get("app") ?? undefined} {...{ apps, onSaved }} />
+          <New
+            chosen={search.get("app") ?? undefined}
+            isSaved={savedName !== undefined}
+            {...{ apps, onSaved }}
+          />
         )}
       </div>
     </>
@@ -98,11 +132,14 @@ export default function EditAutomationScreen() {
 function New({
   apps,
   chosen,
+  isSaved,
   onSaved,
 }: {
   apps: App[];
   chosen?: string;
-  onSaved: (name: string) => void;
+  /** Then it belongs to its app. */
+  isSaved: boolean;
+  onSaved: (name: string, automation: string) => void;
 }) {
   const usable = apps.filter(canEdit);
   const [id, setId] = useState(
@@ -145,10 +182,12 @@ function New({
       </ProblemNote>
     );
   }
-  return app ? (
-    <Options key={app.id} {...{ app, field, onSaved }} />
-  ) : (
-    <Card className="p-4">{field}</Card>
+  return (
+    <div className="flex flex-col gap-4">
+      {!isSaved && <Card className="p-4">{field}</Card>}
+      {/* What was typed stays when somebody chooses another app. */}
+      {app && <Options {...{ app, onSaved }} />}
+    </div>
   );
 }
 
@@ -159,7 +198,7 @@ function Existing({
 }: {
   automation: Automation;
   apps: App[];
-  onSaved: (name: string) => void;
+  onSaved: (name: string, automation: string) => void;
 }) {
   const app = apps.find(({ id }) => id === automation.appId);
   if (!app || !canEdit(app)) {
@@ -175,26 +214,25 @@ function Existing({
 function Options({
   app,
   automation,
-  field,
   onSaved,
 }: {
   app: App;
   automation?: Automation;
-  field?: ReactNode;
-  onSaved: (name: string) => void;
+  onSaved: (name: string, automation: string) => void;
 }) {
+  // The one that this page is about. Its name can change here.
+  const [id] = useState(automation?.id);
   const { value, problem, again } = useLoaded<AutomationOptions>(
     `/api/automations/options?${new URLSearchParams(
-      automation ? { automation: automation.id } : { app: app.id },
+      id ? { automation: id } : { app: app.id },
     )}`,
   );
-  if (value) {
-    return <Editor {...{ app, automation, field, onSaved }} options={value} />;
-  }
+  /** Those of the app before show the form until the ones of this app are there. */
+  const [last, setLast] = useState(value);
+  if (value && value !== last) setLast(value);
   return (
-    <div className="flex flex-col gap-4">
-      {field && <Card className="p-4">{field}</Card>}
-      {problem ? (
+    <>
+      {problem && (
         <ProblemNote
           title="Couldn't load this page"
           action={
@@ -205,10 +243,17 @@ function Options({
         >
           {problem}
         </ProblemNote>
-      ) : (
-        <CardSkeleton cards={2} />
       )}
-    </div>
+      {last ? (
+        <Editor
+          {...{ app, automation, onSaved }}
+          options={last}
+          isReady={last.app === app.id}
+        />
+      ) : (
+        !problem && <CardSkeleton cards={2} />
+      )}
+    </>
   );
 }
 
@@ -242,17 +287,24 @@ function Editor({
   app,
   automation,
   options,
-  field,
+  isReady,
   onSaved,
 }: {
   app: App;
   automation?: Automation;
   options: AutomationOptions;
-  field?: ReactNode;
-  onSaved: (name: string) => void;
+  /** Whether the options are those of the app. */
+  isReady: boolean;
+  onSaved: (name: string, automation: string) => void;
 }) {
   const [form, setForm] = useState(options.automation);
   const [draft, setDraft] = useState(() => openDraft(options, form));
+  const [appBefore, setAppBefore] = useState(options.app);
+  if (options.app !== appBefore) {
+    setAppBefore(options.app);
+    // Its parts are others, and everything else that was typed stays.
+    setDraft({ ...draft, part: options.parts[0]?.name ?? "" });
+  }
   const [isTouched, setIsTouched] = useState(false);
   /** What the den answered to the last try. */
   const [saved, setSaved] = useState<SavedAutomation>();
@@ -265,15 +317,26 @@ function Editor({
     back.href,
     false,
   );
-  const [endedId, setEndedId] = useState<string>();
-  if (isDone && saved && saved.id === operation?.id && saved.id !== endedId) {
-    setEndedId(saved.id);
+  const onEnd = useRef(() => {});
+  onEnd.current = () => {
+    if (!saved || saved.id !== operation?.id) return;
+    const isOff = form?.isOff === true && draft.when.by !== "hand";
     setIsEditing(false);
     setIsTouched(false);
     setId(saved.automation);
     setIsNew(id === undefined);
-    onSaved(draft.name.trim());
-    setForm({ ...bodyOf(draft, form), isOff: false, seen: saved.seen });
+    setForm({ ...form, ...bodyOf(draft, form), isOff, seen: saved.seen });
+    onSaved(draft.name.trim(), saved.automation);
+  };
+  const endedId = isDone ? operation?.id : undefined;
+  useEffect(() => {
+    if (endedId) onEnd.current();
+  }, [endedId, saved]);
+  const first = useRef<HTMLInputElement>(null);
+  function edit() {
+    setIsEditing(true);
+    // The form has to be on the page first.
+    setTimeout(() => first.current?.focus());
   }
   const hasWork = !form || form.work !== undefined;
   const change = (more: Partial<Draft>) => {
@@ -301,7 +364,7 @@ function Editor({
         id={saved.automation}
         name={draft.name}
         isNew={isNew}
-        onEdit={() => setIsEditing(true)}
+        onEdit={edit}
       />
     );
   }
@@ -325,11 +388,11 @@ function Editor({
         </ProblemNote>
       )}
       <Card className="flex flex-col gap-5 p-4">
-        {field}
         <Field label="Name">
           {(props) => (
             <Input
               {...props}
+              ref={first}
               value={draft.name}
               required
               maxLength={100}
@@ -375,6 +438,27 @@ function Editor({
                 />
               )}
             </Field>
+            {image === undefined && (
+              <Field
+                label="User (optional)"
+                hint="Some commands need another one, such as www-data for occ of Nextcloud."
+              >
+                {(props) => (
+                  <Input
+                    {...props}
+                    value={draft.user}
+                    placeholder="Same as the app"
+                    maxLength={130}
+                    pattern="[\w][\w.\-]*(:[\w][\w.\-]*)?"
+                    title="A user of the container, such as www-data or 1000:1000"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    onChange={({ target }) => change({ user: target.value })}
+                  />
+                )}
+              </Field>
+            )}
           </>
         ) : (
           <ProblemNote
@@ -400,16 +484,18 @@ function Editor({
 
       <WhenCard
         app={app}
+        isOff={form?.isOff ?? false}
         draft={draft.when}
         onChange={(when) => change({ when })}
       />
 
       <Card>
         <List>
-          {hasWork && (
+          {/* One that is there stays what it is, so the others have nothing more to choose. */}
+          {hasWork && (!form || image !== undefined) && (
             <ExpandableRow
               title="More options"
-              startsOpen={draft.user !== "" || image !== undefined}
+              startsOpen={image !== undefined}
             >
               <MoreOptions
                 draft={draft}
@@ -435,7 +521,7 @@ function Editor({
         <Button
           type="submit"
           className="max-sm:grow"
-          disabled={isBusy || waiting !== undefined}
+          disabled={isBusy || !isReady || waiting !== undefined}
           focusableWhenDisabled
         >
           {isBusy && <Spinner />}
@@ -482,7 +568,7 @@ function bodyOf(draft: Draft, form: AutomationForm | undefined) {
 }
 
 function MoreOptions({
-  draft: { image, part, user },
+  draft: { image, part },
   canSwitch,
   parts,
   onChange,
@@ -503,26 +589,7 @@ function MoreOptions({
           onChange={(isOn) => onChange({ image: isOn ? "" : undefined })}
         />
       )}
-      {image === undefined ? (
-        <Field
-          label="User"
-          hint="Such as www-data. Leave empty for the usual user of the app."
-        >
-          {(props) => (
-            <Input
-              {...props}
-              value={user}
-              maxLength={130}
-              pattern="[\w][\w.\-]*(:[\w][\w.\-]*)?"
-              title="A user of the container, such as www-data or 1000:1000"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              onChange={({ target }) => onChange({ user: target.value })}
-            />
-          )}
-        </Field>
-      ) : (
+      {image !== undefined && (
         <>
           <Field label="Image" hint="With its version, such as postgres:18.1">
             {(props) => (
@@ -671,6 +738,8 @@ function RemoveBuild({
   );
 }
 
+const savedId = "saved";
+
 /** Whether a command works shows only when it runs, so that is what comes next. */
 function Saved({
   id,
@@ -688,11 +757,19 @@ function Saved({
   const operation = useRunningOperation(id);
   const start = useAction<Operation>("/api/automations/run");
   const [hasRun, setHasRun] = useState(false);
+  useEffect(() => {
+    const card = document.getElementById(savedId);
+    if (!card) return;
+    // The button that had the focus is gone.
+    card.tabIndex = -1;
+    card.focus({ preventScroll: true });
+    scrollTo({ top: 0 });
+  }, []);
   const running = automation?.running || operation !== undefined;
   const last = automation && lastResult(automation, operations);
   const failed = last && !last.succeeded && !last.stopped;
   return (
-    <SectionCard title={isNew ? "Added" : "Saved"}>
+    <SectionCard title={isNew ? "Added" : "Saved"} id={savedId}>
       <div className="flex flex-col gap-4">
         {automation && <NextRunText automation={automation} />}
         <div className="flex flex-wrap gap-2">

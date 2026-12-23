@@ -280,7 +280,7 @@ function changesOnlyVersions({
 
 function automationsOf(
   place: Place,
-  { id, about, deployed, history, built, jobProblems }: ReportedApp,
+  { id, about, deployed, history, ...app }: ReportedApp,
   { nextRuns }: AppsState,
   jobs: Job[],
 ): Automation[] {
@@ -291,8 +291,9 @@ function automationsOf(
       one.app === id && one.job === service;
     const last = history.find((one) => one.action === "job" && isOwn(one));
     const nextRunAt = nextRuns.find(isOwn)?.at;
-    const newest = built?.find(({ image }) => image === builds?.image)?.tag;
-    const problem = jobProblems?.find((one) => one.job === service)?.text;
+    const since = app.jobsSince?.find((one) => one.job === service)?.at;
+    const newest = app.built?.find(({ image }) => image === builds?.image)?.tag;
+    const problem = app.jobProblems?.find((one) => one.job === service)?.text;
     return {
       id: `${place.machine.id}/${id}/${service}`,
       ...{ name: `${name} in ${about.name}`, shortName: name },
@@ -304,6 +305,7 @@ function automationsOf(
           ...(newest && { newest }),
         },
       }),
+      ...(since && { since }),
       ...(isOff && { isOff }),
       // Nobody looks there while it's off.
       ...(problem && !isOff && { problem }),

@@ -581,6 +581,8 @@ export type Automation = {
     /** The version that was built last. */
     newest?: string;
   };
+  /** Since when it's there. A run from before belongs to another one with the same name. */
+  since?: string;
   /** Somebody has turned it off, so it only runs when somebody asks. */
   isOff?: true;
   /** Why nobody can tell whether there is something new. */

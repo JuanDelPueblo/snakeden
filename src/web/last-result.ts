@@ -5,7 +5,7 @@ import type { Automation, Operation } from "@/core/types.ts";
  * system ever hearing of it, so the newer of the two results counts.
  */
 export function lastResult(
-  { id, lastRun }: Automation,
+  { id, lastRun, since = "" }: Automation,
   operations: Operation[],
 ): NonNullable<Automation["lastRun"]> | undefined {
   const here = operations.find(
@@ -13,7 +13,11 @@ export function lastResult(
       status !== "running" && target.kind === "automation" && target.id === id,
   );
   // Without an end it was interrupted, and only the other system knows how it went on.
-  if (!here?.finishedAt || (lastRun && lastRun.at > here.finishedAt)) {
+  if (
+    !here?.finishedAt ||
+    here.finishedAt < since ||
+    (lastRun && lastRun.at > here.finishedAt)
+  ) {
     return lastRun;
   }
   return {

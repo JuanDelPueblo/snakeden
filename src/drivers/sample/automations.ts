@@ -67,6 +67,7 @@ export function automationsIn(
         ...{ id: `${app.id}/${id}`, appId: app.id },
         ...{ name: `${name} in ${app.name}`, shortName: name },
         ...{ running: known?.running ?? false, canStop: true, hasLog: true },
+        ...(known?.since && { since: known.since }),
         ...(isOff && { isOff: true }),
         ...(when.by === "schedule" && {
           schedule: describeSchedule(when.schedule),

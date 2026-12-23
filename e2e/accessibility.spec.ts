@@ -22,7 +22,7 @@ const pages: Record<string, string[]> = {
   ],
   "settings of apps": [
     "/apps/home-server/jellyfin/settings",
-    "/apps/home-server/nextcloud/settings",
+    "/apps/home-server/grafana/settings",
   ],
   installs: ["/install", "/install/paperless-ngx", "/install/own"],
   storage: [

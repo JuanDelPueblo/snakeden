@@ -61,11 +61,26 @@ const gone = { mistake: "This automation isn't in Git anymore." };
 
 /** The parts of an app that run all the time, so that a command can run in them. */
 export function partsOf(compose: string): { name: string; image: string }[] {
-  return Object.entries(servicesIn(compose)).flatMap(([name, value]) => {
-    const { image, profiles } = asData(value);
-    return asList(profiles).length === 0 && typeof image === "string"
-      ? [{ name, image }]
-      : [];
+  const services = Object.entries(servicesIn(compose));
+  /** Another one begins once these have ended. */
+  const ending = new Set(
+    services.flatMap(([, value]) =>
+      Object.entries(asData(asData(value).depends_on)).flatMap(([name, how]) =>
+        asData(how).condition === "service_completed_successfully"
+          ? [name]
+          : [],
+      ),
+    ),
+  );
+  return services.flatMap(([name, value]) => {
+    const { image, profiles, restart, scale, deploy } = asData(value);
+    const lasts =
+      asList(profiles).length === 0 &&
+      // Some write it without quotes, and mean the word.
+      !["no", false].includes(restart as string) &&
+      !ending.has(name) &&
+      (scale ?? asData(deploy).replicas) !== 0;
+    return lasts && typeof image === "string" ? [{ name, image }] : [];
   });
 }
 
@@ -363,7 +378,7 @@ function shellTextOf(
 
 const borrowedKeys = [
   ...["env_file", "volumes", "network_mode", "user", "group_add"],
-  ...["extra_hosts", "dns"],
+  ...["extra_hosts", "dns", "secrets", "configs"],
 ];
 
 /** What another image needs to work with the data of a part and to reach it. */

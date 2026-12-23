@@ -115,7 +115,10 @@ function appsDriver(
   /** After the files of an app have changed. */
   function readAutomations(app: App) {
     const { automations, files } = homelab;
-    const own = automationsIn(app, files.get(app.id), automations);
+    const since = new Date().toISOString();
+    const own = automationsIn(app, files.get(app.id), automations).map((one) =>
+      automations.some(({ id }) => id === one.id) ? one : { ...one, since },
+    );
     const isOwn = ({ appId }: { appId?: string }) => appId === app.id;
     homelab.automations = [...automations.filter((one) => !isOwn(one)), ...own];
     reportAutomations();

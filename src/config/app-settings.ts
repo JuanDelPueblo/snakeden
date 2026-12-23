@@ -128,7 +128,9 @@ const secretRule = {
 
 const commandRule = {
   is: (command: string) =>
-    command.trim() !== "" && command.length <= 8000 && !command.includes("\0"),
+    command.trim() !== "" &&
+    command.length <= 8000 &&
+    !/[\0\u0085\u2028\u2029]/.test(command),
   hint: "Write what a shell in the container should run, in at most 8,000 characters.",
 };
 export const userRule = {

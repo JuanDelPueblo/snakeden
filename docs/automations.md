@@ -15,13 +15,13 @@ All of them are in [the config repo](config-repo.md), in the `app.toml` of their
 
 "Changes in Git" shows the lines that the commit changes.
 
-The command runs in the container of the app, as the user of that container. Some apps want another user. For the commands of Nextcloud, for example, write `www-data` under "More options" > "User".
+The command runs in the container of the app, as the user of that container. Some commands need another one. For `occ` of Nextcloud, for example, write `www-data` under "User".
 
 Everyone with access to the config repo can read the command, so don't write a password into it. Use a variable that the app has, such as `$DB_PASSWORD`. To give the app a new one, add a secret in the settings of the app and name it under `environment` in its `compose.yaml`.
 
 ### Use another image
 
-Some work needs a program that the app doesn't have, or the app has no shell. Turn on "Use another image" under "More options", and write the image with its version. Each run then gets a new container from that image. It has the folders, networks, environment and user of the part that you choose, so it finds the data in the same places and can reach the app and its database. It also runs while that part is down. SnakeDen keeps the exact image in `compose.yaml`, and Renovate updates it like any other.
+Some work needs a program that the app doesn't have, or the app has no shell. Turn on "Use another image" under "More options", and write the image with its version. Each run then gets a new container from that image. It has the folders, networks, secrets, environment and user of the part that you choose, so it finds the data in the same places and can reach the app and its database. It also runs while that part is down. SnakeDen keeps the exact image in `compose.yaml`, and Renovate updates it like any other.
 
 ### Schedules
 
@@ -40,9 +40,9 @@ The machine looks every 15 minutes. "Each new version" counts tags such as `v1.4
 
 The menu with the three dots on the page Automations has all three.
 
-- **Edit** also works for automations that you wrote by hand. Comments and settings that the form doesn't know stay. If the form can't show the command, it leads to the settings of the app, where you can change the file.
+- **Edit** also works for automations that you wrote by hand. Comments and settings that the form doesn't know stay. If the form can't show the command, it leads to the settings of the app, where you can change the file. With another name, an automation keeps its last run and the log, unless its command changes at the same time.
 - **Turn off** keeps the automation with its schedule, and it doesn't run by itself anymore. "Run now" still works.
-- **Remove** takes it out of the files. For a build, choose the image that the app uses instead. The app restarts with that one.
+- **Remove** takes it out of the files. Its last run and its log go too. For a build, choose the image that the app uses instead. The app restarts with that one.
 
 Each of these is a commit too. Nothing changes while an automation of the app runs. Stop it or wait for its end. If Git has other changes for the app that aren't installed yet, install them first, because they would come along and may restart the app.
 
@@ -55,6 +55,7 @@ The page Automations lists all of them, with the app and the machine that they b
 - "Run now" starts one, and "Stop" ends the run of now, with every program that it has started.
 - "Show log" shows the last run, or what the run of now says. The machine keeps the last 2,000 lines of the last run. Values from `secrets.env` with five characters or more are replaced by dots.
 - When a run fails that nobody has started here, you get a notification. One that somebody has stopped is no failure.
+- When a command ends by itself, programs that it has left running in the background go on as a part of the app. "Stop" doesn't end them anymore.
 - A run ends after six hours at most. Stopping the app ends it too.
 
 In a terminal, [`snakeden jobs`, `snakeden run` and the logs](command-line.md) do the same.
