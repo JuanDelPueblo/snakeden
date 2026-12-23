@@ -9,6 +9,13 @@
 # Each does everything twice, with the same image and the same config repo.
 cd "$(dirname "$0")"; . ./lib.sh; . ./lan.sh; . ./rehearsal/world.sh
 way="$1"
+# Whoever waits for this sees in the statuses of the commit how far it is.
+say() {
+  printf '\n=== [%s s] %s\n' "$SECONDS" "$*"
+  if [ -n "${GH_TOKEN:-}" ]; then
+    gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f "context=rehearsal/$way" -f "description=$(printf "%s s: %.110s" "$SECONDS" "$*")" || true
+  fi
+}
 answers="$WORK/answers"; mkdir -p "$answers"
 # As small as the real one.
 export VM_MEMORY=4096

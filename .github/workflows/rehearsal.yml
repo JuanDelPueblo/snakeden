@@ -55,6 +55,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    permissions:
+      contents: read
+      # To show how far it is.
+      statuses: write
     strategy:
       fail-fast: false
       matrix:
@@ -81,6 +85,7 @@ jobs:
           docker rm "$id"
       - env:
           WAY: ${{ matrix.way }}
+          GH_TOKEN: ${{ github.token }}
         run: image/test/rehearse-vps.sh "$WAY"
       - if: failure()
         run: sudo tail -n 100 /home/runner/snakeden-os/*.log
