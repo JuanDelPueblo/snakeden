@@ -54,11 +54,13 @@ export function start(
     homeRepo: () => string | undefined,
   ) => Systems,
   app: App,
-  /** Only tests change these. */
+  /** Only tests and the demo change these. */
   {
     updates,
     home: homeTiming = {},
     isPushService,
+    storage = { open: openDatabase, backUp: backUpDaily },
+    whyClosed = settings.home && whyClosedAtHome(settings.home.mainUrl),
     // Next to the program, like the web app. `src` has only the script and no programs.
     programs = join(dirname(Bun.main), "agent"),
   }: {
@@ -75,12 +77,19 @@ export function start(
       url?: string;
     };
     isPushService?: (endpoint: string) => boolean;
+    /** Where the database is, by the folder of the data. */
+    storage?: {
+      open: (folder: string) => Database;
+      backUp: (database: Database, folder: string) => void;
+    };
+    /** Says why this den doesn't do something, as `serveDen` asks. */
+    whyClosed?: (method: string, path: string) => string | undefined;
   } = {},
 ): { server: Server<undefined>; stop: () => Promise<void> } {
-  const database = openDatabase(settings.dataFolder);
+  const database = storage.open(settings.dataFolder);
   const backUp = () => {
     try {
-      backUpDaily(database, settings.dataFolder);
+      storage.backUp(database, settings.dataFolder);
     } catch (error) {
       logError("Couldn't back up the database", error);
     }
@@ -192,8 +201,7 @@ export function start(
     { ...app, ...commandPrograms(programs, settings.url) },
     door,
     {
-      ...{ keys, passkeys, sessions },
-      whyClosed: settings.home && whyClosedAtHome(settings.home.mainUrl),
+      ...{ keys, passkeys, sessions, whyClosed },
     },
   );
   homeSide?.start(

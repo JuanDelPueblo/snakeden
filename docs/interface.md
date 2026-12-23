@@ -154,6 +154,14 @@ Use `recall` and `remember` from `src/web/storage.ts` for anything else that the
 
 While developing, the service worker runs but keeps nothing. Use `bun run build` and `bun start` to try the app offline.
 
+## The demo
+
+`bun run build:demo` writes the whole app to `dist-demo` as a page without a server. It has the pretend homelab, and everything in it can be clicked and changed. Any web host can serve the folder at any address, also in a frame that allows only scripts. The page asks no other host, and a new visit starts anew.
+
+It runs the real den, not a copy: `src/demo/platform` stands in for the parts of Bun and Node that a browser doesn't have, and `src/demo/page.ts` leads the requests of the app to the den in the page and keeps its address there. When the den begins to use another part of Bun or Node, the build names it, and `scripts/build-demo.ts` needs something in its place. The line above the app has what nobody can do in the app itself, such as taking a server offline. That comes from `src/drivers/sample/trouble.ts`, for tests as well.
+
+The build gets the pictures of the apps from their host. Without a connection, the demo shows letters. No other build has any of this. `e2e/demo.spec.ts` clicks through the built page.
+
 ## Tests in a browser
 
 `bun run test:e2e` builds the app, starts it with the sample system and runs `e2e` on a desktop and a phone size. Only `development.spec.ts` uses the development server. All tests share one den, so a test must not depend on what another one changes. `speakForDen` lets a test decide what the den says. `accessibility.spec.ts` checks every page in both themes with [axe](https://github.com/dequelabs/axe-core) and measures what a finger can hit. Add the address of a new screen to its list. Install the browser once with `bunx playwright install chromium`.
