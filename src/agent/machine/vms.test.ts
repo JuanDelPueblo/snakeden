@@ -127,6 +127,38 @@ test("a disk that was lost isn't replaced by an old one without a person", async
   expect((await settings.look()).changes[0]?.title).toBe("Add the VM dev");
 });
 
+test("also while the VM is off, a lost disk waits for a person", async () => {
+  machine.toml = machine.toml.replace(
+    'mac = "',
+    'from = "tank/old@move"\nmac = "',
+  );
+  machine.snapshots.set("tank/old@move", {});
+  const settings = machine.settings();
+  await apply(settings);
+  await settings.controlVm("dev", "stop");
+  // For example because somebody has given it another name.
+  machine.datasets.delete("tank/vms/dev");
+  expect(await settings.repair()).toEqual({ done: [], failed: [] });
+  expect(machine.datasets.has("tank/vms/dev")).toBe(false);
+  const [change] = (await settings.look()).changes;
+  expect(change?.title).toBe("Change the VM dev");
+  expect(change?.details).toContain("Its disk is made from tank/old@move.");
+});
+
+test("a new disk hides no folder", async () => {
+  machine.toml = machine.toml
+    .replace("tank/vms/dev", "tank/machines/linux/dev")
+    .replace('mac = "', 'from = "tank/old@move"\nmac = "');
+  machine.snapshots.set("tank/old@move", {});
+  expect((await apply()).failed).toEqual([]);
+  // ZFS would mount these over the folders with the same name.
+  for (const name of ["tank/machines", "tank/machines/linux"]) {
+    expect(machine.datasets.get(name)).toEqual({
+      ...{ canMount: "off", isMounted: false },
+    });
+  }
+});
+
 test("a VM that a person has made is left alone", async () => {
   machine.instances.set("dev", {
     name: "dev",

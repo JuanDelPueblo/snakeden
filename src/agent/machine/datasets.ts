@@ -56,6 +56,24 @@ export async function readDatasets(run: Run): Promise<Dataset[]> {
   });
 }
 
+/**
+ * The names above a dataset that aren't there yet, the outermost first. ZFS could make them with "-p", but
+ * mounts them then: a new dataset "tank/vms" would lie on the folder /mnt/tank/vms, and hide its files.
+ */
+export function parentsToMake(
+  dataset: string,
+  known: Pick<Dataset, "name">[],
+): string[] {
+  const parts = dataset.split("/").slice(0, -1);
+  return parts
+    .map((_, index) => parts.slice(0, index + 1).join("/"))
+    .filter((name) => !known.some((one) => one.name === name));
+}
+/** It only holds others, and never has files of its own. */
+export const makeParent = (name: string) => [
+  ...["zfs", "create", "-o", "canmount=off", name],
+];
+
 /** The folders of machine.toml that can't be used now, with the reason. */
 export async function brokenFolders(
   folders: string[],
