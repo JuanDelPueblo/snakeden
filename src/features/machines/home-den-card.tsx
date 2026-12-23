@@ -31,7 +31,7 @@ export function HomeDenCard({ machine }: { machine: Machine }) {
   const isBusy = running !== undefined;
 
   return (
-    <SectionCard title="Home den">
+    <SectionCard id="home-den" title="Home den">
       <div className="flex flex-col gap-4">
         {home && !isBusy ? (
           <Existing home={home} machine={machine} />
@@ -70,7 +70,7 @@ function AddButton({
         confirm({
           title: `Add a home den on ${name}?`,
           description:
-            "It becomes an app on this machine. All machines but the one with the main den will also listen to it, and the same password opens it.",
+            "Becomes an app on this machine. All machines but the one with the main den will also listen to it, and the same password opens it.",
           action: "Add home den",
           run: () => send("/api/home-den/add", { machine: id }),
         })
@@ -93,9 +93,8 @@ function Existing({ home, machine }: { home: HomeDenState; machine: Machine }) {
         <div className="min-w-0 grow basis-60">
           <p className="font-medium [overflow-wrap:anywhere]">{host}</p>
           <p className="text-muted-foreground">
-            {connected ? "Connected to this den" : "Not connected to this den"}.
-            It's the app{" "}
-            <TextLink href={appPath(home.appId)}>Home den</TextLink>.
+            {connected ? "Connected" : "Not connected"} to this den, runs as the
+            app <TextLink href={appPath(home.appId)}>Home den</TextLink>
           </p>
         </div>
         <a href={url} className={cn(buttonVariants({ variant: "outline" }))}>
@@ -106,13 +105,13 @@ function Existing({ home, machine }: { home: HomeDenState; machine: Machine }) {
         <ProblemNote
           title={
             addAgain === "unanswered"
-              ? "It hasn't answered yet"
-              : "It has to be added again"
+              ? "The home den hasn't answered yet"
+              : "The home den has to be added again"
           }
         >
           <span className="mb-3 block">
             {addAgain === "unanswered"
-              ? "If it stays that way, add it again. That goes on where it stopped."
+              ? "If that lasts, add it again to go on where it stopped."
               : "The password or the session key of this den has changed, so the home den is closed. Adding it again gives it the new one."}
           </span>
           <AddButton machine={machine} />

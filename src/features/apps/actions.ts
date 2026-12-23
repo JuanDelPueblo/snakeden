@@ -57,7 +57,12 @@ export function useAppChange(app: App) {
   const plain = useAction(path);
   const operation = useRunningOperation(app.id);
 
-  function change(action: AppAction, version = nextUpdate(app)) {
+  function change(
+    action: AppAction,
+    version = nextUpdate(app),
+    /** What gets the focus after the question, where the button for the action is gone by then. */
+    focusAfter?: () => HTMLElement | null | undefined,
+  ) {
     const update = action === "update" ? version : undefined;
     const otherChanges = alsoInstalled(app, action);
     const body = {
@@ -90,6 +95,7 @@ export function useAppChange(app: App) {
       action: `${update?.settings ? restart : verb} app`,
       destructive: action === "stop",
       run: () => send(path, body),
+      focusAfter,
     });
   }
 

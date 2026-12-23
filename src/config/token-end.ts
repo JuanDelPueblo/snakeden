@@ -27,6 +27,8 @@ export function aboutTokenEnd(
   { name, endsAt }: TokenEnd,
   todo: string,
   now: Date,
+  /** The machine that uses it. Leave it out for the den itself. */
+  machine?: string,
 ):
   | {
       level: "warning" | "critical";
@@ -43,8 +45,8 @@ export function aboutTokenEnd(
   }).format(end);
   return {
     level: isOver ? "critical" : "warning",
-    title: isOver ? `${name} has ended` : `${name} ends soon`,
-    text: `GitHub ${isOver ? "stopped" : "stops"} accepting this token on ${date}. Create a new one on GitHub. ${todo}`,
+    title: `${name}${machine ? ` of ${machine}` : ""} ${isOver ? "ended" : "ends"} on ${date}`,
+    text: `Create a new token on GitHub. ${todo}`,
     since: new Date(end - warningMs).toISOString(),
   };
 }

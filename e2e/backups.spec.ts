@@ -12,7 +12,7 @@ test("backups are found from the storage, run now, and can be stopped", async ({
   await expect(title(page, "Backups")).toBeFocused();
 
   const usb = page.getByRole("region", { name: "USB disk of Home server" });
-  await expect(usb).toContainText("Plug it in to back up again.");
+  await expect(usb).toContainText("Last plugged in 44 days ago.");
   await expect(usb.getByRole("button", { name: /^Back up/ })).toBeDisabled();
 
   const drive = page.getByRole("region", {
