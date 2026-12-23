@@ -3,14 +3,16 @@ import {
   ChevronDownIcon,
   CircleCheckIcon,
   CircleDashedIcon,
+  CircleOffIcon,
   PlayIcon,
+  PlusIcon,
   SquareIcon,
   TriangleAlertIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { useId, useState } from "react";
-import { newestTag } from "@/config/source.ts";
-import type { Automation, Operation, Project } from "@/core/types.ts";
+import { Link } from "wouter";
+import type { Automation, Operation } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
 import { List } from "@/web/components/list.tsx";
@@ -21,35 +23,37 @@ import {
   NoneLoaded,
 } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
-import { RelativeTime, useNow } from "@/web/components/relative-time.tsx";
+import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SearchField } from "@/web/components/search-field.tsx";
 import { Card } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
-import { Button } from "@/web/components/ui/button.tsx";
-import {
-  formatDate,
-  formatDuration,
-  formatSchedule,
-  formatUpcoming,
-} from "@/web/format.ts";
+import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
+import { formatDuration } from "@/web/format.ts";
 import { lastResult } from "@/web/last-result.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
-import { appPath } from "@/web/paths.ts";
+import { addAutomationPath, appPath } from "@/web/paths.ts";
 import { useAppsOutdated } from "@/web/problems.ts";
+import { AutomationMenu, canEdit } from "./actions.tsx";
 import { RunLog } from "./log.tsx";
+import { NextRunText } from "./next-run.tsx";
 
 const path = "/api/automations/run";
 /** Fewer than this fit on a screen or two, so a search would only be in the way. */
 const many = 9;
-const lateMs = 10 * 60_000;
 
 export default function AutomationsScreen() {
   const automations = useDen("automations");
   const operations = useDen("operations") ?? [];
   const [search, setSearch] = useState("");
+  const add = useDen("apps")?.some(canEdit) && (
+    <Link href={addAutomationPath()} className={cn(buttonVariants())}>
+      <PlusIcon />
+      Add automation
+    </Link>
+  );
 
   const failed = (one: Automation) => hasFailed(lastResult(one, operations));
   const found = automations
@@ -63,7 +67,11 @@ export default function AutomationsScreen() {
 
   return (
     <>
-      <PageHeader title="Automations" />
+      <PageHeader
+        title="Automations"
+        // The empty list has the button itself.
+        actions={automations?.length !== 0 && add}
+      />
       {automations && automations.length >= many && (
         <div className="mb-3 flex">
           <SearchField
@@ -77,7 +85,11 @@ export default function AutomationsScreen() {
       {automations?.length === 0 ? (
         <NoneLoaded what="automations">
           <Card>
-            <EmptyState icon={<WorkflowIcon />} title="No automations" />
+            <EmptyState
+              icon={<WorkflowIcon />}
+              title="No automations"
+              action={add}
+            />
           </Card>
         </NoneLoaded>
       ) : (
@@ -125,7 +137,7 @@ function AutomationRow({
   operations: Operation[];
 }) {
   const { id, name, shortName = name, description, disruptive } = automation;
-  const { canStop, hasLog, problem, builds } = automation;
+  const { canStop, hasLog, problem, builds, isOff } = automation;
   const logId = useId();
   const [showsLog, setShowsLog] = useState(false);
   const operation = useRunningOperation(id);
@@ -156,6 +168,8 @@ function AutomationRow({
           <Spinner className="text-primary" />
         ) : failed ? (
           <TriangleAlertIcon aria-hidden className="size-4 text-warning" />
+        ) : isOff ? (
+          <CircleOffIcon aria-hidden className="size-4 text-muted-foreground" />
         ) : last?.succeeded ? (
           <CircleCheckIcon
             aria-hidden
@@ -169,7 +183,7 @@ function AutomationRow({
         )}
       </span>
       <div className="min-w-0 grow">
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 @3xl:grid-cols-[minmax(0,1fr)_13rem_9rem_6rem] @3xl:gap-x-6">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 @3xl:grid-cols-[minmax(0,1fr)_13rem_9rem_9rem] @3xl:gap-x-6">
           <div className="min-w-0">
             <h2 className="font-medium [overflow-wrap:anywhere]">
               {shortName}
@@ -182,35 +196,39 @@ function AutomationRow({
             )}
           </div>
           {/* In a narrow row the button is next to the name, and the times are below both. */}
-          {running && canStop ? (
-            <Button
-              size="sm"
-              variant="outline"
-              focusableWhenDisabled
-              disabled={stop.pending || isUnreachable}
-              aria-label={`Stop ${name}`}
-              onClick={() => stop.run({ id })}
-              className="justify-self-end @3xl:order-last"
-            >
-              {stop.pending ? <Spinner /> : <SquareIcon />}
-              Stop
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant="outline"
-              focusableWhenDisabled
-              disabled={running || start.pending || isUnreachable}
-              aria-label={`Run now: ${name}`}
-              onClick={run}
-              className="justify-self-end @3xl:order-last"
-            >
-              {start.pending ? <Spinner /> : <PlayIcon />}
-              Run now
-            </Button>
-          )}
+          <div className="flex items-start gap-1.5 justify-self-end @3xl:order-last">
+            {running && canStop ? (
+              <Button
+                size="sm"
+                variant="outline"
+                focusableWhenDisabled
+                disabled={stop.pending || isUnreachable}
+                aria-label={`Stop ${name}`}
+                onClick={() => stop.run({ id })}
+              >
+                {stop.pending ? <Spinner /> : <SquareIcon />}
+                Stop
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                focusableWhenDisabled
+                disabled={running || start.pending || isUnreachable}
+                aria-label={`Run now: ${name}`}
+                onClick={run}
+              >
+                {start.pending ? <Spinner /> : <PlayIcon />}
+                Run now
+              </Button>
+            )}
+            <AutomationMenu
+              automation={automation}
+              disabled={running || isUnreachable}
+            />
+          </div>
           <div className="col-span-2 flex flex-wrap gap-x-4 @3xl:contents">
-            <Next automation={automation} />
+            <NextRunText automation={automation} />
             <div
               className={cn(
                 "text-muted-foreground",
@@ -304,59 +322,5 @@ function Whose({ automation: { appId } }: { automation: Automation }) {
       <TextLink href={appPath(app.id)}>{app.name}</TextLink>
       {machine && ` on ${machine.name}`}
     </p>
-  );
-}
-
-/** "sam/notes" for a repo at GitHub, and otherwise its address. */
-const nameOf = ({ repo }: Project) =>
-  repo.replace(/^https:\/\/(github\.com\/)?/, "").replace(/\.git$/, "");
-
-const newsOf = (project: Project) =>
-  project.ref === newestTag
-    ? `When ${nameOf(project)} has a new version`
-    : `When ${nameOf(project)} has something new on ${project.ref}`;
-
-function Next({
-  automation: { nextRunAt, running, schedule, waitsFor },
-}: {
-  automation: Automation;
-}) {
-  const now = useNow();
-  // By now, something has kept it from starting, or nobody has heard that it did.
-  const isLate = !running && nextRunAt && now - Date.parse(nextRunAt) > lateMs;
-  return (
-    <div className="min-w-0">
-      {nextRunAt && (
-        <p>
-          {isLate ? (
-            <>
-              Was due <RelativeTime at={nextRunAt} />
-            </>
-          ) : (
-            <>
-              Runs{" "}
-              <time dateTime={nextRunAt} title={formatDate(nextRunAt)}>
-                {formatUpcoming(Date.parse(nextRunAt), now)}
-              </time>
-            </>
-          )}
-        </p>
-      )}
-      {(schedule || !nextRunAt) && (
-        <p
-          className={cn(
-            "text-muted-foreground [overflow-wrap:anywhere]",
-            // A narrow row has no room for both, and the next time says more.
-            nextRunAt && "hidden @3xl:block",
-          )}
-        >
-          {schedule
-            ? formatSchedule(schedule, nextRunAt)
-            : waitsFor
-              ? newsOf(waitsFor)
-              : "Only when you run it"}
-        </p>
-      )}
-    </div>
   );
 }

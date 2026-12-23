@@ -16,6 +16,11 @@ export const changeSharePath = (share: string) =>
 /** The apps that can be installed, or the form for one of them. */
 export const installPath = (template = "") =>
   template ? `/install/${encode(template)}` : "/install";
+export const automationsPath = "/automations";
+export const addAutomationPath = (app?: string) =>
+  `${automationsPath}/add${app === undefined ? "" : `?${new URLSearchParams({ app })}`}`;
+export const changeAutomationPath = (automation: string) =>
+  `${automationsPath}/change?${new URLSearchParams({ automation })}`;
 /** One pool on the storage page. */
 export const poolPath = (id: string) => `/storage#${encode(id)}`;
 export const backupsPath = "/storage/backups";
@@ -55,7 +60,7 @@ export function targetPath({ kind, id }: Operation["target"]): string {
     case "vm":
       return vmPath(id);
     case "automation":
-      return "/automations";
+      return automationsPath;
     case "config":
       return "/config";
     case "machine":

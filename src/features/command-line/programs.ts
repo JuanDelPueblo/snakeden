@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { securityHeaders } from "../../core/web-files.ts";
+import { securityHeaders } from "../../core/security-headers.ts";
 
 type Route = () => Promise<Response>;
 
