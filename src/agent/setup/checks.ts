@@ -2,6 +2,7 @@ import { existsSync, statfsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
+import { isDockerThere } from "../docker/by-hand.ts";
 import type { Run } from "../run.ts";
 
 const patience = 15_000;
@@ -57,11 +58,7 @@ export function checkDisk(folder: string): string[] {
 }
 
 export async function checkDocker(run: Run): Promise<string[]> {
-  const works = await run(["docker", "compose", "version"])
-    .then(async ({ code }) => code === 0 && (await run(["docker", "info"])))
-    .then((answer) => answer && answer.code === 0)
-    .catch(() => false);
-  return works
+  return (await isDockerThere(run))
     ? []
     : ["Docker isn't running. Start it with: systemctl start docker"];
 }

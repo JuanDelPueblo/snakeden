@@ -321,7 +321,7 @@ A version that the den accepted itself isn't another change. The page of the app
 
 If something else than the version is in the way after step 3, Git has the version and the app doesn't run it. The den writes the version to the table `accepted_updates` before it asks for the merge, so it knows this also after a lost answer or a restart. The app then says that Git has the version, and "Update app" continues with step 4 without a second merge. The entry ends when the update is done. It also ends when the app turns out to run the version, or when Git has another one by then.
 
-An update of SnakeDen itself ends the den in step 5. The agent goes on without it, and the next den asks the agent how it ended. If the new version doesn't start, the old one comes back and says so.
+An update of SnakeDen itself ends the den in step 5. The agent goes on without it, and the next den asks the agent how it ended. If the new version doesn't start or doesn't answer, the old one comes back with its data from before the update, puts its version into Git again, and says so in the history and as a notification. A version that runs but never answers gets five minutes. `src/whole-system.own-den.test.ts` tries all of this with a real Docker, also with a [home den](home-den.md).
 
 ### Limits
 
