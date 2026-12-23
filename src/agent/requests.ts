@@ -1,7 +1,7 @@
 import { sleep } from "./connection.ts";
 import type { Job, Request, RequestKind, SignedRelease } from "./protocol.ts";
 import type { JobStore } from "./store.ts";
-import { HelperProblem, type Step, type SystemUpdater } from "./system.ts";
+import { AgentProblem, type Step, type SystemUpdater } from "./system.ts";
 
 /** What the requests need from the machine. */
 export type Machine = {
@@ -53,7 +53,7 @@ const handlers: { [K in RequestKind]: Handler<K> } = {
     how: "quick",
     async run({ bootId }, machine) {
       if (bootId !== machine.bootId) {
-        throw new HelperProblem("This machine has already restarted.");
+        throw new AgentProblem("This machine has already restarted.");
       }
       return () => machine.restart();
     },
@@ -69,7 +69,7 @@ const handlers: { [K in RequestKind]: Handler<K> } = {
     async run({ seen }, machine, step) {
       const updater = await machine.updater();
       if (!updater.goBack) {
-        throw new HelperProblem(
+        throw new AgentProblem(
           "This machine can't go back to an earlier version.",
         );
       }
@@ -314,7 +314,7 @@ export async function runJob(
 }
 
 function problemOf(error: unknown): string {
-  if (error instanceof HelperProblem) return error.message;
+  if (error instanceof AgentProblem) return error.message;
   console.error(error);
   return "Something unexpected went wrong. The log of the machine has the details.";
 }

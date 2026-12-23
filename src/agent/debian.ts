@@ -5,7 +5,7 @@ import { LastLook } from "./last-look.ts";
 import type { UpdatesReport } from "./protocol.ts";
 import { run as runProgram, type Run } from "./run.ts";
 import { shorten } from "./store.ts";
-import { HelperProblem, type Step, type SystemUpdater } from "./system.ts";
+import { AgentProblem, type Step, type SystemUpdater } from "./system.ts";
 
 type Item = UpdatesReport["items"][number];
 type Answer = Awaited<ReturnType<Run>>;
@@ -82,7 +82,7 @@ export function debianUpdater(options: DebianOptions = {}): SystemUpdater {
     for (;;) {
       const answer = await run(command, { timeoutMs, environment });
       if (answer.code === 0 || !isLocked(answer)) return answer;
-      if (performance.now() >= until) throw new HelperProblem(busy);
+      if (performance.now() >= until) throw new AgentProblem(busy);
       step?.("Waiting for another program to finish");
       await Bun.sleep(timing.pollMs);
     }
@@ -104,9 +104,9 @@ export function debianUpdater(options: DebianOptions = {}): SystemUpdater {
       const answer = await patiently(command, patience);
       if (answer.code !== 0) problem = lookProblem(answer);
     } catch (error) {
-      if (!(error instanceof HelperProblem)) console.error(error);
+      if (!(error instanceof AgentProblem)) console.error(error);
       problem =
-        error instanceof HelperProblem
+        error instanceof AgentProblem
           ? error.message
           : "Looking for updates took too long. Check the internet connection of this machine, and try again.";
     }
@@ -122,7 +122,7 @@ export function debianUpdater(options: DebianOptions = {}): SystemUpdater {
   async function waiting(): Promise<Item[]> {
     const command = ["apt-get", "--simulate", ...plan];
     const answer = await run(command, { environment });
-    if (answer.code !== 0) throw new HelperProblem(listProblem(answer));
+    if (answer.code !== 0) throw new AgentProblem(listProblem(answer));
     return parseSimulation(answer.out);
   }
 
@@ -147,7 +147,7 @@ export function debianUpdater(options: DebianOptions = {}): SystemUpdater {
         freeBytes(path);
       if (missing <= 0) continue;
       const amount = `${Math.ceil(missing / megabyte)} MB`;
-      throw new HelperProblem(
+      throw new AgentProblem(
         path === boot
           ? `The part of the disk for kernels is too full by ${amount}. Run "sudo apt autoremove" on this machine, and try again.`
           : `This machine doesn't have enough free space for the updates. Free up ${amount}, and try again.`,
@@ -170,12 +170,12 @@ export function debianUpdater(options: DebianOptions = {}): SystemUpdater {
         const items = await waiting();
         return { ...reportOf(items), checkedAt, problem };
       } catch (error) {
-        if (!(error instanceof HelperProblem)) console.error(error);
+        if (!(error instanceof AgentProblem)) console.error(error);
         return {
           ...reportOf([]),
           checkedAt,
           problem:
-            error instanceof HelperProblem
+            error instanceof AgentProblem
               ? error.message
               : "This machine couldn't list its updates. Try again later.",
         };
@@ -204,11 +204,11 @@ export function debianUpdater(options: DebianOptions = {}): SystemUpdater {
       const repaired = await patiently(repair, looking);
       if (repaired.code !== 0) throw installProblem(repaired);
       const problem = await refresh({ ...looking, timeoutMs: 10 * minute });
-      if (problem === busy) throw new HelperProblem(busy);
+      if (problem === busy) throw new AgentProblem(busy);
 
       // One source that is gone for good shouldn't keep the updates of all others away.
       const items = await waiting();
-      if (idOf(items) !== seen) throw new HelperProblem(otherUpdates);
+      if (idOf(items) !== seen) throw new AgentProblem(otherUpdates);
       if (items.length === 0) return;
       const updates = `${items.length} ${items.length === 1 ? "update" : "updates"}`;
 
@@ -221,7 +221,7 @@ export function debianUpdater(options: DebianOptions = {}): SystemUpdater {
 
       // The download takes a while, and another program may have asked the sources meanwhile. "--no-download"
       // would settle that too, but apt then fails on sources that are a folder of this machine.
-      if (idOf(await waiting()) !== seen) throw new HelperProblem(otherUpdates);
+      if (idOf(await waiting()) !== seen) throw new AgentProblem(otherUpdates);
       const installed = await patiently(
         [
           "apt-get",
@@ -239,7 +239,7 @@ export function debianUpdater(options: DebianOptions = {}): SystemUpdater {
       const agreed = new Set(items.map(pairOf));
       const left = (await waiting()).filter((item) => agreed.has(pairOf(item)));
       if (left.length > 0) {
-        throw new HelperProblem(
+        throw new AgentProblem(
           `${left.length} of ${updates} didn't get installed, for example ${shorten(left[0]!.name, 100)}. Try again.`,
         );
       }
@@ -437,22 +437,22 @@ const listProblem = (answer: Answer) =>
 const writeDown = ({ out, error }: Answer) =>
   console.error(`${shorten(error, 8000)}\n${out.slice(-8000)}`);
 
-function downloadProblem(answer: Answer): HelperProblem {
+function downloadProblem(answer: Answer): AgentProblem {
   writeDown(answer);
-  if (isFull(answer)) return new HelperProblem(full);
-  if (isOffline(answer)) return new HelperProblem(offline);
-  return new HelperProblem(
+  if (isFull(answer)) return new AgentProblem(full);
+  if (isOffline(answer)) return new AgentProblem(offline);
+  return new AgentProblem(
     `The updates couldn't be downloaded. Look for updates again, and then try again.${complaint(answer)}`,
   );
 }
 
-function installProblem(answer: Answer): HelperProblem {
+function installProblem(answer: Answer): AgentProblem {
   writeDown(answer);
-  if (isFull(answer)) return new HelperProblem(full);
+  if (isFull(answer)) return new AgentProblem(full);
   const failed = wordsOf(answer).match(
     /Errors were encountered while processing:\s+(\S+)/,
   )?.[1];
-  return new HelperProblem(
+  return new AgentProblem(
     failed
       ? `${shorten(failed.replace(/^.*\/|_.*$/g, ""), 100)} couldn't be installed. Run "sudo dpkg --configure -a" on this machine to see why.`
       : `The updates couldn't be installed. Run "sudo apt upgrade" on this machine to see why.${complaint(answer)}`,

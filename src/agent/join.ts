@@ -5,7 +5,7 @@ import {
   parseDenMessage,
 } from "./protocol.ts";
 import type { State, Store } from "./store.ts";
-import { HelperProblem } from "./system.ts";
+import { AgentProblem } from "./system.ts";
 
 /** The command was wrong. */
 export class Usage extends Error {}
@@ -79,7 +79,7 @@ export async function join(
     });
   } catch (error) {
     if (error instanceof LineProblem && error.refused) {
-      throw new HelperProblem(`The den refused this machine: ${error.message}`);
+      throw new AgentProblem(`The den refused this machine: ${error.message}`);
     }
     throw error;
   }
@@ -105,9 +105,9 @@ export async function join(
   console.log("Joined. Waiting for the den to prepare this machine.");
   const answer = await Promise.race([
     joined.promise,
-    line.closed.then((reason) => new HelperProblem(reason)),
+    line.closed.then((reason) => new AgentProblem(reason)),
     Bun.sleep(patienceMs).then(
-      () => new HelperProblem("The den took too long."),
+      () => new AgentProblem("The den took too long."),
     ),
   ]);
   // The service may only connect afterwards, because the den accepts one line for each machine.
@@ -119,7 +119,7 @@ export async function join(
     console.error(problem);
   };
   const again = "Run the same command again within 30 minutes.";
-  if (answer instanceof HelperProblem) {
+  if (answer instanceof AgentProblem) {
     failed(`${answer.message} Apps can't run here yet. ${again}`);
   } else if (answer.access) {
     console.log("Starting Periphery");
@@ -128,7 +128,7 @@ export async function join(
       await periphery.start(answer.access);
     } catch (error) {
       const reason =
-        error instanceof HelperProblem ? error.message : String(error);
+        error instanceof AgentProblem ? error.message : String(error);
       failed(
         `Couldn't start Periphery, so apps can't run here yet: ${reason}\n${again}`,
       );

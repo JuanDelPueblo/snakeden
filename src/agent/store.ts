@@ -25,7 +25,7 @@ import {
   text,
   whole,
 } from "./shape.ts";
-import { HelperProblem } from "./system.ts";
+import { AgentProblem } from "./system.ts";
 
 export const dataFolder = "/var/lib/snakeden";
 const keptJobs = 20;
@@ -72,7 +72,7 @@ export class Store {
       readJson(this.statePath, parseState) ??
       readJson(this.copyPath, parseState);
     if (!state && (existsSync(this.statePath) || existsSync(this.copyPath))) {
-      throw new HelperProblem(
+      throw new AgentProblem(
         `The keys in ${this.statePath} are damaged. Add this machine again in SnakeDen, and run the new command here.`,
       );
     }

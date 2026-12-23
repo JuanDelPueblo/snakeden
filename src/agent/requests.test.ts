@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Job, Request } from "./protocol.ts";
 import { type Machine, Requests, runJob } from "./requests.ts";
 import { JobStore } from "./store.ts";
-import { HelperProblem, type SystemUpdater } from "./system.ts";
+import { AgentProblem, type SystemUpdater } from "./system.ts";
 import { until } from "./test-den.ts";
 
 const bootId = "11111111-1111-4111-8111-111111111111";
@@ -203,7 +203,7 @@ test("confirms that it leaves when Periphery is gone, and before the rest", asyn
 
 test("stays when Periphery can't be removed, and says why", async () => {
   machine.removePeriphery = async () => {
-    throw new HelperProblem("Couldn't stop Periphery.");
+    throw new AgentProblem("Couldn't stop Periphery.");
   };
   const { requests, last } = service();
   await requests.receive("bye", { kind: "leave" }, fresh);
@@ -230,7 +230,7 @@ test("a job whose process is gone has failed", async () => {
 test("passes on why it failed, but no details of a surprise", async () => {
   const error = spyOn(console, "error").mockImplementation(() => {});
   updater.install = async () => {
-    throw new HelperProblem("The disk is full.");
+    throw new AgentProblem("The disk is full.");
   };
   jobs.add("one", updates, false);
   expect(await runJob("one", { jobs, machine })).toBe(false);

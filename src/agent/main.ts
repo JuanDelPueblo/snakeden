@@ -46,7 +46,7 @@ import {
   writeStatus,
 } from "./service.ts";
 import { addressesOf, JobStore, Store } from "./store.ts";
-import { HelperProblem, type SystemUpdater } from "./system.ts";
+import { AgentProblem, type SystemUpdater } from "./system.ts";
 import { chooseUpdater } from "./updater.ts";
 
 // Without a command and a terminal, it runs as the service. The unit in an image of a system starts it so.
@@ -85,7 +85,7 @@ const machine: Machine = {
   restart: restartMachine,
   async replaceProgram(program, step) {
     const state = store.read();
-    if (!state) throw new HelperProblem("This machine hasn't joined a den.");
+    if (!state) throw new AgentProblem("This machine hasn't joined a den.");
     const options = {
       path: programPath,
       addresses: addressesOf(state),
@@ -156,7 +156,7 @@ async function runService(): Promise<number> {
       async testDisk(id, length) {
         const disk = disks.get(id);
         if (!disk) {
-          throw new HelperProblem("This disk isn't in the machine anymore.");
+          throw new AgentProblem("This disk isn't in the machine anymore.");
         }
         await reporter.startDiskTest(disk.id, length);
       },
@@ -175,7 +175,7 @@ async function runService(): Promise<number> {
     await watching;
     return 0;
   } catch (error) {
-    if (!(error instanceof HelperProblem)) throw error;
+    if (!(error instanceof AgentProblem)) throw error;
     console.error(error.message);
     return cannotRun;
   }
@@ -203,7 +203,7 @@ async function waitForNoUpdate(): Promise<void> {
   for (const { id, kind, status } of jobs.list()) {
     if (kind !== "update-periphery" || status !== "running") continue;
     if (await jobRunner.isRunning(id)) {
-      throw new HelperProblem(
+      throw new AgentProblem(
         "Periphery is being updated. Run this again in a few minutes.",
       );
     }
@@ -227,7 +227,7 @@ async function finishUpdate(version: number): Promise<number> {
 
 async function joinHere(address: string, secret: string): Promise<number> {
   if (!hasSystemd()) {
-    throw new HelperProblem("This machine doesn't run systemd.");
+    throw new AgentProblem("This machine doesn't run systemd.");
   }
   await waitForNoUpdate();
   // It says so when it doesn't know the system, before the key is used.
@@ -264,7 +264,7 @@ async function changeAddress(address: string): Promise<number> {
     );
   }
   const state = store.read();
-  if (!state) throw new HelperProblem("This machine hasn't joined a den.");
+  if (!state) throw new AgentProblem("This machine hasn't joined a den.");
   const before = state.addresses.find((one) => one !== given);
   store.save({
     ...state,
@@ -328,16 +328,14 @@ async function main([
     throw new Usage(usage);
   }
   if (!architecture) {
-    throw new HelperProblem("This program doesn't know this processor.");
+    throw new AgentProblem("This program doesn't know this processor.");
   }
   if (command === "version") {
     console.log(versionLine(helperVersion, architecture));
     return 0;
   }
   if (process.getuid?.() !== 0) {
-    throw new HelperProblem(
-      `Run this as root: sudo snakeden-helper ${command}`,
-    );
+    throw new AgentProblem(`Run this as root: sudo snakeden-helper ${command}`);
   }
   switch (command) {
     case "run":
@@ -374,6 +372,6 @@ try {
     console.error(error.message);
     process.exit(2);
   }
-  console.error(error instanceof HelperProblem ? error.message : error);
+  console.error(error instanceof AgentProblem ? error.message : error);
   process.exit(1);
 }

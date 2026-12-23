@@ -16,7 +16,7 @@ import { join } from "node:path";
 import type { KomodoAccess } from "./protocol.ts";
 import { run as runBriefly } from "./run.ts";
 import { writeSafely } from "./store.ts";
-import { HelperProblem, type Step } from "./system.ts";
+import { AgentProblem, type Step } from "./system.ts";
 import { isOlder, plainVersion } from "./versions.ts";
 
 /** What this file needs from the machine. Only tests change it. */
@@ -134,7 +134,7 @@ export async function startPeriphery(
   place = machine,
 ): Promise<void> {
   const problem = await appsProblem(place);
-  if (problem) throw new HelperProblem(problem);
+  if (problem) throw new AgentProblem(problem);
 
   const { core } = filesIn(place);
   writeSafely(
@@ -244,7 +244,7 @@ export async function updatePeriphery(
   const own = await peripheryVersion(place);
   const access = own && (await accessOf(place));
   if (!access) {
-    throw new HelperProblem("SnakeDen didn't set up Komodo on this machine.");
+    throw new AgentProblem("SnakeDen didn't set up Komodo on this machine.");
   }
   step("Asking Komodo for its version");
   const version = await askCore(access.coreUrl);
@@ -256,7 +256,7 @@ export async function updatePeriphery(
       await download(version);
     } catch (error) {
       console.error(error);
-      throw new HelperProblem(
+      throw new AgentProblem(
         "Couldn't download the new version. Check the internet connection of this machine.",
       );
     }
@@ -278,7 +278,7 @@ export async function updatePeriphery(
     console.error("The new Periphery didn't connect:", error);
     if (!(await keepNew(place))) {
       await goBack(place);
-      throw new HelperProblem(
+      throw new AgentProblem(
         "The new version couldn't connect to Komodo, so the old one is back.",
       );
     }
@@ -324,7 +324,7 @@ async function goBack(place: Place): Promise<void> {
   const old = beforeOf(place);
   // The new one may have changed its key.
   const kept = readFileSync(before, "utf8");
-  if (!kept) throw new HelperProblem("The copy of the key is empty.");
+  if (!kept) throw new AgentProblem("The copy of the key is empty.");
   await removeContainer(place);
   writeSafely(key, kept);
   needed(
@@ -387,7 +387,7 @@ async function askCore(coreUrl: string): Promise<string> {
   } catch (error) {
     console.error("Komodo didn't say its version:", error);
   }
-  throw new HelperProblem(
+  throw new AgentProblem(
     `Komodo doesn't tell its version at ${coreUrl}. Check that this machine can reach it.`,
   );
 }
@@ -400,7 +400,7 @@ export async function removePeriphery(place = machine): Promise<void> {
       .ok;
     // It gets this file when it starts, so without it there is nothing to remove.
     if (!answers && existsSync(core)) {
-      throw new HelperProblem(
+      throw new AgentProblem(
         "Periphery can't be removed while Docker is stopped, so start Docker and try again.",
       );
     }
@@ -491,7 +491,7 @@ async function waitUntilConnected(
     // It goes on trying, but one that already says what is wrong rarely gets further.
     const patience = reason ? patienceMs / 6 : patienceMs;
     if (performance.now() - start > patience) {
-      throw new HelperProblem(
+      throw new AgentProblem(
         `Periphery can't connect to Komodo at ${coreUrl}. ${reason ? `It says: ${reason}` : `See "docker logs ${container}".`}`,
       );
     }
@@ -527,5 +527,5 @@ function needed({ ok, out, error }: Result, problem: string): string {
   if (ok) return out;
   // Docker's last line can be a hint about its help.
   const reason = error.split("\n").find((line) => line.trim()) ?? "";
-  throw new HelperProblem(`${problem} ${reason}`.trim());
+  throw new AgentProblem(`${problem} ${reason}`.trim());
 }

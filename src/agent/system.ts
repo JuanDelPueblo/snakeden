@@ -4,13 +4,13 @@ import type { UpdatesReport } from "./protocol.ts";
 export type Step = (title: string) => void;
 
 /** An error whose message is written for the person who uses SnakeDen. */
-export class HelperProblem extends Error {
-  override name = "HelperProblem";
+export class AgentProblem extends Error {
+  override name = "AgentProblem";
 }
 
 /**
  * How the system of a machine is updated. Everything else in the helper works the same on all of them.
- * Each method that changes something throws a `HelperProblem` when it couldn't.
+ * Each method that changes something throws a `AgentProblem` when it couldn't.
  */
 export interface SystemUpdater {
   readonly kind: "packages" | "image";

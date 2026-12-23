@@ -6,7 +6,7 @@ import type { UpdatesReport } from "./protocol.ts";
 import { run as runProgram, type Run } from "./run.ts";
 import { flag, object, oneOf, optional, text } from "./shape.ts";
 import { shorten } from "./store.ts";
-import { HelperProblem, type SystemUpdater } from "./system.ts";
+import { AgentProblem, type SystemUpdater } from "./system.ts";
 
 const minute = 60_000;
 /** A whole system over a slow line. */
@@ -166,10 +166,10 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
     async install(seen, step) {
       step("Looking for updates");
       const problem = await refresh();
-      if (problem) throw new HelperProblem(problem);
+      if (problem) throw new AgentProblem(problem);
       const offered = waiting(await readHost(run));
       if ((offered ? idOf(offered.digest) : nothing.id) !== seen) {
-        throw new HelperProblem(
+        throw new AgentProblem(
           "There are other updates by now. Look at them and try again.",
         );
       }
@@ -180,13 +180,13 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
         timeoutMs: longestDownloadMs,
       });
       if (code !== 0) {
-        throw new HelperProblem(
+        throw new AgentProblem(
           problemOf(error, "The update couldn't be prepared."),
         );
       }
       const { staged } = (await readHost(run)).status;
       if (!staged?.image || staged.downloadOnly) {
-        throw new HelperProblem(
+        throw new AgentProblem(
           "The update was downloaded, but it isn't ready to start. Try again.",
         );
       }
@@ -194,7 +194,7 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
       look.write({ checkedAt });
       // bootc can't be told which one to take, and a newer one may have come out in these seconds.
       if (staged.image.imageDigest !== offered.digest) {
-        throw new HelperProblem(
+        throw new AgentProblem(
           "A newer update than the one you saw came out and is ready now. Restart this machine to use it.",
         );
       }
@@ -234,7 +234,7 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
       step("Preparing the previous system");
       const { rollback, rollbackQueued } = (await readHost(run)).status;
       if (!rollback?.image || idOf(rollback.image.imageDigest) !== seen) {
-        throw new HelperProblem(
+        throw new AgentProblem(
           "The previous system is another one by now. Look at it and try again.",
         );
       }
@@ -244,12 +244,12 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
         timeoutMs: 10 * minute,
       });
       if (code !== 0) {
-        throw new HelperProblem(
+        throw new AgentProblem(
           problemOf(error, "The previous system couldn't be prepared."),
         );
       }
       if (!(await readHost(run)).status.rollbackQueued) {
-        throw new HelperProblem(
+        throw new AgentProblem(
           "The previous system isn't ready to start. Try again.",
         );
       }

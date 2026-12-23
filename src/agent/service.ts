@@ -22,7 +22,7 @@ import type { JobRunner } from "./requests.ts";
 import { run } from "./run.ts";
 import { flag, object, optional, text, whole } from "./shape.ts";
 import { readJson, type Store, writeSafely } from "./store.ts";
-import { HelperProblem } from "./system.ts";
+import { AgentProblem } from "./system.ts";
 
 const unitFolder = "/etc/systemd/system";
 const service = "snakeden-helper.service";
@@ -245,7 +245,7 @@ export const trial: Trial = {
     const longest = performance.now() + trialMs * 2;
     while (await isRunning(trialService).catch(() => true)) {
       if (performance.now() > longest) {
-        throw new HelperProblem(
+        throw new AgentProblem(
           "Couldn't find out if the new version works. Restart this machine.",
         );
       }

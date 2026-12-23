@@ -23,7 +23,7 @@ import {
   welcomeText,
 } from "./seal.ts";
 import { addressesOf, type State, type Store } from "./store.ts";
-import { HelperProblem } from "./system.ts";
+import { AgentProblem } from "./system.ts";
 
 /** Checks an address of the den. Without TLS, only the same machine is allowed. */
 export function denAddress(value: string): string | undefined {
@@ -39,7 +39,7 @@ export function denAddress(value: string): string | undefined {
 }
 
 /** Why there is no connection. The message is for a terminal and for the log. */
-export class LineProblem extends HelperProblem {
+export class LineProblem extends AgentProblem {
   readonly refused: boolean;
   constructor(message: string, refused = false) {
     super(message);
@@ -291,7 +291,7 @@ export class Connection {
     let failures = 0;
     while (!signal.aborted) {
       const state = this.options.store.read();
-      if (!state) throw new HelperProblem("This machine hasn't joined a den.");
+      if (!state) throw new AgentProblem("This machine hasn't joined a den.");
       const found = await this.connect(state, signal);
       if (typeof found === "object") {
         if (await this.serve(found.line, found.address, signal)) failures = 0;

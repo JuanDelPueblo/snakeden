@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import type { DiskReport } from "./protocol.ts";
 import type { Run } from "./run.ts";
-import { HelperProblem } from "./system.ts";
+import { AgentProblem } from "./system.ts";
 
 /** An entry of `lsblk --json`. A partition or a volume is a child of what it is on. */
 type LsblkEntry = {
@@ -609,18 +609,18 @@ export function createDisks(options: DisksOptions) {
       return [...blocks.map(reportOf), ...gone];
     },
 
-    /** Throws a `HelperProblem` when the disk can't do it now. `id` is one that `read` gave. */
+    /** Throws a `AgentProblem` when the disk can't do it now. `id` is one that `read` gave. */
     async startTest(id: string, length: "short" | "long"): Promise<void> {
       const known = disks.get(id);
       // Linux may have given the name to another disk since then.
       const block = (await readBlocks(run)).find((one) => one.id === id);
       if (!known || !block) {
-        throw new HelperProblem("This disk isn't in the machine anymore.");
+        throw new AgentProblem("This disk isn't in the machine anymore.");
       }
       const facts = translateSmart(
         await ask(block, everything).catch((error: unknown) => {
           if (isMissing(error)) {
-            throw new HelperProblem(
+            throw new AgentProblem(
               "Install the package smartmontools on this machine first.",
             );
           }
@@ -628,16 +628,16 @@ export function createDisks(options: DisksOptions) {
         }),
       );
       if (!facts.canTest) {
-        throw new HelperProblem("This disk can't test itself.");
+        throw new AgentProblem("This disk can't test itself.");
       }
       if (isRunning(facts.selfTest)) {
-        throw new HelperProblem("This disk is already testing itself.");
+        throw new AgentProblem("This disk is already testing itself.");
       }
       const { smartctl } = await ask(block, ["-t", length]);
       // Only these flags say that the order wasn't given. The others are about the health.
       if ((smartctl?.exit_status ?? 1) & 7) {
         console.error("The self-test didn't start:", smartctl?.messages);
-        throw new HelperProblem(
+        throw new AgentProblem(
           "The disk didn't start the test. Try again later.",
         );
       }
