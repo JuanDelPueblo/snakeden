@@ -15,7 +15,7 @@ import { Memory } from "./machine/memory.ts";
 import { run } from "./run.ts";
 
 let root: string;
-let known: Known;
+let known: Known | undefined;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "changed-files-"));
   known = { apps: [], users: [], groups: [] };
@@ -67,7 +67,7 @@ test("finds what somebody has added, changed and removed", async () => {
 });
 
 test("leaves out what machines and SnakeDen write themselves", async () => {
-  known.apps = ["wiki"];
+  known!.apps = ["wiki"];
   const rule = "add rule inet snakeden allowed tcp dport 80 accept\n";
   const files = machine(
     { "samba/shares.conf": "# Nothing\n", "resolv.conf": "" },
@@ -101,7 +101,7 @@ test("names only the users, groups and mounts that nobody knows", async () => {
   new Memory(join(root, "machine")).agree(
     '[[group]]\nname = "family"\ngid = 1000\n[[user]]\nname = "sam"\nuid = 1000\ngroups = ["family"]\n',
   );
-  Object.assign(known, knownAccounts(join(root, "machine")));
+  Object.assign(known!, knownAccounts(join(root, "machine")));
   const passwd = "root:x:0:0:root:/root:/bin/bash\n";
   const base = {
     passwd: `${passwd}tailscale:x:990:990::/:/sbin/nologin\nsam:x:1000:1000:SnakeDen:/:/sbin/nologin\n`,
@@ -156,14 +156,23 @@ test("shows a difference only when it can't hold a secret", async () => {
   await expect(files.show(find("/etc/hosts").id)).rejects.toThrow("secret");
 });
 
+test("says nothing until it's known what SnakeDen has made", async () => {
+  known = undefined;
+  const files = machine({}, { hosts: "a\n" });
+  expect(await files.listSome()).toBeUndefined();
+  await expect(files.list()).rejects.toThrow("Try again in a moment.");
+  known = { apps: [], users: [], groups: [] };
+  expect((await files.listSome())?.files).toHaveLength(1);
+});
+
 test("the report gets some, and doesn't look each time", async () => {
   const many = Array.from({ length: 120 }, (_, i) => [`x/${i}`, "1"]);
   const files = machine({}, Object.fromEntries(many));
   const first = await files.listSome();
-  expect(first.isCut).toBe(true);
-  expect(first.files).toHaveLength(100);
+  expect(first!.isCut).toBe(true);
+  expect(first!.files).toHaveLength(100);
   rmSync(join(root, "etc/x"), { recursive: true });
-  expect(await files.listSome()).toEqual(first);
+  expect(await files.listSome()).toEqual(first!);
   await files.list();
   expect(await files.listSome()).toEqual({ files: [] });
 });

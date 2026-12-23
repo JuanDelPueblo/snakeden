@@ -85,7 +85,8 @@ export type ChangedFilesOptions = {
   run: Run;
   /** For a moment, for texts that are compared. */
   temporary: string;
-  known(): Promise<Known>;
+  /** Undefined for as long as nobody can tell, right after the start. */
+  known(): Promise<Known | undefined>;
   /** Tests have their own. */
   root?: string;
   now?: () => number;
@@ -104,10 +105,13 @@ export class ChangedFiles {
     this.before = join(root, "usr/etc");
   }
 
-  /** For the report. */
-  async listSome(): Promise<Files> {
+  /** For the report. Undefined while it isn't known what SnakeDen itself has made. */
+  async listSome(): Promise<Files | undefined> {
     const { now = () => performance.now() } = this.options;
-    if (!this.found || now() - this.found.at >= freshMs) await this.list();
+    if (!this.found || now() - this.found.at >= freshMs) {
+      if (!(await this.options.known())) return undefined;
+      await this.list();
+    }
     const { files } = this.found!;
     return {
       files: files.slice(0, mostFiles),
@@ -122,6 +126,11 @@ export class ChangedFiles {
       this.compare(),
       this.options.known(),
     ]);
+    if (!known) {
+      throw new AgentProblem(
+        "SnakeDen has just started on this machine. Try again in a moment.",
+      );
+    }
     const files: ChangedFile[] = [];
     for (const { path, kind } of differing) {
       if (quiet.some((one) => one.test(path)) || path.length > 250) continue;

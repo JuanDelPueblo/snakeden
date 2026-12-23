@@ -164,21 +164,24 @@ export async function runAgent(
     tell: (state) => connection.send({ type: "backups", backups: state }),
     disksMs: options.timing?.disksMs,
   });
+  let isReady = false;
+  /** Whatever was interrupted is over. */
+  let isSettled = false;
   const downloads = new Downloads(machine.updater);
   const changedFiles = options.makeChangedFiles({
     ...{ run, temporary: runtimeFolder },
-    known: async () => ({
-      apps: (await apps.list()).map(({ id }) => id),
-      ...knownAccounts(join(folder, "machine")),
-    }),
+    known: async () =>
+      isSettled
+        ? {
+            apps: (await apps.list()).map(({ id }) => id),
+            ...knownAccounts(join(folder, "machine")),
+          }
+        : undefined,
   });
   async function tellBackups(isNewLine = false) {
     if (!isSettled) return;
     await backups.tellNow(isNewLine).catch(report("tell about the backups"));
   }
-  let isReady = false;
-  /** Whatever was interrupted is over. */
-  let isSettled = false;
   async function tellMachine(isNewLine = false) {
     // Before the end of `recover`, half of it is still missing.
     if (!isReady) return;
@@ -243,6 +246,8 @@ export async function runAgent(
     await backups.recover().catch(report("clear away old backups"));
     isSettled = true;
     await requests.settle();
+    // The first one couldn't tell yet what somebody else has changed here.
+    void connection.sendReport(false).catch(report("report"));
     void backups.watch(signal).catch(report("look after the backups"));
     void own.watch(signal).catch(report("look after the machine"));
     void careForSystem(
