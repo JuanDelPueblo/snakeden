@@ -291,7 +291,10 @@ export function readMachine(text: string, report: Report): Machine {
     const users = table.need("users", table.texts("users", accounts))!;
     const writable = table.isList("writable")
       ? table.texts("writable", accounts)
-      : (table.boolean("writable") ?? false);
+      : (table.boolean(
+          "writable",
+          'true, false or a list of users, such as ["sam"]',
+        ) ?? false);
     const stranger =
       typeof writable !== "boolean" &&
       writable.find((user) => !users.includes(user));

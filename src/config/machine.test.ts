@@ -144,7 +144,7 @@ test.each([
   ['"tank/vms/dev"', '"tank"', "Write a ZFS volume with its pool"],
   ["cpus = 4", 'cpus = "4"', '"cpus" has to be a whole number'],
   ["writable = true", 'writable = ["max"]', 'and "users" doesn\'t'],
-  ["writable = true", 'writable = "sam"', "true or false"],
+  ["writable = true", 'writable = "sam"', "true, false or a list of users"],
   ["writable = true", "writeable = true", '"writeable" isn\'t a setting'],
   ['"br0"', '"br-lan"', '"bridge" isn\'t right'],
   ['"br0"', '"docker0"', '"bridge" isn\'t right'],

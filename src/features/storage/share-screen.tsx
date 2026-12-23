@@ -273,7 +273,7 @@ function Form({
               )}
             </Field>
             <SwitchField
-              label="It can change files"
+              label="Allow changes"
               checked={isWritable}
               onChange={(next) => {
                 setIsWritable(next);

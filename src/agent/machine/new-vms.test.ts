@@ -144,6 +144,16 @@ test("a disk with a size in GiB keeps every byte, until it grows in GB", async (
   expect(disk.size).toBeWithin(35e9, 35e9 + 2 ** 20);
 });
 
+test("the sentence about a disk that is too large never contradicts itself", async () => {
+  await apply();
+  // 15.03 GB
+  machine.datasets.get("tank/vms/dev")!.size = 14 * 2 ** 30;
+  machine.toml = machine.toml.replace("32GB", "15GB");
+  expect((await settings().look()).problems[0]?.text).toContain(
+    'Its disk has 15.1 GB, and a disk can\'t get smaller. Write "16GB" or more',
+  );
+});
+
 test("a disk that somebody else has made to the byte stays as it is", async () => {
   await apply();
   const disk = machine.datasets.get("tank/vms/dev")!;

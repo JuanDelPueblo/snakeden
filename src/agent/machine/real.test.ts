@@ -367,6 +367,40 @@ ${["private dir", "state directory", "cache directory", "lock directory", "pid d
     expect(await canWrite(theirs, "five.txt")).toBe(false);
   });
 
+  test("somebody who lost the share loses the open one too, when Samba doesn't hear of that at first", async () => {
+    const theirs = `${other}%${machine.secrets.SHARE_PASSWORD_SDOTHER}`;
+    await apply(`${base}${share("Photos", both)}`);
+    const note = join(machine.folder, "note.txt");
+    const [isOpen, isGone] = ["late-open", "late-gone"].map((name) =>
+      join(machine.folder, name),
+    );
+    const script = join(machine.folder, "late.sh");
+    writeFileSync(
+      script,
+      `touch ${isOpen}; while ! [ -e ${isGone} ]; do sleep 0.1; done`,
+    );
+    const using = run(
+      ["smbclient", "//127.0.0.1/Photos", "-p", String(port), "-U", theirs],
+      { input: `ls\n!sh ${script}\nput ${note} late.txt\n`, timeoutMs: 30_000 },
+    );
+    await until("the list", () => existsSync(isOpen!));
+
+    machine.toml = `${base}${share("Photos", `users = ["${user}"]\nwritable = true`)}`;
+    const failing = machine.settings({
+      run: async (command, options) =>
+        command.includes("reload")
+          ? { code: 1, out: "", error: "It doesn't work." }
+          : await realRun(command, options),
+    });
+    const { failed } = await failing.apply((await failing.look()).id);
+    expect(failed.map(({ topic }) => topic)).toContain("shares");
+    // The agent does this by itself every few minutes.
+    expect((await settings().repair()).failed).toEqual([]);
+    writeFileSync(isGone!, "");
+    expect((await using).out).toMatch(/NETWORK_NAME_DELETED|CONNECTION_/);
+    expect(existsSync(join(place, "photos/late.txt"))).toBe(false);
+  });
+
   test("Samba's own check refuses what it doesn't understand", async () => {
     const main = readFileSync(conf, "utf8");
     writeFileSync(conf, main.replace("map to guest", "map to gest"));

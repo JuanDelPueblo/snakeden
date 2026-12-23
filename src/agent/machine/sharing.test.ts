@@ -105,6 +105,86 @@ test("each person can write or only read, and whoever has other rights opens the
   expect(machine.closed).toEqual(["Photos for 31"]);
 });
 
+const withAda = (users: string, more = "", name = "Photos") =>
+  `${base.replace("[[user]]", '[[user]]\nname = "ada"\nuid = 1002\ngroups = ["family"]\n\n[[user]]')}${network}
+[[share]]
+name = "${name}"
+path = "/mnt/tank/photos/all"
+users = ${users}
+writable = true
+${more}`;
+const second = `[[share]]
+name = "Second"
+path = "/mnt/tank/photos"
+users = ["ada"]
+`;
+
+test.each([
+  ["Samba doesn't read the new file", "systemctl reload"],
+  ["Samba doesn't close it", "smbcontrol 32"],
+  ["nobody can be told", "smbcontrol smbd"],
+])(
+  "somebody who lost a share loses it at the next try, when at first %s",
+  async (_, broken) => {
+    machine.secrets = { ...machine.secrets, SHARE_PASSWORD_ADA: "other" };
+    await apply(withAda('["sam", "ada"]', second));
+    machine.sharesOpen.set("31", "sam").set("32", "ada");
+    const isClosed = (name: string) =>
+      machine.closed.includes(`${name} for smbd`) ||
+      machine.closed.includes(`${name} for 32`);
+
+    for (const next of ["apply", "repair", "recover"] as const) {
+      machine.toml = withAda('["sam", "ada"]', second);
+      await apply(machine.toml);
+      // Both a share that changes and one that goes away.
+      machine.toml = withAda('["sam"]');
+      machine.closed = [];
+      machine.broken.set(broken, "It doesn't work.");
+      const one = machine.settings();
+      const { failed } = await one.apply((await one.look()).id);
+      expect(failed.map(({ topic }) => topic)).toEqual(["shares"]);
+      // It doesn't count as done for as long as it doesn't work.
+      const { changes } = await machine.settings().look();
+      expect(changes.map(({ topic }) => topic)).toEqual(["shares"]);
+
+      machine.broken.clear();
+      machine.closed = [];
+      // The agent has begun anew in between.
+      const again = machine.settings();
+      const result = await (next === "apply"
+        ? again.apply((await again.look()).id)
+        : again[next]());
+      expect(result.failed).toEqual([]);
+      expect([isClosed("Photos"), isClosed("Second")]).toEqual([true, true]);
+      expect((await machine.settings().look()).changes).toEqual([]);
+    }
+  },
+);
+
+test("a process of Samba that has ended in the meantime keeps nothing open", async () => {
+  machine.secrets = { ...machine.secrets, SHARE_PASSWORD_ADA: "other" };
+  await apply(withAda('["sam", "ada"]'));
+  machine.sharesOpen.set("32", "ada");
+  machine.broken.set("smbcontrol 32", "Can't find pid for destination '32'");
+  const { run } = machine;
+  machine.run = async (command, options) => {
+    const reply = await run(command, options);
+    if (command[1] === "32") machine.sharesOpen.delete("32");
+    return reply;
+  };
+  await apply(withAda('["sam"]'));
+});
+
+test("a share without users is written as before", async () => {
+  await apply(withAda("[]"));
+  expect(machine.file("etc/samba/shares.conf")).toContain(
+    "  valid users = nobody\n  read only = no\n",
+  );
+  expect((await machine.settings().state()).shares).toMatchObject([
+    { writers: [], isWritable: false },
+  ]);
+});
+
 test("a share is open for whom it names, and without a network only over Tailscale", async () => {
   await apply(`${base}${share()}`);
   expect(ports()).toBeUndefined();

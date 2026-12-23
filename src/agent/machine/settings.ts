@@ -357,7 +357,7 @@ export function createMachineSettings(
         const writers = writersOf(share);
         return {
           ...{ name, path, users, writers },
-          isWritable: writers.length === users.length,
+          isWritable: users.length > 0 && writers.length === users.length,
           ...withProblem(path),
         };
       }),

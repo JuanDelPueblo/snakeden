@@ -27,4 +27,9 @@ export const gigabytes = (bytes: number) =>
 
 export const describeDiskSize = (bytes: number) => `${gigabytes(bytes)} GB`;
 
+/** The same, but never less than there is. For a sentence that says why a smaller number is too small. */
+export const describeLeastSize = (bytes: number) =>
+  // Less than a block of ZFS isn't worth a digit.
+  `${Math.ceil((bytes - 2 ** 20) / (gigabyte / 10)) / 10} GB`;
+
 export const fromGigabytes = (count: number) => count * gigabyte;

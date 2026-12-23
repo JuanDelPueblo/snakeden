@@ -121,12 +121,21 @@ test("a disk with 32 GiB is shown in GB, and other settings leave it alone", asy
     })(),
   ]);
   expect(sent.postDataJSON()).not.toHaveProperty("size");
-  await disk.fill("34");
-  const save = page.getByRole("button", { name: "Save settings" });
-  await save.click();
-  expect(
-    await disk.evaluate((one: HTMLInputElement) => one.validity.valid),
-  ).toBe(false);
+  // The arrows go to whole numbers.
+  await disk.press("ArrowUp");
+  await expect(disk).toHaveValue("35");
+  await disk.press("ArrowUp");
+  await expect(disk).toHaveValue("36");
+  // What the machine wouldn't take is said before anybody agrees to a restart.
+  for (const wrong of ["35.4", "34"]) {
+    await disk.fill(wrong);
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(disk).toBeFocused();
+    await expect(page.getByRole("alertdialog")).toBeHidden();
+  }
+  await disk.fill("35");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("Restart");
 });
 
 test("the console of a VM takes what somebody types", async ({ page }) => {

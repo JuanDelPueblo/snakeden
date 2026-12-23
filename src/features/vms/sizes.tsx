@@ -1,13 +1,15 @@
 import { Field } from "@/web/components/form.tsx";
 import { Input } from "@/web/components/ui/input.tsx";
 
+/** The name of the field, for a form that checks it itself. */
+export const diskField = "disk";
+
 /** How large a VM is. All values are texts, as somebody types them. */
 export function Sizes({
   cpus,
   memory,
   size,
   minSize,
-  sizeStep = 1,
   setCpus,
   setMemory,
   setSize,
@@ -18,8 +20,6 @@ export function Sizes({
   size?: string;
   /** A disk can't get smaller. */
   minSize: number;
-  /** "any" for one that has no whole number of GB now. */
-  sizeStep?: number | "any";
   setCpus: (value: string) => void;
   setMemory: (value: string) => void;
   setSize: (value: string) => void;
@@ -52,7 +52,8 @@ export function Sizes({
             <Input
               {...props}
               type="number"
-              {...{ required: true, min: minSize, max: 65_536, step: sizeStep }}
+              {...{ required: true, min: minSize, max: 65_536, step: 1 }}
+              name={diskField}
               value={size}
               onChange={({ target }) => setSize(target.value)}
             />

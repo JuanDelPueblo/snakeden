@@ -16,7 +16,7 @@ import { NotFoundScreen } from "@/web/not-found.tsx";
 import { vmPath } from "@/web/paths.ts";
 import { useChangeForm } from "@/web/use-change-form.ts";
 import { useLoaded } from "@/web/use-loaded.ts";
-import { Sizes } from "./sizes.tsx";
+import { diskField, Sizes } from "./sizes.tsx";
 import type { VmSettings } from "./vm-options.ts";
 
 export default function VmSettingsScreen() {
@@ -94,8 +94,16 @@ function Form({ vm: { id, name, state }, now }: { vm: Vm; now: VmSettings }) {
       ...(isOtherSize && { size: Number(size) }),
       ...(now.iso && !hasIso && { withoutIso: true }),
     });
-  function ask(event: SubmitEvent) {
+  function ask(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    // A disk with 34.4 GB may stay as it is, although nobody could write that number.
+    const wrong = [...event.currentTarget.elements].find(
+      (one): one is HTMLInputElement =>
+        one instanceof HTMLInputElement &&
+        !one.validity.valid &&
+        (one.name !== diskField || isOtherSize),
+    );
+    if (wrong) return void wrong.reportValidity();
     if (!needsRestart || state !== "running") return void save();
     confirm({
       title: `Restart ${name} to change it?`,
@@ -105,13 +113,13 @@ function Form({ vm: { id, name, state }, now }: { vm: Vm; now: VmSettings }) {
   }
 
   return (
-    <form onSubmit={ask} className="flex flex-col gap-4">
+    <form noValidate onSubmit={ask} className="flex flex-col gap-4">
       <Card className="flex flex-col gap-5 p-4">
         <Sizes
           {...{ cpus, memory, setCpus, setMemory, setSize }}
           {...(canGrow && { size })}
-          minSize={nowSize ?? 1}
-          {...(!Number.isInteger(nowSize) && { sizeStep: "any" })}
+          // The next whole number, which the arrows of the field also go to.
+          minSize={Math.ceil(nowSize ?? 1)}
         />
         {canGrow && (
           <p className="-mt-3 text-muted-foreground">

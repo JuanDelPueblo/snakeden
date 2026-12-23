@@ -13,6 +13,7 @@ import { finished } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   describeDiskSize,
+  describeLeastSize,
   diskSizeText,
   wholeGigabytes,
 } from "../../config/disk-size.ts";
@@ -88,7 +89,7 @@ export async function lookAtDisk(
     return now < size
       ? { work: { kind: "grow", to: disk, size } }
       : {
-          problem: `Its disk has ${describeDiskSize(now)}, and a disk can't get smaller. Write "${sizeToKeep(now)}" or more in "size".`,
+          problem: `Its disk has ${describeLeastSize(now)}, and a disk can't get smaller. Write "${sizeToKeep(now)}" or more in "size".`,
         };
   }
   const poolName = disk.split("/")[0]!;

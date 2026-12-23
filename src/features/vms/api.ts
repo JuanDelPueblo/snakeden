@@ -23,7 +23,7 @@ import {
   type VmChange,
 } from "../../config/change-machine.ts";
 import {
-  describeDiskSize,
+  describeLeastSize,
   fromGigabytes,
   wholeGigabytes,
 } from "../../config/disk-size.ts";
@@ -229,7 +229,7 @@ export const vmsApi =
             before.machine.vms.find((one) => one.name === name)?.size;
           if (size && change.size !== undefined && change.size < size) {
             throw new Problem(
-              `Its disk has ${describeDiskSize(size)}, and a disk can't get smaller.`,
+              `Its disk has ${describeLeastSize(size)}, and a disk can't get smaller.`,
               400,
             );
           }
