@@ -1,5 +1,6 @@
 import type { Machine } from "../../config/machine.ts";
 import { describeSchedule } from "../../config/schedule-words.ts";
+import { copyProperty } from "../backups/vm-copies.ts";
 import type { Run } from "../run.ts";
 import type { Dataset } from "./datasets.ts";
 import type { Memory } from "./memory.ts";
@@ -112,14 +113,37 @@ export async function takeSnapshots(
   }
 }
 
-async function take(entry: Entry, run: Run, at: Date): Promise<void> {
+/**
+ * What one snapshot of an entry covers. The copy of a VM's disk is left out, because the next copy would
+ * no longer fit onto it.
+ */
+async function coveredBy(entry: Entry, run: Run): Promise<string[]> {
   const { dataset, withChildren } = entry;
+  if (!withChildren) return [dataset];
+  const out = await must(
+    run,
+    [
+      ...["zfs", "get", "-H", "-r", "-t", "filesystem,volume"],
+      ...["-o", "name,value", copyProperty, dataset],
+    ],
+    `Couldn't look for the folders in ${dataset}.`,
+  );
+  return lines(out).flatMap((line) => {
+    const [name = "", copyOf] = line.split("\t");
+    return copyOf === "-" ? [name] : [];
+  });
+}
+
+async function take(entry: Entry, run: Run, at: Date): Promise<void> {
+  const { dataset } = entry;
+  const covered = await coveredBy(entry, run);
   // Two schedules of one dataset can be due at once, and a name exists only once.
   for (let second = 0; ; second++) {
     const name = nameAt(new Date(at.getTime() + second * 1000));
     const command = [
-      ...["zfs", "snapshot", ...(withChildren ? ["-r"] : [])],
-      ...["-o", `${property}=${ownerOf(entry)}`, `${dataset}@${name}`],
+      ...["zfs", "snapshot", "-o", `${property}=${ownerOf(entry)}`],
+      // ZFS takes all that are named together at the same moment.
+      ...covered.map((one) => `${one}@${name}`),
     ];
     try {
       await must(run, command, `Couldn't save the state of ${dataset}.`);

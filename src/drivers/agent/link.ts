@@ -173,6 +173,8 @@ export class Link {
       for (const report of [this.report, this.held]) {
         if (report) noteJob(report, job);
       }
+      // The first report names it too. Before that, nobody could see what it has done.
+      if (!this.isReady) return;
       // What a change has done must be on screen when it ends.
       if (job.status !== "running" && this.waiting.has(job.id) && this.held) {
         this.take(line, this.held);

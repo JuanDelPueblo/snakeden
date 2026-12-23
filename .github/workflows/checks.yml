@@ -40,6 +40,13 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bunx playwright install --with-deps chromium
       - run: bun run test:e2e
+      # Says what was on the page.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: failed-pages
+          path: test-results
+          retention-days: 7
 
   apps:
     name: Apps on a real Docker (${{ matrix.part }})
@@ -90,10 +97,15 @@ jobs:
         include:
           - part: life
             tests: real.test.ts docker.test.ts
-          - part: targets
+          - part: disks
+            tests: real-targets.test.ts real-oddities.test.ts
+            only: a disk|full target|one at a time|while a long|a small target
+          - part: other targets
             tests: real-targets.test.ts
+            only: ^(?!.*(a disk|full target|one at a time|while a long))
           - part: odd things
             tests: real-oddities.test.ts
+            only: ^odd things
           - part: kills between programs
             tests: real-interruption.test.ts
             only: before a program starts|of a restore

@@ -48,7 +48,8 @@ const runOnce = (
   stuck: Set<string>,
 ): ReturnType<Run> =>
   new Promise((resolve, reject) => {
-    const { timeoutMs = 60_000, environment, onLine, input, signal } = options;
+    const { timeoutMs = 60_000, environment, onLine } = options;
+    const { input, signal } = options;
     const [program = "", ...rest] = command;
     const about = options.about ?? command.join("\0");
     if (signal?.aborted) throw new Error(`${program} was stopped.`);
