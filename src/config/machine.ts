@@ -326,6 +326,9 @@ function readNetwork(table: Table): Machine["network"] {
 
 function readVm(table: Table): Machine["vms"][number] | undefined {
   const name = table.need("name", table.text("name", names));
+  if (name && /^\d+$/.test(name)) {
+    table.report("Incus doesn't take a name with digits only. Add a letter.");
+  }
   const cpus = table.need("cpus", table.number("cpus", amounts));
   const memory = table.need(
     "memory",

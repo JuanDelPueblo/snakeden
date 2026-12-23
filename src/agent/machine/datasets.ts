@@ -59,6 +59,24 @@ export async function readDatasets(run: Run): Promise<Dataset[]> {
 export const missingFolder = (path: string) =>
   `The folder ${path} doesn't exist.`;
 
+/**
+ * The names above a dataset that aren't there yet, the outermost first. ZFS could make them with "-p", but
+ * mounts them then: a new dataset "tank/vms" would lie on the folder /mnt/tank/vms, and hide its files.
+ */
+export function parentsToMake(
+  dataset: string,
+  known: Pick<Dataset, "name">[],
+): string[] {
+  const parts = dataset.split("/").slice(0, -1);
+  return parts
+    .map((_, index) => parts.slice(0, index + 1).join("/"))
+    .filter((name) => !known.some((one) => one.name === name));
+}
+/** It only holds others, and never has files of its own. */
+export const makeParent = (name: string) => [
+  ...["zfs", "create", "-o", "canmount=off", name],
+];
+
 /** The folders of machine.toml that can't be used now, with the reason. */
 export async function brokenFolders(
   folders: string[],
@@ -111,11 +129,28 @@ async function lookInside(
   if (real === undefined) {
     return error.includes("Not a directory")
       ? `${path} isn't a folder.`
-      : missingFolder(path);
+      : (await isBehindLink(path, base ?? mnt, run, mnt))
+        ? `The folder ${path} would be behind a link to another one. Name the real one.`
+        : missingFolder(path);
   }
   return real === `${base}${path.slice("/mnt".length)}`
     ? undefined
     : `The folder ${path} is a link to another one. Name the real one.`;
+}
+
+/** Whether a folder that isn't there yet would land somewhere else than its path says. */
+async function isBehindLink(
+  path: string,
+  base: string,
+  run: Run,
+  mnt: string,
+): Promise<boolean> {
+  const rest = path.slice("/mnt".length);
+  const command = ["realpath", "--canonicalize-missing", "--", mnt + rest];
+  const { code, out } = await run(command, { timeoutMs: 20_000 }).catch(() => ({
+    ...{ code: 1, out: "" },
+  }));
+  return code !== 0 || out.trim() !== base + rest;
 }
 
 /** The dataset that a folder belongs to. */

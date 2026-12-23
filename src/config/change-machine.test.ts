@@ -101,8 +101,8 @@ test("a share brings its new people, each with a number that is free", () => {
   const { shares, users } = machineOf(text);
   expect(shares[1]).toMatchObject({ name: "Photos", isWritable: true });
   expect(users.slice(1)).toEqual([
-    { name: "sam", uid: 3000, groups: ["family"] },
-    { name: "kim", uid: 3001, groups: ["family"] },
+    { name: "sam", uid: 20_000, groups: ["family"] },
+    { name: "kim", uid: 20_001, groups: ["family"] },
   ]);
   expect(mistakeOf(saveShare(base, { ...photos, name: "films" }))).not.toBe(
     "none",
@@ -122,7 +122,7 @@ test("a share brings its new people, each with a number that is free", () => {
   );
 
   const [first] = machineOf(textOf(saveShare("", photos))).groups;
-  expect(first).toEqual({ name: "shares", gid: 3000 });
+  expect(first).toEqual({ name: "shares", gid: 20_000 });
 });
 
 test("a folder for NFS is told apart by its client", () => {
@@ -145,6 +145,56 @@ test("a folder for NFS is told apart by its client", () => {
   ]);
   const left = textOf(removeShare(next, { ...nfs }));
   expect(machineOf(left).exports).toHaveLength(1);
+});
+
+test("a number that owns files already isn't given to a new person", () => {
+  const share = {
+    ...{ kind: "smb" as const, name: "Photos", path: "/mnt/tank/photos" },
+    ...{ users: ["sam"], isWritable: true },
+  };
+  const text = textOf(saveShare("", share, undefined, [20_000, 20_002]));
+  expect(machineOf(text).users[0]?.uid).toBe(20_001);
+});
+
+test("a folder is shared only once with the same address", () => {
+  const nfs = {
+    ...{ kind: "nfs" as const, path: "/mnt/tank/films", user: "ada" },
+    ...{ client: "192.0.2.20", isWritable: true },
+  };
+  const one = textOf(saveShare(base, nfs));
+  const twice = "This folder is shared with this address already.";
+  expect(mistakeOf(saveShare(one, { ...nfs, isWritable: false }))).toBe(twice);
+  const other = { ...nfs, client: "192.0.2.21" };
+  const both = textOf(saveShare(one, other));
+  expect(mistakeOf(saveShare(both, nfs, other))).toBe(twice);
+  expect(mistakeOf(saveShare(both, nfs, nfs))).toBe("none");
+});
+
+test("a comment about all shares stays when the first one goes", () => {
+  const second = `${base}
+[[share]]
+name = "Photos"
+path = "/mnt/tank/photos"
+users = ["ada"]
+`;
+  const text = textOf(removeShare(second, { name: "Films" }));
+  expect(text).toContain("# For the children\n");
+  expect(machineOf(text).shares.map(({ name }) => name)).toEqual(["Photos"]);
+});
+
+test("a VM that is still copied to another pool says what to do", () => {
+  const copied = `${textOf(addVm(base.replace('["tank"]', '["tank", "vault"]'), dev))}
+[[backup.vm]]
+name = "dev"
+to = "vault/vms"
+schedule = "0 1 * * *"
+`;
+  expect(mistakeOf(removeVm(copied, "dev"))).toStartWith(
+    "The disk of dev is still copied to vault/vms.",
+  );
+  expect(mistakeOf(addVm(base, { ...dev, name: "42" }))).toContain(
+    "Add a letter.",
+  );
 });
 
 test("what can't be changed safely stays", () => {

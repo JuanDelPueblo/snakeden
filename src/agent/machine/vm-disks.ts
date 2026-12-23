@@ -15,7 +15,12 @@ import { findImage, type VmImage } from "../../config/vm-images.ts";
 import type { Machine } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
 import type { Step } from "../system.ts";
-import { type Dataset, readDatasets } from "./datasets.ts";
+import {
+  type Dataset,
+  makeParent,
+  parentsToMake,
+  readDatasets,
+} from "./datasets.ts";
 import type { Paths } from "./files.ts";
 import { ask, must } from "./programs.ts";
 import { MachineProblem } from "./types.ts";
@@ -109,12 +114,12 @@ export const describeWork = (work: DiskWork | undefined): string[] => {
 /** Where a volume is on this machine, which is somewhere else in a test. */
 const placeOf = (volume: string, { dev }: Paths) => join(dev, "zvol", volume);
 
-/** `getImage` is only for tests. */
+/** Answers whether it has made a disk that wasn't there. `getImage` is only for tests. */
 export async function workOnDisk(
   work: DiskWork,
-  { run, paths, getImage = download }: DiskTools,
+  { run, paths, prepared, getImage = download }: DiskTools,
   step: Step,
-): Promise<void> {
+): Promise<boolean> {
   const { to } = work;
   if (work.kind === "grow") {
     await must(
@@ -122,22 +127,33 @@ export async function workOnDisk(
       ["zfs", "set", `volsize=${work.size}G`, to],
       `Couldn't make the disk ${to} larger.`,
     );
-    return;
+    return false;
   }
   const isThere = async (name: string) =>
     (await readDatasets(run)).some((one) => one.name === name);
-  if (await isThere(to)) return await waitFor(to, paths);
+  if (await isThere(to)) {
+    await waitFor(to, paths);
+    return false;
+  }
+  const makeParents = async () => {
+    for (const parent of parentsToMake(to, await readDatasets(run))) {
+      await must(run, makeParent(parent), `Couldn't make the disk ${to}.`);
+    }
+  };
   if (work.kind === "clone") {
+    await makeParents();
     await must(
       run,
-      ["zfs", "clone", "-p", work.from, to],
+      ["zfs", "clone", work.from, to],
       `Couldn't make the disk ${to}.`,
     );
-    return await waitFor(to, paths);
+    await waitFor(to, paths);
+    return true;
   }
 
   const image = findImage(work.image);
-  const file = image && (await getImage(image, paths, step));
+  const file =
+    image && (await (prepared?.get(image.id) ?? getImage(image, paths, step)));
   if (file) await checkSize(image, file, work.size, run);
   // Until everything is on it, it has another name, so that no VM ever starts from half of a system.
   const draft = `${to}-unfinished`;
@@ -153,38 +169,43 @@ export async function workOnDisk(
     await must(run, ["zfs", "destroy", draft], `Couldn't delete ${draft}.`);
   }
   step(`Making a disk with ${work.size} GiB`);
+  await makeParents();
   await must(
     run,
     [
-      ...["zfs", "create", "-p", "-o", `${unfinished}=yes`],
+      ...["zfs", "create", "-o", `${unfinished}=yes`],
       ...["-V", `${work.size}G`, draft],
     ],
     `Couldn't make a disk with ${work.size} GiB on ${to.split("/")[0]}.`,
   );
-  await waitFor(draft, paths);
-  if (file) {
-    step(`Writing ${image.name} to it`);
+  try {
+    await waitFor(draft, paths);
+    if (file) {
+      step(`Writing ${image.name} to it`);
+      await must(
+        run,
+        [
+          ...["qemu-img", "convert", "-n", "-f", "qcow2", "-O", "raw"],
+          ...[file, placeOf(draft, paths)],
+        ],
+        `Couldn't write ${image.name} to the disk.`,
+        { timeoutMs: hour },
+      );
+    }
     await must(
       run,
-      [
-        ...["qemu-img", "convert", "-n", "-f", "qcow2", "-O", "raw"],
-        ...[file, placeOf(draft, paths)],
-      ],
-      `Couldn't write ${image.name} to the disk.`,
-      { timeoutMs: hour },
+      ["zfs", "rename", draft, to],
+      `Couldn't name the disk ${to}.`,
     );
+  } catch (error) {
+    // It would only take space, and nobody would know what it is.
+    await ask(run, ["zfs", "destroy", draft]);
+    throw error;
   }
-  await must(
-    run,
-    ["zfs", "inherit", unfinished, draft],
-    `Couldn't make the disk ${to}.`,
-  );
-  await must(
-    run,
-    ["zfs", "rename", draft, to],
-    `Couldn't name the disk ${to}.`,
-  );
+  // It's complete, so without this nothing is wrong either.
+  await ask(run, ["zfs", "inherit", unfinished, to]);
   await waitFor(to, paths);
+  return true;
 }
 
 /** Before anything is made. The list of images only knows what they needed when it was written. */
@@ -210,7 +231,22 @@ export type DiskTools = {
   run: Run;
   paths: Paths;
   getImage?: (image: VmImage, paths: Paths, step: Step) => Promise<string>;
+  /** The images that `prepareDisk` has got, by their ids. */
+  prepared?: Map<string, Promise<string>>;
 };
+
+/** Gets what a new disk begins with, so that nothing has to wait for a slow download. */
+export async function prepareDisk(
+  work: DiskWork | undefined,
+  { paths, prepared, getImage = download }: DiskTools,
+  step: Step,
+): Promise<void> {
+  const image = work?.kind === "make" && findImage(work.image);
+  if (!image || !prepared || prepared.has(image.id)) return;
+  const getting = getImage(image, paths, step);
+  prepared.set(image.id, getting);
+  await getting.catch(() => {});
+}
 
 /** In bytes. */
 export async function sizeOf(

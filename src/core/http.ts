@@ -48,6 +48,9 @@ export function textField(body: Record<string, unknown>, name: string): string {
 /** When the session of a request ends. The den fills it in before a feature gets the request. */
 export const sessionEnds = new WeakMap<Request, number>();
 
+/** Which login a request belongs to. The den fills it in too. */
+export const logins = new WeakMap<Request, number>();
+
 /** Aborts when nobody may read on, for example because the key of the request was removed. */
 export const accessEnds = new WeakMap<Request, AbortSignal>();
 
@@ -133,17 +136,30 @@ export type SocketListener = {
   closed(): void;
 };
 
+const openLines = new Set<BrowserLine>();
+
+/** Whoever logs out doesn't leave a console open in another tab. */
+export function closeLinesOf(request: Request): void {
+  const login = logins.get(request);
+  if (login === undefined) return;
+  for (const line of [...openLines]) if (line.login === login) line.close();
+}
+
 /** What the den knows about such a line. */
 export class BrowserLine {
   private timer: Timer | undefined;
+  close = () => {};
 
   constructor(
     private readonly listener: SocketListener,
     private readonly endsAt: number,
+    readonly login?: number,
   ) {}
 
   open(socket: Bun.ServerWebSocket<unknown>): void {
     const close = () => socket.close();
+    this.close = close;
+    openLines.add(this);
     const leftMs = Math.min(longestStreamMs, this.endsAt - Date.now());
     this.timer = setTimeout(close, leftMs);
     this.listener.open((data) => socket.send(data), close);
@@ -156,6 +172,7 @@ export class BrowserLine {
 
   closed(): void {
     clearTimeout(this.timer);
+    openLines.delete(this);
     this.listener.closed();
   }
 }
@@ -180,7 +197,7 @@ export function acceptSocket(
       403,
     );
   }
-  const data = new BrowserLine(listener, endsAt);
+  const data = new BrowserLine(listener, endsAt, logins.get(request));
   const isOpen = (server as unknown as Server<BrowserLine>).upgrade(request, {
     data,
   });

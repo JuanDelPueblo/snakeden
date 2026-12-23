@@ -169,10 +169,16 @@ export const vmsApi =
                 }),
               },
               (progress) =>
-                settings.change(
+                settings.add(
                   (text) => addVm(text, vm),
                   `${title} to ${settings.name}`,
                   progress,
+                  // Nothing was ever on this disk that anybody could miss.
+                  () =>
+                    settings.driver.deleteVm(
+                      `${machineId}/${vm.name}`,
+                      ...([vm.disk, { step() {} }] as const),
+                    ),
                 ),
             ),
           );
@@ -246,7 +252,18 @@ export const vmsApi =
           const body = await readBody(request);
           const { entry: vm } = find(textField(body, "id"));
           const settings = new MachineSettings(state, vm.machineId);
-          const keepsDisk = body.keepDisk !== false;
+          // The one that the person has read. A file always stays.
+          const disk =
+            body.keepDisk === false ? textField(body, "disk") : undefined;
+          if (disk !== undefined && disk !== vm.disk) {
+            throw new Problem(
+              `${vm.name} has another disk by now. Look at it and try again.`,
+              409,
+            );
+          }
+          if (disk?.startsWith("/")) {
+            throw new Problem("Its disk is a file, and those stay.", 409);
+          }
           const name = nameOf(vm);
           orProblem(removeVm(await settings.read(), name));
           return Response.json(
@@ -265,7 +282,7 @@ export const vmsApi =
                   `Remove the VM ${vm.name} from ${settings.name}`,
                   isPart,
                 );
-                await settings.driver.deleteVm(vm.id, !keepsDisk, progress);
+                await settings.driver.deleteVm(vm.id, disk, progress);
               },
             ),
           );

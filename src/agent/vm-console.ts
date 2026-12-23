@@ -51,13 +51,14 @@ export class VmConsoles {
     const wish = { isWanted: true };
     this.opening.set(id, wish);
     try {
-      const { id: operation, metadata } = await open(vm, size);
-      if (!wish.isWanted) return;
+      // Incus has one line for each VM, and hands it to whoever comes last.
       for (const other of [...this.consoles.values()]) {
         if (other.vm === vm) {
           other.end("Somebody has opened this console somewhere else.");
         }
       }
+      const { id: operation, metadata } = await open(vm, size);
+      if (!wish.isWanted) return;
       const connect = (name: string) => {
         const secret = encodeURIComponent(metadata.fds[name] ?? "");
         const path = `/1.0/operations/${operation}/websocket?secret=${secret}`;

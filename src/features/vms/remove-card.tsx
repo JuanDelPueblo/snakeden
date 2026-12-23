@@ -1,5 +1,4 @@
 import { Trash2Icon } from "lucide-react";
-import { useState } from "react";
 import type { Vm } from "@/core/types.ts";
 import { send } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
@@ -8,52 +7,57 @@ import { SectionCard } from "@/web/components/section-card.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 
 export function RemoveCard({ vm, disabled }: { vm: Vm; disabled: boolean }) {
-  const { id, name } = vm;
-  function ask() {
-    let keepDisk = true;
+  const { id, name, disk = "", states = [] } = vm;
+  // SnakeDen never deletes a disk that is a file.
+  const isFile = disk === "" || disk.startsWith("/");
+  const withStates =
+    states.length === 0
+      ? ""
+      : `, with its ${states.length === 1 ? "earlier state" : `${states.length} earlier states`}`;
+
+  function ask(keepDisk: boolean) {
     confirm({
       title: `Remove ${name}?`,
-      details: <KeepDisk onChange={(next) => (keepDisk = next)} />,
-      action: "Remove VM",
+      ...(isFile
+        ? { ...(disk && { description: `Its disk ${disk} stays.` }) }
+        : {
+            details: (
+              <SwitchField
+                label="Keep its disk"
+                hint={
+                  keepDisk
+                    ? `${disk} stays${withStates}.`
+                    : `${disk} is deleted for good${withStates}.`
+                }
+                checked={keepDisk}
+                // The button has to say what happens, so this is another question.
+                onChange={ask}
+              />
+            ),
+          }),
+      action: keepDisk ? "Remove VM" : "Remove VM and disk",
       destructive: true,
-      run: () => send("/api/vms/remove", { id, keepDisk }),
+      run: () =>
+        send("/api/vms/remove", { id, keepDisk, ...(!keepDisk && { disk }) }),
     });
   }
+
   return (
     <SectionCard title="Remove">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <p className="min-w-0 grow basis-40 text-muted-foreground">
-          You choose if its disk stays.
+          {isFile ? "Its disk stays." : "You choose if its disk stays."}
         </p>
         <Button
           variant="outline"
           disabled={disabled}
           focusableWhenDisabled
-          onClick={ask}
+          onClick={() => ask(true)}
         >
           <Trash2Icon />
           Remove VM
         </Button>
       </div>
     </SectionCard>
-  );
-}
-
-function KeepDisk({ onChange }: { onChange: (keepDisk: boolean) => void }) {
-  const [keepDisk, setKeepDisk] = useState(true);
-  return (
-    <SwitchField
-      label="Keep its disk"
-      hint={
-        keepDisk
-          ? "It stays on its pool."
-          : "Everything on it is deleted for good."
-      }
-      checked={keepDisk}
-      onChange={(next) => {
-        setKeepDisk(next);
-        onChange(next);
-      }}
-    />
   );
 }

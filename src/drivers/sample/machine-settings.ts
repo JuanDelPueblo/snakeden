@@ -4,6 +4,7 @@ import {
   Problem,
   type Progress,
 } from "../../core/drivers.ts";
+import { contentId } from "../../core/content-id.ts";
 import type { Share, Vm } from "../../core/types.ts";
 import { read } from "../../config/change-machine.ts";
 import { findImage } from "../../config/vm-images.ts";
@@ -134,6 +135,7 @@ export function sampleMachine(
       const settings = {
         ...{ cpus: vm.cpus, memoryBytes: (vm.memory / 1024) * GiB },
         startsWithMachine: vm.autostart,
+        disk: vm.disk,
       };
       if (now) {
         const isDifferent =
@@ -241,6 +243,7 @@ export function sampleMachine(
           },
           { path: "/mnt/tank/isos/windows-11.iso", bytes: 6.2 * GiB },
         ],
+        owners: [0, 1101, 1102, 1103],
         disks: homelab.vms.map(({ id }) => `fast/vms/${id.split("/")[1]}`),
       };
     },
@@ -250,11 +253,16 @@ export function sampleMachine(
       const file = nameOf(machineId, "secrets.env");
       const own = values.map(({ name, value }) => [name, value]);
       const before = homelab.machineFiles.get(file);
-      return { file, text: seal(Object.fromEntries(own), before) };
+      return {
+        file,
+        seen: before === undefined ? "" : contentId(before),
+        text: seal(Object.fromEntries(own), before),
+      };
     },
 
     async changeMachine(_, save, progress) {
-      const text = await save();
+      const now = homelab.machineFiles.get(machineFile(home)) ?? "";
+      const text = await save(contentId(now));
       progress.step("Waiting until Home server has it");
       await wait(1200);
       await apply(text, progress);

@@ -125,6 +125,8 @@ export type Release = ReturnType<typeof release>;
 export const signedRelease = object({ release, signature });
 export type SignedRelease = ReturnType<typeof signedRelease>;
 
+/** The disk of a VM, such as "tank/vms/dev". */
+const volume = text(300, /^[a-z][\w.-]*(\/[\w.-]+)+$/i);
 const savedState = text(20, /^\d{8}T\d{6}Z$/);
 const consoleSize = { columns: whole(1, 1000), rows: whole(1, 1000) };
 /** In Base64, because a letter can come in two halves. */
@@ -217,11 +219,11 @@ const requests = {
     ...{ kind: oneOf("delete-vm-state"), vm: vmName, state: savedState },
   }),
   /**
-   * Deletes a VM that machine.toml doesn't have any more. Its disk goes only with `withDisk`, and the
-   * machine knows itself which one that was.
+   * Deletes a VM that machine.toml doesn't have any more. Its disk goes only when `disk` names it, which the
+   * person has read before. The machine refuses any other than the last one that this VM had.
    */
   "delete-vm": object({
-    ...{ kind: oneOf("delete-vm"), vm: vmName, withDisk: flag },
+    ...{ kind: oneOf("delete-vm"), vm: vmName, disk: optional(volume) },
   }),
   /** What there is on the pools. Answered with `places`. */
   "find-places": object({ kind: oneOf("find-places") }),
@@ -727,9 +729,11 @@ const ownState = object({
             at: date,
             isBeforeUndo: optional(oneOfTrue),
           }),
-          20,
+          100,
         ),
       ),
+      /** The path of a file, or the name of a volume. */
+      disk: optional(text(500)),
       problem: optional(words),
     }),
     100,
@@ -766,7 +770,11 @@ const agentMessages = {
     problem: optional(words),
   }),
   /** The whole `secrets.env` of the app with the new values. The den knows where that is. */
-  sealed: object({ type: oneOf("sealed"), id, text: exactly(200_000) }),
+  sealed: object({
+    ...{ type: oneOf("sealed"), id, text: exactly(200_000) },
+    /** What Git calls the file that they were put into. Missing when there was none. */
+    seen: optional(commit),
+  }),
   /** What the console of a VM shows, for the request `id`. */
   console: object({ type: oneOf("console"), id, data: consoleBytes }),
   "console-end": object({
@@ -780,6 +788,8 @@ const agentMessages = {
       folders: list(text(300), 1000),
       isos: list(object({ path: text(300), bytes }), 100),
       disks: list(text(300), 500),
+      /** The numbers of the users and groups that own something there. */
+      owners: list(whole(), 1000),
       isCut: optional(oneOfTrue),
     }),
   }),

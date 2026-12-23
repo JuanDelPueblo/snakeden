@@ -102,7 +102,7 @@ app_is_back 1
 say "Remove it"
 toml "$base"
 apply "Without the virtual machine"
-agent delete web disk > /dev/null
+agent delete web tank/vms/web > /dev/null
 [ -z "$(on incus list --format csv)" ] || fail "It is still there"
 if on 'zfs list -H -o name -r tank' | grep -q web; then fail "Its disk is still there"; fi
 result "It is gone, and its disk too" yes

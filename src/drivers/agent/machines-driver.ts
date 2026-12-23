@@ -154,24 +154,24 @@ export function agentMachine(
 
     async sealMachineSecrets(_, values) {
       const { commit } = await askGit();
-      const { text } = await link.ask(
+      const { text, seen = "" } = await link.ask(
         { kind: "seal-secrets", commit, values },
         "sealed",
         quick(`${machine} hasn't encrypted the password. Try again.`),
       );
-      return { file: inGit(place, secretsFile), text };
+      return { file: inGit(place, secretsFile), seen, text };
     },
 
-    async changeMachine(_, save, progress) {
+    async changeMachine(_, save, progress, isTakenBack) {
       requireSingle(link);
       const before = await askGit();
-      if (before.look.changes.length > 0) {
+      if (before.look.changes.length > 0 && !isTakenBack) {
         throw new Problem(
           `Other changes are waiting for ${machine}. Apply those first, under "Config changes".`,
           409,
         );
       }
-      const file = contentId(await save());
+      const file = contentId(await save(before.look.file!));
       progress.step(`Waiting until ${machine} has it`);
       const end = performance.now() + pace.arrivalMs;
       let now: typeof before;
@@ -188,20 +188,14 @@ export function agentMachine(
         await Bun.sleep(pace.askMs);
       }
       if (now.look.changes.length > 0) {
-        try {
-          await applyToMachine(link, pace, now.look.id, progress, false);
-        } catch (error) {
-          if (!(error instanceof Problem)) throw error;
-          throw new Problem(
-            `${error.message} The new settings are in Git. Try again under "Config changes".`,
-            error.status,
-          );
-        }
+        await applyToMachine(link, pace, now.look.id, progress, false);
       }
       const news = now.look.problems.filter(
         (one) => !before.look.problems.includes(one),
       );
-      if (news.length > 0) throw new Problem(news.join(" "), 409);
+      if (news.length > 0 && !isTakenBack) {
+        throw new Problem(news.join(" "), 409);
+      }
     },
 
     async saveVm(vmId, progress) {
@@ -217,10 +211,10 @@ export function agentMachine(
       await change({ kind: "delete-vm-state", vm, state }, progress);
     },
 
-    async deleteVm(vmId, withDisk, progress) {
+    async deleteVm(vmId, disk, progress) {
       // The machine doesn't name it anymore, so its id has to do.
       const vm = vmId.slice(link.id.length + 1);
-      await change({ kind: "delete-vm", vm, withDisk }, progress);
+      await change({ kind: "delete-vm", vm, ...(disk && { disk }) }, progress);
     },
 
     openConsole(vmId, size, reader) {

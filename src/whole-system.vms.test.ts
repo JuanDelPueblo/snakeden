@@ -99,7 +99,7 @@ test("a VM is added from an image, with one commit that keeps the comments", asy
   expect(added).toMatchObject({ status: "succeeded" });
   expect(steps(added)).toEqual([
     ...["Saving it in Git", "Waiting until Home server has it"],
-    ...["Add the VM web", "Downloading Debian 13"],
+    ...["Downloading Debian 13", "Add the VM web"],
     ...["Making a disk with 20 GiB", "Writing Debian 13 to it", "Adding web"],
     "Starting web",
   ]);
@@ -215,7 +215,11 @@ test("a VM goes, and its disk stays until somebody wants it gone", async () => {
   // A new one never starts from what the old one has left.
   await system.change("/api/vms/add", wanted);
   expect(await inGit()).toContain('disk = "tank/vms/web-2"');
-  const gone = { id: vm, keepDisk: false };
+  const gone = { id: vm, keepDisk: false, disk: "tank/vms/web-2" };
+  const wrong = { ...gone, disk: "tank/vms/web" };
+  expect(await problemOf(system.post("/api/vms/remove", wrong))).toContain(
+    "web has another disk by now.",
+  );
   expect(await system.change("/api/vms/remove", gone)).toMatchObject({
     status: "succeeded",
   });
@@ -223,23 +227,53 @@ test("a VM goes, and its disk stays until somebody wants it gone", async () => {
   expect(existsSync(disk)).toBe(true);
 }, 40_000);
 
-test("what the machine can't do stays in Git, and can be tried again", async () => {
+test("a VM that the machine can't make is taken back, and hides nothing", async () => {
   // Something else has the name that the new disk has until it's complete.
   const place = join(system.agentFolder, "pretend/dev/zvol/tank/vms/db");
   mkdirSync(place, { recursive: true });
   const db = { ...wanted, name: "db" };
+  const before = await inGit();
   const failed = await system.change("/api/vms/add", db);
   expect(failed.status).toBe("failed");
   expect(failed.problem).toEndWith(
-    'The new settings are in Git. Try again under "Config changes".',
+    "Everything is as before, so you can try again.",
   );
-  expect(await inGit()).toContain('name = "db"');
+  expect(steps(failed)).toContain("Taking it back");
+  expect(await inGit()).toBe(before);
+  const { vms, configSources } = await system.read();
+  expect(vms).toEqual([]);
+  expect(configSources[0]!.changes).toEqual([]);
   rmSync(place, { recursive: true });
-  await system.change("/api/config/apply", await system.applyAll());
+  expect((await system.change("/api/vms/add", db)).status).toBe("succeeded");
+}, 40_000);
+
+test("what somebody else pushes in between is never applied unseen", async () => {
+  const text = await inGit();
+  let isDone = false;
+  system.github.intercept((name, goOn) => {
+    if (isDone || !/git\/(ref|trees)/.test(name)) return undefined;
+    isDone = true;
+    return (async () => {
+      const file = `${machineId}/machine.toml`;
+      // Without the VM that runs.
+      await system.github.push("main", { [file]: toml });
+      return await goOn();
+    })();
+  });
+  const refused = await system.change("/api/vms/add", {
+    ...{ ...wanted, name: "late" },
+  });
+  system.github.intercept(() => undefined);
+  expect(isDone).toBe(true);
+  expect(refused.problem).toStartWith("Somebody has changed the settings");
+  expect(await inGit()).toBe(toml);
+  const { vms } = await system.read();
+  expect(vms).toMatchObject([{ name: "db", state: "running" }]);
+  await system.github.push("main", { [`${machineId}/machine.toml`]: text });
+  await system.post("/api/config/check", { id: `agent:${machineId}` });
   await system.until(
-    ({ vms }) =>
-      vms.some(({ name, state }) => name === "db" && state === "running"),
-    "the VM after another try",
+    ({ configSources: [one] }) => one?.changes.length === 0,
+    "Git as before",
   );
   await system.change("/api/vms/remove", { id: `${machineId}/db` });
 }, 40_000);

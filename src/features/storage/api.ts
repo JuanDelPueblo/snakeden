@@ -72,7 +72,7 @@ export function sharesApi({ state, operations }: Den): Api {
           ({ name }) => share.kind === "smb" && share.users.includes(name),
         );
         hideInLog(passwords.map(({ password }) => password));
-        const { pools } = await settings.driver.findPlaces(settings.id);
+        const { pools, owners } = await settings.driver.findPlaces(settings.id);
         const pool = /^\/mnt\/([^/]+)\/./.exec(share.path)?.[1];
         if (!pools.some(({ name }) => name === pool)) {
           throw new Problem(
@@ -81,7 +81,8 @@ export function sharesApi({ state, operations }: Den): Api {
           );
         }
         // What can go wrong with the settings goes wrong here, before anything has happened.
-        orProblem(saveShare(await settings.read(), share, before));
+        const edit = (text: string) => saveShare(text, share, before, owners);
+        orProblem(edit(await settings.read()));
         if (share.kind === "smb") {
           const known = await settings.secretNames();
           const missing = share.users.find(
@@ -103,15 +104,18 @@ export function sharesApi({ state, operations }: Den): Api {
               },
               timeoutMs: 10 * minute,
             },
-            (progress) =>
-              settings.change(
-                (text) => saveShare(text, share, before),
-                `${title} on ${settings.name}`,
-                { step: progress.step },
-                passwords.map(({ name, password }) => ({
-                  ...{ name: sharePasswordName(name), value: password },
-                })),
-              ),
+            async ({ step }) => {
+              const message = `${title} on ${settings.name}`;
+              const secrets = passwords.map(({ name, password }) => ({
+                ...{ name: sharePasswordName(name), value: password },
+              }));
+              if (before) {
+                await settings.change(edit, message, { step }, secrets);
+              } else {
+                const nothing = async () => {};
+                await settings.add(edit, message, { step }, nothing, secrets);
+              }
+            },
           ),
         );
       },

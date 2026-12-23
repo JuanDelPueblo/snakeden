@@ -69,8 +69,11 @@ export interface MachineSettings {
   /** Saves how it is now, and then makes it what it was. The VM is off meanwhile. */
   undoVm(name: string, state: string, step?: Step): Promise<void>;
   deleteVmState(name: string, state: string): Promise<void>;
-  /** Deletes a VM that machine.toml doesn't have any more. */
-  deleteVm(name: string, withDisk: boolean): Promise<void>;
+  /**
+   * Deletes a VM that machine.toml doesn't have any more. Its disk goes only when it's named, and only when
+   * it's the last one that this VM had.
+   */
+  deleteVm(name: string, disk?: string): Promise<void>;
   /** What somebody can choose from for something new. */
   findPlaces(): Promise<Places>;
   /** Opens the text console of a VM of machine.toml. Incus answers where it is. */
@@ -172,6 +175,8 @@ export type VmState = {
   address?: string;
   /** The earlier states of its disk, newest first. Undefined when its disk can't have any. */
   states?: VmSavedState[];
+  /** The path of a file, or the name of a volume. */
+  disk?: string;
   problem?: string;
 };
 
@@ -204,6 +209,11 @@ export type Planned = Omit<Change, "topic"> & {
   exact?: unknown;
   /** Never made without somebody who has agreed to it in this moment. */
   needsPerson?: true;
+  /**
+   * What can take long and changes nothing yet, such as a download. It goes on next to everything else, and
+   * never fails: `make` says what went wrong.
+   */
+  prepare?: (step: Step) => Promise<void>;
   make: (step: Step) => Promise<void>;
 };
 

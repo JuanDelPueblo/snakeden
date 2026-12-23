@@ -11,6 +11,8 @@ export type Places = {
   isos: { path: string; bytes: number }[];
   /** The names of the disks of VMs, such as "tank/vms/dev". */
   disks: string[];
+  /** The numbers of the users and groups that own something there. */
+  owners: number[];
   /** There are more folders. */
   isCut?: true;
 };
@@ -64,6 +66,7 @@ export async function findPlaces(
       .filter(({ isVolume }) => isVolume)
       .map(({ name }) => name)
       .slice(0, 500),
+    owners: [...new Set(found.flatMap((one) => one.owners))].slice(0, 1000),
     ...(folders.length < all.length && { isCut: true }),
   };
 }
@@ -80,19 +83,30 @@ async function lookThrough(
       ...["find", place, "-mindepth", "1", "-maxdepth", "3"],
       // What a share can't have, and what isn't for people.
       ...["(", "-name", ".*", "-o", "-name", '*[%"\\\\]*', ")", "-prune"],
-      ...["-o", "-type", "d", "-printf", "d\\t0\\t%p\\n"],
-      ...["-o", "-type", "f", "-iname", "*.iso", "-printf", "f\\t%s\\t%p\\n"],
+      ...["-o", "-type", "d", "-printf", "d\\t0\\t%U\\t%G\\t%p\\n"],
+      ...[
+        "-o",
+        "-type",
+        "f",
+        "-iname",
+        "*.iso",
+        "-printf",
+        "f\\t%s\\t%U\\t%G\\t%p\\n",
+      ],
     ],
     { timeoutMs: 20_000 },
   );
   const folders: string[] = [];
   const isos: Places["isos"] = [];
+  const owners = new Set<number>();
   for (const line of lines(out)) {
-    const [kind, size, path = ""] = line.split("\t");
+    const [kind, size, user, group, path = ""] = line.split("\t");
     const inside = `/mnt${path.slice(mnt.length)}`;
-    if (!path.startsWith(`${mnt}/`) || inside.length > longestPath) continue;
+    if (!path.startsWith(`${mnt}/`)) continue;
+    owners.add(Number(user) || 0).add(Number(group) || 0);
+    if (inside.length > longestPath) continue;
     if (kind === "d") folders.push(inside);
     else isos.push({ path: inside, bytes: Number(size) || 0 });
   }
-  return { folders, isos };
+  return { folders, isos, owners: [...owners] };
 }

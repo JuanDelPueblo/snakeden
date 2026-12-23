@@ -92,8 +92,13 @@ export function removeTable(text: string, place: Place): string | undefined {
   if (!file || !table) return undefined;
   const { lines } = file;
   let from = table.at;
-  // What stands directly above it is about it.
-  while (from > 0 && isComment(lines[from - 1]!)) from--;
+  // What stands directly above it is about it. But above the first of several, it may be about all of them.
+  const isFirstOfMore =
+    table.index === 0 &&
+    file.tables.filter((one) => one.key === table.key).length > 1;
+  if (!isFirstOfMore) {
+    while (from > 0 && isComment(lines[from - 1]!)) from--;
+  }
   let to = endOf(file, table);
   while (to < lines.length && !lines[to]!.trim()) to++;
   const isLast = to === lines.length;

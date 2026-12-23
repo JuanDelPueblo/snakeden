@@ -219,3 +219,13 @@ test("a folder for NFS can be read only", async () => {
     "192.0.2.20(ro,sync,",
   );
 });
+
+test("a new folder never lands behind a link", async () => {
+  const outside = join(machine.folder, "outside");
+  mkdirSync(outside);
+  symlinkSync(outside, join(machine.paths.mnt, "tank/photos/link"));
+  machine.toml = `${base}${share().replace("photos/all", "photos/link/new")}`;
+  const { changes, problems } = await machine.settings().look();
+  expect(changes.map(({ title }) => title).join()).not.toContain("folder");
+  expect(problems[0]?.text).toContain("would be behind a link to another one.");
+});

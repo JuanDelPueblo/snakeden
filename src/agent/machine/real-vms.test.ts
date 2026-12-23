@@ -116,7 +116,7 @@ mac = "02:00:00:5d:0e:01"
   }, 5 * minute);
   afterAll(async () => {
     network?.kill();
-    await sh(`incus delete --force web || true
+    await sh(`incus delete --force web other || true
       zpool destroy -f ${pool} || true
       ip link delete ${bridge} || true`);
     rmSync(folder, { recursive: true, force: true });
@@ -125,7 +125,11 @@ mac = "02:00:00:5d:0e:01"
   test(
     "is made from the image, and says where it is",
     async () => {
+      // A dataset with this name, as "zfs create -p" makes it, would lie on top of it.
+      await sh(`mkdir /mnt/${pool}/vms; echo mine > /mnt/${pool}/vms/old.raw`);
       await apply("Add the VM web");
+      expect(await sh(`cat /mnt/${pool}/vms/old.raw`)).toBe("mine");
+      expect(await sh(`zfs get -Ho value mounted ${pool}/vms`)).toBe("no");
       expect(steps).toContain("Writing Debian 13 to it");
       const address = await until("its address", async () => {
         const { address } = await vm();
@@ -145,7 +149,7 @@ mac = "02:00:00:5d:0e:01"
     "has a text console",
     async () => {
       let heard = "";
-      let end: string | undefined;
+      const ends = new Map<string, string>();
       const consoles = new VmConsoles({
         socket: incus,
         open: (name, size) => settings().openConsole(name, size),
@@ -153,12 +157,14 @@ mac = "02:00:00:5d:0e:01"
           if (message.type === "console") {
             heard += Buffer.from(message.data, "base64").toString();
           }
-          if (message.type === "console-end") end = message.problem ?? "over";
+          if (message.type === "console-end") {
+            ends.set(message.id, message.problem ?? "over");
+          }
         },
         waitingBytes: () => 0,
       });
-      const type = (text: string) =>
-        consoles.input("a", Buffer.from(text).toString("base64"));
+      const type = (text: string, id = "a") =>
+        consoles.input(id, Buffer.from(text).toString("base64"));
       await consoles.start("a", "web", { columns: 80, rows: 24 });
       await until("the prompt", async () => {
         type("\r");
@@ -167,16 +173,35 @@ mac = "02:00:00:5d:0e:01"
       consoles.resize("a", { columns: 100, rows: 30 });
       type("sam\r");
       await until("the question", async () => /password/i.test(heard));
-      expect(end).toBeUndefined();
-      consoles.stop("a");
-      // It can be opened again.
+      expect(ends.size).toBe(0);
+      // Incus refuses a second one, unless it's told to end the first.
       heard = "";
-      await consoles.start("a", "web", { columns: 80, rows: 24 });
-      await until("the console again", async () => {
-        type("\r");
+      await consoles.start("b", "web", { columns: 80, rows: 24 });
+      await until("the second console", async () => {
+        type("\r", "b");
         return heard.length > 0;
       });
-      consoles.stop("a");
+      expect(ends.get("a")).toBe(
+        "Somebody has opened this console somewhere else.",
+      );
+      expect(ends.has("b")).toBe(false);
+      consoles.stop("b");
+      // A window that is gone without a word doesn't keep it either.
+      const other = new VmConsoles({
+        socket: incus,
+        open: (name, size) => settings().openConsole(name, size),
+        send: () => {},
+        waitingBytes: () => 0,
+      });
+      await other.start("c", "web", { columns: 80, rows: 24 });
+      heard = "";
+      await consoles.start("d", "web", { columns: 80, rows: 24 });
+      await until("the console again", async () => {
+        type("\r", "d");
+        return heard.length > 0;
+      });
+      consoles.stop("d");
+      other.stopAll();
     },
     3 * minute,
   );
@@ -216,12 +241,46 @@ mac = "02:00:00:5d:0e:01"
   );
 
   test(
+    "nothing touches its disk while another VM has it",
+    async () => {
+      const disk = `${pool}/vms/web`;
+      const one = settings();
+      const [state] = (await vm()).states!;
+      await one.controlVm("web", "stop");
+      // As a person makes it. The disk is the same device, by another name than the agent uses.
+      await sh(`incus create --empty --vm other --storage default --device root,size=16MiB --config security.secureboot=false --config limits.memory=512MiB
+        incus config device add other data disk source="$(readlink -f /dev/zvol/${disk})" boot.priority=10
+        incus start other`);
+      await expect(one.undoVm("web", state!.id)).rejects.toThrow(
+        "web can't go back while other runs, because they have the same disk.",
+      );
+      await expect(one.controlVm("web", "start")).rejects.toThrow(
+        "web can't start while other runs",
+      );
+      await sh("incus stop --force other");
+
+      const before = toml;
+      toml = toml.slice(0, toml.indexOf("[[vm]]"));
+      await apply("Turn off the VM web");
+      await expect(settings().deleteVm("web", disk)).rejects.toThrow(
+        "other has the disk of web now, so it stays.",
+      );
+      expect(await sh(`zfs list -Ho name ${disk}`)).toBe(disk);
+      await sh("incus delete other");
+      toml = before;
+      await apply("Change the VM web");
+      await reached(await until("it again", async () => (await vm()).address));
+    },
+    10 * minute,
+  );
+
+  test(
     "goes, and its disk only when somebody wants that",
     async () => {
       const before = toml;
       toml = toml.slice(0, toml.indexOf("[[vm]]"));
       await apply("Turn off the VM web");
-      await settings().deleteVm("web", false);
+      await settings().deleteVm("web");
       expect(await sh("incus list --format csv --columns n")).toBe("");
       expect(await sh(`zfs list -Ho name ${pool}/vms/web`)).not.toBe("");
       // With its settings, it's back as it was.
@@ -232,8 +291,9 @@ mac = "02:00:00:5d:0e:01"
       expect(await inGuest(address, "cat note")).toBe("after");
       toml = toml.slice(0, toml.indexOf("[[vm]]"));
       await apply("Turn off the VM web");
-      await settings().deleteVm("web", true);
+      await settings().deleteVm("web", `${pool}/vms/web`);
       expect(await sh(`zfs list -Ho name -r ${pool}`)).not.toContain("/web");
+      expect(await sh(`cat /mnt/${pool}/vms/old.raw`)).toBe("mine");
     },
     10 * minute,
   );

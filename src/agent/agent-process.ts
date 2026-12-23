@@ -238,7 +238,8 @@ export async function runAgent(
         connection.send({ type: "file-change", id, diff }),
       tellPlaces: (id, places) =>
         connection.send({ type: "places", id, places }),
-      tellSealed: (id, text) => connection.send({ type: "sealed", id, text }),
+      tellSealed: (id, sealed) =>
+        connection.send({ type: "sealed", id, ...sealed }),
       tellListed: (id, listed) =>
         connection.send({ type: "listed-backups", id, listed }),
       tellEntries: (id, listed) =>

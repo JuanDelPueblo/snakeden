@@ -483,6 +483,8 @@ export class Link {
     if (status === "failed") {
       const why = problem ?? `${this.name} can't do that.`;
       this.readers.get(id)?.end(new Problem(why));
+      // An older program on the machine doesn't know what a console is.
+      this.consoles.get(id)?.end(new Problem(why));
     }
     const waiting = this.waiting.get(id);
     if (!waiting) return;

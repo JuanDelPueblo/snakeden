@@ -1,3 +1,4 @@
+import { contentId } from "./content-id.ts";
 import type { Changed } from "../config/change-machine.ts";
 import {
   type MachinesDriver,
@@ -56,43 +57,133 @@ export class MachineSettings {
   }
 
   /**
-   * Carries `edit` out on what Git has at that moment, and then makes the machine so. Throws at once when
-   * `edit` finds a mistake.
+   * Carries `edit` out on the settings that the machine has, and then makes the machine so. Throws at once
+   * when `edit` finds a mistake. When the machine can't do it, the new settings stay in Git.
    */
   async change(
     edit: (text: string) => Changed,
     message: string,
     progress: Progress,
-    secrets: { name: string; value: string }[] = [],
+    secrets: Secret[] = [],
+  ): Promise<void> {
+    const saved: Saved = {};
+    try {
+      await this.save(edit, message, progress, secrets, saved);
+    } catch (error) {
+      if (!(error instanceof Problem) || saved.after === undefined) throw error;
+      throw new Problem(
+        `${error.message} The new settings are in Git. Try again under "Config changes".`,
+        error.status,
+      );
+    }
+  }
+
+  /**
+   * The same for something new. When the machine can't do it, Git gets the settings from before again, and
+   * `clear` takes away what is left of it on the machine. Otherwise, nothing else about this machine could
+   * change until somebody has corrected it by hand.
+   */
+  async add(
+    edit: (text: string) => Changed,
+    message: string,
+    progress: Progress,
+    clear: () => Promise<void>,
+    secrets: Secret[] = [],
+  ): Promise<void> {
+    const saved: Saved = {};
+    try {
+      await this.save(edit, message, progress, secrets, saved);
+    } catch (error) {
+      const { before, after } = saved;
+      if (!(error instanceof Problem) || after === undefined) throw error;
+      progress.fail?.();
+      try {
+        progress.step("Taking it back");
+        const back = (text: string) =>
+          text === after
+            ? { text: before! }
+            : { mistake: "Git has newer settings for this machine by now." };
+        await this.save(back, `Take back: ${message}`, progress, [], {}, true);
+        await clear();
+      } catch (problem) {
+        if (!(problem instanceof Problem)) throw problem;
+        throw new Problem(
+          `${error.message} It couldn't be taken back either. ${problem.message} Look under "Config changes".`,
+          error.status,
+        );
+      }
+      throw new Problem(
+        `${error.message} Everything is as before, so you can try again.`,
+        error.status,
+      );
+    }
+  }
+
+  private async save(
+    edit: (text: string) => Changed,
+    message: string,
+    progress: Progress,
+    secrets: Secret[],
+    /** Says what Git had and has, as soon as that is there. */
+    saved: Saved,
+    isTakenBack?: true,
   ): Promise<void> {
     await this.driver.changeMachine(
       this.id,
-      async () => {
+      async (seen) => {
         if (secrets.length > 0) progress.step("Encrypting the password");
         const sealed =
           secrets.length > 0
             ? await this.driver.sealMachineSecrets(this.id, secrets)
             : undefined;
         progress.step("Saving it in Git");
-        let text = "";
+        let before = "";
+        let after = "";
+        /** Nobody may agree to what somebody else has pushed in the meantime. */
+        const check = (text: string, seen: string) => {
+          if ((text === "" ? "" : contentId(text)) !== seen) throw newer();
+        };
         await this.github.changeFiles(
           [
             ...(sealed
-              ? [{ file: sealed.file, change: () => sealed.text }]
+              ? [
+                  {
+                    file: sealed.file,
+                    change(text: string) {
+                      check(text, sealed.seen);
+                      return sealed.text;
+                    },
+                  },
+                ]
               : []),
             {
               file: this.driver.machineFile(this.id),
-              change: (before) => (text = orProblem(edit(before))),
+              change(text: string) {
+                if (contentId(text) !== seen) throw newer();
+                before = text;
+                return (after = orProblem(edit(text)));
+              },
             },
           ],
           message,
         );
-        return text;
+        Object.assign(saved, { before, after });
+        return after;
       },
       progress,
+      isTakenBack,
     );
   }
 }
+
+type Secret = { name: string; value: string };
+type Saved = { before?: string; after?: string };
+
+const newer = () =>
+  new Problem(
+    "Somebody has changed the settings of this machine in Git right now. Look at that first, and try again.",
+    409,
+  );
 
 /** The new text, or a `Problem` with the mistake. */
 export function orProblem(changed: Changed): string {

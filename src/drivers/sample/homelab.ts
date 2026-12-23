@@ -902,6 +902,7 @@ function vms(): Vm[] {
     startsWithMachine,
     actions: [],
     states: name === "Home Assistant" ? sampleStates() : [],
+    disk: `fast/vms/${name.toLowerCase().replaceAll(" ", "-")}`,
   });
   return [
     vm("Home Assistant", "running", 2, 4, true),

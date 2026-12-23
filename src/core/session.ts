@@ -9,6 +9,8 @@ const longestLifetime = 180 * day;
 
 export type Session = {
   expiresAt: number;
+  /** When the password was given. It stays when the cookie is renewed, so it tells one login from another. */
+  loggedInAt: number;
   /** Set when the browser should get a fresh cookie, so that nobody who keeps coming back is logged out. */
   renewal?: string;
 };
@@ -49,8 +51,12 @@ export class Sessions {
     const { expiresAt, loggedInAt } = newest;
     const renewed = endOf(loggedInAt, now);
     return renewed - expiresAt < day
-      ? { expiresAt }
-      : { expiresAt, renewal: this.cookie(renewed, loggedInAt, now) };
+      ? { expiresAt, loggedInAt }
+      : {
+          expiresAt,
+          loggedInAt,
+          renewal: this.cookie(renewed, loggedInAt, now),
+        };
   }
 
   /** The `Set-Cookie` value that ends a session in one browser. */

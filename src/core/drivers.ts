@@ -353,29 +353,40 @@ export interface MachinesDriver extends Driver {
   findPlaces(machineId: string): Promise<Places>;
   /**
    * Encrypts secrets of the machine itself. The answer is the whole file with them, by its name as
-   * `gitFile` writes it.
+   * `gitFile` writes it. `seen` is the `contentId` of the file that they were put into, or empty when Git
+   * had none.
    */
   sealMachineSecrets(
     machineId: string,
     values: { name: string; value: string }[],
-  ): Promise<{ file: string; text: string }>;
+  ): Promise<{ file: string; seen: string; text: string }>;
   /**
    * Refuses when something else waits for this machine, because nobody has looked at that. `save` then
-   * puts the new settings into Git, and answers with the whole text of the file. Resolves when the machine
-   * is as this says.
+   * puts the new settings into Git, and answers with the whole text of the file. It gets the `contentId` of
+   * the file that the machine has, and must refuse when Git has another one by now. Resolves when the
+   * machine is as the new settings say. With `isTakenBack`, what waits is what has just failed here, and
+   * goes away with it.
    */
   changeMachine(
     machineId: string,
-    save: () => Promise<string>,
+    save: (seen: string) => Promise<string>,
     progress: Progress,
+    isTakenBack?: true,
   ): Promise<void>;
   /** Saves how the disk of a VM is now. */
   saveVm(vmId: string, progress: Progress): Promise<void>;
   /** Saves it too, and then makes it one of `Vm.states`. */
   undoVm(vmId: string, state: string, progress: Progress): Promise<void>;
   deleteVmState(vmId: string, state: string, progress: Progress): Promise<void>;
-  /** Deletes what is left of a VM that isn't in Git anymore. */
-  deleteVm(vmId: string, withDisk: boolean, progress: Progress): Promise<void>;
+  /**
+   * Deletes what is left of a VM that isn't in Git anymore. Its disk goes only when it's named here, and
+   * the machine refuses any other than the last one of this VM.
+   */
+  deleteVm(
+    vmId: string,
+    disk: string | undefined,
+    progress: Progress,
+  ): Promise<void>;
   /** The text console of a VM. Only one person can have it at a time. */
   openConsole(
     vmId: string,
@@ -392,6 +403,8 @@ export type Places = {
   isos: { path: string; bytes: number }[];
   /** The names of the disks of VMs, such as "tank/vms/dev". */
   disks: string[];
+  /** The numbers of the users and groups that own something there. */
+  owners: number[];
   /** There are more folders. */
   isCut?: boolean;
 };

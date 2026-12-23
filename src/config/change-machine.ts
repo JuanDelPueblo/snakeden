@@ -106,7 +106,15 @@ export const changeVm = (
   });
 
 export const removeVm = (text: string, name: string): Changed =>
-  change(text, (text) => removeTable(text, { key: "vm", by: { name } }));
+  change(text, (text, { backup }) => {
+    const copy = backup?.vms.find((one) => one.name === name);
+    if (copy) {
+      return {
+        mistake: `The disk of ${name} is still copied to ${copy.to}. Take its [[backup.vm]] out of machine.toml in Git first. The copies stay.`,
+      };
+    }
+    return removeTable(text, { key: "vm", by: { name } });
+  });
 
 /**
  * Adds a share, or changes the one that `before` means. Users that aren't in the file yet are added, with
@@ -116,13 +124,24 @@ export const saveShare = (
   text: string,
   share: NewShare,
   before?: ShareRef,
+  /** The numbers of the users and groups that own something on the machine. */
+  owners: number[] = [],
 ): Changed =>
   change(text, (text, machine) => {
+    const isSame = (one: { path: string; client: string }) =>
+      "client" in share &&
+      one.path === share.path &&
+      one.client === share.client;
+    const isItself =
+      before !== undefined && "client" in before && isSame(before);
+    if (!isItself && machine.exports.some(isSame)) {
+      return { mistake: "This folder is shared with this address already." };
+    }
     const people = share.kind === "smb" ? share.users : [share.user];
     const pool = share.path.split("/")[2] ?? "";
     let next = withPool(text, pool);
     for (const user of people) {
-      if (next !== undefined) next = withUser(next, user);
+      if (next !== undefined) next = withUser(next, user, owners);
     }
     // An empty file is one too.
     if (next === undefined) return undefined;
@@ -141,14 +160,16 @@ export const saveShare = (
     if (!before) return addTable(next, key, values);
     const now = findShare(machine, before);
     if (!now) return gone("this share");
-    const isSame = (a: unknown, b: unknown) =>
+    const isEqual = (a: unknown, b: unknown) =>
       JSON.stringify(a) === JSON.stringify(b);
     const old: Record<string, unknown> =
       "users" in now
         ? { ...now, writable: now.isWritable }
         : { ...now, writable: now.isReadOnly ? false : undefined };
     const different = Object.fromEntries(
-      Object.entries(values).filter(([key, value]) => !isSame(old[key], value)),
+      Object.entries(values).filter(
+        ([key, value]) => !isEqual(old[key], value),
+      ),
     );
     return changeTable(next, placeOf(before), different);
   });
@@ -181,16 +202,23 @@ function withPool(text: string, pool: string): string | undefined {
   return pools.includes(pool) ? text : addToList(text, "pools", pool);
 }
 
-/** Numbers from here on are neither those of the system nor those that installers give. */
-const firstId = 3000;
+/**
+ * Numbers from here on are neither those of the system, nor those that installers and TrueNAS give. A disk
+ * from there can have files of people that machine.toml doesn't know.
+ */
+const firstId = 20_000;
 const usualGroup = "shares";
 
-function withUser(text: string, user: string): string | undefined {
+function withUser(
+  text: string,
+  user: string,
+  owners: number[],
+): string | undefined {
   const { users, groups } = readMachine(text, () => {});
   if (users.some(({ name }) => name === user)) return text;
   const free = (taken: number[]) => {
     let id = firstId;
-    while (taken.includes(id)) id++;
+    while (taken.includes(id) || owners.includes(id)) id++;
     return id;
   };
   // Whoever shares a folder with others needs their group to change what they have made.

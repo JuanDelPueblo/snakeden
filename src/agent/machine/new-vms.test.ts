@@ -120,6 +120,178 @@ test("a disk can grow, but not shrink", async () => {
   );
 });
 
+/** Another VM of machine.toml, whose disk isn't made by SnakeDen. */
+const other = (name: string, disk: string) => `
+[[vm]]
+name = "${name}"
+cpus = 1
+memory = "1GiB"
+disk = "${disk}"
+mac = "02:00:00:12:34:99"
+`;
+const nothing = `pools = ["tank"]\n`;
+/** Without the VM of the other tests. */
+const only = (name: string, disk: string) =>
+  toml("").replace(/\[\[vm\]\][^[]*/, `${other(name, disk).trim()}\n\n`);
+
+test("a disk that another VM has now is never deleted", async () => {
+  await apply();
+  machine.toml = nothing;
+  await apply();
+  // Somebody has given it to a VM that SnakeDen doesn't know, and that is off.
+  machine.instances.set("old", {
+    ...{ name: "old", type: "virtual-machine", status: "Stopped" },
+    ...{ profiles: [], config: {} },
+    devices: { root: { type: "disk", source: "/dev/zvol/tank/vms/dev" } },
+  });
+  await expect(settings().deleteVm("dev", "tank/vms/dev")).rejects.toThrow(
+    "old has the disk of dev now, so it stays.",
+  );
+  expect(machine.datasets.has("tank/vms/dev")).toBe(true);
+  machine.instances.delete("old");
+  await settings().deleteVm("dev", "tank/vms/dev");
+  expect(machine.datasets.has("tank/vms/dev")).toBe(false);
+});
+
+test("the disk of an older VM with the same name is never deleted", async () => {
+  await apply();
+  machine.toml = nothing;
+  await apply();
+  const has = () => machine.datasets.has("tank/vms/dev");
+  // The next one never gets its disk, because there is none.
+  machine.toml = only("dev", "tank/vms/devel");
+  await apply();
+  machine.toml = nothing;
+  await settings().deleteVm("dev", "tank/vms/devel");
+  expect(has()).toBe(true);
+
+  // And this one has a file.
+  writeFileSync(join(machine.paths.mnt, "tank/photos/dev.raw"), "");
+  machine.toml = only("dev", "/mnt/tank/photos/dev.raw");
+  await apply();
+  expect(machine.instances.get("dev")?.status).toBe("Running");
+  machine.toml = nothing;
+  await apply();
+  await expect(settings().deleteVm("dev", "tank/vms/dev")).rejects.toThrow(
+    "Nobody can tell if tank/vms/dev was really the disk of dev, so it stays.",
+  );
+  await settings().deleteVm("dev");
+  expect(has()).toBe(true);
+});
+
+test("a new disk hides no folder", async () => {
+  await apply();
+  // ZFS would mount this one over the folder with the same name.
+  expect(machine.datasets.get("tank/vms")).toEqual({
+    ...{ canMount: "off", isMounted: false },
+  });
+});
+
+test("nothing is written to a disk that another VM uses", async () => {
+  await apply();
+  const one = settings();
+  await one.saveVm("dev");
+  const [first] = (await one.state()).vms[0]!.states!;
+  await one.controlVm("dev", "stop");
+  machine.instances.set("old", {
+    ...{ name: "old", type: "virtual-machine", status: "Running" },
+    ...{ profiles: [], config: {} },
+    devices: { root: { type: "disk", source: "/dev/zvol/tank/vms/dev" } },
+  });
+  writeFileSync(volume(), "written by old");
+  await expect(one.undoVm("dev", first!.id)).rejects.toThrow(
+    "dev can't go back while old runs, because they have the same disk.",
+  );
+  expect(readFileSync(volume(), "utf8")).toBe("written by old");
+  expect((await one.state()).vms[0]!.states).toHaveLength(1);
+});
+
+test("when the state of now can't be saved, the VM runs again", async () => {
+  await apply();
+  const one = settings();
+  await one.saveVm("dev");
+  const [first] = (await one.state()).vms[0]!.states!;
+  machine.broken.set("zfs snapshot", "out of space");
+  await expect(one.undoVm("dev", first!.id)).rejects.toThrow(
+    "Nothing has changed, and dev runs again.",
+  );
+  expect(machine.instances.get("dev")).toMatchObject({
+    ...{ status: "Running", config: { "boot.autostart": "true" } },
+  });
+});
+
+test("a slow download keeps nothing else waiting", async () => {
+  await apply();
+  machine.toml = machine.toml.replace(
+    "[network]",
+    `${other("db", "tank/vms/db").trim()}\n${fromImage}\n\n[network]`,
+  );
+  const loading = Promise.withResolvers<void>();
+  const one = machine.settings({
+    async getImage() {
+      await loading.promise;
+      return image();
+    },
+    roundMs: 20,
+  });
+  const work = one.apply((await one.look()).id);
+  await one.controlVm("dev", "stop");
+  expect(machine.instances.get("dev")?.status).toBe("Stopped");
+  const told: unknown[] = [];
+  const stopping = new AbortController();
+  const watching = one.watch((state) => void told.push(state), stopping.signal);
+  while (told.length === 0) await Bun.sleep(5);
+  loading.resolve();
+  expect((await work).failed).toEqual([]);
+  expect(machine.instances.get("db")?.status).toBe("Running");
+  stopping.abort();
+  await watching;
+});
+
+test("while a VM goes back, others can be used, but nothing starts from its disk", async () => {
+  await apply();
+  const one = settings();
+  await one.saveVm("dev");
+  const [first] = (await one.state()).vms[0]!.states!;
+  machine.instances.set("twin", {
+    ...{ name: "twin", type: "virtual-machine", status: "Stopped" },
+    ...{ profiles: [], config: { "user.snakeden": "yes" } },
+    devices: { disk: { type: "disk", source: "/dev/zvol/tank/vms/dev" } },
+  });
+  const steps: string[] = [];
+  const tried = Promise.withResolvers<string>();
+  await one.undoVm("dev", first!.id, (title) => {
+    steps.push(title);
+    if (title !== "Putting the earlier state back") return;
+    // Nothing waits for the copying, or this would never end.
+    one
+      .controlVm("twin", "start")
+      .then(
+        () => "started",
+        (error: Error) => error.message,
+      )
+      .then(tried.resolve);
+  });
+  expect(await tried.promise).toBe(
+    "twin can't start, because dev has the same disk and is going back to an earlier state.",
+  );
+  expect(steps.at(-1)).toBe("Starting dev");
+});
+
+test("all earlier states can be seen and deleted, and there is an end", async () => {
+  await apply();
+  const one = settings();
+  for (let day = 1; day <= 50; day++) {
+    machine.time = new Date(Date.UTC(2026, 3, day));
+    await one.saveVm("dev");
+  }
+  await expect(one.saveVm("dev")).rejects.toThrow("Delete one first.");
+  const states = (await one.state()).vms[0]!.states!;
+  expect(states).toHaveLength(50);
+  await one.deleteVmState("dev", states.at(-1)!.id);
+  expect((await one.state()).vms[0]!.states).toHaveLength(49);
+});
+
 test("an image that is too large for the disk leaves nothing behind", async () => {
   machine.imageSize = 40 * 2 ** 30;
   const { failed } = await apply();
@@ -167,12 +339,12 @@ test("half a disk is never used, and is made anew", async () => {
 test("a VM is only deleted after it's gone from the file, and its disk only when asked", async () => {
   await apply();
   const without = `pools = ["tank"]\n`;
-  await expect(settings().deleteVm("dev", true)).rejects.toThrow(
+  await expect(settings().deleteVm("dev", "tank/vms/dev")).rejects.toThrow(
     "dev is still a VM of this machine",
   );
   machine.toml = without;
   await apply();
-  await settings().deleteVm("dev", false);
+  await settings().deleteVm("dev");
   expect(machine.instances.size).toBe(0);
   expect(machine.datasets.has("tank/vms/dev")).toBe(true);
   expect(readdirSync(join(machine.paths.data, "seeds"))).toEqual([]);
@@ -181,10 +353,10 @@ test("a VM is only deleted after it's gone from the file, and its disk only when
   await apply();
   machine.toml = without;
   await apply();
-  await settings().deleteVm("dev", true);
+  await settings().deleteVm("dev", "tank/vms/dev");
   expect(machine.datasets.has("tank/vms/dev")).toBe(false);
   // Asked again, there is nothing left that could be deleted.
-  await settings().deleteVm("dev", true);
+  await settings().deleteVm("dev", "tank/vms/dev");
 });
 
 test("a VM goes back to an earlier state, and comes back from there", async () => {
@@ -302,6 +474,9 @@ test("the places on the pools can be chosen from", async () => {
     ],
     isos: [{ path: "/mnt/tank/photos/linux.ISO", bytes: 4 }],
     disks: ["tank/old"],
+    owners: [process.getuid!(), process.getgid!()].filter(
+      (one, index, all) => all.indexOf(one) === index,
+    ),
   });
 });
 

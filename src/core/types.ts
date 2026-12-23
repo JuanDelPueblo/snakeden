@@ -324,6 +324,8 @@ export type Vm = {
   address?: string;
   /** The earlier states of its disk, newest first. Undefined when it can't have any. */
   states?: VmSavedState[];
+  /** The path of a file, or the name of a volume such as "tank/vms/dev". */
+  disk?: string;
   actions: VmAction[];
   /** Why it doesn't run or can't be changed, where the machine knows. */
   problem?: string;

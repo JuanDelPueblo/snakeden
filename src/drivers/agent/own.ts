@@ -61,7 +61,17 @@ export const vmIdOf = (machineId: string, { name }: Pick<ReportedVm, "name">) =>
   `${machineId}/${name}`;
 
 function describeVm(machineId: string, vm: ReportedVm): Vm {
-  const { name, state, cpus, memory, autostart, problem, address, states } = vm;
+  const {
+    name,
+    state,
+    cpus,
+    memory,
+    autostart,
+    problem,
+    address,
+    states,
+    disk,
+  } = vm;
   const why =
     problem ??
     (state === "missing"
@@ -75,7 +85,7 @@ function describeVm(machineId: string, vm: ReportedVm): Vm {
     memoryBytes: memory * 2 ** 20,
     startsWithMachine: autostart,
     ...(address && { address }),
-    ...(states && { states }),
+    ...{ ...(states && { states }), ...(disk && { disk }) },
     actions: vmActions[state],
     ...(why && { problem: why }),
   };

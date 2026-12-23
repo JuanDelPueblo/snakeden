@@ -4,7 +4,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,6 +90,7 @@ export class TestMachine {
   imageSize = 3 * 2 ** 30;
   /** Where each VM is, as its neighbours know. */
   addresses = new Map<string, string>();
+  private readonly consoles = new Set<{ close(): void }>();
   /** What the consoles have heard. */
   typed: string[] = [];
   refusesToStop = false;
@@ -143,8 +146,10 @@ export class TestMachine {
       },
       websocket: {
         open: (socket) => {
+          this.consoles.add(socket);
           if (!socket.data.isControl) socket.send(Buffer.from("login: "));
         },
+        close: (socket) => void this.consoles.delete(socket),
         message: (socket, message) => {
           this.typed.push(String(message));
           if (!socket.data.isControl) socket.send(Buffer.from(message));
@@ -181,12 +186,17 @@ export class TestMachine {
     }
   }
 
+  private devices = 0;
   private placeOf = (volume: string) => join(this.paths.dev, "zvol", volume);
 
+  /** A device with a number, and the link to it that udev makes. */
   private makeVolume(path: string) {
-    const link = join(this.paths.dev, "zvol", path);
+    const link = this.placeOf(path);
     mkdirSync(dirname(link), { recursive: true });
-    writeFileSync(link, "");
+    const device = join(this.paths.dev, `zd${16 * this.devices++}`);
+    writeFileSync(device, "");
+    rmSync(link, { force: true });
+    symlinkSync(device, link);
   }
 
   /** The agent, as it is after its start. */
@@ -564,14 +574,6 @@ export class TestMachine {
         for (const one of names) this.snapshots.set(one, { schedule: value });
         return good();
       }
-      case "create":
-        this.datasets.set(last, {
-          type: "volume",
-          size: Number.parseInt(rest[rest.indexOf("-V") + 1]!),
-          isUnfinished: rest.includes("snakeden:unfinished=yes"),
-        });
-        this.makeVolume(last);
-        return good();
       case "set":
         if (rest[0] === "snapdev=visible") {
           for (const name of this.snapshots.keys()) {
@@ -592,18 +594,33 @@ export class TestMachine {
         return good();
       case "rename": {
         const [from = ""] = rest;
-        const place = (path: string) => join(this.paths.dev, "zvol", path);
+        if (existsSync(this.placeOf(last))) {
+          return bad(`cannot rename to '${last}': dataset already exists`);
+        }
         this.datasets.set(last, this.datasets.get(from)!);
         this.datasets.delete(from);
-        this.makeVolume(last);
-        writeFileSync(place(last), readFileSync(place(from)));
-        rmSync(place(from));
+        renameSync(this.placeOf(from), this.placeOf(last));
         return good();
       }
       case "destroy":
         if (this.datasets.get(last)?.type) {
+          const own = [...this.snapshots.keys()].filter((one) =>
+            one.startsWith(`${last}@`),
+          );
+          if (own.length > 0 && !rest.includes("-r")) {
+            return bad(`cannot destroy '${last}': volume has children`);
+          }
+          const isOpen = [...this.instances.values()].some(
+            ({ status, devices }) =>
+              status !== "Stopped" &&
+              Object.values(devices).some(
+                ({ source }) => source === `/dev/zvol/${last}`,
+              ),
+          );
+          if (isOpen) return bad(`cannot destroy '${last}': dataset is busy`);
+          for (const one of own) this.snapshots.delete(one);
           this.datasets.delete(last);
-          rmSync(join(this.paths.dev, "zvol", last));
+          rmSync(this.placeOf(last));
           return good();
         }
         if (rest.length > 1 || !last.includes("@"))
@@ -612,10 +629,39 @@ export class TestMachine {
           return bad("snapshot has dependent clones");
         this.snapshots.delete(last);
         return good();
-      case "clone":
+      case "create":
+      case "clone": {
+        const above = last.split("/").slice(0, -1);
+        for (let i = 1; i <= above.length; i++) {
+          const parent = above.slice(0, i).join("/");
+          if (this.datasets.has(parent)) continue;
+          if (!rest.includes("-p")) {
+            return bad(`cannot create '${last}': parent does not exist`);
+          }
+          // As the real one: it's mounted, over whatever is in the folder with its name.
+          this.datasets.set(parent, { isMounted: true });
+        }
+        if (rest.includes("-V")) {
+          this.datasets.set(last, {
+            type: "volume",
+            size: Number.parseInt(rest[rest.indexOf("-V") + 1]!),
+            isUnfinished: rest.includes("snakeden:unfinished=yes"),
+          });
+          this.makeVolume(last);
+          return good();
+        }
+        if (action === "create") {
+          const isOff = rest.includes("canmount=off");
+          this.datasets.set(
+            last,
+            isOff ? { canMount: "off", isMounted: false } : { isMounted: true },
+          );
+          return good();
+        }
         this.datasets.set(last, { type: "volume" });
         this.makeVolume(last);
         return good();
+      }
       case "load-key":
         for (const dataset of this.datasets.values()) {
           if (dataset.keyOf === last) dataset.isLocked = false;
@@ -782,6 +828,17 @@ export class TestMachine {
       return instance ? sync(instance) : missing();
     }
     if (pathname.endsWith("/console")) {
+      const { force } = (await request.json()) as { force?: boolean };
+      // Whoever has the only line keeps it, or loses it.
+      if (this.consoles.size > 0 && !force) {
+        return Response.json({
+          ...{ type: "error", error_code: 400 },
+          error:
+            "This console is already connected. Force is required to take it over.",
+        });
+      }
+      for (const socket of this.consoles) socket.close();
+      this.consoles.clear();
       const fds = { "0": "secret-text", control: "secret-control" };
       return Response.json({
         type: "async",

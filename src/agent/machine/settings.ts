@@ -62,6 +62,8 @@ import {
 const roundsToRepair = 5;
 const scrubPauseMs = 60 * 60_000;
 const givenUpMs = 60 * 60_000;
+/** How long the state of the machine waits for a repair or a snapshot. */
+const longestSilenceMs = 10_000;
 
 export type MachineSettingsOptions = NetworkOptions & {
   /** machine.toml as it is in Git now, and what secrets.env next to it holds. */
@@ -101,6 +103,8 @@ export function createMachineSettings(
   const news = () => (latest ??= rememberedNews(memory));
   let onBatterySince: string | undefined;
   /** What `repair` couldn't do. It's tried again when something else differs, or after a while. */
+  /** The images of new VMs that were downloaded for the change that comes now. */
+  const prepared = new Map<string, Promise<string>>();
   let given: { what: string; at: number } | undefined;
   let scrubsLookedAt = -Infinity;
 
@@ -177,7 +181,8 @@ export function createMachineSettings(
       network: () => lookAtNetwork(machine, run, memory, paths, options),
       vms: async () => {
         const { datasets, broken } = await storage;
-        const tools = { run, paths, getImage: options.getImage };
+        const { getImage } = options;
+        const tools = { run, paths, getImage, prepared };
         return await lookAtVms(machine, datasets, broken, tools, memory);
       },
     };
@@ -384,18 +389,37 @@ export function createMachineSettings(
       const { toml, secrets } = await readConfig();
       const { id, steps, problems } = await plan(toml, secrets);
       const file = contentId(toml);
+      if (steps.length === 0 && problems.length === 0) {
+        // The machine is like that already, so there is nothing that somebody could agree to.
+        if (memory.agreed() !== toml) memory.agree(toml);
+      }
       return { id, file, changes: steps.map(toChange), problems };
     },
 
-    apply: (seen, step = quiet) =>
-      changes.run(async () => {
+    apply: async (seen, step = quiet) => {
+      const other = () =>
+        new MachineProblem(
+          "Something else differs now. Look at the changes again.",
+        );
+      const wanted = await changes.run(async () => {
         const { toml, secrets } = await readConfig();
-        const { id, steps } = await plan(toml, secrets);
-        if (id !== seen) {
-          throw new MachineProblem(
-            "Something else differs now. Look at the changes again.",
-          );
-        }
+        return await plan(toml, secrets);
+      });
+      if (wanted.id !== seen) throw other();
+      const agreed = new Set(wanted.steps.map(exactly));
+      try {
+        for (const { planned } of wanted.steps) await planned.prepare?.(step);
+        return await changes.run(() => carryOut(wanted.toml, agreed));
+      } finally {
+        prepared.clear();
+      }
+
+      async function carryOut(agreedToml: string, agreed: Set<string>) {
+        const { toml, secrets } = await readConfig();
+        const { steps } = await plan(toml, secrets);
+        // Something may have been repaired meanwhile, but nobody has agreed to anything more.
+        const isMore = steps.some((one) => !agreed.has(exactly(one)));
+        if (toml !== agreedToml || isMore) throw other();
         // First, so that a kill in between leaves something that can go on.
         memory.agree(toml);
         given = undefined;
@@ -404,7 +428,8 @@ export function createMachineSettings(
         // For example the share on a dataset that was just unlocked.
         const { done, failed } = await repair(step);
         return { done: [...result.done, ...done], failed };
-      }),
+      }
+    },
 
     recover: (step = quiet) =>
       changes.run(async () => {
@@ -450,12 +475,30 @@ export function createMachineSettings(
 
     async watch(tell, signal) {
       let told = "";
-      for (let round = 0; !signal.aborted; round++) {
+      let rounds = 0;
+      let work: Promise<void> | undefined;
+      const care = async () => {
+        if (rounds++ % roundsToRepair === 0) {
+          await changes.run(() => repair(quiet));
+        }
+        await changes.run(tend);
+      };
+      while (!signal.aborted) {
+        work ??= care()
+          .catch((error) =>
+            console.error("Couldn't look after the machine:", error),
+          )
+          .finally(() => (work = undefined));
+        // Something else can keep it waiting for long. The state is news also then, for example a UPS that
+        // runs on its battery.
+        const waiting = new AbortController();
+        const patience = sleep(
+          Math.min(roundMs, longestSilenceMs),
+          ...([undefined, waiting] as const),
+        );
+        await Promise.race([work, patience.catch(() => {})]);
+        waiting.abort();
         try {
-          if (round % roundsToRepair === 0) {
-            await changes.run(() => repair(quiet));
-          }
-          await changes.run(tend);
           const found = await state();
           const text = JSON.stringify(found);
           if (text !== told && !signal.aborted) tell(found);
@@ -476,15 +519,24 @@ export function createMachineSettings(
         const disk = diskOf(name);
         await saveState(name, disk, "person", run, now());
       }),
-    undoVm: (name, state, step = quiet) =>
-      changes.run(() => {
-        const vm = { name, disk: diskOf(name) };
-        return undoVm(vm, state, step, run, memory, paths, now());
-      }),
+    undoVm: async (name, state, step = quiet) =>
+      undoVm(
+        ...([{ name, disk: diskOf(name) }, state, step] as const),
+        ...([run, memory, paths, now()] as const),
+        (work) => changes.run(work),
+      ),
     deleteVmState: (name, state) =>
       changes.run(() => deleteState(name, diskOf(name), state, run)),
-    deleteVm: (name, withDisk) =>
-      changes.run(() => deleteVm(name, withDisk, run, memory, paths)),
+    deleteVm: (name, disk) =>
+      changes.run(async () => {
+        const agreed = agreedMachine()?.vms ?? [];
+        const { toml } = await readConfig();
+        const inGit = readMachine(toml, () => {}).vms;
+        // Whatever somebody has agreed to counts too, until the machine is as Git says.
+        const others = agreed.filter((vm) => vm.name !== name);
+        const vms = [...inGit, ...others];
+        await deleteVm(name, disk, vms, run, memory, paths);
+      }),
   };
 }
 

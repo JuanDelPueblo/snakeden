@@ -4,7 +4,9 @@ import { Problem } from "./drivers.ts";
 import {
   acceptSocket,
   type BrowserLine,
+  closeLinesOf,
   eventStream,
+  logins,
   sessionEnds,
 } from "./http.ts";
 
@@ -67,6 +69,7 @@ function lines(sessionMs: number | undefined) {
     fetch(request, server) {
       if (sessionMs !== undefined) {
         sessionEnds.set(request, Date.now() + sessionMs);
+        logins.set(request, 7);
       }
       try {
         return acceptSocket(
@@ -128,5 +131,24 @@ test("a line opens only for a page of the den with a session", async () => {
   }
   const { server } = lines(10_000);
   expect((await fetch(server.url)).status).toBe(400);
+  await server.stop(true);
+});
+
+test("logging out ends the lines of this login, and no others", async () => {
+  const { server, closed, open } = lines(60_000);
+  const line = open({ origin: "https://den.example.com" });
+  const first = Promise.withResolvers<void>();
+  line.onmessage = () => first.resolve();
+  await first.promise;
+  const ofLogin = (login: number) => {
+    const request = new Request("https://den.example.com/api/logout");
+    logins.set(request, login);
+    return request;
+  };
+  closeLinesOf(ofLogin(8));
+  await Bun.sleep(50);
+  expect(line.readyState).toBe(WebSocket.OPEN);
+  closeLinesOf(ofLogin(7));
+  await closed;
   await server.stop(true);
 });

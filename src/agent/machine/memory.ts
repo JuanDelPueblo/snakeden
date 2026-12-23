@@ -37,6 +37,10 @@ const parseMemory = object({
   leftDisks: optional(list(object({ vm: word, disk: word }), 100)),
   /** VMs whose disk is being made what it was. Until that is done, it's half of both, and must not start. */
   goingBack: optional(list(word, 100)),
+  /** How each of them was before, for whoever goes on after an interruption. */
+  goingBackFrom: optional(
+    list(object({ vm: word, autostart: flag, ran: flag }), 100),
+  ),
   /** Parts whose files were written, while the program that reads them may not know it yet. */
   unfinished: list(word),
   /** What the agent has done by itself, and how it went. */

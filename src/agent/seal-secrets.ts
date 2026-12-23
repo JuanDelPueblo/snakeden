@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { secretsFile } from "../config/app.ts";
+import { contentId } from "../core/content-id.ts";
 import { readSopsRules, recipientsFor } from "../config/sops.ts";
 import { ConfigRepo } from "./apps/config-repo.ts";
 import { layoutOf } from "./apps/layout.ts";
@@ -24,7 +25,7 @@ export async function sealSecrets(
     commit: string;
     values: { name: string; value: string }[];
   },
-): Promise<string> {
+): Promise<{ text: string; seen?: string }> {
   if (values.length === 0) throw new AppProblem("There is nothing to encrypt.");
   const repo = new ConfigRepo({ run, folder: layoutOf(root).repo, url: "" });
   await repo.requireOnMain(commit);
@@ -58,7 +59,8 @@ export async function sealSecrets(
       const index = `[${JSON.stringify(name)}]`;
       await sops(["set", "--value-file", file, index, valueFile]);
     }
-    return await readFile(file, "utf8");
+    const text = await readFile(file, "utf8");
+    return { text, ...(before !== undefined && { seen: contentId(before) }) };
   } finally {
     if (existsSync(folder)) await rm(folder, { recursive: true, force: true });
   }

@@ -54,7 +54,7 @@ export type Machine = {
   /** Sends the den what somebody can choose from. */
   tellPlaces(id: string, places: Places): void;
   /** Sends the den an encrypted file. */
-  tellSealed(id: string, text: string): void;
+  tellSealed(id: string, sealed: { text: string; seen?: string }): void;
 };
 
 /** Carried out after the den has heard that the request succeeded, because nothing can be told later. */

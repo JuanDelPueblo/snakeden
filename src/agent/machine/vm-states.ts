@@ -15,7 +15,9 @@ const property = "snakeden:saved";
 const prefix = "snakeden-saved-";
 const ours = /^snakeden-saved-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/;
 /** What the den shows at most. */
-const mostStates = 20;
+const mostStates = 100;
+/** After this many, somebody has to delete one. The one before going back is always saved. */
+const enoughStates = 50;
 
 /** The earlier states of the disks of VMs, newest first, by the name of the volume. */
 export async function readStates(
@@ -58,6 +60,11 @@ export async function saveState(
   const nameAt = (ms: number) =>
     new Date(ms).toISOString().replace(/[-:]|\.\d+/g, "");
   let at = now.getTime();
+  if (reason === "person" && known.length >= enoughStates) {
+    throw new MachineProblem(
+      `${vm} has ${known.length} earlier states already. Delete one first.`,
+    );
+  }
   // Two can be saved in one second.
   while (known.some(({ id }) => id === nameAt(at))) at += 1000;
   await must(
@@ -141,7 +148,8 @@ export async function copyDifferences(
   const source = await open(from, "r");
   let target: FileHandle | undefined;
   try {
-    // The kernel refuses this while something else has the disk open, such as a VM.
+    // This only keeps out what asks for the same, such as a file system that is mounted. A VM doesn't, so
+    // whoever calls this has made sure that none runs on the disk.
     target = await open(to, constants.O_RDWR | constants.O_EXCL);
     const wanted = Buffer.alloc(chunk);
     const there = Buffer.alloc(chunk);

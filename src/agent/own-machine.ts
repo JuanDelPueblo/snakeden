@@ -156,7 +156,7 @@ export class OwnMachine {
     }
     if (request.kind === "delete-vm") {
       step(`Deleting ${request.vm}`);
-      return await this.settings.deleteVm(request.vm, request.withDisk);
+      return await this.settings.deleteVm(request.vm, request.disk);
     }
     let result: MachineResult;
     try {

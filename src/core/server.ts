@@ -7,6 +7,8 @@ import {
   accessEnds,
   type Api,
   BrowserLine,
+  closeLinesOf,
+  logins,
   type Handler,
   eventStream,
   problemResponse,
@@ -81,11 +83,13 @@ export function serveDen(
       },
     },
     "/api/logout": {
-      POST: () =>
-        Response.json(
+      POST(request) {
+        closeLinesOf(request);
+        return Response.json(
           { loggedIn: false },
           { headers: { "Set-Cookie": sessions.clear() } },
-        ),
+        );
+      },
     },
     "/api/events": {
       GET: (request) =>
@@ -138,8 +142,10 @@ export function serveDen(
     }
 
     const session = sessions.read(request);
-    if (session) sessionEnds.set(request, session.expiresAt);
-    else if (!publicPaths.has(pathname) && !keyPaths.has(pathname)) {
+    if (session) {
+      sessionEnds.set(request, session.expiresAt);
+      logins.set(request, session.loggedInAt);
+    } else if (!publicPaths.has(pathname) && !keyPaths.has(pathname)) {
       return problemResponse("Log in to continue.", 401);
     }
 

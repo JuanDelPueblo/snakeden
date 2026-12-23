@@ -3,7 +3,7 @@
  * Git and asks the den whether it still answers.
  *
  *   machine look|apply|recover|repair|tend|state [ROUTER]
- *   machine save VM | undo VM STATE | delete VM [disk] | console VM
+ *   machine save VM | undo VM STATE | delete VM [DISK] | console VM
  *   machine updates
  *
  * It reads machine.toml and secrets.env in /root/config.
@@ -48,7 +48,7 @@ const actions: Record<string, () => Promise<unknown>> = {
   state: () => settings.state(),
   save: () => settings.saveVm(first),
   undo: () => settings.undoVm(first, second, step),
-  delete: () => settings.deleteVm(first, second === "disk"),
+  delete: () => settings.deleteVm(first, second || undefined),
   console: async () => ({ text: await readConsole(first) }),
   updates: readUpdates,
 };

@@ -292,7 +292,7 @@ export class MachineApps {
 
   async seal(
     secret: Extract<Request, { kind: "seal-secrets" }>,
-  ): Promise<string> {
+  ): Promise<{ text: string; seen?: string }> {
     this.requireEngine();
     const { publicKey, ...options } = this.options.seal();
     if (!publicKey) {
