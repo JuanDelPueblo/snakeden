@@ -5,7 +5,7 @@
 #
 # This is AlmaLinux 10.3 of 2026-12-22 for x86-64-v2, which also runs on
 # processors without AVX2. The kernel comes from here and is never changed below.
-ARG BASE=quay.io/almalinuxorg/almalinux-bootc@sha256:3b15423d220f156b292151470c0c3da16fdd4779bd0698d406ea67f0bfa55a9f
+ARG BASE=quay.io/almalinuxorg/almalinux-bootc:10.3-20261222-amd64_v2@sha256:3b15423d220f156b292151470c0c3da16fdd4779bd0698d406ea67f0bfa55a9f
 
 # ZFS, built for exactly the kernel that the base has.
 FROM ${BASE} AS zfs

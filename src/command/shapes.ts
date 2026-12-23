@@ -1,0 +1,165 @@
+import type {
+  App,
+  Automation,
+  Backup,
+  ConfigSource,
+  DenState,
+  Machine,
+  MachineBackups,
+  Operation,
+  Vm,
+} from "../core/types.ts";
+import type { FoundProblem } from "../web/find-problems.ts";
+
+/**
+ * What `--json` answers. docs/command-line.md promises these shapes: a field can be added, but none may
+ * change or go away. So they don't follow the types of the den by themselves.
+ */
+
+/** Without the fields that nobody knows. */
+const known = <T extends object>(value: T): T =>
+  Object.fromEntries(
+    Object.entries(value).filter(([, one]) => one !== undefined),
+  ) as T;
+
+export const machineShape = (machine: Machine, apps: App[]) =>
+  known({
+    id: machine.id,
+    name: machine.name,
+    state:
+      machine.online === null
+        ? "unknown"
+        : machine.online
+          ? "online"
+          : "offline",
+    offlineSince: machine.offlineSince,
+    startedAt: machine.startedAt,
+    system: machine.system?.name,
+    apps: apps.filter(({ machineId }) => machineId === machine.id).length,
+    updateAvailable: machine.system?.updates?.available !== undefined,
+    restartNeeded: machine.system?.restartNeededSince !== undefined,
+    cpuUse: machine.cpuUse,
+    memory: machine.memory,
+  });
+
+export const appShape = (app: App) =>
+  known({
+    id: app.id,
+    name: app.name,
+    machine: app.machineId,
+    state: app.state,
+    busy: app.isBusy === true,
+    services: app.services.map(({ name, image, state }) => ({
+      ...{ name, image, state },
+    })),
+    updateAvailable: app.updateAvailable,
+    updates: (app.updates ?? []).map(({ changes, major, problem }) =>
+      known({ changes, major, problem }),
+    ),
+    updatesItself: app.updatesItself === true,
+    memoryBytes: app.usage?.memoryBytes,
+    dataBytes: app.dataBytes,
+    problem: app.installProblem,
+  });
+
+export const vmShape = (vm: Vm) =>
+  known({
+    id: vm.id,
+    name: vm.name,
+    machine: vm.machineId,
+    state: vm.state,
+    cpus: vm.cpus,
+    memoryBytes: vm.memoryBytes,
+    startsWithMachine: vm.startsWithMachine,
+    problem: vm.problem,
+  });
+
+export const jobShape = (job: Automation) =>
+  known({
+    id: job.id,
+    name: job.name,
+    running: job.running,
+    schedule: job.schedule,
+    nextRunAt: job.nextRunAt,
+    lastRun: job.lastRun,
+  });
+
+export const backupsShape = ({
+  machineId,
+  targets,
+  items,
+}: MachineBackups) => ({
+  machine: machineId,
+  targets: targets.map((target) =>
+    known({
+      id: target.id,
+      name: target.name,
+      kind: target.kind,
+      busy: target.busy !== undefined,
+      goodAt: target.goodAt,
+      nextAt: target.nextAt,
+      bytes: target.bytes,
+      problems: target.problems.map(({ text }) => text),
+    }),
+  ),
+  without: withoutBackup(items).map(({ name }) => name),
+});
+
+export const withoutBackup = (items: MachineBackups["items"]) =>
+  items.filter(({ isLeftOut, copies }) => {
+    return !isLeftOut && !copies.some(({ at }) => at);
+  });
+
+export const backupShape = (backup: Backup) =>
+  known({
+    id: backup.id,
+    target: backup.target,
+    at: backup.at,
+    bytes: backup.bytes,
+    incomplete: backup.isIncomplete === true,
+  });
+
+export const configShape = (source: ConfigSource) =>
+  known({
+    id: source.id,
+    name: source.name,
+    commit: source.commit,
+    checkedAt: source.checkedAt,
+    changes: source.changes.map(
+      ({ id, kind, title, details, warning, diff, problem }) =>
+        known({ id, kind, title, details, warning, diff, problem }),
+    ),
+    problem: source.problem,
+    open: source.open,
+  });
+
+export const changeShape = (operation: Operation) =>
+  known({
+    id: operation.id,
+    title: operation.title,
+    action: operation.action,
+    target: operation.target,
+    status: operation.status,
+    steps: operation.steps.map(({ title, status }) => ({ title, status })),
+    startedAt: operation.startedAt,
+    finishedAt: operation.finishedAt,
+    problem: operation.problem ?? operation.asks,
+    from: operation.from,
+    automatic: operation.automatic === true,
+  });
+
+export const statusShape = (
+  den: { address: string; rights: string; name: string },
+  { machines, apps }: DenState,
+  problems: FoundProblem[],
+) => ({
+  den: den.address,
+  name: den.name,
+  rights: den.rights,
+  machines: machines.length,
+  machinesOffline: machines.filter(({ online }) => online === false).length,
+  apps: apps.length,
+  problems: problems.map(({ level, title, text, since, machineId }) =>
+    known({ level, title, text, since, machine: machineId }),
+  ),
+});

@@ -64,6 +64,8 @@ denials() {
   on '{ journalctl -b --no-pager -o cat; cat /var/log/audit/audit.log 2> /dev/null; } | grep -aE "avc: +denied" | sed -E "s/.*avc: +denied/denied/; s/(pid|ino|dev|name|comm|path)=[^ ]*/\1/g" | sort | uniq -c | sort -rn | head -40
     { journalctl -b --no-pager -o cat; cat /var/log/audit/audit.log 2> /dev/null; } | grep -aE "avc: +denied" | head -20' | tee -a "$answers/denials.txt" || true
 }
+# booted: the version that runs. Two versions can have the same kernel.
+booted() { on bootc status --json | jq -r .status.booted.image.imageDigest; }
 boot_id() { on cat /proc/sys/kernel/random/boot_id 2>/dev/null || true; }
 vm_wait() {
   local limit=$((SECONDS + ${1:-240}))

@@ -71,15 +71,26 @@ function machine({
     if (words === "bootc status --json --format-version=1") {
       return { code: 0, out: JSON.stringify(status), error: "" };
     }
+    if (words.startsWith("skopeo inspect")) {
+      // Without another one, the registry has what runs.
+      const Digest =
+        /sha256:\w+/.exec(check)?.[0] ?? real.status.booted.image.imageDigest;
+      const version = /Version: (.+)/.exec(check)?.[1];
+      const Labels = { "org.opencontainers.image.version": version };
+      const out = JSON.stringify({ Digest, Labels });
+      return { code: 0, out, error: "" };
+    }
+    // Whoever has no list of versions can still update.
+    if (command[0] === "skopeo") return { code: 1, out: "", error: "gone" };
     commands.push(words);
     if (error) return { code: 1, out: "", error };
     if (words !== "bootc upgrade --check") status = next;
     return { code: 0, out: check, error: "" };
   };
-  const look = new LastLook(join(root, "updates.json"));
+  const look = new LastLook(root);
   const steps: string[] = [];
   return {
-    updater: bootcUpdater({ run, look, root }),
+    updater: bootcUpdater({ run, look, root, freeBytes: async () => 1e12 }),
     commands,
     steps,
     step: (title: string) => void steps.push(title),
@@ -89,10 +100,15 @@ function machine({
 test("an update has the versions or the digests", async () => {
   const now = host({});
   const { updater } = machine({ now, check: realCheck });
-  expect(await updater.findUpdates(false)).toEqual({});
+  const { available: nothing, runs } = await updater.findUpdates(false);
+  expect(nothing).toBeUndefined();
+  expect(runs).toEqual({
+    name: "10.3.20261215.0",
+    builtAt: "2026-12-15T03:17:26.000Z",
+  });
   const found = await updater.findUpdates(true);
   expect(found.available).toEqual({
-    id: newId,
+    ...{ id: newId, since: expect.any(String) },
     from: "10.3.20261215.0",
     to: "10.3.20261222.0",
   });
@@ -127,7 +143,8 @@ test("a prepared image isn't an update anymore but needs a restart", async () =>
 
   // The next restart doesn't use this one.
   const kept = machine({ now: upstream("staged-download-only") });
-  expect((await kept.updater.findUpdates(true)).available).toBeDefined();
+  rmSync(join(root, "updates.json"));
+  expect((await kept.updater.findUpdates(false)).available).toBeDefined();
   expect(await kept.updater.restartNeededSince()).toBeUndefined();
 
   // bootc leaves this file when a change is taken back.
@@ -186,15 +203,8 @@ test.each([
   ],
 ])("a failed look says what to do: %s", async (error, problem) => {
   const { updater, step } = machine({ now: host({}), error });
-  expect(await updater.findUpdates(true)).toEqual({ problem });
+  expect(await updater.findUpdates(true)).toMatchObject({ problem });
   await expect(updater.install("none", step)).rejects.toThrow(problem);
-});
-
-test("an answer that nobody knows is a problem, not a missing update", async () => {
-  const { updater } = machine({ now: host({}), check: "Brand new words\n" });
-  expect((await updater.findUpdates(true)).problem).toContain(
-    "Looking for updates failed",
-  );
 });
 
 test("goes back once, even when it's asked twice", async () => {

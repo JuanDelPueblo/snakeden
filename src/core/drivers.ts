@@ -141,11 +141,14 @@ export interface AppsDriver extends Driver {
     version?: NewVersion,
   ): Promise<void>;
   /**
-   * Whether this driver can go on with a change of this app that began under another den. It does that
-   * for everything on its machines, such as a VM or a backup, and then the id ends with the slash.
+   * Whether the app is or would be on a machine of this driver. Everything else there, such as a VM or a
+   * backup, has an id that ends with the slash.
    */
-  canResume?(appId: string): boolean;
-  /** Goes on with it, however long it takes. `job` is what `Progress.continues` got. */
+  isFor?(appId: string): boolean;
+  /**
+   * Goes on with a change that began under another den, however long it takes. `job` is what
+   * `Progress.continues` got.
+   */
   resumeChange?(
     appId: string,
     job: string,
@@ -162,6 +165,17 @@ export interface AppsDriver extends Driver {
     installed: string,
     progress: Progress,
   ): Promise<void>;
+  /**
+   * Installs an app that Git has got a moment ago, and ends when it works. `contents` has the `contentId`
+   * of each file by its path in the folder of the app. Nothing happens when it's there already.
+   */
+  installApp?(
+    appId: string,
+    contents: Record<string, string>,
+    progress: Progress,
+  ): Promise<void>;
+  /** Asks the machine whether anything of this app is installed. Throws when it doesn't answer. */
+  hasApp?(appId: string): Promise<boolean>;
   /** Takes the app off its machine. Git still has it. */
   removeApp?(
     appId: string,
@@ -169,7 +183,8 @@ export interface AppsDriver extends Driver {
     progress: Progress,
   ): Promise<void>;
   /**
-   * Encrypts secrets of an app for its machine. The answer is the whole file with them. `seen` is the
+   * Encrypts secrets of an app for its machine, also of one that Git doesn't have yet. The answer is the
+   * whole file with them. `seen` is the
    * version of the file that they were put into, or empty when Git had none.
    */
   sealSecrets?(
@@ -183,6 +198,8 @@ export interface AppsDriver extends Driver {
     appId: string,
     lines: number,
     signal: AbortSignal,
+    /** The name of an `AppService`. Without it, the lines of all are mixed. */
+    service?: string,
   ): AsyncIterable<LogLine[]>;
   runAutomation(automationId: string, progress: Progress): Promise<void>;
   /** Asks Git for news. The result arrives through `Report`. */
@@ -224,6 +241,23 @@ export type NewVersion = Pick<ProposedUpdate, "files" | "images"> & {
   automatic?: true;
 };
 
+/** What the branch holds that machines install from. */
+export type ConfigFiles = {
+  commit: string;
+  /** By their path from the top. A file that nobody has asked for is empty. */
+  files: Map<string, string>;
+};
+
+/** A folder of an app that Git doesn't have yet. */
+export type NewFolder = {
+  /** "<machine>/<app>" */
+  folder: string;
+  /** The text of each file, by its path in the folder. */
+  files: Record<string, string>;
+  /** For the history of Git. */
+  message: string;
+};
+
 /** Finds new versions that were proposed in Git and accepts them, and changes files there. */
 export interface UpdatesDriver extends Driver {
   /**
@@ -253,6 +287,19 @@ export interface UpdatesDriver extends Driver {
     files: { file: string; change: (text: string) => string }[],
     message: string,
   ): Promise<void>;
+  /** Reads the files that `wanted` says yes to, and names all others. */
+  readConfig(wanted: (path: string) => boolean): Promise<ConfigFiles>;
+  /** Adds an app with one commit. Does nothing when Git has just these files, and refuses others. */
+  addFolder(folder: NewFolder): Promise<void>;
+  /**
+   * Takes an app out of Git with one commit. With `only`, the `contentId` of each file by its path in the
+   * folder, it refuses when the folder holds anything else.
+   */
+  removeFolder(
+    folder: string,
+    message: string,
+    only?: Record<string, string>,
+  ): Promise<void>;
   /**
    * Refuses when Git has another version of a file than the person saw. Afterwards the change is
    * reported as accepted until it has arrived, also by the next den. Resolves to its id.
@@ -273,6 +320,22 @@ export interface UpdatesDriver extends Driver {
    */
   checkSettings(id: string, runs: string): Promise<void>;
 }
+
+/** What the registry says about an image now. */
+export type ImageFacts = {
+  /** With its digest, so that it always means the same, and with the best version that is known. */
+  image: string;
+  /** Missing when its tag moves on and nobody says which version it is. */
+  version?: string;
+  /** Folders that Docker would put into volumes of its own. */
+  volumes: string[];
+  /** Where it listens, such as "8080/tcp". */
+  ports: string[];
+  /** Who runs its program, as a number or a name. Missing for root. */
+  user?: string;
+};
+/** Throws a `Problem` when the registry has no such image or doesn't answer. */
+export type DescribeImage = (image: string) => Promise<ImageFacts>;
 
 export interface VmsDriver extends Driver {
   changeVm(vmId: string, action: VmAction, progress: Progress): Promise<void>;

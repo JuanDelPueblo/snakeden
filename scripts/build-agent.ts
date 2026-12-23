@@ -1,18 +1,19 @@
 /**
  * Builds the program that runs on machines, for each processor, into `dist/agent`. With the private
  * release key in AGENT_RELEASE_KEY, it also signs them, so that machines can update by themselves.
+ * SNAKEDEN_VERSION is the version of the image, and its last number becomes that of the program. A machine
+ * takes a program only when its number is higher.
  *
  * bun scripts/build-agent.ts [--only x64]
  * bun scripts/build-agent.ts new-key
  */
-import { mkdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
 import {
   type Architecture,
   architectures,
-  agentVersion,
   type Release,
 } from "../src/agent/protocol.ts";
 import { releaseKey } from "../src/agent/release-key.ts";
@@ -61,6 +62,7 @@ async function build(only: string | undefined): Promise<void> {
     fail(`--only takes one of ${architectures.join(", ")}.`);
   }
   const signer = readSigner();
+  const version = readVersion();
   await rm(output, { recursive: true, force: true });
   await mkdir(output, { recursive: true });
 
@@ -68,9 +70,9 @@ async function build(only: string | undefined): Promise<void> {
     Record<Architecture, { release: Release; signature?: string }>
   > = {};
   for (const architecture of wanted) {
-    const program = await compile(architecture);
+    const program = await compile(architecture, version);
     const release: Release = {
-      version: agentVersion,
+      version,
       architecture,
       sha256: new Bun.CryptoHasher("sha256").update(program).digest("hex"),
     };
@@ -89,24 +91,28 @@ async function build(only: string | undefined): Promise<void> {
     await Bun.write(join(output, `snakeden-${architecture}.gz`), packed);
     const megabytes = (packed.length / 1e6).toFixed(0);
     console.log(
-      `Built the agent for ${architecture}, version ${agentVersion}, ${megabytes} MB, ${signer ? "signed" : "not signed"}`,
+      `Built the agent for ${architecture}, version ${version}, ${megabytes} MB, ${signer ? "signed" : "not signed"}`,
     );
   }
   const script = await Bun.file(join(root, "src/agent/install.sh")).text();
   // With it, the script knows when the program on a machine is the right one already.
-  const ready = script.replace(
-    /^wanted=''$/m,
-    `wanted='snakeden ${agentVersion}'`,
-  );
+  const ready = script.replace(/^wanted=''$/m, `wanted='snakeden ${version}'`);
   if (ready === script) fail("Couldn't find the place for the version.");
   await Bun.write(join(output, "install.sh"), ready);
+  await copyFile(
+    join(root, "src/agent/install-command.sh"),
+    join(output, "install-command.sh"),
+  );
   await Bun.write(
     join(output, "releases.json"),
-    `${JSON.stringify({ version: agentVersion, programs }, null, 2)}\n`,
+    `${JSON.stringify({ version, programs }, null, 2)}\n`,
   );
 }
 
-async function compile(architecture: Architecture): Promise<Uint8Array> {
+async function compile(
+  architecture: Architecture,
+  version: number,
+): Promise<Uint8Array> {
   // The baseline also runs on older and simpler processors. ARM has only one kind.
   const target =
     architecture === "x64" ? "bun-linux-x64-baseline" : "bun-linux-arm64";
@@ -116,6 +122,7 @@ async function compile(architecture: Architecture): Promise<Uint8Array> {
   await Bun.build({
     entrypoints: [join(root, "src/agent/main.ts")],
     define: {
+      "process.env.AGENT_VERSION": `"${version}"`,
       ...(SNAKEDEN_VERSION && {
         SNAKEDEN_VERSION: JSON.stringify(SNAKEDEN_VERSION),
       }),
@@ -142,6 +149,14 @@ async function compile(architecture: Architecture): Promise<Uint8Array> {
     );
   }
   return program;
+}
+
+/** The number of the build. Without one, as on a computer of a developer, it's 1. */
+function readVersion(): number {
+  const version = process.env.SNAKEDEN_VERSION || "0.1.1";
+  const number = Number(/^\d+\.\d+\.(\d{1,9})$/.exec(version)?.[1]);
+  if (!(number > 0)) fail("SNAKEDEN_VERSION must look like 0.1.123.");
+  return number;
 }
 
 /** Undefined without a key, as in a build for a pull request. */

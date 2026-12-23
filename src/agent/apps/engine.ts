@@ -156,6 +156,7 @@ class Engine implements AppEngine {
       firewall: options.firewall ?? createFirewall(run),
       timing: { ...defaultTiming, ...options.timing },
       variables: this.preparing.variables,
+      leastFreeBytes: this.preparing.leastFreeBytes,
     });
     this.changes = new Changes({
       ...{ layout, docker, repo, states, volumes, snapshots, atPoint },

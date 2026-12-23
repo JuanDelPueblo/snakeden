@@ -111,15 +111,19 @@ A signature alone doesn't say when a request was sent. So the agent sends someth
 
 The den can ask for exactly these things, and `parseRequest` in `protocol.ts` checks every field:
 
-| Request          | Arguments                                 | What the agent does                                                                                  |
-| ---------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `report`         | Whether to look for updates               | Reads everything again and reports it                                                                |
-| `install-update` | The id of the version that the person saw | Looks for updates again, refuses if the version is another one, and gets it ready for the next start |
-| `restart`        | The boot id that the person saw           | Restarts the machine, unless it has already restarted since then                                     |
-| `test-disk`      | The id of a disk, `short` or `long`       | Starts the self-test of a disk that it has reported itself                                           |
-| `go-back`        | The id of the version before              | Starts the version before next time                                                                  |
-| `update-agent`   | A signed description of the program       | Replaces itself, see below                                                                           |
-| `leave`          | None                                      | Stops the agent, and deletes the keys                                                                |
+| Request           | Arguments                                 | What the agent does                                                                               |
+| ----------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `report`          | Whether to look for updates               | Reads everything again and reports it                                                             |
+| `download-update` | The id of the version that the person saw | Looks for updates again, refuses if the version is another one, and downloads it                  |
+| `install-update`  | The same                                  | Gets this version ready for the next start. Unless it's on the disk, the agent downloads it first |
+| `restart`         | The boot id that the person saw           | Restarts the machine, unless it has already restarted since then                                  |
+| `test-disk`       | The id of a disk, `short` or `long`       | Starts the self-test of a disk that it has reported itself                                        |
+| `go-back`         | The id of the version before              | Starts the version before next time, and pauses updates                                           |
+| `switch-system`   | The date of a version                     | The same with any version that the registry has, which it downloads                               |
+| `resume-updates`  | None                                      | Ends the pause, and gets the newest version ready for the next start                              |
+| `show-file`       | The id of a file that it has reported     | Sends how somebody has changed it, unless it could hold a secret                                  |
+| `update-agent`    | A signed description of the program       | Replaces itself, see below                                                                        |
+| `leave`           | None                                      | Stops the agent, and deletes the keys                                                             |
 
 These are about apps. Each names the app by its folder in the config repo:
 
@@ -132,7 +136,7 @@ These are about apps. Each names the app by its folder in the config repo:
 | `remove-app`   | Whether to keep the data, the version that the person saw                        | Takes the app off the machine                                                                                                                                      |
 | `run-job`      | The name of an automation                                                        | Runs it, and waits for its end                                                                                                                                     |
 | `follow-logs`  | A service, how many lines                                                        | Sends the last lines and then each new one, until the den sends `stop-logs`                                                                                        |
-| `seal-secrets` | A commit, names and values                                                       | Encrypts the values into the `secrets.env` of that commit, and sends back the encrypted file                                                                       |
+| `seal-secrets` | A commit, names and values                                                       | Encrypts the values into the `secrets.env` of that commit, or into a new one, and sends back the encrypted file                                                    |
 
 These are about the machine itself:
 
@@ -166,7 +170,7 @@ Changes of apps run in the service itself, because the journal of `src/agent/app
 
 Changes of the machine itself run in the service too, next to those of apps. Only a change of the network stops the apps from changing, because an app that is just being downloaded or tried would fail without a connection, and its new version would count as broken. While the settings of the machine or a VM change, no system update and no restart can begin. A VM has one change at a time.
 
-A backup goes on next to everything else, however long it takes. When the system is updated or restarted, the agent ends it, and it begins again afterwards. While somebody restores files or a whole machine, no update of the system and no restart can begin.
+A backup goes on next to everything else, however long it takes. When the system is updated or restarted, the agent ends it, and it begins again afterwards. While somebody restores files or a whole machine, no update of the system and no restart can begin. The download of an update works like a backup: it goes on next to everything, and ends when the machine is needed.
 
 A value for `seal-secrets` or `seal-backup` is in no job, no log and no message that comes back. The agent gives it to SOPS in a file in memory, because everybody on a machine can read the arguments of a program.
 
@@ -274,7 +278,7 @@ curl -fsSL https://den.example.com/agent/install.sh | sudo sh -s -- https://den.
 2. Put the private key into the GitHub secret `AGENT_RELEASE_KEY`, and into a safe place of your own.
 3. Commit `release-key.ts`. Agents that were built before don't know the key, so run the command with `--update` on their machines once.
 
-Raise `agentVersion` in `src/agent/protocol.ts` with every change to the agent. Otherwise no machine gets it.
+The program has the number of the GitHub build that made it, as the last part of the version of the den's image. So each new image offers its machines the program in it, also when nothing in it has changed. A program that somebody builds from the sources has the number 1.
 
 ## Restarting a machine
 
@@ -284,7 +288,47 @@ The den can run on the machine that restarts. It finds that out by comparing the
 
 ## Updating the system
 
-The whole system is one image, and `src/agent/bootc.ts` updates it with [bootc](https://bootc.dev). An update downloads the next version while the machine runs. It starts with the next restart, and the version before stays on the machine, so that a person can go back to it. The agent never restarts the machine by itself.
+The whole system is one image, and `src/agent/bootc.ts` updates it with [bootc](https://bootc.dev). The agent never restarts the machine by itself.
+
+Each night between two and five, `src/agent/system-care.ts` looks for a new version and downloads it. The download gets the processor and the disk only when nothing else wants them, and needs 5 GB of free space. A machine that was off for some nights does this by day. The new version is then on the disk, and a restart for another reason doesn't start it. bootc forgets it with such a restart, so the agent gets it again soon after. That takes little, because its parts are still there. Only "Restart into new version" does. It names the apps and VMs that stop until the machine is back.
+
+The version before stays on the machine too. When a new version doesn't work, [the machine goes back to it by itself](system-image.md#an-update-that-doesnt-work). The agent then leaves that version alone and waits for the next one. It also doesn't offer it as the version to go back to, because nothing watches a machine that goes back. If you chose the version yourself, updates aren't paused anymore, unless they were before.
+
+The agent compares the newest image in the registry with the one that runs. `bootc upgrade --check` can't answer that: it compares with the image that was downloaded last, so it finds nothing after a version was downloaded or didn't work. The agent only uses it because it checks the signature. An image that is older than the one that runs is never installed as an update, and the page says so.
+
+Only an image with SnakeDen's signature can be installed, once the system comes with the key for that.
+
+### Alerts about updates
+
+| Alert                                     | When                                                                                            |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| The update closes a serious security hole | Half a day after the machine first heard of the hole, also while updates are paused             |
+| The update has waited for a week          | A week after the first update that nobody has installed                                         |
+| There were no updates for two weeks       | The version that runs is older than that, and there is no newer one or the machine can't get it |
+| The update isn't signed                   | At once                                                                                         |
+| The new version didn't work               | At once                                                                                         |
+
+The label `org.snakeden.security` of the image says when the newest version was built that closed a serious hole. If the version that runs is older, the update is urgent, however many versions the machine has skipped. The build finds this out from the advisories of AlmaLinux. Docker, Tailscale, ZFS and Incus have none, so nobody is told about holes in them this way. Without the label, only the week counts.
+
+### Going back
+
+"Older versions" on the page of a machine lists all versions that the registry has, by date. The one from before the last update needs no download. After you have chosen one, it starts with the next restart, and updates are paused until you choose "Resume updates". Until then, the machine only looks what is new.
+
+The agent isn't part of the image, so it stays as it is when the system gets older. Pools can be a problem, because an older ZFS doesn't know what a newer one can write. Before it goes to any other version, the agent compares what the pools use with what the ZFS of that version knows, and refuses if something is missing. That needs the label `org.snakeden.zfs`, which has the version of ZFS.
+
+### What somebody has changed by hand
+
+Everything outside of `/etc` and `/var` is read-only and always as in the image. The image has its own version of `/etc` in `/usr/etc`, so `src/agent/changed-files.ts` can tell what is different. The page of the machine and `snakeden changes` list these files. Three kinds of differences are left out:
+
+- what each machine writes for itself, such as its name, its keys for SSH and its time zone
+- what SnakeDen writes. It says so in each of its files.
+- users and groups that are in `machine.toml` or belong to a program of the system. For all others, the list says who they are.
+
+The app shows the difference only for a few kinds of files that never need a secret, such as `/etc/hosts` and the settings of the kernel. If a line in one looks like a password anyway, it shows nothing. For every other file, compare the two on the machine:
+
+```bash
+diff /usr/etc/samba/smb.conf /etc/samba/smb.conf
+```
 
 ## Removing a machine
 

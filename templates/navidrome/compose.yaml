@@ -1,0 +1,28 @@
+services:
+  navidrome:
+    image: ghcr.io/navidrome/navidrome:0.66.0
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      ND_BASEURL: "{{url}}"
+    volumes:
+      - ${APP_DATA}/data:/data
+      - "{{music}}:/music:ro"
+    networks: [proxy]
+    labels:
+      homepage.name: Navidrome
+      homepage.group: Media
+      homepage.icon: navidrome.png
+      homepage.description: Streams your own music to your phone and browser
+    healthcheck:
+      test:
+        ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4533/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 1m
+      start_interval: 2s
+
+networks:
+  proxy:
+    external: true

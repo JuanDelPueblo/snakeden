@@ -1,6 +1,7 @@
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { Usage } from "../join.ts";
 import { backUpNow, restoreAll, restoreApp, showBackups } from "./backups.ts";
+import { showChanges } from "./changes.ts";
 import { applyMachine, changeVm, showMachine, showVms } from "./machine.ts";
 import {
   changeApp,
@@ -80,6 +81,7 @@ const commands: Record<string, Command> = {
     run: (options, [app = "", job = ""]) => runAppJob(options, app, job),
   },
   check: { takes: [], run: checkGit },
+  changes: { takes: [], run: showChanges },
   machine: { takes: [], run: showMachine },
   apply: { takes: [], run: applyMachine },
   vms: { takes: [], run: showVms },

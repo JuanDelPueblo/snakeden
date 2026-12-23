@@ -3,7 +3,9 @@
 # one without a screen or a stick. docs/system-image.md explains it.
 #
 #   podman run --rm --privileged --pid=host --network=host IMAGE \
-#     /usr/libexec/snakeden/replace-linux --disk DISK [--name NAME] [--from IMAGE] [--karg ARGUMENT]...
+#     /usr/libexec/snakeden/replace-linux --disk DISK [--name NAME] [--from IMAGE] [--karg ARGUMENT]... [--rescue]
+#
+# --rescue says that the Linux that runs now is a rescue system, which isn't on DISK.
 #
 # A system can't erase the disk that it runs from. So this makes a small system
 # in memory out of the image, and lets the machine go on in it, without starting
@@ -20,13 +22,24 @@ in_host() { nsenter --target 1 --mount --uts --ipc --net --pid -- "$@"; }
 [ -d "$host/run/systemd/system" ] || fail "This needs --privileged and --pid=host, and a machine with systemd"
 version="$(in_host systemctl --version | awk 'NR == 1 { print $2 }')"
 [ "$version" -ge 254 ] || fail "This Linux is too old for this: it has systemd $version, and this needs 254"
-[ -s "$host/root/.ssh/authorized_keys" ] || fail "Nobody may log in as root with a key on this machine"
+# Many rented machines let nobody in as root: before each key stands a command that only says so. SSH takes
+# the first line with a key, so these lines must not come along. Of the others, one must work without limits.
+keys="$(mktemp)"
+grep --invert-match --extended-regexp '^[[:space:]]*(#|$)|command=' "$host/root/.ssh/authorized_keys" > "$keys" 2> /dev/null || true
+usable=''
+while read -r line; do
+  if [[ "$line" =~ ^(ssh|ecdsa|sk)- ]] && ssh-keygen -l -f - <<< "$line" > /dev/null 2>&1; then usable=yes; fi
+done < "$keys"
+[ -n "$usable" ] ||
+  fail "Nobody may log in as root with a key on this machine. Put your public key on a line of its own into /root/.ssh/authorized_keys"
 [ "$(awk '$1 == "MemAvailable:" { print int($2 / 1024) }' /proc/meminfo)" -ge 1400 ] || fail "This needs 1400 MiB of free memory"
 
 name="$(in_host hostname --short | tr '[:upper:]' '[:lower:]')"
 from=ghcr.io/juandelpueblo/snakeden-os:stable
-disk=''; options=()
-while [ $# -ge 2 ]; do
+disk=''; rescue=''; options=()
+while [ $# -gt 0 ]; do
+  if [ "$1" = --rescue ]; then rescue=yes; shift; continue; fi
+  [ $# -ge 2 ] || fail "There is no value for $1"
   case "$1" in
     --disk) disk="$2" ;;
     --name) name="$2" ;;
@@ -38,6 +51,22 @@ while [ $# -ge 2 ]; do
 done
 [ -n "$disk" ] || fail "Name the disk with --disk"
 in_host test -b "$disk" || fail "$disk is no disk"
+
+# From here to the restart, everything is checked that would otherwise go wrong when nobody can help any more.
+[[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail "This is no name for a machine: $name. Give it one with --name"
+if [ "$(in_host lsblk --nodeps --noheadings --output TYPE "$disk")" != disk ] ||
+  in_host lsblk --noheadings --raw --output TYPE "$disk" | grep --quiet --invert-match --extended-regexp '^(disk|part)$'; then
+  in_host lsblk --output NAME,TYPE,SIZE,MOUNTPOINTS "$disk" >&2
+  fail "$disk is no whole disk, or it belongs to a RAID, to LVM or to an encrypted disk. This cannot replace such a system"
+fi
+system="$(in_host findmnt --noheadings --output SOURCE / | sed 's/\[.*//')"
+[ -n "$rescue" ] || in_host lsblk --inverse --noheadings --raw --output PATH "$system" 2> /dev/null | grep --quiet --line-regexp --fixed-strings "$(in_host realpath "$disk")" ||
+  fail "The system that runs now is on $system and not on $disk. If this is a rescue system, add --rescue. For another disk of a system that stays, use /usr/libexec/snakeden/install"
+card="$(in_host ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')"
+[ -n "$card" ] || fail "This machine has no way to the internet with IPv4"
+[ -e "/sys/class/net/$card/device" ] || fail "The network goes through $card, which is no network card but something like a VLAN or a bond. This cannot take it over"
+cp --recursive "$host/etc/containers/registries.conf.d/." /etc/containers/registries.conf.d/ 2> /dev/null || true
+skopeo inspect --no-tags "docker://$from" > /dev/null || fail "The image $from cannot be fetched from here"
 
 # These are outside of what the old system closes when it stops.
 memory="$host/run/initramfs/snakeden"
@@ -63,13 +92,12 @@ root="$host/run/nextroot"
 
 # What the machine keeps: who may log in, its keys, and its place in the network.
 mkdir --parents "$root/etc/snakeden/replace" "$root/var/roothome/.ssh" "$root/etc/NetworkManager/system-connections"
-cp "$host/root/.ssh/authorized_keys" "$root/etc/snakeden/replace/keys"
-install --mode 600 "$host/root/.ssh/authorized_keys" "$root/var/roothome/.ssh/authorized_keys"
+cp "$keys" "$root/etc/snakeden/replace/keys"
+install --mode 600 "$keys" "$root/var/roothome/.ssh/authorized_keys"
 cp "$host"/etc/ssh/ssh_host_* "$root/etc/ssh/" 2> /dev/null || true
 cp --recursive "$host/etc/containers/registries.conf.d/." "$root/etc/containers/registries.conf.d/" 2> /dev/null || true
 echo "$name" > "$root/etc/hostname"
-card="$(in_host ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')"
-if [ -n "$card" ] && ! in_host ip -4 address show dev "$card" | grep --quiet dynamic; then
+if ! in_host ip -4 address show dev "$card" | grep --quiet dynamic; then
   gateway="$(in_host ip -4 route show default | awk '{ print $3; exit }')"
   names="$(awk '$1 == "nameserver" && $2 !~ /^127\./ { printf "%s;", $2 }' "$host/run/systemd/resolve/resolv.conf" "$host/etc/resolv.conf" 2> /dev/null || true)"
   file="$root/etc/NetworkManager/system-connections/fixed.nmconnection"
@@ -85,8 +113,24 @@ if [ -n "$card" ] && ! in_host ip -4 address show dev "$card" | grep --quiet dyn
   echo "The address $(in_host ip -4 -oneline address show dev "$card" scope global | awk '{ print $4 }' | xargs) is taken over"
 fi
 
-printf '%q ' /usr/libexec/snakeden/install --disk "$disk" --erase --name "$name" --from "$from" \
-  --key /etc/snakeden/replace/keys --source "docker://$from" "${options[@]}" > "$root/etc/snakeden/replace/command"
+# The disk is still as it was. If this small system has no network, the old one can come back.
+{
+  printf 'image=%q\n' "docker://$from"
+  cat <<'WAIT'
+for _ in $(seq 60); do
+  if skopeo inspect --no-tags "$image" > /dev/null; then found=yes; break; fi
+  sleep 5
+done
+if [ -z "${found:-}" ]; then
+  echo "The image cannot be fetched. Nothing has changed, and the old system starts again."
+  systemctl --no-block reboot
+  exit 1
+fi
+WAIT
+  printf 'exec '
+  printf '%q ' /usr/libexec/snakeden/install --disk "$disk" --erase --name "$name" --from "$from" \
+  --key /etc/snakeden/replace/keys --source "docker://$from" "${options[@]}"
+} > "$root/etc/snakeden/replace/command"
 cat > "$root/usr/lib/systemd/system/snakeden-replace.service" <<'UNIT'
 [Unit]
 Description=Put SnakeDen on the disk

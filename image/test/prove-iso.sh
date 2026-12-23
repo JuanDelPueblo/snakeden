@@ -93,9 +93,9 @@ vm_stop
 [ "$(sudo sha256sum "$WORK/data.raw")" = "$data_before" ] || fail "The other disk has changed"
 result "Installed by answering the questions on the screen" yes
 
-# answers_for DISK DATA: a second stick with the file of answers for this machine.
+# answers_for DISK DATA [KEY]: a second stick with the file of answers for this machine.
 answers_for() {
-  sed -e "s/DISK\$/$1/" -e "s/^data=.*/data=$2/" -e "s|SSH_KEY|$(cat "$WORK/key.pub")|" -e 's/HOSTNAME/den/' ../install/answers.txt > "$WORK/answers.txt"
+  sed -e "s/DISK\$/$1/" -e "s/^data=.*/data=$2/" -e "s|SSH_KEY|$(cat "${3:-$WORK/key.pub}")|" -e 's/HOSTNAME/den/' ../install/answers.txt > "$WORK/answers.txt"
   echo 'kernel=console=tty0 console=ttyS0,115200n8' >> "$WORK/answers.txt"
   rm -f "$WORK/answers.img"; truncate -s 8M "$WORK/answers.img"; mkfs.vfat -n ANSWERS "$WORK/answers.img"
   mcopy -i "$WORK/answers.img" "$WORK/answers.txt" ::answers.txt
@@ -117,6 +117,8 @@ for firmware in uefi bios; do
   export FIRMWARE="$firmware"
   say "Install with the right answers ($firmware)"
   tag first
+  # Another system is on the disk.
+  truncate -s 0 "$WORK/system.raw"; truncate -s 24G "$WORK/system.raw"; mkfs.ext4 -q "$WORK/system.raw"
   answers_for virtio-system erase
   start=$SECONDS
   vm_start "install-$firmware" $system $data $stick $second_stick
@@ -124,6 +126,15 @@ for firmware in uefi bios; do
   result "Installed from the ISO without a hand ($firmware)" "$((SECONDS - start)) seconds"
   [ "$(sudo sha256sum "$WORK/data.raw")" = "$data_before" ] || fail "The other disk has changed"
   result "Disk with the pool after the installation ($firmware)" "the same, bit for bit"
+
+  # Nobody has taken the sticks out, and the machine starts from them again.
+  if [ "$firmware" = uefi ]; then
+    before="$(sums)"
+    vm_start sticks-left $system $data $stick $second_stick
+    read_screen sticks-left 'Take both sticks out' 300; pull_the_plug
+    [ "$(sums)" = "$before" ] || fail "The machine installs itself again and again"
+    result "Started again with both sticks left in" "says so, and nothing is installed"
+  fi
 
   say "Start the installed machine ($firmware)"
   vm_start "installed-$firmware" $system $data
@@ -143,23 +154,26 @@ for firmware in uefi bios; do
   say "Update it ($firmware)"
   tag second
   printf '[[registry]]\nlocation = "10.0.2.2:5000"\ninsecure = true\n' | on 'cat > /etc/containers/registries.conf.d/50-test.conf'
-  old="$(on uname -r)"
+  old="$(booted)"
   on bootc upgrade --quiet
   vm_reboot; vm_settled
-  [ "$(on uname -r)" != "$old" ] || fail "The update did not start"
-  result "Updated and started ($firmware)" "$old, then $(on uname -r)"
+  [ "$(booted)" != "$old" ] || fail "The update did not start"
+  result "Updated and started ($firmware)" "$old, then $(booted)"
   on 'echo "of an app" > /var/lib/snakeden/data-of-an-app; cat /etc/ssh/ssh_host_ed25519_key.pub' > "$WORK/host-key"
   vm_stop
 
   say "Install again from the ISO and keep the data ($firmware)"
-  answers_for virtio-system keep
+  # A key that is named now comes on top.
+  [ -f "$WORK/second" ] || ssh-keygen -q -t ed25519 -N '' -C second -f "$WORK/second"
+  answers_for virtio-system keep "$WORK/second.pub"
   vm_start "again-$firmware" $system $data $stick $second_stick
   off 500
   vm_start "kept-$firmware" $system $data
   vm_wait 150
   [ "$(on cat /var/lib/snakeden/data-of-an-app)" = "of an app" ] || fail "The data of the apps is gone"
+  [ "$(on 'sort -u /root/.ssh/authorized_keys | grep -c ^ssh-')" = 2 ] || { on cat /root/.ssh/authorized_keys; fail "The new key does not come on top of the old one"; }
   [ "$(on cat /etc/ssh/ssh_host_ed25519_key.pub)" = "$(cat "$WORK/host-key")" ] || fail "The machine has new keys"
-  [ "$(on uname -r)" = "$old" ] || fail "The system is still the old one"
+  [ "$(booted)" = "$old" ] || fail "The system is still the old one"
   [ "$(sudo sha256sum "$WORK/data.raw")" = "$data_before" ] || fail "The other disk has changed"
   result "Installed again from the ISO, with the data of the apps kept ($firmware)" yes
   vm_stop

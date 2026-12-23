@@ -1,0 +1,19 @@
+website = "https://www.audiobookshelf.org"
+service = "audiobookshelf"
+port = 80
+first_step = "Open Audiobookshelf, create your account and add a library from the folder /audiobooks."
+open_until_then = true
+
+[[question]]
+id = "audiobooks"
+kind = "folder"
+label = "Where are your audiobooks?"
+example = "audiobooks"
+
+[[question]]
+id = "podcasts"
+kind = "folder"
+label = "Where should podcasts go?"
+example = "podcasts"
+hint = "Add /podcasts as a library in Audiobookshelf afterwards."
+optional = true

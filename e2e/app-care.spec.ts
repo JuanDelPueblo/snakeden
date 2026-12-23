@@ -53,15 +53,27 @@ test("an app is removed with the choice about its data, and can come back", asyn
   await keep.click();
   await expect(question).toContainText("deleted for good");
   await keep.click();
+  const git = question.getByRole("switch", { name: "Keep it in Git" });
+  await expect(git).not.toBeChecked();
+  await git.click();
   const sent = page.waitForRequest("**/api/apps/remove");
   await question.getByRole("button", { name: "Remove app" }).click();
-  expect((await sent).postDataJSON()).toMatchObject({ keepData: true });
+  expect((await sent).postDataJSON()).toMatchObject({
+    ...{ keepData: true, fromGit: false },
+  });
   await expect(question).toBeHidden();
   await expect(page.getByRole("button", { name: "Start app" })).toBeEnabled({
     timeout: 15_000,
   });
-  await expect(page.getByRole("button", { name: "Remove app" })).toBeHidden();
   await expect(page.getByText(/^Its data is in /)).toBeVisible();
+
+  // What is left of it in Git can go too.
+  const rest = page.getByRole("region", { name: "Remove from Git" });
+  await rest.getByRole("button", { name: "Remove app" }).click();
+  await question.getByRole("button", { name: "Remove app" }).click();
+  await expect(title(page, `${name} is gone`)).toBeVisible({
+    timeout: 15_000,
+  });
 });
 
 test("SnakeDen doesn't offer to remove what it needs", async ({ page }) => {
