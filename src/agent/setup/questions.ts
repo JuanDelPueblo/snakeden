@@ -60,16 +60,7 @@ async function askRepo(
   const isWriter = tokenName === "SNAKEDEN_REPO_TOKEN";
   let files: Files | undefined;
   const token = await answers.need(tokenName, {
-    before: isWriter
-      ? tokenText(
-          "SnakeDen needs a token that can change the config repo.",
-          tokenPage(
-            "SnakeDen",
-            name,
-            "contents=write&pull_requests=write&workflows=write&actions=read&statuses=read",
-          ),
-        )
-      : readTokenText(name),
+    before: isWriter ? writeTokenText(name) : readTokenText(name),
     async check(token) {
       const repo = repoWith(token);
       if (isWriter && !(await isVisible(repo))) {
@@ -94,9 +85,18 @@ async function askRepo(
   return { repo: repoWith(token), files: files! };
 }
 
-const readTokenText = (repo: string) =>
+export const writeTokenText = (repo: string) =>
   tokenText(
-    "Now a second token, which can only read the config repo.",
+    "SnakeDen needs a token that can change the config repo.",
+    tokenPage(
+      "SnakeDen",
+      repo,
+      "contents=write&pull_requests=write&workflows=write&actions=read&statuses=read",
+    ),
+  );
+export const readTokenText = (repo: string) =>
+  tokenText(
+    "SnakeDen needs a token that can only read the config repo.",
     tokenPage("SnakeDen machines", repo, "contents=read"),
   );
 

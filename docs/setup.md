@@ -223,6 +223,8 @@ To replace a token before it ends:
 2. In SnakeDen, open the app that uses it, and change it under "Secrets": the app SnakeDen has `GITHUB_TOKEN`, which can write, and `GITHUB_MACHINES_TOKEN`, which can only read. Traefik has `CF_DNS_API_TOKEN` from Cloudflare.
 3. Delete the old one at GitHub or Cloudflare.
 
+If a token of GitHub has ended already, SnakeDen can't save a new one. Run `snakeden setup` on the machine that SnakeDen runs on. It notices the token that doesn't work anymore, asks for a new one, and changes nothing else.
+
 ## Without questions
 
 Setup can also take its answers from a file, for example to set up a test machine:

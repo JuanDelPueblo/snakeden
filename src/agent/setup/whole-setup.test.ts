@@ -35,6 +35,7 @@ import {
   pretendCloudflare,
   pretendGithub,
   type PretendRecord,
+  type Rights,
   serveHosts,
 } from "./fake-hosts.ts";
 import { setUp } from "./index.ts";
@@ -74,15 +75,14 @@ async function newWorld() {
   const records: PretendRecord[] = [];
   const bare = joinPath(folder, `git/${repo}.git`);
   await emptyRepository(bare);
+  /** What GitHub accepts. */
+  const rights: Record<string, Rights> = {
+    [tokens.write]: allRights,
+    [tokens.read]: { contents: "read" },
+    [tokens.images]: { login: "Someone", scopes: "read:packages" },
+  };
   const served = serveHosts(
-    pretendGithub({
-      folder: joinPath(folder, "git"),
-      tokens: {
-        [tokens.write]: allRights,
-        [tokens.read]: { contents: "read" },
-        [tokens.images]: { login: "Someone", scopes: "read:packages" },
-      },
-    }),
+    pretendGithub({ folder: joinPath(folder, "git"), tokens: rights }),
     pretendCloudflare({
       ...{ domain, records },
       tokens: { [tokens.cloudflare]: "edit" },
@@ -94,7 +94,7 @@ async function newWorld() {
     await $`git clone -q ${bare} ${copy}`.quiet();
     return await readFolder(copy);
   };
-  return { ...{ folder, records, bare, files }, ...served };
+  return { ...{ folder, records, bare, files, rights }, ...served };
 }
 type World = Awaited<ReturnType<typeof newWorld>>;
 
@@ -670,6 +670,57 @@ test.skipIf(!hasSops)(
     );
     expect(env).toContain(made);
     expect(readdirSync(machine.root)).not.toContain("setup.env");
+  },
+  60_000,
+);
+
+test.skipIf(!hasSops)(
+  "tokens that have ended are replaced, and nothing else changes",
+  async () => {
+    const world = await newWorld();
+    const machine = newMachine(world);
+    const environment = { ...answers, SNAKEDEN_KEY: await newKey() };
+    await machine.setUp({ environment });
+    const { rights } = world;
+    const env = joinPath(machine.root, "secrets/snakeden/.env");
+    const { readEnv } = await import("../docker/env-file.ts");
+    const before = readEnv(readFileSync(env, "utf8"));
+    delete rights[tokens.write];
+    delete rights[tokens.read];
+    Object.assign(rights, {
+      "new-w": allRights,
+      "new-r": { contents: "read" },
+    });
+
+    // Without the new ones, it says which.
+    await expect(machine.setUp()).rejects.toThrow("- SNAKEDEN_REPO_TOKEN: ");
+    const fresh = {
+      SNAKEDEN_REPO_TOKEN: "new-w",
+      SNAKEDEN_READ_TOKEN: "new-r",
+    };
+    // Killed after the push, it doesn't push again.
+    const stop = machine.setUp({
+      environment: fresh,
+      until(point) {
+        if (point === "Giving it to SnakeDen") throw new Error("Interrupted");
+      },
+    });
+    await expect(stop).rejects.toThrow("Interrupted");
+    expect(await machine.setUp()).toBe(0);
+    expect(readEnv(readFileSync(env, "utf8"))).toEqual({
+      ...before,
+      ...{ GITHUB_TOKEN: "new-w", GITHUB_MACHINES_TOKEN: "new-r" },
+    });
+    expect(readFileSync(joinPath(machine.root, "repo-token"), "utf8")).toBe(
+      "new-r",
+    );
+    const log = await $`git -C ${world.bare} log --format=%s main`.text();
+    expect(log.split("\n")[0]).toBe("Replace a token of home-server/snakeden");
+    expect(log.trim().split("\n")).toHaveLength(2);
+    expect(readdirSync(machine.root)).not.toContain("renew.env");
+    await machine.den.until(hasApps("snakeden", "traefik"));
+    expect(await machine.setUp()).toBe(0);
+    expect(machine.said.at(-1)).toContain("nothing to do");
   },
   60_000,
 );

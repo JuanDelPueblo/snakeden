@@ -40,6 +40,7 @@ import {
 } from "./questions.ts";
 import { changeRepo, readRepo } from "./repo.ts";
 import { apply, plan, type Say, type Step } from "./steps.ts";
+import { renewTokens } from "./renew.ts";
 import { readTailscale, signInToTailscale } from "./tailscale.ts";
 import type { Ask } from "./terminal.ts";
 
@@ -87,6 +88,7 @@ export async function setUp(options: SetupOptions): Promise<number> {
   });
   const isJoined = options.store.read() !== undefined;
   if (isJoined && !answers.hasKept) {
+    if (await renewTokens(options)) return 0;
     if (await service.isConnected()) {
       say("This machine is set up and connected. There is nothing to do.");
       return 0;

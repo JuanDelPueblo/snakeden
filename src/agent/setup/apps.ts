@@ -85,6 +85,18 @@ export async function installApp(
   }
 }
 
+/** Installs what Git has for an app that is there already. */
+export async function updateApp(
+  client: Client,
+  app: string,
+  say: Say,
+): Promise<void> {
+  const changes = findIn(await lookAtGit(client), app)?.changes;
+  if (!changes) return;
+  const { commit, id: seen } = changes;
+  await carryOut(client, { kind: "deploy", app, commit, seen }, say);
+}
+
 export const restartApp = (client: Client, app: string, say: Say = () => {}) =>
   carryOut(client, { kind: "app-action", app, action: "restart" }, say);
 

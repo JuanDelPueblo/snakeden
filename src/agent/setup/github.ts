@@ -64,6 +64,16 @@ const notAccepted =
 const editIt =
   "Edit the token at https://github.com/settings/personal-access-tokens, and paste it again here.";
 
+/** Whether GitHub refuses a token that it once accepted. Without an answer, nobody knows. */
+export async function hasEnded(
+  repo: Pick<Repo, "token" | "hosts">,
+): Promise<boolean> {
+  return await askGithub(repo, "/user").then(
+    ({ status }) => status === 401,
+    () => false,
+  );
+}
+
 /** Whether GitHub shows the repo to this token. */
 export async function isVisible(repo: Repo): Promise<boolean> {
   const { status } = await askGithub(repo, `/repos/${repo.name}`);
