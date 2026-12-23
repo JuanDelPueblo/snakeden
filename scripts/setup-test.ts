@@ -6,8 +6,8 @@
 // Small scripts stand in for systemd and Tailscale. The internet is setup-world.ts, so nothing reaches
 // GitHub, Cloudflare or Let's Encrypt. Only Docker downloads the image of Traefik from the real one.
 //
-// Nobody has run it from its start to its end yet. It deletes containers and folders, but only inside of
-// that machine. Even so, run it on a computer that is only for tests, such as a runner of GitHub Actions.
+// It deletes containers and folders, but only inside of that machine. Even so, run it on a computer that is
+// only for tests, such as a runner of GitHub Actions.
 //
 // It needs docker, sops, btrfs-progs, iproute2, git and python3. It works in a new folder below
 // FOLDER. KEEP=1 leaves everything running. DEN_IMAGE is an image of the den that is there already.
@@ -340,10 +340,14 @@ const said: string[] = [];
 async function setup(
   options: string[],
   until: (out: string) => boolean = () => false,
+  /** Kills it after this time, wherever it is then. */
+  killAfterMs?: number,
 ): Promise<{ code: number; out: string }> {
   const child = Bun.spawn([...enter(), "snakeden", "setup", ...options], {
     ...{ env: environment, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
   });
+  const timer =
+    killAfterMs && setTimeout(() => child.kill("SIGKILL"), killAfterMs);
   let out = "";
   const read = async (stream: ReadableStream<Uint8Array>) => {
     for await (const part of stream) {
@@ -353,6 +357,7 @@ async function setup(
   };
   await Promise.all([read(child.stdout), read(child.stderr)]);
   const code = await child.exited;
+  if (timer) clearTimeout(timer);
   said.push(out);
   return { code, out };
 }
@@ -408,26 +413,30 @@ async function openDen(): Promise<{
   return JSON.parse(events);
 }
 
-async function expectDen(apps: string[]) {
-  let seen: Awaited<ReturnType<typeof openDen>> | undefined;
+async function expectDen(running: string[], waiting: string[] = []) {
+  const wanted = [
+    ...running.map((app) => `home-server/${app} running`),
+    ...waiting.map((app) => `home-server/${app} stopped`),
+  ]
+    .sort()
+    .join(", ");
+  let machines = "";
+  let list = "";
   await waitFor(
     "the den shows the machine",
     async () => {
-      seen = await openDen();
-      return apps.every((app) =>
-        seen!.apps.some(
-          ({ id, state }) => id === `home-server/${app}` && state === "running",
-        ),
-      );
+      const seen = await openDen();
+      machines = seen.machines.map(({ id }) => id).join(", ");
+      const all = seen.apps.map(({ id, state }) => `${id} ${state}`);
+      list = all.sort().join(", ");
+      return machines === "home-server" && list === wanted;
     },
     40,
   ).catch(() => {});
-  const list = seen?.apps.map(({ id, state }) => `${id} ${state}`).join(", ");
   expect(
-    `the den shows home-server with ${apps.join(", ")}`,
-    seen?.machines.map(({ id }) => id).join() === "home-server" &&
-      list === apps.map((app) => `home-server/${app} running`).join(", "),
-    `${list}\n${JSON.stringify(seen?.machines)}`,
+    `the den shows ${wanted}`,
+    machines === "home-server" && list === wanted,
+    `${machines}: ${list}`,
   );
 }
 
@@ -612,6 +621,11 @@ async function testAll() {
   say("Nothing is left but the key");
   rmSync(place("kept-apps"), { recursive: true });
   await reinstall("");
+  for (const ms of [1500, 2200, 3000, 4000, 6000]) {
+    const { code, out } = await setup(again, undefined, ms);
+    const last = out.trimEnd().split("\n").at(-1)?.trim();
+    expect(`killed after ${ms} ms at "${last}"`, code !== 0, out);
+  }
   const empty = await setup(again);
   expect("the machine comes back without data", empty.code === 0, empty.out);
   expect(
@@ -619,7 +633,7 @@ async function testAll() {
     empty.out.includes("wait for their data: notes"),
     empty.out,
   );
-  await expectDen(["snakeden", "traefik", "notes"].slice(0, 2));
+  await expectDen(["snakeden", "traefik"], ["notes"]);
 }
 
 /** Somebody adds an app that keeps something. */

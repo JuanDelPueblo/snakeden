@@ -55,7 +55,7 @@ This is a file and not a setting in Git, because a setting would stay there and 
 
 A machine whose den runs elsewhere needs a new command from "Set up again", as for any other new key.
 
-`bun test src/agent/setup` runs all of this with a real den, the real service and real Git, and interrupts it at each point. Docker and the internet are pretended there. `bun scripts/setup-test.ts` is meant to do the same with a real Docker, Traefik, btrfs and a certificate authority, in namespaces of their own. It hasn't been run yet. It needs root and deletes containers and folders in there, so run it only on a computer for tests.
+`bun test src/agent/setup` runs all of this with a real den, the real service and real Git, and interrupts it at each point. Docker and the internet are pretended there. `bun scripts/setup-test.ts` does the same with a real Docker, Traefik, btrfs and a certificate authority, in namespaces of their own, and kills setup at each step. It needs root and deletes containers and folders in there, so run it only on a computer for tests. GitHub Actions runs it for every pull request.
 
 ### How the agent knows the system
 
