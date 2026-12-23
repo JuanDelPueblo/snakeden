@@ -267,16 +267,12 @@ test("a second tap on an entry of the menu hits nothing below it", async ({
 });
 
 test("on a device with a mouse and a touch screen, a tap opens the app and not the menu", async ({
-  browser,
-  baseURL,
+  page,
   isMobile,
 }) => {
   test.skip(isMobile);
-  const context = await browser.newContext({
-    ...{ baseURL, hasTouch: true, viewport: { width: 1280, height: 900 } },
-  });
-  const page = await context.newPage();
   await logIn(page);
+  // Playwright's own touch screen would take the mouse away.
   expect(
     await page.evaluate(() => matchMedia("(any-hover: hover)").matches),
   ).toBe(true);
@@ -284,17 +280,25 @@ test("on a device with a mouse and a touch screen, a tap opens the app and not t
   const button = tile.getByRole("button", { name: "Actions for Grafana" });
   await expect(tile).toBeVisible();
   const { x, y, width } = (await tile.boundingBox())!;
-  // Where the button would be, and right on its corner.
+  // Another tab would take the next touch.
+  await page.evaluate(() =>
+    addEventListener("click", (event) => {
+      event.preventDefault();
+      const link = (event.target as Element).closest("a, button");
+      document.title = link?.textContent ?? "";
+    }),
+  );
+  // Where the button would be.
   for (const [left, top] of [
     [24, 22],
-    [5, 1],
-    [8, 4],
+    [10, 8],
+    [40, 40],
   ] as const) {
-    const opened = context.waitForEvent("page");
+    await page.evaluate(() => (document.title = ""));
     const { up } = await touchAt(page, { x: x + width - left, y: y + top });
     await page.waitForTimeout(80);
     await up();
-    await (await opened).close();
+    await expect(page).toHaveTitle("Grafana (opens in a new tab)");
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(button).toHaveCSS("opacity", "0");
   }
@@ -302,8 +306,6 @@ test("on a device with a mouse and a touch screen, a tap opens the app and not t
   await expect(button).toHaveCSS("opacity", "1");
   await button.click();
   await expect(page.getByRole("menu")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await context.close();
 });
 
 test("a screen reader on a phone can press the button that nobody sees", async ({
@@ -314,14 +316,13 @@ test("a screen reader on a phone can press the button that nobody sees", async (
   await logIn(page);
   const button = page.getByRole("button", { name: "Actions for Grafana" });
   await button.evaluate((one) => one.scrollIntoView({ block: "center" }));
-  // VoiceOver taps the middle of an element, and TalkBack clicks without a place.
-  const isHit = await button.evaluate((one) => {
+  // VoiceOver presses what is in the middle of the button, unless that is something around the button.
+  const isFree = await button.evaluate((one) => {
     const { x, y, width, height } = one.getBoundingClientRect();
-    return one.contains(
-      document.elementFromPoint(x + width / 2, y + height / 2),
-    );
+    const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+    return hit?.contains(one);
   });
-  expect(isHit).toBe(true);
+  expect(isFree).toBe(true);
   await button.evaluate((one) => (one as HTMLElement).click());
   await expect(
     page.getByRole("menu", { name: "Actions for Grafana" }),

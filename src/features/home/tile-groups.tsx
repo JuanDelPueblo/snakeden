@@ -215,8 +215,9 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
         )}
       </div>
       {app && (
-        // The button waits for a mouse or the keyboard. Until then, it's a single point in the corner: a
-        // finger must never hit something that it can't see, but the double tap of a screen reader has to.
+        // The button waits for a mouse or the keyboard. Until then it's a single point that no finger hits, in
+        // the edge of the tile that the link leaves free. VoiceOver looks for what is at the place of a button
+        // before it presses it, and would open the app if that were the link.
         <TileMenu
           tile={tile}
           app={app}
@@ -224,7 +225,7 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
           isPressed={isPressed}
           onClose={() => setPressed(false)}
           focusAfter={() => item.current?.querySelector("a")}
-          className="absolute top-0 right-1 z-10 size-px overflow-hidden opacity-0 transition-[opacity,color] group-data-mouse/tile:size-11 group-data-mouse/tile:opacity-100 focus-visible:size-11 focus-visible:opacity-100 data-popup-open:size-11 data-popup-open:opacity-100 @2xl:group-data-mouse/tile:top-1/2 @2xl:group-data-mouse/tile:-translate-y-1/2 @2xl:focus-visible:top-1/2 @2xl:focus-visible:-translate-y-1/2 @2xl:data-popup-open:top-1/2 @2xl:data-popup-open:-translate-y-1/2"
+          className="pointer-events-none absolute top-1/2 right-0 z-10 size-px overflow-hidden opacity-0 transition-[opacity,color] group-data-mouse/tile:pointer-events-auto group-data-mouse/tile:top-0 group-data-mouse/tile:right-1 group-data-mouse/tile:size-11 group-data-mouse/tile:opacity-100 @2xl:group-data-mouse/tile:top-1/2 @2xl:group-data-mouse/tile:-translate-y-1/2 focus-visible:pointer-events-auto focus-visible:top-0 focus-visible:right-1 focus-visible:size-11 focus-visible:opacity-100 @2xl:focus-visible:top-1/2 @2xl:focus-visible:-translate-y-1/2 data-popup-open:pointer-events-auto data-popup-open:top-0 data-popup-open:right-1 data-popup-open:size-11 data-popup-open:opacity-100 @2xl:data-popup-open:top-1/2 @2xl:data-popup-open:-translate-y-1/2"
         />
       )}
     </li>

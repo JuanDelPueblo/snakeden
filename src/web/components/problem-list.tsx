@@ -1,4 +1,3 @@
-import { useLocation } from "wouter";
 import { List, ListRow, RowTime } from "@/web/components/list.tsx";
 import { LevelIcon } from "@/web/components/notes.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
@@ -18,7 +17,6 @@ export function ProblemList({
   /** Turn this off where the page itself already says how many there are. */
   withHeading?: boolean;
 }) {
-  const [page] = useLocation();
   const list = (
     <ShowMore items={problems} limit={5} what="problems">
       {(shown) => (
@@ -26,8 +24,7 @@ export function ProblemList({
           {shown.map(({ id, level, title, since, href }) => (
             <ListRow
               key={id}
-              // A change of the machine whose page this is leads nowhere else.
-              href={href === page ? undefined : href}
+              href={href}
               icon={<LevelIcon level={level} />}
               title={title}
               trailing={

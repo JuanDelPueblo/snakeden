@@ -35,7 +35,10 @@ export async function touchAt(page: Page, at: { x: number; y: number }) {
   const touch = (type: string, touchPoints: { x: number; y: number }[]) =>
     session.send("Input.dispatchTouchEvent", {
       type: type as "touchStart",
-      touchPoints,
+      // A finger is wider than a point, and the browser looks for what it means.
+      touchPoints: touchPoints.map((one) => ({
+        ...{ ...one, radiusX: 12, radiusY: 12 },
+      })),
     });
   await touch("touchStart", [at]);
   return {

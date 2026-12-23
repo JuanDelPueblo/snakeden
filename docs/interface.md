@@ -40,6 +40,8 @@ Facts that the title has no room for, such as "12 damaged sectors", belong on th
 - Anything else goes into the `text` of the alert. The page of the app shows it. For a machine, that is the row of the disk or the card "System", and for a token of the den the connection in the settings. The command line also prints it.
 - An alert about a machine leads to one card with `part`, and one about a disk opens its row. `usePlace` finds the place that the address names after "#". `SectionCard` and `StateCard` take it as `id`.
 
+A device hears "Resolved: " and the title when an alert is over. Where that sounds wrong, give the alert an `endTitle`, such as "Home server is back on mains power".
+
 "SnakeDen's disk is full" is the only notification with a second line. It says that no others arrive, which nobody could know.
 
 ## Change something
@@ -118,7 +120,7 @@ A tap or a click opens the app. `TileMenu` has everything else: the state of the
 - With a mouse or the keyboard, a button with three dots appears on the tile and opens it as a menu.
 - With a finger or a pen, a long press opens it as a sheet at the bottom.
 
-Both show the same list. `useLongPress` decides by the pointer and not by the device, so a laptop with a touch screen has both. For the finger, the browser's own menu for links stays away. For the mouse, it stays as it is.
+Both show the same list. Both decide by the pointer and not by the device, so a laptop with a touch screen has both. `:hover` can't tell them apart: it also counts a finger, and before the browser looks for what the finger has hit. Screen readers find the button at any time. For the finger, the browser's own menu for links stays away. For the mouse, it stays as it is.
 
 Nobody has to know about the menu to get to the page of an app. The list "Apps", the search and the page of the machine lead there, and so does a tap on the tile of an app that is stopped or offline.
 

@@ -830,22 +830,6 @@ test("more about a problem is on the page that it leads to", async ({
   await expect(page.getByText("More about the app")).toBeVisible();
 });
 
-test("a change that takes long doesn't link the page of its machine to itself", async ({
-  page,
-}) => {
-  const say = await speakForDen(page);
-  await logIn(page, "/machines/garage-server");
-  const operation: Operation = {
-    ...{ id: "slow", title: "Apply changes", action: "apply", steps: [] },
-    target: { kind: "machine", id: "garage-server", name: "Garage server" },
-    ...{ status: "running", startedAt: ago(1), problem: "Still running." },
-  };
-  await say("/api/events", "state", { alerts: [], operations: [operation] });
-  const list = page.getByRole("region", { name: "1 problem needs attention" });
-  await expect(list).toContainText("taking longer than usual");
-  await expect(list.getByRole("link")).toHaveCount(0);
-});
-
 test("an address with a broken place still opens the page", async ({
   page,
 }) => {
