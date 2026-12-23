@@ -173,8 +173,11 @@ export async function wholeSystem(
       await agent?.exited;
     },
     /** Lets no container start until the answer is called. */
-    holdDocker() {
-      const file = join(agentFolder, "wait");
+    holdDocker: () => system.hold("wait"),
+    /** The same for automations. */
+    holdJobs: () => system.hold("job-waits"),
+    hold(name: string) {
+      const file = join(agentFolder, name);
       writeFileSync(file, "");
       return () => rmSync(file, { force: true });
     },
@@ -188,6 +191,33 @@ export async function wholeSystem(
     },
     app: (name: string) => (state: DenState) =>
       state.apps.find(({ id }) => id === `${machineId}/${name}`),
+    /** Asks the machine what Git has, and agrees to it as a browser does. */
+    async applyAll(): Promise<Record<string, unknown>> {
+      const id = `agent:${machineId}`;
+      await post("/api/config/check", { id });
+      const source = await until(
+        ({ configSources: [one] }) => one && one.changes.length > 0 && one,
+        "changes in Git",
+      );
+      const seen = source.changes.map(({ id, kind }) => ({ id, kind }));
+      return { id, commit: source.commit!.id, seen };
+    },
+    /** What to send to accept a version, once nothing speaks against it. */
+    async update(app: string, version: string) {
+      const found = await until((state) => {
+        const one = system.app(app)(state);
+        const next = one?.updates?.find(
+          ({ changes, problem }) =>
+            !problem && changes.some(({ to }) => to === version),
+        );
+        return next && { one: one!, next };
+      }, `the proposal of ${version}`);
+      const { id, commit } = found.next;
+      return {
+        ...{ id: found.one.id, action: "update", update: { id, commit } },
+        otherChanges: found.one.otherChanges?.id,
+      };
+    },
     /** Sends a request to the den, and waits for the end of the change that it starts. */
     async change(path: string, body: unknown): Promise<Operation> {
       return await system.endOf(await system.begin(path, body));

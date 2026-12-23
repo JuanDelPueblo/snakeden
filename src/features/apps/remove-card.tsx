@@ -58,7 +58,7 @@ function KeepData({ onChange }: { onChange: (keepData: boolean) => void }) {
         </p>
         <p id={about} className="text-muted-foreground">
           {keepData
-            ? "It moves to another folder on the machine."
+            ? "It moves to another folder on the machine. Its earlier states are deleted."
             : "Its data and its earlier states are deleted for good."}
         </p>
       </div>

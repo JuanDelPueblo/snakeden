@@ -12,6 +12,12 @@ import { readImage } from "./describe.ts";
 
 const shownCount = 3;
 
+const beforeWhat: Record<EarlierState["before"], string> = {
+  update: "before an update",
+  undo: "before going back",
+  restore: "before its data came from a backup",
+};
+
 /** The moments that an app can go back to, with its data. */
 export function EarlierCard({ app }: { app: App }) {
   const { disabled } = useAppChange(app);
@@ -37,12 +43,7 @@ export function EarlierCard({ app }: { app: App }) {
           <ListRow
             key={state.id}
             title={formatDate(state.at)}
-            detail={[
-              versionOf(app, state),
-              state.before === "update"
-                ? "before an update"
-                : "before going back",
-            ]
+            detail={[versionOf(app, state), beforeWhat[state.before]]
               .filter(Boolean)
               .join(", ")}
             actions={

@@ -97,6 +97,10 @@ export function buildHomelab(kind: SampleKind): Homelab {
     if (app.name === "Navidrome" || app.name === "Audiobookshelf") {
       app.updatesItself = true;
     }
+    if (app.state === "running") {
+      const memoryBytes = (90 + ((i * 173) % 900)) * 1024 ** 2;
+      app.usage = { memoryBytes, cores: ((i * 7) % 30) / 100 };
+    }
     if (app.state === "unknown") continue;
     app.earlier = [2 * day, 16 * day].map((age, step) => ({
       id: `earlier-${step}`,

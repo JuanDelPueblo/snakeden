@@ -16,6 +16,7 @@ import { composeCommand } from "./compose.ts";
 import { runAppCommand } from "./index.ts";
 
 const job = `name = "Wiki"
+ports = ["53/udp"]
 [[job]]
 name = "Clean up"
 service = "clean"
@@ -38,7 +39,7 @@ afterEach(async () => {
 /** Everything of the service that the command line needs. There is no den. */
 async function startService() {
   const stopping = new AbortController();
-  const access = new Access(home.root, join(home.folder, "login.json"));
+  const access = new Access(home.root);
   access.update({ repo: { url: "https://git.example.com/sam/config.git" } });
   const apps = new MachineApps({
     access,
@@ -89,7 +90,7 @@ test("installs, stops, starts and updates apps without a den", async () => {
   await startService();
   expect(statSync(socketIn(runtimeFolder)).mode & 0o777).toBe(0o600);
 
-  expect((await snakeden("check")).out).toContain("web: wiki:1 (new)");
+  expect((await snakeden("check")).out).toContain("web: wiki:1.0 (new)");
   expect((await snakeden("apps")).out).toContain("wiki  Not installed");
   const installed = await snakeden("update wiki");
   expect(installed).toMatchObject({ code: 0, out: "wiki is updated." });
@@ -99,7 +100,7 @@ test("installs, stops, starts and updates apps without a den", async () => {
 
   const { out } = await snakeden("apps");
   expect(out.split("\n")[0]).toBe("APP   STATE    VERSION  MEMORY  DATA");
-  expect(out.split("\n")[1]).toStartWith("wiki  Running  1        1 kB");
+  expect(out.split("\n")[1]).toStartWith("wiki  Running  1.0      1 kB");
   expect(out.split("\n").every((line) => line.length <= 80)).toBe(true);
 
   await snakeden("stop wiki");
@@ -126,7 +127,7 @@ test("a version that fails is taken back, and the exit code says so", async () =
   await snakeden("update wiki");
 
   const list = await snakeden("undo wiki");
-  const id = /^(\S+)\s+just now\s+wiki:1/m.exec(list.out)?.[1];
+  const id = /^(\S+)\s+just now\s+wiki:1\.0/m.exec(list.out)?.[1];
   expect(id).toBeString();
   expect(await snakeden(`undo wiki ${id}`)).toMatchObject({ code: 0 });
   expect(home.data("wiki")).toBe("1\n");
@@ -151,7 +152,7 @@ test("shows automations and logs", async () => {
   });
 
   expect((await snakeden("logs wiki")).out).toBe(
-    "2026-01-01 00:00:00  wiki:1 says hello",
+    "2026-01-01 00:00:00  wiki:1.0 says hello",
   );
   expect((await snakeden("logs wiki --job clean")).out).toContain(
     "clean did something",
@@ -162,7 +163,7 @@ test("shows automations and logs", async () => {
     ({ text }) => void lines.push(text),
   );
   while (lines.length === 0) await Bun.sleep(5);
-  expect(lines).toEqual(["wiki:1 says hello"]);
+  expect(lines).toEqual(["wiki:1.0 says hello"]);
   for (const stop of stops.splice(0).reverse()) await stop();
   await following;
 });

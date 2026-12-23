@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
+import { secretsFile } from "../config/app.ts";
 import { readSopsRules, recipientsFor } from "../config/sops.ts";
-import { layoutOf, secretsFile } from "./apps/layout.ts";
+import { layoutOf } from "./apps/layout.ts";
 import type { AppsState } from "./protocol.ts";
 import type { Run } from "./run.ts";
 import { shorten } from "./store.ts";

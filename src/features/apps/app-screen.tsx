@@ -24,7 +24,7 @@ import { StateBadge } from "@/web/components/state-badge.tsx";
 import { StateCard, useSteadyActions } from "@/web/components/state-card.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
-import { formatBytes } from "@/web/format.ts";
+import { formatBytes, formatCores, formatMemory } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, appSettingsPath, machinePath } from "@/web/paths.ts";
@@ -299,7 +299,11 @@ function AppState({
           offered.length === 0 &&
           !busy &&
           app.state !== "starting" &&
-          (app.state === "unknown" ? (
+          (app.installProblem ? (
+            <ProblemNote title={`${app.name} can't be installed yet`}>
+              {app.installProblem}
+            </ProblemNote>
+          ) : app.state === "unknown" ? (
             <ProblemNote>
               The state of {app.name} couldn't be loaded, so nothing can be done
               here.
@@ -324,6 +328,14 @@ function AppState({
           {version && <Fact name="Version">{version}</Fact>}
           {app.updatesItself && (
             <Fact name="New versions">Installed by themselves</Fact>
+          )}
+          {app.usage && !isOffline && (
+            <>
+              <Fact name="Memory">{formatMemory(app.usage.memoryBytes)}</Fact>
+              {app.usage.cores !== undefined && (
+                <Fact name="Processor">{formatCores(app.usage.cores)}</Fact>
+              )}
+            </>
           )}
           {app.dataBytes !== undefined && (
             <Fact name="Space in use">{formatBytes(app.dataBytes)}</Fact>

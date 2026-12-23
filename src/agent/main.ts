@@ -53,7 +53,6 @@ import {
 import { setUp } from "./setup/index.ts";
 import { askInTerminal } from "./setup/terminal.ts";
 import { askOnTerminal } from "./terminal.ts";
-import { readApp } from "./read-app.ts";
 import { addressesOf, dataFolder, JobStore, Store } from "./store.ts";
 import { AgentProblem } from "./system.ts";
 
@@ -159,7 +158,7 @@ async function runService(): Promise<number> {
         ageKey: () => readAgeKey(dataFolder),
         makeEngine: (machine) => (repo) =>
           createAppEngine({
-            ...{ machine, repo, readApp, root: dataFolder },
+            ...{ machine, repo, root: dataFolder },
             keyFile: keyFileIn(dataFolder),
           }),
         changed(address) {

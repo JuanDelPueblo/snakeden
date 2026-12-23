@@ -315,6 +315,10 @@ export class Connection {
     this.send({ type: "job", job });
   }
 
+  get isOpen(): boolean {
+    return this.line !== undefined;
+  }
+
   waitingBytes(): number {
     return this.line?.waitingBytes() ?? 0;
   }

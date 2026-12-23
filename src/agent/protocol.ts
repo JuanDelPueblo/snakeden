@@ -321,9 +321,20 @@ export const parseReport = object({
 export type Report = ReturnType<typeof parseReport>;
 
 const sentences = text(2000);
-const place = text(4096);
+/** A path inside the folder of an app. The den changes files in Git by these, so none may lead out of it. */
+const place: Shape<string> = (value) => {
+  const path = text(4096)(value);
+  const isInside = path
+    .split("/")
+    .every((part) => part !== "" && part !== "." && part !== "..");
+  if (!isInside) throw new ShapeError("Expected a path inside the folder.");
+  return path;
+};
+/** A browser opens these. */
+const webAddress = text(2000, /^https?:\/\//i);
 const action = oneOf(
-  ...(["deploy", "start", "stop", "restart", "remove", "undo", "job"] as const),
+  ...(["deploy", "start", "stop", "restart", "remove", "undo"] as const),
+  ...(["restore", "job"] as const),
 );
 const appResult = object({
   id,
@@ -343,9 +354,9 @@ const appReport = object({
   about: object({
     name: text(300),
     description: optional(sentences),
-    icon: optional(sentences),
+    icon: optional(webAddress),
     group: optional(text(300)),
-    links: list(object({ label: text(300), url: sentences })),
+    links: list(object({ label: text(300), url: webAddress })),
     updates: oneOf("ask", "auto"),
     jobs: list(
       object({ name: text(300), service, schedule: optional(text(300)) }),
@@ -403,7 +414,7 @@ const appReport = object({
     object({
       id,
       at: date,
-      before: oneOf("deploy", "undo"),
+      before: oneOf("deploy", "undo", "restore"),
       commit,
       images: list(object({ service, image: sentences })),
     }),
@@ -454,12 +465,19 @@ const agentMessages = {
     id,
     problem: optional(words),
   }),
-  sealed: object({
-    type: oneOf("sealed"),
-    id,
-    /** The file in the folder of the app that takes the text. */
-    file: text(100),
-    text: exactly(200_000),
+  /** The whole `secrets.env` of the app with the new values. The den knows where that is. */
+  sealed: object({ type: oneOf("sealed"), id, text: exactly(200_000) }),
+  /** What the apps that run need now. */
+  usage: object({
+    type: oneOf("usage"),
+    apps: list(
+      object({
+        app: appName,
+        cores: optional(number(0, 10_000)),
+        memoryBytes: bytes,
+      }),
+      300,
+    ),
   }),
   report: object({ type: oneOf("report"), report: parseReport }),
   job: object({ type: oneOf("job"), job }),
@@ -490,7 +508,7 @@ const denMessages = {
   /** Ends what `follow-logs` with this id has begun. */
   "stop-logs": object({ type: oneOf("stop-logs"), id }),
   /**
-   * What the machine needs to read the config repo and to download private images. The den sends it at
+   * What the machine needs to read the config repo. The den sends it at
    * the start of each connection, and again when something changes.
    */
   "config-access": object({
@@ -501,13 +519,6 @@ const denMessages = {
         url: text(300, repoAddress),
         /** It can only read. */
         token: optional(exactly(1000)),
-      }),
-    ),
-    registry: optional(
-      object({
-        host: text(200, /^[\w.-]+(:\d+)?$/),
-        user: text(200, /^[^:]+$/),
-        token: exactly(4000),
       }),
     ),
   }),

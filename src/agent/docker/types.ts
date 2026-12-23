@@ -24,8 +24,11 @@ export interface Docker {
     tell: (project: string | undefined) => void,
     signal: AbortSignal,
   ): Promise<void>;
-  /** Makes a network when it isn't there. */
-  ensureNetwork(name: string): Promise<void>;
+  /**
+   * Makes a network when it isn't there, and makes it anew when it has other addresses. False when that
+   * isn't possible, because containers use it.
+   */
+  ensureNetwork(network: Network): Promise<boolean>;
 
   /** Reads the Compose file as it would run, all profiles included. It can hold secrets. */
   resolve(project: Project): Promise<ResolvedProject>;
@@ -33,8 +36,13 @@ export interface Docker {
   pull(project: Project): Promise<void>;
   /** Makes and starts what is missing or has changed, and removes what the file doesn't have any more. */
   up(project: Project): Promise<void>;
-  /** Stops and removes all containers and networks of a project. Its Compose file isn't needed. */
-  down(project: string): Promise<void>;
+  /**
+   * Stops and removes all containers and networks of a project. With its files, Compose can also run what
+   * they say for this moment. It works without them too.
+   */
+  down(name: string, project?: Project): Promise<void>;
+  /** Ends what `runOnce` has started for a project. */
+  endRuns(project: string): Promise<void>;
   /** Runs a service once, gives its lines away as they come, and answers with its exit code. */
   runOnce(
     project: Project,
@@ -54,6 +62,14 @@ export class DockerError extends Error {
     this.status = status;
   }
 }
+
+/** A network of the machine, with the part of its addresses that Docker gives away by itself. */
+export type Network = {
+  name: string;
+  subnet: string;
+  gateway: string;
+  range: string;
+};
 
 /** What Compose needs to know, besides its file. */
 export type Project = {

@@ -1,6 +1,10 @@
 import { statfsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join, normalize } from "node:path";
+import { composeFile, secretsFile } from "../../config/app.ts";
+import { machineFile } from "../../config/check-repo.ts";
+import { readMachine } from "../../config/machine.ts";
+import { type Plan, planApp } from "../../config/plan.ts";
 import type {
   Docker,
   Image,
@@ -10,18 +14,19 @@ import type {
 import type { Step } from "../system.ts";
 import { checkConflicts, checkProject } from "./check-project.ts";
 import type { ConfigRepo } from "./config-repo.ts";
-import { type AppPaths, composeFile, envFile, type Layout } from "./layout.ts";
+import { type AppPaths, envFile, type Layout } from "./layout.ts";
 import type { Traefik } from "./health.ts";
+import type { Registries } from "./registries.ts";
 import type { Secrets } from "./secrets.ts";
 import type { Version } from "./state.ts";
-import { type AppPlan, AppProblem, type ReadApp } from "./types.ts";
+import { AppProblem } from "./types.ts";
 
 export type PrepareOptions = {
   layout: Layout;
   docker: Docker;
   repo: ConfigRepo;
   secrets: Secrets;
-  readApp: ReadApp;
+  registries: Registries;
   machine: string;
   traefik: Traefik;
   /** What every Compose file can use, besides the folders of the app. */
@@ -31,24 +36,33 @@ export type PrepareOptions = {
 
 /** Reads what the files of an app say, at a commit. */
 export async function readPlan(
-  {
-    repo,
-    readApp,
-    machine,
-  }: Pick<PrepareOptions, "repo" | "readApp" | "machine">,
+  { repo, machine }: Pick<PrepareOptions, "repo" | "machine">,
   app: string,
   commit: string,
   folder: string,
-): Promise<AppPlan> {
-  const machineToml = await repo.text(commit, `${machine}/machine.toml`);
-  const sopsYaml = await repo.text(commit, ".sops.yaml");
-  return readApp({
-    app,
-    machine,
-    files: await repo.texts(folder),
-    ...(machineToml !== undefined && { machineToml }),
-    ...(sopsYaml !== undefined && { sopsYaml }),
+): Promise<Plan> {
+  return planApp({
+    ...{ app, machine, files: await repo.texts(folder) },
+    machineToml: await repo.text(commit, `${machine}/${machineFile}`),
+    sopsYaml: await repo.text(commit, ".sops.yaml"),
   });
+}
+
+/** Signs in to the registries of some images, with the passwords that Git has at a commit. */
+export async function signIn(
+  {
+    repo,
+    machine,
+    registries,
+  }: Pick<PrepareOptions, "repo" | "machine" | "registries">,
+  images: string[],
+  commit: string,
+): Promise<void> {
+  const text = await repo.text(commit, `${machine}/${machineFile}`);
+  // Mistakes in other parts of the file don't matter here.
+  const settings = readMachine(text ?? "", () => {});
+  const secrets = await repo.text(commit, `${machine}/${secretsFile}`);
+  await registries.signIn(images, settings.registries, secrets);
 }
 
 /**
@@ -78,9 +92,11 @@ export async function prepare(
     Object.keys(project.variables),
   );
   const resolved = await docker.resolve(project);
-  checkProject(resolved, layout, paths);
+  checkProject(resolved, layout, paths, plan.folders);
   checkConflicts(resolved, await docker.names());
   step("Downloading images");
+  const references = resolved.services.flatMap(({ image }) => image ?? []);
+  await signIn(options, references, commit);
   await docker.pull(project);
   const images = await imagesOf(docker, resolved);
   checkImages(resolved, images);
@@ -93,7 +109,8 @@ export async function prepare(
     ports: plan.ports,
     addresses: plan.addresses,
     services: servicesOf(resolved),
-    folders: foldersOf(resolved, images, plan.owner, paths),
+    folders: plan.folders,
+    ...(plan.owner && { owner: plan.owner }),
     isTraefik: resolved.services.some(({ ports }) =>
       ports.some(({ port }) => port === options.traefik.port),
     ),
@@ -173,35 +190,9 @@ function servicesOf({ services }: ResolvedProject): Version["services"] {
     const { name, image = "", profiles, copies, restart, isAwaitedToEnd } = one;
     if (profiles.includes("job")) return [{ name, image, role: "job" }];
     if (profiles.length > 0 || copies === 0) return [];
-    const ends =
-      isAwaitedToEnd || restart === "no" || restart?.startsWith("on-failure");
+    const ends = isAwaitedToEnd || restart === "no";
     return [{ name, image, role: ends ? "once" : "service" }];
   });
-}
-
-/**
- * Docker makes missing folders for root alone, and then an app that runs as somebody else can't write to
- * them. So the agent makes them, for whoever the app runs as.
- */
-function foldersOf(
-  { services }: ResolvedProject,
-  images: Map<string, Image>,
-  owner: AppPlan["owner"],
-  { data, cache }: AppPaths,
-): Version["folders"] {
-  const folders = new Map<string, Version["folders"][number]>();
-  for (const { image = "", user, mounts } of services) {
-    const [, uid = 0, gid = uid] =
-      /^(\d+)(?::(\d+))?$/.exec(user ?? images.get(image)?.user ?? "") ?? [];
-    for (const { type, source: path } of mounts) {
-      if (type !== "bind" || !path || folders.has(path)) continue;
-      if (path.startsWith(`${data}/`) || path.startsWith(`${cache}/`)) {
-        const runner = { user: Number(uid), group: Number(gid) };
-        folders.set(path, { path, ...(owner ?? runner) });
-      }
-    }
-  }
-  return [...folders.values()];
 }
 
 /** The mount point that isn't there. */

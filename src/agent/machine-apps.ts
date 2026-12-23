@@ -141,6 +141,20 @@ export class MachineApps {
     return (await this.engine?.list()) ?? [];
   }
 
+  /** What each app needs now, without digits that only make noise. */
+  async usage(): Promise<
+    { app: string; cores?: number; memoryBytes: number }[]
+  > {
+    const all = Object.entries((await this.engine?.usage()) ?? {});
+    const own = new Set(this.apps.map(({ id }) => id));
+    return all
+      .filter(([app]) => own.has(app))
+      .map(([app, { cores, memoryBytes }]) => ({
+        ...{ app, memoryBytes: Math.round(memoryBytes / 1e6) * 1e6 },
+        ...(cores !== undefined && { cores: Math.round(cores * 100) / 100 }),
+      }));
+  }
+
   /** What the den and the command line get to see. */
   state(): AppsState {
     const problem = this.isOtherRepo
@@ -223,7 +237,14 @@ export class MachineApps {
       if (succeeded) return { status: "succeeded", note: message };
       return { status: "failed", problem: message ?? "It didn't work." };
     }
-    const isRunning = report && ["running", "starting"].includes(report.state);
+    const isRunning =
+      report &&
+      ["running", "starting"].includes(report.state) &&
+      // Without this, a restart that never began would look like one that worked.
+      (action !== "restart" ||
+        report.services
+          .filter(({ role }) => role === "service")
+          .every((one) => one.startedAt && one.startedAt >= startedAt));
     const isDone =
       action === "stop"
         ? report?.stopped

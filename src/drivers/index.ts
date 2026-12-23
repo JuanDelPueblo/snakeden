@@ -37,7 +37,7 @@ export function connectSystems(
     return sampleHomelab(settings.sample, 1, receive);
   }
 
-  const { ntfy, github, registry } = settings;
+  const { ntfy, github } = settings;
   const machines = new MachineList();
   return {
     machines,
@@ -56,7 +56,6 @@ export function connectSystems(
             token: github.machinesToken,
           },
         }),
-        registry,
       },
     }),
     drivers: [

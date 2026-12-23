@@ -15,6 +15,8 @@ export function startUpdate(
   app: App,
   version: FoundVersion,
   automatic?: true,
+  /** Called when nothing can call the update back anymore. */
+  onAccept?: () => void,
 ): Operation {
   const { driver } = state.find("apps", app.id)!;
   const { update } = version;
@@ -38,7 +40,7 @@ export function startUpdate(
         app.id,
         "update",
         progress,
-        toInstall(app, version, progress, automatic),
+        toInstall(app, version, progress, automatic, onAccept),
       ),
   );
 }
@@ -53,12 +55,16 @@ function toInstall(
   { update, driver, undeployed }: FoundVersion,
   progress: Progress,
   automatic?: true,
+  onAccept?: () => void,
 ): NewVersion {
   return {
     undeployed,
     files: update.files,
     images: update.images,
-    accept: () => driver.acceptUpdate(update, progress),
+    accept: () => {
+      onAccept?.();
+      return driver.acceptUpdate(update, progress);
+    },
     ...endingOf(app.name, update.id, driver),
     automatic,
     ...(update.settings && {
@@ -91,8 +97,10 @@ export function resumeAppChanges({ state, operations }: Den): void {
   for (const { id, action, target, job, context } of [
     ...operations.listUnfinished(),
   ]) {
-    if (target.kind !== "app" && target.kind !== "automation") continue;
-    const [machine, app] = target.id.split("/");
+    // For a config, this was the change of SnakeDen itself, which comes last.
+    const isOfApp = ["app", "automation", "config"].includes(target.kind);
+    if (!isOfApp) continue;
+    const [machine, app = ""] = target.id.replace(/^agent:/, "").split("/");
     const appId = `${machine}/${app}`;
     const updates = state.updatesDriver();
     const { update } = context;

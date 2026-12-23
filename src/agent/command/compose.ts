@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { constants } from "node:os";
-import { isName, layoutOf } from "../apps/layout.ts";
+import { isName } from "../../config/files.ts";
+import { layoutOf } from "../apps/layout.ts";
 import { renderGroupOf, timeZoneOf } from "../apps/machine.ts";
 import { projectOf } from "../apps/prepare.ts";
 import { AgentProblem } from "../system.ts";

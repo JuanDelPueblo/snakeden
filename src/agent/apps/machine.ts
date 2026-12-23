@@ -1,4 +1,4 @@
-import { readFileSync, readlinkSync } from "node:fs";
+import { readFileSync, readlinkSync, realpathSync } from "node:fs";
 
 /** Where file systems are mounted. */
 export const mountPoints = (): string[] =>
@@ -14,8 +14,18 @@ export const mountPoints = (): string[] =>
         ),
     );
 
-/** Whether a file system is mounted exactly there. */
-export const isMountPoint = (path: string) => mountPoints().includes(path);
+/** Whether a file system is mounted exactly there. The path may lead over links, as /mnt does. */
+export const isMountPoint = (path: string) =>
+  mountPoints().includes(realPathOf(path));
+
+/** Without links. A path that leads to nothing stays as it is. */
+export function realPathOf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
 
 /** The number of the group that may use the graphics card, when the machine has it. */
 export function renderGroupOf(file = "/etc/group"): string | undefined {

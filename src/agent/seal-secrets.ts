@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { secretsFile } from "../config/app.ts";
 import { readSopsRules, recipientsFor } from "../config/sops.ts";
 import { ConfigRepo } from "./apps/config-repo.ts";
-import { layoutOf, secretsFile } from "./apps/layout.ts";
+import { layoutOf } from "./apps/layout.ts";
 import { AppProblem } from "./apps/types.ts";
 import type { Run } from "./run.ts";
 

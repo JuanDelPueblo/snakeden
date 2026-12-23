@@ -1,4 +1,6 @@
-import { expect, logIn, test, title } from "./app.ts";
+import type { App, Operation } from "../src/core/types.ts";
+import type { AppSettings } from "../src/features/apps/settings-api.ts";
+import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
 /** Both sizes share one pretend homelab, so each has an app of its own. */
 const own = (isMobile: boolean) =>
@@ -129,4 +131,66 @@ test("the other files of an app can be changed as text", async ({ page }) => {
   await expect(page.locator("#changes").getByRole("alert")).toContainText(
     "app.toml",
   );
+});
+
+test("after a failed change, Git has the new secrets and nothing is left to save", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  const id = "home-server/jellyfin";
+  let secrets: Partial<AppSettings> = { secrets: [], secretsVersion: "1" };
+  await page.route("**/api/apps/settings?*", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ json: { ...(await answer.json()), ...secrets } });
+  });
+  const operation: Operation = {
+    ...{ id: "change-1", action: "settings", status: "running", steps: [] },
+    title: "Change the settings of Jellyfin",
+    target: { kind: "app", id, name: "Jellyfin" },
+    startedAt: new Date().toISOString(),
+  };
+  await page.route("**/api/apps/settings", (route) =>
+    route.fulfill({ json: operation }),
+  );
+  await logIn(page, `/apps/${id}/settings`);
+  await page.getByRole("button", { name: "Add secret" }).click();
+  await page.getByLabel("Name of the new secret").fill("TOKEN");
+  await page.getByLabel("New value for TOKEN").fill("a value");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  secrets = { secrets: ["TOKEN"], secretsVersion: "2" };
+  const failed = { ...operation, status: "failed", problem: "It crashes." };
+  await say("/api/events", "state", { operations: [operation] });
+  await say("/api/events", "state", { operations: [failed] });
+
+  await expect(page.getByText("It crashes.")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Change value of TOKEN" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Name of the new secret")).toBeHidden();
+  await expect(page.getByText("is already in the list")).toBeHidden();
+});
+
+test("an app that can't be installed says why", async ({ page }) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/apps/home-server/jellyfin");
+  const app: App = {
+    ...{ id: "home-server/jellyfin", machineId: "home-server" },
+    ...{ name: "Jellyfin", state: "stopped", services: [], links: [] },
+    ...{ updateAvailable: false, actions: [] },
+    installProblem: "compose.yaml, line 3: Mount a folder.",
+  };
+  await say("/api/events", "state", { apps: [app] });
+  await expect(page.getByText("Jellyfin can't be installed yet")).toBeVisible();
+  await expect(page.getByText(app.installProblem!)).toBeVisible();
+  await say("/api/events", "state", {
+    apps: [
+      {
+        ...app,
+        state: "running",
+        usage: { memoryBytes: 2 ** 29, cores: 0.42 },
+      },
+    ],
+  });
+  await expect(page.getByText("512 MB")).toBeVisible();
+  await expect(page.getByText("0.4 cores")).toBeVisible();
 });

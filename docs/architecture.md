@@ -3,7 +3,7 @@
 SnakeDen is an operating system for homelab servers. It has three parts:
 
 - The system image, which each server runs. [A system image for machines](system-image.md) explains it.
-- The agent, a program on each server that knows and changes it. [Machines](machines.md) explains it.
+- The agent, a program on each server that knows and changes it. [Machines](machines.md) explains it, and [How the agent runs apps](apps.md) the part for apps.
 - The den, the server that the app talks to. It is one Bun process that hears from the agents, ntfy and GitHub, keeps what it heard in memory, and serves the PWA.
 
 This page explains the den, how the pieces fit together, and why.
@@ -28,7 +28,7 @@ When a system stops answering, its driver reports the failed connection and noth
 
 An operation that takes too long stays open and says so. It ends when the driver knows the result, because a change that was sent can't be called back, and a second one on top of it could do harm.
 
-A change of an app goes on without the den. Its driver calls `progress.continues` with the id of the request, and the den that starts next asks the machine for the result under that id. It shows the same operation until then. This is also how an update of SnakeDen itself ends with its real result.
+A change of an app goes on without the den. Its driver calls `progress.continues` with the id of the request, and the den that starts next asks the machine for the result under that id. It shows the same operation until then. This is also how an update of SnakeDen itself ends with its real result. When config changes are applied, SnakeDen comes last, and only if everything before has worked.
 
 All other operations are interrupted when the den restarts, and it does not resume them. It shows the real state again before anyone can retry. The exception is a step that restarts the den itself, such as a restart of its machine. The driver marks it with `restartsDen`, and the next den takes it as done.
 
@@ -41,6 +41,8 @@ All other operations are interrupted when the den restarts, and it does not resu
 | `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.                                |
 | `src/drivers/<system>` | Everything that knows one system. `agent` speaks with machines, and `sample` is a pretend homelab. |
 | `src/agent`            | The program that runs on each machine. See [Machines](machines.md).                                |
+| `src/agent/apps`       | The part of it that runs apps. See [How the agent runs apps](apps.md).                             |
+| `src/agent/docker`     | All that the agent knows about Docker and Compose                                                  |
 | `src/agent/setup`      | Parts for a command that sets up the first machine. Nothing uses them yet.                         |
 | `src/config`           | Reads and checks the [config repo](config-repo.md). The agent, the den and a command use it.       |
 | `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                         |
@@ -93,18 +95,17 @@ Ids travel in the body or the query because they contain a slash.
 
 The den reads its settings from environment variables. It knows its machines from its database, because each of them joins.
 
-| Variable                                      | Meaning                                                                                                                                            |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DEN_URL`                                     | The address that people open, for example `https://den.example.com`. It must use HTTPS, except on `localhost`.                                     |
-| `DEN_PASSWORD`                                | The login password, at least 12 characters                                                                                                         |
-| `DEN_SESSION_KEY`                             | At least 32 random characters. Signs sessions.                                                                                                     |
-| `DEN_DATA`                                    | The folder for the database and keys. Default `/data`. With `SAMPLE`, the den uses the folder `sample` in it.                                      |
-| `PORT`                                        | The port to listen on. Default `4400`.                                                                                                             |
-| `NTFY_URL`, `NTFY_TOKEN`, `NTFY_TOPICS`       | The ntfy server, a read-only token and the topics to follow, separated by commas                                                                   |
-| `GITHUB_REPO`, `GITHUB_TOKEN`                 | The repository with the config of the apps, as `owner/name`, and a fine-grained token for it. See [New versions from Git](#new-versions-from-git). |
-| `GITHUB_BOT`                                  | The account of the bot that proposes new versions. Default `renovate[bot]`.                                                                        |
-| `GITHUB_MACHINES_TOKEN`                       | Another fine-grained token for the repository, with only Contents (read). Every machine gets it. Leave it out if the repository is public.         |
-| `REGISTRY`, `REGISTRY_USER`, `REGISTRY_TOKEN` | A registry with private images, such as `ghcr.io`, a user there and a token that can only read packages. Every machine signs in to it.             |
+| Variable                                | Meaning                                                                                                                                            |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DEN_URL`                               | The address that people open, for example `https://den.example.com`. It must use HTTPS, except on `localhost`.                                     |
+| `DEN_PASSWORD`                          | The login password, at least 12 characters                                                                                                         |
+| `DEN_SESSION_KEY`                       | At least 32 random characters. Signs sessions.                                                                                                     |
+| `DEN_DATA`                              | The folder for the database and keys. Default `/data`. With `SAMPLE`, the den uses the folder `sample` in it.                                      |
+| `PORT`                                  | The port to listen on. Default `4400`.                                                                                                             |
+| `NTFY_URL`, `NTFY_TOKEN`, `NTFY_TOPICS` | The ntfy server, a read-only token and the topics to follow, separated by commas                                                                   |
+| `GITHUB_REPO`, `GITHUB_TOKEN`           | The repository with the config of the apps, as `owner/name`, and a fine-grained token for it. See [New versions from Git](#new-versions-from-git). |
+| `GITHUB_BOT`                            | The account of the bot that proposes new versions. Default `renovate[bot]`.                                                                        |
+| `GITHUB_MACHINES_TOKEN`                 | Another fine-grained token for the repository, with only Contents (read). Every machine gets it. Leave it out if the repository is public.         |
 
 Any of them can also stand in a file, one `NAME=value` on each line without quotes. `DEN_SECRETS` is the path of that file. A variable in the environment wins. Use this for secrets, because everyone who may use Docker on the machine can read the environment of a container.
 
@@ -127,7 +128,7 @@ Keep these things in mind:
 - Every request that changes something must come from the den's own origin. Other apps on the same domain count as strangers. Their pages can't open the den's streams either.
 - The page may load code only from the den. Bun's development server cannot send that rule for the page, so test anything that loads from another address with `bun run build` and `bun start`.
 - Text from logs, messages and alerts is always shown as text, never as HTML.
-- The tokens for GitHub and ntfy stay in the den. No reply to the browser contains them. Machines get only `GITHUB_MACHINES_TOKEN` and the token of the registry, which can read and nothing else. Whoever ends the TLS connection to the den could read these too.
+- The tokens for GitHub and ntfy stay in the den. No reply to the browser contains them. Machines get only `GITHUB_MACHINES_TOKEN`, which can read and nothing else. Whoever ends the TLS connection to the den, such as a reverse proxy, can read it, and also the value of a secret while you save it.
 
 ### Wrong passwords
 

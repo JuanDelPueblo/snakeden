@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addressesOf, foldersOf, readApp } from "./app.ts";
+import { addressesOf, foldersOf, isFreeName, readApp } from "./app.ts";
 import { filesIn } from "./files.ts";
 import { iconUrl, identify } from "./identity.ts";
 import { goodRepo } from "./test-repo.ts";
@@ -42,7 +42,12 @@ test("without labels, the folder and Traefik do", () => {
 
 test("only addresses that lead to the app itself tell its health", () => {
   const { app } = photos();
-  expect(addressesOf(app)).toEqual([{ host: "photos.example.com", path: "/" }]);
+  expect(addressesOf(app)).toEqual([
+    {
+      ...{ host: "photos.example.com", path: "/" },
+      server: "http://photos:3000",
+    },
+  ]);
   const files = new Map(app.files);
   files.set(
     "traefik.yaml",
@@ -69,4 +74,9 @@ test("icons are pictures on the web", () => {
   expect(iconUrl("sh-app.svg")).toEndWith("/svg/app.svg");
   expect(iconUrl("/images/a.png")).toBeUndefined();
   expect(iconUrl("javascript:alert(1)")).not.toStartWith("javascript");
+});
+
+test("some names would change Docker itself", () => {
+  const names = ["DB_PASSWORD", "_x", "COMPOSE_FILE", "DOCKER_HOST", "PATH"];
+  expect(names.filter(isFreeName)).toEqual(["DB_PASSWORD", "_x"]);
 });

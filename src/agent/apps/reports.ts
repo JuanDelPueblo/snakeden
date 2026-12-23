@@ -2,15 +2,16 @@ import { createHash } from "node:crypto";
 import { YAML } from "bun";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Container } from "../docker/types.ts";
+import { composeFile } from "../../config/app.ts";
+import { isName } from "../../config/files.ts";
+import type { About } from "../../config/plan.ts";
 import { emptyTree } from "./config-repo.ts";
 import { stateOf } from "./health.ts";
-import { composeFile, isName } from "./layout.ts";
 import type { PrepareOptions } from "./prepare.ts";
 import { missingMount, missingWords, readPlan } from "./prepare.ts";
 import type { Snapshots } from "./snapshots.ts";
 import type { AppState, AppStates, Version } from "./state.ts";
 import {
-  type AppAbout,
   type AppChanges,
   AppProblem,
   type AppReport,
@@ -22,7 +23,7 @@ import {
 /** What Git has for this machine at the newest commit. */
 type InGit = { commit: string; folders: Map<string, string> };
 type Comparison = Omit<AppChanges, "commit" | "failedBefore"> & {
-  about: AppAbout;
+  about: About;
 };
 
 /** How long to wait for more to happen, before a report is made of it. */
@@ -263,14 +264,14 @@ export class Reports {
   }
 
   private problemOf(
-    { deployed, stopped, change }: AppState,
+    { deployed, stopped, change, down }: AppState,
     containers: Container[] | undefined,
   ): string | undefined {
     if (change?.stuck) return change.stuck;
     if (!deployed) return undefined;
     if (!containers) return "Docker doesn't answer on this machine.";
     const missing = !stopped && missingMount(deployed, this.options.isMounted);
-    return missing ? missingWords(missing) : undefined;
+    return missing ? missingWords(missing) : down?.why;
   }
 
   private async filesOf(folder: string): Promise<string[]> {
@@ -311,16 +312,26 @@ export class Reports {
     const known = this.comparisons.get(`${app} ${id}`);
     if (known) return known;
     const { repo } = this.options;
-    const plan = await readPlan(this.options, app, commit, folder);
-    const compose = await repo.text(folder, composeFile);
-    const from = deployed?.folder ?? emptyTree;
-    const isThere = !deployed || (await repo.has(from));
-    const comparison: Comparison = {
-      ...{ id, folder, about: plan.about, problems: plan.problems },
-      // Without the old folder, for example after the copy of the repo was made anew, there is no diff.
-      files: isThere ? await repo.compare(from, folder) : [],
-      images: compareImages(deployed?.services ?? [], imagesIn(compose)),
-    };
+    let comparison: Comparison;
+    try {
+      const plan = await readPlan(this.options, app, commit, folder);
+      const compose = await repo.text(folder, composeFile);
+      const from = deployed?.folder ?? emptyTree;
+      const isThere = !deployed || (await repo.has(from));
+      comparison = {
+        ...{ id, folder, about: plan.about, problems: plan.problems },
+        // Without the old folder, for example after the copy of the repo was made anew, there is no diff.
+        files: isThere ? await repo.compare(from, folder) : [],
+        images: compareImages(deployed?.services ?? [], imagesIn(compose)),
+      };
+    } catch (error) {
+      // What is wrong in Git must not hide how the app is now.
+      if (!(error instanceof AppProblem)) throw error;
+      comparison = {
+        ...{ id, folder, about: aboutOf(app), files: [], images: [] },
+        problems: [error.message],
+      };
+    }
     if (this.comparisons.size > 200) this.comparisons.clear();
     this.comparisons.set(`${app} ${id}`, comparison);
     return comparison;
@@ -337,7 +348,7 @@ export const changeIdOf = (
     .digest("hex")
     .slice(0, 32);
 
-const aboutOf = (app: string): AppAbout => ({
+const aboutOf = (app: string): About => ({
   ...{ name: app, links: [], updates: "ask", jobs: [] },
 });
 

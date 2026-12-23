@@ -6,6 +6,8 @@ import { AgentProblem } from "./system.ts";
 const longestLine = 8 * 1024;
 /** What waits for a slow reader at most, in characters. Older lines make room for newer ones. */
 const mostWaiting = 2 * 1024 * 1024;
+/** What a line takes besides its text. */
+const lineSize = 100;
 const againMs = 2_000;
 
 /** Lines on their way to somebody who may be slower than the app that writes them. */
@@ -20,10 +22,10 @@ export class LogFeed {
     for (const line of lines) {
       const text = cut(line.text);
       this.waiting.push({ ...line, text });
-      this.size += text.length;
+      this.size += text.length + lineSize;
     }
     while (this.size > mostWaiting) {
-      this.size -= this.waiting.shift()!.text.length;
+      this.size -= this.waiting.shift()!.text.length + lineSize;
       this.lost++;
     }
     if (lines.length > 0) this.ready.resolve();
@@ -44,7 +46,7 @@ export class LogFeed {
       if (size > room && lines.length > 0) break;
       room -= size;
       const line = this.waiting.shift()!;
-      this.size -= line.text.length;
+      this.size -= line.text.length + lineSize;
       lines.push(line);
     }
     if (this.waiting.length === 0) this.ready = Promise.withResolvers();
@@ -130,7 +132,8 @@ async function followService(
 
 /** Tells lines apart that arrive twice, because two ways of asking overlap. */
 class Known {
-  private readonly lines = new Set<string>();
+  /** Hashes, because the lines themselves could take a hundred megabytes. */
+  private readonly lines = new Set<number | bigint>();
   private readonly last = new Map<string, string>();
 
   newest(service: string): string | undefined {
@@ -140,7 +143,7 @@ class Known {
   addNew(lines: AppLogLine[]): AppLogLine[] {
     return lines.filter(({ at, service, stream, text }) => {
       if (!at) return true;
-      const key = `${at} ${service} ${stream} ${text}`;
+      const key = Bun.hash(`${at} ${service} ${stream} ${text}`);
       if (this.lines.has(key)) return false;
       this.lines.add(key);
       if (this.lines.size > 10_000) {

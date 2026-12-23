@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, realpath, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Run } from "../run.ts";
 import { isIn } from "./layout.ts";
@@ -58,6 +58,15 @@ export class ConfigRepo {
       { timeoutMs: 5 * 60_000 },
     );
     if (code !== 0) throw new AppProblem(whyNoFetch(error));
+  }
+
+  /** Removes what a git that was killed has left. Only when none runs any more. */
+  async unlock(): Promise<void> {
+    const { folder } = this.options;
+    if (!existsSync(folder)) return;
+    for (const path of await readdir(folder, { recursive: true })) {
+      if (path.endsWith(".lock")) await rm(join(folder, path), { force: true });
+    }
   }
 
   /** The newest commit that `fetch` has seen. Undefined before the first time. */
@@ -186,15 +195,21 @@ export class ConfigRepo {
     const diffs = text.split(/\n(?=diff --git )/);
     const fields = names.split("\0");
     const files: AppChanges["files"] = [];
+    let next = 0;
     for (let i = 0; i + 1 < fields.length; i += 2) {
       const [status, path = ""] = [fields[i], fields[i + 1]];
       const kind =
         status === "A" ? "added" : status === "D" ? "removed" : "changed";
-      const whole = diffs[i / 2] ?? "";
+      const whole = diffs[next++] ?? "";
+      // A file that became a link has two diffs, one for each kind.
+      if (status === "T") next++;
       const start = whole.indexOf("\n@@ ");
       const diff = start < 0 ? "" : whole.slice(start + 1).replace(/\n$/, "");
       const isReadable =
-        diff !== "" && diff.length <= longestDiff && !isEncrypted(path);
+        status !== "T" &&
+        diff !== "" &&
+        diff.length <= longestDiff &&
+        !isEncrypted(path);
       files.push({ path, kind, ...(isReadable && { diff }) });
     }
     return files;

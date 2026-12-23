@@ -245,6 +245,28 @@ export function githubDriver(
     throw new Problem("Git doesn't have these settings anymore.", 409);
   }
 
+  /** The app still runs what it ran before the older one, so that is what to go back to. */
+  function carryBefore(id: string, olderId: string) {
+    const { images, mergedAt, ...newest } = accepted.get(id)!;
+    const older = accepted.get(olderId);
+    if (!images || !older?.images) return;
+    const next = images.map((one) => {
+      const same = older.images!.find(({ service }) => service === one.service);
+      return same?.image === one.before ? { ...one, before: same.before } : one;
+    });
+    // Parts of the older one that the newer one leaves alone never ran either.
+    const isInSameFiles = older.update.files.every((file) =>
+      newest.update.files.includes(file),
+    );
+    const others = older.images.filter(
+      ({ service }) => !images.some((one) => one.service === service),
+    );
+    if (isInSameFiles) next.push(...others);
+    if (Bun.deepEquals(next, images)) return;
+    accepted.begin({ ...newest, images: next });
+    if (mergedAt !== null) accepted.merged(id);
+  }
+
   /** A version that never ran can't come anymore when another one has taken its place in Git. */
   function forgetOlder(id: string) {
     const newest = accepted.get(id)?.update;
@@ -256,7 +278,9 @@ export function githubDriver(
           Object.keys(update.images).some(
             (service) => service in newest.images,
           ));
-      if (update.id !== id && isReplaced) accepted.remove(update.id);
+      if (update.id === id || !isReplaced) continue;
+      carryBefore(id, update.id);
+      accepted.remove(update.id);
     }
   }
 

@@ -39,10 +39,11 @@ export function describeApps(
   place: Place,
   state: AppsState,
   jobs: Job[],
+  usage: ReadonlyMap<string, AppNeeds> = new Map(),
 ): Pick<DriverUpdate, "apps" | "appFiles" | "automations" | "configSources"> {
   const { apps } = state;
   return {
-    apps: apps.map((app) => describeApp(place, app)),
+    apps: apps.map((app) => describeApp(place, app, usage.get(app.id))),
     appFiles: place.repo
       ? apps.flatMap((app) => describeFiles(place, app) ?? [])
       : [],
@@ -63,7 +64,13 @@ const serviceStates: Record<
   done: "stopped",
 };
 
-function describeApp(place: Place, app: ReportedApp): App {
+type AppNeeds = { cores?: number; memoryBytes: number };
+
+function describeApp(
+  place: Place,
+  app: ReportedApp,
+  usage: AppNeeds | undefined,
+): App {
   const { about, deployed, changes, data, snapshots, services } = app;
   // Automations have a page of their own, and what has done its work isn't meant to run.
   const lasting = services.filter(
@@ -93,6 +100,19 @@ function describeApp(place: Place, app: ReportedApp): App {
       !changes.failedBefore &&
       changes.images.length > 0,
     ...(!isInstalled && canInstall && { startInstalls: true }),
+    ...(!isInstalled &&
+      !canInstall && {
+        installProblem:
+          changes?.problems.join(" ") ??
+          "Git doesn't say how to install this app.",
+      }),
+    ...(app.busy && { isBusy: true }),
+    ...(usage && {
+      usage: {
+        memoryBytes: usage.memoryBytes,
+        ...(usage.cores !== undefined && { cores: usage.cores }),
+      },
+    }),
     actions: isInstalled
       ? actionsFor(app.state, mustRun)
       : canInstall
@@ -104,7 +124,7 @@ function describeApp(place: Place, app: ReportedApp): App {
     ...(snapshots.length > 0 && {
       earlier: snapshots.map(({ id, at, before, images }) => ({
         ...{ id, at, images },
-        before: before === "deploy" ? "update" : "undo",
+        before: before === "deploy" ? "update" : before,
       })),
     }),
     ...(isInstalled && !mustRun && { canRemove: true }),
@@ -182,6 +202,9 @@ function undeployedOf(place: Place, app: ReportedApp): Undeployed | undefined {
   };
 }
 
+/** A line of a diff that only says which image a service uses. */
+export const imageLine = /^[+-]\s*image:\s/;
+
 function changesOnlyVersions({
   files,
   images,
@@ -192,7 +215,7 @@ function changesOnlyVersions({
     files.every(({ path, kind, diff }) => {
       if (path !== "compose.yaml" || kind !== "changed") return false;
       const lines = diff?.split("\n").filter((line) => /^[+-]/.test(line));
-      return lines?.every((line) => /^[+-]\s*image:\s/.test(line)) ?? false;
+      return lines?.every((line) => imageLine.test(line)) ?? false;
     })
   );
 }

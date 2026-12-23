@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import type { Plan } from "../../config/plan.ts";
 import type { ContainerName, ResolvedProject } from "../docker/types.ts";
 import { type AppPaths, isIn, type Layout } from "./layout.ts";
 import { AppProblem } from "./types.ts";
@@ -12,6 +13,8 @@ export function checkProject(
   { name, volumes, files, services }: ResolvedProject,
   { root, traefik }: Layout,
   paths: AppPaths,
+  /** What the checks have seen, and what is looked at for links before each start. */
+  known: Plan["folders"],
 ): void {
   const refuse = (text: string): never => {
     throw new AppProblem(text);
@@ -33,6 +36,16 @@ export function checkProject(
       refuse(
         `${source} belongs to SnakeDen. Use \${APP_DATA}, \${APP_CACHE}, \${APP_SECRETS} or a path that begins with ./`,
       );
+    }
+    const isKnown = known.some(({ in: place, path }) => {
+      const folder = place === "APP_DATA" ? paths.data : paths.cache;
+      return source === join(folder, path);
+    });
+    if (
+      [paths.data, paths.cache].some((one) => isIn(one, source)) &&
+      !isKnown
+    ) {
+      refuse(`The checks didn't see that the app uses ${source}.`);
     }
     // Docker would make an empty folder out of it, without a word.
     for (const [folder, start] of [

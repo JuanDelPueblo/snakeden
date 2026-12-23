@@ -131,6 +131,11 @@ export class Operations {
     this.running.set(lock, operation);
     this.publish();
     const progress: Progress = {
+      fail: () => {
+        finishStep(operation, "failed");
+        this.save(operation);
+        this.publish();
+      },
       continues: (job) => {
         if (operation.status !== "running") return;
         operation.continuation = { job, context };

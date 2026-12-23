@@ -11,7 +11,6 @@ import { createAppEngine, type EngineOptions } from "./apps/engine.ts";
 import { FakeDocker } from "./docker/fake-docker.ts";
 import type { Project } from "./docker/types.ts";
 import { join } from "./join.ts";
-import { readApp } from "./read-app.ts";
 import { createReporter } from "./report.ts";
 import { run } from "./run.ts";
 import { JobStore, Store } from "./store.ts";
@@ -40,8 +39,19 @@ class LastingDocker extends FakeDocker {
     try {
       await super.up(project);
     } finally {
+      for (const one of this.running.get(project.name) ?? []) {
+        if (Date.parse(one.startedAt!) > 0) continue;
+        one.startedAt = new Date().toISOString();
+      }
       this.save();
     }
+  }
+
+  override async runOnce(
+    ...options: Parameters<FakeDocker["runOnce"]>
+  ): Promise<number> {
+    while (existsSync(inFolder("job-waits"))) await Bun.sleep(10);
+    return await super.runOnce(...options);
   }
 
   override async down(project: string): Promise<void> {
@@ -84,7 +94,7 @@ const options: Partial<EngineOptions> =
         firewall: { open: async () => {} },
         // Nothing listens there.
         traefik: { host: "127.0.0.1", port: 9 },
-        timing: { limitMs: 50, crashingMs: -1, everyMs: 5 },
+        timing: { limitMs: 50, crashingMs: -1, everyMs: 5, steadyMs: 0 },
       }
     : {
         socket: process.env.REAL_DOCKER,
@@ -107,7 +117,7 @@ await runAgent(
   {
     store,
     jobs: new JobStore(folder),
-    access: new Access(folder, inFolder("docker-login.json")),
+    access: new Access(folder),
     ageKey: () => readAgeKey(folder),
     machine: {
       bootId: "aaaaaaaa-0000-4000-8000-000000000000",
@@ -121,7 +131,7 @@ await runAgent(
     architecture: "x64",
     makeEngine: (machine) => () =>
       createAppEngine({
-        ...{ machine, repo: { url: repoUrl }, readApp, root: folder },
+        ...{ machine, repo: { url: repoUrl }, root: folder },
         ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, ...options },
       }),
     ...{ run, folder, runtimeFolder: inFolder("run") },
@@ -130,6 +140,7 @@ await runAgent(
     timing: {
       connection: { firstWaitMs: 50, longestWaitMs: 100 },
       apps: { tellMs: 20 },
+      usageMs: 200,
     },
   },
   stopping.signal,

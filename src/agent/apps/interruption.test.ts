@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Container, Docker } from "../docker/types.ts";
 import { run, type Run } from "../run.ts";
@@ -119,6 +119,13 @@ function versionNow(): string {
     expect(names.filter((name) => name.includes(".next"))).toEqual([]);
   }
   const { running } = home.docker;
+  const hasOther = allIn(paths.data).includes("from-backup");
+  if (!state.deployed && hasOther) {
+    expect(home.data("wiki")).toBe("0\n");
+    expect(allIn(home.layout.removed)).toEqual([]);
+    expect(running.has("wiki")).toBe(false);
+    return "none with its data";
+  }
   if (!state.deployed) {
     for (const path of [paths.folder, paths.secrets, paths.data]) {
       expect(allIn(path)).toEqual([]);
@@ -128,7 +135,7 @@ function versionNow(): string {
     return "none";
   }
   const { image } = state.deployed.services[0];
-  const tag: string = image.replace("wiki:", "");
+  const tag: string = image.replace("wiki:", "").replace(".0", "");
   expect(read(join(paths.folder, "wiki.conf"))).toBe(`version = ${tag}\n`);
   expect(read(join(paths.secrets, "key.pem"))).toBe(`key of ${tag}`);
   expect(read(paths.traefik)).toEndWith(`# ${tag}\n`);
@@ -138,7 +145,15 @@ function versionNow(): string {
   }
   expect(running.get("wiki")).toMatchObject([{ image, state: "running" }]);
   expect(home.data("wiki")).toEndWith(`${tag}\n`);
-  return tag;
+  return hasOther ? `${tag} with other data` : tag;
+}
+
+/** Data from a backup, as a program of that version has left it. */
+function otherData(tag: string, folder = join(home.root, "from-backup")) {
+  mkdirSync(join(folder, "db"), { recursive: true });
+  writeFileSync(join(folder, "db", "written-by"), `${tag}\n`);
+  writeFileSync(join(folder, "from-backup"), "");
+  return folder;
 }
 
 type Case = {
@@ -196,6 +211,32 @@ const cases: Case[] = [
     after: ["1", "2"],
   },
   {
+    name: "a restore of other data",
+    before: install,
+    work: (engine) => engine.restoreData("wiki", { data: otherData("1") }),
+    after: ["1", "1 with other data"],
+  },
+  {
+    name: "a restore of other data with another version",
+    before: install,
+    work: (engine, commit) =>
+      engine.restoreData("wiki", { data: otherData("2"), commit }),
+    after: ["1", "2 with other data"],
+  },
+  {
+    name: "a restore of data that doesn't work",
+    before: install,
+    work: (engine) => engine.restoreData("wiki", { data: otherData("9") }),
+    after: ["1"],
+  },
+  {
+    name: "a restore of an app that isn't there",
+    before: async () => void otherData("0", home.layout.app("wiki").data),
+    work: (engine, commit) =>
+      engine.restoreData("wiki", { data: otherData("1"), commit }),
+    after: ["none with its data", "2 with other data"],
+  },
+  {
     name: "a restart",
     before: install,
     work: (engine) => engine.restart("wiki"),
@@ -230,11 +271,15 @@ test.each(cases)(
       const where = `killed at ${at}: ${moments.at(-1)}`;
       await home.start().recover();
       const now = versionNow();
+      // What was taken over is either in use or gone.
+      if (moments.includes("begun")) {
+        expect(allIn(join(home.root, "from-backup")), where).toEqual([]);
+      }
       expect(after, where).toContain(now);
       seen.add(now);
 
       // It also works from here on, whatever happened.
-      if (at % 7 === 0 && now !== "none") {
+      if (at % 7 === 0 && !now.startsWith("none")) {
         await home.engine.restart("wiki");
       }
     }
