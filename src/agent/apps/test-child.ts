@@ -1,11 +1,10 @@
 // Does one change with a real Docker, and kills itself at a point of it. For docker.test.ts.
 import { type EngineOptions, createAppEngine } from "./engine.ts";
-import { readPlainly } from "./plain-reader.ts";
 
 const { options, app, commit, snapshot, point } = JSON.parse(
   process.argv[2]!,
 ) as {
-  options: Omit<EngineOptions, "readApp">;
+  options: EngineOptions;
   app: string;
   commit?: string;
   snapshot?: string;
@@ -17,7 +16,6 @@ const kill = () => process.kill(process.pid, "SIGKILL");
 let count = 0;
 const engine = createAppEngine({
   ...options,
-  readApp: readPlainly,
   firewall: { open: async () => {} },
   atPoint: async (name) => {
     count++;

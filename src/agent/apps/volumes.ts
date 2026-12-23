@@ -1,5 +1,7 @@
-import { constants, existsSync, statfsSync, statSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { existsSync, lstatSync, statfsSync, statSync } from "node:fs";
+import { chown, mkdir, rename, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import type { Owner } from "../../config/app-settings.ts";
 import type { Run } from "../run.ts";
 import { isIn } from "./layout.ts";
 import { mountPoints } from "./machine.ts";
@@ -21,16 +23,59 @@ export class Volumes {
     this.run = run;
   }
 
-  /** Makes an empty one, unless something is there. */
-  async create(path: string): Promise<void> {
+  /** Makes an empty one for its owner, unless something is there. */
+  async create(path: string, owner?: Owner): Promise<void> {
     if (existsSync(path)) return;
-    const parent = path.slice(0, path.lastIndexOf("/"));
+    const parent = dirname(path);
     await mkdir(parent, { recursive: true, mode: 0o700 });
     if (isBtrfs(parent)) {
       await this.must(["btrfs", "subvolume", "create", path]);
     } else {
       await mkdir(path);
     }
+    if (owner) await chown(path, owner.user, owner.group);
+  }
+
+  /** Makes a folder and those above it inside a volume. What is there already stays as it is. */
+  async createIn(volume: string, path: string, owner?: Owner): Promise<void> {
+    let folder = volume;
+    for (const name of path.split("/").filter(Boolean)) {
+      folder = join(folder, name);
+      const stat = lstatSync(folder, { throwIfNoEntry: false });
+      // The app may have put a link there, which could lead anywhere. Root doesn't follow it.
+      if (stat && !stat.isDirectory()) return;
+      if (stat) continue;
+      await mkdir(folder);
+      if (owner) await chown(folder, owner.user, owner.group);
+    }
+  }
+
+  /**
+   * Turns an ordinary folder on btrfs into a volume with the same content, for example one that somebody
+   * has moved here. Nothing may use it meanwhile. After a kill, `repair` comes first.
+   */
+  async adopt(path: string): Promise<void> {
+    if (!existsSync(path) || isSubvolume(path) || !isBtrfs(path)) return;
+    const [next, before] = [`${path}.next`, `${path}.before`];
+    await this.must(["btrfs", "subvolume", "create", next]);
+    // The dot takes the owner and the rights of the folder itself along.
+    const command = ["cp", "--archive", "--one-file-system", "--reflink=auto"];
+    await this.must([...command, "--", `${path}/.`, `${next}/`]);
+    await this.sync(next);
+    await rename(path, before);
+    await rename(next, path);
+    await this.sync(path);
+    await this.remove(before);
+  }
+
+  /** Ends what a kill has left of `adopt`. */
+  async repair(path: string): Promise<void> {
+    const [next, before] = [`${path}.next`, `${path}.before`];
+    if (existsSync(before)) {
+      if (existsSync(path)) await this.remove(before);
+      else await rename(before, path);
+    }
+    await this.remove(next);
   }
 
   /**
@@ -58,6 +103,12 @@ export class Volumes {
    */
   async requireWhole(path: string): Promise<void> {
     requireNoMounts(path);
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat && !stat.isDirectory()) {
+      throw new AppProblem(
+        `${path} must be a folder. If it's a link, move what it leads to here.`,
+      );
+    }
     if (!isSubvolume(path)) return;
     const list = ["btrfs", "subvolume", "list", "-o", path];
     const { code, out, error } = await this.run(list);
@@ -127,7 +178,7 @@ function isSubvolume(path: string): boolean {
   const stat = statSync(path, { throwIfNoEntry: false });
   return (
     stat !== undefined &&
-    (stat.mode & constants.S_IFMT) === constants.S_IFDIR &&
+    stat.isDirectory() &&
     stat.ino === topOfSubvolume &&
     isBtrfs(path)
   );

@@ -10,6 +10,7 @@ import {
   DockerError,
   type Image,
   type LogLine,
+  type Network,
   type Project,
   type ResolvedProject,
 } from "./types.ts";
@@ -94,8 +95,9 @@ export class FakeDocker implements Docker {
     this.tell?.(project);
   }
 
-  async ensureNetwork(name: string): Promise<void> {
+  async ensureNetwork({ name }: Network): Promise<boolean> {
     this.networks.add(name);
+    return true;
   }
 
   async resolve(project: Project): Promise<ResolvedProject> {
@@ -123,8 +125,9 @@ export class FakeDocker implements Docker {
           return { type, source, target, read_only: mode === "ro" };
         }),
         ports: service.ports?.map((port) => {
-          const [published, target] = port.split(":");
-          return { published, target, protocol: "tcp" };
+          const [published, target = ""] = port.split(":");
+          const [number, protocol = "tcp"] = target.split("/");
+          return { published, target: number, protocol };
         }),
       },
     ]);

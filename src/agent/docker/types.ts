@@ -24,8 +24,11 @@ export interface Docker {
     tell: (project: string | undefined) => void,
     signal: AbortSignal,
   ): Promise<void>;
-  /** Makes a network when it isn't there. */
-  ensureNetwork(name: string): Promise<void>;
+  /**
+   * Makes a network when it isn't there, and makes it anew when it has other addresses. False when that
+   * isn't possible, because containers use it.
+   */
+  ensureNetwork(network: Network): Promise<boolean>;
 
   /** Reads the Compose file as it would run, all profiles included. It can hold secrets. */
   resolve(project: Project): Promise<ResolvedProject>;
@@ -54,6 +57,14 @@ export class DockerError extends Error {
     this.status = status;
   }
 }
+
+/** A network of the machine, with the part of its addresses that Docker gives away by itself. */
+export type Network = {
+  name: string;
+  subnet: string;
+  gateway: string;
+  range: string;
+};
 
 /** What Compose needs to know, besides its file. */
 export type Project = {

@@ -10,8 +10,10 @@ import {
   whole,
 } from "../shape.ts";
 import { readJson, writeSafely } from "../store.ts";
-import { isName, type Layout } from "./layout.ts";
-import { type AppPlan, AppProblem, type AppResult } from "./types.ts";
+import type { Layout } from "./layout.ts";
+import { isName } from "../../config/files.ts";
+import type { About } from "../../config/plan.ts";
+import { AppProblem, type AppResult } from "./types.ts";
 
 const keptResults = 30;
 const keptFailures = 20;
@@ -21,7 +23,7 @@ const path = text(4096);
 const sentences = text(2000);
 const port = whole(0, 65_535);
 
-const parseAbout: Shape<AppPlan["about"]> = object({
+const parseAbout: Shape<About> = object({
   name: word,
   description: optional(sentences),
   icon: optional(sentences),
@@ -55,8 +57,9 @@ export const parseVersion = object({
       image: sentences,
     }),
   ),
-  /** Folders in its data and its cache that it mounts, and who writes to them. */
-  folders: list(object({ path, user: whole(), group: whole() }), 1000),
+  /** Folders in its data and its cache that it mounts, and who owns new ones. */
+  folders: list(object({ in: oneOf("APP_DATA", "APP_CACHE"), path }), 1000),
+  owner: optional(object({ user: whole(), group: whole() })),
   /** It is what listens where Traefik does. */
   isTraefik: flag,
 });

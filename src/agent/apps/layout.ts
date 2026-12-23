@@ -31,16 +31,8 @@ export const layoutOf = (root: string) => ({
   }),
 });
 
-export const composeFile = "compose.yaml";
-export const traefikFile = "traefik.yaml";
-export const secretsFile = "secrets.env";
-export const secretsFolder = "secrets";
 /** In the folder with the secrets of an app. Compose reads it. */
 export const envFile = ".env";
-
-/** For machines and apps. It becomes a folder, a Compose project and a name on the network. */
-export const isName = (name: string) =>
-  name.length <= 40 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name);
 
 /** Whether a path is this folder or something in it. */
 export const isIn = (folder: string, path: string) =>

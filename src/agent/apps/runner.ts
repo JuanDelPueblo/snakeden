@@ -1,6 +1,8 @@
-import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { chown, mkdir, rm } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import { traefikFile } from "../../config/app.ts";
+import { sharedNetwork, sharedNetworkRange } from "../../config/compose.ts";
 import { type Docker, DockerError, type Project } from "../docker/types.ts";
 import { shorten, writeSafely } from "../store.ts";
 import type { Step } from "../system.ts";
@@ -11,21 +13,20 @@ import {
   type Traefik,
   waitUntilHealthy,
 } from "./health.ts";
-import { type AppPaths, type Layout, traefikFile } from "./layout.ts";
+import type { Layout } from "./layout.ts";
 import type { KeptLogs } from "./logs.ts";
 import { missingMount, missingWords, projectOf } from "./prepare.ts";
 import { hideSecrets } from "./secrets.ts";
 import type { Version } from "./state.ts";
 import { AppProblem } from "./types.ts";
-
-/** The network on which Traefik reaches the apps. */
-const sharedNetwork = "proxy";
+import type { Volumes } from "./volumes.ts";
 
 export type RunnerOptions = {
   layout: Layout;
   docker: Docker;
   firewall: Firewall;
   keptLogs: KeptLogs;
+  volumes: Volumes;
   traefik: Traefik;
   timing: HealthTiming;
   /** What every Compose file can use, besides the folders of the app. */
@@ -65,10 +66,14 @@ export class Runner {
   }
 
   async start(app: string, version: Version): Promise<void> {
-    const { docker, layout, atPoint } = this.options;
-    await docker.ensureNetwork(sharedNetwork);
-    for (const folder of version.folders) {
-      await makeFolder(layout.app(app), folder);
+    const { docker, layout, volumes, atPoint } = this.options;
+    await this.ensureNetwork();
+    const { data, cache } = layout.app(app);
+    const { owner } = version;
+    // Docker would make what is missing for root, and then an app that runs as somebody else can't write.
+    for (const volume of [data, cache]) await volumes.create(volume, owner);
+    for (const { in: place, path } of version.folders) {
+      await volumes.createIn(place === "APP_DATA" ? data : cache, path, owner);
     }
     await atPoint("starting");
     await docker.up(this.project(app));
@@ -89,7 +94,7 @@ export class Runner {
     timeoutMs: number,
   ): Promise<number> {
     const { docker } = this.options;
-    await docker.ensureNetwork(sharedNetwork);
+    await this.ensureNetwork();
     return await docker.runOnce(this.project(app), service, onLine, timeoutMs);
   }
 
@@ -130,28 +135,18 @@ export class Runner {
     return shorten(hideSecrets(text, [secrets, nextSecrets]), 700);
   }
 
+  private async ensureNetwork(): Promise<void> {
+    const { subnet, gateway, range } = sharedNetworkRange;
+    const network = { name: sharedNetwork, subnet, gateway, range };
+    if (await this.options.docker.ensureNetwork(network)) return;
+    console.error(
+      `The network ${sharedNetwork} has other addresses than it should, and containers use it. Stop all apps, remove it, and start them again.`,
+    );
+  }
+
   private project(app: string): Project {
     const { folder, secrets } = this.options.layout.app(app);
     return projectOf(this.options, app, folder, secrets);
-  }
-}
-
-/** Makes a missing folder inside the data or the cache of an app, for the user who writes to it. */
-async function makeFolder(
-  { data, cache }: AppPaths,
-  { path, user, group }: Version["folders"][number],
-): Promise<void> {
-  const top = path.startsWith(`${data}/`) ? data : cache;
-  await mkdir(top, { recursive: true });
-  let folder = top;
-  for (const name of path.slice(top.length + 1).split("/")) {
-    folder = join(folder, name);
-    const stat = lstatSync(folder, { throwIfNoEntry: false });
-    // What is there is the app's own. A link could lead anywhere, so root doesn't follow it.
-    if (stat && !stat.isDirectory()) return;
-    if (stat) continue;
-    await mkdir(folder);
-    if (user || group) await chown(folder, user, group);
   }
 }
 

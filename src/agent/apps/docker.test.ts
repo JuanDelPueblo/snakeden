@@ -11,20 +11,24 @@ import {
 import { get } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sharedNetworkRange } from "../../config/compose.ts";
+import { run } from "../run.ts";
 import { createAppEngine, type EngineOptions } from "./engine.ts";
 import { layoutOf } from "./layout.ts";
-import { readPlainly } from "./plain-reader.ts";
 import { allIn, type AppFiles, read, TestRepo } from "./test-machine.ts";
 import type { AppEngine } from "./types.ts";
+import { Volumes } from "./volumes.ts";
 
 // With a real Docker, as root:
 //
 //   DOCKER_TEST=1 bun test src/agent/apps/docker.test.ts
 //
+// With "btrfs", "copies" or "kills" in place of 1, only that part runs, for example on machines of its own.
 // It needs sops, age-keygen and mkfs.btrfs. Everything made in Docker is called "dentest-...", except for
 // the network "proxy". DOCKER_SOCKET names another socket, and with RESTART_DOCKER, a command that restarts
 // Docker, it also plays a restart of the machine.
-const isWanted = process.env.DOCKER_TEST === "1";
+const wanted = process.env.DOCKER_TEST;
+const parts = ["btrfs", "copies", "kills"] as const;
 const socket = process.env.DOCKER_SOCKET ?? "/var/run/docker.sock";
 /** Restarts Docker, for whoever has one that nobody else uses. */
 const restartDocker = process.env.RESTART_DOCKER;
@@ -32,6 +36,8 @@ const traefikPort = 14_433;
 const app = "dentest-wiki";
 const traefik = "dentest-traefik";
 const silent = "dentest-silent";
+const moved = "dentest-moved";
+const registry = "127.0.0.1:14500";
 
 const docker = (...command: string[]) => must("docker", ...command);
 
@@ -90,7 +96,6 @@ function wiki({
     init: true
     command: sh /start.sh
     environment: { PASSWORD: "\${PASSWORD}" }
-    env_file: ["\${APP_SECRETS}/.env"]
     volumes: [${broken} "\${APP_DATA}/data:/data", "./start.sh:/start.sh:ro", "./version:/version:ro", "./page:/page:ro", "\${APP_SECRETS}/secret:/secret:ro"]
     networks: { default: {}, proxy: { aliases: [${app}] } }
     depends_on: { migrate: { condition: service_completed_successfully } }
@@ -122,7 +127,15 @@ networks: { proxy: { external: true } }
 `,
     "secrets.env": encrypt(`PASSWORD=${password}\n`, "dotenv"),
     "secrets/secret": encrypt(secret, "binary"),
-    "app.toml": `[secret_files]\nsecret = "1234:1234"\n`,
+    "app.toml": `owner = "1234:1234"
+
+[[job]]
+name = "Clean up"
+service = "clean"
+
+[secret_files]
+secret = "1234:1234"
+`,
     ...more,
   };
 }
@@ -157,7 +170,7 @@ const ask = (path: string) =>
   });
 
 const stopApps = () => {
-  for (const project of [app, traefik, silent]) {
+  for (const project of [app, traefik, silent, moved]) {
     const label = `label=com.docker.compose.project=${project}`;
     const ids = docker("ps", "--all", "--quiet", "--filter", label);
     if (ids) docker("rm", "--force", ...ids.split("\n"));
@@ -166,7 +179,7 @@ const stopApps = () => {
   }
 };
 
-describe.skipIf(!isWanted)("with a real Docker", () => {
+describe.skipIf(!wanted)("with a real Docker", () => {
   beforeAll(() => {
     folder = mkdtempSync(join(tmpdir(), "apps-docker-"));
     must("age-keygen", "-o", join(folder, "key"));
@@ -181,18 +194,19 @@ describe.skipIf(!isWanted)("with a real Docker", () => {
     rmSync(folder, { recursive: true, force: true });
   });
 
-  describe.each(["btrfs", "copies"])("on a disk with %s", (kind) => {
-    /** For what takes long and doesn't depend on the disk. */
-    const testOnce = kind === "btrfs" ? test : test.skip;
+  const asked = parts.filter((part) => wanted === "1" || wanted === part);
+  describe.each(asked)("%s", (kind) => {
+    const isBtrfs = kind !== "copies";
+    const testIn = (...kinds: (typeof parts)[number][]) =>
+      kinds.includes(kind) ? test : test.skip;
     let root: string;
     let repo: TestRepo;
-    let options: Omit<EngineOptions, "readApp">;
+    let options: EngineOptions;
     let engine: AppEngine;
 
     const startEngine = () => {
       engine = createAppEngine({
         ...options,
-        readApp: readPlainly,
         firewall: { open: async () => {} },
       });
       return engine;
@@ -207,7 +221,7 @@ describe.skipIf(!isWanted)("with a real Docker", () => {
     beforeAll(() => {
       const place = join(folder, kind);
       mkdirSync(place);
-      if (kind === "btrfs") {
+      if (isBtrfs) {
         const image = join(folder, "disk");
         must("truncate", "--size", "2G", image);
         must("mkfs.btrfs", "--quiet", image);
@@ -219,7 +233,7 @@ describe.skipIf(!isWanted)("with a real Docker", () => {
         machine: "home",
         repo: { url: repo.folder },
         keyFile: join(folder, "key"),
-        ...{ root, socket },
+        ...{ root, socket, home: join(folder, "home") },
         traefik: { host: "127.0.0.1", port: traefikPort },
         leastFreeBytes: 0,
         timing: {
@@ -233,7 +247,7 @@ describe.skipIf(!isWanted)("with a real Docker", () => {
     });
     afterAll(() => {
       stopApps();
-      if (kind === "btrfs") must("umount", join(folder, kind));
+      if (isBtrfs) must("umount", join(folder, kind));
     });
 
     test("Traefik and an app behind it", async () => {
@@ -248,7 +262,7 @@ describe.skipIf(!isWanted)("with a real Docker", () => {
       - --providers.file.directory=/apps
     ports: ["127.0.0.1:${traefikPort}:443"]
     volumes: ["${layoutOf(root).traefik}:/apps:ro"]
-    networks: [proxy]
+    networks: { proxy: { ipv4_address: ${sharedNetworkRange.traefik} } }
 networks: { proxy: { external: true } }
 `,
       });
@@ -270,40 +284,48 @@ networks: { proxy: { external: true } }
       const own = join(layoutOf(root).app(app).data, "own/deep");
       expect(statSync(own).uid).toBe(1234);
       const inode = statSync(layoutOf(root).app(app).data).ino;
-      if (kind === "btrfs") expect(inode).toBe(256);
+      if (isBtrfs) expect(inode).toBe(256);
     }, 120_000);
 
-    test("a file or a secret alone reaches the containers", async () => {
-      await deploy({ number: 1, page: "another page" });
-      expect(await ask("/page")).toBe("another page\n");
-      const secret = "another secret";
-      await deploy({ number: 1, page: "another page", secret });
-      expect(await ask("/secret")).toBe(secret);
-    }, 60_000);
+    testIn("btrfs", "copies")(
+      "a file or a secret alone reaches the containers",
+      async () => {
+        await deploy({ number: 1, page: "another page" });
+        expect(await ask("/page")).toBe("another page\n");
+        const secret = "another secret";
+        await deploy({ number: 1, page: "another page", secret });
+        expect(await ask("/secret")).toBe(secret);
+      },
+      60_000,
+    );
 
-    test("an update, one that doesn't work, and the way back", async () => {
-      await deploy({ number: 2 });
-      expect(await ask("/version")).toBe("2\n");
-      await expect(deploy({ number: 3, isBroken: true })).rejects.toThrow(
-        /^web .* The version before runs again, with its data from before\.$/,
-      );
-      expect(await ask("/version")).toBe("2\n");
-      expect(data()).toBe("2\n");
-      const failed = await engine.logs(app, { of: "failed", service: "web" });
-      expect(failed.map(({ text }) => text)).toContain(
-        "version 3 finds data of 2",
-      );
+    testIn("btrfs", "copies")(
+      "an update, one that doesn't work, and the way back",
+      async () => {
+        await deploy({ number: 2 });
+        expect(await ask("/version")).toBe("2\n");
+        await expect(deploy({ number: 3, isBroken: true })).rejects.toThrow(
+          /^web .* The version before runs again, with its data from before\.$/,
+        );
+        expect(await ask("/version")).toBe("2\n");
+        expect(data()).toBe("2\n");
+        const failed = await engine.logs(app, { of: "failed", service: "web" });
+        expect(failed.map(({ text }) => text)).toContain(
+          "version 3 finds data of 2",
+        );
 
-      const before = (await report()).snapshots[0]!;
-      const { snapshot } = await engine.undo(app, before.id);
-      expect(await ask("/version")).toBe("1\n");
-      expect(data()).toBe("1\n");
-      await engine.undo(app, snapshot!);
-      expect(await ask("/version")).toBe("2\n");
-      expect(data()).toBe("2\n");
-    }, 180_000);
+        const before = (await report()).snapshots[0]!;
+        const { snapshot } = await engine.undo(app, before.id);
+        expect(await ask("/version")).toBe("1\n");
+        expect(data()).toBe("1\n");
+        await engine.undo(app, snapshot!);
+        expect(await ask("/version")).toBe("2\n");
+        expect(data()).toBe("2\n");
+      },
+      180_000,
+    );
 
-    testOnce(
+    testIn("btrfs")(
       "an address that leads nowhere",
       async () => {
         const file = wiki({ number: 2 })["traefik.yaml"]!;
@@ -316,7 +338,7 @@ networks: { proxy: { external: true } }
       60_000,
     );
 
-    testOnce(
+    testIn("btrfs")(
       "an app that answers as Traefik does without the app",
       async () => {
         // Any program in Go can say "404 page not found", such as another Traefik.
@@ -341,7 +363,105 @@ networks: { proxy: { external: true } }
       60_000,
     );
 
-    testOnce(
+    testIn("btrfs")(
+      "a folder that was here before the app becomes a volume, with all that is in it",
+      async () => {
+        const { data } = layoutOf(root).app(moved);
+        mkdirSync(join(data, "deep"), { recursive: true });
+        must("chown", "77:78", data);
+        must("chmod", "2750", data);
+        writeFileSync(join(data, "deep/a"), "one");
+        must("chown", "5:6", join(data, "deep/a"));
+        must("ln", join(data, "deep/a"), join(data, "hard"));
+        must("ln", "-s", "/nowhere", join(data, "soft"));
+        must("truncate", "--size", "1G", join(data, "sparse"));
+        const look = () =>
+          must(...["find", data, "-printf", "%P %y %m %U:%G %n %s %l %T@\\n"])
+            .split("\n")
+            .sort();
+        const before = look();
+        const compose = (command: string) => ({
+          "compose.yaml": `services:
+  web:
+    image: ${images[0]}
+    command: ${command}
+    init: true
+    volumes: ["\${APP_DATA}:/data"]
+`,
+          "app.toml": 'owner = "1234:1234"\n',
+        });
+        // It doesn't matter whether the app works.
+        const bad = repo.save(moved, compose('sh -c "rm /data/hard; exit 1"'));
+        await expect(engine.deploy(moved, bad)).rejects.toThrow("exit code 1");
+        expect(look()).toEqual(before);
+        await engine.deploy(moved, repo.save(moved, compose("sleep 1000")));
+        expect(look()).toEqual(before);
+        expect(statSync(data).ino).toBe(256);
+
+        // Between two steps, a kill can leave it with another name.
+        const volumes = new Volumes(run);
+        must("mv", data, `${data}.before`);
+        must("btrfs", "--quiet", "subvolume", "create", `${data}.next`);
+        await volumes.repair(data);
+        expect(look()).toEqual(before);
+        expect(allIn(join(data, ".."))).not.toContain(`${moved}.next`);
+        await engine.remove(moved, { keepData: false });
+      },
+      60_000,
+    );
+
+    testIn("btrfs")(
+      "a private image",
+      async () => {
+        const image = `${registry}/private:1.0.0`;
+        const login = join(folder, "login");
+        const config = ["--config", login];
+        mkdirSync(login);
+        const hash = Bun.password.hashSync("secret-token", "bcrypt");
+        writeFileSync(join(login, "users"), `octocat:${hash}\n`);
+        docker(
+          ...["run", "--detach", "--name", "dentest-registry"],
+          ...["--publish", `${registry}:5000`, "--volume", `${login}:/auth:ro`],
+          ...["--env", "REGISTRY_AUTH=htpasswd"],
+          ...["--env", "REGISTRY_AUTH_HTPASSWD_REALM=test"],
+          ...["--env", "REGISTRY_AUTH_HTPASSWD_PATH=/auth/users"],
+          "registry:3.0.0",
+        );
+        try {
+          await Bun.sleep(2_000);
+          const auth = Buffer.from("octocat:secret-token").toString("base64");
+          const auths = { [registry]: { auth } };
+          writeFileSync(join(login, "config.json"), JSON.stringify({ auths }));
+          docker("tag", images[0]!, image);
+          docker(...config, "push", image);
+          docker("rmi", image);
+          const files = {
+            "compose.yaml": `services: { web: { image: "${image}", command: sleep 1000, init: true } }\n`,
+            "traefik.yaml": undefined,
+          };
+          const commit = repo.save(silent, files);
+          await expect(engine.deploy(silent, commit)).rejects.toThrow(
+            /denied|authentication required|unauthorized|no basic auth/i,
+          );
+
+          repo.write(
+            "home/machine.toml",
+            `[[registry]]\nhost = "${registry}"\nuser = "octocat"\n`,
+          );
+          const name = "REGISTRY_PASSWORD_127_0_0_1_14500";
+          const secret = encrypt(`${name}=secret-token\n`, "dotenv");
+          repo.write("home/secrets.env", secret);
+          await engine.deploy(silent, repo.commit());
+          await engine.remove(silent, { keepData: false });
+          expect(allIn(root)).not.toContain("tmp");
+        } finally {
+          docker("rm", "--force", "--volumes", "dentest-registry");
+        }
+      },
+      60_000,
+    );
+
+    testIn("btrfs")(
       "a service and an image that nobody needs any more go away",
       async () => {
         const file = wiki({ number: 2 })["compose.yaml"]!;
@@ -360,25 +480,29 @@ networks: { proxy: { external: true } }
       60_000,
     );
 
-    test("data that a snapshot wouldn't have is never at risk", async () => {
-      const { data } = layoutOf(root).app(app);
-      const place = join(data, "own/films");
-      mkdirSync(place);
-      must("mount", "-t", "tmpfs", "none", place);
-      writeFileSync(join(place, "film"), "");
-      const why = `Something is mounted at ${place}`;
-      await expect(deploy({ number: 3 })).rejects.toThrow(why);
-      expect(allIn(place)).toEqual(["film"]);
-      must("umount", place);
-      if (kind === "btrfs") {
-        must("btrfs", "subvolume", "create", join(place, "deep"));
-        await expect(deploy({ number: 3 })).rejects.toThrow("subvolumes in");
-        must("btrfs", "subvolume", "delete", join(place, "deep"));
-      }
-      expect(await ask("/version")).toBe("2\n");
-    }, 60_000);
+    testIn("btrfs")(
+      "data that a snapshot wouldn't have is never at risk",
+      async () => {
+        const { data } = layoutOf(root).app(app);
+        const place = join(data, "own/films");
+        mkdirSync(place);
+        must("mount", "-t", "tmpfs", "none", place);
+        writeFileSync(join(place, "film"), "");
+        const why = `Something is mounted at ${place}`;
+        await expect(deploy({ number: 3 })).rejects.toThrow(why);
+        expect(allIn(place)).toEqual(["film"]);
+        must("umount", place);
+        if (isBtrfs) {
+          must("btrfs", "subvolume", "create", join(place, "deep"));
+          await expect(deploy({ number: 3 })).rejects.toThrow("subvolumes in");
+          must("btrfs", "subvolume", "delete", join(place, "deep"));
+        }
+        expect(await ask("/version")).toBe("2\n");
+      },
+      60_000,
+    );
 
-    testOnce(
+    testIn("btrfs")(
       "logs, an automation, use and what changes outside",
       async () => {
         const lines = await engine.logs(app, { service: "web", lines: 5 });
@@ -449,7 +573,7 @@ networks: { proxy: { external: true } }
       return Number(now);
     };
 
-    testOnce(
+    testIn("kills")(
       "a kill at every point of an update that works",
       async () => {
         let number = 2;
@@ -472,7 +596,7 @@ networks: { proxy: { external: true } }
       300_000,
     );
 
-    testOnce(
+    testIn("kills")(
       "a kill at each point of the way back",
       async () => {
         const number = Number(await ask("/version"));
@@ -487,17 +611,21 @@ networks: { proxy: { external: true } }
       120_000,
     );
 
-    test("a kill at any other moment", async () => {
-      let number = Number(await ask("/version"));
-      for (const wait of [50, 300, 700, 1500]) {
-        const commit = repo.save(app, wiki({ number: number + 1 }));
-        die({ commit }, -wait);
-        await startEngine().recover();
-        number = await expectWhole([number, number + 1]);
-      }
-    }, 120_000);
+    testIn("copies", "kills")(
+      "a kill at any other moment",
+      async () => {
+        let number = Number(await ask("/version"));
+        for (const wait of [50, 300, 700, 1500]) {
+          const commit = repo.save(app, wiki({ number: number + 1 }));
+          die({ commit }, -wait);
+          await startEngine().recover();
+          number = await expectWhole([number, number + 1]);
+        }
+      },
+      120_000,
+    );
 
-    (restartDocker ? testOnce : test.skip)(
+    (restartDocker ? testIn("kills") : test.skip)(
       "a restart of the machine in the middle of a change",
       async () => {
         const number = Number(await ask("/version"));
@@ -520,18 +648,22 @@ networks: { proxy: { external: true } }
       300_000,
     );
 
-    test("nothing is left of a removed app but its data", async () => {
-      const { message } = await engine.remove(app, { keepData: true });
-      const kept = /^Its data is in (.*) now\.$/.exec(message!)![1]!;
-      expect(allIn(kept)).toContain("data/written-by");
-      await deploy({ number: 1 });
-      await engine.remove(app, { keepData: false });
-      await engine.remove(traefik, { keepData: false });
-      const names = docker("ps", "--all", "--format", "{{.Names}}");
-      expect(names).not.toContain("dentest");
-      for (const place of ["apps", "cache", "secrets", "deployed"]) {
-        expect(allIn(join(root, place))).toEqual([]);
-      }
-    }, 120_000);
+    testIn("btrfs", "copies")(
+      "nothing is left of a removed app but its data",
+      async () => {
+        const { message } = await engine.remove(app, { keepData: true });
+        const kept = /^Its data is in (.*) now\.$/.exec(message!)![1]!;
+        expect(allIn(kept)).toContain("data/written-by");
+        await deploy({ number: 1 });
+        await engine.remove(app, { keepData: false });
+        await engine.remove(traefik, { keepData: false });
+        const names = docker("ps", "--all", "--format", "{{.Names}}");
+        expect(names).not.toContain("dentest");
+        for (const place of ["apps", "cache", "secrets", "deployed"]) {
+          expect(allIn(join(root, place))).toEqual([]);
+        }
+      },
+      120_000,
+    );
   });
 });

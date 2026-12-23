@@ -2,15 +2,16 @@ import { createHash } from "node:crypto";
 import { YAML } from "bun";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Container } from "../docker/types.ts";
+import { composeFile } from "../../config/app.ts";
+import { isName } from "../../config/files.ts";
+import type { About } from "../../config/plan.ts";
 import { emptyTree } from "./config-repo.ts";
 import { stateOf } from "./health.ts";
-import { composeFile, isName } from "./layout.ts";
 import type { PrepareOptions } from "./prepare.ts";
 import { missingMount, missingWords, readPlan } from "./prepare.ts";
 import type { Snapshots } from "./snapshots.ts";
 import type { AppState, AppStates, Version } from "./state.ts";
 import {
-  type AppAbout,
   type AppChanges,
   AppProblem,
   type AppReport,
@@ -22,7 +23,7 @@ import {
 /** What Git has for this machine at the newest commit. */
 type InGit = { commit: string; folders: Map<string, string> };
 type Comparison = Omit<AppChanges, "commit" | "failedBefore"> & {
-  about: AppAbout;
+  about: About;
 };
 
 /** How long to wait for more to happen, before a report is made of it. */
@@ -337,7 +338,7 @@ export const changeIdOf = (
     .digest("hex")
     .slice(0, 32);
 
-const aboutOf = (app: string): AppAbout => ({
+const aboutOf = (app: string): About => ({
   ...{ name: app, links: [], updates: "ask", jobs: [] },
 });
 

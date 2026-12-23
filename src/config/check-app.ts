@@ -3,6 +3,7 @@ import {
   type App,
   composeFile,
   findByName,
+  isFreeName,
   isJob,
   readApp,
   secretsExample,
@@ -29,6 +30,8 @@ import { parseValues } from "../core/values.ts";
 export type Surroundings = {
   /** Whether machine.toml lists it under `docker_socket`. */
   mayUseDocker?: boolean;
+  /** Whether machine.toml lists it under `system_folders`, or lets it control Docker. */
+  mayUseSystem?: boolean;
   /** The public keys that its secrets must be encrypted for. Without them, that isn't checked. */
   recipients?: string[];
   /** A secret that nobody has encrypted yet is only a warning. For a repo that is still being filled. */
@@ -210,7 +213,12 @@ const dockerRule = ({ id }: Pick<App, "id">) =>
   `Whoever controls Docker controls the machine. If ${id} really needs that, add "${id}" to docker_socket in machine.toml.`;
 
 const sockets = ["/run/docker.sock", "/run/containerd/containerd.sock"];
-const ownFolders = ["/var/lib/snakeden", "/run/snakeden", "/var/lib/docker"];
+/** These belong to SnakeDen alone, whatever machine.toml says. */
+const ownFolders = ["/var/lib/snakeden", "/run/snakeden"];
+/** Whoever reads these finds the keys of the machine and the data and secrets of all apps. */
+const systemFolders = ["/etc", "/root", "/run", "/var"];
+/** Many images want to know the time zone. */
+const harmlessFiles = ["/etc/localtime", "/etc/timezone"];
 /** The agent puts the settings of every app for Traefik here. */
 const traefikFolder = "/var/lib/snakeden/traefik";
 
@@ -218,7 +226,11 @@ const traefikFolder = "/var/lib/snakeden/traefik";
 function checkSource(
   { id, files }: Pick<App, "id" | "files">,
   source: string,
-  { mayUseDocker = false, secretsCanWait = false }: Surroundings,
+  {
+    mayUseDocker = false,
+    mayUseSystem = false,
+    secretsCanWait = false,
+  }: Surroundings,
   report: Report,
   isReadOnly = false,
 ) {
@@ -270,19 +282,25 @@ function checkSource(
     .normalize(source)
     .replace(/(.)\/$/, "$1")
     .replace(/^\/var\/run(?=\/|$)/, "/run");
-  if (!mayUseDocker && sockets.some((one) => isWithin(one, path))) {
-    return report(dockerRule({ id }));
+  if (sockets.includes(path)) {
+    if (!mayUseDocker) report(dockerRule({ id }));
+    return;
   }
-  if (sockets.includes(path)) return;
   if (path === traefikFolder) {
     if (!isReadOnly) {
       report(`The agent writes ${source}. Add ":ro" to the folder.`);
     }
     return;
   }
-  if (ownFolders.some((one) => isWithin(one, path) || isWithin(path, one))) {
+  if (ownFolders.some((one) => isWithin(path, one))) {
+    return report(
+      `The folder ${source} holds what belongs to SnakeDen or other apps. Use \${APP_DATA}, \${APP_CACHE} or \${APP_SECRETS}.`,
+    );
+  }
+  if (mayUseSystem || harmlessFiles.includes(path)) return;
+  if (systemFolders.some((one) => isWithin(one, path) || isWithin(path, one))) {
     report(
-      `The folder ${source} holds what belongs to SnakeDen, Docker or other apps. Use \${APP_DATA}, \${APP_CACHE} or \${APP_SECRETS}.`,
+      `The folder ${source} belongs to the system, and leads to its keys or to the secrets of other apps. If ${id} really needs it, add "${id}" to system_folders in machine.toml.`,
     );
   }
 }
@@ -319,6 +337,11 @@ function checkVariables(
     if (givenVariables.includes(name)) {
       report(
         `SnakeDen gives \${${name}} a value itself, so ${file} can't have it. Choose another name.`,
+      );
+    }
+    if (!isFreeName(name)) {
+      report(
+        `${file} has ${name}, but Docker uses that name itself. Choose another name.`,
       );
     }
     if (used.has(name)) continue;

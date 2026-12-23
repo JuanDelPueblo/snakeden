@@ -1,3 +1,4 @@
+import type { About } from "../../config/plan.ts";
 import { AgentProblem, type Step } from "../system.ts";
 
 /** An error whose message is written for the person who uses SnakeDen. It never holds a secret. */
@@ -117,7 +118,7 @@ export type AppReport = {
   /** The name of its folder and of its Compose project. */
   id: string;
   /** What the app's files say about it, as deployed, else as in Git. */
-  about: AppAbout;
+  about: About;
   state: RunState;
   services: ServiceReport[];
   /** Missing when it isn't deployed. */
@@ -213,44 +214,3 @@ export type AppLogLine = {
   stream: "stdout" | "stderr";
   text: string;
 };
-
-/** What the files of an app say that Compose doesn't know. */
-export type AppPlan = {
-  about: AppAbout;
-  /** Why it must not be deployed, in words for people. */
-  problems: string[];
-  /** Mount points without which it must not start. */
-  needs: string[];
-  /** What the firewall lets in: the ports that the containers listen on. */
-  ports: { from: number; to: number; protocol: "tcp" | "udp" }[];
-  /** Where Traefik must reach it when it is healthy, and which server Traefik asks then. */
-  addresses: { host: string; path: string; server?: string }[];
-  /** Who owns a file from secrets/. Root, for one that isn't here. */
-  secretOwners: Record<string, { user: number; group: number }>;
-  /** Who owns new folders in its data and cache. Without one, that's who its containers run as. */
-  owner?: { user: number; group: number };
-};
-
-/** What the files say about the app for people and for the den. */
-export type AppAbout = {
-  name: string;
-  description?: string;
-  /** The address of a picture. */
-  icon?: string;
-  group?: string;
-  links: { label: string; url: string }[];
-  /** Whether a new version waits for a person. */
-  updates: "ask" | "auto";
-  jobs: { name: string; service: string; schedule?: string }[];
-};
-
-/** Reads and checks the files of one app. The engine gets it from outside, and it must not throw. */
-export type ReadApp = (input: {
-  app: string;
-  machine: string;
-  /** The text of each file in its folder, by its path there. */
-  files: ReadonlyMap<string, string>;
-  /** Of the same commit, when the repo has them. */
-  machineToml?: string;
-  sopsYaml?: string;
-}) => AppPlan;

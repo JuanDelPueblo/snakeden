@@ -3,12 +3,13 @@ import { join } from "node:path";
 import type { Run } from "../run.ts";
 import { writeSafely } from "../store.ts";
 import { Queue } from "./queue.ts";
-import { type AppPlan, AppProblem } from "./types.ts";
+import type { Plan } from "../../config/plan.ts";
+import { AppProblem } from "./types.ts";
 
 /** Opens ports for apps. Everything else stays closed from outside of Tailscale. */
 export interface Firewall {
   /** Opens exactly these ports for the app, and closes its others. */
-  open(app: string, ports: AppPlan["ports"]): Promise<void>;
+  open(app: string, ports: Plan["ports"]): Promise<void>;
 }
 
 /** The firewall of the system image, which reads a file for each app. */

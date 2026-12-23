@@ -108,30 +108,46 @@ test("Docker's socket is only for apps that machine.toml lists", () => {
   for (const folder of [
     "/var/run/docker.sock",
     "/run/docker.sock",
-    "/var/run/",
-    "/run",
-    "/",
     "/run/containerd/containerd.sock",
   ]) {
     const files = {
       "compose.yaml": compose(`volumes: ["${folder}:/x:ro"]`),
     };
-    const [problem] = problemsOf(files);
-    expect(problem).toContain('add "app" to docker_socket in machine.toml');
+    for (const rights of [{}, { mayUseSystem: true }]) {
+      expect(problemsOf(files, rights)[0]).toContain(
+        'add "app" to docker_socket in machine.toml',
+      );
+    }
+    expect(problemsOf(files, { mayUseDocker: true })).toEqual([]);
   }
-  const files = {
-    "compose.yaml": compose('volumes: ["/var/run/docker.sock:/x"]'),
-  };
-  expect(problemsOf(files, { mayUseDocker: true })).toEqual([]);
   expect(inCompose("use_api_socket: true")).toHaveLength(1);
+});
+
+test("folders of the system are only for apps that machine.toml lists", () => {
+  const mount = (folder: string) => ({
+    "compose.yaml": compose(`volumes: ["${folder}:/x:ro"]`),
+  });
+  for (const folder of [
+    ...["/", "/etc", "/etc/shadow", "/root/.ssh", "/run", "/var/run/"],
+    ...["/var", "/var/lib/", "/var/lib/docker/volumes", "/run/dbus"],
+  ]) {
+    expect(problemsOf(mount(folder))[0], folder).toContain(
+      'add "app" to system_folders in machine.toml',
+    );
+    expect(problemsOf(mount(folder), { mayUseSystem: true })).toEqual([]);
+  }
+  for (const folder of ["/etc/localtime", "/etc/timezone", "/srv/x"]) {
+    expect(problemsOf(mount(folder))).toEqual([]);
+  }
+  // What belongs to other apps is for nobody.
+  const other = mount("/var/lib/snakeden/apps/other");
+  expect(problemsOf(other, { mayUseSystem: true })).toHaveLength(1);
 });
 
 test("an app gets no folder of another app or of the agent", () => {
   for (const folder of [
     "/var/lib/snakeden",
     "/var/lib/snakeden/apps/other",
-    "/var/lib",
-    "/var/lib/docker/volumes/x",
     "/run/snakeden/agent.sock",
     "/mnt/../var/lib/snakeden",
     "${APP_DATA}/../other",

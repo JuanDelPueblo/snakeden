@@ -52,7 +52,8 @@ export class Changes {
     change: Change & { version: Version; snapshot: string },
     step: Step,
   ): Promise<Outcome> {
-    const { states, docker, runner, snapshots, atPoint } = this.options;
+    const { states, docker, runner, snapshots, volumes, atPoint } =
+      this.options;
     const { deployed, images, stopped } = states.read(app);
     const isStopped =
       stopped || (deployed && isStoppedByHand(await docker.containers(app)));
@@ -73,6 +74,10 @@ export class Changes {
       await runner.takeDown(app);
       await atPoint("stopped");
       if (deployed) say("Saving its data");
+      const { data } = this.options.layout.app(app);
+      await volumes.repair(data);
+      await volumes.adopt(data);
+      await atPoint("adopted");
       await snapshots.take(app, {
         ...{ id: change.snapshot, at: change.startedAt },
         before: change.action === "undo" ? "undo" : "deploy",
@@ -166,7 +171,6 @@ export class Changes {
     if (change.from) {
       await snapshots.restore(app, change.from);
     } else {
-      await volumes.create(paths.data);
       for (const [now, next] of [
         [paths.folder, paths.nextFolder],
         [paths.secrets, paths.nextSecrets],
@@ -177,7 +181,6 @@ export class Changes {
       }
       await volumes.sync(layout.root);
     }
-    await volumes.create(paths.cache);
     await atPoint("files are there");
     await runner.connect(app, change.version);
   }
@@ -233,6 +236,7 @@ export class Changes {
     } else {
       // After a kill, Docker may still be stopping what looks as if it ran.
       await runner.takeDown(app);
+      await volumes.repair(layout.app(app).data);
     }
 
     let now = "It isn't on this machine any more.";

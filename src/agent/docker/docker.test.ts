@@ -40,7 +40,7 @@ beforeEach(() => {
       return { code: 0, out: "{}", error: "" };
     },
     ...{ socket: join(folder, "docker.sock"), emptyFolder: folder },
-    ...{ mark: "MARK=1", path: "/bin" },
+    ...{ mark: "MARK=1", path: "/bin", home: "/root" },
   });
 });
 afterEach(async () => {
@@ -107,13 +107,45 @@ test("tells which app has changed, and when it has missed something", async () =
   expect(told).toEqual([undefined, "films", "wiki"]);
 });
 
+const proxy = {
+  ...{ name: "proxy", subnet: "192.0.2.0/24", gateway: "192.0.2.1" },
+  range: "192.0.2.128/25",
+};
+const made =
+  '{"Name":"proxy","Driver":"bridge","IPAM":{"Driver":"default","Config":[{"Subnet":"192.0.2.0/24","Gateway":"192.0.2.1","IPRange":"192.0.2.128/25"}]}}';
+
 test("makes a network only once, even when others make it too", async () => {
   serve({
     "POST /networks/create": () =>
       Response.json({ message: "it exists" }, { status: 409 }),
   });
-  await docker.ensureNetwork("proxy");
-  expect(asked[3]).toBe('{"Name":"proxy","Driver":"bridge"}');
+  expect(await docker.ensureNetwork(proxy)).toBe(true);
+  expect(asked[3]).toBe(made);
+});
+
+test("makes a network with other addresses anew, unless something uses it", async () => {
+  let users: object[] = [{ Id: "a1" }];
+  let Subnet = "192.0.2.0/25";
+  serve({
+    "GET /networks/proxy": () => ({
+      IPAM: {
+        Config: [{ Subnet, Gateway: "192.0.2.1", IPRange: "192.0.2.128/25" }],
+      },
+    }),
+    "GET /containers/json": () => users,
+    "DELETE /networks/proxy": () => new Response(null, { status: 204 }),
+    "POST /networks/create": () => ({ Id: "b" }),
+  });
+  expect(await docker.ensureNetwork(proxy)).toBe(false);
+  expect(asked.filter((one) => /^(POST|DELETE)/.test(one))).toEqual([]);
+  users = [];
+  expect(await docker.ensureNetwork(proxy)).toBe(true);
+  expect(asked).toContain("DELETE /networks/proxy");
+  expect(asked.at(-1)).toBe(made);
+  asked.length = 0;
+  Subnet = "192.0.2.0/24";
+  expect(await docker.ensureNetwork(proxy)).toBe(true);
+  expect(asked).toHaveLength(2);
 });
 
 test("an image that is used stays, and other problems are told", async () => {

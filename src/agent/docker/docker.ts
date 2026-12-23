@@ -10,6 +10,7 @@ import {
   type Image,
   type LogLine,
   type LogOptions,
+  type Network,
   type Project,
   type ResolvedProject,
   type Usage,
@@ -23,6 +24,7 @@ export function connectDocker(options: {
   socket: string;
   emptyFolder: string;
   mark: string;
+  home: string;
   path?: string;
 }): Docker {
   const { path = process.env.PATH ?? "/usr/bin:/usr/sbin" } = options;
@@ -187,15 +189,32 @@ class RealDocker implements Docker {
     }
   }
 
-  async ensureNetwork(name: string): Promise<void> {
-    if (await this.api.get(`/networks/${name}`)) return;
+  async ensureNetwork(network: Network): Promise<boolean> {
+    const { name, subnet, gateway, range } = network;
+    const config = { Subnet: subnet, Gateway: gateway, IPRange: range };
+    const found = (await this.api.get(`/networks/${name}`)) as
+      { IPAM?: { Config?: Partial<typeof config>[] | null } } | undefined;
+    if (found) {
+      const [now, ...others] = found.IPAM?.Config ?? [];
+      const isRight =
+        others.length === 0 &&
+        now?.Subnet === subnet &&
+        now.Gateway === gateway &&
+        now.IPRange === range;
+      if (isRight) return true;
+      // A container that is stopped would never start again without its network.
+      if ((await this.list({ network: [name] })).length > 0) return false;
+      await this.api.change("DELETE", `/networks/${name}`);
+    }
     try {
-      const body = { Name: name, Driver: "bridge" };
+      const IPAM = { Driver: "default", Config: [config] };
+      const body = { Name: name, Driver: "bridge", IPAM };
       await this.api.change("POST", "/networks/create", { body });
     } catch (error) {
       // 409: another app has made it in this moment.
       if (!(error instanceof DockerError) || error.status !== 409) throw error;
     }
+    return true;
   }
 
   resolve(project: Project): Promise<ResolvedProject> {

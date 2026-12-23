@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isName } from "../../config/files.ts";
 import { connectDocker } from "../docker/docker.ts";
 import type { Docker } from "../docker/types.ts";
 import { run as runProgram, type Run } from "../run.ts";
@@ -12,7 +13,7 @@ import { Changes, type Outcome } from "./changes.ts";
 import { ConfigRepo } from "./config-repo.ts";
 import { createFirewall, type Firewall } from "./firewall.ts";
 import { defaultTiming, type HealthTiming, type Traefik } from "./health.ts";
-import { isName, type Layout, layoutOf } from "./layout.ts";
+import { type Layout, layoutOf } from "./layout.ts";
 import { endLeftovers, markOf, withMark } from "./leftovers.ts";
 import { KeptLogs, readLogs } from "./logs.ts";
 import { isMountPoint, renderGroupOf, timeZoneOf } from "./machine.ts";
@@ -22,8 +23,10 @@ import {
   type PrepareOptions,
   projectOf,
   requireSpace,
+  signIn,
 } from "./prepare.ts";
 import { changeIdOf, Reports } from "./reports.ts";
+import { Registries } from "./registries.ts";
 import { Runner } from "./runner.ts";
 import { Secrets } from "./secrets.ts";
 import { Snapshots } from "./snapshots.ts";
@@ -36,7 +39,6 @@ import {
   type AppReport,
   type AppResult,
   type LogOptions,
-  type ReadApp,
 } from "./types.ts";
 import { Volumes } from "./volumes.ts";
 
@@ -47,12 +49,13 @@ export type EngineOptions = {
   repo: { url: string; tokenFile?: string };
   /** The age key of this machine. */
   keyFile: string;
-  readApp: ReadApp;
   /** Where everything is. */
   root?: string;
   /** The socket of Docker. */
   socket?: string;
   traefik?: Traefik;
+  /** The home folder in which Docker keeps its sign-ins. */
+  home?: string;
   keepSnapshots?: { count: number; days: number };
   /** With less than this on the disk, nothing new is installed. */
   leastFreeBytes?: number;
@@ -103,6 +106,7 @@ class Engine implements AppEngine {
       root = "/var/lib/snakeden",
       socket = "/var/run/docker.sock",
       traefik = { host: "127.0.0.1", port: 443 },
+      home = "/root",
     } = options;
     if (!isName(options.machine)) throw new Error("A machine needs a name.");
     this.layout = layoutOf(root);
@@ -111,7 +115,7 @@ class Engine implements AppEngine {
       options.docker ??
       connectDocker({
         ...{ run: options.run ?? runProgram, socket },
-        ...{ emptyFolder: this.layout.empty, mark: markOf(root) },
+        ...{ emptyFolder: this.layout.empty, mark: markOf(root), home },
       });
     this.repo = new ConfigRepo({
       ...options.repo,
@@ -125,10 +129,11 @@ class Engine implements AppEngine {
     const isMounted = options.isMounted ?? isMountPoint;
     this.atPoint = options.atPoint ?? (async () => {});
     const renderGroup = renderGroupOf();
+    const secrets = new Secrets({ run, keyFile: options.keyFile });
     this.preparing = {
       ...{ layout: this.layout, docker: this.docker, repo: this.repo },
-      ...{ readApp: options.readApp, machine: options.machine, traefik },
-      secrets: new Secrets({ run, keyFile: options.keyFile }),
+      ...{ machine: options.machine, traefik, secrets },
+      registries: new Registries({ layout: this.layout, secrets, home }),
       variables: {
         TZ: timeZoneOf(),
         MACHINE: options.machine,
@@ -139,7 +144,7 @@ class Engine implements AppEngine {
     const { layout, docker, repo, states, volumes, snapshots } = this;
     const { keptLogs, atPoint } = this;
     this.runner = new Runner({
-      ...{ layout, docker, keptLogs, traefik, isMounted, atPoint },
+      ...{ layout, docker, keptLogs, volumes, traefik, isMounted, atPoint },
       firewall: options.firewall ?? createFirewall(run),
       timing: { ...defaultTiming, ...options.timing },
       variables: this.preparing.variables,
@@ -274,6 +279,10 @@ class Engine implements AppEngine {
       requireSpace(this.layout.root, this.preparing.leastFreeBytes);
       step("Downloading images");
       const { folder, secrets } = this.snapshots.contents(app, snapshot);
+      // The passwords of now, because old ones may not be good any more.
+      const head = await this.repo.head();
+      const images = version.services.map(({ image }) => image);
+      if (head) await signIn(this.preparing, images, head);
       await this.docker.pull(projectOf(this.preparing, app, folder, secrets));
       return await this.changes.replace(
         app,

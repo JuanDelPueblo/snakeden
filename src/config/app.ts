@@ -22,6 +22,10 @@ export const secretsFile = "secrets.env";
 export const secretsExample = "secrets.env.example";
 export const secretsFolder = "secrets";
 
+/** Compose or Docker listen to these themselves, so a secret with such a name would change what they do. */
+export const isFreeName = (name: string) =>
+  !/^(COMPOSE_|DOCKER_|BUILDKIT_)|^(PATH|HOME|PWD|LC_ALL)$/.test(name);
+
 /** One app, as its folder in the config repo describes it. */
 export type App = {
   /** The name of its folder, and of its Compose project. */
@@ -110,15 +114,20 @@ export const findByName = ({ compose }: App, name: string) =>
  * The addresses that must answer when this app is healthy. An address that leads somewhere else, such as
  * to a VM, says nothing about the app.
  */
-export function addressesOf(app: App): { host: string; path: string }[] {
+export function addressesOf(app: App): {
+  host: string;
+  path: string;
+  /** The service of the app that Traefik asks then, such as "http://app:80". */
+  server: string;
+}[] {
   const { routers = [], services = [] } = app.traefik ?? {};
-  return routers
-    .filter(({ protocol }) => protocol === "http")
-    .filter(({ service }) =>
-      services
-        .filter(({ name, protocol }) => name === service && protocol === "http")
-        .flatMap(({ servers }) => servers)
-        .some(({ host }) => findByName(app, host)),
-    )
-    .flatMap(({ hosts, path }) => hosts.map((host) => ({ host, path })));
+  return routers.flatMap(({ protocol, service, hosts, path }) => {
+    const server = services
+      .filter((one) => one.protocol === "http" && one.name === service)
+      .flatMap(({ servers }) => servers)
+      .find(({ host }) => findByName(app, host))?.url;
+    return protocol === "http" && server
+      ? hosts.map((host) => ({ host, path, server }))
+      : [];
+  });
 }

@@ -128,7 +128,7 @@ function versionNow(): string {
     return "none";
   }
   const { image } = state.deployed.services[0];
-  const tag: string = image.replace("wiki:", "");
+  const tag: string = image.replace("wiki:", "").replace(".0", "");
   expect(read(join(paths.folder, "wiki.conf"))).toBe(`version = ${tag}\n`);
   expect(read(join(paths.secrets, "key.pem"))).toBe(`key of ${tag}`);
   expect(read(paths.traefik)).toEndWith(`# ${tag}\n`);

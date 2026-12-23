@@ -14,7 +14,7 @@ import {
 } from "./check-app.ts";
 import { sharedNamesOf, sharedNetwork } from "./compose.ts";
 import { type Files, filesIn, foldersIn, isName, nameRule } from "./files.ts";
-import { type Machine, readMachine, secretsOf } from "./machine.ts";
+import { type Machine, readMachine, rightsOf, secretsOf } from "./machine.ts";
 import { overlaps, portText } from "./ports.ts";
 import { type Problem, reportTo } from "./problem.ts";
 import {
@@ -87,17 +87,22 @@ export function checkRepo(
     for (const app of apps) {
       problems.push(
         ...checkReadApp(app, {
-          mayUseDocker: machine.dockerSocket.includes(app.id),
+          ...rightsOf(machine, app.id),
           recipients: keys(`${app.folder}/${secretsFile}`),
           secretsCanWait,
         }),
       );
     }
-    for (const name of machine.dockerSocket) {
-      if (apps.some((app) => app.id === name)) continue;
-      reportIn(`${id}/${machineFile}`)(
-        `docker_socket names ${name}, but there is no such app. Remove it.`,
-      );
+    for (const [key, names] of [
+      ["docker_socket", machine.dockerSocket],
+      ["system_folders", machine.systemFolders],
+    ] as const) {
+      for (const name of names) {
+        if (apps.some((app) => app.id === name)) continue;
+        reportIn(`${id}/${machineFile}`)(
+          `${key} names ${name}, but there is no such app. Remove it.`,
+        );
+      }
     }
     checkMachineSecrets(
       files,
