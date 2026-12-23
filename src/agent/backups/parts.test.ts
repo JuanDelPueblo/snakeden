@@ -355,6 +355,40 @@ test("the data of an app that is being changed isn't saved half done", async () 
   expect(readdirSync(join(layout.frozen, "a"))).toEqual([]);
 });
 
+test("a folder of a pool is found when the way to it leads over a link", async () => {
+  const zfs = new FakeZfs();
+  for (const name of ["tank", "tank/media"]) zfs.add(name, "filesystem");
+  // As /mnt leads to /var/mnt.
+  const real = join(folder, "var");
+  const way = join(folder, "mnt");
+  mkdirSync(join(real, "tank/media/music"), { recursive: true });
+  symlinkSync("var", way);
+  zfs.mounts.push(
+    { source: "tank", target: join(real, "tank") },
+    { source: "tank/media", target: join(real, "tank/media") },
+  );
+  const folders = new ZfsFolders(zfs.run);
+  const to = join(folder, "view");
+  expect(await folders.take(join(way, "tank"), to, "a")).toBeUndefined();
+  expect(zfs.commands.at(-1)).toMatch(
+    new RegExp(`^mount -t zfs -o ro tank/media@\\S+ ${to}/media$`),
+  );
+  await folders.release(to, "a");
+  await folders.take(join(way, "tank/media/music"), to, "a");
+  expect(zfs.commands.at(-1)).toBe(`mount --bind ${to}.whole/music ${to}`);
+  await folders.release(to, "a");
+  // ZFS names the folder with the link, and it isn't there.
+  zfs.locked.push({
+    ...{ source: "tank/private", target: join(way, "tank/private") },
+  });
+  await expect(folders.take(join(way, "tank"), to, "a")).rejects.toThrow(
+    "The dataset tank/private isn't mounted",
+  );
+  await expect(folders.take(join(way, "tank/no"), to, "a")).rejects.toThrow(
+    `The folder ${way}/tank/no isn't there`,
+  );
+});
+
 test("a folder of a pool is read from a snapshot, with the datasets in it", async () => {
   const zfs = new FakeZfs();
   for (const name of ["tank", "tank/media", "tank/media/films", "usb"]) {
