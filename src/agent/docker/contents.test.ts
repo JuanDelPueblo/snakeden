@@ -139,6 +139,8 @@ test("what programs write after every build isn't new", async () => {
       ...["app/node_modules/.modules.yaml", ".dockerenv"],
       "app/node_modules/.pnpm-workspace-state-v1.json",
       "root/.local/share/pnpm/store/v10/index/00/a.json",
+      "root/.local/state/pnpm/pnpm-state.json",
+      "root/.cache/pnpm/metadata-v1.3/registry.npmjs.org/a.json",
       "usr/local/bundle/extensions/x/3.4/bcrypt-3/gem_make.out",
       "usr/local/bundle/extensions/x/3.4/bcrypt-3/mkmf.log",
     ],

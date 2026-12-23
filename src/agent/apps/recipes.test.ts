@@ -337,6 +337,20 @@ test("everybody can read the files in the image, whatever the agent does by defa
   });
 });
 
+test("a build never asks for an image of the machine, which could belong to anybody elsewhere", async () => {
+  await deploy();
+  await writeRenewed();
+  // Only the new folder has it, which no check of the installed version has seen.
+  save({
+    "image/Containerfile":
+      "ARG BASE=local/other:20261224.1\nFROM ${BASE}\nCOPY start /\n",
+  });
+  await expect(build()).rejects.toThrow(
+    "The Dockerfile uses local/other:20261224.1, but a build can't use images that the machine has built.",
+  );
+  expect(calls("build")).toHaveLength(1);
+});
+
 test("a build can be stopped, and leaves no version behind", async () => {
   await deploy();
   const tag = await tagNow();

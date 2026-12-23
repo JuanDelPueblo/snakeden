@@ -138,21 +138,29 @@ The tag of the image is the tag in Git. For a branch, it's the date and the firs
 
 A `[[build]]` with `folder` takes the same path, with other answers to three questions. `src/agent/apps/recipes.ts` has them.
 
-**When is there something to build?** After each look at the config repo, the agent compares Git's name for the folder with the one of the last build. That costs nothing, because the copy of the config repo is here already. The schedule starts a build too. The build has `--no-cache`, because the cache would bring back the packages of last week. The agent always takes the folder from the newest commit, also when the app itself waits for somebody.
+**When is there something to build?** The agent knows what an image is made from by one name: a hash of Git's name for the folder and of the settings of the build that say something about the image. After each look at the config repo, it compares that with the last build. That costs nothing, because the copy of the config repo is here already. While Git has other settings for the build that nobody has installed yet, the installed folder counts, because a new one can need the new settings. The schedule starts a build too. The build has `--no-cache`, because the cache would bring back the packages of last week. Otherwise, the agent takes the folder from the newest commit, also when the app itself waits for somebody.
 
 A commit that only changes the folder isn't a change of the app, so nothing waits under "Config changes". The new image is what comes to the app. If the app also mounts something from the folder, the change does count.
 
-**Is the image a new one?** The folder can't tell, and neither can the id of the image, because each build has other times in it. So `src/agent/docker/contents.ts` reads all files of both images, as `docker export` writes them, and compares the kind, the owner, the rights and the content of each one. It leaves out a list of files that differ after every build, such as logs. Labels don't count either, because many images only have the day of their build there. The lists of packages of dpkg and apk are among the files, so a new version of a package is always seen, and the log names it. When nothing is new, the agent removes the image. [When an image counts as new](automations.md#when-an-image-counts-as-new) has the list for users.
+**Is the image a new one?** The folder can't tell, and neither can the id of the image, because each build has other times in it. So `src/agent/docker/contents.ts` reads all files of both images, as `docker export` writes them, and compares the kind, the owner, the rights and the content of each one. It leaves out files that differ after every build, such as logs. Its list names what single programs write, and never a whole folder such as `.cache`, where Playwright puts browsers: an update that brings nothing is better than one that nobody hears of. Labels don't count either, because many images only have the day of their build there. The lists of packages of dpkg and apk are among the files, so a new version of a package is always seen, and the log names it. When nothing is new, the agent removes the image. [When an image counts as new](automations.md#when-an-image-counts-as-new) has the list for users.
 
 Other ways would have been worse. A comparison of packages alone misses programs that a Dockerfile downloads itself. Ids of layers differ each time, unless every file of a build gets the same time, and many programs write times into files too.
 
-**What if the image is gone?** The same version can't be built again, and to give another image the same name would be a lie. So the agent builds one with a new name, before a deploy, a restore or a start. The name is the day and a number, and always higher than all that the machine knows. `src/agent/apps/stand-ins.ts` remembers that this image stands in for the one in Git:
+**What if the image is gone?** The same version can't be built again, and to give another image the same name would be a lie. So the agent builds one with a new name, before a deploy, a restore or a start. The name is the day and a number, and always higher than all that the machine knows. An image that is here already does too, when its label `io.snakeden.made-from` says that it was made from the same, and the app hasn't failed with it. Once the app runs, `src/agent/apps/stand-ins.ts` remembers that this image stands in for the one in Git:
 
 - The agent puts the new name into the deployed `compose.yaml`. It also writes the same change as a folder into its copy of the config repo, and takes that folder for the one in Git. So nothing seems to differ, and the deployed version has the name that Git will give it.
-- The report has `renewed`: the image in Git, and the one that runs. The den writes it into Git with one commit (`src/features/apps/renewed.ts`), also for an app with `updates = "ask"`. A restore doesn't wait for that. If GitHub doesn't answer, the den tries again after ten minutes, and the app runs meanwhile.
+- The report has `renewed`: the image in Git, and the one that runs. The den writes it into Git with one commit (`src/features/apps/renewed.ts`), also for an app with `updates = "ask"`. A restore doesn't wait for that. If GitHub doesn't answer, the den tries again after ten minutes, and the app runs meanwhile. The page of the app says so, and after three tries there is an alert.
 - As soon as Git names this image or a newer one, the agent forgets about it.
 
-When a person wants to install an older version from Git whose image is gone, although the machine has a newer one, the agent refuses that and names the newer one. An undo never needs any of this, because the images of all snapshots stay.
+When a person wants to install an older version from Git whose image is gone, although the machine has a newer one, the agent refuses that and names the newer one. An undo needs none of this, because the images of all snapshots stay. When somebody has removed one, the report leaves out that snapshot, so nobody is offered to go back to it.
+
+### Who waits for a build, and who can end it
+
+One build runs at a time. An automation that has to wait for another build isn't a change of its app yet, so anything else can happen to the app. The schedules only start one when it's its turn.
+
+A deploy, a restore or a start can need an image too. It goes on after the build, so the app is busy that long. The report names such a build as `building`, and the den shows it as an automation that runs. "Stop" ends each build within seconds, whoever has started it, and so what waits for it. The app is then as it was before. An app that had to start by itself isn't tried again for a day, unless somebody starts it.
+
+While a build runs, the agent looks four times a second how much room the disk has. With less than 1 GB, it ends the build and removes the builder with all that it has kept, before the apps have no room anymore.
 
 ## Undo
 

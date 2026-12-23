@@ -158,7 +158,7 @@ From then on, the machine looks for a new version every 15 minutes and builds it
 
 The example builds an app named Browser, with Firefox on top of an image of LinuxServer.
 
-1. Put everything that the image needs into a folder of the app, for example `home/browser/image/`. The recipe is a file named `Dockerfile` or `Containerfile`:
+1. Put everything that the image needs into a folder of the app, here `home/browser/image/`. The recipe is a file named `Dockerfile` or `Containerfile`:
 
    ```dockerfile
    FROM ghcr.io/linuxserver/baseimage-selkies:debiantrixie
@@ -168,7 +168,13 @@ The example builds an app named Browser, with Firefox on top of an image of Linu
    COPY start /defaults/autostart
    ```
 
-2. Name the folder in `home/browser/app.toml`:
+2. Put the file that the recipe copies next to it, as `home/browser/image/start`. It says what the desktop of this image opens:
+
+   ```bash
+   firefox-esr
+   ```
+
+3. Name the folder in `home/browser/app.toml`:
 
    ```toml
    [[build]]
@@ -177,7 +183,7 @@ The example builds an app named Browser, with Firefox on top of an image of Linu
    folder = "image"
    ```
 
-3. Write the version `0` into `home/browser/compose.yaml`. It stands for an image that was never built:
+4. Write the version `0` into `home/browser/compose.yaml`. It stands for an image that was never built:
 
    ```yaml
    services:
@@ -188,11 +194,11 @@ The example builds an app named Browser, with Firefox on top of an image of Linu
          - ${APP_DATA}/config:/config
    ```
 
-4. Commit, and start the app in SnakeDen.
+5. Commit, and start the app in SnakeDen.
 
 The machine builds the image and starts the app with it. Then SnakeDen writes the version of the image into `compose.yaml`, such as `local/browser:20261224.1`. That's the day of the build in UTC, and a number for several builds on one day.
 
-The machine builds the image again after each commit that changes the folder, and at the time in `schedule`. Without a `schedule`, that's every Sunday at 5:00. Each of these builds downloads the newest base image and runs every step again. A step should therefore install the newest version of a program and not a fixed one, unless you want to raise it yourself.
+The machine builds the image again after each commit that changes the folder, and at the time in `schedule`. Without a `schedule`, that's every Sunday at 5:00. When you change the settings of the build too, such as `memory` or `dockerfile`, it waits until you have applied the change. Each of these builds downloads the newest base image and runs every step again. A step should therefore install the newest version of a program and not a fixed one, unless you want to raise it yourself.
 
 Only the folder gets into the build. The machine refuses a folder with a file named `secrets.env`, and one with a link that leads out of it. The folder of an app can have 500 files and 20 MB in total.
 
@@ -200,22 +206,31 @@ Only the folder gets into the build. The machine refuses a folder with a file na
 
 After a build, the machine compares the image with the last one. When nothing is new, the image goes away again, and nobody gets an update. "Show log" on the page Automations lists what is new, such as `firefox-esr 140.6.0esr-1 is 140.7.0esr-1 now`.
 
-The machine compares the content, the owner and the rights of all files, and how the image starts. It leaves out what differs after every build:
+The machine compares the content, the owner and the rights of all files, and how the image starts. It leaves out what programs are known to write anew in every build:
 
 - The times of files, and the labels of the image
-- Files in `/tmp`, `/run`, `/var/log`, `/var/cache` and folders named `.cache`, `.npm` and `__pycache__`
-- The package lists of `apt`, and the databases of `rpm`, `dnf` and `pacman`
+- The logs of `apt`, `dpkg`, `apk`, `dnf` and `pacman`, their lists of packages that could be installed, and what they and `ldconfig`, `man` and `fontconfig` keep in `/var/cache`
+- The databases of `rpm`, `dnf` and `pacman`
+- What `npm`, `pnpm` and `pip` keep for the next download, the compiled files of Python, and the logs of `gem`
 - Keys and ids that are made at random, such as those in `/etc/ssh` and `/etc/machine-id`
 
-So a build that only changes something there gives no new version. The other way round, a program that is compiled in the Dockerfile can differ after each build, although its code is the same. If you get an update each week without anything new in it, look into the log for the files, and remove them at the end of the step that makes them.
+A build that only changes something there gives no new version. Everything else counts, such as a browser that Playwright puts into `/root/.cache`.
+
+Some other files differ after each build, although nothing is new. Then you get an update each week. The log names these files:
+
+- **Temporary files**, for example in `/tmp`. Remove them at the end of the step that makes them.
+- **`/etc/shadow`**, when the Dockerfile sets a password with `chpasswd`. Each build adds something random to a password before it's encrypted. Encrypt it once yourself with `openssl passwd -6`, and give the result to `chpasswd --encrypted`.
+- **A program that is compiled in the Dockerfile.** It can hold the time of the build or the name of a temporary folder. Many tools have a setting against that. For example, Rust needs a fixed folder: `ENV CARGO_TARGET_DIR=/build`.
 
 #### On a new machine
 
 An image from a folder can't be built a second time in exactly the same way, because the packages have moved on. When the image that Git names isn't on the machine, for example after you set up a new one from a backup, the machine builds an image of today and starts the app with it. SnakeDen then writes the new version into `compose.yaml`. Nobody has to agree to that, also with `updates = "ask"`, because the old image is gone.
 
+A build can take long. To end it, choose "Stop build" on the page of the app. The start or the restore then ends too, and you can begin it again.
+
 This can bring a newer version of a program than the data in the backup is from. If an app can't deal with that, install a fixed version in the Dockerfile.
 
-As long as the machine is there, it keeps the images that the app can go back to, so "Undo" brings back exactly the image from before.
+As long as the machine is there, it keeps the images that the app can go back to, so "Undo" brings back exactly the image from before. A version whose image is gone isn't offered there anymore.
 
 ### Settings of a build
 
@@ -255,10 +270,10 @@ A build runs code of the project on your machine. Only name projects that you tr
 - The builder itself needs more rights on the machine than an app does. The steps of a Dockerfile don't get them.
 - It can't leave anything for the build of another project. Folders of `RUN --mount=type=cache` are empty at the beginning of each build.
 - It has network, because nearly every build downloads something. Like any app, it can also reach what listens in your home network.
-- Apps get eight times as much of a busy processor. A build ends after 90 minutes, and one runs at a time. While it runs, nobody can change its app.
-- It needs 4 GB of free space. The two newest images of a build stay, and also those that the app runs or can go back to. What helps the next build, such as downloads, takes 3 GB at most. When no app has a build anymore, the builder goes away with all of that.
+- Apps get eight times as much of a busy processor. A build ends after 90 minutes, and one runs at a time. While it runs, nobody can change its app. Builds of other apps wait, and those apps can be changed meanwhile.
+- It needs 4 GB of free space, or twice as much as the last image of this build when that is more. If the disk gets full all the same, only the build ends, and what it has written goes away. The two newest images of a build stay, and also those that the app runs or can go back to. What helps the next build, such as downloads, takes 3 GB at most. When no app has a build anymore, the builder goes away with all of that.
 - A build only starts for a repo that the config repo names, and only for its branch or its tags. A fork or a pull request can't start one.
-- Docker never looks for a `local/` image in a registry. If one is missing, for example on a new machine, the machine builds the same version again, or an image of today for one [from a folder](#on-a-new-machine).
+- Nobody looks for a `local/` image in a registry, where such a name could belong to anybody. So a Dockerfile can't begin with one or copy from one, and the machine refuses it. If one is missing, for example on a new machine, the machine builds the same version again, or an image of today for one [from a folder](#on-a-new-machine).
 
 ### Memory
 
@@ -298,7 +313,19 @@ Open "Show log" on the page Automations. The last lines say which step of the Do
 
 **"The build ran out of memory"**
 
-Raise the limit with `memory`. See [Memory](#memory). If the machine can't give the build enough, build the image on another machine or with GitHub Actions.
+Raise the limit with `memory`, and apply the change. The machine then tries it again within 15 minutes, or at once when you choose "Run now". See [Memory](#memory). If the machine can't give the build enough, build the image on another machine or with GitHub Actions.
+
+**"The build ended, because the disk got full"**
+
+Free some space, and choose "Run now". A build needs room for the image twice.
+
+**"The Dockerfile uses local/…, but a build can't use images that the machine has built"**
+
+Copy the steps of the other image into this Dockerfile. To use one image in several builds, publish it with GitHub Actions.
+
+**"Couldn't save the version in Git"**
+
+The app runs an image that the machine had to build anew, and SnakeDen can't write its version into `compose.yaml`. The note says why, for example because a rule protects the branch. Write the version that it names there yourself.
 
 **"… isn't on this machine anymore, and can't be made exactly the same again"**
 

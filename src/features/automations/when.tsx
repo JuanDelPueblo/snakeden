@@ -108,7 +108,7 @@ export function WhenCard({
             title="On a schedule"
             detail={
               folder
-                ? `And when the folder ${folder} changes in Git`
+                ? `And when the ${folder} folder changes in Git`
                 : "Every hour, day, week or month"
             }
           />

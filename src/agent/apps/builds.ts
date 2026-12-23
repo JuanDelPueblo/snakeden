@@ -457,9 +457,9 @@ export class Builds {
   private watchDisk(full: AbortController): Timer {
     const { leastFreeBytes, freeBytes } = this.options;
     const look = () => {
-      if (freeBytes() < leastFreeBytes / 2) full.abort();
+      if (freeBytes() < leastFreeBytes) full.abort();
     };
-    return setInterval(leastFreeBytes > 0 ? look : () => {}, 1000);
+    return setInterval(leastFreeBytes > 0 ? look : () => {}, 250);
   }
 
   /** What the builder has kept is the most that can go. */

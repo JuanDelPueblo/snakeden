@@ -25,11 +25,11 @@ const noise = [
   /^var\/cache\/(apt|debconf|dnf|libdnf5|yum|apk|pacman|fontconfig|ldconfig|man)\//,
   // Python writes the time of the file next to it into these.
   /(^|\/)__pycache__\/[^/]+\.pyc$/,
-  /(^|\/)\.cache\/(pip|fontconfig)\//,
+  /(^|\/)\.cache\/(pip|fontconfig|pnpm\/metadata[\w.-]*)\//,
   /(^|\/)\.npm\/(_logs|_cacache)\/|(^|\/)\.npm\/_update-notifier-last-checked$/,
   /^tmp\/(node-compile-cache|v8-compile-cache-\d+|hsperfdata_\w+)\//,
   /(^|\/)node_modules\/(\.modules\.yaml|\.pnpm-workspace-state(-v\d+)?\.json)$/,
-  /(^|\/)pnpm\/store\/v\d+\/(index\/|projects\/|index\.db)/,
+  /(^|\/)pnpm\/(store\/v\d+\/(index\/|projects\/|index\.db)|pnpm-state\.json$)/,
   /(^|\/)extensions\/.*\/(gem_make\.out|mkmf\.log)$/,
   /(^|\/)\.?cargo\/\.global-cache$/,
   /^var\/lib\/dpkg\/[\w-]+-old$|^etc\/(passwd|group|shadow|gshadow|subuid|subgid)-$/,
