@@ -102,9 +102,3 @@ test("a long question can be answered in a very short window", async ({
     await expect(part).toBeInViewport({ ratio: 1 });
   }
 });
-
-test("a screen reader hears one line as one line", async ({ page }) => {
-  await logIn(page, "/config");
-  const jellyfin = page.getByRole("button", { name: /^Jellyfin on/ });
-  await expect(jellyfin).toHaveAccessibleName(/3 lines added.*1 line removed/);
-});

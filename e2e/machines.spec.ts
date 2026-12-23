@@ -321,8 +321,8 @@ test("requests carry what the person saw, and a refusal stays in the question", 
   for (const [button, title, action] of [
     ["Restart machine", "Restart Shed?", "Restart machine"],
     [
-      "Go back to 20 November 2026",
-      "Go back to the version of 20 November 2026 on Shed?",
+      "Go back to November 20, 2026",
+      "Go back to the version of November 20, 2026 on Shed?",
       "Go back",
     ],
   ] as const) {
@@ -446,7 +446,7 @@ test("an update that waits says what it's good for and what went wrong", async (
     withUpdates({ available: { ...available, isUrgent: true } }),
   );
   const updates = card(page, "System updates");
-  await expect(updates).toContainText("New version of 18 December 2026");
+  await expect(updates).toContainText("New version of December 18, 2026");
   await expect(updates).toContainText("closes a serious security hole");
   const sent: unknown[] = [];
   await page.route("**/api/machines/restart", (route) => {
@@ -456,7 +456,7 @@ test("an update that waits says what it's good for and what went wrong", async (
   await updates
     .getByRole("button", { name: "Restart into new version" })
     .click();
-  const restart = question(page, "into the version of 18 December 2026?");
+  const restart = question(page, "into the version of December 18, 2026?");
   await expect(restart.getByRole("listitem")).toHaveText([/Sensors/]);
   await restart.getByRole("button", { name: "Restart machine" }).click();
   await expect(restart.getByRole("alert")).toContainText("Not now.");
@@ -480,17 +480,17 @@ test("an update that waits says what it's good for and what went wrong", async (
       runs: { name: "20261204" },
     }),
   );
-  await expect(updates).toContainText("At the version of 4 December 2026.");
+  await expect(updates).toContainText("At the version of December 4, 2026.");
   await expect(updates.getByRole("button", { name: /^Restart/ })).toBeHidden();
   await expect(
     updates.getByRole("button", { name: "Resume updates" }),
   ).toBeEnabled();
   await updates.getByRole("button", { name: "Other versions" }).click();
   await expect(
-    updates.getByRole("button", { name: "Go to 18 December 2026" }),
+    updates.getByRole("button", { name: "Go to December 18, 2026" }),
   ).toBeVisible();
   await expect(
-    updates.getByRole("button", { name: "Go back to 20 November 2026" }),
+    updates.getByRole("button", { name: "Go back to November 20, 2026" }),
   ).toBeVisible();
 });
 
