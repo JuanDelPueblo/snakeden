@@ -24,9 +24,9 @@ export function SystemCard({
   seen: ReactNode;
 }) {
   const { isClosed, isBusy, changeOf } = useMachineChange(machine);
-  const update = useAction("/api/machines/update-helper");
+  const update = useAction("/api/machines/update-agent");
   const askToRestart = useRestart(machine, system);
-  const { restartNeededSince, problem, helperUpdate } = system;
+  const { restartNeededSince, problem, agentUpdate } = system;
   const disabled = isClosed || isBusy || update.pending;
   return (
     <StateCard
@@ -68,10 +68,10 @@ export function SystemCard({
         </Button>
       }
       note={
-        (problem || helperUpdate) && (
+        (problem || agentUpdate) && (
           <>
             {problem && <ProblemNote>{problem}</ProblemNote>}
-            {helperUpdate && (
+            {agentUpdate && (
               <ProblemNote
                 level="info"
                 action={
@@ -93,7 +93,7 @@ export function SystemCard({
           </>
         )
       }
-      operation={changeOf("restart", "update-helper", "update-periphery")}
+      operation={changeOf("restart", "update-agent")}
       facts={<Fact name="Operating system">{system.name}</Fact>}
     />
   );

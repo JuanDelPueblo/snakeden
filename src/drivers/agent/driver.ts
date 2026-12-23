@@ -14,8 +14,8 @@ export const copiedProblem = (name: string) =>
 
 type MachinePart = NonNullable<DriverUpdate["machines"]>[number];
 
-/** Tells the den what the helper of one machine reports. */
-export function helperDriver(
+/** Tells the den what the agent of one machine reports. */
+export function agentDriver(
   link: Link,
   findRelease: FindRelease,
   pace: Pace,
@@ -23,24 +23,27 @@ export function helperDriver(
   onAnswer: (answers: boolean) => void,
 ): Driver {
   const { id: machineId, name } = link;
-  const id = `helper:${machineId}`;
+  const id = `agent:${machineId}`;
   const findAlerts = alertsOf(id, link);
 
   /** The den shows this for as long as the machine is silent. */
   let last: MachinePart = { id: machineId };
+  /** When it was last heard from. Unknown to a den that has just started. */
+  let heardAt: string | undefined;
 
   function show(tell: Tell): void {
     const { report, isCopied } = link;
     if (!report) return;
+    heardAt = new Date().toISOString();
     const pools = poolsOf(machineId, report);
-    const alerts = findAlerts(report, pools, isCopied, link.isStuck);
+    const alerts = findAlerts(report, pools, isCopied);
     last = {
       id: machineId,
       startedAt: report.startedAt,
       capabilities: pools.length > 0 ? ["storage"] : undefined,
       system: {
         ...systemOf(report, {
-          helperUpdate: findRelease(report) && true,
+          agentUpdate: findRelease(report) && true,
           problem: isCopied ? copiedProblem(name) : undefined,
         }),
         fileSystems: withLevels(report, alerts),
@@ -67,8 +70,7 @@ export function helperDriver(
               state: "failed",
               problem: `SnakeDen's program on ${name} doesn't answer. If it stays that way, restart the machine by hand.`,
             },
-            // It counts only while no other system can see the machine.
-            machines: [{ ...last, online: false }],
+            machines: [{ ...last, online: false, offlineSince: heardAt }],
           });
           onAnswer(false);
         }, ms);

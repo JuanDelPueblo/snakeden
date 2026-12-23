@@ -89,26 +89,15 @@ export default function MachineScreen() {
   const news = alerts?.filter((one) => one.level === "info" && isHere(one));
   const isOffline = machine?.online === false;
   const system = machine?.system;
-  // Storage and VMs come from a system of their own, which can fail while the machine runs.
   // Whoever restarts it knows that it's away for a moment.
   const isRestarting = running?.action === "restart";
   const seen = outdated && !isRestarting && <LastSeen outdated={outdated} />;
-
-  const inUse = machine && (
-    <InUse
-      machine={machine}
-      hasPools={ownPools.length > 0}
-      isRestarting={isRestarting}
-    />
-  );
 
   return (
     <>
       <PageHeader
         title={machine?.name ?? "Machine"}
-        description={
-          machine && <MachineSummary machine={machine} problems={allProblems} />
-        }
+        description={machine && <MachineSummary machine={machine} />}
         back={{ href: "/machines", label: "Machines" }}
       />
       {!machine && <CardSkeleton />}
@@ -122,12 +111,22 @@ export default function MachineScreen() {
               {one.text}
             </ProblemNote>
           ))}
-          {system && machine.canGetHelper && (
-            <SetUpRow
-              id={id}
-              title="Set up again"
-              detail="If SnakeDen's program on this machine is gone or broken"
-            />
+          {machine.canSetUpAgain && (
+            <Card>
+              <List>
+                <ListRow
+                  href={machineSetupPath(id)}
+                  icon={
+                    <ServerCogIcon
+                      aria-hidden
+                      className="size-5 shrink-0 text-muted-foreground"
+                    />
+                  }
+                  title="Set up again"
+                  detail="If SnakeDen's program on this machine is gone or broken"
+                />
+              </List>
+            </Card>
           )}
           <div className="grid items-start gap-4 lg:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-4">
@@ -135,11 +134,12 @@ export default function MachineScreen() {
                 <>
                   <SystemCard machine={machine} system={system} seen={seen} />
                   <UpdatesCard machine={machine} system={system} seen={seen} />
+                  <DisksCard
+                    machine={machine}
+                    disks={system.disks}
+                    seen={seen}
+                  />
                 </>
-              )}
-              {!system && inUse}
-              {system && (
-                <DisksCard machine={machine} disks={system.disks} seen={seen} />
               )}
               <Pools pools={ownPools} seen={seen} />
               <Vms
@@ -149,76 +149,27 @@ export default function MachineScreen() {
               />
             </div>
             <div className="flex min-w-0 flex-col gap-4">
-              {system && inUse}
+              <InUse machine={machine} isRestarting={isRestarting} />
               <Apps apps={apps?.filter(isHere)} isOffline={isOffline} />
-              {(system || machine.joined) && (
-                <RecentChanges kind="machine" id={id} />
-              )}
+              <RecentChanges kind="machine" id={id} />
             </div>
           </div>
-          {machine.canGetApps && !machine.canGetHelper && !isOffline && (
-            <SetUpRow
-              id={id}
-              title="Set up apps"
-              detail="Takes one command on the machine"
-            />
-          )}
-          {/* Nobody can type a command on a machine that is off. */}
-          {!system && machine.canGetHelper && !isOffline && (
-            <SetUpRow
-              id={id}
-              title="Show disks and system updates"
-              detail="Takes one command on the machine"
-            />
-          )}
-          {machine.joined && <RemoveCard machine={machine} />}
+          <RemoveCard machine={machine} />
         </div>
       )}
     </>
   );
 }
 
-function SetUpRow({
-  id,
-  title,
-  detail,
-}: {
-  id: string;
-  title: string;
-  detail: string;
-}) {
-  return (
-    <Card>
-      <List>
-        <ListRow
-          href={machineSetupPath(id)}
-          icon={
-            <ServerCogIcon
-              aria-hidden
-              className="size-5 shrink-0 text-muted-foreground"
-            />
-          }
-          title={title}
-          detail={detail}
-        />
-      </List>
-    </Card>
-  );
-}
-
 function InUse({
   machine,
-  hasPools,
   isRestarting,
 }: {
   machine: Machine;
-  hasPools: boolean;
   isRestarting: boolean;
 }) {
-  const { online, cpuUse, memory, disks = [], system } = machine;
-  const hasStorage = system
-    ? system.fileSystems.length > 0
-    : !hasPools && disks.length > 0;
+  const { online, cpuUse, memory, system } = machine;
+  const hasStorage = system !== undefined && system.fileSystems.length > 0;
   const isOld = online === false;
   const isKnown = !isOld && (cpuUse !== undefined || memory !== undefined);
   if (!isKnown && !hasStorage) return null;

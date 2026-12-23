@@ -42,25 +42,15 @@ test("a machine joins, gets its updates, restarts and leaves again", async ({
   await expect(title(page, name)).toBeFocused();
 
   const updates = card(page, "System updates");
-  await expect(updates).toContainText("2 updates, 1 for security");
-  await updates.getByRole("button", { name: "What gets updated" }).click();
-  await expect(updates.getByText("openssl")).toBeVisible();
-  const install = async () => {
-    await updates.getByRole("button", { name: "Install updates" }).click();
-    await question(page, `Install 2 updates on ${name}?`)
-      .getByRole("button", { name: "Install updates" })
-      .click();
-  };
-  await install();
-  await expect(updates).toContainText(`Couldn't install updates on ${name}`);
-  await expect(updates).toContainText("Another program is installing");
-  await install();
-  await expect(updates).toContainText("Installing 2 updates");
+  await expect(updates).toContainText("New version");
+  await expect(updates).toContainText("2026-12-18");
+  await updates.getByRole("button", { name: "Install update" }).click();
+  await expect(updates).toContainText("Downloading the new version");
   await expect(
     page.getByRole("button", { name: "Restart machine" }),
   ).toBeDisabled();
   await expect(updates).toContainText("Up to date", { timeout: 15_000 });
-  await expect(updates).toContainText(`Installed updates on ${name}`);
+  await expect(updates).toContainText(`Installed the update on ${name}`);
 
   const disks = card(page, "Disks");
   await disks.getByRole("button", { name: /nvme0n1/ }).click();
@@ -81,6 +71,7 @@ test("a machine joins, gets its updates, restarts and leaves again", async ({
     timeout: 20_000,
   });
   await expect(page.getByText("No restart needed")).toBeVisible();
+  await expect(updates).toContainText("Previous system");
 
   await page.getByRole("button", { name: "Remove machine" }).click();
   await question(page, `Remove ${name}?`)
@@ -118,7 +109,6 @@ test("a command can be renewed, and a reload keeps the name", async ({
         name: "Attic",
         command: `curl https://den.example.com/${isOld ? "old" : "new"}`,
         expiresAt: new Date(Date.now() + (isOld ? -1 : 60_000)).toISOString(),
-        appsProblem: "Give SnakeDen's user in Komodo more rights.",
       },
     }),
   );
@@ -130,7 +120,6 @@ test("a command can be renewed, and a reload keeps the name", async ({
   isOld = false;
   await page.getByRole("button", { name: "Get new command" }).click();
   await expect(page.getByText("example.com/new")).toBeVisible();
-  await expect(page.getByText("Attic won't be able to run apps")).toBeVisible();
 
   await page.getByRole("button", { name: "Change name" }).click();
   await expect(page.getByLabel("Name")).toBeFocused();
@@ -140,30 +129,6 @@ test("a command can be renewed, and a reload keeps the name", async ({
   await expect(page.getByText("Waiting for Attic")).toBeVisible();
   await page.getByRole("main").getByRole("link", { name: "Machines" }).click();
   await expect(title(page, "Machines")).toBeVisible();
-});
-
-test("a machine from the list learns to show more", async ({
-  page,
-  isMobile,
-}) => {
-  test.skip(isMobile, "It happens once, and both sizes share one den.");
-  await logIn(page, "/machines/backup-server");
-  await page
-    .getByRole("link", { name: "Show disks and system updates" })
-    .click();
-  await expect(title(page, "Set up Backup server")).toBeFocused();
-  await page.getByRole("button", { name: "Get command" }).click();
-  await expect(page.getByText("Waiting for Backup server")).toBeVisible();
-  await page
-    .getByRole("link", { name: "Open Backup server" })
-    .click({ timeout: 20_000 });
-  await expect(card(page, "System updates")).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: "Show disks and system updates" }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "Remove machine" }),
-  ).toHaveCount(0);
 });
 
 test("going back and a restart after which an app stays away", async ({
@@ -230,7 +195,7 @@ test("the search finds machines and the page that adds one", async ({
 });
 
 const system: MachineSystem = {
-  name: "Debian GNU/Linux 13 (trixie)",
+  name: "AlmaLinux 10.3",
   bootId: "this-run",
   disks: [
     {
@@ -253,11 +218,8 @@ const system: MachineSystem = {
     },
   ],
   updates: {
-    id: "these",
     checkedAt: ago(1),
-    count: 250,
-    securityCount: 0,
-    items: [{ name: "curl", from: "1", to: "2" }],
+    available: { id: "next", from: "2026-12-04", to: "2026-12-18" },
   },
   restartNeededSince: ago(2),
 };
@@ -267,8 +229,6 @@ const shed: Machine = {
   online: true,
   capabilities: ["apps"],
   cpuUse: 0.1,
-  disks: [{ name: "Disk", usage: { usedBytes: 1, totalBytes: 2 } }],
-  joined: true,
   system,
 };
 const sensor: App = {
@@ -314,31 +274,16 @@ test("the page that sets up a machine notices when it's done", async ({
       },
     }),
   );
-  const { system: _, joined: _j, ...listed } = shed;
+  const { system: _, ...silent } = shed;
   const show = await openShed(page, {
-    machines: [{ ...listed, canGetHelper: true }],
+    machines: [{ ...silent, canSetUpAgain: true }],
   });
-  await page
-    .getByRole("link", { name: "Show disks and system updates" })
-    .click();
+  await page.getByRole("link", { name: "Set up again" }).click();
   await page.getByRole("button", { name: "Get command" }).click();
   await expect(page.getByText("Waiting for Shed")).toBeVisible();
-  await show({ machines: [{ ...listed, system }] });
+  await show({ machines: [shed] });
   await page.getByRole("link", { name: "Open Shed" }).click();
   await expect(card(page, "System updates")).toBeVisible();
-});
-
-test("a machine without apps can get them with another command", async ({
-  page,
-}) => {
-  const show = await openShed(page, {
-    machines: [{ ...shed, canGetApps: true }],
-  });
-  await page.getByRole("link", { name: "Set up apps" }).click();
-  await expect(page.getByText("You can then run apps on it.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Get command" })).toBeVisible();
-  await show({ machines: [{ ...shed }] });
-  await expect(page.getByRole("link", { name: "Open Shed" })).toBeVisible();
 });
 
 test("requests carry what the person saw, and a refusal stays in the question", async ({
@@ -357,14 +302,9 @@ test("requests carry what the person saw, and a refusal stays in the question", 
     machines: [{ ...shed, system: { ...system, previous } }],
   });
   await expect(card(page, "In use")).toContainText("/usr (read-only)");
-  await expect(card(page, "In use")).not.toContainText("Disk");
   await expect(card(page, "In use")).not.toContainText("full");
-  await page.getByRole("button", { name: "What gets updated" }).click();
-  await expect(page.getByText("And 249 more")).toBeVisible();
-
   for (const [button, title, action] of [
     ["Restart machine", "Restart Shed?", "Restart machine"],
-    ["Install updates", "Install 250 updates on Shed?", "Install updates"],
     ["Go back", "Go back to 2026-11-20 on Shed?", "Go back"],
   ] as const) {
     await page.getByRole("button", { name: button }).click();
@@ -377,7 +317,6 @@ test("requests carry what the person saw, and a refusal stays in the question", 
   }
   expect(sent).toEqual([
     { id: "shed", seen: "this-run", apps: ["shed/sensors"] },
-    { id: "shed", seen: "these" },
     { id: "shed", seen: "older" },
   ]);
 });
@@ -386,18 +325,7 @@ test("while a machine is offline, its values stay and only removing works", asyn
   page,
 }) => {
   await openShed(page, {
-    machines: [{ ...shed, online: false }],
-    alerts: [
-      {
-        id: "off",
-        machineId: "shed",
-        offline: true,
-        source: "sample-apps",
-        level: "critical",
-        title: "Shed is offline",
-        since: ago(2),
-      },
-    ],
+    machines: [{ ...shed, online: false, offlineSince: ago(2) }],
   });
   for (const name of ["System updates", "Disks"]) {
     await expect(card(page, name)).toContainText("Last seen 2 days ago");
@@ -406,7 +334,7 @@ test("while a machine is offline, its values stay and only removing works", asyn
   await expect(page.getByText("It has 12 damaged sectors.")).toBeVisible();
   for (const name of [
     "Restart machine",
-    "Install updates",
+    "Install update",
     "Check for updates",
     "Start short test of sda",
   ]) {
@@ -414,14 +342,14 @@ test("while a machine is offline, its values stay and only removing works", asyn
   }
   await page.getByRole("button", { name: "Remove machine" }).click();
   await expect(question(page, "Remove Shed?")).toContainText(
-    "sudo snakeden-helper leave",
+    "sudo snakeden leave",
   );
 });
 
 test("a machine whose program has been silent for long can be set up again", async ({
   page,
 }) => {
-  await openShed(page, { machines: [{ ...shed, canGetHelper: true }] });
+  await openShed(page, { machines: [{ ...shed, canSetUpAgain: true }] });
   await page.getByRole("link", { name: "Set up again" }).click();
   await expect(title(page, "Set up Shed")).toBeFocused();
   await expect(page.getByText("Shed is set up")).toHaveCount(0);
@@ -433,7 +361,7 @@ test("a machine can be thrown out while its apps run", async ({ page }) => {
   await page.route("**/api/machines/expel", (route) =>
     isRefused
       ? route.fulfill({ status: 502, json: { problem: "Try again." } })
-      : route.fulfill({ json: { note: "Change the password of Komodo." } }),
+      : route.fulfill({ status: 204 }),
   );
   const show = await openShed(page, { machines: [shed] });
   await expect(page.getByText("Stop Sensors first.")).toBeVisible();
@@ -446,7 +374,6 @@ test("a machine can be thrown out while its apps run", async ({ page }) => {
   isRefused = false;
   await remove.click();
   await expect(page.getByText("Shed removed")).toBeVisible();
-  await expect(page.getByText("Change the password of Komodo.")).toBeVisible();
   await show({ machines: [], apps: [] });
   await expect(title(page, "Machines")).toBeVisible();
 });
@@ -467,7 +394,7 @@ test("a disk that is too hot is marked, and comes before healthy ones", async ({
     id: "hot",
     machineId: "shed",
     diskId: "hot",
-    source: "helper:shed",
+    source: "agent:shed",
     level: "warning" as const,
     title: "Disk disk-hot in Shed is too hot",
     text: "Make sure that the fans run.",
@@ -500,6 +427,7 @@ test("a machine that must not be changed says why", async ({ page }) => {
 });
 
 test("a machine without disks and updates says so", async ({ page }) => {
+  await page.clock.setFixedTime("2026-05-02T12:00:00Z");
   const bare = {
     ...system,
     disks: [],
@@ -510,7 +438,7 @@ test("a machine without disks and updates says so", async ({ page }) => {
   await expect(page.getByText("No disks found")).toBeVisible();
   await expect(page.getByText("Not checked yet")).toBeVisible();
   await expect(page.getByText("No restart needed")).toBeVisible();
-  const updates = { ...system.updates!, count: 0, items: [] };
+  const updates = { checkedAt: "2026-05-01T09:00:00Z" };
   await show({ machines: [{ ...shed, system: { ...bare, updates } }] });
   await expect(page.getByText("Up to date")).toBeVisible();
   await expect(page.getByText("Checked yesterday")).toBeVisible();
@@ -550,7 +478,6 @@ test("the pages of machines fit a small phone, with long names", async ({
   const extra = () =>
     page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   await page.getByRole("button", { name: /^sda/ }).click();
-  await page.getByRole("button", { name: "What gets updated" }).click();
   expect(await extra()).toBeLessThanOrEqual(0);
   await page.route("**/api/machines/invite", (route) =>
     route.fulfill({

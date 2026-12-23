@@ -123,10 +123,11 @@ const den = start(
     SAMPLE: "homelab",
   }),
   () => {
-    const { machines, drivers } = sampleHomelab("homelab");
+    const { machines, drivers, care } = sampleHomelab("homelab");
     const [apps, ...others] = drivers as [AppsDriver, ...AppsDriver[]];
     return {
       machines,
+      care,
       drivers: [Object.assign(apps, { appLogs: noisyLog }), ...others],
     };
   },

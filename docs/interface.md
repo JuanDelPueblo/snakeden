@@ -103,7 +103,7 @@ The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `s
 ## Write text
 
 - Write short, plain sentences in sentence case. Use contractions. Leave out jokes, exclamation marks, emoji and "we".
-- Never use words from Komodo or TrueNAS, or words about infrastructure. The words that SnakeDen uses are in [Architecture](architecture.md#fewer-concepts-than-the-tools-underneath).
+- Never use words about infrastructure. The words that SnakeDen uses are in [Architecture](architecture.md#fewer-concepts-than-the-tools-underneath).
 - Name a button with a verb and an object: "Restart app". In a row of actions for one named thing the verb is enough, if the accessible name has the object.
 - Start a toast with the fact and add one useful detail: "Jellyfin restarted", "Took 12 sec."
 - Give the same thing the same name everywhere. Values "couldn't be loaded", apps have "logs", and what a person does to an app or a VM is a "change".
@@ -115,12 +115,12 @@ The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `s
 
 ## The page of a machine
 
-`machine.system` is what the machine says about itself. Without it, the page has only what Komodo and TrueNAS know. Each card shows the change that belongs to it, so the steps of an update are next to its button. `useMachineChange(machine)` tells what runs and whether anything can be done.
+`machine.system` is what the machine says about itself. It is missing until the machine has reported once, for example right after the den has started. Each card shows the change that belongs to it, so the steps of an update are next to its button. `useMachineChange(machine)` tells what runs and whether anything can be done.
 
-- Call the program on the machine "SnakeDen's program", never "helper".
-- Send back what the person saw: `updates.id`, `bootId`, `previous.id` and the apps from the question. The den decides whether it is still true.
+- Call the program on the machine "SnakeDen's program", never "agent".
+- Send back what the person saw: `updates.available.id`, `bootId`, `previous.id` and the apps from the question. The den decides whether it is still true.
 - `isUp(app)` decides which apps the question before a restart names. The den counts with the same function.
-- Alerts about disks and full file systems lead to this page if the machine has `system`, and to Storage otherwise.
+- Alerts about an app or a pool lead to the page of that. All others about a machine lead here.
 
 The page that adds a machine keeps the name in its address. The command isn't kept anywhere, because it holds a secret. After a reload, one click makes a new one, and the one before stops working.
 

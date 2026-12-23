@@ -15,22 +15,19 @@ beforeEach(() => {
 });
 
 const updater: SystemUpdater = {
-  kind: "packages",
   findUpdates: async () => ({
-    id: "list-1",
-    count: 1,
-    securityCount: 1,
-    items: [{ name: "openssl", from: "3.5.1", to: "3.5.2", security: true }],
+    available: { id: "image-3", from: "Version 2", to: "Version 3" },
   }),
   install: async () => {},
   restartNeededSince: async () => "2026-05-01T08:00:00.000Z",
   previous: async () => ({ id: "image-1", name: "Version 1" }),
+  goBack: async () => {},
 };
 const files: Record<string, string> = {
   "/proc/sys/kernel/random/boot_id": "0f0e0d0c-1111-2222-3333-444455556666\n",
   "/proc/uptime": "3600.52 1234.00\n",
   "/etc/os-release":
-    'NAME="Debian GNU/Linux"\nPRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nID=debian\n',
+    'NAME="AlmaLinux"\nPRETTY_NAME="AlmaLinux 10.3 (Heliotrope Lion)"\nID=almalinux\n',
 };
 type Answers = Record<string, string | Promise<string>>;
 const recorded: Answers = {
@@ -53,7 +50,7 @@ function reporter(answers: Answers = {}, options: ReporterOptions = {}) {
       error: "",
     };
   };
-  return createReporter(async () => updater, {
+  return createReporter(updater, {
     run,
     now: () => Date.parse("2026-05-01T12:00:00.250Z"),
     readText: async (path) => files[path]!,
@@ -64,7 +61,7 @@ function reporter(answers: Answers = {}, options: ReporterOptions = {}) {
   });
 }
 const accept = (report: MachineReport) =>
-  parseReport({ ...report, helperVersion: 1, architecture: "x64", jobs: [] });
+  parseReport({ ...report, agentVersion: 1, architecture: "x64", jobs: [] });
 
 test("a report has everything that the den shows", async () => {
   const report = await reporter().read({ findUpdates: false });
@@ -73,9 +70,8 @@ test("a report has everything that the den shows", async () => {
     now: "2026-05-01T12:00:00.250Z",
     bootId: "0f0e0d0c-1111-2222-3333-444455556666",
     startedAt: "2026-05-01T11:00:00.000Z",
-    system: "Debian GNU/Linux 13 (trixie)",
-    systemKind: "packages",
-    updates: { id: "list-1" },
+    system: "AlmaLinux 10.3 (Heliotrope Lion)",
+    updates: { available: { id: "image-3" } },
     restartNeededSince: "2026-05-01T08:00:00.000Z",
     previous: { id: "image-1" },
   });
@@ -95,7 +91,7 @@ test.each(["lsblk", "smartctl", "zpool", "zfs", "stat"])(
         { patienceMs: 10 },
       ).read({ findUpdates: false });
       accept(report);
-      expect(report.updates?.id).toBe("list-1");
+      expect(report.updates?.available?.id).toBe("image-3");
       if (program !== "lsblk") expect(report.disks).toHaveLength(18);
       if (program !== "zpool") expect(report.pools).toHaveLength(1);
       if (program !== "stat") expect(report.fileSystems).not.toHaveLength(0);
@@ -105,15 +101,15 @@ test.each(["lsblk", "smartctl", "zpool", "zfs", "stat"])(
 
 test("an updater that fails doesn't take the report with it", async () => {
   const broken = createReporter(
-    async () => ({
-      kind: "image",
+    {
       findUpdates: () => Promise.reject(new Error("no")),
       install: async () => {},
       restartNeededSince: () => new Promise(() => {}),
       previous: () => {
         throw new Error("no");
       },
-    }),
+      goBack: async () => {},
+    },
     {
       patienceMs: 10,
       run: async () => ({ code: 0, out: "", error: "" }),
@@ -122,30 +118,7 @@ test("an updater that fails doesn't take the report with it", async () => {
     },
   );
   const report = await broken.read({ findUpdates: true });
-  expect(accept(report).systemKind).toBe("image");
-  expect(report.updates).toBeUndefined();
-});
-
-test("the disks arrive while nobody knows how the system is updated", async () => {
-  let answers = false;
-  const run: Run = async ([program = ""]) => ({
-    code: 0,
-    out: String(recorded[program]),
-    error: "",
-  });
-  const machine = createReporter(
-    async () => {
-      if (!answers) throw new Error("busy");
-      return updater;
-    },
-    { run, readText: async (path) => files[path]!, readMounts: async () => "" },
-  );
-  const without = await machine.read({ findUpdates: false });
-  expect(accept(without).disks).toHaveLength(18);
-  expect(without.updates).toBeUndefined();
-  answers = true;
-  const report = await machine.read({ findUpdates: false });
-  expect(report.updates?.id).toBe("list-1");
+  expect(accept(report).updates).toBeUndefined();
 });
 
 test("the disks stay when lsblk fails once", async () => {
@@ -155,7 +128,7 @@ test("the disks stay when lsblk fails once", async () => {
     out: String(answers[program] ?? recorded[program]),
     error: "",
   });
-  const machine = createReporter(async () => updater, {
+  const machine = createReporter(updater, {
     run,
     readText: async (path) => files[path]!,
     readMounts: async () => "",
@@ -246,7 +219,6 @@ test("a huge machine still fits into one message", () => {
     bootId: files["/proc/sys/kernel/random/boot_id"]!.trim(),
     startedAt: "2026-05-01T11:00:00.000Z",
     system: long,
-    systemKind: "packages",
     disks: Array.from({ length: 300 }, (_, i) => ({
       id: `disk-${i}`,
       name: `sd${i}`,

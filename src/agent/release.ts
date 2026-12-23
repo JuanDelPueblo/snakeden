@@ -16,9 +16,9 @@ import type { Architecture, SignedRelease } from "./protocol.ts";
 import { run } from "./run.ts";
 import { releaseText, verifyText } from "./seal.ts";
 import { syncFolder } from "./store.ts";
-import { HelperProblem, type Step } from "./system.ts";
+import { AgentProblem, type Step } from "./system.ts";
 
-export const programPath = "/var/lib/snakeden/bin/snakeden-helper";
+export const programPath = "/var/lib/snakeden/bin/snakeden";
 /** Where the program before the last update stays. */
 export const programBefore = (path: string) => `${path}.before`;
 
@@ -56,7 +56,7 @@ const largestProgram = {
   unpacked: 400 * 1024 * 1024,
 };
 
-/** Replaces the program with a signed one. Throws a `HelperProblem` when the one before still runs. */
+/** Replaces the program with a signed one. Throws a `AgentProblem` when the one before still runs. */
 export async function updateProgram(
   { release, signature }: SignedRelease,
   options: UpdateOptions,
@@ -64,20 +64,20 @@ export async function updateProgram(
 ): Promise<void> {
   const { path, releaseKey, trial } = options;
   if (!releaseKey) {
-    throw new HelperProblem(
+    throw new AgentProblem(
       "This machine can't update by itself. Run the command with --update on it.",
     );
   }
   if (!verifyText(releaseKey, releaseText(release), signature)) {
-    throw new HelperProblem(
+    throw new AgentProblem(
       "The new version isn't signed by the makers of SnakeDen, so it wasn't installed.",
     );
   }
   if (release.architecture !== options.architecture) {
-    throw new HelperProblem("The new version is for another processor.");
+    throw new AgentProblem("The new version is for another processor.");
   }
   if (release.version <= options.version) {
-    throw new HelperProblem("This machine already has this version.");
+    throw new AgentProblem("This machine already has this version.");
   }
 
   const draft = `${path}.new`;
@@ -85,14 +85,14 @@ export async function updateProgram(
     step("Downloading the new version");
     const sha256 = await download(draft, options);
     if (sha256 !== release.sha256) {
-      throw new HelperProblem(
+      throw new AgentProblem(
         "The download doesn't match the new version, so it wasn't installed. Try again.",
       );
     }
     step("Checking the new version");
     const said = await versionOf(draft);
     if (said !== versionLine(release.version, release.architecture)) {
-      throw new HelperProblem(
+      throw new AgentProblem(
         "The new version doesn't start on this machine, so it wasn't installed.",
       );
     }
@@ -110,13 +110,13 @@ export async function updateProgram(
     console.error("Couldn't restart the service:", error);
   }
   if (!(await trial.end())) {
-    throw new HelperProblem(wentBack);
+    throw new AgentProblem(wentBack);
   }
 }
 
 /** What the command `version` prints. An older program reads it before an update, so it must stay like this. */
 export const versionLine = (version: number, architecture: string) =>
-  `snakeden-helper ${version} ${architecture}`;
+  `snakeden ${version} ${architecture}`;
 
 async function versionOf(program: string): Promise<string | undefined> {
   try {
@@ -138,7 +138,7 @@ async function download(
   for (const address of addresses) {
     try {
       const response = await fetch(
-        `${address}/helper/program/${architecture}.gz`,
+        `${address}/agent/program/${architecture}.gz`,
         { redirect: "error", signal: AbortSignal.timeout(20 * 60_000) },
       );
       if (!response.ok || !response.body) {
@@ -146,16 +146,16 @@ async function download(
       }
       return await unpack(response.body, to, largest);
     } catch (error) {
-      if (error instanceof HelperProblem) throw error;
+      if (error instanceof AgentProblem) throw error;
       console.error("The download failed:", error);
       problem = error;
     }
   }
   throw (problem as { code?: string })?.code === "ENOSPC"
-    ? new HelperProblem(
+    ? new AgentProblem(
         "The disk is full. Free some space on this machine, and try again.",
       )
-    : new HelperProblem("Couldn't download the new version. Try again later.");
+    : new AgentProblem("Couldn't download the new version. Try again later.");
 }
 
 async function unpack(
@@ -170,7 +170,7 @@ async function unpack(
       for await (const chunk of chunks) {
         size += chunk.length;
         if (size > most) {
-          throw new HelperProblem(
+          throw new AgentProblem(
             "The new version is larger than it can be, so it wasn't installed.",
           );
         }
@@ -228,7 +228,7 @@ export async function watchTrial(options: {
   }
   const before = programBefore(path);
   if (existsSync(before)) {
-    const draft = join(dirname(path), "snakeden-helper.back");
+    const draft = join(dirname(path), "snakeden.back");
     rmSync(draft, { force: true });
     // The one before stays as well, because the trial itself runs from it.
     linkSync(before, draft);

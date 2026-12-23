@@ -7,19 +7,10 @@ import { newNonce } from "./seal.ts";
 import { type State, Store } from "./store.ts";
 import { startTestDen, type TestDen } from "./test-den.ts";
 
-const access = {
-  coreUrl: "https://komodo.example.com",
-  version: "2.4.0",
-  server: "home-server",
-  corePublicKey: "MCowBQYDK2VuAyEA",
-};
-
 let folder: string;
 let store: Store;
-let events: string[];
 /** The state that the running service has read, or undefined while it's stopped. */
 let running: State | undefined;
-let keysMade: number;
 let options: JoinOptions;
 let quiet: { mockRestore(): void }[];
 const dens: TestDen[] = [];
@@ -29,11 +20,9 @@ beforeEach(() => {
     spyOn(console, "log").mockImplementation(() => {}),
     spyOn(console, "error").mockImplementation(() => {}),
   ];
-  folder = mkdtempSync(joinPath(tmpdir(), "helper-join-"));
+  folder = mkdtempSync(joinPath(tmpdir(), "agent-join-"));
   store = new Store(folder);
-  events = [];
   running = undefined;
-  keysMade = 0;
   options = {
     store,
     service: {
@@ -41,16 +30,6 @@ beforeEach(() => {
       restart: async () => void (running = store.read()),
       install: async () => void (running = store.read()),
       isConnected: async () => running !== undefined,
-    },
-    periphery: {
-      problem: async () => undefined,
-      async offerKey({ renew }) {
-        if (renew) keysMade++;
-        return `PeripheryKey${keysMade}`;
-      },
-      useKey: () => void events.push("use key"),
-      start: async ({ server }) => void events.push(`start ${server}`),
-      remove: async () => void events.push("remove"),
     },
   };
 });
@@ -61,18 +40,13 @@ afterEach(async () => {
 });
 
 function newDen(options: Parameters<typeof startTestDen>[0] = {}) {
-  const den = startTestDen({
-    joined: { type: "joined", name: "Home server", access },
-    ...options,
-  });
+  const den = startTestDen(options);
   dens.push(den);
   return den;
 }
 const newCommand = (den: TestDen) => `${newNonce()}.${den.keys.publicKey}`;
-const offeredTo = (den: TestDen) =>
-  den.greetings.map((one) => one.type === "join" && one.peripheryKey);
 
-test("joins over an installation from before, with new keys for everything", async () => {
+test("joins over an installation from before, with new keys", async () => {
   const old = newDen();
   expect(await join(old.url, newCommand(old), options)).toBe(0);
   const before = running!;
@@ -85,25 +59,16 @@ test("joins over an installation from before, with new keys for everything", asy
   expect(after.keys.publicKey).toBe(den.machines["home-server"]!);
   expect(after.keys).not.toEqual(before.keys);
   expect(after.given).toBe(den.url);
-  expect(events).toEqual([
-    "use key",
-    "start home-server",
-    "use key",
-    "start home-server",
-  ]);
 
   // The same command again makes nothing new.
   expect(await join(den.url, command, options)).toBe(0);
   expect(running!.keys).toEqual(after.keys);
-  expect(offeredTo(old)).toEqual(["PeripheryKey1"]);
-  expect(offeredTo(den)).toEqual(["PeripheryKey2", "PeripheryKey2"]);
 });
 
 test("what was here before goes on when joining fails", async () => {
   const old = newDen();
   await join(old.url, newCommand(old), options);
   const before = running!;
-  events = [];
 
   const refusing = newDen({ refuse: "This key was used already." });
   await expect(
@@ -115,7 +80,6 @@ test("what was here before goes on when joining fails", async () => {
   ).rejects.toThrow();
   expect(store.read()).toEqual(before);
   expect(running).toEqual(before);
-  expect(events).toEqual([]);
 
   // The den has accepted it, but the disk is full.
   const save = spyOn(store, "save").mockImplementation(() => {
@@ -129,52 +93,9 @@ test("what was here before goes on when joining fails", async () => {
   expect(running).toEqual(before);
 });
 
-test("tells the den before it joins that apps can't run, and gets them later", async () => {
-  const log = spyOn(console, "log").mockImplementation(() => {});
-  const problem = "Docker isn't installed.";
-  options.periphery.problem = async () => problem;
-  const name = "Home server";
-  const without = newDen({
-    joined: { type: "joined", name, problem: "It said that it can't." },
-  });
-  expect(await join(without.url, newCommand(without), options)).toBe(0);
-  expect(without.greetings[0]).not.toHaveProperty("peripheryKey");
-  const said = log.mock.calls.flat().filter((line) => /apps/i.test(line));
-  expect(said).toEqual([`Apps can't run here. ${problem}`]);
-  expect(events).toEqual([]);
-
-  options.periphery.problem = async () => undefined;
+test("says when the service doesn't connect", async () => {
+  options.service.isConnected = async () => false;
   const den = newDen();
-  expect(await join(den.url, newCommand(den), options)).toBe(0);
-  expect(offeredTo(den)).toEqual(["PeripheryKey2"]);
-  expect(events).toEqual(["use key", "start home-server"]);
-});
-
-test("without access, only the Periphery of another machine goes", async () => {
-  const name = "Home server";
-  const den = newDen({
-    joined: { type: "joined", name, problem: "Komodo doesn't answer." },
-  });
-  expect(await join(den.url, newCommand(den), options)).toBe(0);
-  await join(den.url, newCommand(den), options);
-  expect(events).toEqual([]);
-
-  // This one is a copy of another machine.
-  store.save({ ...store.read()!, machineId: "original" });
-  await join(den.url, newCommand(den), options);
-  expect(events).toEqual(["remove"]);
-
-  // The den says nothing about apps when they run there without its help.
-  const listed = newDen({ joined: { type: "joined", name } });
-  await join(listed.url, newCommand(listed), options);
-  expect(events).toEqual(["remove"]);
-});
-
-test("still starts the service when Periphery doesn't start", async () => {
-  options.periphery.start = async () => {
-    throw new Error("No Docker");
-  };
-  const den = newDen();
-  expect(await join(den.url, newCommand(den), options)).toBe(3);
+  expect(await join(den.url, newCommand(den), options)).toBe(1);
   expect(running?.machineId).toBe("home-server");
 });

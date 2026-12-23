@@ -4,32 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkFolders, readSettings, SettingsError } from "./settings.ts";
 
-const machines = `
-[[machine]]
-name = "Home server"
-system = "truenas"
-komodo_server = "home"
-truenas = { url = "https://nas.example.com" }
-
-[[machine]]
-name = "Attic NAS"
-system = "truenas"
-komodo_server = "attic"
-truenas = { url = "https://attic.example.com" }
-`;
 const complete = {
   DEN_URL: "https://den.example.com",
   DEN_PASSWORD: "a long password",
   DEN_SESSION_KEY: "k".repeat(64),
-  KOMODO_URL: "http://komodo:9120",
-  KOMODO_KEY: "key",
-  KOMODO_SECRET: "secret",
-  TRUENAS_KEY: "shared",
 };
 
-function mistakesIn(environment: Record<string, string>, file = machines) {
+function mistakesIn(environment: Record<string, string>) {
   try {
-    readSettings(environment, () => file);
+    readSettings(environment);
   } catch (error) {
     if (error instanceof SettingsError) return error.mistakes;
     throw error;
@@ -37,35 +20,30 @@ function mistakesIn(environment: Record<string, string>, file = machines) {
   return [];
 }
 
-test("a machine's own TrueNAS key wins over the shared one", () => {
-  const settings = readSettings(
-    { ...complete, TRUENAS_KEY_HOME_SERVER: "own" },
-    () => machines,
-  );
-  expect(settings.trueNasKeys.get("home-server")).toBe("own");
-  expect(settings.trueNasKeys.get("attic-nas")).toBe("shared");
+test("a den needs no more than an address, a password and a key", () => {
+  const settings = readSettings(complete);
   expect(settings.port).toBe(4400);
   expect(settings.sample).toBeUndefined();
+  expect(settings.github).toBeUndefined();
+  expect(settings.ntfy).toBeUndefined();
 });
 
 test("secrets can come from a file, and the environment wins over it", () => {
   const { DEN_PASSWORD: _, ...rest } = complete;
   const files: Record<string, string> = {
-    "/secrets": "DEN_PASSWORD=pass=word 'with' $signs\nKOMODO_KEY=other\n",
-    "/config/machines.toml": machines,
+    "/secrets": `DEN_PASSWORD=pass=word 'with' $signs\nDEN_SESSION_KEY=${"o".repeat(64)}\n`,
   };
   const settings = readSettings(
     { ...rest, DEN_SECRETS: "/secrets" },
     (path) => files[path]!,
   );
   expect(settings.password).toBe("pass=word 'with' $signs");
-  expect(settings.komodo?.key).toBe("key");
+  expect(settings.sessionKey).toBe(complete.DEN_SESSION_KEY);
 });
 
 test("a file with secrets that can't be read is a mistake", () => {
-  const read = (path: string) => {
-    if (path === "/secrets") throw new Error("EACCES");
-    return machines;
+  const read = () => {
+    throw new Error("EACCES");
   };
   expect(() =>
     readSettings({ ...complete, DEN_SECRETS: "/secrets" }, read),
@@ -77,22 +55,19 @@ test("every mistake is listed at once, with the name of its variable", () => {
     DEN_URL: "den.example.com",
     DEN_PASSWORD: "short",
     DEN_SESSION_KEY: "short",
-    KOMODO_KEY: "key",
+    GITHUB_REPO: "https://github.com/example/homelab",
     NTFY_URL: "https://ntfy.example.com",
-    TRUENAS_KEY_HOME_SERVER: "own",
   });
   const names = mistakes.map((mistake) => mistake.split(" ")[0]!);
   expect(names).toEqual([
     "DEN_URL",
     "DEN_PASSWORD",
     "DEN_SESSION_KEY",
-    "KOMODO_URL",
-    "KOMODO_SECRET",
-    "TRUENAS_KEY",
     "NTFY_TOKEN",
     "NTFY_TOPICS",
+    "GITHUB_REPO",
+    "GITHUB_TOKEN",
   ]);
-  expect(mistakes[5]).toContain("TRUENAS_KEY_ATTIC_NAS");
 });
 
 test("the den needs https, except on the computer that it runs on", () => {
@@ -115,31 +90,19 @@ test("the den needs https, except on the computer that it runs on", () => {
   }
 });
 
-test("a mistake in the machine list names the file", () => {
-  const [mistake] = mistakesIn(complete, "[[machine]]");
-  expect(mistake).toContain("/config/machines.toml");
-  expect(mistake).toContain("name is missing");
-});
-
-test("the token for GitHub and its repository only make sense together", () => {
-  const github = `${machines}\n[github]\nrepo = "example/homelab"\n`;
-  const environment = { ...complete, GITHUB_TOKEN: "token" };
-  expect(readSettings(environment, () => github).github).toEqual({
+test("the bot on GitHub is Renovate unless the settings name another", () => {
+  const environment = {
+    ...complete,
+    GITHUB_REPO: "example/homelab",
+    GITHUB_TOKEN: "token",
+  };
+  expect(readSettings(environment).github).toEqual({
     repo: "example/homelab",
     bot: "renovate[bot]",
     token: "token",
   });
-  expect(readSettings(complete, () => machines).github).toBeUndefined();
-  expect(mistakesIn(complete, github)).toEqual([
-    expect.stringContaining("GITHUB_TOKEN is missing"),
-  ]);
-  expect(mistakesIn(environment)).toEqual([
-    expect.stringContaining("no [github]"),
-  ]);
-  const address = github.replace("example/homelab", "https://github.com/a/b");
-  expect(mistakesIn(environment, address)).toEqual([
-    expect.stringContaining('"owner/name"'),
-  ]);
+  const { github } = readSettings({ ...environment, GITHUB_BOT: "robot" });
+  expect(github?.bot).toBe("robot");
 });
 
 test("only development gets the sample system and its simple password by itself", () => {
@@ -151,44 +114,25 @@ test("only development gets the sample system and its simple password by itself"
   expect(mistakes.join()).toContain("DEN_PASSWORD");
 });
 
-test("the keys for `bun run deploy` in .env don't stop development", () => {
-  const { KOMODO_URL, KOMODO_KEY, KOMODO_SECRET } = complete;
-  const keys = { KOMODO_URL, KOMODO_KEY, KOMODO_SECRET };
-  const development = { ...keys, NODE_ENV: "development" };
-  expect(readSettings(development).sample).toBe("homelab");
-  const real = { ...complete, NODE_ENV: "development" };
-  expect(readSettings(real, () => machines).sample).toBeUndefined();
+test("development with an address of its own is a real den", () => {
+  const real = readSettings({ ...complete, NODE_ENV: "development" });
+  expect(real.sample).toBeUndefined();
 });
 
 test("the sample system keeps its data apart from a real homelab", () => {
-  const real = readSettings(complete, () => machines);
+  const real = readSettings(complete);
   const sample = readSettings({ ...complete, SAMPLE: "homelab" });
   expect(real.dataFolder).toBe("/data");
   expect(sample.dataFolder).toBe("/data/sample");
 });
 
-test("a machine list that can't be read says what is in the way", () => {
-  const mistake = (code: string) => {
-    try {
-      readSettings(complete, () => {
-        throw Object.assign(new Error(), { code });
-      });
-    } catch (error) {
-      return (error as SettingsError).mistakes[0];
-    }
-  };
-  expect(mistake("ENOENT")).toContain("Put your machine list there");
-  expect(mistake("EACCES")).toContain("chmod a+r");
-  expect(mistake("EISDIR")).toContain("is a folder");
-});
-
 test("a data folder that can't be used stops the start with a sentence", () => {
   const folder = mkdtempSync(join(tmpdir(), "snakeden-"));
-  checkFolders({ dataFolder: join(folder, "new"), machines: [] });
+  checkFolders({ dataFolder: join(folder, "new") });
   // Even root can't make a folder below a file.
   writeFileSync(join(folder, "file"), "");
   const dataFolder = join(folder, "file", "data");
-  expect(() => checkFolders({ dataFolder, machines: [] })).toThrow(
+  expect(() => checkFolders({ dataFolder })).toThrow(
     `DEN_DATA points to ${dataFolder}`,
   );
   rmSync(folder, { recursive: true });
@@ -203,7 +147,7 @@ test.skipIf(process.getuid?.() === 0)(
       writeFileSync(join(folder, name), "");
       chmodSync(join(folder, name), mode);
     };
-    const check = () => checkFolders({ dataFolder: folder, machines: [] });
+    const check = () => checkFolders({ dataFolder: folder });
     file("snakeden.sqlite", 0o600);
     file("snakeden.sqlite.old", 0o400);
     file("notes.txt", 0o400);

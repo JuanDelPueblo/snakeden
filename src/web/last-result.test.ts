@@ -23,7 +23,7 @@ const run = (
 
 test("the newer of a run from here and any other run counts", () => {
   const worked = { ...backup, lastRun: { at: at(3), succeeded: true } };
-  // Komodo couldn't be reached, so it doesn't know about this run.
+  // The other system couldn't be reached, so it doesn't know about this run.
   expect(lastResult(worked, [run("failed", at(4), "No answer.")])).toEqual({
     at: at(4),
     succeeded: false,

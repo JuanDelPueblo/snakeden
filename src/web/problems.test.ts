@@ -20,7 +20,7 @@ const app = (machineId: string, name: string, state: App["state"]): App => ({
 });
 const alert = (id: string, more: Partial<Alert> = {}): Alert => ({
   id,
-  source: "komodo",
+  source: "sample-apps",
   level: "warning",
   title: id,
   since: "2026-05-02T00:00:00.000Z",
@@ -49,16 +49,9 @@ test("an offline machine is one problem, whatever follows from it", () => {
       app("cloud", "three", "partial"),
     ],
     pools: [pool({})],
-    alerts: [
-      alert("one is down", { machineId: "home", appId: "home/one" }),
-      alert("couldn't load the apps", {
-        machineId: "home",
-        offline: true,
-        level: "critical",
-      }),
-    ],
+    alerts: [alert("one is down", { machineId: "home", appId: "home/one" })],
     connections: [
-      { id: "truenas:home", name: "Storage", state: "failed" as const },
+      { id: "agent:home", name: "Storage", state: "failed" as const },
     ],
   };
   expect(titles(state)).toEqual([
@@ -73,9 +66,8 @@ test("a disk that failed before its machine went offline isn't forgotten", () =>
   const home = { machineId: "home", level: "critical" } as const;
   expect(
     titles({
-      machines: [machine("home", false)],
+      machines: [{ ...machine("home", false), offlineSince: at(3) }],
       alerts: [
-        alert("offline", { ...home, offline: true, since: at(3) }),
         alert("disk failed", { ...home, isAboutStorage: true, since: at(1) }),
         // A machine that is off isn't busy.
         alert("very busy", { ...home, since: at(1) }),
@@ -110,7 +102,7 @@ test("what nobody sent an alert for is still a problem", () => {
   expect(
     titles({
       machines: [machine("home", true)],
-      connections: [{ id: "komodo", name: "Apps", state: "failed" }],
+      connections: [{ id: "sample-apps", name: "Apps", state: "failed" }],
       pools: [pool({ toleratesFailures: 0 })],
       automations: [
         {
@@ -130,7 +122,7 @@ test("what nobody sent an alert for is still a problem", () => {
 
 test("storage is outdated when nothing reads it, and only then", () => {
   const connection = {
-    id: "truenas:home",
+    id: "agent:home",
     name: "Storage",
     state: "failed" as const,
     answeredAt: "2026-05-01T00:00:00.000Z",
@@ -144,7 +136,7 @@ test("storage is outdated when nothing reads it, and only then", () => {
   ).toEqual({ reason: "offline", seenAt: connection.answeredAt });
 });
 
-test("a run that Komodo never heard of is a problem with its reason", () => {
+test("a run that never began is a problem with its reason", () => {
   const [found] = findProblems({
     automations: [{ id: "backup", name: "Back up", running: false }],
     operations: [
@@ -157,13 +149,13 @@ test("a run that Komodo never heard of is a problem with its reason", () => {
         steps: [],
         startedAt: "2026-05-01T00:00:00.000Z",
         finishedAt: "2026-05-01T00:01:00.000Z",
-        problem: "Komodo doesn't answer.",
+        problem: "Home server doesn't answer.",
       },
     ],
   });
   expect(found).toMatchObject({
     title: 'Automation "Back up" failed',
-    text: "Komodo doesn't answer.",
+    text: "Home server doesn't answer.",
   });
 });
 
@@ -234,25 +226,20 @@ test("a machine that someone restarts isn't a problem, and neither is what follo
   const back = {
     ...state,
     machines: [machine("home", true)],
-    alerts: [alert("no apps", { machineId: "home", offline: true })],
   };
   expect(titles({ ...back, operations: [restart] })).toEqual([]);
-  expect(titles(back)).toHaveLength(2);
-  // While Komodo is updated there, only its own silence is expected.
-  const update = { ...restart, action: "update-periphery" };
-  expect(titles({ ...back, operations: [update] })).toHaveLength(1);
+  expect(titles(back)).toEqual(["one isn't healthy"]);
 });
 
-test("a disk problem leads to the page that shows the disk", () => {
+test("a problem without a page of its own leads to its machine", () => {
   const alerts = [
     alert("failing", { machineId: "home", isAboutStorage: true }),
+    alert("strange", { machineId: "none" }),
   ];
-  const system = { name: "", bootId: "", disks: [], fileSystems: [] };
-  const hrefs = (one: Machine) =>
-    findProblems({ alerts, machines: [one] }).map(({ href }) => href);
-  expect(hrefs(machine("home", true))).toEqual(["/storage"]);
-  expect(hrefs({ ...machine("home", true), system })).toEqual([
+  const found = findProblems({ alerts, machines: [machine("home", true)] });
+  expect(found.map(({ href }) => href)).toEqual([
     "/machines/home",
+    "/activity",
   ]);
 });
 

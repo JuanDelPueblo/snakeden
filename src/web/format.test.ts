@@ -78,7 +78,7 @@ test("a schedule shows its time like the rest of the page", () => {
 test("a schedule by the clock of a server elsewhere is told by the clock here", () => {
   const at = (time: string) => formatTime(`2000-01-01T${time}`);
   const inPuertoRico = -4 * 60;
-  // Komodo runs on UTC.
+  // Schedules run on UTC.
   const show = (schedule: string, next: string, offset = inPuertoRico) =>
     formatSchedule(schedule, next, offset);
   expect(show("Every day at 04:00", "2026-12-23T04:00:00Z")).toBe(

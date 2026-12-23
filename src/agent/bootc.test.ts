@@ -13,7 +13,6 @@ import { parse } from "yaml";
 import { bootcUpdater } from "./bootc.ts";
 import { LastLook } from "./last-look.ts";
 import type { Run } from "./run.ts";
-import { chooseUpdater } from "./updater.ts";
 
 const recorded = (name: string) =>
   readFileSync(join(import.meta.dir, "fixtures/bootc", name), "utf8");
@@ -21,7 +20,6 @@ const recorded = (name: string) =>
 const upstream = (name: string) => parse(recorded(`spec-${name}.yaml`));
 const real = JSON.parse(recorded("booted.json"));
 
-const source = "10.0.2.2:5000/snakeden-os:stable";
 const first = real.status.booted;
 /** An entry like the real one, with another image. */
 const entry = (letter: string, version: string, more = {}) => ({
@@ -88,44 +86,35 @@ function machine({
   };
 }
 
-test("an update is one item, with the versions or the digests", async () => {
+test("an update has the versions or the digests", async () => {
   const now = host({});
   const { updater } = machine({ now, check: realCheck });
-  expect(await updater.findUpdates(false)).toMatchObject({
-    count: 0,
-    checkedAt: undefined,
-  });
+  expect(await updater.findUpdates(false)).toEqual({});
   const found = await updater.findUpdates(true);
-  expect(found).toMatchObject({
+  expect(found.available).toEqual({
     id: newId,
-    count: 1,
-    securityCount: 0,
-    items: [{ name: source, from: "10.3.20261215.0", to: "10.3.20261222.0" }],
+    from: "10.3.20261215.0",
+    to: "10.3.20261222.0",
   });
   // Without asking again, also after a restart of the service.
   expect(await machine({ now }).updater.findUpdates(false)).toEqual(found);
   // It was withdrawn, but the status of bootc still has it.
   const gone = machine({ now: JSON.parse(recorded("update-available.json")) });
-  expect(await gone.updater.findUpdates(true)).toMatchObject({
-    id: "none",
-    count: 0,
-  });
+  expect((await gone.updater.findUpdates(true)).available).toBeUndefined();
 
   const same = machine({ now, check: available("b", "10.3.20261215.0") });
-  expect((await same.updater.findUpdates(true)).items).toEqual([
-    { name: source, from: "48e5297b480d", to: "b".repeat(12) },
-  ]);
+  expect((await same.updater.findUpdates(true)).available).toMatchObject({
+    from: "48e5297b480d",
+    to: "b".repeat(12),
+  });
 });
 
 test("an update that something else on the machine found counts", async () => {
   const { updater } = machine({ now: upstream("booted-with-update") });
-  expect((await updater.findUpdates(false)).items).toEqual([
-    {
-      name: "quay.io/centos-bootc/centos-bootc:stream9",
-      from: "stream9.20240807.0",
-      to: "stream9.20240901.0",
-    },
-  ]);
+  expect((await updater.findUpdates(false)).available).toMatchObject({
+    from: "stream9.20240807.0",
+    to: "stream9.20240901.0",
+  });
 });
 
 test("a prepared image isn't an update anymore but needs a restart", async () => {
@@ -133,12 +122,12 @@ test("a prepared image isn't an update anymore but needs a restart", async () =>
   const at = new Date("2026-12-21T03:00:00Z");
   put("run/ostree/staged-deployment", at);
   const { updater } = machine({ now });
-  expect((await updater.findUpdates(true)).count).toBe(0);
+  expect((await updater.findUpdates(true)).available).toBeUndefined();
   expect(await updater.restartNeededSince()).toBe(at.toISOString());
 
   // The next restart doesn't use this one.
   const kept = machine({ now: upstream("staged-download-only") });
-  expect((await kept.updater.findUpdates(true)).count).toBe(1);
+  expect((await kept.updater.findUpdates(true)).available).toBeDefined();
   expect(await kept.updater.restartNeededSince()).toBeUndefined();
 
   // bootc leaves this file when a change is taken back.
@@ -157,12 +146,18 @@ test("installs only what was seen, and never restarts", async () => {
     "bootc upgrade --check",
     "bootc upgrade --quiet",
   ]);
-  expect(good.steps).toEqual(["Looking for updates", "Downloading 1 update"]);
-  expect((await good.updater.findUpdates(false)).count).toBe(0);
+  expect(good.steps).toEqual([
+    "Looking for updates",
+    "Downloading the new version",
+  ]);
+  expect((await good.updater.findUpdates(false)).available).toBeUndefined();
+  await expect(good.updater.install(newId, good.step)).rejects.toThrow(
+    "This update isn't waiting anymore.",
+  );
 
   const other = machine({ now, next, check: available("c", "3") });
   await expect(other.updater.install(newId, other.step)).rejects.toThrow(
-    /^There are other updates by now\. Look at them and try again\.$/,
+    "There is another update by now. Look at it and try again.",
   );
   expect(other.commands).toEqual(["bootc upgrade --check"]);
 
@@ -191,7 +186,7 @@ test.each([
   ],
 ])("a failed look says what to do: %s", async (error, problem) => {
   const { updater, step } = machine({ now: host({}), error });
-  expect(await updater.findUpdates(true)).toMatchObject({ count: 0, problem });
+  expect(await updater.findUpdates(true)).toEqual({ problem });
   await expect(updater.install("none", step)).rejects.toThrow(problem);
 });
 
@@ -206,23 +201,23 @@ test("goes back once, even when it's asked twice", async () => {
   const now = host({ booted: second, rollback: first });
   const next = host({ booted: second, rollback: first, rollbackQueued: true });
   const { updater, commands, step } = machine({ now, next });
-  const before = await updater.previous!();
+  const before = await updater.previous();
   expect(before).toEqual({
     id: first.image.imageDigest.slice("sha256:".length),
     name: "10.3.20261215.0",
   });
-  await expect(updater.goBack!("b".repeat(64), step)).rejects.toThrow(
+  await expect(updater.goBack("b".repeat(64), step)).rejects.toThrow(
     "The previous system is another one by now.",
   );
-  await updater.goBack!(before!.id, step);
+  await updater.goBack(before!.id, step);
   // Another "bootc rollback" would take the first one back.
-  await updater.goBack!(before!.id, step);
+  await updater.goBack(before!.id, step);
   expect(commands).toEqual(["bootc rollback"]);
 
   const at = new Date("2026-12-21T03:00:00Z");
   put("run/reboot-required", at);
   expect(await updater.restartNeededSince()).toBe(at.toISOString());
-  expect(await updater.previous!()).toBeUndefined();
+  expect(await updater.previous()).toBeUndefined();
 });
 
 test("a system that was changed by hand says so", async () => {
@@ -238,33 +233,7 @@ test("a system that was changed by hand says so", async () => {
   // This one has never come from an image at all.
   const old = machine({ now: upstream("rfe-ostree-deployment") });
   expect((await old.updater.findUpdates(true)).problem).toBeString();
-  expect(await old.updater.previous!()).toBeUndefined();
-});
-
-test("the machine decides how it's updated", async () => {
-  const choose = (run: Run, packages = join(root, "none")) =>
-    chooseUpdater(run, packages).then(({ kind }) => kind);
-  const says =
-    (out: string): Run =>
-    async () => ({ code: 0, out, error: "" });
-  expect(await choose(says(recorded("booted.json")))).toBe("image");
-  // The real answer in a container.
-  expect(await choose(says(recorded("not-booted.json")))).toBe("packages");
-  const missing: Run = () =>
-    Promise.reject(Object.assign(new Error("spawn"), { code: "ENOENT" }));
-  expect(await choose(missing)).toBe("packages");
-  const broken: Run = async () => ({ code: 1, out: "", error: "busy" });
-  await expect(choose(broken)).rejects.toThrow("busy");
-  put("dpkg", new Date());
-  expect(await choose(broken, join(root, "dpkg"))).toBe("packages");
-  // An image has that file too. Taking it for packages would last until the next start.
-  put("ostree-booted", new Date());
-  const mark = join(root, "ostree-booted");
-  for (const run of [broken, missing, says(recorded("not-booted.json"))]) {
-    await expect(
-      chooseUpdater(run, join(root, "dpkg"), mark),
-    ).rejects.toThrow();
-  }
+  expect(await old.updater.previous()).toBeUndefined();
 });
 
 function put(path: string, at: Date) {

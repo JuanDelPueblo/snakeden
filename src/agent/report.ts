@@ -9,12 +9,11 @@ import { type FileSystemsOptions, readFileSystems } from "./file-systems.ts";
 import { parseReport, type Report } from "./protocol.ts";
 import { type Run, run as runProgram } from "./run.ts";
 import type { SystemUpdater } from "./system.ts";
-import { isImage } from "./updater.ts";
 import { createPools, type PoolsOptions } from "./zfs.ts";
 
 export type MachineReport = Omit<
   Report,
-  "helperVersion" | "architecture" | "jobs"
+  "agentVersion" | "architecture" | "jobs"
 >;
 
 export type ReporterOptions = {
@@ -35,8 +34,7 @@ const largestReport = 400 * 1024;
  * Keep one for as long as the process runs, because it remembers what the disks said.
  */
 export function createReporter(
-  /** Asked for each report, because it may fail now and not the next time. */
-  findUpdater: () => Promise<SystemUpdater>,
+  updater: SystemUpdater,
   options: ReporterOptions = {},
 ) {
   const {
@@ -96,20 +94,17 @@ export function createReporter(
   }
 
   async function readSystem(findUpdates: boolean) {
-    const updater = await part("how the system is updated", findUpdater);
-    if (!updater)
-      return { systemKind: isImage() ? "image" : "packages" } as const;
     const [updates, restartNeededSince, previous] = await Promise.all([
       part(
         "the updates",
         () => updater.findUpdates(findUpdates),
-        // Asking the servers for updates takes as long as they need.
+        // Asking the server for updates takes as long as it needs.
         findUpdates ? 15 * 60_000 : patienceMs,
       ),
       part("whether a restart is needed", () => updater.restartNeededSince()),
-      part("the system before", async () => updater.previous?.()),
+      part("the system before", async () => updater.previous()),
     ]);
-    return { systemKind: updater.kind, updates, restartNeededSince, previous };
+    return { updates, restartNeededSince, previous };
   }
 
   return {
@@ -172,14 +167,14 @@ export function fit(report: MachineReport): MachineReport {
   function check(part: Partial<MachineReport>): MachineReport | undefined {
     try {
       const {
-        helperVersion: _,
+        agentVersion: _,
         architecture: __,
         jobs: ___,
         ...checked
       } = parseReport({
         ...base,
         ...part,
-        helperVersion: 1,
+        agentVersion: 1,
         architecture: "x64",
         jobs: [],
       });
@@ -209,9 +204,6 @@ export function fit(report: MachineReport): MachineReport {
   // Only a machine with thousands of folders in dozens of pools gets here. The disks matter more.
   if (sizeOf(fitting) > largestReport) {
     fitting.pools = fitting.pools.map((pool) => ({ ...pool, contents: [] }));
-    if (fitting.updates) {
-      fitting.updates.items = fitting.updates.items.slice(0, 20);
-    }
   }
   while (sizeOf(fitting) > largestReport && fitting.pools.length > 0) {
     fitting.pools.pop();
@@ -237,7 +229,7 @@ const longest: Record<string, number> = {
 function clip(value: unknown, key = "", parent = ""): unknown {
   if (typeof value === "string") {
     const text = value.toWellFormed().replace(/[\p{Cc}\p{Cf}]/gu, "");
-    const isLong = key === "name" && /^(items|previous)$/.test(parent);
+    const isLong = key === "name" && parent === "previous";
     return text.slice(0, isLong ? 200 : (longest[key] ?? 500)).toWellFormed();
   }
   if (typeof value === "number") {

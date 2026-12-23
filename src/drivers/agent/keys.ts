@@ -20,13 +20,13 @@ const startOver = "new";
 
 /**
  * Reads the pair that proves to machines that they talk to this den, or makes it for the first machine.
- * Every helper is tied to it, so a missing or broken file is a `Problem` for as long as a machine needs it.
+ * Every agent is tied to it, so a missing or broken file is a `Problem` for as long as a machine needs it.
  */
 export function denKeys(
   folder: string,
   store: Pick<MachineStore, "hasKeys" | "dropKeys">,
 ): KeyPair {
-  const path = join(folder, "helper-key.json");
+  const path = join(folder, "den-key.json");
   let text = read(path);
   if (text?.trim() === startOver) {
     // In this order, a den that stops in between does both once more.
@@ -51,7 +51,7 @@ export function denKeys(
     !isKeyPair({ publicKey, privateKey })
   ) {
     throw new Problem(
-      `SnakeDen's file helper-key.json is ${text === undefined ? "missing" : "damaged"}. Restore it from a backup. If there is none, write the word "${startOver}" into it and set up every machine again.`,
+      `SnakeDen's file den-key.json is ${text === undefined ? "missing" : "damaged"}. Restore it from a backup. If there is none, write the word "${startOver}" into it and set up every machine again.`,
       503,
     );
   }
@@ -72,7 +72,7 @@ function read(path: string): string | undefined {
 
 /** The file gets its name only when it's complete and on the disk, where a power cut can't undo it. */
 function writePair(folder: string, place: (draft: string) => void): void {
-  const draft = join(folder, `helper-key.${process.pid}.tmp`);
+  const draft = join(folder, `den-key.${process.pid}.tmp`);
   rmSync(draft, { force: true });
   try {
     writeFileSync(draft, `${JSON.stringify(newKeyPair())}\n`, {

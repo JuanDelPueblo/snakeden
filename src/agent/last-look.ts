@@ -2,13 +2,13 @@ import { join } from "node:path";
 import { date, object, optional, type Shape, text } from "./shape.ts";
 import { dataFolder, readJson, writeSafely } from "./store.ts";
 
-/** What the last look for updates found out. Neither apt nor bootc remembers it reliably. */
+/** What the last look for updates found out. bootc doesn't remember it reliably. */
 const parseLook = object({
   /** When a look last succeeded. */
   checkedAt: optional(date),
   /** Why the last one failed. */
   problem: optional(text(500)),
-  /** Only for a system image: what its source has, unless it's what this machine has too. */
+  /** What the source of the system has, unless it's what this machine has too. */
   offered: optional(
     object({ image: text(500), digest: text(200), version: optional(text()) }),
   ),

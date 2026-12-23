@@ -25,7 +25,7 @@ import {
   text,
   whole,
 } from "./shape.ts";
-import { HelperProblem } from "./system.ts";
+import { AgentProblem } from "./system.ts";
 
 export const dataFolder = "/var/lib/snakeden";
 const keptJobs = 20;
@@ -72,7 +72,7 @@ export class Store {
       readJson(this.statePath, parseState) ??
       readJson(this.copyPath, parseState);
     if (!state && (existsSync(this.statePath) || existsSync(this.copyPath))) {
-      throw new HelperProblem(
+      throw new AgentProblem(
         `The keys in ${this.statePath} are damaged. Add this machine again in SnakeDen, and run the new command here.`,
       );
     }
@@ -96,11 +96,6 @@ export class Store {
     }
   }
 
-  /** Whether this one-time key was used here before, so that everything made for it is used again. */
-  isKnown(oneTimeKey: string): boolean {
-    return this.pending()?.keyHash === hashOf(oneTimeKey);
-  }
-
   /**
    * The keys to join with. They are on the disk before the one-time key is used, so the same command works
    * again when the den's answer got lost.
@@ -110,18 +105,14 @@ export class Store {
     mkdirSync(this.folder, { recursive: true });
     chmodSync(this.folder, 0o700);
     const keyHash = hashOf(oneTimeKey);
-    const pending = this.pending();
+    const pending = readJson(
+      this.pendingPath,
+      object({ keyHash: text(64), keys: keyPair }),
+    );
     if (pending?.keyHash === keyHash) return pending.keys;
     const keys = newKeyPair();
     writeSafely(this.pendingPath, JSON.stringify({ keyHash, keys }));
     return keys;
-  }
-
-  private pending() {
-    return readJson(
-      this.pendingPath,
-      object({ keyHash: text(64), keys: keyPair }),
-    );
   }
 
   /** Deletes the keys and the jobs, and the folder when nobody else has something in it. */

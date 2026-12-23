@@ -1,20 +1,18 @@
 import { sleep } from "./connection.ts";
 import type { Job, Request, RequestKind, SignedRelease } from "./protocol.ts";
 import type { JobStore } from "./store.ts";
-import { HelperProblem, type Step, type SystemUpdater } from "./system.ts";
+import { AgentProblem, type Step, type SystemUpdater } from "./system.ts";
 
 /** What the requests need from the machine. */
 export type Machine = {
   bootId: string;
-  updater(): Promise<SystemUpdater>;
+  updater: SystemUpdater;
   /** Sends the den a new report. */
   report(findUpdates: boolean): Promise<void>;
   /** Only a disk that this machine has reported itself. */
   testDisk(disk: string, length: "short" | "long"): Promise<void>;
   restart(): Promise<void>;
   replaceProgram(program: SignedRelease, step: Step): Promise<void>;
-  updatePeriphery(step: Step): Promise<void>;
-  removePeriphery(): Promise<void>;
   /** Removes the rest of what `join` has set up: the service, the program and the keys. */
   leave(): Promise<void>;
 };
@@ -53,48 +51,27 @@ const handlers: { [K in RequestKind]: Handler<K> } = {
     how: "quick",
     async run({ bootId }, machine) {
       if (bootId !== machine.bootId) {
-        throw new HelperProblem("This machine has already restarted.");
+        throw new AgentProblem("This machine has already restarted.");
       }
       return () => machine.restart();
     },
   },
-  "install-updates": {
+  "install-update": {
     how: "job",
-    async run({ seen }, machine, step) {
-      await (await machine.updater()).install(seen, step);
-    },
+    run: ({ seen }, { updater }, step) => updater.install(seen, step),
   },
   "go-back": {
     how: "job",
-    async run({ seen }, machine, step) {
-      const updater = await machine.updater();
-      if (!updater.goBack) {
-        throw new HelperProblem(
-          "This machine can't go back to an earlier version.",
-        );
-      }
-      await updater.goBack(seen, step);
-    },
+    run: ({ seen }, { updater }, step) => updater.goBack(seen, step),
   },
-  "update-helper": {
+  "update-agent": {
     how: "job",
     run: ({ program }, machine, step) => machine.replaceProgram(program, step),
   },
-  "update-periphery": {
-    how: "job",
-    run: (_, machine, step) => machine.updatePeriphery(step),
-  },
   leave: {
     how: "job",
-    async run(_, machine, step) {
-      // This can fail, so the den has to hear about it.
-      step("Stopping what runs the apps");
-      await machine.removePeriphery();
-      return () => machine.leave();
-    },
+    run: async (_, machine) => () => machine.leave(),
   },
-  // The request that updates Traefik and Komodo gets its function here, as a "job". Its versions must come
-  // from a signed or fixed list and not from the den, or the den could run any image.
 };
 
 const handlerOf = (request: Request) =>
@@ -314,7 +291,7 @@ export async function runJob(
 }
 
 function problemOf(error: unknown): string {
-  if (error instanceof HelperProblem) return error.message;
+  if (error instanceof AgentProblem) return error.message;
   console.error(error);
   return "Something unexpected went wrong. The log of the machine has the details.";
 }

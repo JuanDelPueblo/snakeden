@@ -3,15 +3,12 @@ import type { Machine } from "@/core/types.ts";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { formatDate } from "@/web/format.ts";
 import { useRunningOperation } from "@/web/live.ts";
-import type { FoundProblem } from "@/web/problems.ts";
 
 /** Whether a machine is on, and since when. */
 export function MachineSummary({
-  machine: { id, online, startedAt },
-  problems,
+  machine: { id, online, startedAt, offlineSince },
 }: {
   machine: Machine;
-  problems: FoundProblem[];
 }) {
   const operation = useRunningOperation(id);
   if (operation?.target.kind === "machine" && operation.action === "restart") {
@@ -19,13 +16,13 @@ export function MachineSummary({
   }
   if (online === null) return "Not known yet";
   if (!online) {
-    const since = problems.find((one) => one.id === offlineProblem(id))?.since;
     return (
       <span className="inline-flex items-start gap-1.5 text-destructive">
         <CloudOffIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-        {since ? (
+        {offlineSince ? (
           <span>
-            Offline since {formatDate(since)} (<RelativeTime at={since} />)
+            Offline since {formatDate(offlineSince)} (
+            <RelativeTime at={offlineSince} />)
           </span>
         ) : (
           "Offline"

@@ -55,7 +55,7 @@ const possible = ({ usedBytes, totalBytes }: Pool["usage"]) => ({
 
 export function systemOf(
   report: Report,
-  extra: Pick<MachineSystem, "helperUpdate" | "problem">,
+  extra: Pick<MachineSystem, "agentUpdate" | "problem">,
 ): MachineSystem {
   const { bootId, fileSystems, updates, restartNeededSince, previous } = report;
   return {
@@ -65,7 +65,6 @@ export function systemOf(
     fileSystems,
     updates,
     restartNeededSince,
-    ...(report.systemKind === "image" && { isImage: true }),
     previous,
     ...extra,
   };

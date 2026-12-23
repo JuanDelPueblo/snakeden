@@ -124,8 +124,6 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByText("Serial number")).toBeVisible();
       await check(page, "an open disk");
       await page.goto("/machines/cloud-server");
-      await page.getByRole("button", { name: "What gets updated" }).click();
-      await check(page, "the list of system updates");
       await page.getByRole("button", { name: "Restart machine" }).click();
       await expect(page.getByRole("alertdialog")).toBeVisible();
       await check(page, "the question before a restart");

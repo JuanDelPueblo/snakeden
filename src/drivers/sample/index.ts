@@ -44,13 +44,10 @@ export function sampleHomelab(
   const homelab = buildHomelab(kind);
   const wait = (ms: number) => Bun.sleep(ms * pace);
   const machines = new MachineList(
-    homelab.machines.map(({ id, name, joined, canGetHelper }) => ({
+    homelab.machines.map(({ id, name, canSetUpAgain }) => ({
       id,
       name,
-      system: "debian",
-      komodoServer: id,
-      joined,
-      canGetHelper,
+      canSetUpAgain,
     })),
   );
   const apps = appsDriver(homelab, wait);

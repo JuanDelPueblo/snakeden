@@ -42,10 +42,8 @@ function den(options: Parameters<typeof startTestDen>[0] = {}): TestDen {
   return started;
 }
 
-const helperKeys = newKeyPair();
-const peripheryKey =
-  "MCowBQYDK2VuAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
-const machines = { "home-server": helperKeys.publicKey };
+const agentKeys = newKeyPair();
+const machines = { "home-server": agentKeys.publicKey };
 const connectTo = (
   { url, keys }: { url: string; keys: { publicKey: string } },
   greeting: Partial<Greeting> = {},
@@ -57,7 +55,7 @@ const connectTo = (
       kind: "connect",
       machineId: "home-server",
       run: newNonce(),
-      keys: helperKeys,
+      keys: agentKeys,
       denKey: keys.publicKey,
       ...greeting,
     } as Greeting,
@@ -69,10 +67,9 @@ const report = (): Report => ({
   now: new Date().toISOString(),
   bootId: "11111111-1111-4111-8111-111111111111",
   startedAt: "2026-01-01T00:00:00Z",
-  helperVersion: 1,
+  agentVersion: 1,
   architecture: "x64",
-  system: "Debian GNU/Linux 13 (trixie)",
-  systemKind: "packages",
+  system: "AlmaLinux 10.3",
   disks: [],
   fileSystems: [],
   pools: [],
@@ -83,12 +80,12 @@ function keep(
   state: Partial<State> & Pick<State, "denKey" | "given">,
   timing: Partial<Timing> = {},
 ) {
-  const folder = mkdtempSync(join(tmpdir(), "helper-line-"));
+  const folder = mkdtempSync(join(tmpdir(), "agent-line-"));
   const store = new Store(folder);
   store.save({
     addresses: [state.given],
     machineId: "home-server",
-    keys: helperKeys,
+    keys: agentKeys,
     ...state,
   });
   const requests: { id: string; request: Request; fresh: boolean }[] = [];
@@ -134,28 +131,19 @@ test("only takes addresses with TLS, except on the same machine", () => {
 });
 
 describe("the greeting", () => {
-  test("joins and hears what the den prepared", async () => {
-    const joined = { type: "joined", name: "Home server" } as const;
-    const home = den({ joined });
-    const key = newNonce();
-    const { promise, resolve } = Promise.withResolvers<unknown>();
-    const line = await connectTo(
-      home,
-      { kind: "join", key, peripheryKey },
-      resolve,
-    );
+  test("joins with its public key", async () => {
+    const home = den();
+    const line = await connectTo(home, { kind: "join", key: newNonce() });
     expect(line.machineId).toBe("home-server");
-    expect(await promise).toEqual(joined);
-    expect(home.machines["home-server"]).toBe(helperKeys.publicKey);
-    expect(home.greetings[0]).toMatchObject({ peripheryKey });
+    expect(home.machines["home-server"]).toBe(agentKeys.publicKey);
   });
 
   test("doesn't join a den with another key than the command says", async () => {
     const home = den();
     const other = { url: home.url, keys: newKeyPair() };
-    // This den checks what the helper signed, and so never even answers.
+    // This den checks what the agent signed, and so never even answers.
     await expect(
-      connectTo(other, { kind: "join", key: newNonce(), peripheryKey }),
+      connectTo(other, { kind: "join", key: newNonce() }),
     ).rejects.toThrow("closed the connection");
     // This one pretends to have the key of the command.
     const impostor = den({
@@ -164,7 +152,7 @@ describe("the greeting", () => {
     await expect(
       connectTo(
         { url: impostor.url, keys: impostor.keys },
-        { kind: "join", key: newNonce(), peripheryKey },
+        { kind: "join", key: newNonce() },
       ),
     ).rejects.toThrow("another key");
   });

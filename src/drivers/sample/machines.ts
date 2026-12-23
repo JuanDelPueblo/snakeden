@@ -9,7 +9,7 @@ import {
 } from "../../core/drivers.ts";
 import { isUp, type MachineCare } from "../../core/machine-care.ts";
 import { type MachineList, machineIdOf } from "../../core/machine-list.ts";
-import type { MachineSystem, SystemUpdates } from "../../core/types.ts";
+import type { MachineSystem } from "../../core/types.ts";
 import { type Homelab, type SampleSystem, setAppState } from "./homelab.ts";
 import type { Wait } from "./index.ts";
 
@@ -35,9 +35,9 @@ export function sampleCare(
   const running = new Map<string, { report: () => void; stop: () => void }>();
   /** The newest invitation for each machine. */
   const invited = new Map<string, string>();
-  /** Where another program was in the way once. It is gone at the next try. */
+  /** The apps that have stayed away after a restart once. */
   const hasFailed = new Set<string>();
-  /** What a machine with a system image starts with next time. */
+  /** The version that a machine starts with next time. */
   const nextStart = new Map<string, { id: string; name: string }>();
 
   function find(id: string) {
@@ -78,7 +78,7 @@ export function sampleCare(
 
   function join(id: string, name: string) {
     if (list.find(id)) {
-      list.update(id, { name, canGetHelper: undefined });
+      list.setCanSetUpAgain(id, false);
     } else {
       homelab.machines.push({
         id,
@@ -87,18 +87,9 @@ export function sampleCare(
         capabilities: ["apps"],
         cpuUse: 0.05,
         memory: { usedBytes: 1.4 * GiB, totalBytes: 16 * GiB },
-        disks: [
-          { name: "Disk", usage: { usedBytes: 6 * GB, totalBytes: 250 * GB } },
-        ],
         startedAt: new Date(Date.now() - 20 * minute).toISOString(),
       });
-      list.add({
-        id,
-        name,
-        system: "debian",
-        komodoServer: id,
-        joined: true,
-      });
+      list.add({ id, name });
     }
     homelab.systems.set(id, newSystem());
     publish();
@@ -122,7 +113,7 @@ export function sampleCare(
       for (const id of homelab.systems.keys()) follow(id, list.find(id)!.name);
     },
 
-    async invite(machine) {
+    invite(machine) {
       const known = "id" in machine ? list.find(machine.id) : undefined;
       const name = "id" in machine ? known!.name : machine.name;
       const id = known?.id ?? machineIdOf(name);
@@ -139,7 +130,7 @@ export function sampleCare(
         );
       const key = `${random()}.${random()}`;
       const den = "https://den.example.com";
-      const script = `${den}/helper/install.sh`;
+      const script = `${den}/agent/install.sh`;
       invited.set(id, key);
       void wait(6000).then(() => {
         if (invited.get(id) !== key || isStopping()) return;
@@ -149,7 +140,7 @@ export function sampleCare(
       return {
         machineId: id,
         name,
-        command: `(curl -fsSL ${script} || wget -qO- ${script}) | sh -s -- ${den} ${key}`,
+        command: `curl -fsSL ${script} | sh -s -- ${den} ${key}`,
         expiresAt: new Date(Date.now() + 30 * minute).toISOString(),
       };
     },
@@ -158,40 +149,27 @@ export function sampleCare(
       const { system } = find(id);
       await wait(1500);
       system.updates = {
-        ...(system.updates ?? noUpdates()),
+        available: system.updates?.available,
         checkedAt: now(),
-        problem: undefined,
       };
       running.get(id)?.report();
     },
 
-    async installUpdates(id, seen, progress) {
-      const { system, name } = find(id);
+    async installUpdate(id, seen, progress) {
+      const { system } = find(id);
       progress.step("Looking for updates");
       await wait(1000);
-      const { updates } = system;
-      if (updates?.id !== seen) {
+      const version = system.updates?.available;
+      if (version?.id !== seen) {
         throw new Problem(
-          "There are other updates by now. Look at them and try again.",
+          "There is another update by now. Look at it and try again.",
           409,
         );
       }
-      if (system.isImage) {
-        progress.step("Downloading the new version");
-        await wait(4000);
-        const [image] = updates.items;
-        nextStart.set(id, { id: image!.to!, name: image!.to! });
-      } else {
-        if (!hasFailed.has(id)) {
-          hasFailed.add(id);
-          throw new Problem(
-            `Another program is installing something on ${name}. Wait a few minutes and try again.`,
-          );
-        }
-        progress.step(`Installing ${updates.count} updates`);
-        await wait(4000);
-      }
-      system.updates = noUpdates();
+      progress.step("Downloading the new version");
+      await wait(4000);
+      nextStart.set(id, { id: version.id, name: version.to });
+      system.updates = { checkedAt: now() };
       system.restartNeededSince ??= now();
       running.get(id)?.report();
     },
@@ -278,10 +256,10 @@ export function sampleCare(
       running.get(id)?.report();
     },
 
-    async updateHelper(id, progress) {
+    async updateAgent(id, progress) {
       const { system } = find(id);
       await download(progress);
-      delete system.helperUpdate;
+      delete system.agentUpdate;
       running.get(id)?.report();
     },
 
@@ -293,11 +271,7 @@ export function sampleCare(
       takeOut(id);
     },
 
-    async expel(id) {
-      await wait(300);
-      takeOut(id);
-      return undefined;
-    },
+    expel: takeOut,
   };
 
   async function download(progress: Progress) {
@@ -322,20 +296,13 @@ function advanceTests(system: MachineSystem | undefined): void {
   }
 }
 
-const noUpdates = (): SystemUpdates => ({
-  id: "none",
-  checkedAt: now(),
-  count: 0,
-  securityCount: 0,
-  items: [],
-});
-
 /** What a machine has that has just joined. */
 function newSystem(): SampleSystem {
   return {
+    version: { id: "2026-12-04", name: "2026-12-04" },
     alerts: [],
     system: {
-      name: "Debian GNU/Linux 13 (trixie)",
+      name: "AlmaLinux 10.3",
       bootId: crypto.randomUUID(),
       disks: [
         {
@@ -355,19 +322,8 @@ function newSystem(): SampleSystem {
         { path: "/", usage: { usedBytes: 6 * GB, totalBytes: 250 * GB } },
       ],
       updates: {
-        id: "first",
         checkedAt: now(),
-        count: 2,
-        securityCount: 1,
-        items: [
-          {
-            name: "openssl",
-            from: "3.5.4-1~deb13u1",
-            to: "3.5.4-1~deb13u2",
-            security: true,
-          },
-          { name: "tzdata", from: "2026b-0+deb13u1", to: "2026c-0+deb13u1" },
-        ],
+        available: { id: "2026-12-18", from: "2026-12-04", to: "2026-12-18" },
       },
     },
   };

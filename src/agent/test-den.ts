@@ -1,11 +1,10 @@
 import type { ServerWebSocket } from "bun";
 import {
   type Connect,
-  type DenMessage,
-  type HelperMessage,
+  type AgentMessage,
   type Join,
   parseGreeting,
-  parseHelperMessage,
+  parseAgentMessage,
 } from "./protocol.ts";
 import {
   hashOf,
@@ -33,8 +32,6 @@ export function startTestDen(options: {
   welcome?: (message: Record<string, unknown>) => unknown;
   /** The key to sign with, when it isn't its own. */
   signWith?: KeyPair;
-  /** What it sends to a machine that has just joined. */
-  joined?: DenMessage;
   port?: number;
   silent?: boolean;
   tls?: Bun.TLSOptions;
@@ -42,7 +39,7 @@ export function startTestDen(options: {
   const keys = options.keys ?? newKeyPair();
   const machines = { ...options.machines };
   const greetings: (Join | Connect)[] = [];
-  const heard: HelperMessage[] = [];
+  const heard: AgentMessage[] = [];
   let line: { socket: ServerWebSocket<Data>; seal: Seal } | undefined;
   type Data = { nonce: string; seal?: Seal };
 
@@ -61,7 +58,7 @@ export function startTestDen(options: {
       message(socket, data) {
         const text = String(data);
         if (socket.data.seal) {
-          const message = parseHelperMessage(socket.data.seal.open(text));
+          const message = parseAgentMessage(socket.data.seal.open(text));
           heard.push(message);
           if (message.type === "report" && !options.silent) {
             send({ type: "heard" });
@@ -84,28 +81,24 @@ export function startTestDen(options: {
       return socket.close();
     }
     const isJoin = greeting.type === "join";
-    const helperKey = isJoin
+    const agentKey = isJoin
       ? greeting.publicKey
       : machines[greeting.machineId]!;
     const machineId = isJoin ? "home-server" : greeting.machineId;
     const parts = {
       kind: greeting.type,
       denNonce: socket.data.nonce,
-      helperNonce: greeting.nonce,
-      helperKey,
+      agentNonce: greeting.nonce,
+      agentKey,
       denKey: keys.publicKey,
-      subject: isJoin
-        ? `${hashOf(greeting.key)} ${greeting.peripheryKey ?? ""}`
-        : machineId,
+      subject: isJoin ? hashOf(greeting.key) : machineId,
       run: isJoin ? "" : greeting.run,
     };
-    if (
-      !verifyText(helperKey, transcript(parts, "helper"), greeting.signature)
-    ) {
+    if (!verifyText(agentKey, transcript(parts, "agent"), greeting.signature)) {
       // For example for another den.
       return socket.close();
     }
-    if (isJoin) machines[machineId] = helperKey;
+    if (isJoin) machines[machineId] = agentKey;
     const text = welcomeText(parts, { machineId, url });
     const signer = options.signWith ?? keys;
     const welcome = {
@@ -119,12 +112,11 @@ export function startTestDen(options: {
     const seal = new Seal({
       side: "den",
       own: keys,
-      other: helperKey,
+      other: agentKey,
       welcome: text,
     });
     socket.data.seal = seal;
     line = { socket, seal };
-    if (isJoin && options.joined) send(options.joined);
   }
 
   function send(message: unknown) {

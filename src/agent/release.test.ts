@@ -47,9 +47,9 @@ let downloads: string[];
 let server: Bun.Server<undefined>;
 
 beforeAll(async () => {
-  folder = mkdtempSync(join(tmpdir(), "helper-release-"));
+  folder = mkdtempSync(join(tmpdir(), "agent-release-"));
   const source = join(folder, "tiny.ts");
-  writeFileSync(source, 'console.log("snakeden-helper 2 x64");');
+  writeFileSync(source, 'console.log("snakeden 2 x64");');
   const built = await Bun.build({
     entrypoints: [source],
     compile: { outfile: join(folder, "tiny") },
@@ -80,7 +80,7 @@ let quiet: { mockRestore(): void };
 beforeEach(() => {
   quiet = spyOn(console, "error").mockImplementation(() => {});
   mkdirSync(join(folder, "bin"));
-  path = join(folder, "bin", "snakeden-helper");
+  path = join(folder, "bin", "snakeden");
   writeFileSync(path, "old program");
   offered = packed;
   downloads = [];
@@ -129,7 +129,7 @@ test("replaces the program and keeps the old one", async () => {
   expect(sha256(readFileSync(path))).toBe(sha256(program));
   expect(statSync(path).mode & 0o777).toBe(0o700);
   expect(readFileSync(programBefore(path), "utf8")).toBe("old program");
-  expect(downloads).toEqual(["/helper/program/x64.gz"]);
+  expect(downloads).toEqual(["/agent/program/x64.gz"]);
   expect(events).toEqual(["begin", "restart"]);
   expect(steps[0]).toBe("Downloading the new version");
   expect(readdirSync(join(folder, "bin"))).toHaveLength(2);
@@ -152,8 +152,8 @@ test("leaves nothing behind when it goes back twice", async () => {
       updateProgram(sign(good()), options, () => {}),
     ).rejects.toThrow("the old one is back");
     expect(readdirSync(join(folder, "bin")).sort()).toEqual([
-      "snakeden-helper",
-      "snakeden-helper.before",
+      "snakeden",
+      "snakeden.before",
     ]);
   }
   expect(isOld()).toBe(true);
@@ -196,7 +196,7 @@ describe("refuses a download", () => {
     expect(downloads).toHaveLength(1);
     expect(events).toEqual([]);
     expect(isOld()).toBe(true);
-    expect(readdirSync(join(folder, "bin"))).toEqual(["snakeden-helper"]);
+    expect(readdirSync(join(folder, "bin"))).toEqual(["snakeden"]);
   }
 
   test("with another hash", async () => {
