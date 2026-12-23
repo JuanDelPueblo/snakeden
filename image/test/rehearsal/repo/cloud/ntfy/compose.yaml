@@ -1,0 +1,42 @@
+# Takes the messages of apps, and SnakeDen passes them on. All users and tokens are declared here, so ntfy
+# makes them on every start and may start empty.
+services:
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.3@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51
+    restart: unless-stopped
+    command: serve
+    environment:
+      TZ: ${TZ}
+      NTFY_BASE_URL: https://ntfy.example.org
+      NTFY_BEHIND_PROXY: "true"
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
+      NTFY_ATTACHMENT_CACHE_DIR: /var/cache/ntfy/attachments
+      NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_ENABLE_LOGIN: "true"
+      NTFY_AUTH_USERS: "sam:${NTFY_PASSWORD_HASH}:admin,den:${NTFY_PASSWORD_HASH}:user,apps:${NTFY_PASSWORD_HASH}:user"
+      NTFY_AUTH_ACCESS: "den:*:read-only,apps:*:write-only"
+      NTFY_AUTH_TOKENS: "den:${NTFY_DEN_TOKEN}:SnakeDen,apps:${NTFY_RADARR_TOKEN}:Radarr"
+    volumes:
+      - ${APP_DATA}:/var/lib/ntfy
+      - ${APP_CACHE}:/var/cache/ntfy
+    networks:
+      - proxy
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q --tries=1 http://localhost:80/v1/health -O - | grep -Eo '\"healthy\"\\s*:\\s*true' || exit 1",
+        ]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    labels:
+      - homepage.group=System
+      - homepage.name=ntfy
+      - homepage.href=https://ntfy.example.org
+
+networks:
+  proxy:
+    external: true

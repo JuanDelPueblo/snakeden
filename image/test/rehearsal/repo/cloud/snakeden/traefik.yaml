@@ -1,0 +1,12 @@
+http:
+  routers:
+    snakeden:
+      rule: Host(`den.example.org`)
+      middlewares:
+        - tailnet-only
+      service: snakeden
+  services:
+    snakeden:
+      loadBalancer:
+        servers:
+          - url: http://snakeden:4400

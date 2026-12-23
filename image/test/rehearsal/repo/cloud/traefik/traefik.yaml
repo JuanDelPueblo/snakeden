@@ -1,0 +1,20 @@
+# What the apps share. An app uses a middleware by its name.
+http:
+  middlewares:
+    # Lets in only devices in Tailscale, although Traefik also listens on the public address.
+    tailnet-only:
+      ipAllowList:
+        sourceRange:
+          - 100.64.0.0/10
+          - fd7a:115c:a1e0::/48
+
+tls:
+  stores:
+    default:
+      defaultGeneratedCert:
+        resolver: letsencrypt
+        domain:
+          main: example.org
+          sans:
+            - "*.example.org"
+            - mcp.notes.example.org

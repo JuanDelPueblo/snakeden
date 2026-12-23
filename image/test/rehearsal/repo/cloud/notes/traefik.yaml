@@ -1,0 +1,26 @@
+http:
+  middlewares:
+    notes-headers:
+      headers:
+        customRequestHeaders:
+          Forwarded: ""
+  routers:
+    notes:
+      rule: Host(`notes.example.org`)
+      middlewares:
+        - notes-headers
+      service: notes
+    notes-mcp:
+      rule: Host(`mcp.notes.example.org`)
+      middlewares:
+        - notes-headers
+      service: notes-mcp
+  services:
+    notes:
+      loadBalancer:
+        servers:
+          - url: http://notes:8080
+    notes-mcp:
+      loadBalancer:
+        servers:
+          - url: http://notes:8765

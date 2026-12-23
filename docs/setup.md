@@ -241,7 +241,15 @@ Setup brings a machine back that is in the config repo already, for example afte
 If you have a copy of the data of your apps, put it into `/var/lib/snakeden/apps` before you begin, with one folder for each app. Keep the owners and rights of all files, or some apps can't read their own data:
 
 ```bash
+mkdir -p -m 700 /var/lib/snakeden/apps
 cp -a /mnt/copy/photos /var/lib/snakeden/apps/
+```
+
+If the copy is on your computer, send it over SSH. This keeps the numbers of the owners, also when your computer has other users:
+
+```bash
+tar -czf photos.tar.gz --numeric-owner -C /path/to/the/copy photos # on the computer that has the data, as root
+ssh root@server 'mkdir -p -m 700 /var/lib/snakeden/apps && tar -xz --numeric-owner --same-owner -C /var/lib/snakeden/apps' < photos.tar.gz
 ```
 
 If the machine has [backups](backups.md), you need no copy. Setup restores what is missing from them.
@@ -254,9 +262,10 @@ It then does this:
 
 1. It finds the machine that the key belongs to.
 2. If SnakeDen itself ran on this machine, it starts it again. If the machine has a new address in Tailscale, setup asks before it changes the DNS record. If one of the tokens from before has ended, it asks for a new one and saves it in the config repo.
-3. If SnakeDen runs on another machine, setup asks for a command. Open SnakeDen, go to the machine, choose "Set up again", and paste the command.
-4. It starts the other apps whose data is on the disk, with the versions from the config repo.
-5. If an app has kept data before and there is none now, it offers to restore the newest backup of each such app. Data that is on the disk is never replaced.
+3. If SnakeDen itself has no data anymore but there is a backup of it, setup restores that first. Your phones then still get notifications, and your other machines still know SnakeDen.
+4. If SnakeDen runs on another machine, setup asks for a command. Open SnakeDen, go to the machine, choose "Set up again", and paste the command.
+5. It starts the other apps whose data is on the disk, with the versions from the config repo.
+6. If an app has kept data before and there is none now, it offers to restore the newest backup of each such app. Data that is on the disk is never replaced.
 
 Without backups, setup asks whether to start these apps anyway. Say no if you still want to copy the data. Later, start the app like this:
 
@@ -264,7 +273,18 @@ Without backups, setup asks whether to start these apps anyway. Say no if you st
 snakeden update photos
 ```
 
-If the data of SnakeDen itself is gone, it starts with an empty history. Your other machines then don't know it anymore. Add each of them again.
+If the data of SnakeDen itself is gone and there is no backup of it, it starts with an empty history. Your other machines then don't know it anymore. Add each of them again.
+
+### A machine whose folder you have written yourself
+
+`snakeden setup --again` also starts a machine for the first time, when its folder is in the config repo already. Use it when you move apps from another system, and have prepared everything on your computer:
+
+1. Make the key of the machine with `age-keygen`, save it in your password manager, and write its public half into `.sops.yaml`.
+2. Write the files of the machine, and encrypt its secrets. [The config repo](config-repo.md) explains both. Run its checks until they find nothing.
+3. Install the system, and copy the data of the apps to it, as above.
+4. Run `snakeden setup --again` with that key.
+
+If machine.toml names a place for backups that has none yet, answer "no" when setup offers to restore from it.
 
 ## Change the password
 
