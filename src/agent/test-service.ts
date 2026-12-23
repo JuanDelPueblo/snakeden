@@ -62,7 +62,7 @@ class LastingDocker extends FakeDocker {
 
   override async exec(
     ...options: Parameters<FakeDocker["exec"]>
-  ): Promise<number> {
+  ): Promise<number | undefined> {
     while (existsSync(inFolder("job-waits"))) await Bun.sleep(10);
     return await super.exec(...options);
   }

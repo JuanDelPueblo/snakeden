@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { Exec } from "./exec.ts";
 /** Does what `docker exec` does, without a container: another program starts the command. */
 const docker = `#!/bin/bash
 shift 2; mark="$1"; shift
+echo $$ > "$(dirname "$0")/client"
 if [ "$1" = --user ]; then echo "user $2"; shift 2; fi
 shift
 setsid env "$mark" "$@" &
@@ -96,6 +97,36 @@ test("a program gets the time to end by itself, and is asked only once", async (
   await exec.end(id);
   await code;
   expect(readFileSync(file, "utf8")).toBe("asked\ndone\n");
+});
+
+test("knows a command that goes on from one that has ended", async () => {
+  const { id, code, said, lines } = begin("echo ready; sleep 60");
+  await said("ready");
+  process.kill(Number(readFileSync(join(folder, "client"), "utf8")), "SIGKILL");
+  expect(await code).toBeUndefined();
+  expect(await exec.end(id)).toBe(true);
+  expect(lines).toEqual(["ready"]);
+  // What is left in the background isn't the command.
+  const left = begin("sleep 60 >/dev/null 2>&1 & exit 5");
+  expect(await left.code).toBe(5);
+  await exec.end(left.id);
+}, 20_000);
+
+test("gives up on what not even SIGKILL ends, and only the log has numbers", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const signals: string[] = [];
+  const helpless = new Exec(
+    { run, socket: "/none", home: folder, mark: "MARK=1", path: "" },
+    (_, signal) => void signals.push(signal),
+  );
+  const { id, code, said } = begin("echo ready; sleep 60");
+  await said("ready");
+  expect(await helpless.end(id, 100)).toBe(false);
+  expect(new Set(signals)).toEqual(new Set(["SIGTERM", "SIGKILL"]));
+  expect(log.mock.calls.join()).toMatch(/don't end: \d+/);
+  log.mockRestore();
+  expect(await exec.end(id)).toBe(true);
+  await code;
 });
 
 test("never looks for a mark that others could have", async () => {

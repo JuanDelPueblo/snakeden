@@ -704,7 +704,44 @@ test("a command that goes on is ended with the app, and after a kill", async () 
   const { run } = home.state("wiki");
   expect(run).toBeString();
   await home.start().recover();
+  await Bun.sleep(10);
   expect(ends()).toEqual([`end exec ${run}`]);
+  expect(home.state("wiki")).not.toHaveProperty("run");
+});
+
+test("a command that nothing can end keeps nobody waiting", async () => {
+  await deploy("1", withJobs(scan().replace(/command = .*/, 'command = "on"')));
+  home.docker.endless.add("on");
+  home.docker.isStuck = true;
+  void home.engine.runJob("wiki", "run.scan-it").catch(() => {});
+  await Bun.sleep(20);
+  await expect(home.engine.stopJob("wiki", "run.scan-it")).rejects.toThrow(
+    "waits for something that doesn't answer",
+  );
+  // The machine was restarted, and nothing runs yet.
+  home.docker.running.clear();
+  const never = Promise.withResolvers<boolean>();
+  const ends = spyOn(home.docker, "endExec").mockReturnValue(never.promise);
+  await home.start().recover();
+  expect(ends).toHaveBeenCalled();
+  expect(await report()).toMatchObject({ state: "running" });
+  // Nor the next start.
+  never.resolve(false);
+  await Bun.sleep(10);
+  expect(home.state("wiki")).not.toHaveProperty("run");
+  ends.mockClear();
+  await home.start().recover();
+  expect(ends).not.toHaveBeenCalled();
+  ends.mockRestore();
+});
+
+test("a command whose line broke is ended, and isn't taken for one that is over", async () => {
+  await deploy("1", withJobs(scan()));
+  home.docker.exec = async () => undefined;
+  await expect(home.engine.runJob("wiki", "run.scan-it")).rejects.toThrow(
+    "The connection to the command was lost",
+  );
+  expect(home.docker.calls.at(-1)).toStartWith("end exec");
   expect(home.state("wiki")).not.toHaveProperty("run");
 });
 

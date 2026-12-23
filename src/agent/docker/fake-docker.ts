@@ -303,7 +303,7 @@ export class FakeDocker implements Docker {
   async exec(
     { project = "", service }: Container,
     { command, user, id, onLine }: ExecOptions,
-  ): Promise<number> {
+  ): Promise<number | undefined> {
     this.calls.push(`exec ${project} ${service}${user ? ` as ${user}` : ""}`);
     if (this.endless.has(command)) {
       onLine("It goes on");
@@ -314,9 +314,13 @@ export class FakeDocker implements Docker {
     return code;
   }
 
-  async endExec(id: string): Promise<void> {
+  /** Whether commands wait for something that not even SIGKILL ends. */
+  isStuck = false;
+
+  async endExec(id: string): Promise<boolean> {
     this.calls.push(`end exec ${id}`);
-    this.ends.get(id)?.();
+    if (!this.isStuck) this.ends.get(id)?.();
+    return !this.isStuck;
   }
 }
 

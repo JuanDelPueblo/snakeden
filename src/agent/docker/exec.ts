@@ -15,11 +15,20 @@ const around = 'sh -c "$1"; exit "$?"';
 export class Exec {
   private readonly options: Omit<ComposeOptions, "emptyFolder">;
 
-  constructor(options: Omit<ComposeOptions, "emptyFolder">) {
+  constructor(
+    options: Omit<ComposeOptions, "emptyFolder">,
+    /** Only tests change it. */
+    private readonly kill = (id: number, signal: NodeJS.Signals): void => {
+      process.kill(id, signal);
+    },
+  ) {
     this.options = options;
   }
 
-  async run(container: string, options: ExecOptions): Promise<number> {
+  async run(
+    container: string,
+    options: ExecOptions,
+  ): Promise<number | undefined> {
     const { command, user, id, onLine, timeoutMs } = options;
     const { run, socket, path, mark, home } = this.options;
     const { code } = await run(
@@ -32,17 +41,31 @@ export class Exec {
       ],
       { onLine, timeoutMs },
     );
-    return code;
+    // Only the client has ended then, for example because Docker was restarted, and its code says nothing.
+    return this.isGoing(id) ? undefined : code;
+  }
+
+  /** Whether the shell around a command is there. It stays exactly as long as the command. */
+  private isGoing(id: string): boolean {
+    const mark = markOf(id);
+    return readProcesses()
+      .keys()
+      .some(
+        (one) =>
+          read(`/proc/${one}/environ`)?.includes(mark) &&
+          read(`/proc/${one}/cmdline`)?.toString().split("\0")[2] === around,
+      );
   }
 
   /**
    * Ends a run with all that it has started. Docker only lets go of a command and never ends it, so this
-   * looks for it among the processes of the machine.
+   * looks for it among the processes of the machine. False when one of them waits in Linux itself, such as
+   * for a network folder that is gone. Not even SIGKILL ends that one before the wait is over.
    */
-  async end(id: string, graceMs = 10_000): Promise<void> {
+  async end(id: string, graceMs = 10_000): Promise<boolean> {
     if (!/^[\w-]{8,}$/.test(id))
       throw new Error(`${id} isn't the id of a run.`);
-    const mark = Buffer.from(`${name}=${id}\0`);
+    const mark = markOf(id);
     /**
      * All that were ever found, with their start. When their parents end, nothing else leads to some of
      * them any more. The start tells a process from a later one that got its number.
@@ -60,31 +83,34 @@ export class Exec {
       for (const one of sessions) if (!lasting.has(one)) sessions.delete(one);
       const added = findNew(now, known, sessions, mark);
       for (const one of added) known.set(one, now.get(one)!.start);
-      if (known.size === 0) return;
+      if (known.size === 0) return true;
       const age = Date.now() - begun;
       if (age > 2 * graceMs) {
         const left = [...known.keys()].join(", ");
-        throw new Error(`These processes don't end: ${left}`);
+        console.error(`These processes of the run ${id} don't end: ${left}`);
+        return false;
       }
       const isLate = age > graceMs;
       // Each one is asked once, because some take a second signal for impatience.
       for (const one of isLate ? [...known.keys()] : added) {
-        end(one, known.get(one)!, isLate ? "SIGKILL" : "SIGTERM");
+        this.signal(one, known.get(one)!, isLate ? "SIGKILL" : "SIGTERM");
       }
       await sleep(50);
     }
   }
-}
 
-function end(id: number, start: string, signal: NodeJS.Signals): void {
-  // Root may end anything, so this looks again who has the number now.
-  if (readProcess(id)?.start !== start) return;
-  try {
-    process.kill(id, signal);
-  } catch {
-    // It has just ended.
+  private signal(id: number, start: string, signal: NodeJS.Signals): void {
+    // Root may end anything, so this looks again who has the number now.
+    if (readProcess(id)?.start !== start) return;
+    try {
+      this.kill(id, signal);
+    } catch {
+      // It has just ended.
+    }
   }
 }
+
+const markOf = (id: string) => Buffer.from(`${name}=${id}\0`);
 
 type Process = { start: string; parent: number; session: number };
 

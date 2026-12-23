@@ -238,6 +238,11 @@ export class Runner {
       ...(user && { user }),
       onLine: (line) => onLine((last = line)),
     });
+    if (code === undefined) {
+      throw new AppProblem(
+        "The connection to the command was lost, so SnakeDen ended it. Run it again.",
+      );
+    }
     if (code === 127 && /exec: "sh": executable file not found/.test(last)) {
       throw new AppProblem(
         `${part} has no shell, so no command can run in it. Use another image for this automation.`,

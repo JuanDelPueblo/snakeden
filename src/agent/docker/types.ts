@@ -75,11 +75,15 @@ export interface Docker {
   /**
    * Runs a command for a shell in a container that runs already, gives its lines away as they come, and
    * answers with its exit code. When it throws, the command can still go on, and `endExec` ends it. What
-   * the command leaves running after its own end is the business of the container.
+   * the command leaves running after its own end is the business of the container. Undefined when the line
+   * to the command broke, and it goes on.
    */
-  exec(container: Container, options: ExecOptions): Promise<number>;
-  /** Ends a command of `exec` by its id, with all that it has started. Nothing happens when it's over. */
-  endExec(id: string): Promise<void>;
+  exec(container: Container, options: ExecOptions): Promise<number | undefined>;
+  /**
+   * Ends a command of `exec` by its id, with all that it has started. Nothing happens when it's over. False
+   * when a part of it only ends once something answers that it waits for, such as a network folder.
+   */
+  endExec(id: string): Promise<boolean>;
 }
 
 export type ExecOptions = {

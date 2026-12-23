@@ -379,11 +379,14 @@ class RealDocker implements Docker {
     }
   }
 
-  exec(container: Container, options: ExecOptions): Promise<number> {
+  exec(
+    container: Container,
+    options: ExecOptions,
+  ): Promise<number | undefined> {
     return this.program.run(container.id, options);
   }
 
-  endExec(id: string): Promise<void> {
+  endExec(id: string): Promise<boolean> {
     return this.program.end(id);
   }
 

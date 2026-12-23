@@ -608,12 +608,27 @@ class Engine implements AppEngine {
     throw new AppProblem(`Exit code ${code}. The log says more.`);
   }
 
-  /** Ends a command in the app that hasn't ended by itself, with all that it has started. */
+  /**
+   * Ends a command in the app that hasn't ended by itself, with all that it has started. A part that waits in
+   * Linux has got its signal, and can do nothing more once the wait is over. So that one is forgotten too.
+   */
   private async endRun(app: string): Promise<void> {
     const { run } = this.states.read(app);
     if (run === undefined) return;
     await this.docker.endExec(run);
-    this.states.update(app, { run: undefined });
+    // Another one may have begun meanwhile.
+    if (this.states.read(app).run === run) {
+      this.states.update(app, { run: undefined });
+    }
+  }
+
+  /** Ends the automation that an agent before this one has left. Nobody hears it any more. */
+  private async endLostRun(app: string): Promise<void> {
+    try {
+      await Promise.all([this.docker.endRuns(app), this.endRun(app)]);
+    } catch (error) {
+      console.error(`Couldn't end an automation of ${app}:`, error);
+    }
   }
 
   /** Builds the newest version of a project, unless that is here already. */
@@ -816,7 +831,11 @@ class Engine implements AppEngine {
     // Its container may only just be made, so one time isn't always enough.
     while (this.jobs.get(app) === job) {
       await this.docker.endRuns(app);
-      await this.docker.endExec(job.run);
+      if (!(await this.docker.endExec(job.run))) {
+        throw new AppProblem(
+          "The command can't end yet, because it waits for something that doesn't answer, such as a network folder. As soon as that is back, the command ends.",
+        );
+      }
       await sleep(this.endingMs);
     }
     // The next one may have begun already.
@@ -1009,11 +1028,8 @@ class Engine implements AppEngine {
 
   private async recoverApp(app: string): Promise<AppResult | undefined> {
     const { change, deployed, stopped, restarts } = this.states.read(app);
-    // Nobody hears an automation from before any more, or could stop it.
-    if (deployed) {
-      await this.docker.endRuns(app);
-      await this.endRun(app);
-    }
+    // Neither this app nor the others wait for it, because its end can take long.
+    if (deployed) void this.endLostRun(app);
     if (change) {
       const { id, action, startedAt, version } = change;
       const begun = {
