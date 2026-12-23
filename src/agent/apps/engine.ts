@@ -331,7 +331,10 @@ class Engine implements AppEngine {
   ): Promise<AppResult> {
     return await this.change(app, "remove", {}, step, async (step, begun) => {
       this.requireDeployed(app);
-      const keeps = keepData && existsSync(this.layout.app(app).data);
+      const { data } = this.layout.app(app);
+      // What is mounted in there isn't meant.
+      if (!keepData) await this.volumes.requireWhole(data);
+      const keeps = keepData && existsSync(data);
       this.states.update(app, {
         change: {
           ...{ id: begun.id, startedAt: begun.startedAt, action: "remove" },

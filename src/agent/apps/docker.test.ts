@@ -17,7 +17,13 @@ import { readPlainly } from "./plain-reader.ts";
 import { allIn, type AppFiles, read, TestRepo } from "./test-machine.ts";
 import type { AppEngine } from "./types.ts";
 
-// With a real Docker, SOPS and btrfs, as root: DOCKER_TEST=1 bun test src/agent/apps/docker.test.ts
+// With a real Docker, as root:
+//
+//   DOCKER_TEST=1 bun test src/agent/apps/docker.test.ts
+//
+// It needs sops, age-keygen and mkfs.btrfs. Everything made in Docker is called "dentest-...", except for
+// the network "proxy". DOCKER_SOCKET names another socket, and with RESTART_DOCKER, a command that restarts
+// Docker, it also plays a restart of the machine.
 const isWanted = process.env.DOCKER_TEST === "1";
 const socket = process.env.DOCKER_SOCKET ?? "/var/run/docker.sock";
 /** Restarts Docker, for whoever has one that nobody else uses. */
@@ -176,6 +182,8 @@ describe.skipIf(!isWanted)("with a real Docker", () => {
   });
 
   describe.each(["btrfs", "copies"])("on a disk with %s", (kind) => {
+    /** For what takes long and doesn't depend on the disk. */
+    const testOnce = kind === "btrfs" ? test : test.skip;
     let root: string;
     let repo: TestRepo;
     let options: Omit<EngineOptions, "readApp">;
@@ -215,7 +223,7 @@ describe.skipIf(!isWanted)("with a real Docker", () => {
         traefik: { host: "127.0.0.1", port: traefikPort },
         leastFreeBytes: 0,
         timing: {
-          limitMs: 20_000,
+          limitMs: 12_000,
           steadyMs: 800,
           crashingMs: 3_000,
           everyMs: 200,
@@ -295,50 +303,62 @@ networks: { proxy: { external: true } }
       expect(data()).toBe("2\n");
     }, 180_000);
 
-    test("an address that leads nowhere", async () => {
-      const file = wiki({ number: 2 })["traefik.yaml"]!;
-      const more = { "traefik.yaml": file.replace(":80", ":81") };
-      await expect(deploy({ number: 2, more })).rejects.toThrow(
-        "Traefik can't reach this app for wiki.example.com.",
-      );
-      expect(await ask("/version")).toBe("2\n");
-    }, 60_000);
+    testOnce(
+      "an address that leads nowhere",
+      async () => {
+        const file = wiki({ number: 2 })["traefik.yaml"]!;
+        const more = { "traefik.yaml": file.replace(":80", ":81") };
+        await expect(deploy({ number: 2, more })).rejects.toThrow(
+          "Traefik can't reach this app for wiki.example.com.",
+        );
+        expect(await ask("/version")).toBe("2\n");
+      },
+      60_000,
+    );
 
-    test("an app that answers as Traefik does without the app", async () => {
-      // Any program in Go can say "404 page not found", such as another Traefik.
-      const commit = repo.save(silent, {
-        "compose.yaml": `services:
+    testOnce(
+      "an app that answers as Traefik does without the app",
+      async () => {
+        // Any program in Go can say "404 page not found", such as another Traefik.
+        const commit = repo.save(silent, {
+          "compose.yaml": `services:
   web:
     image: traefik:v3.6
     command: --entrypoints.web.address=:80
     networks: { proxy: { aliases: [${silent}] } }
 networks: { proxy: { external: true } }
 `,
-        "traefik.yaml": `http:
+          "traefik.yaml": `http:
   routers:
     silent: { rule: "Host(\`silent.example.com\`)", service: silent }
   services:
     silent: { loadBalancer: { servers: [{ url: "http://${silent}:80" }] } }
 `,
-      });
-      await engine.deploy(silent, commit);
-      await engine.remove(silent, { keepData: false });
-    }, 60_000);
+        });
+        await engine.deploy(silent, commit);
+        await engine.remove(silent, { keepData: false });
+      },
+      60_000,
+    );
 
-    test("a service and an image that nobody needs any more go away", async () => {
-      const file = wiki({ number: 2 })["compose.yaml"]!;
-      const isThere = () => docker("images", "--all", "--digests");
-      const other = file.replace(/(?<=user:\n {4}image: ).*/, otherImage);
-      await deploy({ number: 2, more: { "compose.yaml": other } });
-      expect(isThere()).toContain(otherImage.split("@")[1]!);
-      const compose = file.replace(/\n {2}user:[^]*?(?=\n {2}clean:)/, "");
-      await deploy({ number: 2, more: { "compose.yaml": compose } });
-      const names = docker("ps", "--all", "--format", "{{.Names}}");
-      expect(names).toContain(`${app}-web-1`);
-      expect(names).not.toContain(`${app}-user-1`);
-      await deploy({ number: 2 });
-      expect(isThere()).not.toContain(otherImage.split("@")[1]!);
-    }, 60_000);
+    testOnce(
+      "a service and an image that nobody needs any more go away",
+      async () => {
+        const file = wiki({ number: 2 })["compose.yaml"]!;
+        const isThere = () => docker("images", "--all", "--digests");
+        const other = file.replace(/(?<=user:\n {4}image: ).*/, otherImage);
+        await deploy({ number: 2, more: { "compose.yaml": other } });
+        expect(isThere()).toContain(otherImage.split("@")[1]!);
+        const compose = file.replace(/\n {2}user:[^]*?(?=\n {2}clean:)/, "");
+        await deploy({ number: 2, more: { "compose.yaml": compose } });
+        const names = docker("ps", "--all", "--format", "{{.Names}}");
+        expect(names).toContain(`${app}-web-1`);
+        expect(names).not.toContain(`${app}-user-1`);
+        await deploy({ number: 2 });
+        expect(isThere()).not.toContain(otherImage.split("@")[1]!);
+      },
+      60_000,
+    );
 
     test("data that a snapshot wouldn't have is never at risk", async () => {
       const { data } = layoutOf(root).app(app);
@@ -358,37 +378,41 @@ networks: { proxy: { external: true } }
       expect(await ask("/version")).toBe("2\n");
     }, 60_000);
 
-    test("logs, an automation, use and what changes outside", async () => {
-      const lines = await engine.logs(app, { service: "web", lines: 5 });
-      expect(lines).toMatchObject([
-        { service: "web", text: "version 2 finds data of 2" },
-      ]);
-      expect(Date.now() - Date.parse(lines[0]!.at!)).toBeLessThan(60_000);
-      await engine.runJob(app, "clean");
-      expect(await engine.logs(app, { of: { job: "clean" } })).toMatchObject([
-        ...(await engine.logs(app, { of: { job: "clean" } })).slice(0, -1),
-        { text: "cleaned" },
-      ]);
-      const usage = (await engine.usage())[app]!;
-      expect(usage.memoryBytes).toBeGreaterThan(10_000);
-      expect((await engine.usage())[app]!.cores).toBeGreaterThanOrEqual(0);
+    testOnce(
+      "logs, an automation, use and what changes outside",
+      async () => {
+        const lines = await engine.logs(app, { service: "web", lines: 5 });
+        expect(lines).toMatchObject([
+          { service: "web", text: "version 2 finds data of 2" },
+        ]);
+        expect(Date.now() - Date.parse(lines[0]!.at!)).toBeLessThan(60_000);
+        await engine.runJob(app, "clean");
+        expect(await engine.logs(app, { of: { job: "clean" } })).toMatchObject([
+          ...(await engine.logs(app, { of: { job: "clean" } })).slice(0, -1),
+          { text: "cleaned" },
+        ]);
+        const usage = (await engine.usage())[app]!;
+        expect(usage.memoryBytes).toBeGreaterThan(10_000);
+        expect((await engine.usage())[app]!.cores).toBeGreaterThanOrEqual(0);
 
-      const ended = new AbortController();
-      let stoppedAt = 0;
-      await engine.watch((apps) => {
-        const state = apps.find(({ id }) => id === app)!.state;
-        if (state === "running" && !stoppedAt) {
-          stoppedAt = Date.now();
-          docker("stop", "--time", "1", `${app}-web-1`);
-          stoppedAt = Date.now();
-        } else if (state === "partial") {
-          ended.abort();
-        }
-      }, ended.signal);
-      expect(Date.now() - stoppedAt).toBeLessThan(2_000);
-      await engine.start(app);
-      expect(await ask("/version")).toBe("2\n");
-    }, 60_000);
+        const ended = new AbortController();
+        let stoppedAt = 0;
+        await engine.watch((apps) => {
+          const state = apps.find(({ id }) => id === app)!.state;
+          if (state === "running" && !stoppedAt) {
+            stoppedAt = Date.now();
+            docker("stop", "--time", "1", `${app}-web-1`);
+            stoppedAt = Date.now();
+          } else if (state === "partial") {
+            ended.abort();
+          }
+        }, ended.signal);
+        expect(Date.now() - stoppedAt).toBeLessThan(2_000);
+        await engine.start(app);
+        expect(await ask("/version")).toBe("2\n");
+      },
+      60_000,
+    );
 
     /** Lets another process change the app and be killed, and answers with where that was. */
     const die = (work: object, point: number | string): string => {
@@ -425,8 +449,7 @@ networks: { proxy: { external: true } }
       return Number(now);
     };
 
-    // Once is enough for what takes long. The order of the steps doesn't depend on the disk.
-    test.skipIf(kind !== "btrfs")(
+    testOnce(
       "a kill at every point of an update that works",
       async () => {
         let number = 2;
@@ -449,20 +472,19 @@ networks: { proxy: { external: true } }
       300_000,
     );
 
-    test.skipIf(kind !== "btrfs")(
-      "a kill at every point of the way back",
+    testOnce(
+      "a kill at each point of the way back",
       async () => {
-        const [number] = [Number(await ask("/version"))];
-        for (let point = 6; ; point++) {
+        const number = Number(await ask("/version"));
+        for (const point of ["stopped", "restored", "written down"]) {
           const version = { number: number + 1, isBroken: true };
           const commit = repo.save(app, wiki(version));
-          const where = die({ commit }, point);
+          expect(die({ commit }, `back: ${point}`)).toBe(`back: ${point}`);
           await startEngine().recover();
           await expectWhole([number]);
-          if (where === "over") break;
         }
       },
-      300_000,
+      120_000,
     );
 
     test("a kill at any other moment", async () => {
@@ -475,7 +497,7 @@ networks: { proxy: { external: true } }
       }
     }, 120_000);
 
-    test.skipIf(!restartDocker || kind !== "btrfs")(
+    (restartDocker ? testOnce : test.skip)(
       "a restart of the machine in the middle of a change",
       async () => {
         const number = Number(await ask("/version"));
