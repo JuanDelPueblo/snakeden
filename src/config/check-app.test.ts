@@ -212,11 +212,12 @@ test("every variable has a value", () => {
 test("a port of the machine is open on purpose", () => {
   const service = 'ports: ["8053:53/udp"]';
   expect(inCompose(service)).toEqual([
-    'compose.yaml:4 The firewall keeps the port 53/udp closed. Add ports = ["53/udp"] to app.toml, or remove the port here if only Traefik uses it.',
+    'compose.yaml:4 The firewall keeps the port 53/udp closed. Add ports = ["53/udp"] to app.toml, or ports = [] if only devices in Tailscale may use it. Remove the port here if only Traefik uses it.',
   ]);
-  expect(inCompose(service, "", { "app.toml": 'ports = ["53/udp"]' })).toEqual(
-    [],
-  );
+  for (const ports of ['["53/udp"]', "[]"]) {
+    const files = { "app.toml": `ports = ${ports}` };
+    expect(inCompose(service, "", files)).toEqual([]);
+  }
   expect(inCompose('ports: ["127.0.0.1:8053:53/udp"]')).toEqual([]);
   expect(inCompose("", "", { "app.toml": 'ports = ["53/udp"]' })[0]).toContain(
     "open for nothing",
@@ -308,7 +309,7 @@ test("an app waits for the pools that it uses", () => {
 test("app.toml has only settings that exist", () => {
   const settings = (text: string) => inCompose("", "", { "app.toml": text });
   expect(settings('update = "auto"')).toEqual([
-    'app.toml "update" isn\'t a setting here. Remove it, or check the spelling. The settings are updates, name, ports, needs, owner, job, secret_files.',
+    'app.toml "update" isn\'t a setting here. Remove it, or check the spelling. The settings are updates, name, ports, needs, backup, owner, job, secret_files.',
   ]);
   expect(settings('updates = "never"')[0]).toContain('Write "ask" or "auto"');
   expect(settings("name = 5")[0]).toContain("has to be a text in quotes");

@@ -28,6 +28,8 @@ export type FakeDataset = {
   isLocked?: boolean;
   keyOf?: string;
   canMount?: "noauto" | "off";
+  /** The disk that it's a copy of. */
+  copyOf?: string;
 };
 type FakeSnapshot = {
   schedule?: string;
@@ -42,7 +44,6 @@ const readers =
 
 /** A machine whose programs exist only in memory. Its files are in a folder. */
 export class TestMachine {
-  readonly folder = mkdtempSync(join(tmpdir(), "machine-"));
   readonly paths: Paths;
   toml = "";
   secrets: Record<string, string> = {};
@@ -88,8 +89,7 @@ export class TestMachine {
   private killed = Promise.withResolvers<void>();
   private server;
 
-  constructor() {
-    const { folder } = this;
+  constructor(readonly folder = mkdtempSync(join(tmpdir(), "machine-"))) {
     this.paths = {
       data: join(folder, "data"),
       etc: join(folder, "etc"),
@@ -118,6 +118,8 @@ export class TestMachine {
       join(etc, "samba/shares.conf"),
       "# Shares of this machine.\n",
     );
+    // It stays behind when the process was killed.
+    rmSync(this.paths.incus, { force: true });
     this.server = Bun.serve({
       unix: this.paths.incus,
       fetch: (request) => this.answerIncus(request),
@@ -451,6 +453,14 @@ export class TestMachine {
             .join("\n"),
         );
       case "get":
+        if (rest.includes("snakeden:copy-of")) {
+          return good(
+            [...this.datasets]
+              .filter(([name]) => name === last || name.startsWith(`${last}/`))
+              .map(([name, { copyOf = "-" }]) => `${name}\t${copyOf}\n`)
+              .join(""),
+          );
+        }
         return good(
           [...this.snapshots]
             .filter(
@@ -471,19 +481,14 @@ export class TestMachine {
             .join("\n"),
         );
       case "snapshot": {
-        if (this.snapshots.has(last))
+        const names = rest.filter((one) => one.includes("@"));
+        const taken = names.find((one) => this.snapshots.has(one));
+        if (taken)
           return bad(
-            `cannot create snapshot '${last}': dataset already exists`,
+            `cannot create snapshot '${taken}': dataset already exists`,
           );
-        const [dataset = "", name = ""] = last.split("@");
         const schedule = rest[rest.indexOf("-o") + 1]!.split("=")[1]!;
-        const all = [...this.datasets.keys()].filter(
-          (one) =>
-            one === dataset ||
-            (rest.includes("-r") && one.startsWith(`${dataset}/`)),
-        );
-        for (const one of all)
-          this.snapshots.set(`${one}@${name}`, { schedule });
+        for (const one of names) this.snapshots.set(one, { schedule });
         return good();
       }
       case "destroy":

@@ -5,7 +5,11 @@ import { openTestDatabase } from "../../core/test-database.ts";
 import type { Operation } from "../../core/types.ts";
 import { sampleHomelab } from "../../drivers/sample/index.ts";
 import { appsApi } from "./api.ts";
-import { settingsApi, type SettingsFile } from "./settings-api.ts";
+import {
+  type AppSettings,
+  settingsApi,
+  type SettingsFile,
+} from "./settings-api.ts";
 
 let stop: AbortController;
 let database: ReturnType<typeof openTestDatabase>;
@@ -161,4 +165,39 @@ test("a start that installs what else Git has must have been seen too", async ()
   // Its containers are still there, and they start as they were.
   show({});
   expect(await start()).toMatchObject({ status: "succeeded" });
+});
+
+test("secrets are saved encrypted, and are in no answer, history or log", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const id = "home-server/syncthing";
+  const secrets = [{ name: "API_KEY", value: "hunter2 hunter2" }];
+  expect(await post({ id, files: [], secrets })).toMatchObject({
+    status: "succeeded",
+  });
+  const answer = await settingsApi(den)["/api/apps/settings"]!.GET!(
+    new Request(`http://den?id=${id}`),
+    undefined as never,
+  );
+  const settings = (await answer.json()) as AppSettings;
+  expect(settings.secrets).toEqual(["API_KEY"]);
+  expect(settings.files.map(({ path }) => path.split("/").at(-1))).toEqual([
+    "compose.yaml",
+    "app.toml",
+    "traefik.yaml",
+  ]);
+  const rows = database.query("SELECT * FROM operations").all();
+  const seen = JSON.stringify([settings, rows, den.state.read()]);
+  expect(seen + JSON.stringify(log.mock.calls)).not.toContain("hunter2");
+  log.mockRestore();
+
+  const save = (...secrets: unknown[]) => post({ id, files: [], secrets });
+  expect(await save({ name: "A B", value: "x" })).toContain("only letters");
+  expect(await save({ name: "A", value: "" })).toContain("needs a value");
+  const [one] = secrets;
+  expect(await save(one, one)).toContain("only one value");
+  const file = "example/homelab@main:home-server/immich/secrets.env";
+  const typed = { file, seen: "", text: "DB_PASSWORD=plain" };
+  expect(await post({ id: "home-server/immich", files: [typed] })).toContain(
+    "isn't made from this file",
+  );
 });

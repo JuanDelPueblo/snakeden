@@ -1,16 +1,20 @@
-import type {
-  Driver,
-  DriverUpdate,
-  Report as Tell,
+import {
+  type AppsDriver,
+  type BackupsDriver,
+  type DriverUpdate,
+  gitFile,
+  type Report as Tell,
+  type VmsDriver,
 } from "../../core/drivers.ts";
-import { alertsOf, withLevels } from "./alerts.ts";
+import { alertsOf, copiedProblem, withLevels } from "./alerts.ts";
+import { agentApps, agentVms } from "./apps-driver.ts";
+import { describeApps, type Place } from "./apps.ts";
+import { agentBackups, describeBackups } from "./backups.ts";
 import type { Link } from "./link.ts";
 import type { Pace } from "./pace.ts";
 import type { FindRelease } from "./releases.ts";
+import { describeOwn, describeSelf, missingPools } from "./own.ts";
 import { poolsOf, systemOf } from "./report.ts";
-
-export const copiedProblem = (name: string) =>
-  `Nothing can be changed while two copies of ${name} are running.`;
 
 type MachinePart = NonNullable<DriverUpdate["machines"]>[number];
 
@@ -19,9 +23,10 @@ export function agentDriver(
   link: Link,
   findRelease: FindRelease,
   pace: Pace,
+  config: { repo?: string; ownBootId?: string },
   /** Called again with the same answer when it hasn't changed. */
   onAnswer: (answers: boolean) => void,
-): Driver {
+): AppsDriver & VmsDriver & BackupsDriver {
   const { id: machineId, name } = link;
   const id = `agent:${machineId}`;
   const findAlerts = alertsOf(id, link);
@@ -30,17 +35,51 @@ export function agentDriver(
   let last: MachinePart = { id: machineId };
   /** When it was last heard from. Unknown to a den that has just started. */
   let heardAt: string | undefined;
+  /** One for all, because it's the same for as long as the machine runs. */
+  const place: Place = {
+    machine: { id: machineId, name },
+    repo: config.repo,
+    hasDen: false,
+  };
 
   function show(tell: Tell): void {
-    const { report, isCopied } = link;
+    const { report, isCopied, own, backups } = link;
     if (!report) return;
     heardAt = new Date().toISOString();
-    const pools = poolsOf(machineId, report);
-    const alerts = findAlerts(report, pools, isCopied);
+    place.hasDen = report.bootId === config.ownBootId;
+    const known = poolsOf(machineId, report);
+    const pools = own
+      ? [...missingPools(machineId, own, known), ...known]
+      : known;
+    const alerts = findAlerts(
+      ...([report, pools, isCopied, link.apps?.apps, own, backups] as const),
+    );
+    const parts = own && describeOwn(machineId, own);
+    // The way to the backups is there, so a machine that can make some has it too.
+    const hasStorage =
+      backups ||
+      pools.length > 0 ||
+      parts?.shares.length ||
+      parts?.snapshots.length;
+    const { secretsKey, keyInGit } = link.apps ?? {};
     last = {
       id: machineId,
+      ...(config.repo &&
+        secretsKey &&
+        (keyInGit === "no" || keyInGit === "other") && {
+          missingKey: {
+            file: gitFile(config.repo, "main", ".sops.yaml"),
+            publicKey: secretsKey,
+            hasOther: keyInGit === "other",
+          },
+        }),
       startedAt: report.startedAt,
-      capabilities: pools.length > 0 ? ["storage"] : undefined,
+      capabilities: [
+        ...(link.apps ? (["apps"] as const) : []),
+        ...(hasStorage ? (["storage"] as const) : []),
+        ...(parts?.vms.length ? (["vms"] as const) : []),
+      ],
+      ...(own && describeSelf(own)),
       system: {
         ...systemOf(report, {
           agentUpdate: findRelease(report) && true,
@@ -54,13 +93,30 @@ export function agentDriver(
       machines: [{ ...last, online: true }],
       pools,
       alerts,
+      ...parts,
+      ...(backups && {
+        backups: [
+          describeBackups(
+            ...([place, backups] as const),
+            pools
+              .filter(({ condition }) => condition !== "failed")
+              .map(({ name }) => name),
+            link.apps,
+          ),
+        ],
+      }),
+      ...(link.apps &&
+        describeApps(place, link.apps, report.jobs, link.usage, own)),
     });
     onAnswer(true);
   }
 
   return {
+    ...agentApps(link, place, pace),
+    ...agentVms(link, pace),
+    ...agentBackups(link, place, pace),
     id,
-    name: `Disks and updates on ${name}`,
+    name: `Apps and system of ${name}`,
     run(tell, signal) {
       const { promise, resolve } = Promise.withResolvers<void>();
       const failLater = (ms: number) =>
@@ -80,6 +136,8 @@ export function agentDriver(
       else failing = failLater(pace.firstMs);
 
       const stop = link.listen((event) => {
+        // What it says about its apps can come before its first report.
+        if (event !== "report" && event !== "lost" && !link.isReady) return;
         clearTimeout(failing);
         if (event === "lost") failing = failLater(pace.graceMs);
         else show(tell);

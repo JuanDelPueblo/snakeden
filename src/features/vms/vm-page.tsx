@@ -3,6 +3,7 @@ import type { Operation, Vm, VmAction } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
 import { Fact } from "@/web/components/facts.tsx";
+import { ProblemNote } from "@/web/components/notes.tsx";
 import { NothingFrom, OutdatedNote } from "@/web/components/outdated-note.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { RecentChanges, useResult } from "@/web/components/recent-changes.tsx";
@@ -59,7 +60,7 @@ export function VmPage({ id }: { id: string }) {
 }
 
 function VmState({ vm }: { vm: Vm }) {
-  const { id, name, machineId, state, cpus, memoryBytes } = vm;
+  const { id, name, machineId, state, cpus, memoryBytes, problem } = vm;
   const machine = useDen("machines")?.find((one) => one.id === machineId);
   const outdated = useOutdated(machineId);
   const running = useRunningOperation(id);
@@ -88,8 +89,10 @@ function VmState({ vm }: { vm: Vm }) {
       note={
         outdated && machine ? (
           <OutdatedNote machine={machine.name} outdated={outdated} />
+        ) : running ? (
+          <Patience operation={running} name={name} />
         ) : (
-          running && <Patience operation={running} name={name} />
+          problem && <ProblemNote>{problem}</ProblemNote>
         )
       }
       operation={running ?? result}

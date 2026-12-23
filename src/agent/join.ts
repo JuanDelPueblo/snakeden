@@ -7,6 +7,8 @@ export class Usage extends Error {}
 
 export type JoinOptions = {
   store: Store;
+  /** Called when the den has accepted this machine, before the service starts. */
+  beforeStart?(): void;
   service: {
     stop(): Promise<void>;
     restart(): Promise<void>;
@@ -23,7 +25,7 @@ export type JoinOptions = {
 export async function join(
   address: string,
   secret: string,
-  { store, service }: JoinOptions,
+  { store, service, beforeStart }: JoinOptions,
 ): Promise<number> {
   const given = denAddress(address);
   if (!given) {
@@ -75,6 +77,7 @@ export async function join(
   }
   // The service may only connect afterwards, because the den accepts one line for each machine.
   line.close("Joined.");
+  beforeStart?.();
   await service.install();
   if (await service.isConnected()) {
     console.log("Joined. This machine is connected.");

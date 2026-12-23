@@ -255,7 +255,7 @@ export class Watcher {
   }
 
   private report(operation: Operation, now: number): void {
-    const { id, status, startedAt, finishedAt, problem } = operation;
+    const { id, status, startedAt, finishedAt, problem, automatic } = operation;
     if (status === "running") {
       if (problem) this.reportStuck(operation, now);
       return;
@@ -266,13 +266,15 @@ export class Watcher {
     const age = now - (finishedAt ? ended : started);
     const tookMs = ended - started;
     if (status === "succeeded" && tookMs < longOperationMs) return;
+    // Whoever has stopped it knows.
+    if (status === "stopped" && !this.inbox.find(operationKey(id))) return;
     const key = operationKey(id);
     const told = this.inbox.find(key);
     // Whoever heard that it is stuck also hears how it ended, however old it is.
     if (told ? !told.isOngoing : age > newsMs) return;
 
     const entry = { key, source: "operations", at: ended };
-    if (status === "succeeded") {
+    if (status === "succeeded" || status === "stopped") {
       this.inbox.save(
         {
           ...entry,
@@ -290,7 +292,10 @@ export class Watcher {
           title: describeChange(operation),
           text: problem,
         },
-        status === "failed" && tookMs < noticedMs ? "none" : "loud",
+        // Nobody was there to see a change fail that nobody has started.
+        status === "failed" && tookMs < noticedMs && !automatic
+          ? "none"
+          : "loud",
       );
     }
   }

@@ -14,6 +14,10 @@ const paths = [
   "/apps/home-server/jellyfin/settings",
   "/apps/home-server/nextcloud/settings",
   "/storage",
+  "/storage/backups",
+  "/storage/backups/add?machine=home-server",
+  "/storage/backups/restore?machine=home-server&item=app:immich",
+  "/storage/backups/restore?machine=home-server&item=app:immich&target=home-server%2FGoogle+Drive&backup=12a0c0ffee",
   "/vms",
   "/vms/home-server/home-assistant",
   "/machines",
@@ -64,6 +68,7 @@ for (const theme of ["light", "dark"] as const) {
         // The page of all components has some that load for ever.
         if (!path.startsWith("/dev")) {
           await expect(page.getByText("Loading")).toHaveCount(0);
+          await expect(page.getByText("Looking for backups")).toHaveCount(0);
           // A button that becomes free while the check runs has half of its colour.
           await expect(
             page.getByRole("button", { name: "Show older", disabled: true }),

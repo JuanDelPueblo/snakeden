@@ -65,6 +65,25 @@ test("an interrupted download leaves nothing behind", async () => {
   expect(readdirSync(join(data, "bin"))).toEqual([]);
 });
 
+test("a program that fits already isn't downloaded again", async () => {
+  const shipped = join(folder, "shipped");
+  writeFileSync(shipped, "#!/bin/sh\necho snakeden 7 x64\n");
+  chmodSync(shipped, 0o755);
+  const data = join(folder, "data");
+  // The address leads to nothing, so a download would fail.
+  const install = (version: number) =>
+    runPart(
+      `address=http://127.0.0.1:9 processor=x64 wanted='snakeden ${version}' shipped=${shipped}; install_program`,
+      data,
+    ).exited;
+  expect(await install(8)).toBe(1);
+  expect(readdirSync(join(data, "bin"))).toEqual([]);
+  expect(await install(7)).toBe(0);
+  expect(readdirSync(join(data, "bin"))).toEqual(["snakeden"]);
+  rmSync(shipped);
+  expect(await install(7)).toBe(0);
+});
+
 test("another system is refused in one sentence", async () => {
   const run = Bun.spawn(
     ["sh", join(import.meta.dir, "install.sh"), "https://den.example.com", "k"],

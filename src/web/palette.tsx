@@ -26,6 +26,7 @@ import { addMachinePath, appPath, machinePath, vmPath } from "@/web/paths.ts";
 import { findAppsOutdated, findOutdated } from "@/web/problems.ts";
 import { isOff, type Tile, tilesOf } from "@/web/tiles.ts";
 import {
+  backupsSection,
   configSection,
   settingsSection,
   visibleSections,
@@ -196,6 +197,7 @@ function Key({ children }: { children: ReactNode }) {
 
 function useEntries(): Group[] {
   const apps = useDen("apps");
+  const backups = useDen("backups");
   const bookmarks = useDen("bookmarks");
   const configSources = useDen("configSources");
   const connections = useDen("connections");
@@ -205,18 +207,20 @@ function useEntries(): Group[] {
     () =>
       listEntries({
         apps,
+        backups,
         bookmarks,
         configSources,
         connections,
         machines,
         vms,
       }),
-    [apps, bookmarks, configSources, connections, machines, vms],
+    [apps, backups, bookmarks, configSources, connections, machines, vms],
   );
 }
 
 function listEntries({
   apps = [],
+  backups = [],
   bookmarks = [],
   configSources = [],
   connections = [],
@@ -305,6 +309,7 @@ function listEntries({
       heading: "Pages",
       entries: [
         ...visibleSections(machines),
+        ...(backups.length > 0 ? [backupsSection] : []),
         ...(configSources.length > 0 ? [configSection] : []),
         settingsSection,
         { href: addMachinePath, label: "Add machine", icon: PlusIcon },

@@ -8,7 +8,7 @@ SnakeDen is an operating system for homelab servers. It has three parts:
 
 This page explains the den, how the pieces fit together, and why.
 
-SnakeDen isn't ready to be installed yet. The agent reports the state of a machine, updates its system and restarts it. The part that runs apps is there and tested, but the den can't reach it yet. It can't run VMs. The den and the app have everything for that already, and the sample system shows it.
+SnakeDen isn't ready to be installed yet. The agent makes a machine what its `machine.toml` says, updates its system, runs its apps and VMs, and backs them up. The sample system shows all of it without a machine.
 
 ## The path of a change on screen
 
@@ -28,59 +28,75 @@ When a system stops answering, its driver reports the failed connection and noth
 
 An operation that takes too long stays open and says so. It ends when the driver knows the result, because a change that was sent can't be called back, and a second one on top of it could do harm.
 
-If the den restarts during an operation, it marks the operation as interrupted and does not resume it. It shows the real state again before anyone can retry. The exception is a step that restarts the den itself, such as an update of SnakeDen. The driver marks it with `restartsDen`, and the den that starts next takes it as done.
+A change of an app, a VM, a backup or the machine itself goes on without the den. Its driver calls `progress.continues` with the id of the request, and the den that starts next asks the machine for the result under that id. It shows the same operation until then. This is also how an update of SnakeDen itself ends with its real result. When config changes are applied, SnakeDen comes last, and only if everything before has worked. A den that starts again in the middle of them waits for the one that runs, and then asks the person to apply the rest.
+
+All other operations are interrupted when the den restarts, and it does not resume them. It shows the real state again before anyone can retry. The exception is a step that restarts the den itself, such as a restart of its machine. The driver marks it with `restartsDen`, and the next den takes it as done.
 
 ## Folders
 
-| Folder                 | What it holds                                                                                      |
-| ---------------------- | -------------------------------------------------------------------------------------------------- |
-| `src/main.ts`          | Reads the settings and starts the den                                                              |
-| `src/start.ts`         | Puts the parts of the den together                                                                 |
-| `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.                                |
-| `src/drivers/<system>` | Everything that knows one system. `agent` speaks with machines, and `sample` is a pretend homelab. |
-| `src/config`           | Reads and checks the config repo. See [The config repo](config-repo.md).                           |
-| `src/agent`            | The program that runs on each machine. See [Machines](machines.md).                                |
-| `src/agent/apps`       | The part of it that runs apps. See [How the agent runs apps](apps.md).                             |
-| `src/agent/docker`     | All that the agent knows about Docker and Compose                                                  |
-| `src/agent/setup`      | Parts for a command that sets up the first machine. Nothing uses them yet.                         |
-| `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                         |
-| `src/web`              | The app shell, the shared components, the live state and the service worker                        |
-| `e2e`                  | Tests in a real browser, run against the sample system                                             |
+| Folder                 | What it holds                                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`          | Reads the settings and starts the den                                                                                |
+| `src/start.ts`         | Puts the parts of the den together                                                                                   |
+| `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.                                                  |
+| `src/drivers/<system>` | Everything that knows one system. `agent` speaks with machines, and `sample` is a pretend homelab.                   |
+| `src/agent`            | The program that runs on each machine. See [Machines](machines.md).                                                  |
+| `src/agent/apps`       | The part of it that runs apps. See [How the agent runs apps](apps.md).                                               |
+| `src/agent/backups`    | The part that makes [backups](backups.md)                                                                            |
+| `src/agent/machine`    | The part that makes the machine what its `machine.toml` says. See [Machines](machines.md#the-settings-of-a-machine). |
+| `src/agent/docker`     | All that the agent knows about Docker and Compose                                                                    |
+| `src/agent/setup`      | Parts for a command that sets up the first machine. Nothing uses them yet.                                           |
+| `src/config`           | Reads and checks the [config repo](config-repo.md). The agent, the den and a command use it.                         |
+| `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                                           |
+| `src/web`              | The app shell, the shared components, the live state and the service worker                                          |
+| `e2e`                  | Tests in a real browser, run against the sample system                                                               |
 
-Features may import from `src/core` and `src/web`, never from each other or from a driver. The one exception is the activity page, which shows the inbox of the notifications. The shell imports from the notifications too, for the settings page and the service worker. Code moves to a shared folder when a second feature needs it.
+Features may import from `src/core`, `src/config` and `src/web`, never from each other or from a driver. The one exception is the activity page, which shows the inbox of the notifications. The shell imports from the notifications too, for the settings page and the service worker. Code moves to a shared folder when a second feature needs it.
 
 ## HTTP API
 
 Every path except the login and the app shell needs a session. A failed request answers with `{ "problem": "..." }`, a sentence written for people.
 
-| Request                                            | What it does                                                                                                                                                                                                                                              |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/health`                                  | Answers `{ "ok": true }` without a login                                                                                                                                                                                                                  |
-| `GET /api/session`                                 | Answers `{ "loggedIn": true }` or `false`, without a login                                                                                                                                                                                                |
-| `POST /api/login`                                  | `{ password }`, starts a session                                                                                                                                                                                                                          |
-| `POST /api/logout`                                 | Ends the session                                                                                                                                                                                                                                          |
-| `GET /api/events`                                  | Streams `state` events with a `Partial<DenState>`                                                                                                                                                                                                         |
-| `POST /api/apps/action`                            | `{ id, action, update?, otherChanges? }`, answers with the `Operation`. `update` is `{ id, commit }` of the new version that the person saw, and `otherChanges` the id of what else Git has for the app. The den refuses if either is another one by now. |
-| `GET /api/apps/notes?id=&update=`                  | The release notes of a new version, as `{ notes }` in plain text                                                                                                                                                                                          |
-| `GET /api/apps/settings?id=`                       | The files in Git behind an app, as `{ files }` with a `SettingsFile` for each                                                                                                                                                                             |
-| `POST /api/apps/settings`                          | `{ id, files, otherChanges? }`, answers with the `Operation`. Each entry in `files` is `{ file, seen, text }`. `seen` is the `version` of the file that the person started from. The den refuses if Git has another one by now.                           |
-| `GET /api/apps/logs?id=&lines=`                    | Streams `lines` events with `LogLine[]`                                                                                                                                                                                                                   |
-| `POST /api/vms/action`                             | `{ id, action }`, answers with the `Operation`                                                                                                                                                                                                            |
-| `POST /api/automations/run`                        | `{ id }`, answers with the `Operation`                                                                                                                                                                                                                    |
-| `POST /api/config/check`                           | `{ id }` of a config source, answers 204 when the check is done                                                                                                                                                                                           |
-| `POST /api/config/apply`                           | `{ id, commit, seen }`, answers with the `Operation`. `commit` is the id of the commit that the person saw. `seen` is the list of changes that the person agreed to, as `{ id, kind }`. The den refuses if the source holds another one by now.           |
-| `POST /api/machines/invite`                        | `{ name }` of a new machine or `{ id }` of one with `canSetUpAgain`, answers with an `Invitation`. Only this answer has the command.                                                                                                                      |
-| `POST /api/machines/updates/check`                 | `{ id }`, answers 204 when the machine has looked for a system update                                                                                                                                                                                     |
-| `POST /api/machines/updates/install`               | `{ id, seen }`, answers with the `Operation`. `seen` is the id of the new version that the person saw. This and the next ones fail if the machine has something else by now.                                                                              |
-| `POST /api/machines/restart`                       | `{ id, seen, apps }`, answers with the `Operation`. `seen` is the `bootId`, and `apps` the ids of the apps that the question named.                                                                                                                       |
-| `POST /api/machines/go-back`                       | `{ id, seen }`, answers with the `Operation`. `seen` is the id of the previous system.                                                                                                                                                                    |
-| `POST /api/machines/disks/test`                    | `{ id, disk, length }` with `short` or `long`, answers 204 when the test has begun                                                                                                                                                                        |
-| `POST /api/machines/update-agent`                  | `{ id }`, answers with the `Operation`                                                                                                                                                                                                                    |
-| `POST /api/machines/remove`                        | `{ id }`, answers with the `Operation`. The den refuses while apps run there, unless the machine is offline.                                                                                                                                              |
-| `POST /api/machines/expel`                         | `{ id }`, removes a machine that can't be trusted anymore, whatever runs there. Answers 204.                                                                                                                                                              |
-| `POST /api/profile`                                | `{ name }`, saves the name that Home greets for every device. An empty one removes it                                                                                                                                                                     |
-| `GET /api/operations?before=&target=&kind=&failed` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have.                                                                                                                                                   |
-| `/api/notifications` and below                     | See [Notifications](#notifications)                                                                                                                                                                                                                       |
+| Request                                            | What it does                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`                                  | Answers `{ "ok": true }` without a login                                                                                                                                                                                                                                                                                     |
+| `GET /api/session`                                 | Answers `{ "loggedIn": true }` or `false`, without a login                                                                                                                                                                                                                                                                   |
+| `POST /api/login`                                  | `{ password }`, starts a session                                                                                                                                                                                                                                                                                             |
+| `POST /api/logout`                                 | Ends the session                                                                                                                                                                                                                                                                                                             |
+| `GET /api/events`                                  | Streams `state` events with a `Partial<DenState>`                                                                                                                                                                                                                                                                            |
+| `POST /api/apps/action`                            | `{ id, action, update?, otherChanges? }`, answers with the `Operation`. `update` is `{ id, commit }` of the new version that the person saw, and `otherChanges` the id of what else Git has for the app. The den refuses if either is another one by now.                                                                    |
+| `GET /api/apps/notes?id=&update=`                  | The release notes of a new version, as `{ notes }` in plain text                                                                                                                                                                                                                                                             |
+| `POST /api/apps/undo`                              | `{ id, earlier, installed }`, answers with the `Operation`. `earlier` is the id of one of `App.earlier`, and `installed` is that of the app. This and the next one are refused if another version is installed by now.                                                                                                       |
+| `POST /api/apps/remove`                            | `{ id, installed, keepData }`, answers with the `Operation`. Git keeps the app.                                                                                                                                                                                                                                              |
+| `GET /api/apps/settings?id=`                       | The files in Git behind an app, as `{ files, secrets? }` with a `SettingsFile` for each. `secrets` has only names, and is missing when they can't be changed.                                                                                                                                                                |
+| `POST /api/apps/settings`                          | `{ id, files, secrets?, otherChanges? }`, answers with the `Operation`. Each entry in `secrets` is `{ name, value }`, and none of the answers has a value. Each entry in `files` is `{ file, seen, text }`. `seen` is the `version` of the file that the person started from. The den refuses if Git has another one by now. |
+| `GET /api/apps/logs?id=&lines=`                    | Streams `lines` events with `LogLine[]`                                                                                                                                                                                                                                                                                      |
+| `POST /api/vms/action`                             | `{ id, action }`, answers with the `Operation`                                                                                                                                                                                                                                                                               |
+| `POST /api/backups/run`                            | `{ id, action }` of a target, answers with the `Operation`. `action` is `back-up`, `check-backups`, `repair-backups` or `test-backups`.                                                                                                                                                                                      |
+| `POST /api/backups/stop`                           | `{ id }` of a target, answers 204 when nothing runs there anymore. What runs then ends as `stopped`, which is no failure.                                                                                                                                                                                                    |
+| `POST /api/backups/delete-future`                  | `{ id }` of a target, deletes the backups that an alert has named because of their date. Answers with the `Operation`.                                                                                                                                                                                                       |
+| `GET /api/backups/list?machine=&item=`             | The backups of a `BackupItem` in all targets, as `{ backups, problems }`. `problems` has the targets that couldn't be asked.                                                                                                                                                                                                 |
+| `GET /api/backups/browse?target=&backup=&path=`    | What is in a folder of a backup, as `{ entries, isCut? }`                                                                                                                                                                                                                                                                    |
+| `POST /api/backups/restore-files`                  | `{ target, backup, path }`, answers with the `Operation`. It works while a backup runs.                                                                                                                                                                                                                                      |
+| `POST /api/backups/restore-app`                    | `{ item, target, backup, version, accepts? }`, answers with the `Operation`. If it fails with `asks`, nothing has changed, and the same request works with these words in `accepts`. `restores` of the operation has the rest of the request.                                                                                |
+| `POST /api/backups/restore-machine`                | `{ id }` of a target, answers with the `Operation`                                                                                                                                                                                                                                                                           |
+| `POST /api/backups/targets`                        | `{ machine, name, kind, … }` of a new target, with a `password` for the first one and `rclone` for an online storage. Answers with the `Operation`. No answer has either of them.                                                                                                                                            |
+| `POST /api/automations/run`                        | `{ id }`, answers with the `Operation`                                                                                                                                                                                                                                                                                       |
+| `POST /api/config/check`                           | `{ id }` of a config source, answers 204 when the check is done                                                                                                                                                                                                                                                              |
+| `POST /api/config/apply`                           | `{ id, commit, seen }`, answers with the `Operation`. `commit` is the id of the commit that the person saw. `seen` is the list of changes that the person agreed to, as `{ id, kind }`. The den refuses if the source holds another one by now.                                                                              |
+| `POST /api/machines/invite`                        | `{ name }` of a new machine or `{ id }` of one with `canSetUpAgain`, answers with an `Invitation`. Only this answer has the command.                                                                                                                                                                                         |
+| `POST /api/machines/save-key`                      | `{ id, publicKey }`, adds the key of the machine to `.sops.yaml` in Git, and `machine.toml` if the machine has none, in one commit. Answers 204. `publicKey` is that of `missingKey`.                                                                                                                                        |
+| `POST /api/machines/updates/check`                 | `{ id }`, answers 204 when the machine has looked for a system update                                                                                                                                                                                                                                                        |
+| `POST /api/machines/updates/install`               | `{ id, seen }`, answers with the `Operation`. `seen` is the id of the new version that the person saw. This and the next ones fail if the machine has something else by now.                                                                                                                                                 |
+| `POST /api/machines/restart`                       | `{ id, seen, apps }`, answers with the `Operation`. `seen` is the `bootId`, and `apps` the ids of the apps that the question named.                                                                                                                                                                                          |
+| `POST /api/machines/go-back`                       | `{ id, seen }`, answers with the `Operation`. `seen` is the id of the previous system.                                                                                                                                                                                                                                       |
+| `POST /api/machines/disks/test`                    | `{ id, disk, length }` with `short` or `long`, answers 204 when the test has begun                                                                                                                                                                                                                                           |
+| `POST /api/machines/update-agent`                  | `{ id }`, answers with the `Operation`                                                                                                                                                                                                                                                                                       |
+| `POST /api/machines/remove`                        | `{ id }`, answers with the `Operation`. The den refuses while apps run there, unless the machine is offline.                                                                                                                                                                                                                 |
+| `POST /api/machines/expel`                         | `{ id }`, removes a machine that can't be trusted anymore, whatever runs there. Answers 204.                                                                                                                                                                                                                                 |
+| `POST /api/profile`                                | `{ name }`, saves the name that Home greets for every device. An empty one removes it                                                                                                                                                                                                                                        |
+| `GET /api/operations?before=&target=&kind=&failed` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have.                                                                                                                                                                                                                      |
+| `/api/notifications` and below                     | See [Notifications](#notifications)                                                                                                                                                                                                                                                                                          |
 
 Both streams close when the session ends, and after a day at the latest, so that the login is checked again. Both send a `heartbeat` event every 20 seconds. A browser that hears nothing for longer has lost the connection and should open a new one. The log stream finishes with an `end` event, or with a `problem` event that holds `{ problem }`. The browser must close it then, because it reconnects otherwise.
 
@@ -100,6 +116,7 @@ The den reads its settings from environment variables. It knows its machines fro
 | `NTFY_URL`, `NTFY_TOKEN`, `NTFY_TOPICS` | The ntfy server, a read-only token and the topics to follow, separated by commas                                                                   |
 | `GITHUB_REPO`, `GITHUB_TOKEN`           | The repository with the config of the apps, as `owner/name`, and a fine-grained token for it. See [New versions from Git](#new-versions-from-git). |
 | `GITHUB_BOT`                            | The account of the bot that proposes new versions. Default `renovate[bot]`.                                                                        |
+| `GITHUB_MACHINES_TOKEN`                 | Another fine-grained token for the repository, with only Contents (read). Every machine gets it. Leave it out if the repository is public.         |
 
 Any of them can also stand in a file, one `NAME=value` on each line without quotes. `DEN_SECRETS` is the path of that file. A variable in the environment wins. Use this for secrets, because everyone who may use Docker on the machine can read the environment of a container.
 
@@ -122,7 +139,7 @@ Keep these things in mind:
 - Every request that changes something must come from the den's own origin. Other apps on the same domain count as strangers. Their pages can't open the den's streams either.
 - The page may load code only from the den. Bun's development server cannot send that rule for the page, so test anything that loads from another address with `bun run build` and `bun start`.
 - Text from logs, messages and alerts is always shown as text, never as HTML.
-- The tokens for GitHub and ntfy stay in the den. No reply to the browser contains them.
+- The tokens for GitHub and ntfy stay in the den. No reply to the browser contains them. Machines get only `GITHUB_MACHINES_TOKEN`, which can read and nothing else. Whoever ends the TLS connection to the den, such as a reverse proxy, can read it, and also the value of a secret or the password for backups while you save it.
 
 ### Wrong passwords
 
@@ -138,7 +155,7 @@ Behind a reverse proxy, every connection comes from the proxy. The den then take
 
 This part is optional. It needs a repository on GitHub that holds the Compose files of the apps with exact image versions, and [Renovate](https://docs.renovatebot.com) or a similar bot. The bot opens one pull request for each new version. The den shows it at the app, and "Update app" accepts it.
 
-Two drivers work together here. The GitHub driver is an `UpdatesDriver`, and it is complete. The other one runs the apps and is an `AppsDriver`. Only the sample system has one so far, so this section also says what the one of the agent has to do.
+Two drivers work together here. The GitHub driver is an `UpdatesDriver`. The other one is an `AppsDriver`, and there is one for each machine. Its code is in `src/drivers/agent/apps-driver.ts`.
 
 ### Setup
 
@@ -178,7 +195,24 @@ A version counts as major when the first number in its tag changes.
 2. The driver of the app makes sure that the app may be updated and still uses these files. It also refuses if Git has other changes for the app that the person didn't see. Nothing has been changed until here.
 3. The GitHub driver reads the pull request again, checks everything above, and merges it. It passes the head commit to GitHub, which refuses if the branch has moved.
 4. The driver of the app looks at Git until it sees the new version. If Git got anything besides the new version since step 2, the update stops here.
-5. It downloads and starts the new version, and waits until the app is healthy.
+5. The machine downloads the new version, saves the data of the app, starts the version, and waits until the app is healthy.
+
+### When a version doesn't work
+
+The machine puts the version from before back, with its data from before. Then the den does the same in Git: it makes a new commit that changes the images in the lines of this update back, and nothing else. If somebody has changed the same lines since, the den leaves Git alone and says so. The version stays marked, also when the bot proposes it again under another number. A person can still try it once more.
+
+The den takes a version back only when the machine has really tried it, or when the checks on the machine refuse its files. A machine that lost its connection says nothing about a version, so the version stays accepted, and "Update app" continues.
+
+### Updates without a question
+
+With `updates = "auto"` in its [`app.toml`](config-repo.md#apptoml), an app gets new versions by itself. The code is in `src/features/apps/automatic.ts`. It looks every 30 seconds, updates one app at a time on each machine, and takes the same path as a person. It leaves these to you:
+
+- major versions
+- versions that went wrong before
+- an app for which Git has other changes too
+- an app that doesn't run well at the moment, because nobody could tell afterwards what broke it
+
+An update that failed for another reason, such as a lost connection, is tried twice more, an hour apart. A failed update by itself always gives a notification.
 
 ### Other changes in Git
 
@@ -190,11 +224,9 @@ A version that the den accepted itself isn't another change. The page of the app
 
 ### When it stops in the middle
 
-After step 3, Git has the version and the app doesn't run it. The den writes the version to the table `accepted_updates` before it asks for the merge, so it knows this also after a lost answer or a restart. The app then says that Git has the version, and "Update app" continues with step 4 without a second merge. The entry ends when the update is done. It also ends when the app turns out to run the version, or when Git has another one by then.
+If something else than the version is in the way after step 3, Git has the version and the app doesn't run it. The den writes the version to the table `accepted_updates` before it asks for the merge, so it knows this also after a lost answer or a restart. The app then says that Git has the version, and "Update app" continues with step 4 without a second merge. The entry ends when the update is done. It also ends when the app turns out to run the version, or when Git has another one by then.
 
-If the new version runs but isn't healthy, the update fails and says so. The entry is gone then, because the version did arrive.
-
-An update of SnakeDen itself ends the den in step 5. The next den takes the update as done, because it was started again. It does not know which version it is. So if the power fails in this step, or if you go back to the older version with the database from before the update, the history says that the update worked although the older version runs.
+An update of SnakeDen itself ends the den in step 5. The agent goes on without it, and the next den asks the agent how it ended. If the new version doesn't start, the old one comes back and says so.
 
 ### Limits
 
@@ -211,7 +243,7 @@ An update of SnakeDen itself ends the den in step 5. The next den takes the upda
 
 ## Changing settings in Git
 
-"Change settings" on the page of an app opens its Compose files. It needs the same setup as [New versions from Git](#new-versions-from-git), without the bot. The page exists only for apps whose files come from the configured repository. A file that several apps use can be seen but not changed, because the other apps would not start again with it.
+"Change settings" on the page of an app opens its files: `compose.yaml` as a form, the names of its [secrets](#secrets), and all others as text. It needs the same setup as [New versions from Git](#new-versions-from-git), without the bot. The page exists only for apps whose files come from the configured repository. A file that several apps use can be seen but not changed, because the other apps would not start again with it.
 
 The commits go to the branch that the app is deployed from. They carry the name of the owner of the token and a message such as "Change the settings of Jellyfin". If a rule protects that branch, allow the owner of the token to pass it. Otherwise GitHub refuses, and the den says so.
 
@@ -223,7 +255,15 @@ The form leaves alone what it can't change safely: anchors, aliases, merge keys,
 
 A value such as `${NAME}` is stored outside Git, and the form shows only its name. The form shows `${NAME:-value}` as text, because that value is in the file. A dollar sign that someone types becomes `$$`, as Compose wants it. Someone who types a value into a setting with a name like `DB_PASSWORD` or `API_KEY` learns before saving that anyone with access to Git could read it.
 
-`compose-check.ts` finds what Compose or Docker would refuse, with its line. The browser runs it while someone types, and the den runs it again before it saves. A mistake that the file in Git has already doesn't count, because the app runs with it. `COMPOSE_TEST=1 bun test src/features/apps/compose-check.test.ts` compares the check with the installed Docker Compose.
+`compose-check.ts` finds what Compose or Docker would refuse, with its line. The browser runs it while someone types, and the den runs it again before it saves. The den then also runs the checks of the [config repo](config-repo.md#checks) over all files of the app. A mistake that the file in Git has already doesn't count, because the app runs with it. `COMPOSE_TEST=1 bun test src/features/apps/compose-check.test.ts` compares the check with the installed Docker Compose.
+
+### Secrets
+
+The values in `secrets.env` are encrypted for the machine of the app, and only that machine can open them. The den can't. So nobody can read a value here, but everybody who is logged in can replace one or add one.
+
+When you save, the den sends the new values to the machine, which puts them into the file and sends it back encrypted. The den then saves that file in Git together with the others. The values are in no log and in no history. The browser forgets them when you leave the page.
+
+`secrets/` holds files that apps read as a whole. Change those with [SOPS](config-repo.md#secrets).
 
 ### What saving does
 
@@ -232,14 +272,13 @@ Saving is one operation. It takes the same path as [an accepted version](#what-a
 1. The den compares each file in Git with the one that the person started from. If somebody else has changed it, nothing is saved. The page keeps what was typed and can put changed rows on top of the new file. A text stays whole, and so does the form when it can't tell the changed rows apart. The page then warns that this undoes the changes in Git.
 2. Each file is a commit of its own through GitHub's contents API, which gets the id of the old content and refuses if the file has another one. If only some of the files get through, the operation fails and names them.
 3. The driver of the app waits until it sees the commit, or one that builds on it.
-4. It starts the app again without a download, unless the change names another image. A download could bring a newer version under the same tag.
-5. It checks that the app was started from a commit with the settings, and that the app is healthy.
+4. It installs them in the same way as a new version. If the app doesn't work with them, the machine goes back to the settings from before. Git keeps the new ones, so that you can correct them.
 
 An app that is stopped can get new settings too, and starts with them. They may be just what it needs.
 
 ### Settings that Git has and the app doesn't use
 
-If step 3 or 4 fails, or if the app was started from an older commit, the settings stay in the table `accepted_updates` as an `AppUpdate` with `settings`. The page of the app then says that it isn't using its new settings yet, and "Use new settings" continues without another commit. This also works after a restart of the den. The entry ends when the app was started from another commit than before the change, whoever did that, because every start takes the newest one. A start that had begun before the change can end after it, so the den asks GitHub how the two commits relate, and the entry stays if the app got the older one. The entry also ends when Git doesn't have the settings anymore: every file is again what it was before, someone replaced the history of the branch, or the files name another image than the settings did. The den looks for that with each look at GitHub, and before it uses the settings. An app that starts with the settings and isn't healthy has them, so the operation fails but nothing waits. Correct the settings and save again.
+If step 3 or 4 fails, or if the app was started from an older commit, the settings stay in the table `accepted_updates` as an `AppUpdate` with `settings`. The page of the app then says that it isn't using its new settings yet, and "Use new settings" continues without another commit. This also works after a restart of the den. The entry ends when the app was started from another commit than before the change, whoever did that, because every start takes the newest one. A start that had begun before the change can end after it, so the den asks GitHub how the two commits relate, and the entry stays if the app got the older one. The entry also ends when Git doesn't have the settings anymore: every file is again what it was before, someone replaced the history of the branch, or the files name another image than the settings did. The den looks for that with each look at GitHub, and before it uses the settings. Settings with which the app doesn't work wait in the same way, because the machine has gone back to the ones from before. Correct them and save again.
 
 The table holds only Git's ids of the files and never their content. Neither the history nor the log says what was changed.
 
@@ -374,6 +413,7 @@ The tools under SnakeDen split things into many categories. SnakeDen merges them
 | Commits and files in the config repo  | Config changes             |
 | Timers and scheduled jobs             | Automations                |
 | Datasets, subvolumes and folders      | The space that an app uses |
+| Snapshots                             | Earlier states             |
 
 The words on the left never appear in the interface.
 

@@ -12,7 +12,14 @@ import { fullDisk } from "@/features/notifications/shared.ts";
 import { serviceLabel } from "@/web/apps.ts";
 import { lastResult } from "@/web/last-result.ts";
 import { readDen, subscribe, useDen } from "@/web/live.ts";
-import { appPath, machinePath, poolPath, targetPath } from "@/web/paths.ts";
+import {
+  appPath,
+  backupsPath,
+  machinePath,
+  poolPath,
+  targetPath,
+  vmPath,
+} from "@/web/paths.ts";
 
 /** Something that is wrong now, with the page where a person can do something about it. */
 export type FoundProblem = {
@@ -41,6 +48,7 @@ export function findProblems({
   machines = [],
   operations = [],
   pools = [],
+  vms = [],
   notifications,
 }: Partial<DenState>): FoundProblem[] {
   const offline = new Map(
@@ -117,6 +125,7 @@ export function findProblems({
     if (machineId && offline.has(machineId) && !isOlder(alert)) continue;
     const app = apps.find((one) => one.id === alert.appId);
     const pool = pools.find((one) => one.id === alert.poolId);
+    const vm = vms.find((one) => one.id === alert.vmId);
     const subject = app?.id ?? pool?.id;
     if (subject) {
       if (covered.has(subject)) continue;
@@ -133,9 +142,15 @@ export function findProblems({
         ? appPath(app.id)
         : pool
           ? poolPath(pool.id)
-          : machineId && machines.some((one) => one.id === machineId)
-            ? machinePath(machineId)
-            : "/activity",
+          : vm
+            ? vmPath(vm.id)
+            : alert.isAboutBackups
+              ? backupsPath
+              : alert.isAboutStorage && !alert.diskId
+                ? "/storage"
+                : machineId && machines.some((one) => one.id === machineId)
+                  ? machinePath(machineId)
+                  : "/activity",
     });
   }
   for (const app of apps) {
@@ -294,6 +309,15 @@ export function findAppsOutdated(
   );
 }
 
+/**
+ * The machines that haven't said anything since the den has started. Nobody can tell yet what they have,
+ * so an empty list isn't the truth.
+ */
+export const findSilent = (connections: Connection[] = []): Connection[] =>
+  connections.filter(
+    ({ id, answeredAt }) => id.startsWith("agent:") && !answeredAt,
+  );
+
 /** What reads a machine has an id such as "agent:home-server". */
 function machineOf({ id }: Connection): string | undefined {
   return id.split(":")[1];
@@ -318,6 +342,7 @@ export function useProblems(): FoundProblem[] {
   const machines = useDen("machines");
   const operations = useDen("operations");
   const pools = useDen("pools");
+  const vms = useDen("vms");
   const notifications = useDen("notifications");
   return useMemo(
     () =>
@@ -330,6 +355,7 @@ export function useProblems(): FoundProblem[] {
         machines,
         operations,
         pools,
+        vms,
         notifications,
       }),
     [
@@ -341,6 +367,7 @@ export function useProblems(): FoundProblem[] {
       machines,
       operations,
       pools,
+      vms,
       notifications,
     ],
   );

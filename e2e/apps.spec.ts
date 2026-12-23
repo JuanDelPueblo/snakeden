@@ -13,7 +13,7 @@ test("a part is found by its own name and leads to its app", async ({
 }) => {
   await logIn(page, "/apps");
   await page.getByRole("textbox", { name: "Filter apps" }).fill("sonarr");
-  await expect(page.getByText("1 of 18 apps")).toBeVisible();
+  await expect(page.getByText("1 of 23 apps")).toBeVisible();
   await page.getByRole("link", { name: "Media" }).click();
   await expect(title(page, "Media")).toBeVisible();
   await expect(page.getByRole("link", { name: "Sonarr" })).toHaveAttribute(
@@ -25,7 +25,7 @@ test("a part is found by its own name and leads to its app", async ({
   await expect(page.getByRole("textbox", { name: "Filter apps" })).toHaveValue(
     "sonarr",
   );
-  await expect(page.getByText("1 of 18 apps")).toBeVisible();
+  await expect(page.getByText("1 of 23 apps")).toBeVisible();
 });
 
 test("the list can be narrowed to a machine and to trouble", async ({
@@ -441,7 +441,7 @@ test("the last known state of apps isn't passed off as new", async ({
   await page.keyboard.press("Escape");
   for (const [path, action] of [
     ["/automations", "Run Test the backup"],
-    ["/config", "Check for changes"],
+    ["/config", "Check for changes in Git for Home server"],
   ] as const) {
     await page.evaluate((to) => history.pushState(null, "", to), path);
     await expect(page.getByRole("button", { name: action })).toBeDisabled();

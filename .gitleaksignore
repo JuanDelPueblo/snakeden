@@ -1,2 +1,9 @@
 # An invented key in a test.
 7142015abd4ddc3f566485702b361484ef3dfa4f:src/drivers/truenas/index.test.ts:generic-api-key:524
+# The public half of an invented key in a test.
+cf334a329ee183955374ba79ea69601b0454d928:src/agent/age-key.test.ts:generic-api-key:26
+# Invented passwords for backups in tests.
+2cfa0f6e26de1fda9840980bc4163fedc364568a:src/whole-system.backups.test.ts:generic-api-key:15
+7bca97f34bb51141cdaae06e572d4b8db452946a:src/agent/seal-backup.test.ts:generic-api-key:14
+# The first line of a private key, with nothing behind it, in a test.
+55daa6191ec832f78d37fa57d663e5adb73f14ba:src/features/apps/install/own-file.test.ts:private-key:521

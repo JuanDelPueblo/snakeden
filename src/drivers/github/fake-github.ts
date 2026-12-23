@@ -281,6 +281,56 @@ export async function fakeGithub(
     );
   }
 
+  /** "Create a tree", "Create a commit" and "Update a reference" */
+  async function changeTree(
+    path: string,
+    body: Record<string, unknown>,
+  ): Promise<Response> {
+    if (path === "/git/trees") {
+      const index = join(folder, ".git", "index.fake");
+      const inIndex = async (...args: string[]) =>
+        await $`git ${args}`
+          .cwd(folder)
+          .env({ ...process.env, ...noGitConfig, GIT_INDEX_FILE: index })
+          .quiet();
+      await inIndex("read-tree", String(body.base_tree));
+      for (const { path, mode, content } of body.tree as {
+        path: string;
+        mode: string;
+        content: string;
+      }[]) {
+        const blob =
+          await $`git hash-object -w --stdin < ${Buffer.from(content)}`
+            .cwd(folder)
+            .quiet();
+        const entry = `${mode},${blob.text().trim()},${path}`;
+        await inIndex("update-index", "--add", "--cacheinfo", entry);
+      }
+      const sha = (await inIndex("write-tree")).text().trim();
+      return Response.json({ sha }, { status: 201 });
+    }
+    if (path === "/git/commits") {
+      const { message, tree, parents } = body as {
+        message: string;
+        tree: string;
+        parents: string[];
+      };
+      const onto = parents.flatMap((parent) => ["-p", parent]);
+      const sha = await git("commit-tree", tree, ...onto, "-m", message);
+      return Response.json({ sha: sha.trim() }, { status: 201 });
+    }
+    if (rule) return refuse(422, rule);
+    const { sha } = body as { sha: string };
+    const isAhead = await git("merge-base", "--is-ancestor", "main", sha).then(
+      () => true,
+      () => false,
+    );
+    if (!isAhead) return refuse(422, "Update is not a fast forward");
+    await git("merge", "--ff-only", sha);
+    await onPush(folder);
+    return Response.json({ ref: "refs/heads/main", object: { sha } });
+  }
+
   async function answer(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.headers.get("authorization") !== `Bearer ${token}`) {
@@ -326,6 +376,19 @@ export async function fakeGithub(
             query.get("ref") ?? "main",
             request.headers.get("accept") ?? "",
           );
+    }
+    if (path.startsWith("/git/") && request.method !== "GET") {
+      const body = (await request.json()) as Record<string, unknown>;
+      return changeTree(path, body);
+    }
+    if (path === "/git/ref/heads/main") {
+      const sha = await commitOf("main");
+      return Response.json({ ref: "refs/heads/main", object: { sha } });
+    }
+    const [, known] = /^\/git\/commits\/(\w+)$/.exec(path) ?? [];
+    if (known) {
+      const sha = await commitOf(`${known}^{tree}`);
+      return Response.json({ sha: known, tree: { sha } });
     }
     if (path === "/commits") {
       const ref = query.get("sha") ?? "main";

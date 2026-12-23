@@ -1,5 +1,10 @@
 import type { MachineSystem, Pool } from "../../core/types.ts";
-import type { Report } from "../../agent/protocol.ts";
+import type {
+  AppsState,
+  BackupsState,
+  OwnState,
+  Report,
+} from "../../agent/protocol.ts";
 
 const earliest = Date.UTC(2000, 0);
 
@@ -46,6 +51,136 @@ function unique<T>(list: T[], keyOf: (one: T) => string): T[] {
   return [...new Map(list.toReversed().map((one) => [keyOf(one), one]))]
     .map(([, one]) => one)
     .reverse();
+}
+
+/** `move` is for dates of the past, and `moveNext` for those of what comes next. */
+function clockOf(date: string) {
+  const now = Date.now();
+  const clockMs = now - Date.parse(date);
+  // The way of a message takes a moment, and that alone must not move every date.
+  const byMs = Math.abs(clockMs) > 5000 ? clockMs : 0;
+  return {
+    move: (date: string) =>
+      new Date(
+        Math.min(now, Math.max(earliest, Date.parse(date) + byMs)),
+      ).toISOString(),
+    moveNext: (date: string) => new Date(Date.parse(date) + byMs).toISOString(),
+  };
+}
+
+/** The same for what the machine says about itself. */
+export function tidyOwn(state: OwnState): OwnState {
+  const { look, failed, ups } = state;
+  const { move, moveNext } = clockOf(state.now);
+  return {
+    ...state,
+    look: look && { ...look, at: move(look.at) },
+    failed: failed && { ...failed, at: move(failed.at) },
+    ups: ups && { ...ups, since: ups.since && move(ups.since) },
+    missingPools: unique(state.missingPools, (name) => name),
+    shares: unique(state.shares, ({ name }) => name),
+    exports: unique(state.exports, exportId),
+    snapshots: unique(state.snapshots, snapshotId).map((one) => ({
+      ...one,
+      lastAt: one.lastAt && move(one.lastAt),
+      nextAt: one.nextAt && moveNext(one.nextAt),
+    })),
+    vms: unique(state.vms, ({ name }) => name),
+    news: state.news.map((one) => ({ ...one, at: move(one.at) })),
+  };
+}
+
+/** The same for its backups. */
+export function tidyBackups(state: BackupsState): BackupsState {
+  const { move, moveNext } = clockOf(state.now);
+  const maybe = (date: string | undefined) => date && move(date);
+  const next = (date: string | undefined) => date && moveNext(date);
+  const busyIn = <T extends { startedAt: string }>(busy: T | undefined) =>
+    busy && { ...busy, startedAt: move(busy.startedAt) };
+  const targets = unique(state.targets, ({ name }) => name);
+  return {
+    ...state,
+    targets: targets.map((one) => ({
+      ...one,
+      busy: busyIn(one.busy),
+      goodAt: maybe(one.goodAt),
+      last: one.last && { ...one.last, endedAt: move(one.last.endedAt) },
+      nextAt: next(one.nextAt),
+      disk: one.disk && { ...one.disk, seenAt: maybe(one.disk.seenAt) },
+      checkedAt: maybe(one.checkedAt),
+      test: one.test && { ...one.test, at: move(one.test.at) },
+      alerts: unique(one.alerts, ({ kind }) => kind),
+    })),
+    items: unique(state.items, ({ item }) => itemId(item)).map((one) => ({
+      ...one,
+      backups: one.backups.map((copy) => ({ ...copy, at: maybe(copy.at) })),
+    })),
+    vms: unique(state.vms, ({ name }) => name).map((one) => ({
+      ...one,
+      busy: busyIn(one.busy),
+      goodAt: maybe(one.goodAt),
+      nextAt: next(one.nextAt),
+    })),
+  };
+}
+
+type Item = BackupsState["items"][number]["item"];
+export const itemId = (item: Item): string =>
+  item.kind === "app"
+    ? `app:${item.app}`
+    : item.kind === "folder"
+      ? `folder:${item.path}`
+      : "machine";
+export function readItemId(id: string): Item | undefined {
+  const [, kind, name = ""] = /^(app|folder):(.+)$/.exec(id) ?? [];
+  if (id === "machine") return { kind: "machine" };
+  if (kind === "app") return { kind, app: name };
+  return kind === "folder" ? { kind, path: name } : undefined;
+}
+
+/** One folder can be there for several clients. */
+export const exportId = ({ path, client }: OwnState["exports"][number]) =>
+  `${path} ${client}`;
+export const snapshotId = ({
+  dataset,
+  schedule,
+}: OwnState["snapshots"][number]) => `${dataset} ${schedule}`;
+
+/** The same for the apps. */
+export function tidyApps(state: AppsState): AppsState {
+  const { move, moveNext } = clockOf(state.now);
+  const moveIn = <T extends { at: string }>(one: T): T => ({
+    ...one,
+    at: move(one.at),
+  });
+  return {
+    ...state,
+    checkedAt: state.checkedAt && move(state.checkedAt),
+    nextRuns: state.nextRuns.map((one) => ({
+      ...one,
+      at: moveNext(one.at),
+    })),
+    apps: unique(state.apps, ({ id }) => id).map((app) => ({
+      ...app,
+      services: unique(app.services, ({ name }) => name),
+      deployed: app.deployed && moveIn(app.deployed),
+      snapshots: unique(app.snapshots, ({ id }) => id).map(moveIn),
+      data: app.data && {
+        ...app.data,
+        measuredAt: move(app.data.measuredAt),
+      },
+      changes: app.changes && {
+        ...app.changes,
+        failedBefore:
+          app.changes.failedBefore && moveIn(app.changes.failedBefore),
+      },
+      history: app.history.map((one) => ({
+        ...one,
+        startedAt: move(one.startedAt),
+        endedAt: move(one.endedAt),
+      })),
+    })),
+  };
 }
 
 const possible = ({ usedBytes, totalBytes }: Pool["usage"]) => ({

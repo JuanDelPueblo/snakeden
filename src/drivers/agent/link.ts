@@ -1,14 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { Problem } from "../../core/drivers.ts";
+import { NeedsAgreement, Problem } from "../../core/drivers.ts";
 import type {
+  AppsState,
+  ConfigAccess,
   DenMessage,
   AgentMessage,
+  BackupsState,
   Job,
+  LogLine,
+  OwnState,
   Report,
   Request,
 } from "../../agent/protocol.ts";
 import type { Pace } from "./pace.ts";
-import { tidy } from "./report.ts";
+import { tidy, tidyApps, tidyBackups, tidyOwn } from "./report.ts";
 
 /** One open connection to an agent that has proved who it is. */
 export type Line = {
@@ -20,6 +25,8 @@ export type Line = {
 
 type Follow = {
   onStep?: (title: string) => void;
+  /** What else there is to know when it has worked. */
+  onNote?: (note: string) => void;
   /** How long to wait for the end, and what to say when it doesn't come. */
   limitMs: number;
   late: string;
@@ -43,6 +50,20 @@ type Waiting = {
   settle: (problem?: Problem) => void;
 };
 
+/** Lines that wait for a browser which is slower than the app that writes them. */
+const mostLines = 20_000;
+type LogReader = {
+  tell: (lines: LogLine[]) => void;
+  end: (problem?: Problem) => void;
+};
+
+type Answer = Extract<
+  AgentMessage,
+  { type: "sealed" | "listed-backups" | "backup-entries" | "sealed-backup" }
+>;
+
+export type LinkEvent = "report" | "apps" | "own" | "backups" | "lost";
+
 /** An agent that fails over and over makes a new number each time. */
 const mostRuns = 100;
 /** As many as a report can have. */
@@ -55,18 +76,32 @@ const mostJobs = 20;
 export class Link {
   /** The last one, also while the line is lost. Its dates are on the clock of the den. */
   report: Report | undefined;
+  /** What the machine last said about its apps, on the clock of the den. */
+  apps: AppsState | undefined;
+  /** What it last said about itself, on the clock of the den. */
+  own: OwnState | undefined;
+  /** The same about its backups. */
+  backups: BackupsState | undefined;
+  /** What each app that runs needed a moment ago. */
+  usage: ReadonlyMap<string, { cores?: number; memoryBytes: number }> =
+    new Map();
   /** Whether there is a line on which a report has arrived. */
   isReady = false;
   /** Aborted when the machine was removed. */
   readonly gone: AbortSignal;
   private readonly ending = new AbortController();
   private line: Line | undefined;
+  /** What the machine has said on this line already. The rest is from before it. */
+  private readonly fresh = new Set<"apps" | "own">();
   private boot: string | undefined;
   private clockMs = 0;
   private held: Report | undefined;
   private pause: Timer | undefined;
   private readonly waiting = new Map<string, Waiting>();
-  private readonly listeners = new Set<(event: "report" | "lost") => void>();
+  private readonly readers = new Map<string, LogReader>();
+  /** Those who wait for an answer that is more than a success. */
+  private readonly answers = new Map<string, (answer: Answer) => void>();
+  private readonly listeners = new Set<(event: LinkEvent) => void>();
   /** The processes of the agent that have connected, the last one at the end. */
   private runs: string[] = [];
   /** When the machine was last heard from another process than before, while it counts as copied. */
@@ -77,12 +112,13 @@ export class Link {
     readonly name: string,
     private readonly pace: Pace,
     signal: AbortSignal,
+    private readonly access: ConfigAccess = {},
   ) {
     this.gone = this.ending.signal;
     signal.addEventListener("abort", () => this.stop(), { once: true });
   }
 
-  listen(listener: (event: "report" | "lost") => void): () => void {
+  listen(listener: (event: LinkEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
@@ -107,7 +143,10 @@ export class Link {
     if (before) this.detach(before);
     before?.close();
     this.line = line;
-    if (run) this.hearRun(run);
+    this.fresh.clear();
+    if (!run) return;
+    this.hearRun(run);
+    line.send({ type: "config-access", ...this.access });
   }
 
   detach(line: Line): void {
@@ -118,6 +157,10 @@ export class Link {
     if (!this.isReady) return;
     this.isReady = false;
     for (const one of this.waiting.values()) this.waitForLine(one);
+    for (const { end } of [...this.readers.values()]) {
+      const problem = `The connection to ${this.name} was lost. Load the logs again.`;
+      end(new Problem(problem, 503));
+    }
     this.tell("lost");
   }
 
@@ -130,11 +173,48 @@ export class Link {
       for (const report of [this.report, this.held]) {
         if (report) noteJob(report, job);
       }
+      // The first report names it too. Before that, nobody could see what it has done.
+      if (!this.isReady) return;
       // What a change has done must be on screen when it ends.
       if (job.status !== "running" && this.waiting.has(job.id) && this.held) {
         this.take(line, this.held);
       }
+      // An automation shows whether it runs.
+      if (job.kind === "run-job" && this.isReady) this.tell("apps");
       this.hearJob(job);
+      return;
+    }
+    if (message.type === "apps") {
+      this.apps = tidyApps(message.apps);
+      this.fresh.add("apps");
+      this.tell("apps");
+      return;
+    }
+    if (message.type === "machine") {
+      this.own = tidyOwn(message.machine);
+      this.fresh.add("own");
+      this.tell("own");
+      return;
+    }
+    if (message.type === "usage") {
+      this.usage = new Map(message.apps.map((one) => [one.app, one]));
+      this.tell("apps");
+      return;
+    }
+    if (message.type === "log" || message.type === "log-end") {
+      const reader = this.readers.get(message.id);
+      if (message.type === "log") reader?.tell(message.lines);
+      else
+        reader?.end(message.problem ? new Problem(message.problem) : undefined);
+      return;
+    }
+    if (message.type === "backups") {
+      this.backups = tidyBackups(message.backups);
+      this.tell("backups");
+      return;
+    }
+    if (message.type !== "report") {
+      this.answers.get(message.id)?.(message);
       return;
     }
     const { report } = message;
@@ -158,6 +238,72 @@ export class Link {
     const followed = this.follow(id, options, line);
     line.send({ type: "request", id, after: line.received(), request });
     return followed;
+  }
+
+  /** The last lines of an app, and then each new one until `signal` aborts. */
+  async *followLogs(
+    app: string,
+    lines: number,
+    signal: AbortSignal,
+  ): AsyncGenerator<LogLine[]> {
+    const { line } = this;
+    if (!line || !this.isReady) throw this.silent();
+    const id = randomUUID();
+    let waiting: LogLine[] = [];
+    let isOver = false;
+    let problem: Problem | undefined;
+    let changed = Promise.withResolvers<void>();
+    const end = (why?: Problem) => {
+      isOver = true;
+      problem = why;
+      changed.resolve();
+    };
+    this.readers.set(id, {
+      tell(more) {
+        waiting = [...waiting, ...more].slice(-mostLines);
+        changed.resolve();
+      },
+      end,
+    });
+    const leave = () => end();
+    signal.addEventListener("abort", leave, { once: true });
+    try {
+      const after = line.received();
+      const request = { kind: "follow-logs" as const, app, lines };
+      line.send({ type: "request", id, after, request });
+      while (!signal.aborted) {
+        const batch = waiting;
+        waiting = [];
+        if (batch.length > 0) yield batch;
+        if (waiting.length > 0) continue;
+        if (problem) throw problem;
+        if (isOver) return;
+        await changed.promise;
+        changed = Promise.withResolvers();
+      }
+    } finally {
+      signal.removeEventListener("abort", leave);
+      this.readers.delete(id);
+      if (this.line === line) line.send({ type: "stop-logs", id });
+    }
+  }
+
+  /** Sends a request whose answer comes as a message of this type. */
+  async ask<T extends Answer["type"]>(
+    request: Request,
+    type: T,
+    options: Follow,
+  ): Promise<Extract<Answer, { type: T }>> {
+    const id = randomUUID();
+    let answer: Answer | undefined;
+    this.answers.set(id, (given) => (answer = given));
+    try {
+      await this.request(request, options, id).done;
+    } finally {
+      this.answers.delete(id);
+    }
+    if (answer?.type !== type) throw new Problem(options.late, 502);
+    return answer as Extract<Answer, { type: T }>;
   }
 
   /** Waits for the end of a request. Without a line, another den has sent it. */
@@ -203,6 +349,7 @@ export class Link {
     line?.close();
     const gone = new Problem(`${this.name} was removed.`, 404);
     for (const one of [...this.waiting.values()]) one.settle(gone);
+    for (const { end } of [...this.readers.values()]) end(gone);
   }
 
   private stop(): void {
@@ -216,7 +363,7 @@ export class Link {
     this.isReady = false;
   }
 
-  private tell(event: "report" | "lost"): void {
+  private tell(event: LinkEvent): void {
     for (const listener of this.listeners) listener(event);
   }
 
@@ -230,6 +377,24 @@ export class Link {
     // The way of a message takes a moment, and dates that move with each report would only make noise.
     const apart = Date.now() - Date.parse(report.now);
     if (Math.abs(apart - this.clockMs) > 5000) this.clockMs = apart;
+    if (this.report && this.report.bootId !== report.bootId) {
+      // The machine has restarted, so what it said about them before isn't true anymore.
+      if (this.apps && !this.fresh.has("apps")) {
+        const starting = this.apps.apps.map((app) =>
+          app.deployed && !app.stopped && app.state !== "missing"
+            ? { ...app, state: "starting" as const }
+            : app,
+        );
+        this.apps = { ...this.apps, apps: starting };
+      }
+      if (this.own && !this.fresh.has("own")) {
+        const vms = this.own.vms.map((vm) => ({
+          ...vm,
+          state: "unknown" as const,
+        }));
+        this.own = { ...this.own, vms };
+      }
+    }
     this.report = tidy(report, this.clockMs);
     this.isReady = true;
     this.tell("report");
@@ -257,16 +422,22 @@ export class Link {
     }
   }
 
-  private hearJob({ id, status, step, problem }: Job): void {
+  private hearJob({ id, status, step, problem, note, asks }: Job): void {
+    if (status === "failed") {
+      const why = problem ?? `${this.name} can't do that.`;
+      this.readers.get(id)?.end(new Problem(why));
+    }
     const waiting = this.waiting.get(id);
     if (!waiting) return;
     waiting.known = true;
     if (step) waiting.options.onStep?.(step);
-    if (status === "succeeded") waiting.settle();
+    if (status === "succeeded") {
+      if (note) waiting.options.onNote?.(note);
+      waiting.settle();
+    }
     if (status === "failed") {
-      waiting.settle(
-        new Problem(problem ?? `${this.name} couldn't do that. Try again.`),
-      );
+      const why = problem ?? `${this.name} couldn't do that. Try again.`;
+      waiting.settle(asks ? new NeedsAgreement(asks, why) : new Problem(why));
     }
   }
 

@@ -1,5 +1,7 @@
 export type ImageChange = {
   service: string;
+  /** The full image before. */
+  before: string;
   /** The full image afterwards. */
   image: string;
   from: string;
@@ -65,7 +67,7 @@ export function imageChanges(
       return false;
     }
     const change = compareImages(a, b);
-    if (change) changes.push({ service, image: b, ...change });
+    if (change) changes.push({ service, before: a, image: b, ...change });
     return change !== undefined;
   }
 }
@@ -77,7 +79,10 @@ export function otherChanges(before: string, after: string): ImageChange[] {
     const from = old[service];
     if (from === undefined || from === image) return [];
     const step = compareImages(from, image);
-    return { service, image, ...(step ?? { from, to: image, major: false }) };
+    return {
+      ...{ service, before: from, image },
+      ...(step ?? { from, to: image, major: false }),
+    };
   });
 }
 
@@ -95,6 +100,45 @@ export function imagesIn(file: string): Record<string, string> {
   } catch {
     return {};
   }
+}
+
+/**
+ * Puts the images from before an update back into a file, and changes nothing else. Undefined when the file
+ * doesn't have the images of the update anymore, because somebody has changed them since then.
+ */
+export function takeImagesBack(
+  text: string,
+  changes: Pick<ImageChange, "service" | "before" | "image">[],
+): string | undefined {
+  const now = imagesIn(text);
+  const wanted = { ...now };
+  for (const { service, before, image } of changes) {
+    if (now[service] !== image) return undefined;
+    wanted[service] = before;
+  }
+  let result = text;
+  for (const { before, image } of changes) {
+    const lines = result.split("\n");
+    for (const [i, line] of lines.entries()) {
+      const [, start, found, end] =
+        imageLine.exec(line.replace(/\r$/, "")) ?? [];
+      if (found !== image) continue;
+      const draft = lines
+        .with(i, `${start}${before}${end}${line.endsWith("\r") ? "\r" : ""}`)
+        .join("\n");
+      const after = imagesIn(draft);
+      const old = imagesIn(result);
+      // The same line can stand at a service that the update hasn't changed.
+      const isWanted = Object.keys(after).every(
+        (service) =>
+          after[service] === old[service] || after[service] === wanted[service],
+      );
+      if (!isWanted || Bun.deepEquals(after, old)) continue;
+      result = draft;
+      break;
+    }
+  }
+  return Bun.deepEquals(imagesIn(result), wanted) ? result : undefined;
 }
 
 /** Undefined when they are two different images, and not two versions of one. */
