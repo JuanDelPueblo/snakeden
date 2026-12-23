@@ -31,7 +31,7 @@ timed() { local name="$1" start=$SECONDS; shift; "$@"; result "$name" "$((SECOND
 den() { local path="$1"; shift; phone --fail-with-body -b "$WORK/cookies" -H 'Origin: https://den.example.org' "https://den.example.org$path" "$@"; }
 den_login() {
   jq -n --arg password "$den_password" '{$password}' > "$WORK/login.json"
-  phone --fail -c "$WORK/cookies.new" -H 'Origin: https://den.example.org' --data "@$WORK/login.json" https://den.example.org/api/login > /dev/null
+  phone --fail -c "$WORK/cookies.new" -H 'Origin: https://den.example.org' --data "@$WORK/login.json" https://den.example.org/api/login > /dev/null || return 1
   sudo mv "$WORK/cookies.new" "$WORK/cookies"
 }
 den_state() { den /api/events -N --max-time 5 2> /dev/null | sed -n '/^data: /{s///;p;q}'; }
@@ -190,6 +190,11 @@ install_from_rescue() {
 # shellcheck disable=SC2046
 start_server() { vm_start server -smp 2 $(disk "$WORK/system.raw" system); }
 look_at_system() {
+  # Until the image has it: the visitors of an app keep their own address, also over Tailscale.
+  on 'mkdir -p /etc/snakeden/firewall.d; cat > /etc/snakeden/firewall.d/tailscale.nft; systemctl reload snakeden-firewall; nft list table inet snakeden | tail -8' <<'NFT'
+add chain inet snakeden postrouting { type filter hook postrouting priority srcnat - 10; policy accept; }
+add rule inet snakeden postrouting iifname "tailscale0" ct status dnat meta mark set meta mark & 0xff00ffff
+NFT
   on '. /etc/os-release; echo "$PRETTY_NAME"; uname -r; hostname; getenforce; lsblk; findmnt /var/lib/snakeden; ip -brief address; systemctl --failed --no-pager' | tee "$answers/system.txt"
   grep -q '^SnakeDen' "$answers/system.txt" || fail "This is another system"
   grep -qx Enforcing "$answers/system.txt" || fail "SELinux is not on"
@@ -224,6 +229,7 @@ everything_works() {
   apps_run
   on 'timedatectl show --property Timezone --value' | grep -qx Europe/Berlin || fail "The time zone is another one"
   for _ in $(seq 30); do den_login && break; sleep 2; done
+  den_login || { on 'nft list ruleset | grep -v "^#" | head -200; docker logs --tail 30 snakeden-snakeden-1'; fail "The owner cannot log in from the phone"; }
   den_shows '(.machines | length) == 1 and .machines[0].online and ([.apps[] | select(.state == "running")] | length) == 4'
   visit notes.example.org/api/about | tee "$answers/about.json"; echo
   jq -e --arg version "$1" '.version == ($version | tonumber) and .project == "pretend" and .user == 1000 and .client == "10.0.2.2"' "$answers/about.json" > /dev/null || fail "The app does not know its secret, its version or its visitors"

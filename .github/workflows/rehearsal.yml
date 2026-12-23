@@ -7,7 +7,7 @@ on:
   schedule:
     - cron: "41 2 * * 0"
   push:
-    branches: [rehearse-vps]
+    branches: [rehearse-vps, rehearse-next]
 
 permissions:
   contents: read
