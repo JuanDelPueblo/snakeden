@@ -623,6 +623,9 @@ schedule = "0 3 * * *"
     expect(status).toBe("succeeded");
     await first.service.stop();
     await first.den.stop();
+    const denKey: unknown = JSON.parse(
+      readFileSync(joinPath(first.root, "apps/snakeden/den-key.json"), "utf8"),
+    );
 
     const second = newMachine(world);
     renameSync(joinPath(first.root, "copies"), joinPath(second.root, "copies"));
@@ -639,6 +642,17 @@ schedule = "0 3 * * *"
       readFileSync(joinPath(second.root, `apps/${app}/page`), "utf8");
     expect(pageOf("notes")).toBe("from a backup");
     expect(pageOf("films")).toBe("newer");
+    // The den is the one from before, so its other machines and the phones still know it.
+    const keyOfDen = (machine: TestMachine) =>
+      readFileSync(
+        joinPath(machine.root, "apps/snakeden/den-key.json"),
+        "utf8",
+      );
+    expect(JSON.parse(keyOfDen(second))).toEqual(denKey);
+    const state = await second.den.until(
+      ({ machines }) => machines[0]?.name === "Home server",
+    );
+    expect(state.machines).toHaveLength(1);
     // Nobody has ever made a backup of this one.
     expect(second.said.join("\n")).toContain("wait for their data: newer");
   },
