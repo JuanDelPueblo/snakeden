@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  chownSync,
   closeSync,
   existsSync,
   fsyncSync,
@@ -290,7 +291,13 @@ export function readJson<T>(path: string, shape: Shape<T>): T | undefined {
 }
 
 /** Afterwards the whole text is on the disk, or the file is as before, even if the power fails. */
-export function writeSafely(path: string, content: string, mode = 0o600): void {
+export function writeSafely(
+  path: string,
+  content: string,
+  mode = 0o600,
+  /** The number of the group that it belongs to. */
+  group?: number,
+): void {
   const folder = dirname(path);
   if (!existsSync(folder)) mkdirSync(folder, { recursive: true, mode: 0o700 });
   const draft = `${path}.${process.pid}.tmp`;
@@ -308,6 +315,7 @@ export function writeSafely(path: string, content: string, mode = 0o600): void {
     } finally {
       closeSync(file);
     }
+    if (group !== undefined) chownSync(draft, process.getuid!(), group);
     chmodSync(draft, mode);
     renameSync(draft, path);
   } catch (error) {

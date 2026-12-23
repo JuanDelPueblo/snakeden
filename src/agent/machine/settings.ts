@@ -1,0 +1,437 @@
+import { createHash } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { type Machine, readMachine } from "../../config/machine.ts";
+import {
+  hasErrors,
+  type Problem as Mistake,
+  reportTo,
+} from "../../config/problem.ts";
+import { Queue } from "../apps/queue.ts";
+import { type Run, run as runProgram } from "../run.ts";
+import type { Step } from "../system.ts";
+import { lookAtAccounts } from "./accounts.ts";
+import { brokenFolders, readDatasets } from "./datasets.ts";
+import { lookAtExports } from "./exports.ts";
+import { type Paths, systemPaths } from "./files.ts";
+import { Memory } from "./memory.ts";
+import {
+  lookAtNetwork,
+  type NetworkOptions,
+  recoverNetwork,
+} from "./network.ts";
+import { readNews } from "./news.ts";
+import { lookAtPools, startScrubs, unlockAll } from "./pools.ts";
+import { lookAtPorts } from "./ports.ts";
+import { lookAtShares } from "./shares.ts";
+import { lookAtSnapshots, snapshotStates, takeSnapshots } from "./snapshots.ts";
+import {
+  type Change,
+  type Findings,
+  type MachineLook,
+  MachineProblem,
+  type MachineResult,
+  type MachineSettings,
+  type MachineState,
+  type News,
+  type Planned,
+  type Problem,
+  type Topic,
+  topics,
+  type UpsState,
+} from "./types.ts";
+import { lookAtUps, readUps } from "./ups.ts";
+import {
+  controlVm,
+  diskFolders,
+  lookAtVms,
+  readVms,
+  startLater,
+  startWaiting,
+} from "./vms.ts";
+
+const mostNews = 100;
+const roundMs = 60_000;
+/** How many rounds lie between two looks at everything. */
+const roundsToRepair = 5;
+const scrubPauseMs = 60 * 60_000;
+const givenUpMs = 60 * 60_000;
+
+export type MachineSettingsOptions = NetworkOptions & {
+  /** machine.toml as it is in Git now, and what secrets.env next to it holds. */
+  readConfig: () => Promise<{ toml: string; secrets: Record<string, string> }>;
+  run?: Run;
+  paths?: Partial<Paths>;
+  now?: () => Date;
+};
+
+/** Everything that differs, with how to change it. */
+type Plan = {
+  id: string;
+  toml: string;
+  steps: { topic: Topic; planned: Planned }[];
+  problems: Problem[];
+};
+
+export function createMachineSettings(
+  options: MachineSettingsOptions,
+): MachineSettings {
+  const { readConfig, run = runProgram, now = () => new Date() } = options;
+  const paths: Paths = { ...systemPaths, ...options.paths };
+  const memory = new Memory(paths.data);
+  const changes = new Queue();
+  let news: News[] = [];
+  let onBatterySince: string | undefined;
+  /** What `repair` couldn't do. It's tried again when something else differs, or after a while. */
+  let given: { what: string; at: number } | undefined;
+  let scrubsLookedAt = -Infinity;
+
+  /** Undefined when nobody has agreed to anything yet. */
+  function agreedMachine(): Machine | undefined {
+    const toml = memory.agreed();
+    return toml === undefined ? undefined : readMachine(toml, () => {});
+  }
+
+  /** The datasets, and what machine.toml names on them that can't be used now. */
+  async function readStorage(machine: Machine) {
+    const { pools, shares, exports, vms } = machine;
+    const datasets = pools.length > 0 ? await readDatasets(run) : [];
+    const folders = [
+      ...[...shares, ...exports].map(({ path }) => path),
+      ...diskFolders(vms),
+    ];
+    const broken = await brokenFolders(folders, datasets, run, paths);
+    return { datasets, broken };
+  }
+
+  async function plan(
+    toml: string,
+    secrets: Record<string, string>,
+    isThorough = true,
+  ): Promise<Plan> {
+    const mistakes: Mistake[] = [];
+    const machine = readMachine(toml, reportTo(mistakes, "machine.toml"));
+    if (hasErrors(mistakes)) {
+      throw new MachineProblem(
+        `machine.toml has a mistake, so nothing can change: ${mistakes[0]!.text}`,
+      );
+    }
+    const agreed = agreedMachine();
+    const storage = readStorage(machine);
+    // Each topic that needs it says so when it fails, and the others go on.
+    storage.catch(() => {});
+    const looks: Record<Topic, () => Findings | Promise<Findings>> = {
+      accounts: () => lookAtAccounts(machine, run),
+      pools: async () => {
+        const { datasets } = await storage;
+        return await lookAtPools(machine, datasets, run, paths, isThorough);
+      },
+      snapshots: async () => {
+        const { datasets } = await storage;
+        const before = agreed?.snapshots ?? [];
+        return lookAtSnapshots(machine.snapshots, before, datasets);
+      },
+      shares: async () => {
+        const { datasets, broken } = await storage;
+        const where = [datasets, broken, run, memory, paths] as const;
+        return await lookAtShares(machine, secrets, ...where);
+      },
+      exports: async () => {
+        const { datasets, broken } = await storage;
+        return await lookAtExports(
+          ...([machine, datasets, broken, run, memory, paths] as const),
+        );
+      },
+      ports: () => lookAtPorts(machine, run, memory, paths),
+      ups: () => lookAtUps(machine, run, memory, paths),
+      network: () => lookAtNetwork(machine, run, memory, paths, options),
+      vms: async () => {
+        const { datasets, broken } = await storage;
+        const where = [datasets, broken, run, memory, paths] as const;
+        return await lookAtVms(machine, ...where);
+      },
+    };
+    const found = await Promise.all(
+      topics.map(async (topic) => {
+        try {
+          return { topic, ...(await looks[topic]()) };
+        } catch (error) {
+          if (!(error instanceof MachineProblem)) {
+            console.error(`Couldn't look at the ${topic}:`, error);
+          }
+          const text =
+            error instanceof MachineProblem
+              ? error.message
+              : `Couldn't find out what differs in the ${topic} of this machine.`;
+          return { topic, changes: [], problems: [text] };
+        }
+      }),
+    );
+    const steps = found.flatMap(({ topic, changes }) =>
+      changes.map((planned) => ({ topic, planned })),
+    );
+    return {
+      id: createHash("sha256").update(steps.map(exactly).join()).digest("hex"),
+      toml,
+      steps,
+      problems: found
+        .flatMap(({ topic, problems }) =>
+          problems.map((text) => ({ topic, text })),
+        )
+        // When ZFS doesn't answer, several topics say so.
+        .filter(
+          ({ text }, index, all) =>
+            all.findIndex((one) => one.text === text) === index,
+        ),
+    };
+  }
+
+  async function make(
+    steps: Plan["steps"],
+    step: Step,
+  ): Promise<MachineResult> {
+    const result: MachineResult = { done: [], failed: [] };
+    for (const { topic, planned } of steps) {
+      step(planned.title);
+      try {
+        await planned.make(step);
+        result.done.push(planned.title);
+      } catch (error) {
+        if (!(error instanceof MachineProblem)) {
+          console.error(`Couldn't change the ${topic}:`, error);
+        }
+        const problem =
+          error instanceof MachineProblem
+            ? error.message
+            : "It didn't work. The log of the agent says more.";
+        result.failed.push({ topic, title: planned.title, problem });
+      }
+    }
+    return result;
+  }
+
+  /**
+   * What differs from the agreement and can be made without a person. Git may have something else by now,
+   * for example because somebody has taken a change back that went wrong. So only what both want counts.
+   */
+  async function findRepairs(): Promise<Plan["steps"]> {
+    const agreed = memory.agreed();
+    const git = await readConfig().catch((error: unknown) => {
+      console.error("Couldn't read machine.toml:", error);
+      return undefined;
+    });
+    let inGit: Set<string> | undefined;
+    if (git && git.toml !== agreed) {
+      const wanted = await plan(git.toml, git.secrets, false).catch(
+        (error: unknown) => {
+          // A mistake in Git takes nothing away from the agreement.
+          if (error instanceof MachineProblem) return undefined;
+          throw error;
+        },
+      );
+      if (wanted?.steps.length === 0 && wanted.problems.length === 0) {
+        // The machine is like that already, so there is nothing that somebody could agree to.
+        memory.agree(git.toml);
+        return [];
+      }
+      inGit = wanted && new Set(wanted.steps.map(exactly));
+    }
+    if (agreed === undefined) return [];
+    // What needs a secret also needs a person, so none is given here.
+    const { steps } = await plan(agreed, {}, false);
+    return steps.filter(
+      (one) => !one.planned.needsPerson && (!inGit || inGit.has(exactly(one))),
+    );
+  }
+
+  async function repair(step: Step): Promise<MachineResult> {
+    const result: MachineResult = { done: [], failed: [] };
+    for (const { name, problem } of await startWaiting(memory, paths)) {
+      const title = `Start the VM ${name}`;
+      result.failed.push({ topic: "vms", title, problem });
+    }
+    // One repair can make room for another, such as a mounted dataset for the share on it.
+    for (let pass = 0; pass < 3; pass++) {
+      const steps = await findRepairs();
+      const what = steps.map(exactly).join();
+      const time = now().getTime();
+      if (steps.length === 0) break;
+      if (given?.what === what && Math.abs(time - given.at) < givenUpMs) break;
+      const { done, failed } = await make(steps, step);
+      result.done.push(...done);
+      result.failed.push(...failed);
+      given = failed.length > 0 ? { what, at: time } : undefined;
+      if (failed.length > 0) break;
+    }
+    return result;
+  }
+
+  async function tend(): Promise<void> {
+    // One that shut down too late waits for this.
+    await startWaiting(memory, paths);
+    const machine = agreedMachine();
+    if (machine) {
+      await takeSnapshots(machine.snapshots, run, memory, now);
+      const time = now().getTime();
+      const passed = Math.abs(time - scrubsLookedAt);
+      if (machine.pools.length > 0 && passed >= scrubPauseMs) {
+        scrubsLookedAt = time;
+        await startScrubs(machine, run, memory, now());
+      }
+    }
+    const fresh = await readNews(run, memory).catch((error: unknown) => {
+      console.error("Couldn't read the journal:", error);
+      return [];
+    });
+    news = [...fresh, ...news].slice(0, mostNews);
+  }
+
+  async function readUpsState(): Promise<UpsState> {
+    const ups = await readUps(run);
+    if (ups.power === "outlet") onBatterySince = undefined;
+    if (ups.power === "battery") onBatterySince ??= now().toISOString();
+    return { ...ups, ...(onBatterySince && { since: onBatterySince }) };
+  }
+
+  async function state(): Promise<MachineState> {
+    const machine = agreedMachine();
+    if (!machine) return { ...emptyState, news };
+    const [storage, ups, vms] = await Promise.all([
+      readStorage(machine).catch((error: unknown) => {
+        if (!(error instanceof MachineProblem)) throw error;
+        return error.message;
+      }),
+      machine.ups && readUpsState(),
+      readVms(machine.vms, paths),
+    ]);
+    const withProblem = (path: string) => {
+      const problem =
+        typeof storage === "string" ? storage : storage.broken.get(path);
+      return problem ? { problem } : {};
+    };
+    return {
+      shares: machine.shares.map(({ name, path }) => ({
+        ...{ name, path },
+        ...withProblem(path),
+      })),
+      exports: machine.exports.map(({ path, client }) => ({
+        ...{ path, client },
+        ...withProblem(path),
+      })),
+      snapshots: snapshotStates(
+        machine.snapshots,
+        typeof storage === "string" ? undefined : storage.datasets,
+        memory,
+        now(),
+      ),
+      ...(ups && { ups }),
+      vms,
+      news,
+    };
+  }
+
+  const quiet: Step = () => {};
+  return {
+    async look(): Promise<MachineLook> {
+      const { toml, secrets } = await readConfig();
+      const { id, steps, problems } = await plan(toml, secrets);
+      return { id, changes: steps.map(toChange), problems };
+    },
+
+    apply: (seen, step = quiet) =>
+      changes.run(async () => {
+        const { toml, secrets } = await readConfig();
+        const { id, steps } = await plan(toml, secrets);
+        if (id !== seen) {
+          throw new MachineProblem(
+            "Something else differs now. Look at the changes again.",
+          );
+        }
+        // First, so that a kill in between leaves something that can go on.
+        memory.agree(toml);
+        given = undefined;
+        const result = await make(steps, step);
+        if (result.failed.length > 0) return result;
+        // For example the share on a dataset that was just unlocked.
+        const { done, failed } = await repair(step);
+        return { done: [...result.done, ...done], failed };
+      }),
+
+    recover: (step = quiet) =>
+      changes.run(async () => {
+        await recoverNetwork(run, memory, paths, options);
+        const machine = agreedMachine();
+        const failed: MachineResult["failed"] = [];
+        let opened: string[] = [];
+        if (machine && machine.pools.length > 0) {
+          try {
+            const datasets = await readDatasets(run);
+            const result = await unlockAll(machine, datasets, run, paths);
+            opened = result.opened;
+            for (const { name, problem } of result.failed) {
+              const title = `Unlock the dataset ${name}`;
+              failed.push({ topic: "pools", title, problem });
+            }
+          } catch (error) {
+            if (!(error instanceof MachineProblem)) throw error;
+            const problem = error.message;
+            failed.push({ topic: "pools", title: "Unlock datasets", problem });
+          }
+        }
+        startLater(machine?.vms ?? [], opened, memory);
+        const result = await repair(step);
+        return {
+          done: [
+            ...opened.map((name) => `Unlock the dataset ${name}`),
+            ...result.done,
+          ],
+          failed: [...failed, ...result.failed],
+        };
+      }),
+
+    repair: (step = quiet) => changes.run(() => repair(step)),
+    tend: () => changes.run(tend),
+    state,
+
+    async watch(tell, signal) {
+      let told = "";
+      for (let round = 0; !signal.aborted; round++) {
+        try {
+          if (round % roundsToRepair === 0) {
+            await changes.run(() => repair(quiet));
+          }
+          await changes.run(tend);
+          const found = await state();
+          const text = JSON.stringify(found);
+          if (text !== told && !signal.aborted) tell(found);
+          told = text;
+        } catch (error) {
+          console.error("Couldn't look after the machine:", error);
+        }
+        await sleep(roundMs, undefined, { signal }).catch(() => {});
+      }
+    },
+
+    controlVm: (name, action, step = quiet) =>
+      changes.run(() => controlVm(name, action, step, memory, paths)),
+  };
+}
+
+const emptyState: MachineState = {
+  ...{ shares: [], exports: [], snapshots: [], vms: [], news: [] },
+};
+
+/** Everything that somebody agrees to with a change. */
+const exactly = ({ topic, planned }: Plan["steps"][number]) => {
+  const { make: _, ...rest } = planned;
+  return JSON.stringify({ topic, ...rest });
+};
+
+const toChange = ({ topic, planned }: Plan["steps"][number]): Change => {
+  const { title, details, warning } = planned;
+  return {
+    topic,
+    title,
+    ...(details && { details }),
+    ...(warning && { warning }),
+  };
+};
