@@ -384,7 +384,7 @@ test("a value that a check has let through still can't become a line of its own"
 
   const share = {
     ...{ name: "Photos", path: "/mnt/tank", users: ["sam"] },
-    ...{ isWritable: true, clients: [] },
+    ...{ writable: true, clients: [] },
   };
   const shares = [{ ...share, path: "/mnt/tank/a\n  root preexec = reboot" }];
   expect(() =>
