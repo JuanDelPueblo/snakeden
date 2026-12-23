@@ -301,6 +301,6 @@ export type OwnMachineOptions = {
     readConfig: () => Promise<Pick<MachineFiles, "toml" | "secrets">>,
   ): MachineSettings;
   /** What somebody else knows about the machine. */
-  more?(): Pick<OwnState, "dns" | "untestedDisks" | "comeback">;
+  more?(): Pick<OwnState, "dns" | "tokens" | "untestedDisks" | "comeback">;
   tell(state: OwnState): void;
 };

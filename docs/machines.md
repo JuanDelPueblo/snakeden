@@ -157,17 +157,18 @@ These are about apps. Each names the app by its folder in the config repo:
 
 These are about the machine itself:
 
-| Request           | Arguments                                       | What the agent does                                                                                                                      |
-| ----------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `apply-machine`   | The id of the differences that the person saw   | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes                             |
-| `control-vm`      | The name of a VM, `start`, `stop` or `restart`  | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                                                  |
-| `save-vm`         | The name of a VM                                | Saves how its disk is now                                                                                                                |
-| `undo-vm`         | The name of a VM, one of its earlier states     | Saves how its disk is now, and makes it what it was. The VM is off meanwhile.                                                            |
-| `delete-vm-state` | The same                                        | Deletes that state                                                                                                                       |
-| `delete-vm`       | The name of a VM, and its disk if that goes too | Deletes a VM that `machine.toml` doesn't have anymore. The disk only goes if it's the last one that this VM had, and no other VM has it. |
-| `open-console`    | The name of a VM, the size of the window        | Opens its text console. The den gets `console` messages until it sends `close-console`.                                                  |
-| `find-places`     | None                                            | Sends the pools with their free space, and folders and ISO files on them                                                                 |
-| `pause-blocking`  | Whether to pause                                | Lets [Pi-hole](services.md#pause-blocking) on this machine answer everything for five minutes, or ends that                              |
+| Request           | Arguments                                       | What the agent does                                                                                                                                           |
+| ----------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apply-machine`   | The id of the differences that the person saw   | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes                                                  |
+| `control-vm`      | The name of a VM, `start`, `stop` or `restart`  | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                                                                       |
+| `save-vm`         | The name of a VM                                | Saves how its disk is now                                                                                                                                     |
+| `undo-vm`         | The name of a VM, one of its earlier states     | Saves how its disk is now, and makes it what it was. The VM is off meanwhile.                                                                                 |
+| `delete-vm-state` | The same                                        | Deletes that state                                                                                                                                            |
+| `delete-vm`       | The name of a VM, and its disk if that goes too | Deletes a VM that `machine.toml` doesn't have anymore. The disk only goes if it's the last one that this VM had, and no other VM has it.                      |
+| `open-console`    | The name of a VM, the size of the window        | Opens its text console. The den gets `console` messages until it sends `close-console`.                                                                       |
+| `find-places`     | None                                            | Sends the pools with their free space, and folders and ISO files on them                                                                                      |
+| `make-space`      | None                                            | Removes [old snapshots and images](apps.md#when-the-disk-gets-full) if the disk is almost full. The agent does it by itself, and the den only hears about it. |
+| `pause-blocking`  | Whether to pause                                | Lets [Pi-hole](services.md#pause-blocking) on this machine answer everything for five minutes, or ends that                                                   |
 
 These are about [backups](backups.md). Each names a target as `machine.toml` does, except the last three:
 

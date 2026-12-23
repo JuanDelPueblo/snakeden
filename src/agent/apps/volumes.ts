@@ -188,6 +188,14 @@ export class Volumes {
     await this.must(["sync", "--file-system", path]);
   }
 
+  /** Waits until the space of what was removed is free. Btrfs does that in the background. */
+  async settle(path: string): Promise<void> {
+    if (!isBtrfs(path)) return;
+    const command = ["btrfs", "subvolume", "sync", path];
+    await this.run(command, { timeoutMs: hours / 6 });
+    await this.sync(path);
+  }
+
   /** How much space a folder takes, or undefined when that is too much work. */
   async measure(path: string): Promise<number | undefined> {
     const command = ["nice", "-n", "19", "du", "--summarize"];

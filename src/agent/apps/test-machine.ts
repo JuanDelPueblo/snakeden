@@ -109,6 +109,8 @@ export class TestMachine {
   /** The mount points that are there. */
   readonly mounts = new Set<string>();
   readonly openPorts = new Map<string, string>();
+  /** Then nothing can be decrypted anymore. */
+  isKeyGone = false;
   engine: AppEngine;
 
   constructor() {
@@ -139,7 +141,10 @@ export class TestMachine {
       timing: { limitMs: 30, crashingMs: -1, everyMs: 5 },
       leastFreeBytes: 0,
       ...options,
-      run: withFakeSops(options.run ?? run),
+      run: async (command, more) =>
+        command[0] === "sops" && this.isKeyGone
+          ? { code: 1, out: "", error: "failed to get the data key" }
+          : await withFakeSops(options.run ?? run)(command, more),
     });
     return this.engine;
   }

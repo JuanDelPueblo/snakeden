@@ -15,6 +15,7 @@ import { Comeback, type ComebackOptions } from "./comeback.ts";
 import { Connection, type ConnectionOptions, sleep } from "./connection.ts";
 import { DiskTests, type DiskTestsOptions } from "./disk-tests.ts";
 import { HomeDns, type HomeDnsOptions } from "./home-dns.ts";
+import { TokenEnds, type TokenEndsOptions } from "./token-ends.ts";
 import { startLocalServer } from "./local.ts";
 import { followApp, LogStreams } from "./log-feed.ts";
 import { MachineApps, type MachineAppsOptions } from "./machine-apps.ts";
@@ -246,6 +247,7 @@ export async function runAgent(
     // Git may have something else for the machine too.
     async checked() {
       void homeDns.look().catch(report("look after the names at home"));
+      void tokenEnds.look().catch(report("ask when a token ends"));
       await own.lookAgain();
     },
     runByItself: (app, job) =>
@@ -275,14 +277,21 @@ export async function runAgent(
       }),
     more: () => {
       const dns = homeDns.state();
+      const tokens = tokenEnds.state();
       const untestedDisks = diskTests.untested();
       return {
         ...(dns && { dns }),
         ...(untestedDisks.length > 0 && { untestedDisks }),
+        ...(tokens.length > 0 && { tokens }),
         comeback: comeback.current(),
       };
     },
     tell: (state) => tell({ type: "machine", machine: state }),
+  });
+  const tokenEnds = new TokenEnds({
+    readFiles: ownFiles,
+    changed: () => own.hasMore(),
+    ...options.timing?.tokens,
   });
   const homeDns = new HomeDns({
     ...{ run, root: folder, machine: state.machineId, docker: options.docker },
@@ -406,6 +415,8 @@ export async function runAgent(
     isReady = true;
     await apps.start(signal).catch(report("look after the apps"));
     await backups.recover().catch(report("clear away old backups"));
+    // Whatever follows has to write something.
+    await requests.makeSpace().catch(report("make space"));
     isSettled = true;
     await requests.settle();
     // The first one couldn't tell yet what somebody else has changed here.
@@ -433,6 +444,13 @@ export async function runAgent(
   const reports = setInterval(() => {
     if (lines().some(({ connection }) => connection.isOpen)) void reportSoon();
   }, options.timing?.reportMs ?? 60_000);
+  // A disk that gets full stops every app, so this doesn't wait for a person.
+  const space = setInterval(
+    () => {
+      if (isSettled) void requests.makeSpace().catch(report("make space"));
+    },
+    options.timing?.spaceMs ?? 10 * 60_000,
+  );
   let isAsking = false;
   const clock = setInterval(async () => {
     // Nobody else wants to know it all the time.
@@ -456,6 +474,7 @@ export async function runAgent(
     comeback.end(own.isOnBattery());
     clearInterval(clock);
     clearInterval(reports);
+    clearInterval(space);
     endHome();
     main.stopAll();
     // Programs that still copy something would go on without anybody.
@@ -536,10 +555,12 @@ export type AgentOptions = {
     connection?: ConnectionOptions["timing"];
     apps?: MachineAppsOptions["timing"];
     usageMs?: number;
+    spaceMs?: number;
     system?: Pick<SystemCareOptions, "now" | "delay" | "roundMs">;
     disksMs?: number;
     holdMs?: number;
     dns?: Partial<HomeDnsOptions>;
+    tokens?: Pick<TokenEndsOptions, "api">;
     comeback?: Pick<ComebackOptions, "everyMs" | "patienceMs">;
     diskTests?: Pick<DiskTestsOptions, "now" | "everyMs">;
   };

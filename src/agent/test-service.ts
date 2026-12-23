@@ -158,7 +158,7 @@ if (command === "join") {
   process.exit(await join(address, secret, { store, service }));
 }
 /** Its pools, VMs and UPS only exist in memory. A test changes them through a file. */
-const home = new TestMachine(inFolder("pretend"));
+const home = new TestMachine(process.env.PRETEND_AT ?? inFolder("pretend"));
 home.addPool("tank", {
   "tank/photos": {},
   "tank/vms": {},
@@ -237,6 +237,12 @@ await runAgent(
         ...(isMoved && { run: runGit }),
         ...{ machine, repo: gitAt ? repo : { url: repoUrl }, root: folder },
         ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, ...options },
+        ...(process.env.REAL_SPACE === undefined && {
+          readSpace: async () => ({
+            usedBytes: existsSync(inFolder("disk-is-full")) ? 99e9 : 10e9,
+            totalBytes: 100e9,
+          }),
+        }),
       }),
     makeBackups: (_, files, engine) =>
       fakeBackups({
@@ -275,7 +281,7 @@ await runAgent(
     timing: {
       connection: { firstWaitMs: 50, longestWaitMs: 100, refusedMs: 300 },
       apps: { tellMs: 20, ...(projectsAt && { watchMs: 200 }) },
-      ...{ usageMs: 200, disksMs: 50, holdMs: 100 },
+      ...{ usageMs: 200, disksMs: 50, holdMs: 100, spaceMs: 100 },
       comeback: { everyMs: 50, patienceMs: 5_000 },
       dns: {
         ...{

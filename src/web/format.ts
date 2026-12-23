@@ -63,6 +63,10 @@ export function formatDate(iso: string): string {
   }).format(new Date(iso));
 }
 
+/** Only the day, with its year. */
+export const formatFullDay = (iso: string): string =>
+  new Intl.DateTimeFormat(locale, { dateStyle: "long" }).format(new Date(iso));
+
 export function formatTime(iso: string): string {
   return new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(
     new Date(iso),

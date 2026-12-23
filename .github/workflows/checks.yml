@@ -83,6 +83,9 @@ jobs:
       - name: Open and close the firewall of the system image
         if: matrix.part == 'firewall'
         run: sudo env "PATH=$PATH" CI=true DOCKER_TEST=firewall bun test src/agent/apps/firewall.test.ts
+      - name: Fill a disk, and start the agent on it
+        if: matrix.part == 'btrfs'
+        run: sudo env "PATH=$PATH" DISK_TEST=1 bun test src/whole-system.full-disk.test.ts
       - name: Run apps from a den
         if: matrix.part == 'den'
         run: sudo env "PATH=$PATH" DOCKER_TEST=1 bun test src/whole-system.docker.test.ts src/whole-system.builds.test.ts src/agent/docker/builder.test.ts

@@ -120,8 +120,11 @@ function versionNow(): string {
   expect(state.change).toBeUndefined();
   for (const place of ["apps", "deployed", "secrets"]) {
     const names = allIn(join(home.root, place));
-    expect(names.filter((name) => name.includes(".next"))).toEqual([]);
+    expect(names.filter((name) => /\.(next|before)/.test(name))).toEqual([]);
   }
+  // A snapshot stays for weeks, so it has the secrets only as Git has them.
+  const saved = allIn(paths.snapshots).filter((one) => one.includes("secrets"));
+  expect(saved.filter((one) => !one.includes("/folder/"))).toEqual([]);
   const { running } = home.docker;
   const hasOther = allIn(paths.data).includes("from-backup");
   if (!state.deployed && hasOther) {
