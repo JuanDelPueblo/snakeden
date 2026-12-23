@@ -8,6 +8,7 @@ import {
 import {
   copyFile,
   lchown,
+  link,
   lstat,
   lutimes,
   mkdir,
@@ -80,15 +81,25 @@ function shortenName(name: string): string {
   return short.toWellFormed();
 }
 
+/** A folder that is being copied. Until it's done, only root can go into it. */
+type Tree = {
+  top: string;
+  /** The way from there to what is copied now. */
+  inside: Buffer;
+  /** The first place of each file that has several names. */
+  files: Map<string, Buffer>;
+};
+
 /**
  * Copies a file or a folder that only root can reach into an open folder that others can write to. Each
  * step begins at an open folder and makes something new, so a link that somebody puts there in this moment
- * leads nowhere. Names are bytes, because not all of them are text.
+ * leads nowhere. Names are bytes, because not all of them are text. A file with several names stays one.
  */
 export async function copyInto(
   from: string | Buffer,
   folder: Pick<OpenFolder, "path">,
   name: string | Buffer,
+  tree?: Tree,
 ): Promise<void> {
   const to = joined(folder.path, name);
   const stat = await lstat(from);
@@ -101,6 +112,19 @@ export async function copyInto(
   }
   // What else there is, such as a pipe, a program makes by itself.
   if (!stat.isFile() && !stat.isDirectory()) return;
+  if (tree && stat.isFile() && stat.nlink > 1) {
+    const number = `${stat.dev}:${stat.ino}`;
+    const first = tree.files.get(number);
+    if (first) {
+      const isLinked = await link(joined(tree.top, first), to).then(
+        () => true,
+        // A file can only have so many names.
+        () => false,
+      );
+      if (isLinked) return;
+    }
+    tree.files.set(number, tree.inside);
+  }
   if (stat.isFile()) {
     // On btrfs, this takes no space.
     const { COPYFILE_EXCL, COPYFILE_FICLONE } = constants;
@@ -108,12 +132,17 @@ export async function copyInto(
   } else {
     await mkdir(to, { mode: 0o700 });
   }
+  const files: Tree["files"] = new Map();
   const kind = stat.isFile() ? constants.O_NONBLOCK : constants.O_DIRECTORY;
   const made = await open(to, constants.O_RDONLY | constants.O_NOFOLLOW | kind);
   try {
     if (stat.isDirectory()) {
+      const path = pathOf(made.fd);
       for (const one of await readdir(from, { encoding: "buffer" })) {
-        await copyInto(joined(from, one), { path: pathOf(made.fd) }, one);
+        await copyInto(joined(from, one), { path }, one, {
+          ...{ top: tree?.top ?? path, files: tree?.files ?? files },
+          inside: tree ? joined(tree.inside, one) : one,
+        });
       }
     }
     await made.chown(uid, gid);

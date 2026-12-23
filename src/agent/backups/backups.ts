@@ -124,6 +124,7 @@ class Service implements Backups {
     this.disks = new Disks({
       run,
       places: options.disks ?? "/run/snakeden/disk",
+      temporary: this.layout.temporary,
       ...(options.diskLinks && { links: options.diskLinks }),
     });
     this.freezer = new Freezer({
@@ -462,7 +463,7 @@ class Service implements Backups {
         slot: slugOf(name),
         open: async (signal) =>
           await this.repositories.open(target, await this.secrets(), {
-            ...{ mayCreate: true, signal, onWait: waiting(step) },
+            ...{ mayCreate: true, signal, ...telling(step) },
           }),
         freezer: this.freezer,
         state: this.state,
@@ -585,13 +586,16 @@ class Service implements Backups {
         target,
         await this.secrets(),
         {
-          ...{ signal, onWait: waiting(step) },
+          ...{ signal, ...telling(step) },
         },
       );
+      let isSure = false;
       try {
-        return await work(opened);
+        const result = await work(opened);
+        isSure = true;
+        return result;
       } finally {
-        await opened.close();
+        await opened.close(isSure);
       }
     });
   }
@@ -609,7 +613,7 @@ class Service implements Backups {
     const go = async () => {
       const secrets = await this.secrets();
       const opened = await this.repositories.open(target, secrets, {
-        ...{ signal, isUrgent: true, onWait: waiting(step) },
+        ...{ signal, onlyReads: true, ...telling(step) },
       });
       try {
         return await work(opened);
@@ -648,7 +652,10 @@ class Service implements Backups {
   ): Promise<T> {
     if (target.kind !== "disk") return await work();
     const looking = setInterval(() => {
-      if (!this.disks.isThere(target.uuid)) isGone();
+      if (this.disks.isThere(target.uuid)) return;
+      // When it comes back before the next look, it still counts as plugged in anew.
+      this.seen.set(target.uuid, false);
+      isGone();
     }, 1_000);
     try {
       return await work();
@@ -728,8 +735,10 @@ class Service implements Backups {
   }
 }
 
-const waiting = (step: Step) => () =>
-  step("Waiting until something else is done there");
+const telling = (step: Step) => ({
+  onWait: () => step("Waiting until something else is done there"),
+  onCheck: () => step("Checking the disk"),
+});
 
 function requireSuccess(result: BackupResult): BackupResult {
   if (result.succeeded) return result;

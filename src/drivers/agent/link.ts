@@ -164,8 +164,14 @@ export class Link {
     if (!run) return;
     this.hearRun(run);
     if (this.home() === "no say") return;
-    line.send({ type: "config-access", ...this.access });
+    this.giveAccess();
     this.introduce();
+  }
+
+  /** Says how the machine gets to the config repo. */
+  giveAccess(): void {
+    if (this.home() === "no say") return;
+    this.line?.send({ type: "config-access", ...this.access });
   }
 
   /** Says which den the machine may trust besides this one. */

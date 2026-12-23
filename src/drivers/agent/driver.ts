@@ -10,6 +10,7 @@ import {
 import { alertsOf, copiedProblem, withLevels } from "./alerts.ts";
 import { agentApps, agentDns } from "./apps-driver.ts";
 import { describeApps, type Place } from "./apps.ts";
+import { agentDetails } from "./connection.ts";
 import { agentBackups, describeBackups } from "./backups.ts";
 import type { Link } from "./link.ts";
 import { agentMachine, agentVms } from "./machines-driver.ts";
@@ -130,6 +131,8 @@ export function agentDriver(
     ...agentMachine(link, place, pace),
     id,
     name: `Apps and system of ${name}`,
+    isMachine: true,
+    details: agentDetails(link, findRelease, pace),
     run(tell, signal) {
       const { promise, resolve } = Promise.withResolvers<void>();
       const failLater = (ms: number) =>

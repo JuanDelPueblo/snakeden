@@ -721,12 +721,19 @@ export type Connection = {
   state: "connecting" | "connected" | "failed";
   /** When it last answered, as an ISO date. What it said then stays on screen. */
   answeredAt?: string;
-  /** A sentence for people, set when the state is "failed". */
+  /**
+   * A sentence for people, always set when the state is "failed". Next to "connected", something about the
+   * connection needs a hand although it works.
+   */
   problem?: string;
   /** Next to `problem` when it only doesn't answer: what to do if that lasts. */
   advice?: string;
   /** When its tokens end, for those that do. */
   tokens?: TokenEnd[];
+  /** Only for a service that has a page of its own: what the den has it for. */
+  purpose?: string;
+  /** Set for the one that says whether its machine answers. */
+  isMachine?: true;
 };
 
 /** Everything that the browser shows live. The den sends whole keys, but for `StateMessage.changed`. */

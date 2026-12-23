@@ -9,6 +9,7 @@ import {
 import { databaseProblem } from "../../core/database.ts";
 import { logError } from "../../core/log.ts";
 import { certificateProblem } from "../certificates.ts";
+import { ntfyDetails, purpose, withoutLogin } from "./connection.ts";
 import { type NtfyMessage, translate } from "./messages.ts";
 import { Received } from "./received.ts";
 
@@ -53,6 +54,19 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
   /** Aborts when the connection has to be made anew. */
   let changed = new AbortController();
   let report: Report = () => {};
+  let isConnected = false;
+  let tokenEnd: string | undefined;
+  const tokens = () =>
+    tokenEnd ? { tokens: [{ name: "NTFY_TOKEN", endsAt: tokenEnd }] } : {};
+  const details = ntfyDetails({
+    ...{ url, token, words: { silent: unreachable, refusal } },
+    topics: () => (wanted ?? []).filter((topic) => !refused.has(topic)),
+    onTokenEnd(endsAt) {
+      if (endsAt === tokenEnd) return;
+      tokenEnd = endsAt;
+      if (isConnected) tellConnected();
+    },
+  });
 
   const ask = (path: string, init: RequestInit = {}) =>
     fetch(`${base}/${path}`, {
@@ -119,9 +133,10 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
   }
 
   /** The alerts go with it, so that they are right again after each change. */
-  const tellConnected = () =>
+  function tellConnected(): void {
+    isConnected = true;
     report({
-      connection: { state: "connected" },
+      connection: { state: "connected", ...tokens() },
       alerts: [...refused].map(([topic, { reason, since }]) => ({
         ...{ id: `ntfy:${topic}`, source: "ntfy", level: "warning", since },
         ...(reason === "name"
@@ -135,6 +150,7 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
             }),
       })),
     });
+  }
 
   /** Somebody may have allowed a topic in ntfy meanwhile. */
   async function lookAgain(signal: AbortSignal): Promise<void> {
@@ -160,6 +176,7 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
       // There is nothing to listen to, but whether ntfy and the token are fine is still worth knowing.
       if (!(await isNtfy(signal))) throw new Problem(notNtfy);
       tellConnected();
+      void details.read();
       await sleep(options.lookAgainMs ?? lookAgainMs, undefined, { signal });
       return;
     }
@@ -191,6 +208,8 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
           cleared.clear();
           received.follow(topics, message.time);
           tellConnected();
+          // Only the account in ntfy says when the token ends.
+          void details.read();
           continue;
         }
         // ntfy sends the first sign of life after everything that waited.
@@ -214,6 +233,9 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
         }
         options.deliver(event);
       })();
+      if (event.kind === "message" && !event.old) {
+        report({ events: [{ text: `Message on ${event.topic}` }] });
+      }
     } catch (error) {
       if (cantSaveNow(error)) {
         // Ending the connection makes ntfy send the message again.
@@ -245,7 +267,8 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
 
   return {
     id: "ntfy",
-    name: "Messages",
+    name: "ntfy",
+    ...{ purpose, details },
     address: withoutLogin(base),
     follow(topics) {
       wanted = topics;
@@ -346,9 +369,10 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
             logError("The connection to ntfy failed", cause);
           }
           const problem = wordsFor(cause);
+          isConnected = false;
           report({
             connection: {
-              ...{ state: "failed", problem },
+              ...{ state: "failed", problem, ...tokens() },
               ...(problem === unreachable && { advice: whenUnreachable }),
             },
           });
@@ -373,16 +397,6 @@ type Refusal = { reason: Reason; since: string };
 
 /** So many failures lead to the longest wait. */
 const fullMinute = 6;
-
-/** The address also goes to the browser. */
-function withoutLogin(address: string): string {
-  if (!URL.canParse(address)) return address;
-  const url = new URL(address);
-  if (!url.username && !url.password) return address;
-  url.username = "";
-  url.password = "";
-  return url.href.replace(/\/+$/, "");
-}
 
 /** ntfy refuses at least one of the topics, and doesn't say which. */
 class Forbidden extends Error {}

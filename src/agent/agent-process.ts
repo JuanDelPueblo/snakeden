@@ -160,8 +160,8 @@ export async function runAgent(
         if (message.type === "home-den") return trustHome(message.den);
         const { type: _, ...given } = message;
         // Before the end of `start`, two engines could look after the same apps.
-        void ready
-          .then(() => apps.setAccess(given))
+        void apps
+          .setAccess(given, ready)
           .catch((error) =>
             console.error("Couldn't use the config repo:", error),
           );
