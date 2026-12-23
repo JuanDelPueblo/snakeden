@@ -53,10 +53,9 @@ export class Access {
   }
 
   /** Whether this machine knows all of this already. */
-  fits({ repo, registry }: ConfigAccess): boolean {
+  fits({ repo }: ConfigAccess): boolean {
     const saved = this.read();
     if (!saved || saved.url !== repo?.url) return false;
-    if (registry && saved.registry !== registry.host) return false;
     const token = existsSync(this.tokenPath)
       ? readFileSync(this.tokenPath, "utf8")
       : undefined;

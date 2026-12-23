@@ -196,7 +196,6 @@ async function firstMachine(
   const app = den?.app ?? denApp;
   const access: ConfigAccess = {
     repo: { url: urlOf(repo), token: readToken },
-    ...(images && { registry: { host: "ghcr.io", ...images } }),
   };
 
   const steps: Step[] = [
@@ -395,14 +394,6 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
         ...([run, runtimeFolder, key.privateKey] as const),
         files.get(`${machine}/${app}/secrets.env`),
       );
-    const settings = settingsOf(files, `${machine}/${den.app}`);
-    const secrets = await valuesOf(den.app);
-    if (settings.REGISTRY && settings.REGISTRY_USER && secrets.REGISTRY_TOKEN) {
-      access.registry = {
-        ...{ host: settings.REGISTRY, user: settings.REGISTRY_USER },
-        token: secrets.REGISTRY_TOKEN,
-      };
-    }
     // A machine that signs in to Tailscale again gets another address there.
     const host = new URL(den.address).hostname;
     const { CF_DNS_API_TOKEN } = await valuesOf(proxyApp);

@@ -309,7 +309,7 @@ function newMachine(
       return await setUp({
         ...{ run, root, store, service, ask, again, environment },
         runtimeFolder: joinPath(root, "run"),
-        access: new Access(root, joinPath(root, "docker-login.json")),
+        access: new Access(root),
         client: new Client(joinPath(root, "run")),
         async join(_, key) {
           await join(denAt!, key, { store, service });
@@ -391,7 +391,7 @@ test.skipIf(!hasSops)(
     expect(checkRepo(files)).toEqual([]);
     expect([...files.keys()].sort()).toEqual([
       ...[".github/workflows/checks.yaml", ".sops.yaml"],
-      "home-server/machine.toml",
+      ...["home-server/machine.toml", "home-server/secrets.env"],
       ...["app.toml", "compose.yaml", "secrets.env", "traefik.yaml"].map(
         (name) => `home-server/snakeden/${name}`,
       ),
@@ -412,7 +412,6 @@ test.skipIf(!hasSops)(
       DEN_PASSWORD: password,
       GITHUB_TOKEN: tokens.write,
       GITHUB_MACHINES_TOKEN: tokens.read,
-      REGISTRY_TOKEN: tokens.images,
     });
 
     // The answers are gone, and nothing secret is where it doesn't belong.
@@ -547,14 +546,7 @@ test.skipIf(!hasSops)(
       SNAKEDEN_READ_TOKEN: tokens.read,
       SNAKEDEN_KEY: key,
     };
-    let login = "";
-    const until = (point: string) => {
-      const file = joinPath(second.root, "docker-login.json");
-      if (point === "Start Traefik") login = readFileSync(file, "utf8");
-    };
-    expect(await second.setUp({ environment, again: true, until })).toBe(0);
-    // Private images work before the den is there, which knows the password.
-    expect(login).toContain("ghcr.io");
+    expect(await second.setUp({ environment, again: true })).toBe(0);
     expect(second.said.join("\n")).toContain("wait for their data: notes");
     const { apps } = await second.apps();
     expect(apps.apps.find(({ id }) => id === "notes")?.state).toBe("missing");

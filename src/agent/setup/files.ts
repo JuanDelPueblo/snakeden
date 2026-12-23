@@ -3,6 +3,7 @@ import { addKey } from "../../config/add-key.ts";
 import { checkRepo } from "../../config/check-repo.ts";
 import { asData, readYaml } from "../../config/data.ts";
 import { type Files, foldersIn, has } from "../../config/files.ts";
+import { registrySecretOf } from "../../config/machine.ts";
 import { readSopsRules, recipientsFor } from "../../config/sops.ts";
 import { AgentProblem } from "../system.ts";
 import type { NewFiles } from "./repo.ts";
@@ -123,7 +124,12 @@ export async function newFiles(
   const workflow = ".github/workflows/checks.yaml";
   if (missing.has(workflow)) added[workflow] = workflowFile(wanted.checks);
   if (missing.has(`${machine}/machine.toml`)) {
-    added[`${machine}/machine.toml`] = machineToml;
+    const { images } = secrets;
+    added[`${machine}/machine.toml`] = machineToml(images?.user);
+    if (images) {
+      const name = registrySecretOf(imagesHost);
+      added[`${machine}/secrets.env`] = await encrypt({ [name]: images.token });
+    }
   }
   if (missing.has(`${machine}/${proxyApp}/`)) {
     await addApp(proxyApp, traefikFiles(domain), {
@@ -131,19 +137,14 @@ export async function newFiles(
     });
   }
   if (missing.has(`${machine}/${denApp}/`)) {
-    const { images, password, writeToken, readToken } = secrets;
+    const { password, writeToken, readToken } = secrets;
     const image = await findImage();
-    await addApp(
-      denApp,
-      denFiles({ image, address, repo, imagesUser: images?.user }),
-      {
-        DEN_PASSWORD: password,
-        DEN_SESSION_KEY: randomBytes(32).toString("hex"),
-        GITHUB_TOKEN: writeToken,
-        GITHUB_MACHINES_TOKEN: readToken,
-        ...(images && { REGISTRY_TOKEN: images.token }),
-      },
-    );
+    await addApp(denApp, denFiles({ image, address, repo }), {
+      DEN_PASSWORD: password,
+      DEN_SESSION_KEY: randomBytes(32).toString("hex"),
+      GITHUB_TOKEN: writeToken,
+      GITHUB_MACHINES_TOKEN: readToken,
+    });
   }
   if (Object.keys(added).length > 0) requireRight(files, added, wanted);
   return added;
@@ -175,27 +176,33 @@ export const keepsData = (files: Files, machine: string, app: string) =>
 const sopsStart = `# Each machine opens only its own secrets. The keys here are the public halves, which nobody has to hide.
 `;
 
-const machineToml = `# What this machine needs besides its apps, such as pools, shares and VMs. An empty file is fine.
+/** The registry of GitHub, where the images of most private apps are. */
+const imagesHost = "ghcr.io";
+
+const machineToml = (
+  imagesUser?: string,
+) => `# What this machine needs besides its apps, such as pools, shares and VMs. An empty file is fine.
 # https://github.com/JuanDelPueblo/snakeden/blob/main/docs/config-repo.md#machinetoml
-`;
+${
+  imagesUser
+    ? `
+# For private images. The token is in secrets.env.
+[[registry]]
+host = "${imagesHost}"
+user = ${JSON.stringify(imagesUser)}
+`
+    : ""
+}`;
 
 function denFiles({
   image,
   address,
   repo,
-  imagesUser,
 }: {
   image: string;
   address: string;
   repo: string;
-  imagesUser?: string;
 }): Record<string, string> {
-  const registry = imagesUser
-    ? `      REGISTRY: ghcr.io
-      REGISTRY_USER: ${JSON.stringify(imagesUser)}
-      REGISTRY_TOKEN: \${REGISTRY_TOKEN}
-`
-    : "";
   return {
     "compose.yaml": `# SnakeDen itself, at https://${address}
 services:
@@ -216,7 +223,7 @@ services:
       GITHUB_TOKEN: \${GITHUB_TOKEN}
       # This one can only read. Every machine gets it.
       GITHUB_MACHINES_TOKEN: \${GITHUB_MACHINES_TOKEN}
-${registry}    volumes:
+    volumes:
       - \${APP_DATA}:/data
     networks: [proxy]
     labels:
