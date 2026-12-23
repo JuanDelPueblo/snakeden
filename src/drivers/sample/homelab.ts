@@ -1,3 +1,10 @@
+import {
+  newest,
+  sampleChanges,
+  updatesOf,
+  versionFrom,
+  versionOf,
+} from "./system.ts";
 import { contentId } from "../../core/content-id.ts";
 import type { ProposedUpdate, Undeployed } from "../../core/drivers.ts";
 import type { SampleKind } from "../../core/settings.ts";
@@ -143,8 +150,8 @@ export function buildHomelab(kind: SampleKind): Homelab {
     systems: new Map([
       [home, homeSystem()],
       [cloud, cloudSystem()],
-      [workshop, plainSystem("2026-11-20", "sda", 120, 21, ago(28 * hour))],
-      [backup, plainSystem("2026-12-18", "sda", 2000, 640)],
+      [workshop, plainSystem(versionFrom(28), "sda", 120, 21, ago(28 * hour))],
+      [backup, pausedSystem()],
       [garage, garageSystem()],
     ]),
     apps: allApps,
@@ -202,7 +209,9 @@ function calm(homelab: Homelab): Homelab {
       delete one.level;
       usage.usedBytes = Math.min(usage.usedBytes, 0.6 * usage.totalBytes);
     }
-    system.updates = { checkedAt: system.updates?.checkedAt };
+    const { checkedAt = "" } = system.updates ?? {};
+    system.updates = updatesOf(newest(), checkedAt);
+    system.changedFiles = { files: [] };
   }
   for (const app of homelab.apps) {
     if (app.state === "stopped") continue;
@@ -319,11 +328,16 @@ function machines(): Machine[] {
 }
 
 const almaLinux = "AlmaLinux 10.3";
-const versionOf = (date: string) => ({ id: date, name: date });
 
 /** The one with the pools. */
 function homeSystem(): SampleSystem {
-  const own = plainSystem("2026-12-18", "nvme2n1", 500, 182);
+  const runs = versionFrom(4);
+  const own = plainSystem(runs, "nvme2n1", 500, 182);
+  own.system.updates = updatesOf(runs, ago(5 * hour), {
+    available: { since: ago(3 * day), isDownloaded: true },
+  });
+  own.system.previous = versionOf(versionFrom(11));
+  own.system.changedFiles = sampleChanges();
   const inPools = pools().flatMap(({ disks }) => disks);
   own.system.disks.push(
     ...inPools.map((disk): SystemDisk => ({
@@ -341,14 +355,14 @@ function homeSystem(): SampleSystem {
 
 /** A machine about which there is little to say. The sizes are in gigabytes. */
 function plainSystem(
-  date: string,
+  version: string,
   disk: string,
   size: number,
   used: number,
   checkedAt = ago(2 * hour),
 ): SampleSystem {
   return {
-    version: versionOf(date),
+    version: versionOf(version),
     alerts: [],
     system: {
       name: almaLinux,
@@ -372,23 +386,35 @@ function plainSystem(
           usage: { usedBytes: used * GB, totalBytes: size * GB },
         },
       ],
-      updates: { checkedAt },
+      updates: updatesOf(version, checkedAt),
+      changedFiles: { files: [] },
     },
   };
 }
 
-/** A rented machine: its disk says little, and it has waited long for a restart. */
+/** Somebody has gone back to an older version here. */
+function pausedSystem(): SampleSystem {
+  const runs = versionFrom(6);
+  const own = plainSystem(runs, "sda", 2000, 640);
+  own.system.updates = updatesOf(runs, ago(6 * hour), {
+    pausedAt: ago(3 * day),
+    available: { since: ago(2 * day) },
+  });
+  return own;
+}
+
+/** A rented machine: its disk says little, and nobody has restarted it into its update. */
 function cloudSystem(): SampleSystem {
   return {
-    version: versionOf("2026-11-20"),
+    version: versionOf(versionFrom(10)),
     alerts: [
       {
-        id: `sample-system:${cloud}/restart`,
+        id: `sample-system:${cloud}/updates/urgent`,
         machineId: cloud,
         source: `sample-system:${cloud}`,
         level: "warning",
-        title: "Cloud server needs a restart",
-        text: "Its update only takes effect after that.",
+        title: "An update for Cloud server closes a serious security hole",
+        text: "Restart it into the new version.",
         since: ago(8 * day),
       },
     ],
@@ -407,11 +433,10 @@ function cloudSystem(): SampleSystem {
       fileSystems: [
         { path: "/", usage: { usedBytes: 31 * GB, totalBytes: 80 * GB } },
       ],
-      updates: {
-        checkedAt: ago(3 * hour),
-        available: { id: "2026-12-18", from: "2026-11-20", to: "2026-12-18" },
-      },
-      restartNeededSince: ago(8 * day),
+      updates: updatesOf(versionFrom(10), ago(3 * hour), {
+        available: { since: ago(8 * day), isDownloaded: true, isUrgent: true },
+      }),
+      changedFiles: { files: [] },
       agentUpdate: true,
     },
   };
@@ -439,7 +464,7 @@ function garageSystem(): SampleSystem {
     since: ago(since),
   });
   return {
-    version: versionOf("2026-12-04"),
+    version: versionOf(versionFrom(18)),
     alerts: [
       alert(
         "failing/garage-1",
@@ -534,13 +559,13 @@ function garageSystem(): SampleSystem {
           usage: { usedBytes: 5.1 * TB, totalBytes: 8 * TB },
         },
       ],
-      updates: {
-        checkedAt: ago(31 * hour),
+      updates: updatesOf(versionFrom(18), ago(31 * hour), {
         problem:
-          "Garage server couldn't reach the place where its updates come from. Check its internet connection.",
-        available: { id: "2026-12-18", from: "2026-12-04", to: "2026-12-18" },
-      },
-      previous: versionOf("2026-11-20"),
+          "This machine can't reach the server with its updates. Check its internet connection, and try again.",
+        available: { since: ago(2 * day) },
+      }),
+      changedFiles: { files: [] },
+      previous: versionOf(versionFrom(32)),
     },
   };
 }

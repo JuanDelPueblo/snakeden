@@ -154,7 +154,8 @@ export function connect(api: string, repo: string, token: string) {
      */
     commit: async (
       onto: string,
-      files: { path: string; text: string | undefined }[],
+      /** Without a text, the file goes away. */
+      files: { path: string; text: string | null }[],
       message: string,
     ) => {
       const post = async <T>(path: string, body: unknown) =>
@@ -170,8 +171,7 @@ export function connect(api: string, repo: string, token: string) {
         base_tree: before.tree.sha,
         tree: files.map(({ path, text }) => ({
           ...{ path, mode: "100644", type: "blob" },
-          // GitHub takes a file away that has no content of any kind.
-          ...(text === undefined ? { sha: null } : { content: text }),
+          ...(text === null ? { sha: null } : { content: text }),
         })),
       });
       const { sha } = await post<{ sha: string }>("/git/commits", {

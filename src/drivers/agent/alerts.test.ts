@@ -228,3 +228,61 @@ test("a machine that makes up new alerts all the time rings only so often", () =
   now += 60 * 60_000;
   expect(tell({ disks: failing("real") }, 1)).toHaveLength(20);
 });
+
+test("updates that wait, fail or stay away are told, one alert for each cause", () => {
+  const ago = (days: number) =>
+    new Date(Date.now() - days * 86_400_000).toISOString();
+  const titles = (
+    updates: NonNullable<Parameters<typeof reportOf>[0]>["updates"],
+    more: Parameters<typeof reportOf>[0] = {},
+  ) => finder()({ ...more, updates }).map(({ title }) => title);
+  const next = (more: object) => ({
+    runs: { name: "20261201", builtAt: ago(30) },
+    available: { id: "a", to: "20261222", ...more },
+  });
+  expect(titles(next({ since: ago(6) }))).toEqual([]);
+  expect(titles(next({ since: ago(8) }))).toEqual([
+    "An update for Home server has waited for a week",
+  ]);
+  expect(titles(next({ since: ago(0.2), isUrgent: true }))).toEqual([]);
+  // Another one has waited for days, and only the newest closes a hole.
+  const fresh = { since: ago(3), urgentSince: ago(0.1), isUrgent: true };
+  expect(titles(next(fresh))).toEqual([]);
+  const urgent = next({ since: ago(1), isUrgent: true });
+  const closes = "An update for Home server closes a serious security hole";
+  expect(titles(urgent)).toEqual([closes]);
+
+  // Whoever has paused them only hears of what matters.
+  const pausedAt = ago(20);
+  expect(titles({ ...next({ since: ago(8) }), pausedAt })).toEqual([]);
+  expect(finder()({ updates: { ...urgent, pausedAt } })).toMatchObject([
+    { title: closes, text: "Its updates are paused. Resume them." },
+  ]);
+  expect(titles(next({ since: ago(8), failedBefore: true }))).toEqual([
+    "The new version didn't work on Home server",
+  ]);
+  expect(titles({ ...next({}), isRefused: true })).toEqual([
+    "Home server has refused an update that isn't signed by SnakeDen",
+  ]);
+
+  expect(titles({ checkedAt: ago(0), wentBackFrom: "20261212" })).toEqual([
+    "The version of 12 December 2026 didn't work on Home server",
+  ]);
+
+  const checkedAt = ago(0);
+  const runs = { name: "20261201", builtAt: ago(15) };
+  // A new machine hasn't looked yet.
+  expect(titles({ runs })).toEqual([]);
+  const none = "SnakeDen's system on Home server got no updates for two weeks";
+  expect(titles({ checkedAt, runs })).toEqual([none]);
+  expect(finder()({ updates: { runs, problem: "No network." } })).toMatchObject(
+    [{ title: none, text: "No network." }],
+  );
+  expect(titles({ checkedAt, runs: { ...runs, builtAt: ago(13) } })).toEqual(
+    [],
+  );
+  expect(titles({ checkedAt, runs, pausedAt })).toEqual([]);
+  expect(titles({ checkedAt, runs }, { restartNeededSince: ago(1) })).toEqual(
+    [],
+  );
+});

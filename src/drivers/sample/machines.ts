@@ -1,3 +1,11 @@
+import { describeVersion } from "../../core/system-version.ts";
+import {
+  newest,
+  sampleDiffs,
+  updatesOf,
+  versionFrom,
+  versionOf,
+} from "./system.ts";
 import type { Den } from "../../core/den.ts";
 import { restartedWithout } from "../../core/change-words.ts";
 import {
@@ -19,6 +27,9 @@ const minute = 60_000;
 
 /** This one needs help after the first restart of its machine. */
 const slowApp = "Frigate";
+
+const anotherUpdate = () =>
+  new Problem("There is another update by now. Look at it and try again.", 409);
 
 const now = () => new Date().toISOString();
 
@@ -160,32 +171,27 @@ export function sampleCare(
       const { system } = find(id);
       await wait(1500);
       system.updates = {
-        available: system.updates?.available,
+        ...system.updates,
         checkedAt: now(),
+        problem: undefined,
       };
       running.get(id)?.report();
     },
 
-    async installUpdate(id, seen, progress) {
+    async downloadUpdate(id, seen, progress) {
       const { system } = find(id);
       progress.step("Looking for updates");
       await wait(1000);
-      const version = system.updates?.available;
-      if (version?.id !== seen) {
-        throw new Problem(
-          "There is another update by now. Look at it and try again.",
-          409,
-        );
-      }
+      const { available } = system.updates ?? {};
+      if (available?.id !== seen) throw anotherUpdate();
       progress.step("Downloading the new version");
       await wait(4000);
-      nextStart.set(id, { id: version.id, name: version.to });
-      system.updates = { checkedAt: now() };
-      system.restartNeededSince ??= now();
+      available.isDownloaded = true;
+      delete available.problem;
       running.get(id)?.report();
     },
 
-    async restart(id, seen, apps, progress) {
+    async restart(id, seen, apps, progress, update) {
       const { machine, name, known, system } = find(id);
       if (system.bootId !== seen) {
         throw new Problem(
@@ -201,6 +207,13 @@ export function sampleCare(
           `Other apps run on ${name} by now. Look at them and try again.`,
           409,
         );
+      }
+      if (update) {
+        const { available } = system.updates ?? {};
+        if (available?.id !== update) throw anotherUpdate();
+        progress.step("Getting the new version ready");
+        await wait(1500);
+        nextStart.set(id, versionOf(available.to));
       }
       progress.step("Waiting until it's back");
       await wait(1500);
@@ -218,8 +231,15 @@ export function sampleCare(
         system.previous = known.version;
         known.version = next;
         nextStart.delete(id);
+        const { pausedAt } = system.updates ?? {};
+        system.updates = updatesOf(next.name, now(), {
+          ...(pausedAt && { pausedAt }),
+          available: { since: now() },
+        });
       }
-      known.alerts = known.alerts.filter((one) => !one.id.includes("/restart"));
+      known.alerts = known.alerts.filter(
+        ({ id }) => !/\/(restart|updates\/)/.test(id),
+      );
       for (const app of up) setAppState(app, "starting");
       publish();
       running.get(id)?.report();
@@ -262,9 +282,31 @@ export function sampleCare(
       }
       progress.step("Getting the previous system ready");
       await wait(2500);
-      nextStart.set(id, previous);
+      leaveFor(id, previous);
+    },
+
+    async switchTo(id, version, progress) {
+      progress.step(`Looking for the version of ${describeVersion(version)}`);
+      await wait(1000);
+      progress.step(`Downloading the version of ${describeVersion(version)}`);
+      await wait(3000);
+      leaveFor(id, versionOf(version));
+    },
+
+    async resumeUpdates(id, progress) {
+      const { system, known } = find(id);
+      progress.step("Downloading the newest version");
+      await wait(3000);
+      nextStart.set(id, versionOf(newest()));
+      system.updates = updatesOf(known.version.name, now());
+      delete system.updates.available;
       system.restartNeededSince ??= now();
       running.get(id)?.report();
+    },
+
+    async showFile(_, file) {
+      await wait(400);
+      return sampleDiffs[file] ?? "";
     },
 
     async updateAgent(id, progress) {
@@ -284,6 +326,15 @@ export function sampleCare(
 
     expel: takeOut,
   };
+
+  /** The machine starts with an older version next time, and stays there. */
+  function leaveFor(id: string, next: { id: string; name: string }) {
+    const { system } = find(id);
+    nextStart.set(id, next);
+    system.updates = { ...system.updates, pausedAt: now() };
+    system.restartNeededSince ??= now();
+    running.get(id)?.report();
+  }
 
   async function download(progress: Progress) {
     progress.step("Downloading the new version");
@@ -310,7 +361,7 @@ function advanceTests(system: MachineSystem | undefined): void {
 /** What a machine has that has just joined. */
 function newSystem(): SampleSystem {
   return {
-    version: { id: "2026-12-04", name: "2026-12-04" },
+    version: versionOf(versionFrom(9)),
     alerts: [],
     system: {
       name: "AlmaLinux 10.3",
@@ -332,10 +383,10 @@ function newSystem(): SampleSystem {
       fileSystems: [
         { path: "/", usage: { usedBytes: 6 * GB, totalBytes: 250 * GB } },
       ],
-      updates: {
-        checkedAt: now(),
-        available: { id: "2026-12-18", from: "2026-12-04", to: "2026-12-18" },
-      },
+      updates: updatesOf(versionFrom(9), now(), {
+        available: { since: now() },
+      }),
+      changedFiles: { files: [] },
     },
   };
 }

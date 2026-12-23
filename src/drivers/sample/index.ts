@@ -1,5 +1,6 @@
 import {
   type AppsDriver,
+  type DescribeImage,
   type Driver,
   moreChanges,
   newerChanges,
@@ -28,6 +29,7 @@ import {
   withVmActions,
 } from "./homelab.ts";
 import { sampleHomeDen } from "./home-den.ts";
+import { describeSampleImage, sampleInstalls } from "./installs.ts";
 import { logLine, newestLine, untilLine } from "./logs.ts";
 import { sampleCare } from "./machines.ts";
 import { messagesDriver, sampleTopics } from "./messages.ts";
@@ -47,6 +49,7 @@ export function sampleHomelab(
   care: MachineCare;
   topics: string[];
   homeDen?: (den: Den, url: URL) => Api;
+  describeImage: DescribeImage;
 } {
   const homelab = buildHomelab(kind);
   const wait = (ms: number) => Bun.sleep(ms * pace);
@@ -73,6 +76,7 @@ export function sampleHomelab(
       homeDen: (den: Den, url: URL) =>
         sampleHomeDen({ den, url, wait, homelab, publish: apps.publish }),
     }),
+    describeImage: describeSampleImage,
   };
 }
 
@@ -88,7 +92,7 @@ function appsDriver(
       apps: homelab.apps.map((app) => withActions(app, homelab.proposals)),
       appFiles: homelab.apps.map(({ id }) => ({
         appId: id,
-        files: [...homelab.files.get(id)!.keys()],
+        files: [...(homelab.files.get(id)?.keys() ?? [])],
         undeployed: homelab.undeployed.get(id),
         runs: runsOf(id),
       })),
@@ -150,7 +154,9 @@ function appsDriver(
       }
     },
 
-    async checkFiles() {},
+    async checkFiles() {
+      reportApps();
+    },
 
     async changeApp(appId, action, progress, version) {
       const app = findApp(appId);
@@ -241,6 +247,8 @@ function appsDriver(
       };
       await run[action]();
     },
+
+    ...sampleInstalls(homelab, wait, () => reportApps()),
 
     async undoApp(appId, earlier, installed, progress) {
       const app = findApp(appId);

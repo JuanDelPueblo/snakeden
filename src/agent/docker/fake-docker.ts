@@ -1,4 +1,10 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { YAML } from "bun";
 import { readProject } from "./compose.ts";
@@ -30,6 +36,8 @@ export class FakeDocker implements Docker {
   readonly others: ContainerName[] = [];
   /** By image. */
   readonly facts = new Map<string, Image>();
+  /** Files that an image has, by its name and the folder. */
+  readonly contents = new Map<string, Record<string, string>>();
   /** The exit codes of automations, by service. */
   readonly codes = new Map<string, number>();
   /** Projects whose containers look as if they ran, but Docker has already told them to end. */
@@ -55,6 +63,15 @@ export class FakeDocker implements Docker {
   async image(reference: string): Promise<Image | undefined> {
     if (!this.images.has(reference)) return undefined;
     return this.facts.get(reference) ?? { volumes: [], user: "" };
+  }
+
+  async copyFromImage(image: string, place: string, folder: string) {
+    this.calls.push(`copy ${place} of ${image}`);
+    for (const [name, text] of Object.entries(
+      this.contents.get(`${image} ${place}`) ?? {},
+    )) {
+      writeFileSync(join(folder, name), text);
+    }
   }
 
   async removeImage(reference: string): Promise<void> {

@@ -118,6 +118,25 @@ function describe(link: Link, job: Job): NewOperation | undefined {
         ...{ action: "install-update", timeoutMs },
         target: { kind: "machine", ...machine },
       };
+    case "download-update":
+      return {
+        title: `Download the update for ${machine.name}`,
+        ...{ action: "download-update", timeoutMs },
+        target: { kind: "machine", ...machine },
+      };
+    case "go-back":
+    case "switch-system":
+      return {
+        title: `Go back to an older system on ${machine.name}`,
+        ...{ action: "go-back", timeoutMs },
+        target: { kind: "machine", ...machine },
+      };
+    case "resume-updates":
+      return {
+        title: `Resume the updates of ${machine.name}`,
+        ...{ action: "resume-updates", timeoutMs },
+        target: { kind: "machine", ...machine },
+      };
     default:
       return undefined;
   }

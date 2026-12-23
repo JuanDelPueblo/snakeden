@@ -10,6 +10,7 @@ import {
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { DescribeImage } from "./core/drivers.ts";
 import { MachineList } from "./core/machine-list.ts";
 import { readSettings } from "./core/settings.ts";
 import type { DenState, Operation } from "./core/types.ts";
@@ -77,6 +78,10 @@ async function freePort(): Promise<number> {
   return port!;
 }
 
+const describeImage: DescribeImage = async (image) => ({
+  ...{ image, volumes: [], ports: [] },
+});
+
 export type TwoDens = Awaited<ReturnType<typeof twoDens>>;
 
 export async function twoDens(files: Record<string, string>) {
@@ -110,7 +115,7 @@ export async function twoDens(files: Record<string, string>) {
         ...{ aliveMs: 200, firstWaitMs: 50, longestWaitMs: 200 },
         ...{ outageMs: 700, steadyMs: 200, lookMs: 50 },
       },
-      setUp: { askMs: 100, answerMs: 10_000, arrivalMs: 10_000 },
+      setUp: { askMs: 100, answerMs: 10_000 },
       keepUp: { lookMs: 100, provenMs: 0 },
       isOutsideThere: async () => isOutsideThere,
     },
@@ -142,6 +147,7 @@ export async function twoDens(files: Record<string, string>) {
             },
             { pace, ownBootId: bootIds.vps },
           ),
+          describeImage,
           drivers: [
             githubDriver(
               {
@@ -173,6 +179,7 @@ export async function twoDens(files: Record<string, string>) {
         const machines = new MachineList();
         return {
           machines,
+          describeImage,
           drivers: [],
           ...machineCare(
             {

@@ -26,8 +26,6 @@ import type { MainSide } from "./main-side.ts";
 
 const minute = 60_000;
 export const defaultTiming = {
-  /** How long the machine may take to see in Git what GitHub has just accepted. */
-  arrivalMs: 2 * minute,
   /** How long the home den may take to say that it's there. */
   answerMs: 3 * minute,
   askMs: 1000,
@@ -122,7 +120,7 @@ type Checked = {
 function driverOf({ state }: Den, machineId: string): AppsDriver {
   const driver = state
     .appsDrivers()
-    .find((one) => one.canResume?.(`${machineId}/`));
+    .find((one) => one.isFor?.(`${machineId}/`));
   if (!driver) throw new Problem("This machine runs no apps yet.", 409);
   return driver;
 }
@@ -142,41 +140,26 @@ export async function addHome(
   const inGit = (path: string) => gitFile(repo, "main", `${appId}/${path}`);
   const files = homeFiles({ image, url: homeUrl, mainUrl: url.origin });
 
-  progress.step("Saving its files in Git");
-  await github.changeFiles(
-    Object.entries(files).map(([path, text]) => ({
-      file: inGit(path),
-      change: (before: string) =>
-        before === ""
-          ? text
-          : path === "compose.yaml"
-            ? withImage(before, image)
-            : before,
-    })),
-    `Add a home den on ${machine.name}`.replace(/\s+/g, " "),
-  );
-
   progress.step(`Encrypting its key for ${machine.name}`);
   const key = newHomeKey();
-  const secret = [{ name: homeSecret, value: writeHomeKey(key) }];
-  const sealed = await until(timing.arrivalMs, timing.askMs, async () => {
-    try {
-      return await driver.sealSecrets!(appId, secret);
-    } catch (error) {
-      // The machine doesn't see the app in Git yet.
-      if (error instanceof Problem && error.status === 404) return undefined;
-      throw error;
-    }
-  });
-  if (!sealed) {
-    throw new Problem(
-      `Git has the home den, but ${machine.name} doesn't see it yet. Try again in a few minutes.`,
-      504,
-    );
-  }
+  const sealed = await driver.sealSecrets!(appId, [
+    { name: homeSecret, value: writeHomeKey(key) },
+  ]);
+  progress.step("Saving its files in Git");
   await github.changeFiles(
-    [{ file: sealed.file, change: () => sealed.text }],
-    `Add the key of the home den on ${machine.name}`.replace(/\s+/g, " "),
+    [
+      ...Object.entries(files).map(([path, text]) => ({
+        file: inGit(path),
+        change: (before: string) =>
+          before === ""
+            ? text
+            : path === "compose.yaml"
+              ? withImage(before, image)
+              : before,
+      })),
+      { file: sealed.file, change: () => sealed.text },
+    ],
+    `Add a home den on ${machine.name}`.replace(/\s+/g, " "),
   );
 
   const own = options.care.ownMachine();
@@ -223,14 +206,7 @@ export async function removeHome(
   if (!github || !repo)
     throw new Problem("Taking it out of Git needs GitHub.", 409);
   progress.step("Taking it out of Git");
-  const paths = [...Object.keys(homeFiles(nothing)), "secrets.env"];
-  await github.changeFiles(
-    paths.map((path) => ({
-      file: gitFile(repo, "main", `${appId}/${path}`),
-      change: () => undefined,
-    })),
-    "Remove the home den",
-  );
+  await github.removeFolder(appId, "Remove the home den");
   if (isThere) {
     await driverOf(den, machineId)
       .checkConfig(`agent:${machineId}`)
@@ -242,7 +218,6 @@ export async function removeHome(
     );
   }
 }
-const nothing = { image: "", url: "http://home", mainUrl: "" };
 
 /** Gives the home den the version of the main one. */
 export async function updateHome(

@@ -37,6 +37,8 @@ const parseAbout: Shape<About> = object({
  * A version of an app, with all that is needed to start it again. States and snapshots outlive updates of
  * the agent, so whatever gets added here must be optional.
  */
+const owner = object({ user: whole(), group: whole() });
+
 export const parseVersion = object({
   commit: word,
   /** What the folder held, whichever commit it came from. */
@@ -61,8 +63,27 @@ export const parseVersion = object({
     }),
   ),
   /** Folders in its data and its cache that it mounts, and who owns new ones. */
-  folders: list(object({ in: oneOf("APP_DATA", "APP_CACHE"), path }), 1000),
-  owner: optional(object({ user: whole(), group: whole() })),
+  folders: list(
+    object({
+      in: oneOf("APP_DATA", "APP_CACHE"),
+      path,
+      /** The services that mount it. Those that can write to it come first. */
+      uses: optional(
+        list(
+          object({
+            image: sentences,
+            target: path,
+            /** As the Compose file says, when it's a number. */
+            user: optional(owner),
+            /** The same for the image. */
+            imageUser: optional(owner),
+          }),
+        ),
+      ),
+    }),
+    1000,
+  ),
+  owner: optional(owner),
   /** It is what listens where Traefik does. */
   isTraefik: flag,
 });

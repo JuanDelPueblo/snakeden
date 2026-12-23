@@ -14,6 +14,7 @@ import type { Systems } from "./drivers/index.ts";
 import { activityApi } from "./features/activity/api.ts";
 import { appsApi } from "./features/apps/api.ts";
 import { updateByItself } from "./features/apps/automatic.ts";
+import { installApi } from "./features/apps/install/api.ts";
 import { settingsApi } from "./features/apps/settings-api.ts";
 import { resumeChanges } from "./features/apps/update-app.ts";
 import { automationsApi } from "./features/automations/api.ts";
@@ -107,6 +108,7 @@ export function start(
     door,
     repo = settings.github?.repo,
     homeDen,
+    describeImage,
     ...systems
   } = connect(
     database,
@@ -146,6 +148,7 @@ export function start(
   const features = [
     appsApi,
     settingsApi,
+    installApi(describeImage),
     vmsApi,
     backupsApi,
     automationsApi,

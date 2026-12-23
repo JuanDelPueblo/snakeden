@@ -19,6 +19,7 @@ import {
   requestProblem,
 } from "./api.ts";
 import { findObjection } from "./checks.ts";
+import { configFolders } from "./folders.ts";
 import { releaseNotes } from "./notes.ts";
 import { settingsFiles } from "./settings.ts";
 import {
@@ -78,6 +79,7 @@ export function githubDriver(
   const client = connect(api, repo, options.token);
   const accepted = new Accepted(options.database);
   const settings = settingsFiles(client, repo, accepted, pause);
+  const folders = configFolders(client, repo, pause);
   /** By id. */
   let proposals = new Map<string, Proposal>();
   /** By commit and target branch. Good enough to show, but a merge reads them again. */
@@ -495,6 +497,8 @@ export function githubDriver(
         throw requestProblem(error, repo);
       }
     },
+
+    ...folders,
 
     async saveSettings(change, progress) {
       try {

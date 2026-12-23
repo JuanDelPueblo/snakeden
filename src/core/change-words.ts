@@ -1,6 +1,7 @@
 import type { Operation } from "./types.ts";
 
 const words: Record<string, { doing: string; done: string }> = {
+  install: { doing: "Installing", done: "installed" },
   start: { doing: "Starting", done: "started" },
   stop: { doing: "Stopping", done: "stopped" },
   restart: { doing: "Restarting", done: "restarted" },
@@ -25,18 +26,25 @@ const parts: Record<
     what: "the settings",
     at: "of",
   },
-  "install-update": {
-    plain: "install",
-    doing: "Installing",
-    done: "Installed",
+  "download-update": {
+    plain: "download",
+    doing: "Downloading",
+    done: "Downloaded",
     what: "the update",
-    at: "on",
+    at: "for",
+  },
+  "resume-updates": {
+    plain: "resume",
+    doing: "Resuming",
+    done: "Resumed",
+    what: "updates",
+    at: "of",
   },
   "go-back": {
     plain: "go back",
     doing: "Going back",
     done: "Went back",
-    what: "to the previous system",
+    what: "to an older system",
     at: "on",
   },
   undo: {

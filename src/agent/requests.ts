@@ -8,6 +8,7 @@ import {
 import type { BackupEntries, ListedBackups } from "./backup-shapes.ts";
 import type { SealedBackup } from "./seal-backup.ts";
 import type { OwnMachine } from "./own-machine.ts";
+import type { Downloads } from "./system-care.ts";
 import type {
   AppRequest,
   Job,
@@ -24,6 +25,8 @@ export type Machine = {
   updater: SystemUpdater;
   /** Sends the den a new report. */
   report(findUpdates: boolean): Promise<void>;
+  /** Gets a new version of the system onto the disk. */
+  downloads: Pick<Downloads, "run" | "hold">;
   /** Only a disk that this machine has reported itself. */
   testDisk(disk: string, length: "short" | "long"): Promise<void>;
   restart(): Promise<void>;
@@ -40,6 +43,10 @@ export type Machine = {
   tellListed(id: string, listed: ListedBackups): void;
   tellEntries(id: string, listed: BackupEntries): void;
   tellSealedBackup(id: string, sealed: SealedBackup): void;
+  /** Sends the den what somebody has changed in a file of the system. */
+  tellFileChange(id: string, diff: string): void;
+  /** Only a file that this machine has reported itself. */
+  showFile(file: string): Promise<string>;
   /** Sends the den an encrypted file. */
   tellSealed(id: string, text: string): void;
 };
@@ -58,6 +65,7 @@ type Handler<K extends Handled> = {
    * engine covers a restart of the service. "own" makes the machine what Git says, or changes a VM. It
    * can go on next to changes of apps, and the settings of the machine cover a restart of the service.
    * "backup" goes on next to everything, because it ends when something else needs the machine for itself.
+   * The download of a new version is another one of these.
    * "quick" and "job" change the system, one at a time and alone. A "job" gets a process of its own,
    * because it can take long and must go on when the service restarts.
    */
@@ -101,6 +109,25 @@ const handlers: { [K in Handled]: Handler<K> } = {
     how: "job",
     stopsApps: true,
     run: ({ seen }, { updater }, step) => updater.install(seen, step),
+  },
+  "download-update": {
+    how: "backup",
+    run: (request, { downloads }, step) => downloads.run(request, step),
+  },
+  "switch-system": {
+    how: "job",
+    stopsApps: true,
+    run: ({ version }, { updater }, step) => updater.switchTo(version, step),
+  },
+  "resume-updates": {
+    how: "job",
+    stopsApps: true,
+    run: (_, { updater }, step) => updater.resume(step),
+  },
+  "show-file": {
+    how: "read",
+    run: async ({ file }, machine, _, id) =>
+      machine.tellFileChange(id, await machine.showFile(file)),
   },
   "go-back": {
     how: "job",
@@ -203,7 +230,9 @@ const isOwn = (request: Request | undefined): request is OwnRequest =>
   request !== undefined &&
   request.kind !== "follow-logs" &&
   handlers[request.kind].how === "own";
-const isBackup = (request: Request | undefined): request is BackupWork =>
+const isBackup = (
+  request: Request | undefined,
+): request is BackupWork | Extract<Request, { kind: "download-update" }> =>
   request !== undefined &&
   request.kind !== "follow-logs" &&
   handlers[request.kind].how === "backup";
@@ -438,16 +467,15 @@ export class Requests {
 
   /** The backups first, because they need the apps. */
   private async holdAll(): Promise<() => void> {
-    const { apps, backups } = this.options.machine;
-    const releaseBackups = await backups.hold();
+    const { apps, backups, downloads } = this.options.machine;
+    const release = [await downloads.hold()];
+    const releaseAll = () => release.toReversed().forEach((one) => one());
     try {
-      const releaseApps = await apps.hold();
-      return () => {
-        releaseApps();
-        releaseBackups();
-      };
+      release.push(await backups.hold());
+      release.push(await apps.hold());
+      return releaseAll;
     } catch (error) {
-      releaseBackups();
+      releaseAll();
       throw error;
     }
   }

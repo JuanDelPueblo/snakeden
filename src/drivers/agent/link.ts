@@ -60,7 +60,11 @@ type LogReader = {
 
 type Answer = Extract<
   AgentMessage,
-  { type: "sealed" | "listed-backups" | "backup-entries" | "sealed-backup" }
+  {
+    type:
+      | ("sealed" | "listed-backups" | "backup-entries")
+      | ("sealed-backup" | "file-change");
+  }
 >;
 
 export type LinkEvent = "report" | "apps" | "own" | "backups" | "lost";

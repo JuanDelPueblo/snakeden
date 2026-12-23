@@ -255,18 +255,17 @@ export function settingsFiles(
 
     /** Changes files of one branch in one commit, so that nobody ever sees only a part of it. */
     async changeFiles(
-      files: { file: string; change: (text: string) => string | undefined }[],
+      files: { file: string; change: (text: string) => string }[],
       message: string,
     ): Promise<void> {
       const { branch } = placeOf(files[0]!.file);
       for (let tries = 1; ; tries++) {
         const onto = await client.head(branch);
-        const changed: { path: string; text: string | undefined }[] = [];
+        const changed: { path: string; text: string }[] = [];
         for (const { file, change } of files) {
           const { text, version } = await read(file, true, onto);
           const next = change(text);
           if (next === text && version) continue;
-          if (next === undefined && !version) continue;
           changed.push({ path: placeOf(file).path, text: next });
         }
         if (changed.length === 0) return;
@@ -393,7 +392,7 @@ export function settingsFiles(
 }
 
 /** Throws when it's a rule of the repository that has refused this. */
-function refuseByRule(error: RequestError, branch: string): void {
+export function refuseByRule(error: RequestError, branch: string): void {
   if (secretFound.test(error.message)) {
     throw new Problem(
       "GitHub found a password or key in the new settings and refused them. Keep it in the secrets of the app and write only its name here, such as ${NAME}.",

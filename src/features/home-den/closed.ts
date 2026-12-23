@@ -3,6 +3,8 @@ const paths = [
   ...["/api/machines/invite", "/api/machines/save-key"],
   ...["/api/machines/remove", "/api/machines/expel"],
   ...["/api/machines/update-agent", "/api/profile"],
+  ...["/api/install/site", "/api/install/read"],
+  ...["/api/install/plan", "/api/install/start"],
   ...["/api/keys/ask", "/api/keys/find", "/api/keys/allow"],
   ...["/api/keys/refuse", "/api/keys/remove", "/api/keys/end"],
   ...["/api/notifications/sources", "/api/notifications/devices"],

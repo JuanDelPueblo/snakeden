@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { describeVersion } from "../../core/system-version.ts";
 import { restartedWithout } from "../../core/change-words.ts";
 import type { Den } from "../../core/den.ts";
 import { PartlyDone, Problem, type Progress } from "../../core/drivers.ts";
@@ -54,6 +55,9 @@ export type CareOptions = {
   now: () => number;
 };
 
+const anotherUpdate = () =>
+  new Problem("There is another update by now. Look at it and try again.", 409);
+
 const refusals: Record<Refusal, string> = {
   unknown: "This command doesn't work anymore. Get a new one in SnakeDen.",
   expired: "This command is too old. Get a new one in SnakeDen.",
@@ -65,24 +69,43 @@ const refusals: Record<Refusal, string> = {
 /** Requests that something else can happen next to. */
 const harmless: RequestKind[] = [
   ...(["report", "test-disk", "check-apps", "seal-secrets"] as const),
+  // It ends by itself when something else needs the machine.
+  "download-update",
 ];
 
 /** What a job that another den began is called. Requests without an entry end soon. */
-const jobs: Partial<Record<RequestKind, { title: string; timeoutMs: number }>> =
-  {
-    "install-update": {
-      title: "Install the update on",
-      timeoutMs: 45 * minute,
-    },
-    "go-back": {
-      title: "Go back to the previous system on",
-      timeoutMs: 15 * minute,
-    },
-    "update-agent": {
-      title: "Update SnakeDen's program on",
-      timeoutMs: 10 * minute,
-    },
-  };
+const jobs: Partial<
+  Record<
+    RequestKind,
+    {
+      title: string;
+      timeoutMs: number;
+      /** Otherwise the kind. */ action?: string;
+    }
+  >
+> = {
+  "download-update": {
+    title: "Download the update for",
+    timeoutMs: 45 * minute,
+  },
+  "go-back": {
+    title: "Go back to an older system on",
+    timeoutMs: 15 * minute,
+  },
+  "switch-system": {
+    action: "go-back",
+    title: "Go back to an older system on",
+    timeoutMs: 45 * minute,
+  },
+  "resume-updates": {
+    title: "Resume the updates of",
+    timeoutMs: 45 * minute,
+  },
+  "update-agent": {
+    title: "Update SnakeDen's program on",
+    timeoutMs: 10 * minute,
+  },
+};
 
 export function agentCare(options: CareOptions): {
   care: MachineCare;
@@ -133,7 +156,9 @@ export function agentCare(options: CareOptions): {
       const job = link.report!.jobs.findLast(
         ({ status, kind }) => status === "running" && jobs[kind],
       );
-      if (job && isInterrupted(id, job)) takeOver(link, job);
+      // What the other den has begun is shown as its change.
+      const isOwn = !job?.den || (job.den === "home") === !!options.isHome;
+      if (job && isOwn && isInterrupted(id, job)) takeOver(link, job);
     });
     return link;
   }
@@ -144,7 +169,8 @@ export function agentCare(options: CareOptions): {
       targetKind: "machine",
       targetId: id,
     }).operations;
-    return last?.status === "interrupted" && last.action === kind;
+    const action = jobs[kind]?.action ?? kind;
+    return last?.status === "interrupted" && last.action === action;
   }
 
   /** Ends with a `Problem` when the machine is expelled meanwhile, whatever `work` still waits for. */
@@ -166,8 +192,8 @@ export function agentCare(options: CareOptions): {
   function takeOver(link: Link, { id, kind }: Job): void {
     const run = (progress: Progress) =>
       link.follow(id, changing(link, progress)).done;
-    const { title, timeoutMs } = jobs[kind]!;
-    startOperation(link, kind, `${title} ${link.name}`, timeoutMs, run);
+    const { title, timeoutMs, action = kind } = jobs[kind]!;
+    startOperation(link, action, `${title} ${link.name}`, timeoutMs, run);
   }
 
   function startOperation(
@@ -478,24 +504,28 @@ export function agentCare(options: CareOptions): {
       ).done;
     },
 
-    installUpdate: change(async (id, seen: string, progress: Progress) => {
+    downloadUpdate: change(async (id, seen: string, progress: Progress) => {
       const { link, report } = open(id);
-      if (report.updates?.available?.id !== seen) {
-        throw new Problem(
-          "There is another update by now. Look at it and try again.",
-          409,
-        );
-      }
+      if (report.updates?.available?.id !== seen) throw anotherUpdate();
       await send(link, progress, "Looking for updates", {
-        kind: "install-update",
+        kind: "download-update",
         seen,
       });
     }),
 
     restart: change(
-      async (id, seen: string, wanted: string[], progress: Progress) => {
+      async (
+        id,
+        seen: string,
+        wanted: string[],
+        progress: Progress,
+        update?: string,
+      ) => {
         const { link, report } = open(id);
         const { name } = link;
+        if (update && report.updates?.available?.id !== update) {
+          throw anotherUpdate();
+        }
         if (report.bootId !== seen) {
           throw new Problem(
             `${name} has restarted since you looked. Look at it and try again.`,
@@ -528,6 +558,13 @@ export function agentCare(options: CareOptions): {
           );
         }
 
+        if (update) {
+          // When this fails, nothing has stopped.
+          await send(link, progress, "Getting the new version ready", {
+            kind: "install-update",
+            seen: update,
+          });
+        }
         progress.step("Waiting until it's back", {
           restartsDen: options.ownBootId === seen,
         });
@@ -591,6 +628,37 @@ export function agentCare(options: CareOptions): {
         seen,
       });
     }),
+
+    switchTo: change(async (id, version: string, progress: Progress) => {
+      const { link, report } = open(id);
+      if (!report.updates?.versions?.includes(version)) {
+        throw new Problem(
+          `The version of ${describeVersion(version)} isn't there anymore. Choose another one.`,
+          409,
+        );
+      }
+      const step = `Looking for the version of ${describeVersion(version)}`;
+      await send(link, progress, step, { kind: "switch-system", version });
+    }),
+
+    resumeUpdates: change(async (id, progress: Progress) => {
+      const { link } = open(id);
+      await send(link, progress, "Looking for updates", {
+        kind: "resume-updates",
+      });
+    }),
+
+    async showFile(id, file) {
+      const { link, report } = reach(id);
+      const known = report.changedFiles?.files.find((one) => one.id === file);
+      if (!known) throw new Problem("This file is as before again.", 404);
+      const { diff } = await link.ask(
+        { kind: "show-file", file },
+        "file-change",
+        quick(`${link.name} hasn't answered. Try again.`),
+      );
+      return diff;
+    },
 
     updateAgent: change(async (id, progress: Progress) => {
       const { link, report } = open(id);
