@@ -1,0 +1,192 @@
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
+import { randomBytes } from "node:crypto";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { run, type Run } from "../run.ts";
+import { Lab, sh } from "./test-lab.ts";
+import type { Item } from "./types.ts";
+
+const wiki: Item = { kind: "app", app: "wiki" };
+
+/** Kills at every moment, with real programs that live on for a while. Needs root. */
+describe.skipIf(!process.env.BACKUP_TEST)("interruptions", () => {
+  setDefaultTimeout(1_800_000);
+  let lab: Lab;
+  let vault: string;
+  let statePath: string;
+  beforeEach(async () => {
+    lab = new Lab({ size: "1G", poolSize: "1G" });
+    vault = join(lab.pool, "vault");
+    statePath = join(lab.root, "backup", "state.json");
+    mkdirSync(join(lab.pool, "photos"));
+    writeFileSync(join(lab.pool, "photos", "cat.jpg"), "meow");
+    lab.configure(`
+${lab.target()}
+[[backup.folder]]
+path = "${lab.pool}/photos"
+to = ["Vault"]
+`);
+    await lab.install("wiki");
+  });
+  afterEach(() => lab.remove());
+
+  /** Backs up in another process that dies. Answers with where, or undefined when it was done before. */
+  async function backUpAndDie(kill: [number, number]) {
+    const child = Bun.spawn(
+      [process.execPath, join(import.meta.dir, "test-agent.ts")],
+      {
+        stdin: new Response(
+          JSON.stringify({
+            ...lab.options(),
+            ...{ engine: undefined, folders: undefined },
+            ...{ files: lab.files, target: "Vault", kill },
+          }),
+        ),
+        ...{ stdout: "pipe", stderr: "pipe" },
+      },
+    );
+    const [out, error] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    await child.exited;
+    if (out.endsWith("done\n")) return undefined;
+    if (child.signalCode !== "SIGKILL") throw new Error(out + error);
+    return out.trim();
+  }
+
+  /** So that the next run also does what it does once a week. */
+  function aWeekLater() {
+    const state = JSON.parse(readFileSync(statePath, "utf8"));
+    for (const target of state.targets) {
+      delete target.prunedAt;
+      if (target.checkedAt) target.checkedAt = "2020-01-01T00:00:00.000Z";
+    }
+    writeFileSync(statePath, JSON.stringify(state));
+  }
+
+  /** What the machine calls good has to be there. */
+  async function requireGood() {
+    const { targets } = JSON.parse(readFileSync(statePath, "utf8"));
+    if (!existsSync(join(vault, "config"))) {
+      expect(targets[0]?.good ?? []).toEqual([]);
+      return;
+    }
+    const known: { id: string }[] = JSON.parse(
+      lab.restic(vault, "snapshots", "--json", "--no-lock") || "[]",
+    );
+    for (const { backup } of targets[0]?.good ?? []) {
+      expect(known.map(({ id }) => id)).toContain(backup);
+    }
+  }
+
+  test.each([
+    ["just before a program starts", 0],
+    ["while a program works", 150],
+  ])("a kill %s", async (_, afterMs) => {
+    const places: string[] = [];
+    for (let at = 1; ; at++) {
+      if (existsSync(statePath)) aWeekLater();
+      writeFileSync(lab.data("wiki", `page-${at}`), randomBytes(2_000_000));
+      const place = await backUpAndDie([at, afterMs]);
+      places.push(place ?? "done");
+      const backups = lab.start();
+      await backups.recover();
+      const where = `killed at ${at}: ${place}`;
+      expect(lab.leftovers(), where).toEqual([]);
+      const { out } = await run(["ps", "-eo", "args"]);
+      expect(out, where).not.toContain(vault);
+      await requireGood();
+      // Every few times, the next one gets to its end.
+      if (at % 6 === 0 || !place) {
+        expect((await backups.backUp("Vault")).succeeded, where).toBe(true);
+      }
+      if (!place) break;
+    }
+    console.log(places.map((one) => one.replace(/.*restic /, "")).join("\n"));
+    const all = places.join("\n");
+    for (const step of ["init", "backup", "check", "forget", "prune"]) {
+      expect(all).toContain(` ${step}`);
+    }
+    await lab.backups.check("Vault");
+    const [list] = await lab.backups.list({ item: wiki });
+    const large = readFileSync(lab.data("wiki", "page-1"));
+    rmSync(lab.data("wiki", "page-1"));
+    const backup = list!.backups[0]!.id;
+    await lab.backups.restoreApp({ target: "Vault", backup });
+    expect(readFileSync(lab.data("wiki", "page-1")).equals(large)).toBe(true);
+  });
+
+  test("a kill at any moment of a restore", async () => {
+    writeFileSync(lab.data("wiki", "page"), "from before");
+    await lab.backups.backUp("Vault");
+    const [list] = await lab.backups.list({ item: wiki });
+    const backup = list!.backups[0]!.id;
+    const files = lab.files;
+    const saved = join(lab.folder, "state-of-app.json");
+    copyFileSync(lab.layout.app("wiki").state, saved);
+    const seen = new Set<string>();
+    for (const what of ["app", "file"] as const) {
+      for (let at = 1; ; at++) {
+        writeFileSync(lab.data("wiki", "page"), "of now");
+        let left = at;
+        const killed = Promise.withResolvers<"killed">();
+        /** Does nothing any more from a certain moment on, like a process that is gone. */
+        const dying: Run = async (command, options) => {
+          if (--left < 0) await new Promise(() => {});
+          if (left === 0) {
+            // Every second time, the program itself was still able to finish.
+            if (at % 2 === 0) await run(command, options);
+            killed.resolve("killed");
+            await new Promise(() => {});
+          }
+          return await run(command, options);
+        };
+        const backups = lab.start({ run: dying });
+        const from = { target: "Vault", backup };
+        const work =
+          what === "app"
+            ? backups.restoreApp(from)
+            : backups.restoreFiles({ ...from, path: "page" });
+        const ended = await Promise.race([work, killed.promise]);
+
+        const engine = lab.startEngine();
+        await engine.recover();
+        lab.files = files;
+        await lab.start().recover();
+        const where = `${what}, killed at ${at}`;
+        expect(lab.leftovers(), where).toEqual([]);
+        const now = readFileSync(lab.data("wiki", "page"), "utf8");
+        expect(["from before", "of now"], where).toContain(now);
+        seen.add(`${what} ${now}`);
+        const names = sh(["ls", "-A", lab.data("wiki")]);
+        expect(names, where).not.toContain(".restoring-");
+        const [app] = await engine.list();
+        expect(app!.state, where).toBe("running");
+        // What was only made for the restore is gone.
+        expect(
+          app!.snapshots.filter(({ id }) => id.startsWith("restored-")),
+          where,
+        ).toEqual([]);
+        if (ended !== "killed") break;
+      }
+    }
+    expect([...seen].sort()).toEqual([
+      ...["app from before", "app of now", "file of now"],
+    ]);
+  });
+});

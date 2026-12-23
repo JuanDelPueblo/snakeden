@@ -1,0 +1,723 @@
+import { rm } from "node:fs/promises";
+import { type BackupTarget, slugOf } from "../../config/backup.ts";
+import { type Layout, layoutOf } from "../apps/layout.ts";
+import { endLeftovers, withMark } from "../apps/leftovers.ts";
+import { isMountPoint } from "../apps/machine.ts";
+import { Queue } from "../apps/queue.ts";
+import { Snapshots } from "../apps/snapshots.ts";
+import { AppStates } from "../apps/state.ts";
+import type { AppEngine, AppResult } from "../apps/types.ts";
+import { Volumes } from "../apps/volumes.ts";
+import { run as runProgram, type Run } from "../run.ts";
+import type { Step } from "../system.ts";
+import { freeBytesOf } from "./access.ts";
+import { Disks } from "./disks.ts";
+import { type FolderSnapshots, Freezer, ZfsFolders } from "./frozen.ts";
+import { Gate } from "./gate.ts";
+import { type BackupLayout, backupLayoutOf, isSame } from "./layout.ts";
+import { type PutData, putDataAsSnapshot } from "./put-data.ts";
+import { type OpenRepository, Repositories } from "./repositories.ts";
+import { TargetProblem } from "./restic.ts";
+import { Restores } from "./restores.ts";
+import { errorText, findDamage, runBackup, type Stopped } from "./runs.ts";
+import { alertsFor, isDue, isOld, nextOf, nextRun } from "./schedule.ts";
+import { readSecrets } from "./secrets.ts";
+import {
+  appsWithData,
+  itemsFor,
+  readSettings,
+  requireTarget,
+  type Settings,
+} from "./settings.ts";
+import { BackupState } from "./state.ts";
+import {
+  type BackupEntry,
+  type BackupFiles,
+  BackupProblem,
+  type BackupResult,
+  type Backups,
+  type BackupsReport,
+  type Item,
+  type ItemReport,
+  type MachineRestore,
+  type TargetBackups,
+  type TargetReport,
+  type TestResult,
+  type VmReport,
+} from "./types.ts";
+import { VmCopies } from "./vm-copies.ts";
+
+export type BackupsOptions = {
+  /** The name of the folder of this machine in the config repo. */
+  machine: string;
+  /** What the main branch has now. It has to answer without a network too. */
+  files: () => Promise<BackupFiles>;
+  /** The age key of this machine. It's never in a backup. */
+  keyFile: string;
+  engine: Pick<AppEngine, "list" | "deploy" | "undo">;
+  /** Where everything is. */
+  root?: string;
+  /** Where disks get mounted that somebody plugs in. */
+  disks?: string;
+  /** Files below `root` without which this machine isn't the one that the den knows. */
+  machineFiles?: string[];
+  // The rest is for tests.
+  putData?: PutData;
+  run?: Run;
+  isMounted?: (path: string) => boolean;
+  folders?: FolderSnapshots;
+  /** Where Linux has a link to each file system, by its UUID. */
+  diskLinks?: string;
+  everyMs?: number;
+  patienceMs?: number;
+};
+
+export const createBackups = (options: BackupsOptions): Backups =>
+  new Service(options);
+
+type Busy = {
+  step: string;
+  startedAt: string;
+  controller: AbortController;
+  why?: Stopped;
+  done: Promise<unknown>;
+};
+
+const month = 30 * 24 * 3_600_000;
+const hour = 3_600_000;
+
+class Service implements Backups {
+  private readonly options: BackupsOptions;
+  private readonly root: string;
+  private readonly apps: Layout;
+  private readonly layout: BackupLayout;
+  private readonly run: Run;
+  private readonly states: AppStates;
+  private readonly state: BackupState;
+  private readonly snapshots: Snapshots;
+  private readonly disks: Disks;
+  private readonly freezer: Freezer;
+  private readonly repositories: Repositories;
+  private readonly restores: Restores;
+  private readonly vmCopies: VmCopies;
+
+  /** What runs, by the name of the target. VMs have one too. */
+  private readonly busy = new Map<string, Busy>();
+  private readonly gates = new Map<string, Gate>();
+  /** They share one config that each of them can write to. */
+  private readonly rclone = new Queue();
+  /** Restores, which nobody interrupts. */
+  private readonly restoring = new Set<Promise<unknown>>();
+  private isHeld = false;
+  /** The disks that were there at the last look. */
+  private readonly seen = new Map<string, boolean>();
+  private known?: { text: string; settings: Settings };
+  private wake: () => void = () => {};
+
+  constructor(options: BackupsOptions) {
+    this.options = options;
+    this.root = options.root ?? "/var/lib/snakeden";
+    this.apps = layoutOf(this.root);
+    this.layout = backupLayoutOf(this.root);
+    this.run = withMark(options.run ?? runProgram, this.layout.top);
+    const { run, layout, apps } = this;
+    const { machine, engine, machineFiles = [] } = options;
+    const isMounted = options.isMounted ?? isMountPoint;
+    const volumes = new Volumes(run);
+    this.states = new AppStates(apps);
+    this.state = new BackupState(layout);
+    this.snapshots = new Snapshots(apps, volumes);
+    this.disks = new Disks({
+      run,
+      places: options.disks ?? "/run/snakeden/disk",
+      ...(options.diskLinks && { links: options.diskLinks }),
+    });
+    this.freezer = new Freezer({
+      ...{ run, machine, apps, layout, states: this.states, volumes },
+      ...{ folders: options.folders ?? new ZfsFolders(run), machineFiles },
+      ...(options.patienceMs && { patienceMs: options.patienceMs }),
+    });
+    this.repositories = new Repositories({
+      ...{ run, machine, layout, state: this.state, disks: this.disks },
+      isMounted,
+    });
+    const putData =
+      options.putData ??
+      putDataAsSnapshot({
+        ...{ engine, layout: apps, states: this.states, volumes },
+        ...{ snapshots: this.snapshots, state: this.state },
+      });
+    this.restores = new Restores({
+      ...{ run, apps, layout, state: this.state, volumes, engine, putData },
+      machineFiles,
+    });
+    this.vmCopies = new VmCopies(run);
+  }
+
+  async recover(): Promise<void> {
+    await endLeftovers(this.layout.top);
+    // One that fails must not keep the others from being cleared away.
+    for (const clear of [
+      () => this.disks.clear(),
+      () => this.freezer.clear(),
+      () => this.restores.clear(),
+      () => this.returnBorrowed(),
+      () => rm(this.layout.temporary, { recursive: true, force: true }),
+    ]) {
+      try {
+        await clear();
+      } catch (error) {
+        console.error("Couldn't clear away an old backup:", error);
+      }
+    }
+  }
+
+  async report(): Promise<BackupsReport> {
+    const settings = await this.settings();
+    const now = new Date();
+    const apps = appsWithData(this.states, this.apps);
+    const goesTo = (wanted: Item) =>
+      settings.targets
+        .filter((target) =>
+          itemsFor(target, settings, apps).some((one) => isSame(one, wanted)),
+        )
+        .map((target) => {
+          const { good } = this.state.target(target.name);
+          const last = good.find(({ item }) => isSame(item, wanted));
+          return {
+            target: target.name,
+            ...(last && { at: last.at, bytes: last.bytes }),
+          };
+        });
+    const items: ItemReport[] = [
+      ...apps.map(({ app, name, isLeftOut }): ItemReport => {
+        const item: Item = { kind: "app", app };
+        const backups = goesTo(item);
+        return { item, name, backups, ...(isLeftOut && { isLeftOut }) };
+      }),
+      ...settings.folders.map(({ path }): ItemReport => {
+        const item: Item = { kind: "folder", path };
+        return { item, name: path, backups: goesTo(item) };
+      }),
+    ];
+    return {
+      ...(settings.problem && { problem: settings.problem }),
+      targets: settings.targets.map((target) => this.reportOf(target, now)),
+      items,
+      vms: settings.vms.map(({ name, schedule }) =>
+        this.reportOfVm(name, schedule),
+      ),
+    };
+  }
+
+  async watch(
+    tell: (report: BackupsReport) => void,
+    signal: AbortSignal,
+  ): Promise<void> {
+    let last = "";
+    let lastLook = 0;
+    const { everyMs = 15_000 } = this.options;
+    while (!signal.aborted) {
+      const woken = new Promise<void>((resolve) => {
+        this.wake = resolve;
+      });
+      try {
+        // Being woken only means that there is something new to tell.
+        if (Date.now() - lastLook >= everyMs || Date.now() < lastLook) {
+          lastLook = Date.now();
+          await this.lookAfter();
+        }
+        const report = await this.report();
+        const text = JSON.stringify(report);
+        if (text !== last) tell(report);
+        last = text;
+      } catch (error) {
+        console.error("Couldn't look after the backups:", error);
+      }
+      // At most once a second, however often something changes.
+      await pause(Math.min(1_000, everyMs), signal);
+      await Promise.race([woken, pause(everyMs, signal)]);
+    }
+  }
+
+  async backUp(name: string, step?: Step): Promise<BackupResult> {
+    const result = await this.tryBackUp(name, step);
+    if (!result.succeeded) throw new BackupProblem(result.message);
+    return result;
+  }
+
+  async copyVm(name: string, step?: Step): Promise<void> {
+    const { vms } = await this.settings();
+    const vm = vms.find((one) => one.name === name);
+    if (!vm) {
+      throw new BackupProblem(`machine.toml has no backup of a VM "${name}".`);
+    }
+    await this.work(keyOfVm(name), step, async (step, busy) => {
+      const startedAt = new Date().toISOString();
+      this.state.updateVm(name, { startedAt });
+      try {
+        await this.vmCopies.copy(vm, step, busy.controller.signal);
+        const goodAt = startedAt;
+        this.state.updateVm(name, { goodAt, problem: undefined });
+      } catch (error) {
+        const problem = busy.why
+          ? "It was stopped before it was done."
+          : errorText(error);
+        this.state.updateVm(name, { problem });
+        throw new BackupProblem(problem);
+      }
+    });
+  }
+
+  async stop(name: string): Promise<void> {
+    const busy = this.busy.get(name) ?? this.busy.get(keyOfVm(name));
+    if (!busy) return;
+    this.interrupt(busy, "person");
+    await busy.done;
+  }
+
+  async check(name: string, step?: Step): Promise<void> {
+    await this.withRepository(name, step, async ({ restic }, gate, step) => {
+      const title = "Reading all backups again";
+      step(title);
+      const damage = await gate.alone(() =>
+        findDamage(restic, { number: 1, of: 1 }, (part) =>
+          step(`${title}, ${Math.floor(part * 100)} %`),
+        ),
+      );
+      this.state.updateTarget(name, {
+        checkedAt: new Date().toISOString(),
+        damage,
+      });
+      if (damage) {
+        throw new BackupProblem(
+          `Some backups in "${name}" are damaged. Repair them. The check says: ${damage}`,
+        );
+      }
+    });
+  }
+
+  async repair(name: string, step?: Step): Promise<BackupResult> {
+    await this.withRepository(name, step, async ({ restic }, gate, step) => {
+      await gate.alone(async () => {
+        step("Reading everything and taking out what is damaged");
+        await restic.repair();
+        step("Reading all backups again");
+        const damage = await restic.check({ number: 1, of: 1 });
+        this.state.updateTarget(name, {
+          checkedAt: new Date().toISOString(),
+          damage,
+        });
+        if (damage) {
+          throw new BackupProblem(
+            `The backups in "${name}" can't be repaired. Give the target another name and place in machine.toml, so that new ones begin there. The check says: ${damage}`,
+          );
+        }
+      });
+    });
+    return await this.backUp(name, step);
+  }
+
+  async testRestore(name: string, step?: Step): Promise<TestResult> {
+    return await this.withRepository(
+      name,
+      step,
+      async ({ restic }, gate, step) => {
+        const test = await gate.share(() =>
+          this.restores.test(restic, name, step),
+        );
+        this.state.updateTarget(name, { test });
+        return test;
+      },
+    );
+  }
+
+  async list(
+    filter: { target?: string; item?: Item } = {},
+  ): Promise<TargetBackups[]> {
+    const { targets } = await this.settings();
+    const { target: only, item: wanted } = filter;
+    return await Promise.all(
+      targets
+        .filter(({ name }) => !only || name === only)
+        .map(async ({ name }): Promise<TargetBackups> => {
+          try {
+            const backups = await this.reading(name, ({ restic }) =>
+              restic.backups(),
+            );
+            return {
+              target: name,
+              backups: backups
+                .filter(({ item }) => !wanted || isSame(item, wanted))
+                .map(({ isIncomplete, ...rest }) => ({
+                  ...rest,
+                  ...(isIncomplete && { isIncomplete }),
+                })),
+            };
+          } catch (error) {
+            // Before the first backup, nothing is wrong.
+            const isNew =
+              error instanceof TargetProblem &&
+              error.kind === "missing" &&
+              !this.state.target(name).repository;
+            return {
+              ...{ target: name, backups: [] },
+              ...(!isNew && { problem: errorText(error) }),
+            };
+          }
+        }),
+    );
+  }
+
+  async browse(
+    target: string,
+    backup: string,
+    path: string,
+  ): Promise<BackupEntry[]> {
+    return await this.reading(target, ({ restic }) =>
+      this.restores.browse(restic, backup, path),
+    );
+  }
+
+  async restoreFiles(
+    from: { target: string; backup: string; path: string },
+    step: Step = () => {},
+  ): Promise<{ path: string }> {
+    return await this.restore(from.target, ({ restic }) =>
+      this.restores.files(restic, from.backup, from.path, step),
+    );
+  }
+
+  async restoreApp(
+    from: { target: string; backup: string; version?: "now" | "then" },
+    step: Step = () => {},
+  ): Promise<AppResult> {
+    return await this.restore(from.target, ({ restic }) =>
+      this.restores.app(restic, from.backup, from.version ?? "now", step),
+    );
+  }
+
+  async restoreMachine(
+    target: string,
+    step: Step = () => {},
+  ): Promise<MachineRestore> {
+    return await this.restore(target, ({ restic }) =>
+      this.restores.machine(restic, step),
+    );
+  }
+
+  async hold(): Promise<() => void> {
+    if (this.isHeld) throw new BackupProblem(heldText);
+    this.isHeld = true;
+    for (const busy of this.busy.values()) this.interrupt(busy, "hold");
+    await Promise.all([...this.busy.values()].map(({ done }) => done));
+    await Promise.allSettled(this.restoring);
+    return () => {
+      this.isHeld = false;
+      this.wake();
+    };
+  }
+
+  private async tryBackUp(name: string, step?: Step): Promise<BackupResult> {
+    const target = requireTarget(await this.settings(), name);
+    return await this.work(name, step, async (step, busy) => {
+      const go = async () => {
+        const settings = await this.settings();
+        const apps = appsWithData(this.states, this.apps);
+        return await runBackup({
+          target,
+          items: itemsFor(target, settings, apps),
+          slot: slugOf(name),
+          open: async (signal) =>
+            await this.repositories.open(target, await this.secrets(), {
+              ...{ mayCreate: true, signal },
+            }),
+          freezer: this.freezer,
+          state: this.state,
+          gate: this.gateOf(name),
+          signal: busy.controller.signal,
+          stopped: () => busy.why,
+          step,
+        });
+      };
+      const isGone = () => this.interrupt(busy, "pulled");
+      return await this.watchingDisk(target, isGone, () => {
+        if (target.kind !== "rclone") return go();
+        step("Waiting for another backup");
+        return this.rclone.run(go);
+      });
+    });
+  }
+
+  /** What the clock and the disks bring. */
+  private async lookAfter(): Promise<void> {
+    if (this.isHeld) return;
+    const { targets, vms } = await this.settings();
+    const now = new Date();
+    for (const target of targets) {
+      const { name } = target;
+      const state = this.state.target(name);
+      // From here on, the schedule counts.
+      if (!state.since) this.state.updateTarget(name, {});
+      const disk =
+        target.kind === "disk" ? this.lookFor(target.uuid) : undefined;
+      if (disk?.isNew) {
+        this.state.updateTarget(name, { seenAt: now.toISOString() });
+      }
+      if (this.busy.has(name) || !isDue(target, state, now, disk)) continue;
+      void this.doDue(target);
+    }
+    for (const { name, schedule } of vms) {
+      const { since, startedAt, problem } = this.state.vm(name);
+      if (!since) this.state.updateVm(name, {});
+      if (this.busy.has(keyOfVm(name))) continue;
+      const from = new Date(startedAt || since || now);
+      const isRetry = problem && isOld(startedAt, now, hour);
+      if (from <= now && nextOf(schedule, from) > now && !isRetry) continue;
+      this.copyVm(name).catch(() => {});
+    }
+  }
+
+  private async doDue(target: BackupTarget): Promise<void> {
+    const { name } = target;
+    try {
+      const { succeeded } = await this.tryBackUp(name);
+      const { test } = this.state.target(name);
+      if (succeeded && isOld(test?.at, new Date(), month)) {
+        await this.testRestore(name);
+      }
+    } catch (error) {
+      // The state has what a person needs to know.
+      if (!(error instanceof BackupProblem)) {
+        console.error(`The backup to ${name} went wrong:`, error);
+      }
+    }
+  }
+
+  private lookFor(uuid: string): { isThere: boolean; isNew: boolean } {
+    const isThere = this.disks.isThere(uuid);
+    const isNew = isThere && this.seen.get(uuid) === false;
+    this.seen.set(uuid, isThere);
+    return { isThere, isNew };
+  }
+
+  /** Does something with a target that must not happen twice at the same time. */
+  private async work<T>(
+    key: string,
+    outerStep: Step | undefined,
+    work: (step: Step, busy: Busy) => Promise<T>,
+  ): Promise<T> {
+    if (this.isHeld) throw new BackupProblem(heldText);
+    if (this.busy.has(key)) {
+      throw new BackupProblem(
+        "Something else runs there at the moment. Try again when it's done, or stop it.",
+      );
+    }
+    const { promise: done, resolve } = Promise.withResolvers<void>();
+    const busy: Busy = {
+      ...{ step: "", startedAt: new Date().toISOString(), done },
+      controller: new AbortController(),
+    };
+    this.busy.set(key, busy);
+    const step = (title: string) => {
+      if (busy.step === title) return;
+      busy.step = title;
+      outerStep?.(title);
+      this.wake();
+    };
+    try {
+      return await work(step, busy);
+    } finally {
+      this.busy.delete(key);
+      resolve();
+      this.wake();
+    }
+  }
+
+  /** The same with its repository, for everything except a backup. */
+  private async withRepository<T>(
+    name: string,
+    outerStep: Step | undefined,
+    work: (repository: OpenRepository, gate: Gate, step: Step) => Promise<T>,
+  ): Promise<T> {
+    const target = requireTarget(await this.settings(), name);
+    return await this.work(name, outerStep, (step, busy) => {
+      const isGone = () => this.interrupt(busy, "pulled");
+      return this.watchingDisk(target, isGone, async () => {
+        const { signal } = busy.controller;
+        step("Opening the target");
+        const secrets = await this.secrets();
+        const opened = await this.repositories.open(target, secrets, {
+          signal,
+        });
+        try {
+          return await work(opened, this.gateOf(name), step);
+        } finally {
+          await opened.close();
+        }
+      });
+    });
+  }
+
+  /** Something that a person waits for, next to a backup that may run. */
+  private async reading<T>(
+    name: string,
+    work: (repository: OpenRepository) => Promise<T>,
+  ): Promise<T> {
+    if (this.isHeld) throw new BackupProblem(heldText);
+    const target = requireTarget(await this.settings(), name);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const go = async () => {
+      const secrets = await this.secrets();
+      const opened = await this.repositories.open(target, secrets, { signal });
+      try {
+        return await work(opened);
+      } finally {
+        await opened.close();
+      }
+    };
+    return await this.gateOf(name).share(() =>
+      this.watchingDisk(target, () => controller.abort(), go),
+    );
+  }
+
+  private async restore<T>(
+    name: string,
+    work: (repository: OpenRepository) => Promise<T>,
+  ): Promise<T> {
+    const restoring = this.reading(name, work);
+    this.restoring.add(restoring);
+    try {
+      return await restoring;
+    } finally {
+      this.restoring.delete(restoring);
+    }
+  }
+
+  /** Restic would wait a long time for a disk that isn't there any more. */
+  private async watchingDisk<T>(
+    target: BackupTarget,
+    isGone: () => void,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    if (target.kind !== "disk") return await work();
+    const looking = setInterval(() => {
+      if (!this.disks.isThere(target.uuid)) isGone();
+    }, 1_000);
+    try {
+      return await work();
+    } finally {
+      clearInterval(looking);
+    }
+  }
+
+  private interrupt(busy: Busy, why: Stopped): void {
+    if (busy.controller.signal.aborted) return;
+    busy.why = why;
+    busy.controller.abort();
+  }
+
+  private gateOf(name: string): Gate {
+    const gate = this.gates.get(name) ?? new Gate();
+    this.gates.set(name, gate);
+    return gate;
+  }
+
+  private async settings(): Promise<Settings> {
+    const { machineToml = "" } = await this.options.files();
+    if (this.known?.text !== machineToml) {
+      this.known = { text: machineToml, settings: readSettings(machineToml) };
+    }
+    return this.known.settings;
+  }
+
+  private async secrets() {
+    const { run, layout } = this;
+    const { keyFile } = this.options;
+    return await readSecrets(await this.options.files(), {
+      ...{ run, keyFile, layout },
+    });
+  }
+
+  /** Snapshots that only existed for a restore that was interrupted. */
+  private async returnBorrowed(): Promise<void> {
+    for (const one of this.state.leftovers.borrowed) {
+      const [app = "", id = ""] = one.split("/");
+      await this.snapshots.remove(app, id);
+    }
+    this.state.updateLeftovers({ borrowed: [] });
+  }
+
+  private reportOf(target: BackupTarget, now: Date): TargetReport {
+    const { name, kind } = target;
+    const state = this.state.target(name);
+    const busy = this.busy.get(name);
+    const next = nextRun(target, state, now);
+    const [last] = state.results;
+    const { goodAt, bytes, checkedAt, test, seenAt } = state;
+    const isThere = kind === "disk" && this.disks.isThere(target.uuid);
+    const freeBytes = kind === "folder" ? freeIn(target.path) : undefined;
+    return {
+      ...{ name, kind },
+      ...(busy && { busy: { step: busy.step, startedAt: busy.startedAt } }),
+      ...(goodAt && { goodAt }),
+      ...(last && { last }),
+      ...(next && kind !== "disk" && { nextAt: next.toISOString() }),
+      ...(kind === "disk" && {
+        disk: {
+          isThere,
+          ...(seenAt && { seenAt }),
+          mayBeRemoved:
+            isThere &&
+            !busy &&
+            !isDue(target, state, now, { isThere, isNew: false }),
+        },
+      }),
+      ...(bytes !== undefined && { bytes }),
+      ...(freeBytes !== undefined && { freeBytes }),
+      ...(checkedAt && { checkedAt }),
+      ...(test && { test }),
+      alerts: alertsFor(target, state, now),
+    };
+  }
+
+  private reportOfVm(name: string, schedule: string): VmReport {
+    const { goodAt, startedAt, since, problem } = this.state.vm(name);
+    const busy = this.busy.get(keyOfVm(name));
+    const from = new Date(startedAt || since || Date.now());
+    return {
+      name,
+      ...(busy && { busy: { step: busy.step, startedAt: busy.startedAt } }),
+      ...(goodAt && { goodAt }),
+      nextAt: nextOf(schedule, from).toISOString(),
+      ...(problem && { problem }),
+    };
+  }
+}
+
+const heldText =
+  "The system is being changed or restarted. Try again when that is done.";
+/** The name of a target has no colon. */
+const keyOfVm = (name: string) => `vm:${name}`;
+
+function freeIn(folder: string): number | undefined {
+  try {
+    // Every small change would be news otherwise.
+    return Math.floor(freeBytesOf(folder) / 1e9) * 1e9;
+  } catch {
+    // Its pool isn't there, or nothing was ever written to it.
+    return undefined;
+  }
+}
+
+async function pause(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const go = () => resolve();
+  const timer = setTimeout(go, ms);
+  signal.addEventListener("abort", go, { once: true });
+  await promise;
+  clearTimeout(timer);
+  signal.removeEventListener("abort", go);
+}
