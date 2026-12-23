@@ -12,7 +12,7 @@ import { contentId } from "../../core/content-id.ts";
 import type { MachineCare } from "../../core/machine-care.ts";
 import { MachineList } from "../../core/machine-list.ts";
 import type { SampleKind } from "../../core/settings.ts";
-import type { AppAction, Machine } from "../../core/types.ts";
+import type { AppAction, LogLine, Machine } from "../../core/types.ts";
 import { backupsDriver } from "./backups.ts";
 import { seal, secretsOf } from "./files.ts";
 import {
@@ -303,8 +303,9 @@ function appsDriver(
       };
     },
 
-    async *appLogs(appId, lines, signal) {
+    async *appLogs(appId, lines, signal, service) {
       const app = findApp(appId);
+      const isWanted = (one: LogLine) => !service || one.service === service;
       const machine = homelab.machines.find(({ id }) => id === app.machineId);
       if (machine?.online === false) {
         throw new Problem(
@@ -312,13 +313,17 @@ function appsDriver(
         );
       }
       let index = newestLine();
-      yield Array.from({ length: lines }, (_, place) =>
-        logLine(app, index - lines + 1 + place),
-      );
+      // One part writes only some of them.
+      const looked = service ? lines * 20 : lines;
+      yield Array.from({ length: looked }, (_, place) =>
+        logLine(app, index - looked + 1 + place),
+      )
+        .filter(isWanted)
+        .slice(-lines);
       while (!signal.aborted && app.state !== "stopped") {
         index += 1;
         await Bun.sleep(Math.max(untilLine(index), 0));
-        if (!signal.aborted) yield [logLine(app, index)];
+        if (!signal.aborted) yield [logLine(app, index)].filter(isWanted);
       }
     },
 

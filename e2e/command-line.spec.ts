@@ -1,5 +1,5 @@
 import type { APIRequestContext } from "@playwright/test";
-import { hashOf, newKey } from "../src/core/key-text.ts";
+import { newKey } from "../src/core/key-text.ts";
 import { expect, logIn, test, title } from "./app.ts";
 
 /** Does what "snakeden login" does on another computer. */
@@ -10,8 +10,8 @@ async function askForKey(
 ) {
   const key = newKey();
   const reply = await request.post("/api/keys/ask", {
-    headers: { origin: baseURL },
-    data: { name, hash: hashOf(key) },
+    headers: { origin: baseURL, authorization: `Bearer ${key}` },
+    data: { name },
   });
   const { code } = (await reply.json()) as { code: string };
   return {
@@ -45,6 +45,16 @@ test("a computer gets a key for the command line, and loses it again", async ({
   await page.getByRole("button", { name: "Continue" }).click();
   const card = page.getByRole("region", { name: `Allow ${name}?` });
   await expect(card).toContainText(computer.code);
+  // It has ended before anybody agreed.
+  await page.route("**/api/keys/allow", (route) =>
+    route.fulfill({ status: 404, json: { problem: "It has ended." } }),
+  );
+  await card.getByRole("button", { name: "Allow computer" }).click();
+  await expect(page.getByRole("alert")).toContainText("It has ended.");
+  await expect(code).toBeFocused();
+  await page.unroute("**/api/keys/allow");
+  await code.fill(computer.code);
+  await code.press("Enter");
   await expect(card.getByLabel("Can only look")).toBeFocused();
   await expect(card.getByLabel("Can only look")).toBeChecked();
   await page.keyboard.press("ArrowDown");
@@ -54,6 +64,7 @@ test("a computer gets a key for the command line, and loses it again", async ({
   await expect(page.getByText(`${name} can use SnakeDen now`)).toBeVisible();
   const row = page.getByRole("listitem").filter({ hasText: name });
   await expect(row).toContainText("Can also make changes");
+  await expect(row).toContainText(/Added .*, not used yet/);
   expect((await computer.get("/api/operations")).status()).toBe(200);
   expect((await computer.get("/api/keys")).status()).toBe(403);
 
@@ -77,7 +88,7 @@ test("the address from the terminal leads to the question", async ({
   await logIn(page, `/settings/command-line?code=${code}`);
   const card = page.getByRole("region", { name: `Allow ${name}?` });
   await expect(card).toContainText(code);
-  await card.getByRole("button", { name: "Refuse" }).click();
+  await card.getByRole("button", { name: "Refuse computer" }).click();
   await expect(page.getByText(`${name} was refused`)).toBeVisible();
   await expect(page.getByLabel("Code")).toHaveValue("");
   await expect(page).toHaveURL(/command-line$/);

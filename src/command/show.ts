@@ -1,4 +1,5 @@
 import { describeChange } from "../core/change-words.ts";
+import { toJson } from "./json.ts";
 import type {
   Backup,
   ConfigSource,
@@ -57,7 +58,7 @@ function answer<T>(
   value: T,
   words: () => string,
 ): number {
-  terminal.out(json ? JSON.stringify(value) : words());
+  terminal.out(json ? toJson(value) : words());
   return 0;
 }
 
@@ -226,9 +227,11 @@ export async function showEarlier(
 /** The backups of an app in all places, newest first. The app itself can be gone. */
 export async function readBackups(options: Options, name: string) {
   const state = await readState(options);
-  const [machineName = "", appName] = name.split("/");
+  // The folders of apps and machines are always small.
+  const [machineName = "", appName] = name.toLowerCase().split("/");
   const app =
-    appName === undefined || state.apps.some(({ id }) => id === name)
+    appName === undefined ||
+    state.apps.some(({ id }) => id === name.toLowerCase())
       ? findApp(state, name)
       : undefined;
   const machine = app?.machineId ?? findMachine(state.machines, machineName).id;
@@ -449,14 +452,15 @@ export async function showLogs(
   }
   const isSingle = service !== undefined || app.services.length < 2;
   const print = (line: LogLine) => {
-    if (json) return terminal.out(JSON.stringify(line));
+    if (json) return terminal.out(toJson(line));
     const { at, service, text } = line;
     const start = [at?.slice(0, 19).replace("T", " "), isSingle ? "" : service];
     terminal.out([...start.filter(Boolean), text].join("  "));
   };
-  // The lines of the other parts are among them.
-  const asked = service ? 5000 : count;
-  const query = new URLSearchParams({ id: app.id, lines: String(asked) });
+  const query = new URLSearchParams({
+    ...{ id: app.id, lines: String(count) },
+    ...(service && { service }),
+  });
   const leaving = new AbortController();
   let timer: Timer | undefined;
   let latest = Infinity;
@@ -468,6 +472,7 @@ export async function showLogs(
   };
   let waiting: LogLine[] = [];
   let isEarly = true;
+  let isOpen = false;
   let arrived = 0;
   const flush = () => {
     isEarly = false;
@@ -485,24 +490,30 @@ export async function showLogs(
         const { problem } = JSON.parse(data) as { problem: string };
         throw new CommandProblem(problem);
       }
+      if (event === "open") isOpen = true;
       if (event === "end") break;
       if (event !== "lines") continue;
-      const all = JSON.parse(data) as LogLine[];
-      const lines = all.filter((one) => !service || one.service === service);
+      const lines = JSON.parse(data) as LogLine[];
       if (arrived === 0) latest = performance.now() + logMs.longest;
-      arrived += all.length;
+      arrived += lines.length;
       leaveAfter(logMs.quiet);
       if (isEarly) waiting.push(...lines);
       else lines.forEach(print);
-      if (!follow && arrived >= asked) break;
+      if (!follow && arrived >= count) break;
     }
   } finally {
     clearTimeout(timer);
     clearTimeout(early);
     flush();
   }
+  if (!isOpen) throw client.silent();
   if (follow) {
     throw new CommandProblem("The logs have ended.", exits.noAnswer);
+  }
+  if (arrived === 0) {
+    throw new CommandProblem(
+      `No lines have come. ${app.name} may have written nothing, or its machine is slow.`,
+    );
   }
   return 0;
 }

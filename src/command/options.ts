@@ -1,4 +1,5 @@
 import type { DenState } from "../core/types.ts";
+import { findSilent } from "../web/find-problems.ts";
 import type { DenClient } from "./den-client.ts";
 import { CommandProblem, exits } from "./den-client.ts";
 
@@ -44,12 +45,26 @@ export async function readState({
     clearTimeout(timer);
   }
   if (!last) throw client.silent();
-  for (const { name, state, answeredAt } of last.connections) {
-    if (state === "connecting" && !answeredAt) {
-      terminal.error(`${name}: not known yet`);
-    }
+  for (const { name, answeredAt } of last.connections) {
+    if (!answeredAt) terminal.error(`${name}: not known yet`);
   }
   return last;
+}
+
+/**
+ * The same before a change. While a machine isn't known, the same name could mean something there, and
+ * nobody would find out that they have changed the wrong one.
+ */
+export async function readToChange(
+  options: Pick<Options, "client" | "terminal">,
+  name: string,
+): Promise<DenState> {
+  const state = await readState(options);
+  if (findSilent(state.connections).length === 0 || name.includes("/"))
+    return state;
+  throw new CommandProblem(
+    `Not everything is known yet, so ${name} could be there twice. Write the machine in front, such as ${state.machines[0]?.id ?? "home-server"}/${name}.`,
+  );
 }
 
 /** Asks before something that can't be undone, or not without a loss. */

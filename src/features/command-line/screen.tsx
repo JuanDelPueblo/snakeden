@@ -91,9 +91,7 @@ export default function CommandLineScreen() {
         {state && (
           <SectionCard title="Set up a computer" description="For Linux">
             <div className="flex flex-col gap-5">
-              <Command command={state.install}>
-                Install the program, which needs no root:
-              </Command>
+              <Command command={state.install}>Install the program:</Command>
               <Command command={state.logIn}>
                 Then log in. It shows a code for this page:
               </Command>
@@ -144,6 +142,12 @@ function AllowCard({ onAllow }: { onAllow: () => Promise<void> }) {
     return (
       <Agreement
         computer={waiting}
+        onLost={(problem) => {
+          finish();
+          setProblem(problem);
+          // The field is there after the next drawing.
+          setTimeout(() => field.current?.focus());
+        }}
         onEnd={async (isAllowed) => {
           finish();
           if (isAllowed) await onAllow();
@@ -205,8 +209,11 @@ function AllowCard({ onAllow }: { onAllow: () => Promise<void> }) {
 function Agreement({
   computer: { code, name },
   onEnd,
+  onLost,
 }: {
   computer: WaitingComputer;
+  /** The computer doesn't wait anymore. */
+  onLost: (problem: string) => void;
   onEnd: (isAllowed: boolean) => Promise<void>;
 }) {
   const [rights, setRights] = useState<KeyRights>("look");
@@ -230,7 +237,12 @@ function Agreement({
       });
       await onEnd(isAllowed);
     } catch (error) {
-      setProblem(messageOf(error));
+      const message = messageOf(error);
+      // The code has ended, so there is nothing left to agree to.
+      if (error instanceof Problem && error.status === 404) {
+        return onLost(message);
+      }
+      setProblem(message);
       setPending(false);
     }
   }
@@ -290,7 +302,7 @@ function Agreement({
             focusableWhenDisabled
             onClick={() => decide(false)}
           >
-            Refuse
+            Refuse computer
           </Button>
         </div>
       </div>
@@ -299,7 +311,7 @@ function Agreement({
 }
 
 function KeyRow({
-  computer: { id, name, rights, usedAt },
+  computer: { id, name, rights, addedAt, usedAt },
   onChange,
 }: {
   computer: CommandKey;
@@ -317,13 +329,16 @@ function KeyRow({
       detail={
         <>
           <span className="block">{rightsWords[rights].title}</span>
-          {usedAt ? (
-            <span className="block">
-              Last used <RelativeTime at={usedAt} />
-            </span>
-          ) : (
-            "Not used yet"
-          )}
+          <span className="block">
+            Added <RelativeTime at={addedAt} />,{" "}
+            {usedAt ? (
+              <>
+                last used <RelativeTime at={usedAt} />
+              </>
+            ) : (
+              "not used yet"
+            )}
+          </span>
         </>
       }
       actions={

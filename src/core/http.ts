@@ -21,6 +21,13 @@ export async function readBody(
   request: Request,
 ): Promise<Record<string, unknown>> {
   const body: unknown = await request.json().catch(() => undefined);
+  // Whoever sends it can take a while, and may have lost the right to ask in the meantime.
+  if (accessEnds.get(request)?.aborted) {
+    throw new Problem(
+      "This computer can't use SnakeDen anymore. Log in again.",
+      401,
+    );
+  }
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     throw new Problem("The request isn't valid. Reload the page.", 400);
   }
