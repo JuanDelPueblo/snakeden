@@ -155,6 +155,7 @@ install_over_debian() {
   local before
   on 'DEBIAN_FRONTEND=noninteractive apt-get install -q -y podman > /dev/null'
   before="$(boot_id)"
+  on 'ls -R /run/udev/rules.d /run/NetworkManager /run/systemd/network; cat /run/udev/rules.d/*netplan*; rm -rf /run/NetworkManager/conf.d /run/udev/rules.d/*netplan*' || true
   on timeout 1200 podman run --quiet --rm --privileged --pid=host --network=host "$os" /usr/libexec/snakeden/replace-linux --disk /dev/disk/by-id/virtio-system --name cloud
   wait_for_system "$before"
 }
@@ -178,6 +179,7 @@ install_from_rescue() {
   on 'apt-get update -q > /dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -q -y podman > /dev/null; df -h /'
   # The image needs more space than a rescue system has in memory. The disk is empty anyway, so it goes there first.
   on 'set -e; disk=/dev/disk/by-id/virtio-system; for part in $(lsblk --noheadings --list --output MOUNTPOINTS $disk | grep / || true); do umount $part; done; wipefs --all --quiet $disk; mkfs.ext4 -q -F $disk; mkdir -p /var/lib/containers; mount $disk /var/lib/containers'
+  on 'ls -R /run/udev/rules.d /run/NetworkManager /run/systemd/network; cat /run/udev/rules.d/*netplan*; rm -rf /run/NetworkManager/conf.d /run/udev/rules.d/*netplan*' || true
   on timeout 1200 podman run --quiet --rm --privileged --pid=host --network=host "$os" /usr/libexec/snakeden/replace-linux --disk /dev/disk/by-id/virtio-system --name cloud --rescue
   pid="$(sudo cat "$WORK/pid")"
   say "The rescue system goes on in memory"
