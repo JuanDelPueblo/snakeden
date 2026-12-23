@@ -221,7 +221,7 @@ Docker lists the containers that run each time. For their cgroups, and for the p
 
 The den keeps the last values in memory and never in its database. In the live state they are in `loads`, apart from machines and apps, so an open browser gets a few kB every ten seconds and not all lists. An agent from before December 2026 only tells what each app needs.
 
-For a pool of ZFS, the report also says which entry of its contents is snapshots and which is the disks of VMs.
+For a pool of ZFS, the report also says which entries of its contents belong to apps, VMs, snapshots or the system. The rest are files.
 
 ### Reports about the machine itself
 

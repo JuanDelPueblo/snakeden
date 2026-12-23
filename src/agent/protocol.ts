@@ -468,8 +468,8 @@ const pool = object({
     object({
       label: text(200),
       bytes,
-      /** Unset for apps and files. */
-      kind: optional(oneOf("snapshots", "vms")),
+      /** Unset for files, and for whatever nobody can name. */
+      kind: optional(oneOf("apps", "vms", "snapshots", "system")),
     }),
     200,
   ),

@@ -383,8 +383,8 @@ export type Pool = {
     label: string;
     bytes: number;
     appId?: string;
-    /** Unset for apps and files. */
-    kind?: "snapshots" | "vms";
+    /** Unset for files, and for whatever nobody can name. */
+    kind?: "apps" | "vms" | "snapshots" | "system";
   }[];
 };
 

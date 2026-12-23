@@ -75,8 +75,12 @@ test("a typical pool becomes a short list in which every byte counts once", () =
     kind ? [[label, kind]] : [],
   );
   expect(kinds).toEqual([
+    ["immich", "apps"],
+    ["jellyfin", "apps"],
     ["VM disks", "vms"],
+    ["App images and system files", "system"],
     ["Old versions (snapshots)", "snapshots"],
+    ["Other app data", "apps"],
   ]);
   const list = contents(root);
   expect(list).toEqual({
@@ -141,6 +145,6 @@ test("an app isn't mixed up with an entry of the same name", () => {
   ]);
   expect(poolContents(root)).toEqual([
     { label: "Media", bytes: 5 * mb },
-    { label: "Media", bytes: 2 * mb },
+    { label: "Media", bytes: 2 * mb, kind: "apps" },
   ]);
 });
