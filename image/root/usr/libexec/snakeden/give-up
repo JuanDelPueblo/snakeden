@@ -1,0 +1,8 @@
+#!/bin/bash
+# The first starts of an update count down in the bootloader until the check of
+# greenboot is content. A version that hangs before the check would wait forever,
+# so this restarts the machine. After the last try, the version before starts.
+if grub2-editenv - list | grep --quiet '^boot_counter='; then
+  echo "This version hasn't finished starting. Restarting the machine."
+  systemctl reboot --force
+fi

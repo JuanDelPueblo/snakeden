@@ -1,0 +1,40 @@
+#!/bin/bash
+# What the agent does for a machine with a bridge, without the agent.
+# make-bridge [CARD]: puts the network card behind a bridge named br0, so that
+# virtual machines can be next to this machine in the network. The bridge takes
+# over the hardware address and the settings of the card, and so the address in
+# the network. If the router doesn't answer afterwards, all is as before again.
+set -eu
+card="${1:-$(ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')}"
+[ "$card" != br0 ] || { echo "br0 is there already"; exit 0; }
+[ -e "/sys/class/net/$card/device" ] || { echo "$card is no network card" >&2; exit 1; }
+before="$(nmcli --get-values GENERAL.CON-UUID device show "$card")"
+[ -n "$before" ] || { echo "$card has no network" >&2; exit 1; }
+
+# The bridge is a copy of what the card has now, a fixed address included.
+settings=()
+for name in ipv4 ipv6; do
+  for what in method addresses gateway dns dns-search routes; do
+    value="$(nmcli --get-values "$name.$what" --escape no connection show uuid "$before")"
+    if [ -n "$value" ]; then settings+=("$name.$what" "$value"); fi
+  done
+done
+nmcli connection delete br0 br0-card > /dev/null 2>&1 || true
+nmcli connection add type bridge ifname br0 con-name br0 bridge.stp no \
+  bridge.mac-address "$(cat "/sys/class/net/$card/address")" "${settings[@]}" > /dev/null
+nmcli connection add type ethernet ifname "$card" con-name br0-card controller br0 port-type bridge \
+  connection.autoconnect-priority 10 > /dev/null
+nmcli connection up br0-card > /dev/null
+
+for _ in $(seq 45); do
+  router="$(ip -4 route show default dev br0 | awk '{ print $3; exit }')"
+  if [ -n "$router" ] && ping -c 1 -W 1 "$router" > /dev/null; then
+    echo "$card is behind br0"
+    exit 0
+  fi
+  sleep 1
+done
+echo "The router doesn't answer over br0. Going back." >&2
+nmcli connection delete br0-card br0 > /dev/null
+nmcli connection up uuid "$before" > /dev/null
+exit 1

@@ -1,0 +1,4 @@
+#!/bin/bash
+# Asks each virtual machine to shut down, and waits.
+systemctl --quiet is-active incus.service || exit 0
+exec /usr/libexec/incus/incusd shutdown

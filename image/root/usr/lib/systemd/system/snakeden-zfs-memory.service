@@ -1,0 +1,15 @@
+[Unit]
+Description=Limit the memory that ZFS takes for its cache
+ConditionPathExists=/sys/module/zfs/parameters/zfs_arc_max
+DefaultDependencies=no
+After=systemd-modules-load.service systemd-remount-fs.service ostree-remount.service
+Before=zfs-import.target zfs-import-cache.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/snakeden/limit-zfs-memory
+ExecReload=/usr/libexec/snakeden/limit-zfs-memory
+
+[Install]
+WantedBy=zfs-import.target

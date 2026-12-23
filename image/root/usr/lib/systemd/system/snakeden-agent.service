@@ -1,0 +1,26 @@
+[Unit]
+Description=SnakeDen on this machine
+Documentation=https://github.com/JuanDelPueblo/snakeden
+# The file is there once the machine has joined a den. The program can replace
+# itself without an update of the image, so it doesn't run from /usr.
+ConditionPathExists=/var/lib/snakeden/state.json
+RequiresMountsFor=/var/lib/snakeden
+Wants=network-online.target
+After=network-online.target docker.service incus.socket
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/var/lib/snakeden/bin/snakeden agent
+Restart=always
+RestartSec=5
+# The program ends with it when starting it again can't help.
+RestartPreventExitStatus=78
+RuntimeDirectory=snakeden
+RuntimeDirectoryMode=0700
+UMask=0077
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
