@@ -1,6 +1,11 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import {
+  oldestProtocol,
+  protocolVersion,
+  sharedProtocol,
+} from "../../agent/protocol.ts";
 import { newKeyPair, newNonce } from "../../agent/seal.ts";
 import { Problem } from "../../core/drivers.ts";
 import {
@@ -371,6 +376,22 @@ test("a line that says nothing sealed is closed, and one with signs of life isn'
   );
   // What it said stays on screen.
   expect(den.machine("cloud-server")?.system).toBeDefined();
+});
+
+test("a program that is one version ahead stays connected", async () => {
+  expect(sharedProtocol(protocolVersion + 1)).toBe(protocolVersion);
+  expect(sharedProtocol(oldestProtocol - 1)).toBeUndefined();
+  const den = start();
+  const identity = await joinDen(den);
+  const line = await agentOf(den, identity);
+  line.socket.send(
+    line.seal.close({ type: "something-new", more: 1 } as never),
+  );
+  line.tell({ system: "AlmaLinux 12" });
+  await until(
+    () => den.machine("cloud-server")?.system?.name === "AlmaLinux 12",
+  );
+  expect(line.socket.isClosed()).toBe(false);
 });
 
 test("a machine that says too much is cut off", async () => {

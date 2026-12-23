@@ -498,10 +498,30 @@ export class TestMachine {
           return bad("snapshot has dependent clones");
         this.snapshots.delete(last);
         return good();
-      case "clone":
+      case "create":
+      case "clone": {
+        const above = last.split("/").slice(0, -1);
+        for (let i = 1; i <= above.length; i++) {
+          const parent = above.slice(0, i).join("/");
+          if (this.datasets.has(parent)) continue;
+          if (!rest.includes("-p")) {
+            return bad(`cannot create '${last}': parent does not exist`);
+          }
+          // As the real one: it's mounted, over whatever is in the folder with its name.
+          this.datasets.set(parent, { isMounted: true });
+        }
+        if (action === "create") {
+          const isOff = rest.includes("canmount=off");
+          this.datasets.set(
+            last,
+            isOff ? { canMount: "off", isMounted: false } : { isMounted: true },
+          );
+          return good();
+        }
         this.datasets.set(last, { type: "volume" });
         this.makeVolume(last);
         return good();
+      }
       case "load-key":
         for (const dataset of this.datasets.values()) {
           if (dataset.keyOf === last) dataset.isLocked = false;

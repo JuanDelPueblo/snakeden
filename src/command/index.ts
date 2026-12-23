@@ -324,10 +324,30 @@ async function run(
     return await logOut({ logins, terminal, json }, login);
   }
   const options: Options = {
-    client: new DenClient(login.address, login.key),
+    client: await reach(login, terminal),
     ...{ terminal, json, yes: given.yes === true },
+    noteHome(url) {
+      try {
+        logins.setHome(login.address, url);
+      } catch {
+        // Nothing depends on it now.
+      }
+    },
   };
   return await commands[name]!.run(options, names, given);
+}
+
+/** The main den, or its home den when only that answers. */
+async function reach(
+  { address, key, home }: Login,
+  terminal: Terminal,
+): Promise<DenClient> {
+  const main = new DenClient(address, key);
+  if (!home || (await main.answers())) return main;
+  const other = new DenClient(home, key);
+  if (!(await other.answers())) return main;
+  terminal.error(`${address} doesn't answer. This is the home den, ${home}.`);
+  return other;
 }
 
 function chooseDen(all: Login[], given: string | boolean | undefined): Login {
