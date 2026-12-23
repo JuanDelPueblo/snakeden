@@ -123,13 +123,15 @@ export function PasswordField({ value, onChange, ...about }: Control) {
   return (
     <Field {...about}>
       {(props) => (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Input
             {...asTyped}
             {...props}
             // With "off", browsers fill in the password of the den.
             autoComplete="new-password"
             type={shown ? "text" : "password"}
+            // The whole of a made up one has to fit.
+            className="grow basis-56"
             value={value}
             onChange={({ target }) => onChange(target.value)}
           />

@@ -66,6 +66,8 @@ A file can't be installed when it builds an image, takes settings from other fil
    - "Keep it in Git" leaves the files in Git, so you can install the app again with the same settings.
 3. Choose "Remove app".
 
+If `docker_socket` or `system_access` in `machine.toml` names the app, remove it there too.
+
 ## What happens during an install
 
 1. The den reads the config repo and checks the new app with [all of its rules](config-repo.md#checks), also next to the other apps of the machine: no name, address or port may be there twice.
