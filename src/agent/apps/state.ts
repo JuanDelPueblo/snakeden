@@ -1,0 +1,172 @@
+import { existsSync, readdirSync } from "node:fs";
+import {
+  flag,
+  list,
+  object,
+  oneOf,
+  optional,
+  type Shape,
+  text,
+  whole,
+} from "../shape.ts";
+import { readJson, writeSafely } from "../store.ts";
+import { isName, type Layout } from "./layout.ts";
+import { type AppPlan, AppProblem, type AppResult } from "./types.ts";
+
+const keptResults = 30;
+const keptFailures = 20;
+
+const word = text(300);
+const path = text(4096);
+const sentences = text(2000);
+const port = whole(0, 65_535);
+
+const parseAbout: Shape<AppPlan["about"]> = object({
+  name: word,
+  description: optional(sentences),
+  icon: optional(sentences),
+  group: optional(word),
+  links: list(object({ label: word, url: sentences })),
+  updates: oneOf("ask", "auto"),
+  jobs: list(object({ name: word, service: word, schedule: optional(word) })),
+});
+
+/** A version of an app, with all that is needed to start it again. */
+export const parseVersion = object({
+  commit: word,
+  /** What the folder held, whichever commit it came from. */
+  folder: word,
+  /** When it was deployed. */
+  at: word,
+  about: parseAbout,
+  needs: list(path),
+  ports: list(
+    object({ from: port, to: port, protocol: oneOf("tcp", "udp") }),
+    1000,
+  ),
+  addresses: list(
+    object({ host: word, path: sentences, server: optional(sentences) }),
+    1000,
+  ),
+  services: list(
+    object({
+      name: word,
+      role: oneOf("service", "once", "job"),
+      image: sentences,
+    }),
+  ),
+  /** Folders in its data and its cache that it mounts, and who writes to them. */
+  folders: list(object({ path, user: whole(), group: whole() }), 1000),
+  /** It is what listens where Traefik does. */
+  isTraefik: flag,
+});
+export type Version = ReturnType<typeof parseVersion>;
+
+const parseChange = object({
+  id: word,
+  action: oneOf("deploy", "undo", "remove"),
+  startedAt: word,
+  /**
+   * "untouched": everything is as it was before, except that the app may not run.
+   * "switching": what was before is complete in the snapshot, and everything else can be half done.
+   * "proven": the new version has worked. Only cleaning up is left.
+   * "removing": it goes away, whatever happens.
+   */
+  phase: oneOf("untouched", "switching", "proven", "removing"),
+  /** The one from before the change. */
+  snapshot: optional(word),
+  /** What gets installed. */
+  version: optional(parseVersion),
+  /** The snapshot that an undo goes back to. */
+  from: optional(word),
+  /** Where the data of a removed app goes. Without it, the data is deleted. */
+  keepDataIn: optional(path),
+  /** Why it is being taken back. */
+  why: optional(sentences),
+  /** Why it could be neither finished nor taken back. It's tried again later. */
+  stuck: optional(sentences),
+});
+/** Written down before anything happens, so that a change can be finished or taken back after a kill. */
+export type Change = ReturnType<typeof parseChange>;
+
+const parseResult: Shape<AppResult> = object({
+  id: word,
+  app: word,
+  action: oneOf("deploy", "start", "stop", "restart", "remove", "undo", "job"),
+  startedAt: word,
+  endedAt: word,
+  succeeded: flag,
+  message: optional(sentences),
+  step: optional(word),
+  commit: optional(word),
+  job: optional(word),
+  snapshot: optional(word),
+});
+
+const parseState = object({
+  deployed: optional(parseVersion),
+  /** Somebody has stopped it. */
+  stopped: optional(flag),
+  /** The mount point that was missing when it should have started. */
+  waitsFor: optional(path),
+  change: optional(parseChange),
+  /** Versions that aren't installed again by themselves, newest first. */
+  failed: list(object({ folder: word, at: word, message: sentences })),
+  /** Newest first. */
+  history: list(parseResult),
+  /** Every image that was downloaded for it and may still be there. */
+  images: list(sentences, 1000),
+  /** `bytes` is missing when it took too long. */
+  data: optional(object({ measuredAt: word, bytes: optional(whole()) })),
+});
+export type AppState = ReturnType<typeof parseState>;
+
+const nothing = (): AppState => ({ failed: [], history: [], images: [] });
+
+/** What the machine remembers about each app, in a file of its own. */
+export class AppStates {
+  private readonly layout: Layout;
+
+  constructor(layout: Layout) {
+    this.layout = layout;
+  }
+
+  /** Every app that was ever deployed here. */
+  names(): string[] {
+    if (!existsSync(this.layout.states)) return [];
+    return readdirSync(this.layout.states)
+      .filter((file) => file.endsWith(".json"))
+      .map((file) => file.slice(0, -".json".length))
+      .filter(isName)
+      .sort();
+  }
+
+  read(app: string): AppState {
+    const { state: path } = this.layout.app(app);
+    const state = readJson(path, parseState);
+    // To take a damaged file for a missing one would mean to forget where its data belongs.
+    if (!state && existsSync(path)) {
+      throw new AppProblem(`The file ${path} is damaged.`);
+    }
+    return state ?? nothing();
+  }
+
+  /** Afterwards it's on the disk, even if the power fails. */
+  update(app: string, change: Partial<AppState>): AppState {
+    const { failed, history, images, ...rest } = {
+      ...this.read(app),
+      ...change,
+    };
+    const state = {
+      ...rest,
+      failed: failed.slice(0, keptFailures),
+      history: history.slice(0, keptResults),
+      images: [...new Set(images)].slice(-1000),
+    };
+    const json = JSON.stringify(state);
+    // What can't be read again must not replace what can.
+    parseState(JSON.parse(json));
+    writeSafely(this.layout.app(app).state, json);
+    return state;
+  }
+}

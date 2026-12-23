@@ -1,0 +1,599 @@
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { run, type Run } from "../run.ts";
+import {
+  allIn,
+  type AppFiles,
+  fakeSecret,
+  read,
+  TestMachine,
+  wiki,
+} from "./test-machine.ts";
+import type { AppReport } from "./types.ts";
+
+let home: TestMachine;
+beforeEach(() => {
+  home = new TestMachine();
+});
+afterEach(() => home.remove());
+
+/** Puts a version of the wiki into Git and on the machine. */
+async function deploy(tag: string, more?: AppFiles) {
+  const commit = home.repo.save("wiki", wiki(tag, more));
+  return await home.engine.deploy("wiki", commit);
+}
+const report = async (): Promise<AppReport> => (await home.engine.list())[0]!;
+const downs = () => home.docker.calls.filter((one) => one.startsWith("down"));
+
+/** Everything of the wiki must be from the same version. */
+function expectVersion(tag: string) {
+  const paths = home.layout.app("wiki");
+  expect(home.docker.running.get("wiki")).toMatchObject([
+    { image: `wiki:${tag}`, state: "running" },
+  ]);
+  expect(read(join(paths.folder, "wiki.conf"))).toBe(`version = ${tag}\n`);
+  expect(read(join(paths.secrets, ".env"))).toBe(
+    `PASSWORD="password of ${tag}"\n`,
+  );
+  expect(read(join(paths.secrets, "key.pem"))).toBe(`key of ${tag}`);
+  expect(read(paths.traefik)).toEndWith(`# ${tag}\n`);
+  expect(home.openPorts.get("wiki")).toBe("53/udp");
+  expect(home.state("wiki")).not.toHaveProperty("change");
+  expect(
+    allIn(join(home.root, "deployed")).filter((one) => !one.includes("/")),
+  ).toEqual(["wiki"]);
+}
+
+test("installs an app and then a new version of it", async () => {
+  const steps: string[] = [];
+  const first = home.repo.save("wiki", wiki("1"));
+  expect(await home.engine.check()).toMatchObject([
+    { id: "wiki", state: "missing", changes: { commit: first } },
+  ]);
+  const step = (title: string) => steps.push(title);
+  const result = await home.engine.deploy("wiki", first, {}, step);
+  expect(result).toMatchObject({ succeeded: true, commit: first });
+  expect(steps).toEqual([
+    "Getting the new version from Git",
+    "Checking the new version",
+    "Downloading images",
+    "Installing the new version",
+    "Starting the app",
+    "Waiting until it works",
+  ]);
+  expectVersion("1");
+  expect(home.docker.networks).toContain("proxy");
+  expect(await report()).toMatchObject({
+    about: { name: "Wiki" },
+    state: "running",
+    deployed: { commit: first },
+    services: [
+      { name: "web", role: "service", version: "1", state: "running" },
+      { name: "clean", role: "job", state: "stopped" },
+    ],
+    snapshots: [],
+  });
+
+  await deploy("2");
+  expectVersion("2");
+  expect(home.data("wiki")).toBe("1\n2\n");
+  const now = await report();
+  expect(now).not.toHaveProperty("changes");
+  expect(now.snapshots).toMatchObject([{ before: "deploy", commit: first }]);
+  expect(now.history.map(({ succeeded }) => succeeded)).toEqual([true, true]);
+});
+
+test("keeps secrets for root, and gives files to those who read them", async () => {
+  const { uid, gid } = statSync(home.root);
+  await deploy("1", {
+    "app.toml": `[secret_files]\n"key.pem" = "${uid}:${gid}"\n`,
+  });
+  const { secrets, state } = home.layout.app("wiki");
+  const modeOf = (path: string) => statSync(path).mode & 0o777;
+  expect(modeOf(secrets)).toBe(0o700);
+  expect(modeOf(join(secrets, ".env"))).toBe(0o600);
+  expect(modeOf(join(secrets, "key.pem"))).toBe(0o400);
+  expect(modeOf(state)).toBe(0o600);
+  expect(modeOf(join(home.layout.app("wiki").folder, "wiki.conf"))).toBe(0o644);
+});
+
+test("a version that doesn't work is taken back, with the data", async () => {
+  const { commit: first } = await deploy("1");
+  const commit = home.repo.save("wiki", wiki("2-crashes"));
+  await expect(home.engine.deploy("wiki", commit)).rejects.toThrow(
+    "web ends again and again, the last time with exit code 1. The version before runs again, with its data from before.",
+  );
+  expectVersion("1");
+  expect(home.data("wiki")).toBe("1\n");
+  const now = await report();
+  expect(now).toMatchObject({
+    state: "running",
+    deployed: { commit: first! },
+    changes: { commit, failedBefore: { message: expect.any(String) } },
+    history: [
+      { succeeded: false, step: "Waiting until it works", commit },
+      { succeeded: true },
+    ],
+  });
+  // Nothing has changed, so there is nothing to undo.
+  expect(now.snapshots).toEqual([]);
+  expect(home.docker.images).not.toContain("wiki:2-crashes");
+  expect(await home.engine.logs("wiki", { of: "failed" })).toMatchObject([
+    { text: "wiki:2-crashes says hello" },
+  ]);
+
+  const byItself = { byItself: true };
+  const again = home.engine.deploy("wiki", commit, byItself);
+  await expect(again).rejects.toThrow("went wrong here before");
+  expect(downs()).toHaveLength(3);
+});
+
+test.each([
+  ["2-sick", "web runs, but its health check fails."],
+  ["2-refuses", "Docker says: driver failed programming"],
+  ["2-done", 'web ended by itself. If it is meant to, give it restart: "no"'],
+])("goes back from %s", async (tag, why) => {
+  await deploy("1");
+  await expect(deploy(tag)).rejects.toThrow(why);
+  expectVersion("1");
+  expect(home.data("wiki")).toBe("1\n");
+});
+
+test("a new app that doesn't work is taken away again", async () => {
+  await expect(deploy("1-crashes")).rejects.toThrow(
+    "It isn't on this machine any more.",
+  );
+  const paths = home.layout.app("wiki");
+  for (const path of [paths.folder, paths.secrets, paths.data, paths.cache]) {
+    expect(existsSync(path)).toBe(false);
+  }
+  expect(existsSync(paths.traefik)).toBe(false);
+  expect(home.openPorts.size).toBe(0);
+  expect(home.docker.running.size).toBe(0);
+  expect(await report()).toMatchObject({
+    state: "missing",
+    changes: { failedBefore: {} },
+    history: [{ succeeded: false }],
+  });
+});
+
+test("data from before a new app stays when the app doesn't work", async () => {
+  const { data } = home.layout.app("wiki");
+  mkdirSync(join(data, "db"), { recursive: true });
+  writeFileSync(join(data, "db", "written-by"), "1\n");
+  await expect(deploy("2-crashes")).rejects.toThrow();
+  expect(home.data("wiki")).toBe("1\n");
+});
+
+test.each<[string, AppFiles, string]>([
+  [
+    "an image that isn't there",
+    wiki("2-missing"),
+    "Docker can't find something: manifest for wiki:2-missing not found",
+  ],
+  [
+    "secrets that nobody has encrypted",
+    wiki("2", { "secrets.env": "PASSWORD=hello" }),
+    "secrets.env isn't encrypted.",
+  ],
+  [
+    "a value that would change Compose",
+    wiki("2", { "secrets.env": fakeSecret({ COMPOSE_FILE: "/etc/passwd" }) }),
+    "can't have a value with the name COMPOSE_FILE",
+  ],
+  [
+    "a value in the place of a folder",
+    wiki("2", { "secrets.env": fakeSecret({ APP_DATA: "/" }) }),
+    "can't have a value with the name APP_DATA",
+  ],
+  [
+    "a volume",
+    wiki("2", {
+      "compose.yaml": "services: { web: { image: a, volumes: [data:/data] } }",
+    }),
+    "would be in a volume of Docker",
+  ],
+  [
+    "the folder of another app",
+    wiki("2", {
+      "compose.yaml":
+        'services: { web: { image: a, volumes: ["${APP_DATA}/../other:/data"] } }',
+    }),
+    "belongs to SnakeDen",
+  ],
+  [
+    "a file that isn't in Git",
+    wiki("2", { "wiki.conf": undefined }),
+    "mounts ./wiki.conf, but Git doesn't have it",
+  ],
+  [
+    "something to build",
+    wiki("2", { "compose.yaml": "services: { web: { build: . } }" }),
+    "Use a finished image.",
+  ],
+  [
+    "a file that can't be read",
+    wiki("2", { "app.toml": "name = " }),
+    "can't be read",
+  ],
+])("refuses %s while the app still runs", async (_, files, why) => {
+  // To take a file away, it must have been there.
+  await deploy("1");
+  const commit = home.repo.save("wiki", files);
+  const before = downs().length;
+  await expect(home.engine.deploy("wiki", commit)).rejects.toThrow(why);
+  expect(downs()).toHaveLength(before);
+  expectVersion("1");
+  expect((await report()).history[0]).toMatchObject({ succeeded: false });
+});
+
+test("refuses an image that would keep data where nobody looks", async () => {
+  const image = { volumes: ["/data", "/config/"], user: "" };
+  home.docker.facts.set("wiki:1", image);
+  await expect(deploy("1")).rejects.toThrow("web keeps data in /config/");
+});
+
+test("refuses names and ports that others have", async () => {
+  const compose = `services: { web: { image: "wiki:1", ports: ["8080:80"] } }`;
+  const port = { port: 8080, protocol: "tcp" };
+  home.docker.others.push({ name: "x", project: "films", ports: [port] });
+  await expect(deploy("1", { "compose.yaml": compose })).rejects.toThrow(
+    "films already uses port 8080",
+  );
+  home.docker.others.splice(0, 1, { name: "wiki-web-1", ports: [] });
+  await expect(deploy("1")).rejects.toThrow("already has the name wiki-web-1");
+});
+
+test("only installs what is on the main branch now", async () => {
+  await deploy("1");
+  const { repo, engine } = home;
+  repo.git("checkout", "--quiet", "-b", "other");
+  const other = repo.save("wiki", wiki("2"));
+  repo.git("checkout", "--quiet", "main");
+  const why = "isn't on the main branch";
+  await expect(engine.deploy("wiki", other)).rejects.toThrow(why);
+  await expect(engine.deploy("wiki", "main")).rejects.toThrow(
+    "isn't a version",
+  );
+
+  const second = repo.save("wiki", wiki("2"));
+  await engine.check();
+  repo.git("reset", "--quiet", "--hard", "HEAD~1");
+  const third = repo.save("wiki", wiki("3"));
+  await expect(engine.deploy("wiki", second)).rejects.toThrow(why);
+  await engine.deploy("wiki", third);
+  expectVersion("3");
+  // An older one is on it too. Here it only fails because of the data.
+  const older = engine.deploy("wiki", repo.git("rev-parse", "HEAD~1"));
+  await expect(older).rejects.toThrow("web ends again and again");
+});
+
+test("nobody can agree to something else than what they saw", async () => {
+  await deploy("1");
+  const second = home.repo.save("wiki", wiki("2"));
+  const [seen] = await home.engine.check();
+  const third = home.repo.save("wiki", wiki("3"));
+  const options = { seen: seen!.changes!.id };
+  await expect(home.engine.deploy("wiki", third, options)).rejects.toThrow(
+    "Git has something else by now.",
+  );
+  await home.engine.deploy("wiki", second, options);
+  expectVersion("2");
+});
+
+test("says what Git has that isn't deployed", async () => {
+  await deploy("1");
+  const commit = home.repo.save(
+    "wiki",
+    wiki("2", { "app.toml": undefined, "logo.png": "\0\u0001" }),
+  );
+  const [app] = await home.engine.check();
+  expect(app!.changes).toMatchObject({
+    commit,
+    images: [{ service: "web", from: "wiki:1", to: "wiki:2" }],
+    problems: [],
+  });
+  const { files, id } = app!.changes!;
+  expect(files.map(({ path, kind, diff }) => [path, kind, !!diff])).toEqual([
+    ["app.toml", "removed", true],
+    ["compose.yaml", "changed", true],
+    ["logo.png", "added", false],
+    ["secrets.env", "changed", false],
+    ["secrets/key.pem", "changed", false],
+    ["traefik.yaml", "changed", true],
+    ["wiki.conf", "changed", true],
+  ]);
+  expect(files.at(-1)!.diff).toBe("@@ -1 +1 @@\n-version = 1\n+version = 2");
+
+  // Something else in the repo makes a new commit, but not another change.
+  home.repo.write("home/films/compose.yaml", "services: {}");
+  const later = home.repo.commit();
+  const [films, wikiNow] = await home.engine.check();
+  expect(films).toMatchObject({ id: "films", state: "missing" });
+  expect(wikiNow!.changes).toMatchObject({ id, commit: later });
+
+  home.repo.git("rm", "-r", "--quiet", "home/wiki");
+  home.repo.commit();
+  expect((await home.engine.check())[1]).toMatchObject({
+    id: "wiki",
+    state: "running",
+    goneFromGit: true,
+  });
+});
+
+test("an app that somebody has stopped stays stopped", async () => {
+  await deploy("1");
+  await home.engine.stop("wiki");
+  expect(home.docker.running.has("wiki")).toBe(false);
+  expect(await report()).toMatchObject({ state: "stopped", stopped: true });
+  // Its last words are still there.
+  expect(await home.engine.logs("wiki")).toHaveLength(1);
+
+  await deploy("2");
+  expect(home.docker.running.has("wiki")).toBe(false);
+  await home.start().recover();
+  expect(home.docker.running.has("wiki")).toBe(false);
+  await home.engine.start("wiki");
+  expectVersion("2");
+  expect(await report()).not.toHaveProperty("stopped");
+
+  // With "docker stop", without a word to the agent.
+  home.docker.change("wiki", { state: "exited" });
+  await deploy("3");
+  expect(await report()).toMatchObject({ state: "stopped", stopped: true });
+  expect(home.data("wiki")).toBe("1\n2\n");
+  await expect(deploy("4-missing")).rejects.toThrow("can't find");
+});
+
+test("an undo brings back data and version, and can be undone", async () => {
+  const { commit: first } = await deploy("1");
+  await deploy("2");
+  const { folder } = (await report()).deployed!;
+  const [before] = (await report()).snapshots;
+  const undone = await home.engine.undo("wiki", before!.id);
+  expect(undone).toMatchObject({ action: "undo", commit: first! });
+  expectVersion("1");
+  expect(home.data("wiki")).toBe("1\n");
+  const now = await report();
+  expect(now.changes).toMatchObject({ folder, failedBefore: {} });
+  expect(now.snapshots).toMatchObject([
+    { id: undone.snapshot!, before: "undo" },
+    { id: before!.id },
+  ]);
+
+  await home.engine.undo("wiki", undone.snapshot!);
+  expectVersion("2");
+  expect(home.data("wiki")).toBe("1\n2\n");
+  const missing = home.engine.undo("wiki", "../../../etc");
+  await expect(missing).rejects.toThrow("isn't a snapshot");
+});
+
+test("keeps a few snapshots and the image from before", async () => {
+  home.start({ keep: { snapshots: { count: 2, days: 14 } } });
+  for (const tag of ["1", "2", "3", "4"]) await deploy(tag);
+  const images = (await report()).snapshots.map(({ images }) => images[0]);
+  expect(images).toMatchObject([{ image: "wiki:3" }, { image: "wiki:2" }]);
+  expect([...home.docker.images].sort()).toEqual([
+    ...["cleaner:1", "wiki:3", "wiki:4"],
+  ]);
+
+  // The last one stays, however old it is.
+  home.start({ keep: { snapshots: { count: 2, days: -1 } } });
+  await deploy("5");
+  expect((await report()).snapshots).toHaveLength(1);
+  // An image from before is downloaded again when it is needed.
+  await home.engine.undo("wiki", (await report()).snapshots[0]!.id);
+  expectVersion("4");
+});
+
+test("a removed app leaves its data, unless somebody wants it gone", async () => {
+  await deploy("1");
+  await deploy("2");
+  const { message } = await home.engine.remove("wiki", { keepData: true });
+  const [folder] = allIn(home.layout.removed);
+  expect(message).toBe(
+    `Its data is in ${join(home.layout.removed, folder!)} now.`,
+  );
+  const kept = join(home.layout.removed, folder!, "db", "written-by");
+  expect(read(kept)).toBe("1\n2\n");
+  expect(await report()).toMatchObject({ state: "missing", snapshots: [] });
+  expect(home.docker.images.size).toBe(0);
+
+  await deploy("3");
+  expect(home.data("wiki")).toBe("3\n");
+  await home.engine.remove("wiki", { keepData: false });
+  expect(
+    allIn(home.layout.removed).filter((path) => !path.includes("/")),
+  ).toEqual([folder!]);
+  for (const place of ["apps", "cache", "deployed", "secrets", "traefik"]) {
+    expect(allIn(join(home.root, place))).toEqual([]);
+  }
+  await expect(home.engine.start("wiki")).rejects.toThrow("isn't on this");
+  await expect(home.engine.start("other")).rejects.toThrow("isn't on this");
+  expect(allIn(home.layout.states)).toEqual(["wiki.json"]);
+});
+
+test("one change at a time for each app, and none while the system changes", async () => {
+  const commit = home.repo.save("wiki", wiki("1"));
+  home.repo.save("films", wiki("1"));
+  const { engine } = home;
+  const first = engine.deploy("wiki", commit);
+  await expect(engine.deploy("wiki", commit)).rejects.toThrow("still busy");
+  const other = engine.deploy("films", home.repo.git("rev-parse", "HEAD"));
+  let isHeld = false;
+  const held = engine.hold().then((release) => {
+    isHeld = true;
+    return release;
+  });
+  await expect(engine.start("wiki")).rejects.toThrow(
+    "busy with its own system",
+  );
+  expect(isHeld).toBe(false);
+  await Promise.all([first, other]);
+  (await held)();
+  await engine.stop("wiki");
+});
+
+test("doesn't start without the disk it needs", async () => {
+  home.mounts.add("/mnt/films");
+  const needs = { "app.toml": 'needs = ["/mnt/films"]' };
+  await deploy("1", needs);
+  home.mounts.clear();
+  const why = "Nothing is mounted at /mnt/films";
+  await expect(home.engine.restart("wiki")).rejects.toThrow(why);
+  await expect(deploy("2", needs)).rejects.toThrow(why);
+  expect(await report()).toMatchObject({
+    state: "running",
+    problem: `${why}, and this app needs it.`,
+  });
+
+  // After a restart of the machine, Docker has started it already.
+  await home.start().recover();
+  expect(await report()).toMatchObject({ state: "stopped" });
+  home.mounts.add("/mnt/films");
+  const ended = new AbortController();
+  await home.engine.watch(([app]) => {
+    if (app?.state === "running" && !app.busy) ended.abort();
+  }, ended.signal);
+  expect(home.docker.running.get("wiki")).toHaveLength(1);
+});
+
+test("runs an automation and keeps what it said", async () => {
+  await deploy("1");
+  const { engine, docker } = home;
+  expect(await engine.runJob("wiki", "clean")).toMatchObject({ job: "clean" });
+  const of = { job: "clean" };
+  expect(await engine.logs("wiki", { of })).toMatchObject([
+    { service: "clean", text: "clean did something" },
+  ]);
+  docker.codes.set("clean", 3);
+  await expect(engine.runJob("wiki", "clean")).rejects.toThrow("exit code 3");
+  await expect(engine.runJob("wiki", "web")).rejects.toThrow("doesn't have");
+  await engine.stop("wiki");
+  await expect(engine.runJob("wiki", "clean")).rejects.toThrow("is stopped");
+});
+
+test("tells within a moment when something changes", async () => {
+  await deploy("1");
+  const ended = new AbortController();
+  const states: string[] = [];
+  await home.engine.watch(([app]) => {
+    states.push(app!.state);
+    if (states.length === 1) home.docker.change("wiki", { state: "exited" });
+    if (app!.state === "stopped") ended.abort();
+  }, ended.signal);
+  expect(states).toEqual(["running", "stopped"]);
+  const usage = await home.engine.usage();
+  expect(usage).toEqual({});
+});
+
+/** Makes the first commands that match fail as on a full disk. */
+const withFullDisk = (program: string, times: number): Run => {
+  let left = times;
+  return async (command, options) =>
+    command[0] === program && left-- > 0
+      ? { code: 1, out: "", error: "cp: No space left on device" }
+      : await run(command, options);
+};
+
+test("a full disk while the data is saved changes nothing", async () => {
+  await deploy("1");
+  home.start({ run: withFullDisk("cp", 1) });
+  await expect(deploy("2")).rejects.toThrow(
+    "The disk of this machine is full. Free some space, and try again. The version before runs again",
+  );
+  expectVersion("1");
+  // It wasn't the version, so it can be installed later.
+  expect((await report()).changes).not.toHaveProperty("failedBefore");
+  expect(allIn(home.layout.app("wiki").snapshots)).toEqual([]);
+  await expect(
+    home
+      .start({ leastFreeBytes: Number.MAX_SAFE_INTEGER })
+      .deploy("wiki", (await report()).changes!.commit),
+  ).rejects.toThrow("GB left");
+});
+
+test("when even going back fails, it's tried again until it works", async () => {
+  await deploy("1");
+  // Files, secrets and data are saved, and then nothing can be copied any more.
+  let copies = 0;
+  const full: Run = async (command, options) =>
+    command[0] === "cp" && ++copies > 3
+      ? { code: 1, out: "", error: "No space left on device" }
+      : await run(command, options);
+  home.start({ run: full });
+  await expect(deploy("2-crashes")).rejects.toThrow("The disk");
+  expect(await report()).toMatchObject({ problem: expect.any(String) });
+  await expect(home.engine.stop("wiki")).rejects.toThrow("The disk");
+  expect(home.data("wiki")).toBeUndefined();
+
+  const [result] = await home.start().recover();
+  expect(result).toMatchObject({ succeeded: false, action: "deploy" });
+  expectVersion("1");
+  expect(home.data("wiki")).toBe("1\n");
+  expect(await report()).not.toHaveProperty("problem");
+});
+
+test("links out of the folder of the app are refused", async () => {
+  await deploy("1");
+  const place = join(home.repo.folder, "home/wiki/extra");
+  symlinkSync("../../README.md", place);
+  await expect(deploy("2")).rejects.toThrow("extra is a link that leads out");
+  home.repo.write("home/wiki/extra", undefined);
+  symlinkSync("wiki.conf", place);
+  await deploy("2");
+  const { folder } = home.layout.app("wiki");
+  expect(read(join(folder, "extra"))).toBe("version = 2\n");
+});
+
+test("a damaged file is no reason to forget an app", async () => {
+  await deploy("1");
+  writeFileSync(home.layout.app("wiki").state, "{");
+  const complain = spyOn(console, "error").mockImplementation(() => {});
+  await home.start().recover();
+  complain.mockRestore();
+  expect(await report()).toMatchObject({
+    state: "unknown",
+    problem: expect.stringContaining("is damaged"),
+  });
+  await expect(deploy("2")).rejects.toThrow("is damaged");
+  expect(home.docker.running.get("wiki")).toHaveLength(1);
+});
+
+test("no secret gets into what people see", async () => {
+  await deploy("1");
+  const secrets = { "secrets.env": fakeSecret({ PASSWORD: "very-secret" }) };
+  spyOn(home.docker, "up").mockRejectedValueOnce(
+    new (await import("../docker/types.ts")).DockerError(
+      "invalid value very-secret for web",
+    ),
+  );
+  await expect(deploy("2", secrets)).rejects.toThrow("invalid value ••• for");
+  expect(JSON.stringify(await home.engine.list())).not.toContain("very-secret");
+});
+
+test("a token never shows, and the folder is closed to others", async () => {
+  chmodSync(home.root, 0o700);
+  const seen: string[] = [];
+  const watched: Run = (command, options) => {
+    seen.push(JSON.stringify([command, options?.environment]));
+    return run(command, options);
+  };
+  const tokenFile = join(home.folder, "it's a token");
+  writeFileSync(tokenFile, "very-secret-token");
+  const repo = { url: "https://git.invalid/config.git", tokenFile };
+  const engine = home.start({ repo, run: watched });
+  const complain = spyOn(console, "error").mockImplementation(() => {});
+  await expect(engine.check()).rejects.toThrow("can't reach the config repo");
+  complain.mockRestore();
+  expect(seen.join()).toContain("credential.https://git.invalid.helper");
+  expect(seen.join()).not.toContain("very-secret-token");
+});

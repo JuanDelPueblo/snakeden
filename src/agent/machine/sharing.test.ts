@@ -1,0 +1,149 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdirSync, rmdirSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+import { TestMachine } from "./test-machine.ts";
+
+let machine: TestMachine;
+const share = (more = "") => `
+[[share]]
+name = "Photos"
+path = "/mnt/tank/photos/all"
+users = ["sam"]
+${more}
+`;
+const base = `
+pools = ["tank"]
+
+[[group]]
+name = "family"
+gid = 1000
+
+[[user]]
+name = "sam"
+uid = 1001
+groups = ["family"]
+`;
+const network = `
+[network]
+address = "192.0.2.10/24"
+gateway = "192.0.2.1"
+dns = []
+`;
+beforeEach(() => {
+  machine = new TestMachine();
+  machine.addPool("tank", { "tank/photos": {} });
+  mkdirSync(join(machine.paths.mnt, "tank/photos/all"));
+  machine.secrets = { SHARE_PASSWORD_SAM: "secret" };
+});
+afterEach(() => machine.remove());
+
+const apply = async (toml: string) => {
+  machine.toml = toml;
+  const settings = machine.settings();
+  const result = await settings.apply((await settings.look()).id);
+  expect(result.failed).toEqual([]);
+  return settings;
+};
+const ports = () => machine.file("etc/snakeden/firewall.d/_machine.nft");
+const problems = async (toml: string) => {
+  machine.toml = toml;
+  return (await machine.settings().look()).problems.map(({ text }) => text);
+};
+
+test("a share is open for its users in the network of the machine", async () => {
+  await apply(`${base}${network}${share("writable = true")}`);
+  const file = machine.file("etc/samba/shares.conf")!;
+  expect(file.slice(file.indexOf("[Photos]"))).toBe(`[Photos]
+  path = /mnt/tank/photos/all
+  valid users = sam
+  read only = no
+  guest ok = no
+  hosts allow = 100.64.0.0/10 127.0.0.1 192.0.2.0/24 fd7a:115c:a1e0::/48
+  create mask = 0664
+  directory mask = 0775
+`);
+  expect(ports()).toEndWith(
+    "\nadd rule inet snakeden allowed ip saddr 192.0.2.0/24 tcp dport 445 accept\n",
+  );
+});
+
+test("a share is open for whom it names, and without a network only over Tailscale", async () => {
+  await apply(`${base}${share()}`);
+  expect(ports()).toBeUndefined();
+  await apply(`${base}${network}${share('clients = ["2001:db8::1/64"]')}`);
+  expect(ports()).toContain("ip6 saddr 2001:db8::/64 tcp dport 445");
+  expect(ports()).not.toContain("192.0.2.0");
+});
+
+test("snapshots of its dataset show up as previous versions", async () => {
+  const snapshots = (dataset: string, children: boolean) => `
+[[snapshots]]
+dataset = "${dataset}"
+schedule = "0 * * * *"
+keep = 3
+children = ${children}
+`;
+  const file = () => machine.file("etc/samba/shares.conf");
+  await apply(`${base}${share()}${snapshots("tank", false)}`);
+  expect(file()).not.toContain("shadow");
+  await apply(`${base}${share()}${snapshots("tank", true)}`);
+  expect(file()).toContain("vfs objects = shadow_copy2");
+  await apply(`${base}${share()}${snapshots("tank/photos", false)}`);
+  expect(file()).toContain("shadow:format = snakeden-%Y-%m-%dT%H-%M-%SZ");
+});
+
+test("a share stays off when its folder isn't what it should be", async () => {
+  const text = `${base}${share()}`;
+  const off = "The share Photos is off.";
+  machine.datasets.set("tank/photos", { isMounted: false });
+  expect(await problems(text)).toEqual([
+    `${off} The dataset tank/photos isn't mounted.`,
+  ]);
+  const locked = { isMounted: false, isLocked: true, keyOf: "tank/photos" };
+  machine.datasets.set("tank/photos", locked);
+  expect((await problems(text))[1]).toBe(
+    `${off} The dataset tank/photos is locked.`,
+  );
+  machine.datasets.set("tank/photos", { isMounted: true });
+  const folder = join(machine.paths.mnt, "tank/photos/all");
+  rmdirSync(folder);
+  expect((await problems(text))[0]).toContain("doesn't exist.");
+  symlinkSync("/", folder);
+  expect((await problems(text))[0]).toContain("is a link to another one.");
+});
+
+test("a user without a password is named", async () => {
+  machine.secrets = {};
+  expect(await problems(`${base}${share()}`)).toEqual([
+    "sam can't open shares, because there is no password. Add SHARE_PASSWORD_SAM to secrets.env of this machine.",
+  ]);
+});
+
+test("nothing is shared when smb.conf doesn't include the file", async () => {
+  await Bun.write(join(machine.paths.etc, "samba/smb.conf"), "[global]\n");
+  const [problem] = await problems(`${base}${share()}`);
+  expect(problem).toContain('Add "include = ');
+});
+
+test("a folder for NFS belongs to one user, whoever writes there", async () => {
+  const text = (client: string) => `${base}
+[[export]]
+path = "/mnt/tank/photos"
+client = "${client}"
+user = "sam"
+`;
+  await apply(text("192.0.2.20"));
+  expect(machine.file("etc/exports.d/snakeden.exports")).toEndWith(
+    '\n"/mnt/tank/photos" 192.0.2.20(rw,sync,no_subtree_check,all_squash,anonuid=1001,anongid=1000,crossmnt,mountpoint=/mnt/tank/photos)\n',
+  );
+  expect(ports()).toContain("ip saddr 192.0.2.20 tcp dport 2049");
+
+  machine.toml = text("192.0.2.21");
+  machine.broken.set("exportfs", "exportfs: bad option");
+  const settings = machine.settings();
+  const { failed } = await settings.apply((await settings.look()).id);
+  expect(failed[0]?.problem).toContain("NFS doesn't take the new folders.");
+  expect(machine.file("etc/exports.d/snakeden.exports")).toContain(
+    "192.0.2.20",
+  );
+});

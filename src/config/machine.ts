@@ -1,0 +1,435 @@
+import { posix } from "node:path";
+import { isName, nameRule } from "./files.ts";
+import { openPortRule, type OpenPort, readOpenPort } from "./ports.ts";
+import type { Report } from "./problem.ts";
+import { scheduleRule } from "./schedule.ts";
+import { findRepeated, readToml, type Table } from "./toml.ts";
+
+/** What machine.toml says. Whatever is missing stays as the system has it. */
+export type Machine = {
+  /** Apps that may control Docker, and with it the machine. */
+  dockerSocket: string[];
+  /** Ports of the machine itself that the firewall lets in, besides the ones that SnakeDen opens. */
+  ports: OpenPort[];
+  /** ZFS pools that have to be open before apps start. They are at /mnt/<name>. */
+  pools: string[];
+  network?: {
+    /** With the size of the network behind it, such as "192.0.2.10/24". */
+    address: string;
+    gateway: string;
+    dns: string[];
+    /** The bridge that holds the address. VMs connect to it. */
+    bridge?: string;
+    /** False when the network card must not cut and join packets itself, because it hangs then. */
+    nicOffload: boolean;
+  };
+  ups?: { shutdownAfter: number };
+  /** Places with images that need a sign-in, such as private ones on ghcr.io. */
+  registries: { host: string; user: string }[];
+  groups: { name: string; gid: number }[];
+  users: {
+    name: string;
+    uid: number;
+    /** The first group owns what the user makes. */
+    groups: string[];
+  }[];
+  snapshots: {
+    dataset: string;
+    schedule: string;
+    keep: number;
+    /** Also of every dataset below it. */
+    withChildren: boolean;
+  }[];
+  /** Folders for computers, over SMB. */
+  shares: {
+    name: string;
+    path: string;
+    users: string[];
+    isWritable: boolean;
+    /** Addresses and networks that may use it. Empty means the network that the machine is in. */
+    clients: string[];
+  }[];
+  /** Folders for one client, over NFS. */
+  exports: {
+    path: string;
+    /** An address, or a network such as "192.0.2.0/24". */
+    client: string;
+    /** Everything that the client does counts as done by this user. */
+    user: string;
+  }[];
+  vms: {
+    name: string;
+    cpus: number;
+    /** In MiB. */
+    memory: number;
+    /** A ZFS volume such as "tank/vms/dev", or the full path of a file. */
+    disk: string;
+    /**
+     * The snapshot of a ZFS volume, such as "tank/vms/dev@move". When the disk isn't there yet, it's made
+     * as a clone of it, so the old disk stays as it is.
+     */
+    from?: string;
+    mac: string;
+    /** Starts with the machine. */
+    autostart: boolean;
+  }[];
+};
+
+const emptyMachine = (): Machine => ({
+  dockerSocket: [],
+  ports: [],
+  pools: [],
+  registries: [],
+  groups: [],
+  users: [],
+  snapshots: [],
+  shares: [],
+  exports: [],
+  vms: [],
+});
+
+const names = { is: isName, hint: nameRule };
+const accounts = {
+  is: (name: string) => /^[a-z_][a-z0-9_-]{0,31}$/.test(name),
+  hint: "Use lower case letters, digits and dashes, and begin with a letter.",
+};
+const pools = {
+  is: (name: string) => /^[a-z][\w.-]*$/i.test(name),
+  hint: "Write the name of the pool only, such as tank.",
+};
+const datasets = {
+  is: (name: string) => /^[a-z][\w.-]*(\/[\w.-]+)*$/i.test(name),
+  hint: "Write the dataset with its pool, such as tank/photos.",
+};
+const folders = {
+  // Samba and NFS give a meaning to these characters.
+  is: (path: string) =>
+    path.startsWith("/mnt/") && isPlain(path) && !/[\p{Cc}"\\%]/u.test(path),
+  hint: "Write a full path below /mnt without a slash at the end, such as /mnt/tank/photos. It can't have \", % or a backslash in it.",
+};
+const disks = {
+  is: (text: string) =>
+    text.startsWith("/")
+      ? isPlain(text)
+      : /^[^/]+\/./.test(text) && datasets.is(text),
+  hint: "Write a ZFS volume with its pool, such as tank/vms/dev, or the full path of a file.",
+};
+const snapshots = {
+  is: (text: string) => {
+    const [volume = "", name = "", ...rest] = text.split("@");
+    return (
+      volume.includes("/") &&
+      datasets.is(volume) &&
+      /^[\w.:-]+$/.test(name) &&
+      rest.length === 0
+    );
+  },
+  hint: "Write the snapshot of a ZFS volume, such as tank/vms/dev@move.",
+};
+const isPlain = (path: string) =>
+  posix.normalize(path) === path && !path.endsWith("/");
+
+const isIp = (text: string) =>
+  /^\d+(\.\d+){3}$/.test(text)
+    ? text.split(".").every((part) => Number(part) < 256)
+    : text.includes(":") && URL.canParse(`http://[${text}]`);
+const addresses = { is: isIp, hint: "Write an address such as 192.0.2.1." };
+const withSize = (text: string) => {
+  const [address = "", size = ""] = text.split("/");
+  const isRight =
+    /^\d+$/.test(size) && Number(size) <= (address.includes(":") ? 128 : 32);
+  return isIp(address) && isRight;
+};
+const networkAddress = {
+  is: withSize,
+  hint: "Write the address with the size of the network behind it, such as 192.0.2.10/24.",
+};
+const clients = {
+  is: (text: string) => isIp(text) || withSize(text),
+  hint: "Write an address such as 192.0.2.20, or a network such as 192.0.2.0/24.",
+};
+const ids = {
+  is: (id: number) => id > 0 && id < 65534,
+  hint: "Use a number from 1 to 65533.",
+};
+const amounts = {
+  is: (amount: number) => amount > 0,
+  hint: "Use a number above 0.",
+};
+
+export function readMachine(text: string, report: Report): Machine {
+  const machine = emptyMachine();
+  const file = readToml(text, report);
+  if (!file) return machine;
+
+  machine.dockerSocket = file.texts("docker_socket", names);
+  machine.ports = file
+    .texts("ports", openPortRule)
+    .map((port) => readOpenPort(port)!);
+  machine.pools = file.texts("pools", pools);
+  const network = file.table("network");
+  if (network) machine.network = readNetwork(network);
+  const ups = file.table("ups");
+  if (ups) {
+    const shutdownAfter = ups.need(
+      "shutdown_after",
+      ups.number("shutdown_after", amounts),
+    );
+    ups.finish();
+    if (shutdownAfter) machine.ups = { shutdownAfter };
+  }
+
+  readAll(file, "registry", "host", machine.registries, (table) => {
+    const host = table.need(
+      "host",
+      table.text("host", {
+        is: (value) => /^[a-z0-9.-]+(:\d+)?$/.test(value),
+        hint: "Write the host only, such as ghcr.io.",
+      }),
+    );
+    const user = table.need("user", table.text("user"));
+    return host && user ? { host, user } : undefined;
+  });
+  readAll(file, "group", "name", machine.groups, (table) => {
+    const name = table.need("name", table.text("name", accounts));
+    const gid = table.need("gid", table.number("gid", ids));
+    return name && gid ? { name, gid } : undefined;
+  });
+  readAll(file, "user", "name", machine.users, (table) => {
+    const name = table.need("name", table.text("name", accounts));
+    const uid = table.need("uid", table.number("uid", ids));
+    const groups = table.need("groups", table.texts("groups", accounts))!;
+    if (table.has("groups") && groups.length === 0) {
+      table.report(
+        '"groups" is empty. Add the group that owns the files of this user.',
+      );
+    }
+    return name && uid ? { name, uid, groups } : undefined;
+  });
+  readAll(file, "snapshots", "dataset", machine.snapshots, (table) => {
+    const dataset = table.need("dataset", table.text("dataset", datasets));
+    const schedule = table.need(
+      "schedule",
+      table.text("schedule", scheduleRule),
+    );
+    const keep = table.need("keep", table.number("keep", amounts));
+    const withChildren = table.boolean("children") ?? false;
+    return dataset && schedule && keep
+      ? { dataset, schedule, keep, withChildren }
+      : undefined;
+  });
+  readAll(file, "share", "name", machine.shares, (table) => {
+    const name = table.need(
+      "name",
+      table.text("name", {
+        is: (value) =>
+          /^[\w-]([\w -]{0,38}[\w-])?$/.test(value) &&
+          !/^(global|homes|printers)$/i.test(value),
+        hint: "Use letters, digits, spaces and dashes, 40 at most. Samba keeps global, homes and printers for itself.",
+      }),
+    );
+    const path = table.need("path", table.text("path", folders));
+    const users = table.need("users", table.texts("users", accounts))!;
+    const isWritable = table.boolean("writable") ?? false;
+    const allowed = table.texts("clients", clients);
+    return name && path
+      ? { name, path, users, isWritable, clients: allowed }
+      : undefined;
+  });
+  readAll(file, "export", "path", machine.exports, (table) => {
+    const path = table.need("path", table.text("path", folders));
+    const client = table.need("client", table.text("client", clients));
+    const user = table.need("user", table.text("user", accounts));
+    return path && client && user ? { path, client, user } : undefined;
+  });
+  readAll(file, "vm", "name", machine.vms, readVm);
+  file.finish();
+  checkTogether(machine, report);
+  return machine;
+}
+
+function readAll<T>(
+  file: Table,
+  key: string,
+  name: string,
+  into: T[],
+  read: (table: Table) => T | undefined,
+) {
+  for (const table of file.tables(key, name)) {
+    const entry = read(table);
+    table.finish();
+    if (entry) into.push(entry);
+  }
+}
+
+function readNetwork(table: Table): Machine["network"] {
+  const address = table.need("address", table.text("address", networkAddress));
+  const gateway = table.need("gateway", table.text("gateway", addresses));
+  const dns = table.need("dns", table.texts("dns", addresses))!;
+  const bridge = table.text("bridge", {
+    is: (value) => /^[a-z][a-z0-9-]{0,14}$/.test(value),
+    hint: "Use lower case letters and digits, 15 at most, such as br0.",
+  });
+  const nicOffload = table.boolean("nic_offload") ?? true;
+  table.finish();
+  if (!address || !gateway) return undefined;
+  if (address.includes(":") !== gateway.includes(":")) {
+    table.report(
+      '"address" and "gateway" are of different kinds. Use IPv4 or IPv6 for both.',
+    );
+  }
+  return { address, gateway, dns, ...(bridge && { bridge }), nicOffload };
+}
+
+function readVm(table: Table): Machine["vms"][number] | undefined {
+  const name = table.need("name", table.text("name", names));
+  const cpus = table.need("cpus", table.number("cpus", amounts));
+  const memory = table.need(
+    "memory",
+    table.text("memory", {
+      is: (value) => /^[1-9]\d*(MiB|GiB)$/.test(value),
+      hint: 'Write it like "16GiB" or "512MiB".',
+    }),
+  );
+  const disk = table.need("disk", table.text("disk", disks));
+  const from = table.text("from", snapshots);
+  const mac = table.need(
+    "mac",
+    table.text("mac", {
+      is: (value) => /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(value),
+      hint: "Write it like 02:00:00:12:34:56.",
+    }),
+  );
+  const autostart = table.boolean("autostart") ?? true;
+  if (!name || !cpus || !memory || !disk || !mac) return undefined;
+  const size = Number.parseInt(memory);
+  return {
+    name,
+    cpus,
+    memory: memory.endsWith("GiB") ? size * 1024 : size,
+    disk,
+    ...(from && { from }),
+    mac: mac.toLowerCase(),
+    autostart,
+  };
+}
+
+/** The name of the value in secrets.env that holds the password of a user for shares. */
+export const sharePasswordName = (user: string) =>
+  `SHARE_PASSWORD_${user.toUpperCase().replaceAll("-", "_")}`;
+
+/** The names of the values in secrets.env next to machine.toml, and what each is for. */
+export function secretsOf({ registries, shares }: Machine) {
+  const users = new Set(shares.flatMap(({ users }) => users));
+  return [
+    ...registries.map(({ host, user }) => ({
+      name: `REGISTRY_PASSWORD_${host.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`,
+      about: `the password or token of ${user} for ${host}`,
+    })),
+    ...[...users].map((user) => ({
+      name: sharePasswordName(user),
+      about: `the password that ${user} opens shares with`,
+    })),
+  ];
+}
+
+/** What only shows when the parts are compared with each other. */
+function checkTogether(machine: Machine, report: Report) {
+  const { pools, network, registries, groups, users } = machine;
+  const { snapshots, shares, exports, vms } = machine;
+  const repeated = <T>(
+    entries: T[],
+    valueOf: (entry: T) => string | number,
+    sentence: (value: string | number) => string,
+  ) =>
+    findRepeated(entries, valueOf, (value) =>
+      report(`${sentence(value)} Change or remove one.`),
+    );
+  const named = <T extends { name: string }>(entries: T[], what: string) =>
+    repeated(
+      entries,
+      ({ name }) => name.toLowerCase(),
+      (name) => `Two ${what} have the name "${name}".`,
+    );
+  named(groups, "groups");
+  named(users, "users");
+  named(shares, "shares");
+  named(vms, "VMs");
+  repeated(
+    groups,
+    ({ gid }) => gid,
+    (gid) => `Two groups have the number ${gid}.`,
+  );
+  repeated(
+    users,
+    ({ uid }) => uid,
+    (uid) => `Two users have the number ${uid}.`,
+  );
+  repeated(
+    vms,
+    ({ mac }) => mac,
+    (mac) => `Two VMs have the MAC address ${mac}.`,
+  );
+  repeated(
+    vms,
+    ({ disk }) => disk,
+    (disk) => `Two VMs use the disk ${disk}.`,
+  );
+  repeated(
+    registries,
+    ({ host }) => host,
+    (host) => `The registry ${host} is here twice.`,
+  );
+
+  const needPool = (what: string, pool: string | undefined) => {
+    if (!pool || pools.includes(pool)) return;
+    report(`${what} is in the pool ${pool}. Add "${pool}" to pools.`);
+  };
+  const poolOf = (path: string) => /^\/mnt\/([^/]+)/.exec(path)?.[1];
+  for (const { dataset } of snapshots) {
+    needPool(`The dataset ${dataset}`, dataset.split("/")[0]);
+  }
+  for (const { path } of [...shares, ...exports]) {
+    needPool(`The folder ${path}`, poolOf(path));
+  }
+  for (const { name, disk, from } of vms) {
+    if (from) {
+      const [volume = ""] = from.split("@");
+      if (disk.startsWith("/") || disk.split("/")[0] !== from.split("/")[0]) {
+        report(
+          `The disk of the VM ${name} can't be made from ${from}. Both have to be ZFS volumes in the same pool.`,
+        );
+      } else if (disk === volume) {
+        report(
+          `The disk of the VM ${name} is made from itself. Give "disk" another name than ${volume}.`,
+        );
+      }
+    }
+    needPool(
+      `The disk of the VM ${name}`,
+      disk.startsWith("/") ? poolOf(disk) : disk.split("/")[0],
+    );
+  }
+
+  const needUser = (what: string, name: string) => {
+    if (users.some((user) => user.name === name)) return;
+    report(`${what} names the user ${name}. Add a [[user]] with that name.`);
+  };
+  for (const { name, users } of shares) {
+    for (const user of users) needUser(`The share "${name}"`, user);
+  }
+  for (const { path, user } of exports) {
+    needUser(`The export of ${path}`, user);
+  }
+  for (const user of users) {
+    for (const group of user.groups) {
+      if (groups.some(({ name }) => name === group)) continue;
+      report(
+        `The user ${user.name} is in the group ${group}. Add a [[group]] with that name.`,
+      );
+    }
+  }
+  if (vms.length > 0 && !network?.bridge) {
+    report("VMs need a bridge to reach the network. Add bridge to [network].");
+  }
+}

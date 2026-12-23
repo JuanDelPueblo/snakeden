@@ -1,0 +1,165 @@
+/** All that the agent wants from Docker. Nothing outside this folder knows how to talk to it. */
+export interface Docker {
+  /** Those of one Compose project, or of all projects. */
+  containers(project?: string): Promise<Container[]>;
+  /** Every container on the machine, in short, whoever has made it. */
+  names(): Promise<ContainerName[]>;
+  /** Undefined when it isn't on this machine. */
+  image(reference: string): Promise<Image | undefined>;
+  /** Does nothing when a container uses it, or it isn't there. */
+  removeImage(reference: string): Promise<void>;
+  usage(container: string): Promise<Usage | undefined>;
+  logs(container: Container, options: LogOptions): Promise<LogLine[]>;
+  followLogs(
+    container: Container,
+    since: string,
+    tell: (lines: LogLine[]) => void,
+    signal: AbortSignal,
+  ): Promise<void>;
+  /**
+   * Tells the project of each container that has changed, and undefined when something may have been
+   * missed. It ends when the line to Docker breaks, or with `signal`.
+   */
+  events(
+    tell: (project: string | undefined) => void,
+    signal: AbortSignal,
+  ): Promise<void>;
+  /** Makes a network when it isn't there. */
+  ensureNetwork(name: string): Promise<void>;
+
+  /** Reads the Compose file as it would run, all profiles included. It can hold secrets. */
+  resolve(project: Project): Promise<ResolvedProject>;
+  /** Downloads the images that aren't there yet, also those of automations. */
+  pull(project: Project): Promise<void>;
+  /** Makes and starts what is missing or has changed, and removes what the file doesn't have any more. */
+  up(project: Project): Promise<void>;
+  /** Stops and removes all containers and networks of a project. Its Compose file isn't needed. */
+  down(project: string): Promise<void>;
+  /** Runs a service once, gives its lines away as they come, and answers with its exit code. */
+  runOnce(
+    project: Project,
+    service: string,
+    onLine: (line: string) => void,
+    timeoutMs: number,
+  ): Promise<number>;
+}
+
+/** An error of Docker or Compose, in their own words. These can hold a secret. */
+export class DockerError extends Error {
+  override name = "DockerError";
+  /** That of the Engine API, where it is known. */
+  readonly status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** What Compose needs to know, besides its file. */
+export type Project = {
+  name: string;
+  /** Relative paths in the Compose file begin here. */
+  folder: string;
+  file: string;
+  /** The secrets, written with `writeEnv`. */
+  envFile: string;
+  /** Other values that the Compose file can use. Not secret. */
+  variables: Record<string, string>;
+};
+
+export type ContainerName = {
+  name: string;
+  project?: string;
+  /** Ports of the machine that lead into it. */
+  ports: PublishedPort[];
+};
+
+/** `address` is missing when it listens on all of them. */
+export type PublishedPort = {
+  address?: string;
+  port: number;
+  protocol: string;
+};
+
+export type Container = {
+  id: string;
+  name: string;
+  project?: string;
+  service: string;
+  /** Made for one run of an automation. */
+  isOneOff: boolean;
+  image: string;
+  /** What the image says about its version. */
+  version?: string;
+  state:
+    | "created"
+    | "running"
+    | "paused"
+    | "restarting"
+    | "removing"
+    | "exited"
+    | "dead";
+  /** Missing without a health check. */
+  health?: "starting" | "healthy" | "unhealthy";
+  exitCode: number;
+  restarts: number;
+  /** Whether Docker starts it again when it ends. */
+  comesBack: boolean;
+  startedAt?: string;
+  /** Its names and its address in each network. */
+  networks: { network: string; names: string[]; address: string }[];
+};
+
+export type Image = {
+  /** Folders in which it wants to keep data. */
+  volumes: string[];
+  /** Who runs in it, for example "1000:1000". Root when it's empty. */
+  user: string;
+};
+
+export type Usage = {
+  memoryBytes: number;
+  /** Both only grow, so two looks together say how busy it was. */
+  cpuNanoseconds: number;
+};
+
+export type LogOptions = { lines: number; since?: string };
+
+export type LogLine = {
+  /** ISO date */
+  at?: string;
+  service: string;
+  stream: "stdout" | "stderr";
+  text: string;
+};
+
+export type ResolvedProject = {
+  name: string;
+  services: ResolvedService[];
+  /** Volumes that Docker would manage. */
+  volumes: string[];
+  /** Paths of files that Compose hands to services as configs or secrets. */
+  files: string[];
+};
+
+export type ResolvedService = {
+  name: string;
+  /** Missing when it only has `build`. */
+  image?: string;
+  builds: boolean;
+  restart?: string;
+  profiles: string[];
+  /** Zero for one that is switched off in the file. */
+  copies: number;
+  /** Another service waits until this one has ended well. */
+  isAwaitedToEnd: boolean;
+  containerName?: string;
+  user?: string;
+  mounts: {
+    type: string;
+    source?: string;
+    target: string;
+    readOnly: boolean;
+  }[];
+  ports: PublishedPort[];
+};

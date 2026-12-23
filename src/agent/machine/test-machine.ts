@@ -1,0 +1,662 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import type { Run } from "../run.ts";
+import type { Paths } from "./files.ts";
+import type { Instance } from "./incus.ts";
+import {
+  createMachineSettings,
+  type MachineSettingsOptions,
+} from "./settings.ts";
+
+type Answer = { code: number; out: string; error: string };
+const good = (out = ""): Answer => ({ code: 0, out, error: "" });
+const bad = (error: string, code = 1): Answer => ({ code, out: "", error });
+
+export type FakeDataset = {
+  type?: "volume";
+  isMounted?: boolean;
+  /** The key of a locked one is not known to the machine. */
+  isLocked?: boolean;
+  keyOf?: string;
+};
+type FakeSnapshot = {
+  schedule?: string;
+  source?: string;
+  clones?: string;
+  holds?: string;
+};
+
+/** The programs that change nothing. A kill in one of them leaves nothing behind. */
+const readers =
+  /^(realpath|getent|upsc|journalctl|testparm|ip|systemctl show|zfs (list|get)|zpool (get|status|import)|nft --check|pdbedit --list|nmcli --terse)/;
+
+/** A machine whose programs exist only in memory. Its files are in a folder. */
+export class TestMachine {
+  readonly folder = mkdtempSync(join(tmpdir(), "machine-"));
+  readonly paths: Paths;
+  toml = "";
+  secrets: Record<string, string> = {};
+  isDenThere = true;
+  time = new Date("2026-03-01T12:00:00Z");
+
+  users = [
+    "root:x:0:0:Super User:/root:/bin/bash",
+    `nut:x:57:${process.getgid!()}:::/bin/false`,
+  ];
+  groups = ["root:x:0:"];
+  units = new Map<string, { runs: boolean; starts: boolean }>();
+  /** What the services have read from their files, which isn't what is written there now. */
+  loaded: Record<string, string | undefined> = {};
+  passwords = new Map<string, string>();
+  pools = new Map<string, Map<string, string>>();
+  datasets = new Map<string, FakeDataset>();
+  snapshots = new Map<string, FakeSnapshot>();
+  scrubbed: string[] = [];
+  journal: Record<string, unknown>[] = [];
+  ups = "";
+  /** The names of the programs that fail, with what they say. */
+  broken = new Map<string, string>();
+
+  activeProfiles = ["installed"];
+  checkpoint: { profiles: string[] } | undefined;
+  instances = new Map<string, Instance>();
+  storagePools = new Set<string>();
+  /** What was asked of Incus, except for questions. */
+  incusChanges: string[] = [];
+  refusesToStop = false;
+
+  /** Every call that changes something. */
+  calls: string[] = [];
+  private killAt: { call: number; when: "before" | "after" } | undefined;
+  private wasKilled = false;
+  private killed = Promise.withResolvers<void>();
+  private server;
+
+  constructor() {
+    const { folder } = this;
+    this.paths = {
+      data: join(folder, "data"),
+      etc: join(folder, "etc"),
+      untouched: join(folder, "untouched"),
+      run: join(folder, "run"),
+      sys: join(folder, "sys"),
+      dev: join(folder, "dev"),
+      mnt: join(folder, "mnt"),
+      incus: join(folder, "incus.sock"),
+    };
+    for (const path of [
+      "etc/samba",
+      "etc/ups",
+      "etc/exports.d",
+      "etc/snakeden/firewall.d",
+      "mnt",
+    ]) {
+      mkdirSync(join(folder, path), { recursive: true });
+    }
+    const { etc } = this.paths;
+    writeFileSync(
+      join(etc, "samba/smb.conf"),
+      `[global]\n  include = ${join(etc, "samba/shares.conf")}\n`,
+    );
+    writeFileSync(
+      join(etc, "samba/shares.conf"),
+      "# Shares of this machine.\n",
+    );
+    this.server = Bun.serve({
+      unix: this.paths.incus,
+      fetch: (request) => this.answerIncus(request),
+    });
+  }
+
+  async remove() {
+    // An agent that was killed must not hear anything any more, not even that Incus is gone.
+    if (this.wasKilled) this.server.unref();
+    else await this.server.stop(true);
+    rmSync(this.folder, { recursive: true, force: true });
+  }
+
+  /** A pool that is open, with a folder for each of its datasets. */
+  addPool(name: string, datasets: Record<string, FakeDataset> = {}) {
+    this.pools.set(
+      name,
+      new Map([
+        ["altroot", "/mnt"],
+        ["cachefile", "-"],
+        ["compatibility", "openzfs-2.3-linux"],
+        ["feature@block_cloning_endian", "disabled"],
+      ]),
+    );
+    const all: Record<string, FakeDataset> = { [name]: {}, ...datasets };
+    for (const [path, dataset] of Object.entries(all)) {
+      this.datasets.set(path, { isMounted: true, ...dataset });
+      if (dataset.type) {
+        this.makeVolume(path);
+      } else mkdirSync(join(this.paths.mnt, path), { recursive: true });
+    }
+  }
+
+  private makeVolume(path: string) {
+    const link = join(this.paths.dev, "zvol", path);
+    mkdirSync(dirname(link), { recursive: true });
+    writeFileSync(link, "");
+  }
+
+  /** The agent, as it is after its start. */
+  settings(options: Partial<MachineSettingsOptions> = {}) {
+    return createMachineSettings({
+      readConfig: async () => ({ toml: this.toml, secrets: this.secrets }),
+      reachDen: async () => this.isDenThere,
+      patienceMs: 50,
+      pauseMs: 10,
+      run: this.run,
+      paths: this.paths,
+      now: () => this.time,
+      ...options,
+    });
+  }
+
+  file = (path: string) => {
+    const place = join(this.folder, path);
+    return existsSync(place) ? readFileSync(place, "utf8") : undefined;
+  };
+
+  /**
+   * The agent is killed at this change: nothing that it asks for afterwards is ever answered. Resolves
+   * when that has happened.
+   */
+  killAtChange(call: number, when: "before" | "after"): Promise<void> {
+    this.calls = [];
+    this.wasKilled = true;
+    this.killAt = { call, when };
+    this.killed = Promise.withResolvers();
+    return this.killed.promise;
+  }
+  reviveAfterKill() {
+    this.killAt = undefined;
+    this.calls = [];
+  }
+
+  private async withKill<T>(what: string, work: () => T): Promise<T> {
+    const forever = () => new Promise<never>(() => {});
+    const { killAt } = this;
+    this.calls.push(what);
+    const position = this.calls.length - 1;
+    if (killAt && position > killAt.call) return await forever();
+    if (killAt?.call === position && killAt.when === "before") {
+      this.killed.resolve();
+      return await forever();
+    }
+    const result = work();
+    if (killAt?.call === position) {
+      this.killed.resolve();
+      return await forever();
+    }
+    return result;
+  }
+
+  run: Run = async (command, options) => {
+    const words = command.map((word) => word.replaceAll(this.folder, ""));
+    const text = words.join(" ");
+    const answer = () => this.answer(command, options?.input);
+    if (readers.test(text)) {
+      const isDead = this.killAt && this.calls.length > this.killAt.call;
+      return isDead ? await new Promise<never>(() => {}) : answer();
+    }
+    return await this.withKill(text, answer);
+  };
+
+  private answer([program = "", ...rest]: string[], input = ""): Answer {
+    const complaint =
+      this.broken.get(program) ?? this.broken.get(`${program} ${rest[0]}`);
+    if (complaint !== undefined) return bad(complaint);
+    const after = (name: string) => rest[rest.indexOf(name) + 1] ?? "";
+    const last = rest.at(-1) ?? "";
+    switch (program) {
+      case "getent": {
+        const rows = rest[0] === "passwd" ? this.users : this.groups;
+        const found = rows.filter(
+          (row) => !rest[1] || row.startsWith(`${rest[1]}:`),
+        );
+        return found.length > 0 ? good(`${found.join("\n")}\n`) : bad("", 2);
+      }
+      case "realpath": {
+        const { exitCode, stdout, stderr } = Bun.spawnSync([program, ...rest]);
+        const [out, error] = [stdout.toString(), stderr.toString()];
+        return { code: exitCode ?? 1, out, error };
+      }
+      case "groupadd":
+        if (this.groups.some((row) => row.startsWith(`${last}:`))) {
+          return bad(`groupadd: group '${last}' already exists`, 9);
+        }
+        this.groups.push(`${last}:x:${after("--gid")}:`);
+        return good();
+      case "useradd":
+        if (this.users.some((row) => row.startsWith(`${last}:`))) {
+          return bad(`useradd: user '${last}' already exists`, 9);
+        }
+        if (!this.groups.some((row) => row.startsWith(`${after("--gid")}:`))) {
+          return bad(`useradd: group '${after("--gid")}' does not exist`, 6);
+        }
+        this.users.push(
+          `${last}:x:${after("--uid")}:${this.gidOf(after("--gid"))}:${after("--comment")}:/:/usr/sbin/nologin`,
+        );
+        this.joinGroups(
+          last,
+          rest.includes("--groups") ? after("--groups") : "",
+        );
+        return good();
+      case "usermod":
+        this.users = this.users.map((row) => {
+          const parts = row.split(":");
+          if (parts[0] === last) parts[3] = this.gidOf(after("--gid"));
+          return parts.join(":");
+        });
+        this.joinGroups(last, after("--groups"));
+        return good();
+      case "systemctl":
+        return this.systemctl(rest);
+      case "/usr/libexec/snakeden/let-bridge-through":
+      case "nft":
+      case "smbcontrol":
+        return good();
+      case "testparm":
+        return good(
+          readFileSync(
+            /include = (.*)/.exec(readFileSync(last, "utf8"))![1]!,
+            "utf8",
+          ),
+        );
+      case "pdbedit": {
+        const user = last.replace("--user=", "");
+        if (rest[0] === "--delete")
+          return this.passwords.delete(user)
+            ? good()
+            : bad("Username not found!");
+        return good(
+          [...this.passwords]
+            .map(
+              ([name, hash]) => `${name}:1000:X:${hash}:[U          ]:LCT-0:\n`,
+            )
+            .join(""),
+        );
+      }
+      case "smbpasswd": {
+        if (rest[0] === "-e") return good();
+        const [password = "", again] = input.split("\n");
+        if (password !== again) return bad("Mismatch");
+        const hash = new Bun.CryptoHasher("md4")
+          .update(Buffer.from(password, "utf16le"))
+          .digest("hex");
+        this.passwords.set(last, hash.toUpperCase());
+        return good();
+      }
+      case "exportfs":
+        this.load("nfs-server.service");
+        return good();
+      case "zpool":
+        return this.zpool(rest);
+      case "zfs":
+        return this.zfs(rest);
+      case "ip":
+        return rest.includes("link")
+          ? good(
+              JSON.stringify([
+                { ifname: "lo", link_type: "loopback" },
+                {
+                  ifname: "enp1s0",
+                  link_type: "ether",
+                  address: "02:00:00:00:00:01",
+                },
+                {
+                  ifname: "docker0",
+                  link_type: "ether",
+                  address: "02:00:00:00:00:02",
+                  linkinfo: { info_kind: "bridge" },
+                },
+              ]),
+            )
+          : good(JSON.stringify([{ dev: "enp1s0", gateway: "192.0.2.1" }]));
+      case "nmcli":
+        return this.nmcli(rest);
+      case "busctl":
+        return this.busctl(rest);
+      case "journalctl": {
+        const cursor = rest
+          .find((one) => one.startsWith("--after-cursor="))
+          ?.slice("--after-cursor=".length);
+        const at = this.journal.findIndex((one) => one.__CURSOR === cursor);
+        return good(
+          this.journal
+            .slice(at + 1)
+            .map((one) => `${JSON.stringify(one)}\n`)
+            .join(""),
+        );
+      }
+      case "upsc":
+        return this.ups ? good(this.ups) : bad("Error: Connection failure");
+    }
+    throw new Error(`The test machine doesn't know ${program}.`);
+  }
+
+  private gidOf = (name: string) =>
+    this.groups.find((row) => row.startsWith(`${name}:`))!.split(":")[2]!;
+
+  private joinGroups(user: string, groups: string) {
+    const wanted = groups.split(",").filter(Boolean);
+    this.groups = this.groups.map((row) => {
+      const [name = "", x, gid, members = ""] = row.split(":");
+      const others = members.split(",").filter((one) => one && one !== user);
+      if (wanted.includes(name)) others.push(user);
+      return [name, x, gid, others.join(",")].join(":");
+    });
+  }
+
+  /** A service reads its file when it starts, and when somebody tells it to. */
+  private load(unit: string) {
+    const files: Record<string, string> = {
+      "smb.service": "etc/samba/shares.conf",
+      "snakeden-firewall.service": "etc/snakeden/firewall.d/_machine.nft",
+      "nut.target": "etc/ups/upssched.conf",
+      "nfs-server.service": "etc/exports.d/snakeden.exports",
+    };
+    const file = files[unit];
+    if (file) this.loaded[file] = this.file(file);
+  }
+
+  private systemctl([action, ...rest]: string[]): Answer {
+    const units = rest.filter((word) => !word.startsWith("-"));
+    if (action === "show") {
+      const { runs, starts } = this.units.get(units[0]!) ?? {
+        runs: false,
+        starts: false,
+      };
+      return good(
+        `ActiveState=${runs ? "active" : "inactive"}\nUnitFileState=${starts ? "enabled" : "disabled"}\n`,
+      );
+    }
+    for (const unit of units) {
+      // This one does its work and ends.
+      if (unit === "nut-driver-enumerator.service") continue;
+      if (action === "enable")
+        this.units.set(unit, { runs: true, starts: true });
+      else if (action === "disable")
+        this.units.set(unit, { runs: false, starts: false });
+      this.load(unit);
+    }
+    return good();
+  }
+
+  private zpool([action, ...rest]: string[]): Answer {
+    const last = rest.at(-1)!;
+    if (action === "get") {
+      return good(
+        [...this.pools]
+          .flatMap(([pool, values]) =>
+            [...values].map(([key, value]) => `${pool}\t${key}\t${value}\n`),
+          )
+          .join(""),
+      );
+    }
+    if (action === "set") {
+      const [key = "", value = ""] = rest[0]!.split("=");
+      this.pools.get(last)!.set(key, value);
+    } else if (action === "scrub") this.scrubbed.push(last);
+    else if (action === "status") {
+      return good(
+        JSON.stringify({
+          pools: Object.fromEntries(
+            [...this.pools.keys()].map((name) => [name, { state: "ONLINE" }]),
+          ),
+        }),
+      );
+    }
+    return action === "import" ? bad("no pools available to import") : good();
+  }
+
+  private zfs([action, ...rest]: string[]): Answer {
+    const last = rest.at(-1)!;
+    switch (action) {
+      case "list":
+        if (rest.includes("snapshot")) {
+          return this.snapshots.has(last)
+            ? good(`${last}\n`)
+            : bad("dataset does not exist");
+        }
+        return good(
+          [...this.datasets]
+            .map(([name, { type, isMounted, isLocked, keyOf }]) =>
+              [
+                name,
+                type ?? "filesystem",
+                type ? "-" : `/mnt/${name}`,
+                type ? "-" : isMounted ? "yes" : "no",
+                type ? "-" : "on",
+                keyOf ? (isLocked ? "unavailable" : "available") : "-",
+                keyOf ?? "-",
+              ].join("\t"),
+            )
+            .join("\n"),
+        );
+      case "get":
+        return good(
+          [...this.snapshots]
+            .filter(
+              ([name]) =>
+                name.startsWith(`${last}@`) ||
+                (rest.includes("-r") && name.startsWith(`${last}/`)),
+            )
+            .flatMap(
+              ([
+                name,
+                { schedule, source = "local", clones = "", holds = "0" },
+              ]) => [
+                `${name}\tsnakeden:schedule\t${schedule ?? "-"}\t${schedule ? source : "-"}`,
+                `${name}\tclones\t${clones}\t-`,
+                `${name}\tuserrefs\t${holds}\t-`,
+              ],
+            )
+            .join("\n"),
+        );
+      case "snapshot": {
+        if (this.snapshots.has(last))
+          return bad(
+            `cannot create snapshot '${last}': dataset already exists`,
+          );
+        const [dataset = "", name = ""] = last.split("@");
+        const schedule = rest[rest.indexOf("-o") + 1]!.split("=")[1]!;
+        const all = [...this.datasets.keys()].filter(
+          (one) =>
+            one === dataset ||
+            (rest.includes("-r") && one.startsWith(`${dataset}/`)),
+        );
+        for (const one of all)
+          this.snapshots.set(`${one}@${name}`, { schedule });
+        return good();
+      }
+      case "destroy":
+        if (rest.length > 1 || !last.includes("@"))
+          throw new Error(`Destroyed ${rest.join(" ")}`);
+        if (this.snapshots.get(last)?.clones)
+          return bad("snapshot has dependent clones");
+        this.snapshots.delete(last);
+        return good();
+      case "clone":
+        this.datasets.set(last, { type: "volume" });
+        this.makeVolume(last);
+        return good();
+      case "load-key":
+        for (const dataset of this.datasets.values()) {
+          if (dataset.keyOf === last) dataset.isLocked = false;
+        }
+        return good();
+      case "mount":
+        this.datasets.get(last)!.isMounted = true;
+        return good();
+    }
+    return bad(`unrecognized command '${action}'`);
+  }
+
+  // NetworkManager
+
+  private profilesIn(base: string): { uuid: string; file: string }[] {
+    const folder = join(base, "NetworkManager/system-connections");
+    if (!existsSync(folder)) return [];
+    return readdirSync(folder).map((file) => ({
+      file: join(folder, file),
+      uuid: /^uuid=(.*)$/m.exec(readFileSync(join(folder, file), "utf8"))![1]!,
+    }));
+  }
+
+  private nmcli(rest: string[]): Answer {
+    if (rest.includes("--active"))
+      return good(`${this.activeProfiles.join("\n")}\n`);
+    if (rest.includes("reload") || rest.includes("load")) return good();
+    const uuid = rest.at(-1)!;
+    const known = [
+      ...this.profilesIn(this.paths.run),
+      ...this.profilesIn(this.paths.etc),
+    ];
+    const wanted = known.find((one) => one.uuid === uuid);
+    if (!wanted) return bad("Error: unknown connection");
+    const controller = /^controller=(.*)$/m.exec(
+      readFileSync(wanted.file, "utf8"),
+    )?.[1];
+    this.activeProfiles = [uuid, ...(controller ? [controller] : [])];
+    return good();
+  }
+
+  private busctl(rest: string[]): Answer {
+    if (rest.includes("CheckpointCreate")) {
+      this.checkpoint = { profiles: this.activeProfiles };
+      return good(
+        '{"type":"o","data":["/org/freedesktop/NetworkManager/Checkpoint/1"]}',
+      );
+    }
+    if (!this.checkpoint)
+      return bad("Call failed: No checkpoint with that path");
+    if (rest.includes("CheckpointRollback")) this.goBackAlone();
+    this.checkpoint = undefined;
+    return good();
+  }
+
+  /** What NetworkManager does by itself when the time of a trial is over. */
+  goBackAlone() {
+    if (!this.checkpoint) return;
+    this.activeProfiles = this.checkpoint.profiles;
+    this.checkpoint = undefined;
+    for (const { file } of this.profilesIn(this.paths.run)) rmSync(file);
+  }
+
+  /** The machine starts again. What is in memory and in /run is gone. */
+  reboot() {
+    this.checkpoint = undefined;
+    rmSync(this.paths.run, { recursive: true, force: true });
+    const files = this.profilesIn(this.paths.etc);
+    const main = files.find(
+      ({ file }) => !basename(file).startsWith("snakeden-lan-port"),
+    );
+    this.activeProfiles = main ? files.map(({ uuid }) => uuid) : ["installed"];
+    this.load("snakeden-firewall.service");
+    for (const [name, unit] of this.units) {
+      unit.runs = unit.starts;
+      if (unit.runs) this.load(name);
+    }
+    for (const dataset of this.datasets.values()) {
+      if (!dataset.keyOf) continue;
+      Object.assign(dataset, { isLocked: true, isMounted: false });
+    }
+    for (const instance of this.instances.values()) {
+      instance.status =
+        instance.config["boot.autostart"] === "true" ? "Running" : "Stopped";
+    }
+  }
+
+  // Incus
+
+  private async answerIncus(request: Request): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    const sync = (metadata: unknown) =>
+      Response.json({ type: "sync", metadata });
+    const missing = () =>
+      Response.json(
+        { type: "error", error: "Instance not found", error_code: 404 },
+        { status: 404 },
+      );
+    if (request.method === "GET") {
+      if (pathname === "/1.0/instances")
+        return sync([...this.instances.values()]);
+      if (pathname.startsWith("/1.0/storage-pools/")) {
+        return this.storagePools.has(basename(pathname)) ? sync({}) : missing();
+      }
+      if (pathname.startsWith("/1.0/operations/")) {
+        const error = decodeURIComponent(pathname.split("/")[3]!).slice(3);
+        return sync(
+          error ? { status_code: 400, err: error } : { status_code: 200 },
+        );
+      }
+      const instance = this.instances.get(basename(pathname));
+      return instance ? sync(instance) : missing();
+    }
+    const body = (await request.json()) as Record<string, unknown>;
+    const words =
+      pathname.replace("/1.0/", "") + (body.action ? ` ${body.action}` : "");
+    const error = await this.withKill(`incus ${words}`, () => {
+      this.incusChanges.push(words);
+      return this.changeIncus(pathname, body);
+    });
+    return Response.json({
+      type: "async",
+      metadata: { id: encodeURIComponent(`op ${error ?? ""}`) },
+      operation: "/1.0/operations/1",
+    });
+  }
+
+  private changeIncus(
+    path: string,
+    body: Record<string, unknown>,
+  ): string | undefined {
+    if (path === "/1.0/storage-pools") {
+      this.storagePools.add(body.name as string);
+      return undefined;
+    }
+    if (path === "/1.0/instances") {
+      const { name, config, devices } = body as unknown as Instance;
+      if (!this.storagePools.has("default")) return "Storage pool not found";
+      if (this.instances.has(name)) return "Instance already exists";
+      this.instances.set(name, {
+        name,
+        type: "virtual-machine",
+        status: "Stopped",
+        profiles: [],
+        config,
+        devices,
+      });
+      return undefined;
+    }
+    const isState = path.endsWith("/state");
+    const instance = this.instances.get(path.split("/")[3]!)!;
+    if (isState) {
+      if (body.action === "stop" && this.refusesToStop)
+        return "context deadline exceeded";
+      if (body.force) throw new Error("A VM was cut off.");
+      instance.status = body.action === "start" ? "Running" : "Stopped";
+    } else {
+      const { config, devices } = body as unknown as Instance;
+      const isLimit =
+        instance.config["limits.memory"] !== config["limits.memory"];
+      if (instance.status === "Running" && isLimit)
+        return "Can't change it while it runs";
+      Object.assign(instance, { config, devices });
+    }
+    return undefined;
+  }
+}
