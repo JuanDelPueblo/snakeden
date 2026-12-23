@@ -345,7 +345,7 @@ function checkOpenPorts(
         { line },
       );
     }
-    if (isOnlyForMachine(address)) continue;
+    if (isOnlyForMachine(address) || settings.isClosed) continue;
     const isOpen = settings.ports.some(
       (open) =>
         open.protocol === container.protocol &&
@@ -354,7 +354,7 @@ function checkOpenPorts(
     );
     if (!isOpen) {
       report(
-        `The firewall keeps the port ${portText(container)} closed. Add ports = ["${portText(container)}"] to ${settingsFile}, or remove the port here if only Traefik uses it.`,
+        `The firewall keeps the port ${portText(container)} closed. Add ports = ["${portText(container)}"] to ${settingsFile}, or ports = [] if only devices in Tailscale may use it. Remove the port here if only Traefik uses it.`,
         { line },
       );
     }

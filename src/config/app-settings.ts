@@ -18,6 +18,8 @@ export type AppSettings = {
   name?: string;
   /** Ports of its containers that the firewall of the machine lets in. */
   ports: OpenPort[];
+  /** Somebody wrote `ports = []`: the firewall stays closed, and only Tailscale gets through. */
+  isClosed?: true;
   /** Without these mount points it must not start. */
   needs: string[];
   jobs: Job[];
@@ -68,6 +70,7 @@ export function readAppSettings(text: string, report: Report): AppSettings {
   settings.ports = file
     .texts("ports", openPortRule)
     .map((port) => readOpenPort(port)!);
+  if (/^ports\s*=\s*\[\s*\]/m.test(text)) settings.isClosed = true;
   settings.needs = file.texts("needs", pathRule);
   const owner = file.text("owner", ownerRule);
   if (owner) settings.owner = readOwner(owner);

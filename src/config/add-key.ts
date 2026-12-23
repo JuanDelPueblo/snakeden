@@ -5,6 +5,8 @@ const places = (machine: string) => [
   `${machine}/secrets.env`,
   `${machine}/any-app/secrets.env`,
   `${machine}/any-app/secrets/file`,
+  `${machine}/backup.env`,
+  `${machine}/backup/file`,
 ];
 
 /**
@@ -19,7 +21,7 @@ export function addKey(
 ): string | undefined {
   const rule = (indent: string) =>
     [
-      `${indent}- path_regex: ^${machine}/([^/]+/)?secrets(\\.env|/[^/]+)$`,
+      `${indent}- path_regex: ^${machine}/([^/]+/)?(secrets|backup)(\\.env|/[^/]+)$`,
       `${indent}  age: ${publicKey}`,
     ].join("\n");
   const next = insert(text, rule);

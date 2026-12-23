@@ -62,6 +62,17 @@ export class Access {
     return next.url !== saved.url ? "changed" : "same";
   }
 
+  /** Whether this machine knows all of this already. */
+  fits({ repo, registry }: ConfigAccess): boolean {
+    const saved = this.read();
+    if (!saved || saved.url !== repo?.url) return false;
+    if (registry && saved.registry !== registry.host) return false;
+    const token = existsSync(this.tokenPath)
+      ? readFileSync(this.tokenPath, "utf8")
+      : undefined;
+    return token === repo.token;
+  }
+
   /** For root on the machine itself, when the config repo has moved. */
   chooseRepo(url: string): void {
     const { registry } = this.read() ?? {};

@@ -24,6 +24,8 @@ import { flag, object, optional, text, whole } from "./shape.ts";
 import { readJson, type Store, writeSafely } from "./store.ts";
 import { AgentProblem } from "./system.ts";
 
+/** The program that the image of the system brings. */
+const programOfSystem = "/usr/lib/snakeden/snakeden";
 const unitFolder = "/etc/systemd/system";
 /** Part of SnakeDen's system. It does nothing until the program is there. */
 const service = "snakeden-agent.service";
@@ -142,6 +144,8 @@ export async function leave(store: Store, access: Access): Promise<boolean> {
   await attempt(`stop ${service}`, () => systemctl("stop", service));
   await attempt("end the trial", endTrial);
   await attempt("delete the program", () => {
+    // It came with the system then, and the machine needs it to join again.
+    if (existsSync(programOfSystem)) return;
     // The folder belongs to the system, which has marked it as a place for programs.
     const folder = dirname(programPath);
     for (const name of readdirSync(folder)) rmSync(join(folder, name));
