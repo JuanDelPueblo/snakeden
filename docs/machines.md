@@ -292,7 +292,9 @@ The whole system is one image, and `src/agent/bootc.ts` updates it with [bootc](
 
 Each night between two and five, `src/agent/system-care.ts` looks for a new version and downloads it. The download gets the processor and the disk only when nothing else wants them, and needs 5 GB of free space. A machine that was off for some nights does this by day. The new version is then on the disk, and a restart for another reason doesn't start it. bootc forgets it with such a restart, so the agent gets it again soon after. That takes little, because its parts are still there. Only "Restart into new version" does. It names the apps and VMs that stop until the machine is back.
 
-The version before stays on the machine too. When a new version doesn't work, [the machine goes back to it by itself](system-image.md#an-update-that-doesnt-work). The agent then leaves that version alone and waits for the next one.
+The version before stays on the machine too. When a new version doesn't work, [the machine goes back to it by itself](system-image.md#an-update-that-doesnt-work). The agent then leaves that version alone and waits for the next one. It also doesn't offer it as the version to go back to, because nothing watches a machine that goes back. If you chose the version yourself, updates aren't paused anymore, unless they were before.
+
+The agent compares the newest image in the registry with the one that runs. `bootc upgrade --check` can't answer that: it compares with the image that was downloaded last, so it finds nothing after a version was downloaded or didn't work. The agent only uses it because it checks the signature. An image that is older than the one that runs is never installed as an update, and the page says so.
 
 Only an image with SnakeDen's signature can be installed, once the system comes with the key for that.
 
@@ -300,7 +302,7 @@ Only an image with SnakeDen's signature can be installed, once the system comes 
 
 | Alert                                     | When                                                                                            |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| The update closes a serious security hole | Half a day after it was found, also while updates are paused                                    |
+| The update closes a serious security hole | Half a day after the machine first heard of the hole, also while updates are paused             |
 | The update has waited for a week          | A week after the first update that nobody has installed                                         |
 | There were no updates for two weeks       | The version that runs is older than that, and there is no newer one or the machine can't get it |
 | The update isn't signed                   | At once                                                                                         |
@@ -312,7 +314,7 @@ The label `org.snakeden.security` of the image says when the newest version was 
 
 "Older versions" on the page of a machine lists all versions that the registry has, by date. The one from before the last update needs no download. After you have chosen one, it starts with the next restart, and updates are paused until you choose "Resume updates". Until then, the machine only looks what is new.
 
-The agent isn't part of the image, so it stays as it is when the system gets older. Pools can be a problem, because an older ZFS doesn't know what a newer one can write. Before it goes back, the agent compares what the pools use with what the ZFS of that version knows, and refuses if something is missing. That needs the label `org.snakeden.zfs`, which has the version of ZFS.
+The agent isn't part of the image, so it stays as it is when the system gets older. Pools can be a problem, because an older ZFS doesn't know what a newer one can write. Before it goes to any other version, the agent compares what the pools use with what the ZFS of that version knows, and refuses if something is missing. That needs the label `org.snakeden.zfs`, which has the version of ZFS.
 
 ### What somebody has changed by hand
 

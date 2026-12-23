@@ -23,7 +23,7 @@ Open http://localhost:4400 and log in with the password `snakeden`.
 - [Architecture](docs/architecture.md): how it works, and every setting.
 - [Setting up SnakeDen](docs/setup.md): from a new machine to SnakeDen in your browser.
 - [Machines](docs/machines.md): the program on each server, and how a server joins.
-- [The command line](docs/command-line.md): what you can do on a server itself, also without the web app.
+- [The command line](docs/command-line.md): what you can do in a terminal, on a server itself and from another computer.
 - [System image](docs/system-image.md): the system that the servers run.
 - [Interface](docs/interface.md): how the app is built.
 - [License](LICENSE): GPL-3.0-or-later.

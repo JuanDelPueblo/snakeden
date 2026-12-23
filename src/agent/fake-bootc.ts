@@ -30,6 +30,8 @@ type State = {
   rollback?: Entry;
   isBackQueued?: boolean;
   isOffline?: boolean;
+  /** The version that was pulled last under each name. It stays, whatever runs. */
+  pulled: Record<string, string>;
   starts: number;
 };
 
@@ -51,6 +53,7 @@ export class FakeBootc {
     const first = Array.isArray(versions) ? versions : [];
     this.state = {
       ...{ versions: first, starts: 1 },
+      pulled: { [`${repository}:stable`]: first[0]?.version ?? "" },
       booted: {
         version: first[0]?.version ?? "",
         image: `${repository}:stable`,
@@ -111,7 +114,8 @@ export class FakeBootc {
     const spec = this.spec();
     if (line === "bootc upgrade --check") {
       if (stable.isUnsigned) return fail(unsigned("Upgrading"));
-      if (spec.includes("@") || stable.version === state.booted.version) {
+      // As the real one, this doesn't look at what runs.
+      if (spec.includes("@") || stable.version === state.pulled[spec]) {
         return ok(answers.nothing);
       }
       return ok(
@@ -130,6 +134,11 @@ export class FakeBootc {
       delete state.staged.downloadOnly;
     } else if (words[1] === "upgrade") {
       if (stable.isUnsigned) return fail(unsigned("Upgrading"));
+      state.pulled[spec] = stable.version;
+      if (stable.version === state.booted.version) {
+        this.save();
+        return ok("No update available.\n");
+      }
       state.staged = {
         ...{ version: stable.version, image: spec },
         ...(words.includes("--download-only") && { downloadOnly: true }),
@@ -139,6 +148,7 @@ export class FakeBootc {
       const found = this.find(image);
       if (!found) return fail("error: Switching: manifest unknown");
       if (found.isUnsigned) return fail(unsigned("Switching"));
+      state.pulled[image] = found.version;
       state.staged = { version: found.version, image };
     }
     this.save();

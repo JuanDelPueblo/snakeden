@@ -244,6 +244,9 @@ test("updates that wait, fail or stay away are told, one alert for each cause", 
     "An update for Home server has waited for a week",
   ]);
   expect(titles(next({ since: ago(0.2), isUrgent: true }))).toEqual([]);
+  // Another one has waited for days, and only the newest closes a hole.
+  const fresh = { since: ago(3), urgentSince: ago(0.1), isUrgent: true };
+  expect(titles(next(fresh))).toEqual([]);
   const urgent = next({ since: ago(1), isUrgent: true });
   const closes = "An update for Home server closes a serious security hole";
   expect(titles(urgent)).toEqual([closes]);
@@ -261,13 +264,24 @@ test("updates that wait, fail or stay away are told, one alert for each cause", 
     "Home server has refused an update that isn't signed by SnakeDen",
   ]);
 
+  expect(titles({ checkedAt: ago(0), wentBackFrom: "20261212" })).toEqual([
+    "The version of 12 December 2026 didn't work on Home server",
+  ]);
+
+  const checkedAt = ago(0);
   const runs = { name: "20261201", builtAt: ago(15) };
+  // A new machine hasn't looked yet.
+  expect(titles({ runs })).toEqual([]);
   const none = "SnakeDen's system on Home server got no updates for two weeks";
-  expect(titles({ runs })).toEqual([none]);
+  expect(titles({ checkedAt, runs })).toEqual([none]);
   expect(finder()({ updates: { runs, problem: "No network." } })).toMatchObject(
     [{ title: none, text: "No network." }],
   );
-  expect(titles({ runs: { ...runs, builtAt: ago(13) } })).toEqual([]);
-  expect(titles({ runs, pausedAt })).toEqual([]);
-  expect(titles({ runs }, { restartNeededSince: ago(1) })).toEqual([]);
+  expect(titles({ checkedAt, runs: { ...runs, builtAt: ago(13) } })).toEqual(
+    [],
+  );
+  expect(titles({ checkedAt, runs, pausedAt })).toEqual([]);
+  expect(titles({ checkedAt, runs }, { restartNeededSince: ago(1) })).toEqual(
+    [],
+  );
 });

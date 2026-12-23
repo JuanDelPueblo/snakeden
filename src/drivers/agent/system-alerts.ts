@@ -1,3 +1,4 @@
+import { describeVersion } from "../../core/system-version.ts";
 import type { Report } from "../../agent/protocol.ts";
 import type { Found } from "./own-alerts.ts";
 
@@ -17,6 +18,7 @@ export function aboutUpdates(
 ): Found[] {
   if (!updates) return [];
   const { available, isRefused, pausedAt, runs, problem } = updates;
+  const { checkedAt, wentBackFrom } = updates;
   const level = "warning" as const;
   const ageOf = (date: string | undefined) =>
     date ? now.getTime() - Date.parse(date) : 0;
@@ -39,18 +41,28 @@ export function aboutUpdates(
       },
     ];
   }
+  if (wentBackFrom) {
+    return [
+      {
+        ...{ key: "updates/failed", level },
+        title: `The version of ${describeVersion(wentBackFrom)} didn't work on ${name}`,
+        text: "The machine went back to the one before by itself.",
+      },
+    ];
+  }
   if (available) {
     const { since, isUrgent, isDownloaded, problem: why } = available;
+    const { urgentSince = since } = available;
     const age = ageOf(since);
     const next =
       why ??
       (isDownloaded
         ? "Restart it into the new version."
         : "Download the update, and restart it into the new version.");
-    if (isUrgent && age >= urgentMs) {
+    if (isUrgent && ageOf(urgentSince) >= urgentMs) {
       return [
         {
-          ...{ key: "updates/urgent", level, since },
+          ...{ key: "updates/urgent", level, since: urgentSince },
           title: `An update for ${name} closes a serious security hole`,
           text: pausedAt ? "Its updates are paused. Resume them." : next,
         },
@@ -67,6 +79,8 @@ export function aboutUpdates(
     }
     return [];
   }
+  // The system of a new machine can be old, until it has looked for the first time.
+  if (!checkedAt && !problem) return [];
   // A restart into a newer one is all that is missing.
   if (pausedAt || restartNeededSince || ageOf(runs?.builtAt) < oldMs) return [];
   return [

@@ -120,7 +120,7 @@ export function UpdatesCard({
 }
 
 function Notes({
-  updates: { problem, available },
+  updates: { problem, available, wentBackFrom },
 }: {
   updates: SystemUpdates;
 }) {
@@ -138,6 +138,13 @@ function Notes({
         <ProblemNote title="The new version didn't work">
           The machine tried it and went back by itself. SnakeDen tries again
           with the next version.
+        </ProblemNote>
+      )}
+      {wentBackFrom && (
+        <ProblemNote
+          title={`The version of ${describeVersion(wentBackFrom)} didn't work`}
+        >
+          The machine tried it and went back by itself.
         </ProblemNote>
       )}
       {available?.problem && (
@@ -165,7 +172,7 @@ function Summary({ updates }: { updates: SystemUpdates }) {
     );
   }
   if (available) {
-    const { to, isDownloaded } = available;
+    const { to, isDownloaded, failedBefore } = available;
     return (
       <State
         icon={CircleArrowUpIcon}
@@ -173,7 +180,9 @@ function Summary({ updates }: { updates: SystemUpdates }) {
         detail={
           isDownloaded
             ? "Downloaded. It starts when you restart into it."
-            : "It downloads by itself at night."
+            : failedBefore
+              ? "This machine doesn't try it again by itself."
+              : "It downloads by itself at night."
         }
       />
     );

@@ -156,6 +156,26 @@ test("shows a difference only when it can't hold a secret", async () => {
   await expect(files.show(find("/etc/hosts").id)).rejects.toThrow("secret");
 });
 
+test("never shows where a link leads, or a key", async () => {
+  const files = machine(
+    {},
+    {
+      "secret/key.txt": "hidden\n",
+      "sysctl.d/key.conf": "# AGE-SECRET-KEY-1QQQQ\n",
+      "NetworkManager/system-connections/fixed.nmconnection": "id=fixed\n",
+    },
+  );
+  const link = join(root, "etc/sysctl.d/link.conf");
+  symlinkSync(join(root, "etc/secret/key.txt"), link);
+  const all = await files.list();
+  expect(all.map(({ path, canShow }) => [path, canShow])).toEqual([
+    ["/etc/secret/key.txt", undefined],
+    ["/etc/sysctl.d/key.conf", undefined],
+    ["/etc/sysctl.d/link.conf", undefined],
+  ]);
+  await expect(files.show(all[2]!.id)).rejects.toThrow("could hold a secret");
+});
+
 test("says nothing until it's known what SnakeDen has made", async () => {
   known = undefined;
   const files = machine({}, { hosts: "a\n" });

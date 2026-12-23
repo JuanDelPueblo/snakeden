@@ -223,13 +223,23 @@ test("nothing is sent when the person saw something else", async () => {
   );
   line.tell({
     updates: waiting,
-    jobs: [{ id: "x", kind: "download-update", status: "running" }],
+    jobs: [{ id: "x", kind: "install-update", status: "running" }],
   });
   await Bun.sleep(20);
   expect(await problemOf(care.downloadUpdate(id, "next", nobody))).toStartWith(
     "Cloud server is still busy",
   );
   expect(line.requests).toEqual([]);
+
+  // The machine ends its download by itself when something else needs it.
+  line.tell({
+    updates: waiting,
+    jobs: [{ id: "x", kind: "download-update", status: "running" }],
+  });
+  await Bun.sleep(20);
+  void problemOf(care.downloadUpdate(id, "next", nobody));
+  await Bun.sleep(20);
+  expect(line.requests).toHaveLength(1);
 });
 
 test("looking for updates and testing a disk end with the answer", async () => {
@@ -525,6 +535,8 @@ test("a wrong clock and impossible values do no harm", async () => {
         contents: [],
       },
     ],
+    // This date comes from the build, and not from the clock of the machine.
+    updates: { runs: { name: "20261222", builtAt: "2020-01-01T04:00:00Z" } },
     // @ts-expect-error The den takes the id from the key.
     machineId: "home-server",
   });
@@ -533,6 +545,7 @@ test("a wrong clock and impossible values do no harm", async () => {
   expect(ago(startedAt)).toBeWithin(59_000, 63_000);
   expect(ago(system?.disks[0]?.selfTest?.at)).toBeWithin(29_000, 33_000);
   expect(ago(system?.restartNeededSince)).toBeWithin(0, 3000);
+  expect(system?.updates?.runs?.builtAt).toBe("2020-01-01T04:00:00.000Z");
   expect(system?.disks.map(({ name }) => name)).toEqual(["sda"]);
   expect(system?.fileSystems[0]?.usage.usedBytes).toBe(5);
   expect(capabilities).toEqual(["storage"]);

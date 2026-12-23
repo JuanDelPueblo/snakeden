@@ -65,6 +65,8 @@ const refusals: Record<Refusal, string> = {
 /** Requests that something else can happen next to. */
 const harmless: RequestKind[] = [
   ...(["report", "test-disk", "check-apps", "seal-secrets"] as const),
+  // It ends by itself when something else needs the machine.
+  "download-update",
 ];
 
 /** What a job that another den began is called. Requests without an entry end soon. */
@@ -632,7 +634,7 @@ export function agentCare(options: CareOptions): {
     }),
 
     async showFile(id, file) {
-      const { link, report } = open(id);
+      const { link, report } = reach(id);
       const known = report.changedFiles?.files.find((one) => one.id === file);
       if (!known) throw new Problem("This file is as before again.", 404);
       const { diff } = await link.ask(

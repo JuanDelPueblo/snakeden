@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import { join } from "node:path";
+import { readOptional } from "./machine/files.ts";
 import { LastLook } from "./last-look.ts";
 import type { UpdatesReport } from "./protocol.ts";
 import {
@@ -75,7 +76,7 @@ async function readHost(run: Run): Promise<Host> {
 
 type Offered = { image: string; digest: string; version?: string } & Pick<
   Published,
-  "builtAt" | "securityAt"
+  "builtAt" | "securityAt" | "zfs"
 >;
 
 export type BootcOptions = {
@@ -115,9 +116,38 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
     return isSame ? pause : undefined;
   }
 
+  /**
+   * A chosen version that didn't work isn't chosen anymore. Otherwise the machine would run the version
+   * from before and still say that it stays with an older one.
+   */
+  function settle({ status }: Host): void {
+    const { to, before, image } = look.pause() ?? {};
+    const tried = status.rollback?.image;
+    if (!to || !image || !tried || tried.imageDigest !== to) return;
+    if (status.staged || status.rollbackQueued || !hasFailed(status, to)) {
+      return;
+    }
+    look.write({ ...look.read(), failed: { digest: to, name: nameOf(tried) } });
+    look.setPause(before ? { image, at: before } : undefined);
+  }
+
+  /** So that the way back can be checked without a network. */
+  function rememberZfs({ status: { booted } }: Host): void {
+    const digest = booted?.image?.imageDigest;
+    const zfs = readOptional(join(root, "sys/module/zfs/version"))?.trim();
+    const { knownZfs = [], ...last } = look.read();
+    if (!digest || !zfs || knownZfs.some((one) => one.digest === digest)) {
+      return;
+    }
+    const known = [{ digest, zfs: zfs.slice(0, 100) }, ...knownZfs];
+    look.write({ ...last, knownZfs: known.slice(0, 5) });
+  }
+
   /** Asks where the image comes from, and gives back why that failed. */
   async function refresh(): Promise<string | undefined> {
     const host = await readHost(run);
+    settle(host);
+    rememberZfs(host);
     const source = sourceOf(host);
     const before = look.read();
     const triedAt = now().toISOString();
@@ -147,16 +177,22 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
         return before.versions ?? [];
       },
     );
-    const { waitingSince } = before;
+    const { waitingSince, urgentSince, downloaded, failed, knownZfs } = before;
+    // Why another one couldn't be downloaded says nothing about this one.
+    const downloadProblem =
+      offered && before.offered?.digest === offered.digest
+        ? before.downloadProblem
+        : undefined;
     look.write({
       ...{ checkedAt: triedAt, triedAt },
       ...(offered && {
         ...{ offered, waitingSince: waitingSince ?? triedAt },
-        ...(before.downloaded && { downloaded: before.downloaded }),
-        ...(before.downloadProblem && {
-          downloadProblem: before.downloadProblem,
-        }),
+        ...(isUrgent(host, offered) && { urgentSince: urgentSince ?? triedAt }),
+        ...(downloaded && { downloaded }),
+        ...(downloadProblem && { downloadProblem }),
       }),
+      ...(failed && { failed }),
+      ...(knownZfs && { knownZfs }),
       versions: versions.slice(0, mostVersions),
     });
     return undefined;
@@ -164,57 +200,45 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
 
   async function ask(host: Host, source: string): Promise<Offered | undefined> {
     const spec = host.spec.image!.image;
-    const { booted } = host.status;
-    // For bootc, a version that somebody has chosen exactly never has an update.
-    if (hasDigest(spec) && spec !== source) {
-      const { zfs: _, ...found } = await inspectImage(run, source).catch(
-        (error: unknown) => {
-          throw new AgentProblem(
-            problemOf(String(error), "Looking for updates failed."),
-          );
-        },
-      );
-      return found.digest === booted?.image?.imageDigest
-        ? undefined
-        : { image: source, ...found };
+    const running = host.status.booted?.image;
+    // Only this looks at the signature. What it finds doesn't count, because it compares with what was
+    // downloaded last, and not with what runs. It also knows no update for an exact version.
+    if (spec === source) {
+      const { code, error } = await run(["bootc", "upgrade", "--check"], {
+        timeoutMs: quickMs,
+      });
+      if (code !== 0) {
+        throw new AgentProblem(problemOf(error, "Looking for updates failed."));
+      }
     }
-    const answer = await run(["bootc", "upgrade", "--check"], {
-      timeoutMs: quickMs,
-    });
-    if (answer.code !== 0) {
+    const found = await inspectImage(run, source).catch((error: unknown) => {
       throw new AgentProblem(
-        problemOf(answer.error, "Looking for updates failed."),
+        problemOf(String(error), "Looking for updates failed."),
+      );
+    });
+    if (found.digest === running?.imageDigest) return undefined;
+    const builtAt = dateOf(running?.timestamp);
+    if (builtAt && found.builtAt && found.builtAt < builtAt) {
+      throw new AgentProblem(
+        "The newest version that the server has is older than the one that runs. The machine stays with its own.",
       );
     }
-    const offered = parseCheck(answer.out, source);
-    if (!offered) return undefined;
-    const exact = `${repositoryOf(source)}@${offered.digest}`;
-    const { builtAt, securityAt, version } = await inspectImage(
-      run,
-      exact,
-    ).catch((error: unknown): Partial<Published> => {
-      // Only its date and what it's good for are missing then.
-      console.error("Couldn't read about the new version:", error);
-      return {};
-    });
+    const { version, ...rest } = found;
     return {
-      ...offered,
+      image: source,
+      ...rest,
       ...(version && { version: shorten(version, 200) }),
-      ...(builtAt && { builtAt }),
-      ...(securityAt && { securityAt }),
     };
   }
 
   /** The image that an update would bring, unless it runs or is prepared already. */
   function waiting(host: Host): Offered | undefined {
     const { booted, staged } = host.status;
-    const last = look.read();
-    // Before the first look, something else on the machine may have looked.
-    const cached = last.checkedAt ? undefined : booted?.cachedUpdate;
-    const offered =
-      last.offered ??
-      (staged?.downloadOnly ? toOffered(staged.image) : undefined) ??
-      toOffered(cached);
+    const { checkedAt, offered: found } = look.read();
+    // Before the first look, something else on the machine may have looked. Afterwards, what was
+    // downloaded can have been withdrawn.
+    const early = staged?.downloadOnly ? staged.image : booted?.cachedUpdate;
+    const offered = found ?? (checkedAt ? undefined : toOffered(early));
     const here = [
       booted?.image,
       staged?.downloadOnly ? undefined : staged?.image,
@@ -231,8 +255,8 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
     staged?.downloadOnly === true && staged.image?.imageDigest === digest;
 
   /** Whether the machine has tried this version and went back from it by itself. */
-  function hasFailed({ status }: Host, { digest }: Offered): boolean {
-    if (status.rollback?.image?.imageDigest !== digest) return false;
+  function hasFailed({ rollback }: Host["status"], digest: string): boolean {
+    if (rollback?.image?.imageDigest !== digest) return false;
     try {
       const healthy = readFileSync(join(root, healthyPath), "utf8");
       return !healthy.split("\n").includes(digest);
@@ -277,8 +301,12 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
     return await readHost(run);
   }
 
-  /** The version of the system before must still be able to open all pools. */
-  async function checkPools(zfs: string | undefined, version: string) {
+  /** Whatever runs next must still be able to open all pools. */
+  async function checkPools(
+    zfs: string | undefined,
+    version: string,
+    advice: string,
+  ) {
     const known = featuresOf(zfs, join(root, "usr/share/zfs/compatibility.d"));
     if (!known) return;
     const { code, out } = await run(
@@ -294,9 +322,16 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
     });
     if (pools.length === 0) return;
     throw new AgentProblem(
-      `The version of ${describeVersion(version)} is too old for the pool ${pools[0]}, which uses something that it doesn't know. Choose a newer one.`,
+      `The version of ${describeVersion(version)} is too old for the pool ${pools[0]}, which uses something that it doesn't know. ${advice}`,
     );
   }
+
+  const checkUpdate = ({ zfs, version, digest }: Offered) =>
+    checkPools(
+      zfs,
+      version ?? digest.slice(0, 19),
+      "SnakeDen tries again with the next version.",
+    );
 
   /** Goes to another image, and keeps asking for its signature if the machine did that before. */
   async function switchImage(host: Host, image: string, what: string) {
@@ -334,6 +369,7 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
       try {
         if (wanted) await refresh();
         host = await readHost(run);
+        settle(host);
       } catch (error) {
         console.error(error);
         return {
@@ -357,10 +393,11 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
             !isDated(running) ||
             compareVersions(running, one) < 0),
       );
-      const isUrgent =
-        offered?.securityAt !== undefined &&
-        builtAt !== undefined &&
-        offered.securityAt > builtAt;
+      const { rollback } = host.status;
+      const failed =
+        last.failed && hasFailed({ rollback }, last.failed.digest)
+          ? last.failed.name
+          : undefined;
       const report: UpdatesReport = {
         checkedAt,
         problem: host.spec.image ? problem : withoutSource(host),
@@ -377,12 +414,18 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
             ...changeTo(booted?.image, offered),
             ...(last.waitingSince && { since: last.waitingSince }),
             ...(isDownloaded(host, offered) && { isDownloaded: true }),
-            ...(isUrgent && { isUrgent }),
-            ...(hasFailed(host, offered) && { failedBefore: true }),
+            ...(isUrgent(host, offered) && {
+              isUrgent: true,
+              ...(last.urgentSince && { urgentSince: last.urgentSince }),
+            }),
+            ...(hasFailed(host.status, offered.digest) && {
+              failedBefore: true,
+            }),
             ...(last.downloadProblem && { problem: last.downloadProblem }),
           },
         }),
         ...(pause && { pausedAt: pause.at }),
+        ...(failed && { wentBackFrom: failed }),
         ...(versions.length > 0 && { versions }),
       };
       return report;
@@ -393,6 +436,7 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
       const offered = waiting(host);
       return offered &&
         offered.digest === look.read().downloaded &&
+        !hasFailed(host.status, offered.digest) &&
         !host.status.staged &&
         !pauseOf(host.spec.image?.image)
         ? idOf(offered.digest)
@@ -403,6 +447,7 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
       const { host, offered } = await find(seen, step);
       if (isDownloaded(host, offered)) return;
       try {
+        await checkUpdate(offered);
         await download(host, step, signal);
       } catch (error) {
         // Nobody watches at night, so the page says it afterwards.
@@ -418,22 +463,25 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
 
     async install(seen, step) {
       const before = await readHost(run);
-      const { staged: waits } = before.status;
+      const known = waiting(before);
       const isHere =
-        waits?.downloadOnly === true &&
-        waits.image !== undefined &&
-        idOf(waits.image.imageDigest) === seen;
+        known !== undefined &&
+        isDownloaded(before, known) &&
+        idOf(known.digest) === seen;
       let digest: string;
       let after: Host;
       const what = "The update couldn't be prepared.";
       if (isHere) {
         // This works without a network, and brings exactly the one that is here.
         step("Getting the new version ready");
-        digest = waits.image!.imageDigest;
+        digest = known.digest;
+        await checkUpdate(known);
         const command = ["bootc", "upgrade", "--from-downloaded"];
         after = await change(command, what);
       } else {
-        digest = (await find(seen, step)).offered.digest;
+        const { offered } = await find(seen, step);
+        digest = offered.digest;
+        await checkUpdate(offered);
         await checkSpace();
         step("Downloading the new version");
         after = await change(["bootc", "upgrade", "--quiet"], what);
@@ -444,8 +492,8 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
           "The update was downloaded, but it isn't ready to start. Try again.",
         );
       }
-      const { offered: _, waitingSince: __, ...last } = look.read();
-      look.write(last);
+      const { checkedAt, triedAt, versions, knownZfs } = look.read();
+      look.write({ checkedAt, triedAt, versions, knownZfs });
       // bootc can't be told which one to take, and a newer one may have come out in these seconds.
       if (staged.image.imageDigest !== digest) {
         throw new AgentProblem(
@@ -478,6 +526,8 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
       const { status } = await readHost(run);
       const before = status.rollback?.image;
       if (!before || status.rollbackQueued) return undefined;
+      // Going back has no net: greenboot only watches a version that was just installed.
+      if (hasFailed(status, before.imageDigest)) return undefined;
       return {
         id: idOf(before.imageDigest),
         name: shorten(
@@ -496,18 +546,37 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
           "The previous system is another one by now. Look at it and try again.",
         );
       }
+      const { image } = rollback;
+      if (hasFailed(host.status, image.imageDigest)) {
+        throw new AgentProblem(
+          "This version didn't work on this machine. Choose another one.",
+        );
+      }
+      const { knownZfs = [] } = look.read();
+      const exact = `${repositoryOf(image.image.image)}@${image.imageDigest}`;
+      const zfs =
+        knownZfs.find(({ digest }) => digest === image.imageDigest)?.zfs ??
+        // Without a network, nobody can tell, and that mustn't keep a person from going back.
+        (await inspectImage(run, exact).catch(() => undefined))?.zfs;
+      await checkPools(zfs, nameOf(image), "Choose a newer one.");
       const source = sourceOf(host);
+      const before = look.pause();
       // Otherwise the next night would bring back what the person has just left.
       const at = now().toISOString();
       if (source) look.setPause({ image: source, at });
       // A second "bootc rollback" would take the first one back.
       if (rollbackQueued) return;
       const what = "The previous system couldn't be prepared.";
-      const after = await change(["bootc", "rollback"], what);
-      if (!after.status.rollbackQueued) {
-        throw new AgentProblem(
-          "The previous system isn't ready to start. Try again.",
-        );
+      try {
+        const after = await change(["bootc", "rollback"], what);
+        if (!after.status.rollbackQueued) {
+          throw new AgentProblem(
+            "The previous system isn't ready to start. Try again.",
+          );
+        }
+      } catch (error) {
+        look.setPause(before);
+        throw error;
       }
     },
 
@@ -519,25 +588,37 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
       if (!source) throw new AgentProblem(withoutSource(host));
       const repository = repositoryOf(source);
       const failed = `The version of ${name} couldn't be prepared.`;
-      const { digest, zfs } = await inspectImage(
-        run,
-        `${repository}:${version}`,
-      ).catch((error: unknown) => {
-        throw new AgentProblem(
-          /manifest unknown/i.test(String(error))
-            ? "This version isn't there anymore. Choose another one."
-            : problemOf(String(error), failed),
-        );
-      });
+      const {
+        digest,
+        zfs,
+        version: its,
+      } = await inspectImage(run, `${repository}:${version}`).catch(
+        (error: unknown) => {
+          throw new AgentProblem(
+            /manifest unknown/i.test(String(error))
+              ? "This version isn't there anymore. Choose another one."
+              : problemOf(String(error), failed),
+          );
+        },
+      );
       if (digest === host.status.booted?.image?.imageDigest) {
         throw new AgentProblem("This machine already runs that version.");
       }
-      await checkPools(zfs, version);
+      // Whoever holds the images could give an old version the name of a newer one.
+      if (its !== version) {
+        throw new AgentProblem(
+          `The server has another version under the name of ${name}. Choose another one.`,
+        );
+      }
+      await checkPools(zfs, version, "Choose a newer one.");
       await checkSpace();
       step(`Downloading the version of ${name}`);
       const before = look.pause();
       // First, so that a kill in the middle can't lose where updates come from.
-      look.setPause({ image: source, at: now().toISOString() });
+      look.setPause({
+        ...{ image: source, at: now().toISOString(), to: digest },
+        ...(before && { before: before.at }),
+      });
       const exact = `${repository}@${digest}`;
       try {
         const { status } = await switchImage(host, exact, failed);
@@ -559,6 +640,8 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
         return;
       }
       if (hasDigest(spec!)) {
+        const newest = await ask(host, pause.image);
+        if (newest) await checkUpdate(newest);
         await checkSpace();
         step("Downloading the newest version");
         await switchImage(
@@ -619,6 +702,12 @@ const toOffered = (from: Image | undefined): Offered | undefined =>
     ...(from.version && { version: from.version }),
   };
 
+/** Whether it closes a hole that the version that runs has. */
+function isUrgent({ status }: Host, { securityAt }: Offered): boolean {
+  const builtAt = dateOf(status.booted?.image?.timestamp);
+  return !!securityAt && !!builtAt && securityAt > builtAt;
+}
+
 /** 64 characters, as long as an id can be. */
 function idOf(digest: string): string {
   const [algorithm, value = ""] = digest.split(":");
@@ -636,24 +725,6 @@ function changeTo(running: Image | undefined, next: Offered) {
     running &&
     (useful && running.version ? running.version : short(running.imageDigest));
   return { ...(from && { from: shorten(from, 100) }), to: shorten(to, 100) };
-}
-
-/**
- * Reads what `bootc upgrade --check` says, because it has no other form for that. The status only has an
- * update that was found once, also when it's gone again.
- */
-function parseCheck(out: string, source: string): Offered | undefined {
-  if (/^No (changes in|update available)/m.test(out)) return undefined;
-  const digest = out.match(/^\s*Digest: ([a-z0-9]+:[0-9a-f]{32,})\s*$/m)?.[1];
-  const version = out.match(/^\s*Version: (.+?)\s*$/m)?.[1];
-  if (!/^Update available for:/m.test(out) || !digest) {
-    throw new Error(`bootc gave an unknown answer: ${out}`);
-  }
-  return {
-    image: source,
-    digest,
-    ...(version && { version: shorten(version, 200) }),
-  };
 }
 
 const unsigned =
