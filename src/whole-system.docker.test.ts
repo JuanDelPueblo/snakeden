@@ -201,7 +201,7 @@ describe.skipIf(!isWanted)("the whole system with a real Docker", () => {
     const { installed } = (await appNow())!;
     expect(
       await system.change("/api/apps/remove", {
-        ...{ id: appId, installed, keepData: false },
+        ...{ id: appId, installed, keepData: false, fromGit: false },
       }),
     ).toMatchObject({ status: "succeeded" });
     expect(data("versions")).toBeUndefined();

@@ -10,6 +10,7 @@ import {
   type UpdatesDriver,
 } from "../../core/drivers.ts";
 import type { App } from "../../core/types.ts";
+import { sampleKey } from "./files.ts";
 import type { Homelab } from "./homelab.ts";
 import { setAppState } from "./homelab.ts";
 import type { Wait } from "./index.ts";
@@ -49,8 +50,7 @@ export function sampleConfig(
         [`${id}/traefik/compose.yaml`, traefik] as const,
       ]);
       const rules = homelab.machines.map(
-        ({ id }, i) =>
-          `  - path_regex: ^${id}/\n    age: age1${String(i % 10).repeat(58)}\n`,
+        ({ id }) => `  - path_regex: ^${id}/\n    age: ${sampleKey}\n`,
       );
       const files = new Map([
         [".sops.yaml", `creation_rules:\n${rules.join("")}`],

@@ -44,7 +44,7 @@ type Options = {
 
 const longest = 200_000;
 const inData =
-  "SnakeDen copies that folder before each update, and backups have it.";
+  "SnakeDen copies them before each update, and backups have them.";
 
 /**
  * Turns what isn't allowed here into what is, and asks for what the file doesn't say. Nothing in the
@@ -64,11 +64,13 @@ export async function readOwnFile(
   const found = findMistakes([{ file: "", text }], []);
   if (found.length > 0) {
     return {
-      mistakes: found.map(({ line, text: sentence }) => ({
-        field: "compose",
-        ...(line && { line }),
-        text: sentence,
-      })),
+      mistakes: found
+        .toSorted((a, b) => (a.line ?? 0) - (b.line ?? 0))
+        .map(({ line, text: sentence }) => ({
+          field: "compose",
+          ...(line && { line }),
+          text: sentence,
+        })),
     };
   }
   const reading = new Reading(text, options);
@@ -698,14 +700,14 @@ class Reading {
     for (const { name, service } of this.services) {
       const list = service.get("ports", true) as unknown;
       for (const entry of itemsOf(list)) {
-        const { container, protocol, hasPlace } = portOf(entry);
+        const { container, protocol, published } = portOf(entry);
         if (container && protocol === "tcp") {
           this.listens.set(name, [
             ...(this.listens.get(name) ?? []),
             container,
           ]);
         }
-        if (container && !hasPlace && isScalar(entry)) {
+        if (container && published === undefined && isScalar(entry)) {
           const end = protocol === "tcp" ? "" : `/${protocol}`;
           entry.value = `${container}:${container}${end}`;
           entry.type = Scalar.QUOTE_DOUBLE;
@@ -851,14 +853,18 @@ const isSystem = (path: string) =>
 export function portOf(entry: unknown): {
   container?: number;
   protocol: string;
-  hasPlace: boolean;
+  /** The port of the machine. */
+  published?: string;
 } {
   if (isMap(entry)) {
     const container = Number(textOf(entry.get("target", true)));
     const protocol = textOf(entry.get("protocol", true)) ?? "tcp";
     return {
       ...(container > 0 && { container }),
-      ...{ protocol, hasPlace: entry.has("published") },
+      protocol,
+      ...(entry.has("published") && {
+        published: textOf(entry.get("published", true)),
+      }),
     };
   }
   const text = textOf(entry) ?? "";
@@ -866,7 +872,8 @@ export function portOf(entry: unknown): {
     /^(.*:)?(\d+)(?:\/(\w+))?$/.exec(text) ?? [];
   return {
     ...(number && { container: Number(number) }),
-    ...{ protocol: protocol.toLowerCase(), hasPlace: place !== undefined },
+    protocol: protocol.toLowerCase(),
+    ...(place && { published: place.slice(0, -1).split(":").at(-1) }),
   };
 }
 
@@ -959,14 +966,16 @@ export function exposeOwn(
 
   const ports = service.get("ports", true) as unknown;
   if (isSeq(ports)) {
-    const before = ports.items.length;
+    const closed: string[] = [];
     ports.items = ports.items.filter((entry) => {
-      const { container, protocol } = portOf(entry);
-      return container !== opens.port || protocol !== "tcp";
+      const { container, protocol, published } = portOf(entry);
+      if (container !== opens.port || protocol !== "tcp") return true;
+      closed.push(published ?? String(container));
+      return false;
     });
-    if (ports.items.length < before) {
+    if (closed.length > 0) {
       changes.push({
-        what: `The machine doesn't open a port for ${target}.`,
+        what: `The machine doesn't open port ${closed.join(", ")}.`,
         why: "People open the app at its address instead.",
       });
     }

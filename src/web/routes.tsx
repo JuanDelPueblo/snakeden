@@ -29,6 +29,9 @@ const screens: Record<string, Screen> = {
   "/apps/:machine/:name": () => import("@/features/apps/app-screen.tsx"),
   "/apps/:machine/:name/settings": () =>
     import("@/features/apps/settings-screen.tsx"),
+  "/install": () => import("@/features/apps/install/catalog-screen.tsx"),
+  "/install/:template": () =>
+    import("@/features/apps/install/install-screen.tsx"),
   "/storage": () => import("@/features/storage/screen.tsx"),
   "/vms/:machine?/:name?": () => import("@/features/vms/screen.tsx"),
   "/automations": () => import("@/features/automations/screen.tsx"),
@@ -60,7 +63,7 @@ export type Section = {
 
 const sections: Section[] = [
   { href: "/", label: "Home", icon: HouseIcon },
-  { href: "/apps", label: "Apps", icon: BoxesIcon },
+  { href: "/apps", label: "Apps", icon: BoxesIcon, also: "/install" },
   { href: "/machines", label: "Machines", icon: ServerIcon },
   {
     href: "/storage",

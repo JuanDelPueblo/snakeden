@@ -3,7 +3,7 @@ import type { Operation } from "@/core/types.ts";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { formatDuration } from "@/web/format.ts";
 import { readDen, subscribe } from "@/web/live.ts";
-import { appSettingsPath, targetPath } from "@/web/paths.ts";
+import { appSettingsPath, installPath, targetPath } from "@/web/paths.ts";
 
 /** Operations that were started here and haven't ended yet. */
 const followed = new Set<string>();
@@ -42,6 +42,10 @@ function isOnScreen({ action, target, status }: Operation): boolean {
   const { pathname, search } = location;
   if (target.kind === "app" && pathname === appSettingsPath(target.id)) {
     return status !== "succeeded";
+  }
+  // The page that installs an app stays until its end.
+  if (action === "install" && pathname.startsWith(`${installPath()}/`)) {
+    return true;
   }
   // The page of a machine closes when it is gone.
   if (action === "remove" && status === "succeeded") return false;

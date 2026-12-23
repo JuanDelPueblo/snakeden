@@ -284,10 +284,12 @@ test("an app is removed, and its data stays when somebody wants that", async () 
   const app = await appNow();
   const wrong = await system.post("/api/apps/remove", {
     ...{ id: app!.id, installed: "another", keepData: true },
+    fromGit: false,
   });
   expect(wrong.status).toBe(409);
   const done = await system.change("/api/apps/remove", {
     ...{ id: app!.id, installed: app!.installed, keepData: true },
+    fromGit: false,
   });
   expect(done).toMatchObject({ status: "succeeded" });
   expect(await appNow()).toMatchObject({

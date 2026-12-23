@@ -211,7 +211,9 @@ export function planInstall(
     ? addressFile(own, { id, host, service, port: opens.port })
     : {};
   const hostPorts = isInHostNetwork && opens ? [`${opens.port}/tcp`] : [];
-  const ports = [...new Set([...portsIn(compose), ...hostPorts])];
+  const { shown, listed } = portsIn(compose);
+  const ports = [...new Set([...shown, ...hostPorts])];
+  const inSettings = [...new Set([...listed, ...hostPorts])];
   const { folders, needs } = foldersIn(compose);
   const updatesItself = request.updatesItself;
   const settings = [
@@ -220,7 +222,7 @@ export function planInstall(
       ? [`name = ${JSON.stringify(name)}`]
       : []),
     ...(needs.length > 0 ? [`needs = ${listText(needs)}`] : []),
-    ...(ports.length > 0 ? [`ports = ${listText(ports)}`] : []),
+    ...(inSettings.length > 0 ? [`ports = ${listText(inSettings)}`] : []),
   ];
   const files = new Map([
     [composeFile, compose],
@@ -312,16 +314,22 @@ function hasKey({ machine, repo, isKeyMissing }: Surroundings): boolean {
   return (recipientsFor(read.rules, file) ?? []).length > 0;
 }
 
-/** The ports that the machine has to open, as app.toml writes them. */
-function portsIn(compose: string): string[] {
+/** The ports that the machine opens, for people and as app.toml has them. */
+function portsIn(compose: string): { shown: string[]; listed: string[] } {
   const read = readCompose(compose);
-  if ("mistake" in read) return [];
-  return read.compose.services
+  if ("mistake" in read) return { shown: [], listed: [] };
+  const open = read.compose.services
     .flatMap(({ ports }) => ports)
     .filter(
       ({ address = "" }) => !address.startsWith("127.") && address !== "::1",
-    )
-    .map(({ container }) => portText(container));
+    );
+  return {
+    shown: open.map(({ container, published }) =>
+      portText({ ...container, ...published }),
+    ),
+    // The firewall sees the port in the container.
+    listed: open.map(({ container }) => portText(container)),
+  };
 }
 
 function foldersIn(compose: string): { folders: string[]; needs: string[] } {
