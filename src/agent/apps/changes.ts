@@ -3,7 +3,7 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { composeFile, settingsFile } from "../../config/app.ts";
 import { readImage } from "../../config/image.ts";
-import { isLocalImage } from "../../config/source.ts";
+import { isBuildId, isLocalImage } from "../../config/source.ts";
 import type { Docker } from "../docker/types.ts";
 import type { Step } from "../system.ts";
 import type { Builds } from "./builds.ts";
@@ -169,7 +169,9 @@ export class Changes {
         return known.includes(job) ? [{ ...one, job }] : [];
       }),
     });
-    keptLogs.keepJobs(app, known, renamed);
+    // The first image of a new build was made a moment ago, for this version.
+    const builds = ids.filter(isBuildId);
+    keptLogs.keepJobs(app, [...known, ...builds], renamed);
     const at = new Date().toISOString();
     return {
       jobsSince: ids.flatMap((job) => {

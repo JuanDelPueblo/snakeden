@@ -101,14 +101,14 @@ test("an automation is added, tried, edited, turned off and removed", async ({
 }) => {
   test.setTimeout(90_000);
   // Each size has an app of its own, because both share one pretend homelab.
-  const app = isMobile ? "Wallos" : "Vaultwarden";
+  const app = isMobile
+    ? "Pi-hole on Home server"
+    : "Vaultwarden on Cloud server";
   const name = isMobile ? "Fetch prices" : "Tidy up";
   await logIn(page, "/automations");
   await page.getByRole("link", { name: "Add automation" }).click();
   await expect(title(page, "Add automation")).toBeVisible();
-  await page
-    .getByLabel("App")
-    .selectOption({ label: `${app} on Cloud server` });
+  await page.getByLabel("App").selectOption({ label: app });
   await field(page, "Name").fill(name);
   await field(page, "Command").fill("oops --all");
   await expect(page.getByText("Every day at 4:00 AM")).toBeVisible();
