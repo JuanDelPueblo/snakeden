@@ -106,7 +106,7 @@ export function start(
       timing: homeTiming.home,
     });
   const {
-    topics = [],
+    messages,
     care,
     door,
     repo = settings.github?.repo,
@@ -120,7 +120,7 @@ export function start(
   );
   const den = startDen({ ...systems, database }, signal);
   // Everything that a den does by itself is for the main one. Otherwise it would be done twice.
-  notifications.start(den, topics, signal, { isWatching: !homeSide });
+  notifications.start(den, signal, { isWatching: !homeSide, messages });
   care.start(den, signal);
   const secret = settings.home ? undefined : loginSecret(settings);
   const login = () => homeSide?.login() ?? secret;

@@ -17,6 +17,7 @@ import { openTestDatabase } from "../../core/test-database.ts";
 import { isPushService } from "./endpoint.ts";
 import { fakePushService } from "./fake-push-service.ts";
 import type { NewEntry } from "./inbox.ts";
+import { fakeTopics } from "./fake-topics.ts";
 import { Notifications } from "./notifications.ts";
 import { deviceId } from "./shared.ts";
 import { vapidKeys } from "./vapid.ts";
@@ -53,7 +54,9 @@ function startDen() {
   state = new LiveState([], []);
   const operations = new Operations(database, state);
   const interval = spyOn(globalThis, "setInterval");
-  den.start({ state, operations }, ["backups"], stopping.signal);
+  den.start({ state, operations }, stopping.signal, {
+    messages: { driver: fakeTopics().driver, topics: ["backups"] },
+  });
   look = interval.mock.calls[0]![0] as () => void;
   interval.mockRestore();
 }

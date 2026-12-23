@@ -8,6 +8,7 @@ import {
   Problem,
   type Report,
   type TopicEvent,
+  type TopicsDriver,
   type VmsDriver,
 } from "../../core/drivers.ts";
 import { contentId } from "../../core/content-id.ts";
@@ -55,7 +56,7 @@ export function sampleHomelab(
   machines: MachineList;
   drivers: Driver[];
   care: MachineCare;
-  topics: string[];
+  messages?: { driver: TopicsDriver; topics: string[] };
   homeDen?: (den: Den, url: URL) => Api;
   describeImage: DescribeImage;
 } {
@@ -69,6 +70,10 @@ export function sampleHomelab(
     })),
   );
   const apps = appsDriver(homelab, wait);
+  const messages =
+    kind === "empty"
+      ? undefined
+      : { driver: messagesDriver(kind, receive, wait), topics: sampleTopics };
   return {
     machines,
     care: sampleCare(homelab, machines, apps.publish, wait),
@@ -77,9 +82,9 @@ export function sampleHomelab(
       storageDriver(homelab, wait),
       backupsDriver(homelab, wait, () => apps.publish()),
       ...(kind === "empty" ? [] : [updatesDriver(homelab, wait)]),
-      ...(kind === "empty" ? [] : [messagesDriver(kind, receive, wait)]),
+      ...(messages ? [messages.driver] : []),
     ],
-    topics: kind === "empty" ? [] : sampleTopics,
+    messages,
     ...(kind === "homelab" && {
       homeDen: (den: Den, url: URL) =>
         sampleHomeDen({ den, url, wait, homelab, publish: apps.publish }),

@@ -205,6 +205,14 @@ for (const theme of ["light", "dark"] as const) {
       await check(page, "a name that is taken");
     });
 
+    test("everyone can read how an app sends to a topic", async ({ page }) => {
+      await logIn(page, "/settings");
+      await page.getByRole("button", { name: "More for cameras" }).click();
+      await page.getByRole("menuitem", { name: "Connect an app" }).click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await check(page, "how an app sends to a topic");
+    });
+
     test("everyone can read an open row", async ({ page }) => {
       await logIn(page, "/activity/history");
       await page.getByRole("button", { name: "Failed only" }).click();

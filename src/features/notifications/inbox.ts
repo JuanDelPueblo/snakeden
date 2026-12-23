@@ -63,6 +63,17 @@ export class Inbox {
     this.changed();
   }
 
+  /** When the newest entry of a source happened. */
+  newestOf(source: string): number | undefined {
+    return (
+      this.database
+        .query<{ at: number | null }, [string]>(
+          "SELECT max(at) AS at FROM notifications WHERE source = ?",
+        )
+        .get(source)?.at ?? undefined
+    );
+  }
+
   /**
    * Changes the entry of the same event, or adds one if there is none or its problem was resolved.
    * News is unread. A change that isn't worth a push leaves that as it was.

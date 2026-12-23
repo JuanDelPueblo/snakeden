@@ -1,19 +1,60 @@
-import type { Driver, TopicEvent, TopicMessage } from "../../core/drivers.ts";
+import {
+  Problem,
+  type TopicEvent,
+  type TopicMessage,
+  type TopicsDriver,
+} from "../../core/drivers.ts";
 import type { SampleKind } from "../../core/settings.ts";
 
 const hour = 60 * 60 * 1000;
 
 export const sampleTopics = ["backups", "cameras", "doorbell"];
 
-/** Messages from before the start, and some that arrive a little later. */
+/**
+ * Messages from before the start, and some that arrive a little later. The den may write everywhere but
+ * in "backups", and may not read "private".
+ */
 export function messagesDriver(
   kind: SampleKind,
   receive: (event: TopicEvent) => void,
   wait: (ms: number) => Promise<void>,
-): Driver {
+): TopicsDriver {
+  let followed: string[] = [];
+  let tests = 0;
   return {
     id: "sample-messages",
     name: "Messages",
+    address: "https://ntfy.example.com",
+    follow(topics) {
+      followed = topics;
+    },
+    refused: () => [],
+    async checkTopic(topic) {
+      await wait(400);
+      if (!/^[-_A-Za-z0-9]{1,64}$/.test(topic)) {
+        throw new Problem(
+          "A topic can have up to 64 letters, numbers, - and _ in its name.",
+          400,
+        );
+      }
+      if (topic === "private") {
+        throw new Problem(
+          `SnakeDen can't read ${topic}. Let the user of NTFY_TOKEN read this topic in ntfy, and try again.`,
+          409,
+        );
+      }
+    },
+    async sendTest(topic) {
+      await wait(400);
+      if (topic === "backups") return false;
+      receive(
+        message(topic, `test-${++tests}-${Date.now()}`, 0, {
+          title: "Test message",
+          text: `Messages on ${topic} reach SnakeDen.`,
+        }),
+      );
+      return true;
+    },
     async run(report, signal) {
       await wait(600);
       report({ connection: { state: "connected" } });
@@ -21,7 +62,9 @@ export function messagesDriver(
       if (kind === "homelab") for (const event of trouble) receive(event());
       await wait(20_000);
       if (signal.aborted) return;
-      if (kind === "homelab") receive(visitor());
+      if (kind === "homelab" && followed.includes("doorbell")) {
+        receive(visitor());
+      }
       await new Promise((resolve) => signal.addEventListener("abort", resolve));
     },
   };
