@@ -57,7 +57,7 @@ const key = `ssh-ed25519 ${"A".repeat(68)} sam@laptop`;
 test("a VM is added, changed and removed", async ({ page, isMobile }) => {
   const name = isMobile ? "phone-vm" : "desk-vm";
   // Both sizes share one den, and a second try finds what the first one has left.
-  test.setTimeout(60_000);
+  test.setTimeout(90_000);
   await logIn(page, "/vms");
   await page.getByRole("link", { name: "Add VM" }).click();
   await expect(title(page, "Add a VM to Home server")).toBeFocused();
@@ -70,7 +70,10 @@ test("a VM is added, changed and removed", async ({ page, isMobile }) => {
   await page.getByLabel("SSH key").fill(key);
   await page.getByLabel("Disk in GiB").fill("20");
   await page.getByRole("button", { name: "Add VM" }).click();
-  await expect(page.getByText("Downloading Ubuntu 26.04")).toBeVisible();
+  // Another test may change the same machine right now, and this waits for it.
+  await expect(page.getByText("Downloading Ubuntu 26.04")).toBeVisible({
+    timeout: 20_000,
+  });
   // The page leaves for the list by itself.
   await expect(title(page, "VMs")).toBeVisible({ timeout: 20_000 });
   await page.getByRole("link", { name }).click();
