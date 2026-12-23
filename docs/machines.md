@@ -291,7 +291,7 @@ Everything outside of `/etc` and `/var` is read-only and always as in the image.
 The app shows the difference only for a few kinds of files that never need a secret, such as `/etc/hosts` and the settings of the kernel. If a line in one looks like a password anyway, it shows nothing. For every other file, compare the two on the machine:
 
 ```bash
-diff /usr/etc/fstab /etc/fstab
+diff /usr/etc/samba/smb.conf /etc/samba/smb.conf
 ```
 
 ## Removing a machine

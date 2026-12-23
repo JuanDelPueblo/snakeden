@@ -76,8 +76,11 @@ class LastingDocker extends FakeDocker {
 const store = new Store(folder);
 /** Its system is an image, once a test has said which versions there are. */
 const systemFile = inFolder("system.json");
-if (!existsSync(systemFile))
-  FakeBootc.write(systemFile, [{ version: "20261201" }]);
+if (!existsSync(systemFile)) {
+  // An old one would be an alert.
+  const today = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+  FakeBootc.write(systemFile, [{ version: today }]);
+}
 const system = new FakeBootc(systemFile);
 /** Since when it runs, which counts when nothing says since when it needs a restart. */
 mkdirSync(inFolder("proc/1"), { recursive: true });
