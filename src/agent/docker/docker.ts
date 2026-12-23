@@ -1,8 +1,10 @@
 import type { Run } from "../run.ts";
+import { Builder } from "./builder.ts";
 import { Compose } from "./compose.ts";
 import { EngineApi } from "./engine-api.ts";
 import { LogReader } from "./log-stream.ts";
 import {
+  type BuildOptions,
   type Container,
   type ContainerName,
   type Docker,
@@ -25,22 +27,27 @@ export function connectDocker(options: {
   emptyFolder: string;
   mark: string;
   home: string;
+  /** Where the builder keeps its settings. */
+  builderFolder: string;
   path?: string;
 }): Docker {
   const { path = process.env.PATH ?? "/usr/bin:/usr/sbin" } = options;
   return new RealDocker(
     new EngineApi(options.socket),
     new Compose({ ...options, path }),
+    new Builder({ ...options, path }),
   );
 }
 
 class RealDocker implements Docker {
   private readonly api: EngineApi;
   private readonly compose: Compose;
+  private readonly builder: Builder;
 
-  constructor(api: EngineApi, compose: Compose) {
+  constructor(api: EngineApi, compose: Compose, builder: Builder) {
     this.api = api;
     this.compose = compose;
+    this.builder = builder;
   }
 
   async containers(project?: string): Promise<Container[]> {
@@ -130,6 +137,21 @@ class RealDocker implements Docker {
     } finally {
       await cleanUp();
     }
+  }
+
+  build(options: BuildOptions): Promise<void> {
+    return this.builder.build(options);
+  }
+
+  async versionsOf(image: string): Promise<string[]> {
+    const filters = JSON.stringify({ reference: [`${image}:*`] });
+    const found = (await this.api.get("/images/json", { filters })) as {
+      RepoTags?: string[] | null;
+    }[];
+    return found
+      .flatMap(({ RepoTags }) => RepoTags ?? [])
+      .filter((tag) => tag.startsWith(`${image}:`))
+      .map((tag) => tag.slice(image.length + 1));
   }
 
   async removeImage(reference: string): Promise<void> {

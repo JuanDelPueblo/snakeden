@@ -23,6 +23,7 @@ const path = text(4096);
 const sentences = text(2000);
 const port = whole(0, 65_535);
 
+const source = object({ repo: sentences, ref: word });
 const parseAbout: Shape<About> = object({
   name: word,
   description: optional(sentences),
@@ -30,15 +31,24 @@ const parseAbout: Shape<About> = object({
   group: optional(word),
   links: list(object({ label: word, url: sentences })),
   updates: oneOf("ask", "auto"),
-  jobs: list(object({ name: word, service: word, schedule: optional(word) })),
+  jobs: list(
+    object({
+      name: word,
+      service: word,
+      schedule: optional(word),
+      source: optional(source),
+      builds: optional(object({ image: word, repo: sentences, ref: word })),
+    }),
+  ),
 });
+
+const owner = object({ user: whole(), group: whole() });
+const isTrue: Shape<true> = (value) => oneOf("true")(String(value)) && true;
 
 /**
  * A version of an app, with all that is needed to start it again. States and snapshots outlive updates of
  * the agent, so whatever gets added here must be optional.
  */
-const owner = object({ user: whole(), group: whole() });
-
 export const parseVersion = object({
   commit: word,
   /** What the folder held, whichever commit it came from. */
@@ -84,6 +94,19 @@ export const parseVersion = object({
     1000,
   ),
   owner: optional(owner),
+  /** How to make the images that no registry has. */
+  builds: optional(
+    list(
+      object({
+        ...{ name: word, image: word, source },
+        ...{ dockerfile: path, context: path },
+        schedule: optional(word),
+        isByHand: optional(flag),
+        token: optional(word),
+        secrets: list(word),
+      }),
+    ),
+  ),
   /** It is what listens where Traefik does. */
   isTraefik: flag,
 });
@@ -140,6 +163,7 @@ const parseResult: Shape<AppResult> = object({
   step: optional(word),
   commit: optional(word),
   job: optional(word),
+  stopped: optional(isTrue),
   snapshot: optional(word),
 });
 
@@ -163,6 +187,16 @@ const parseState = object({
   failed: list(object({ folder: word, at: word, message: sentences })),
   /** Newest first. */
   history: list(parseResult),
+  /** The images that were built here, by the id of the build, newest first. */
+  built: optional(
+    list(
+      object({
+        ...{ id: word, image: word, tag: word, commit: word, at: word },
+      }),
+    ),
+  ),
+  /** What the newest version of a repo was called when an automation last had a look at it. */
+  seen: optional(list(object({ job: word, version: word }))),
   /** Every image that was downloaded for it and may still be there. */
   images: list(sentences, 1000),
   /** `bytes` is missing when it took too long. */

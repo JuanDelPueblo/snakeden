@@ -1,3 +1,5 @@
+import { isLocalImage } from "./source.ts";
+
 export type Image = {
   /** With the registry in front, unless it is Docker Hub: "ghcr.io/example/app". */
   name: string;
@@ -23,6 +25,11 @@ export function whyNotExact(text: string): string | undefined {
     return `The image ${text} has a variable in it, so Git doesn't say which version runs. Write the version itself.`;
   }
   const { name, tag, digest } = readImage(text);
+  if (isLocalImage(name)) {
+    return tag && tag !== "latest" && !digest
+      ? undefined
+      : `The image ${name} is built on the machine, and needs the version to build: a tag of its repo, or the id of a commit.`;
+  }
   if (digest !== undefined) {
     return /^sha256:[0-9a-f]{64}$/.test(digest)
       ? undefined

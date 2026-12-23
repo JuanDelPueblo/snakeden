@@ -88,7 +88,7 @@ Apps
                              --failed: of the last update that failed
                              --job <job>: of the last run of a job
   jobs                       List the automations
-  run <app> <job>            Run an automation now
+  run <app> <job>            Run an automation now. --stop: end the run of now
   compose <app> <command>    Use Docker Compose with the files of an app
 
 Backups
@@ -147,6 +147,7 @@ const machine: Machine = {
   tellListed: onlyInService,
   tellEntries: onlyInService,
   tellSealedBackup: onlyInService,
+  tellJobLog: onlyInService,
   tellFileChange: onlyInService,
   showFile: onlyInService,
   downloads: { run: onlyInService, hold: onlyInService },
@@ -157,6 +158,7 @@ const machine: Machine = {
   apps: {
     ...{ check: onlyInService, change: onlyInService, hold: onlyInService },
     ...{ seal: onlyInService, endingOf: onlyInService },
+    ...{ stopJob: onlyInService, readJobLog: onlyInService },
   },
   own: {
     ...{ change: onlyInService, changesNetwork: onlyInService },

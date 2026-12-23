@@ -309,7 +309,7 @@ test("an app waits for the pools that it uses", () => {
 test("app.toml has only settings that exist", () => {
   const settings = (text: string) => inCompose("", "", { "app.toml": text });
   expect(settings('update = "auto"')).toEqual([
-    'app.toml "update" isn\'t a setting here. Remove it, or check the spelling. The settings are updates, name, ports, needs, backup, owner, job, secret_files.',
+    'app.toml "update" isn\'t a setting here. Remove it, or check the spelling. The settings are updates, name, ports, needs, backup, owner, job, build, secret_files.',
   ]);
   expect(settings('updates = "never"')[0]).toContain('Write "ask" or "auto"');
   expect(settings("name = 5")[0]).toContain("has to be a text in quotes");
@@ -547,4 +547,51 @@ test("an app can't change what Compose reads as root, or its files from Git", ()
   expect(
     inCompose('volumes: ["${APP_DATA}/a:/a", "${APP_DATA}/b:/b"]'),
   ).toEqual([]);
+});
+
+const building = (more = "", image = "local/app:v1.2.0") => ({
+  "compose.yaml": `services:\n  app:\n    image: ${image}\n`,
+  "app.toml": `[[build]]
+name = "Build it"
+image = "local/app"
+repo = "https://github.com/example/app"
+ref = "newest tag"
+${more}`,
+});
+
+test("an image can come from the machine itself, when app.toml says how", () => {
+  expect(problemsOf(building())).toEqual([]);
+  expect(problemsOf(building("", "local/app:0a1b2c3"))).toEqual([]);
+  expect(problemsOf(building("", "local/app"))[0]).toContain(
+    "needs the version to build",
+  );
+  const { "compose.yaml": compose } = building();
+  expect(problemsOf({ "compose.yaml": compose })).toEqual([
+    "compose.yaml:3 The image of app is built on the machine, but app.toml has no [[build]] for local/app.",
+  ]);
+  expect(problemsOf(building("", "example/app:1.2.3"))).toEqual([
+    'app.toml No service uses the image local/app of the build "Build it". Write it into compose.yaml, with the version to begin with.',
+  ]);
+});
+
+test("a build only has its own image, a repo on the internet and paths in it", () => {
+  const change = (from: string, to: string) => {
+    const files = building();
+    return problemsOf({
+      ...files,
+      "app.toml": files["app.toml"].replace(from, to),
+    }).join("\n");
+  };
+  expect(change('"local/app"', '"local/other"')).toContain(
+    "has to begin with local/app",
+  );
+  expect(change('"local/app"', '"example/app"')).toContain("It begins with");
+  expect(change("https://", "http://")).toContain('"repo" isn\'t right');
+  expect(change('ref = "newest tag"', "")).toContain('"ref" is missing');
+  for (const more of ['context = "../x"', 'dockerfile = "/etc/passwd"']) {
+    expect(problemsOf(building(more))[0]).toContain("inside of the repo");
+  }
+  expect(problemsOf(building('token = "CODE"'))).toEqual([
+    'app.toml The build "Build it" needs CODE, which isn\'t in secrets.env. Add it there, encrypted.',
+  ]);
 });

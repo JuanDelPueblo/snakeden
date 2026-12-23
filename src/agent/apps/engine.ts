@@ -4,11 +4,20 @@ import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isName } from "../../config/files.ts";
+import { readImage } from "../../config/image.ts";
+import {
+  buildIdOf,
+  commitIn,
+  isBuildId,
+  newestTag,
+  type Source,
+} from "../../config/source.ts";
 import { connectDocker } from "../docker/docker.ts";
 import type { Docker } from "../docker/types.ts";
 import { run as runProgram, type Run } from "../run.ts";
 import { shorten } from "../store.ts";
 import type { Step } from "../system.ts";
+import { Builds } from "./builds.ts";
 import { Changes, type Outcome } from "./changes.ts";
 import { ConfigRepo } from "./config-repo.ts";
 import { createFirewall, type Firewall } from "./firewall.ts";
@@ -35,7 +44,7 @@ import {
 import { changeIdOf, Reports } from "./reports.ts";
 import { Registries } from "./registries.ts";
 import { Runner } from "./runner.ts";
-import { Secrets } from "./secrets.ts";
+import { secretHider, Secrets } from "./secrets.ts";
 import { Snapshots } from "./snapshots.ts";
 import { AppStates, type Version } from "./state.ts";
 import {
@@ -83,6 +92,7 @@ type Busy = NonNullable<AppReport["busy"]>;
 type Begun = Pick<AppResult, "id" | "startedAt" | "commit" | "job">;
 
 const jobLimitMs = 6 * 3_600_000;
+const keptBuilds = 2;
 const retryMs = 10 * 60_000;
 
 class Engine implements AppEngine {
@@ -101,8 +111,13 @@ class Engine implements AppEngine {
 
   private readonly busy = new Map<string, Busy>();
   private isHeld = false;
+  private readonly builds: Builds;
   /** Automations that run, by app. */
-  private readonly jobs = new Map<string, { isEnded: boolean }>();
+  private readonly jobs = new Map<string, RunningJob>();
+  /** What a repo had at the last look, by app and automation, until the automation begins. */
+  private readonly news = new Map<string, string>();
+  /** Why a repo couldn't be asked, by app and automation. */
+  private readonly lookProblems = new Map<string, string>();
   private readonly endingMs = 200;
   private lastRetry = 0;
   private isMeasuring = false;
@@ -124,6 +139,7 @@ class Engine implements AppEngine {
       connectDocker({
         ...{ run: options.run ?? runProgram, socket },
         ...{ emptyFolder: this.layout.empty, mark: markOf(root), home },
+        builderFolder: join(this.layout.builds, "builder"),
       });
     this.repo = new ConfigRepo({
       ...options.repo,
@@ -138,6 +154,13 @@ class Engine implements AppEngine {
     this.atPoint = options.atPoint ?? (async () => {});
     const renderGroup = renderGroupOf();
     const secrets = new Secrets({ run, keyFile: options.keyFile });
+    const leastFreeBytes = options.leastFreeBytes ?? 1024 ** 3;
+    this.builds = new Builds({
+      ...{ layout: this.layout, docker: this.docker, run, leastFreeBytes },
+      saveLog: (app, job, lines, secrets) =>
+        this.saveJobLog(app, job, lines, secrets),
+      built: (...built) => this.remember(...built),
+    });
     this.preparing = {
       ...{ layout: this.layout, docker: this.docker, repo: this.repo },
       ...{ machine: options.machine, traefik, secrets },
@@ -147,25 +170,31 @@ class Engine implements AppEngine {
         MACHINE: options.machine,
         ...(renderGroup !== undefined && { RENDER_GROUP: renderGroup }),
       },
-      leastFreeBytes: options.leastFreeBytes ?? 1024 ** 3,
+      leastFreeBytes,
+      builds: this.builds,
     };
     const { layout, docker, repo, states, volumes, snapshots } = this;
-    const { keptLogs, atPoint } = this;
+    const { keptLogs, atPoint, builds } = this;
     this.runner = new Runner({
       ...{ layout, docker, keptLogs, volumes, traefik, isMounted, atPoint },
       firewall: options.firewall ?? createFirewall(run),
       timing: { ...defaultTiming, ...options.timing },
       variables: this.preparing.variables,
-      leastFreeBytes: this.preparing.leastFreeBytes,
+      ...{ leastFreeBytes, builds },
     });
     this.changes = new Changes({
       ...{ layout, docker, repo, states, volumes, snapshots, atPoint },
-      runner: this.runner,
+      ...{ runner: this.runner, builds },
       keep: options.keepSnapshots ?? { count: 5, days: 14 },
     });
     this.reports = new Reports({
       ...this.preparing,
       ...{ states, snapshots, busy: this.busy, isMounted },
+      jobProblems: (app) =>
+        [...this.lookProblems].flatMap(([key, text]) => {
+          const [own, job = ""] = key.split(" ");
+          return own === app ? [{ job, text }] : [];
+        }),
     });
     mkdirSync(this.layout.empty, { recursive: true, mode: 0o700 });
     chmodSync(root, 0o700);
@@ -341,6 +370,9 @@ class Engine implements AppEngine {
       requireSpace(this.layout.root, this.preparing.leastFreeBytes);
       step("Downloading images");
       const { folder, secrets } = this.snapshots.contents(app, snapshot);
+      const wanted = version.services.map(({ image }) => image);
+      const work = { secrets, step };
+      await this.builds.ensure(app, version.builds ?? [], wanted, work);
       // The passwords of now, because old ones may not be good any more.
       const head = await this.repo.head();
       const images = version.services.map(({ image }) => image);
@@ -377,7 +409,7 @@ class Engine implements AppEngine {
 
   async stop(app: string, step?: Step): Promise<AppResult> {
     requireName(app);
-    await this.endJob(app);
+    await this.endJob(app, "app");
     return await this.change(app, "stop", {}, step, async (step) => {
       this.requireDeployed(app);
       this.states.update(app, {
@@ -423,56 +455,229 @@ class Engine implements AppEngine {
     });
   }
 
-  async runJob(app: string, service: string, step?: Step): Promise<AppResult> {
-    const extra = { job: service };
+  async runJob(app: string, id: string, step?: Step): Promise<AppResult> {
+    const extra = { job: id };
     return await this.change(app, "job", extra, step, async (step) => {
       const version = this.requireDeployed(app);
-      const isThere = version.services.some(
-        ({ name, role }) => name === service && role === "job",
-      );
+      const isThere = isBuildId(id)
+        ? version.builds?.some(({ image }) => buildIdOf(image) === id)
+        : version.services.some(
+            ({ name, role }) => name === id && role === "job",
+          );
       if (!isThere) {
         throw new AppProblem("This app doesn't have this automation.");
       }
       if (this.states.read(app).stopped) {
         throw new AppProblem("The app is stopped. Start it first.");
       }
-      this.runner.requireMounts(version);
-      step("Running");
-      const lines = new LastLines(service);
-      const job = { isEnded: false };
+      const lines = new LastLines(id);
+      const stopping = new AbortController();
+      const job: RunningJob = { id, lines, stopping };
       this.jobs.set(app, job);
       try {
-        const code = await this.runner.runJob(
-          ...([app, version, service, lines.add, jobLimitMs] as const),
-        );
-        if (code === 0) return {};
-        throw new AppProblem(
-          job.isEnded
+        return isBuildId(id)
+          ? await this.build(app, version, job, step)
+          : await this.runService(app, version, job, step);
+      } catch (error) {
+        if (!job.stoppedBy) throw error;
+        // Otherwise it would begin again with the next look.
+        this.markSeen(app, id, this.news.get(`${app} ${id}`));
+        const problem =
+          job.stoppedBy === "app"
             ? "Somebody stopped the app before it was done."
-            : `It ended with exit code ${code}. Its log says more.`,
-        );
+            : "Somebody stopped it before it was done.";
+        return { problem, stopped: true };
       } finally {
         this.jobs.delete(app);
-        this.keptLogs.save(app, `job-${service}`, lines.kept);
+        this.saveJobLog(app, id, lines, this.layout.app(app).secrets);
       }
     });
   }
 
+  private async runService(
+    app: string,
+    version: Version,
+    { id, lines }: RunningJob,
+    step: Step,
+  ): Promise<Outcome> {
+    this.runner.requireMounts(version);
+    this.markSeen(app, id, this.news.get(`${app} ${id}`));
+    step("Running");
+    const code = await this.runner.runJob(
+      ...([app, version, id, lines.add, jobLimitMs] as const),
+    );
+    if (code === 0) return {};
+    throw new AppProblem(`It ended with exit code ${code}. Its log says more.`);
+  }
+
+  /** Builds the newest version of a project, unless that is here already. */
+  private async build(
+    app: string,
+    version: Version,
+    { id, lines, stopping }: RunningJob,
+    step: Step,
+  ): Promise<Outcome> {
+    const build = version.builds!.find(({ image }) => buildIdOf(image) === id)!;
+    const { image } = build;
+    const { secrets } = this.layout.app(app);
+    step("Looking for a new version");
+    const newest = await this.builds.newest(
+      ...([app, build, secrets, stopping.signal] as const),
+    );
+    const { tag } = newest;
+    // One that doesn't work isn't built again and again by itself.
+    this.markSeen(app, id, seenName(build.source, newest));
+    const { built = [] } = this.states.read(app);
+    if (await this.docker.image(`${image}:${tag}`)) {
+      if (!built.some((one) => one.image === image && one.tag === tag)) {
+        this.remember(app, id, image, newest);
+      }
+      return {
+        message: `${tag} is the newest version, and it's here already.`,
+      };
+    }
+    const work = { secrets, step, onLine: lines.add, signal: stopping.signal };
+    await this.builds.make(app, build, newest, work);
+    await this.pruneBuilds(app, image);
+    return { message: `Built ${tag}.` };
+  }
+
+  private remember(
+    app: string,
+    id: string,
+    image: string,
+    version: { tag: string; commit: string },
+  ): void {
+    const { built = [] } = this.states.read(app);
+    const at = new Date().toISOString();
+    const isOther = (one: (typeof built)[number]) => one.id !== id;
+    const own = built
+      .filter((one) => !isOther(one) && one.tag !== version.tag)
+      .slice(0, keptBuilds - 1);
+    this.states.update(app, {
+      built: [{ id, image, ...version, at }, ...own, ...built.filter(isOther)],
+    });
+  }
+
+  /** Keeps the last two, and what the app runs or can go back to. */
+  private async pruneBuilds(app: string, image: string): Promise<void> {
+    try {
+      const { built = [], images } = this.states.read(app);
+      const needed = [
+        ...built.map((one) => `${one.image}:${one.tag}`),
+        ...images,
+      ];
+      for (const tag of await this.docker.versionsOf(image)) {
+        const one = `${image}:${tag}`;
+        if (!needed.includes(one)) await this.docker.removeImage(one);
+      }
+    } catch (error) {
+      console.error(`Couldn't remove old builds of ${app}:`, error);
+    }
+  }
+
+  private markSeen(app: string, job: string, version?: string): void {
+    if (version === undefined) return;
+    this.news.delete(`${app} ${job}`);
+    const { seen = [] } = this.states.read(app);
+    this.states.update(app, {
+      seen: [{ job, version }, ...seen.filter((one) => one.job !== job)],
+    });
+  }
+
+  /** Whatever the program has said, nobody may read a password there. */
+  private saveJobLog(
+    app: string,
+    job: string,
+    { kept }: LastLines,
+    secrets: string,
+  ): void {
+    const hide = secretHider([secrets]);
+    const lines = kept.map((line) => ({ ...line, text: hide(line.text) }));
+    this.keptLogs.save(app, `job-${job}`, lines);
+  }
+
+  async findDue(): Promise<{ app: string; job: string }[]> {
+    const due: { app: string; job: string }[] = [];
+    /** Several apps can wait for the same project. */
+    const answers = new Map<string, Promise<string>>();
+    for (const app of this.states.names()) {
+      const { deployed, stopped, seen = [] } = this.states.read(app);
+      if (!deployed || stopped) continue;
+      for (const { service: job, source } of deployed.about.jobs) {
+        if (!source) continue;
+        const key = `${app} ${job}`;
+        try {
+          const now = await this.lookAt(app, deployed, job, source, answers);
+          this.lookProblems.delete(key);
+          const before = seen.find((one) => one.job === job)?.version;
+          if (now === before) continue;
+          const isFirst = before === undefined;
+          if (isFirst && !isNewFor(deployed, job, now)) {
+            this.markSeen(app, job, now);
+            continue;
+          }
+          this.news.set(key, now);
+          due.push({ app, job });
+        } catch (error) {
+          const text = this.runner.explain(app, error);
+          this.lookProblems.set(key, text);
+        }
+        this.reports.wake(app);
+      }
+    }
+    return due;
+  }
+
+  private lookAt(
+    app: string,
+    { builds = [] }: Version,
+    job: string,
+    source: Source,
+    answers: Map<string, Promise<string>>,
+  ): Promise<string> {
+    const name = builds.find(({ image }) => buildIdOf(image) === job)?.token;
+    const { secrets } = this.layout.app(app);
+    // Another app may have another token for the same repo.
+    const key = [source.repo, source.ref, name && `${app} ${name}`].join(" ");
+    const known = answers.get(key);
+    if (known) return known;
+    const answer = this.builds.look(source, { name, secrets });
+    answers.set(key, answer);
+    return answer;
+  }
+
+  async stopJob(app: string, job: string): Promise<void> {
+    requireName(app);
+    if (this.jobs.get(app)?.id === job) await this.endJob(app, "itself");
+  }
+
   /** An automation can take hours, and somebody who stops the app doesn't want to wait for it. */
-  private async endJob(app: string): Promise<void> {
+  private async endJob(app: string, by: "app" | "itself"): Promise<void> {
     const job = this.jobs.get(app);
     if (!job) return;
-    job.isEnded = true;
+    const now = this.busy.get(app);
+    job.stoppedBy = by;
+    job.stopping.abort();
     // Its container may only just be made, so one time isn't always enough.
     while (this.jobs.get(app) === job) {
       await this.docker.endRuns(app);
       await sleep(this.endingMs);
     }
-    while (this.busy.has(app)) await sleep(this.endingMs);
+    // The next one may have begun already.
+    while (this.busy.get(app) === now) await sleep(this.endingMs);
   }
 
   async logs(app: string, options: LogOptions = {}): Promise<AppLogLine[]> {
     requireName(app);
+    const { of, lines = 200 } = options;
+    const running = this.jobs.get(app);
+    if (typeof of === "object" && running?.id === of.job) {
+      const hide = secretHider([this.layout.app(app).secrets]);
+      return running.lines.kept
+        .slice(-lines)
+        .map((line) => ({ ...line, text: hide(line.text) }));
+    }
     return await readLogs(this.docker, this.keptLogs, app, options);
   }
 
@@ -574,7 +779,7 @@ class Engine implements AppEngine {
         failedAt = now.step;
         outcome = { problem: this.runner.explain(app, error) };
       }
-      const { problem, message = problem, snapshot } = outcome;
+      const { problem, message = problem, snapshot, stopped } = outcome;
       const result: AppResult = {
         ...begun,
         ...{ app, action, endedAt: new Date().toISOString() },
@@ -582,6 +787,7 @@ class Engine implements AppEngine {
         ...(message && { message: shorten(message, 1500) }),
         ...(failedAt && { step: failedAt }),
         ...(snapshot && { snapshot }),
+        ...(stopped && { stopped }),
       };
       const isKnown =
         existsSync(this.layout.app(app).state) ||
@@ -632,6 +838,7 @@ class Engine implements AppEngine {
       [dirname(nextSecrets), /\.next$/],
       [this.layout.states, /\.tmp$/],
       [this.layout.traefik, /\.tmp$/],
+      [this.layout.builds, /\.tmp$/],
     ] as const) {
       if (!existsSync(place)) continue;
       for (const name of readdirSync(place)) {
@@ -788,6 +995,39 @@ class Engine implements AppEngine {
     if (!deployed) throw new AppProblem("This app isn't on this machine.");
     return deployed;
   }
+}
+
+type RunningJob = {
+  /** The Compose service, or the id of a build. */
+  id: string;
+  lines: LastLines;
+  stopping: AbortController;
+  stoppedBy?: "app" | "itself";
+};
+
+/** What `Builds.look` answers for this version. */
+const seenName = (
+  { ref }: Source,
+  { tag, commit }: { tag: string; commit: string },
+) => (ref === newestTag ? tag : commit);
+
+/** Whether the app runs another version of a project. For anything but a build, nobody can tell. */
+function isNewFor(
+  { builds = [], services }: Version,
+  job: string,
+  newest: string,
+): boolean {
+  const build = builds.find(({ image }) => buildIdOf(image) === job);
+  if (!build) return false;
+  const tags = services
+    .map(({ image }) => readImage(image))
+    .filter(({ name }) => name === build.image)
+    .map(({ tag = "" }) => tag);
+  return !tags.some((tag) =>
+    build.source.ref === newestTag
+      ? tag === newest
+      : newest.startsWith(commitIn(tag) ?? " "),
+  );
 }
 
 const busyMachine =

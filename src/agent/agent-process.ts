@@ -208,6 +208,8 @@ export async function runAgent(
       tellFileChange: (id, diff) =>
         connection.send({ type: "file-change", id, diff }),
       tellSealed: (id, text) => connection.send({ type: "sealed", id, text }),
+      tellJobLog: (id, lines) =>
+        connection.send({ type: "job-log", id, lines }),
       tellListed: (id, listed) =>
         connection.send({ type: "listed-backups", id, listed }),
       tellEntries: (id, listed) =>
@@ -304,6 +306,7 @@ export type AgentOptions = {
     | ("report" | "testDisk" | "apps" | "own" | "backups")
     | ("downloads" | "showFile" | "tellFileChange")
     | ("tellSealed" | "tellListed" | "tellEntries" | "tellSealedBackup")
+    | "tellJobLog"
   >;
   runner: JobRunner;
   reporter: ReturnType<typeof createReporter>;

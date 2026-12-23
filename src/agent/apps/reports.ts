@@ -35,6 +35,7 @@ export type ReportsOptions = PrepareOptions & {
   snapshots: Snapshots;
   busy: ReadonlyMap<string, NonNullable<AppReport["busy"]>>;
   isMounted: (path: string) => boolean;
+  jobProblems: (app: string) => NonNullable<AppReport["jobProblems"]>;
 };
 
 /** Tells how the apps are. It never changes one. */
@@ -217,7 +218,8 @@ export class Reports {
     containers: Container[] | undefined,
     git: InGit | undefined,
   ): Promise<AppReport | undefined> {
-    const { deployed, stopped, change, history, data } = state;
+    const { deployed, stopped, change, history, data, built = [] } = state;
+    const jobProblems = this.options.jobProblems(app);
     const folder = git?.folders.get(app);
     // It was removed here and in Git.
     if (!deployed && !folder) return undefined;
@@ -260,6 +262,15 @@ export class Reports {
         data: { bytes: data.bytes, measuredAt: data.measuredAt },
       }),
       history,
+      ...(deployed?.builds && {
+        built: deployed.builds.flatMap(({ image }) => {
+          const newest = built.find((one) => one.image === image);
+          if (!newest) return [];
+          const { tag, commit, at } = newest;
+          return [{ image, tag, commit, at }];
+        }),
+      }),
+      ...(deployed && jobProblems.length > 0 && { jobProblems }),
     };
   }
 

@@ -24,6 +24,7 @@ import {
 } from "./prepare.ts";
 import { hideSecrets } from "./secrets.ts";
 import type { Version } from "./state.ts";
+import type { Builds } from "./builds.ts";
 import { AppProblem } from "./types.ts";
 import type { Volumes } from "./volumes.ts";
 
@@ -39,6 +40,7 @@ export type RunnerOptions = {
   variables: Record<string, string>;
   isMounted: (path: string) => boolean;
   leastFreeBytes: number;
+  builds: Builds;
   /** Called between the parts of a change. */
   atPoint: (name: string) => Promise<void>;
 };
@@ -56,7 +58,7 @@ export class Runner {
     const { docker, traefik, timing, atPoint } = this.options;
     step("Starting the app");
     try {
-      await this.start(app, version);
+      await this.start(app, version, step);
     } catch (error) {
       // Compose only says that something didn't start. The containers say why.
       const containers = await docker.containers(app).catch(() => []);
@@ -73,12 +75,24 @@ export class Runner {
   }
 
   /** Only while the app doesn't run, or it could change its folders after somebody has looked at them. */
-  async start(app: string, version: Version): Promise<void> {
+  async start(app: string, version: Version, step?: Step): Promise<void> {
     const { docker, atPoint } = this.options;
+    await this.ensureImages(app, version, step);
     await this.ensureNetwork();
     await this.prepareFolders(app, version);
     await atPoint("starting");
     await docker.up(this.project(app));
+  }
+
+  /** Somebody may have removed what was built here, and no registry has it. */
+  private async ensureImages(
+    app: string,
+    { builds = [], services }: Version,
+    step: Step = () => {},
+  ): Promise<void> {
+    const images = services.map(({ image }) => image);
+    const { secrets } = this.options.layout.app(app);
+    await this.options.builds.ensure(app, builds, images, { secrets, step });
   }
 
   private async prepareFolders(app: string, version: Version): Promise<void> {
@@ -141,6 +155,7 @@ export class Runner {
     timeoutMs: number,
   ): Promise<number> {
     const { docker } = this.options;
+    await this.ensureImages(app, version);
     await this.ensureNetwork();
     await this.prepareFolders(app, version);
     return await docker.runOnce(this.project(app), service, onLine, timeoutMs);

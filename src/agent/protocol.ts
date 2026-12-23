@@ -192,6 +192,12 @@ const requests = {
     seen: id,
   }),
   "run-job": object({ kind: oneOf("run-job"), app: appName, job: service }),
+  /** Ends it early. It succeeds when it's over. */
+  "stop-job": object({ kind: oneOf("stop-job"), app: appName, job: service }),
+  /** What the run of now has said, or else the last one. Answered with `job-log`. */
+  "read-job-log": object({
+    ...{ kind: oneOf("read-job-log"), app: appName, job: service },
+  }),
 
   /** Makes the machine what its machine.toml on the main branch says. */
   "apply-machine": object({
@@ -487,6 +493,11 @@ const action = oneOf(
   ...(["deploy", "start", "stop", "restart", "remove", "undo"] as const),
   ...(["restore", "job"] as const),
 );
+/** The den writes these into Git. */
+const localImage = text(100, /^local(\/[a-z0-9-]+){1,2}$/);
+const imageTag = text(128, /^\w[\w.-]*$/);
+const sourceFields = { repo: webAddress, ref: text(200) };
+const source = object(sourceFields);
 const appResult = object({
   id,
   app: appName,
@@ -498,6 +509,7 @@ const appResult = object({
   step: optional(text(300)),
   commit: optional(commit),
   job: optional(service),
+  stopped: optional(oneOfTrue),
   snapshot: optional(id),
 });
 const appReport = object({
@@ -510,7 +522,15 @@ const appReport = object({
     links: list(object({ label: text(300), url: webAddress })),
     updates: oneOf("ask", "auto"),
     jobs: list(
-      object({ name: text(300), service, schedule: optional(text(300)) }),
+      object({
+        name: text(300),
+        service,
+        schedule: optional(text(300)),
+        /** It runs when this repo has a new version. */
+        source: optional(source),
+        /** Set for one that builds an image. */
+        builds: optional(object({ image: localImage, ...sourceFields })),
+      }),
     ),
   }),
   state: oneOf(
@@ -572,6 +592,11 @@ const appReport = object({
   ),
   data: optional(object({ bytes, measuredAt: date })),
   history: list(appResult),
+  /** The newest version of each image that was built there. */
+  built: optional(
+    list(object({ image: localImage, tag: imageTag, commit, at: date }), 100),
+  ),
+  jobProblems: optional(list(object({ job: service, text: sentences }), 100)),
 });
 /** What the engine says about one app, as it travels. */
 export type ReportedApp = ReturnType<typeof appReport>;
@@ -722,6 +747,8 @@ const agentMessages = {
     id,
     problem: optional(words),
   }),
+  /** The last lines, without any secret. */
+  "job-log": object({ type: oneOf("job-log"), id, lines: list(logLine, 5000) }),
   /** The whole `secrets.env` of the app with the new values. The den knows where that is. */
   sealed: object({ type: oneOf("sealed"), id, text: exactly(200_000) }),
   /** What the apps that run need now. */

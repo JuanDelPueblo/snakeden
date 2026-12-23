@@ -14,6 +14,7 @@ import type {
 } from "../docker/types.ts";
 import type { Step } from "../system.ts";
 import { checkConflicts, checkProject } from "./check-project.ts";
+import type { Builds } from "./builds.ts";
 import type { ConfigRepo } from "./config-repo.ts";
 import { type AppPaths, envFile, type Layout } from "./layout.ts";
 import type { Traefik } from "./health.ts";
@@ -33,6 +34,7 @@ export type PrepareOptions = {
   /** What every Compose file can use, besides the folders of the app. */
   variables: Record<string, string>;
   leastFreeBytes: number;
+  builds: Builds;
 };
 
 /** Reads what the files of an app say, at a commit. */
@@ -95,8 +97,11 @@ export async function prepare(
   const resolved = await docker.resolve(project);
   checkProject(resolved, layout, paths, plan.folders);
   checkConflicts(resolved, await docker.names());
-  step("Downloading images");
   const references = resolved.services.flatMap(({ image }) => image ?? []);
+  await options.builds.ensure(app, plan.builds, references, {
+    ...{ secrets: paths.nextSecrets, step },
+  });
+  step("Downloading images");
   await signIn(options, references, commit);
   await docker.pull(project);
   const images = await imagesOf(docker, resolved);
@@ -115,6 +120,7 @@ export async function prepare(
       uses: usesOf(folder, paths, resolved, images),
     })),
     ...(plan.owner && { owner: plan.owner }),
+    ...(plan.builds.length > 0 && { builds: plan.builds }),
     isTraefik: resolved.services.some(({ ports }) =>
       ports.some(({ port }) => port === options.traefik.port),
     ),

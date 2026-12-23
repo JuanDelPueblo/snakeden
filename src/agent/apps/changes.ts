@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import type { Docker } from "../docker/types.ts";
 import type { Step } from "../system.ts";
+import type { Builds } from "./builds.ts";
 import type { ConfigRepo } from "./config-repo.ts";
 import { isRunning, isStoppedByHand } from "./health.ts";
 import type { Layout } from "./layout.ts";
@@ -19,6 +20,8 @@ export type Outcome = {
   step?: string;
   message?: string;
   snapshot?: string;
+  /** Somebody has ended it early. */
+  stopped?: true;
 };
 
 export type ChangesOptions = {
@@ -29,6 +32,7 @@ export type ChangesOptions = {
   volumes: Volumes;
   snapshots: Snapshots;
   runner: Runner;
+  builds: Builds;
   keep: { count: number; days: number };
   /** Called between the parts of a change. */
   atPoint: (name: string) => Promise<void>;
@@ -129,10 +133,12 @@ export class Changes {
     }
     await volumes.sync(layout.root);
     await this.tidy(app, undefined);
+    await this.forgetBuilds(app);
     return {
       state: {
         ...{ change: undefined, deployed: undefined, stopped: undefined },
         ...{ down: undefined, data: undefined },
+        ...{ built: undefined, seen: undefined },
       },
       ...(keepDataIn && { message: `Its data is in ${keepDataIn} now.` }),
     };
@@ -295,6 +301,18 @@ export class Changes {
     };
   }
 
+  private async forgetBuilds(app: string): Promise<void> {
+    const { docker, states, builds } = this.options;
+    try {
+      for (const { image, tag } of states.read(app).built ?? []) {
+        await docker.removeImage(`${image}:${tag}`);
+      }
+      await builds.forget(app);
+    } catch (error) {
+      console.error(`Couldn't remove what was built for ${app}:`, error);
+    }
+  }
+
   /** Removes what nobody needs any more. When that fails, the change has still worked. */
   private async tidy(app: string, version: Version | undefined): Promise<void> {
     const { docker, repo, states, snapshots, keep } = this.options;
@@ -307,7 +325,10 @@ export class Changes {
         .names()
         .filter((name) => name !== app)
         .flatMap((name) => states.read(name).images);
-      const needed = new Set([...own, ...others]);
+      const built = (states.read(app).built ?? []).map(
+        ({ image, tag }) => `${image}:${tag}`,
+      );
+      const needed = new Set([...own, ...others, ...(version ? built : [])]);
       for (const image of states.read(app).images) {
         if (!needed.has(image)) await docker.removeImage(image);
       }

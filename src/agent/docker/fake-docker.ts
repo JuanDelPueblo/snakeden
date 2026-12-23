@@ -10,6 +10,7 @@ import { YAML } from "bun";
 import { readProject } from "./compose.ts";
 import { readEnv } from "./env-file.ts";
 import {
+  type BuildOptions,
   type Container,
   type ContainerName,
   type Docker,
@@ -36,6 +37,8 @@ export class FakeDocker implements Docker {
   readonly others: ContainerName[] = [];
   /** By image. */
   readonly facts = new Map<string, Image>();
+  /** Images that were built from code that doesn't work. */
+  readonly crashing = new Set<string>();
   /** Files that an image has, by its name and the folder. */
   readonly contents = new Map<string, Record<string, string>>();
   /** The exit codes of automations, by service. */
@@ -72,6 +75,36 @@ export class FakeDocker implements Docker {
     )) {
       writeFileSync(join(folder, name), text);
     }
+  }
+
+  async build({
+    image,
+    context,
+    dockerfile,
+    secrets,
+    onLine,
+    signal,
+  }: BuildOptions) {
+    this.calls.push(`build ${image}`);
+    onLine(`#1 building ${readFileSync(dockerfile, "utf8").trim()}`);
+    for (const file of Object.values(secrets)) {
+      onLine(`with ${readFileSync(file, "utf8")}`);
+    }
+    while (existsSync(join(context, "endless"))) {
+      if (signal.aborted) throw new Error("docker was stopped.");
+      await Bun.sleep(5);
+    }
+    if (existsSync(join(context, "broken"))) {
+      throw new DockerError("failed to solve: exit code: 1");
+    }
+    if (existsSync(join(context, "crashes"))) this.crashing.add(image);
+    this.images.add(image);
+  }
+
+  async versionsOf(image: string) {
+    return [...this.images]
+      .filter((one) => one.startsWith(`${image}:`))
+      .map((one) => one.slice(image.length + 1));
   }
 
   async removeImage(reference: string): Promise<void> {
@@ -196,7 +229,7 @@ export class FakeDocker implements Docker {
       now.push({
         ...{ id: `${++this.number}`, name: `${project.name}-${name}-1` },
         ...{ project: project.name, service: name, isOneOff: false, image },
-        ...behaviourOf(behaviour),
+        ...behaviourOf(this.crashing.has(image) ? "-crashes" : behaviour),
         hasFailed: false,
         comesBack: restart !== "no",
         startedAt: new Date(0).toISOString(),
