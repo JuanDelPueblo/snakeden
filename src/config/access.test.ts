@@ -150,6 +150,27 @@ test.each([
   }
 });
 
+test("the middleware of Traefik for Tailscale is used, and none of another app", () => {
+  const ranges = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"];
+  const shared: AccessContext = {
+    ...context,
+    middlewares: [
+      ...context.middlewares,
+      { name: "films-tailscale", kind: "ipAllowList", ranges },
+      { name: "tailnet-only", kind: "ipAllowList", ranges, isShared: true },
+    ],
+  };
+  const text = withAccess(plain, "tailscale", shared)!;
+  expect(text).toBe(
+    plain.replace(
+      "# people know it\n",
+      "# people know it\n      middlewares: [tailnet-only]\n",
+    ),
+  );
+  expect(accessOf(text, shared)).toBe("tailscale");
+  expect(withAccess(text, "everyone", shared)).toBe(plain);
+});
+
 test("without a web address there's nothing to choose", () => {
   expect(accessOf("http: { middlewares: {} }", context)).toBeUndefined();
   expect(accessOf("http: [", context)).toBeUndefined();

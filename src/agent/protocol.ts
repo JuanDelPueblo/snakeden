@@ -631,6 +631,8 @@ const ownState = object({
       /** How many names of apps it gets from here, and which of them it doesn't know. */
       names: whole(),
       missing: list(text(253), 50),
+      /** Machines whose addresses only open over Tailscale, so that they have no names here. */
+      closed: optional(list(text(100), 50)),
       problem: optional(words),
       /** This machine asks it too, so it could never repair it. */
       asksItself: optional(oneOfTrue),

@@ -2,6 +2,7 @@ import type { AccessContext, LoginApp } from "./access.ts";
 import { accessOf } from "./access.ts";
 import { type App, traefikFile } from "./app.ts";
 import type { MachineFolder } from "./check-repo.ts";
+import { readImage } from "./image.ts";
 import { identify } from "./identity.ts";
 
 /** What some apps of a machine do for the others: a login in front of them, and their names at home. */
@@ -30,15 +31,31 @@ export function accessContext(apps: App[], app: string): AccessContext {
   return {
     app,
     ...(login && { login }),
+    ...(isClosedAtHome(apps) && { isClosed: true }),
     middlewares: apps
       .filter(({ id }) => id !== app)
-      .flatMap(({ traefik }) => traefik?.middlewares ?? [])
-      .filter(({ protocol }) => protocol === "http")
-      .map(({ name, kind, ranges }) => ({
-        ...{ name, kind },
-        ...(ranges && { ranges }),
-      })),
+      .flatMap((one) =>
+        (one.traefik?.middlewares ?? [])
+          .filter(({ protocol }) => protocol === "http")
+          .map(({ name, kind, ranges }) => ({
+            ...{ name, kind },
+            ...(ranges && { ranges }),
+            ...(isTraefik(one) && { isShared: true as const }),
+          })),
+      ),
   };
+}
+
+export const isTraefik = ({ compose }: App) =>
+  compose?.services.some(
+    ({ image }) =>
+      image && readImage(image).name.split("/").at(-1) === "traefik",
+  ) ?? false;
+
+/** Whether the firewall keeps everybody but Tailscale away from the Traefik of a machine. */
+export function isClosedAtHome(apps: App[]): boolean {
+  const all = apps.filter(isTraefik);
+  return all.length > 0 && all.every(({ settings }) => settings.isClosed);
 }
 
 const isPlainName = (host: string) =>

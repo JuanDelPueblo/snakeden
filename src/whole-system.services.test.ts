@@ -53,7 +53,11 @@ dns = ["192.0.2.1"]
   hosts = join(system.agentFolder, "apps/pihole/hosts");
   await system.join();
   system.startAgent();
-  await system.until(system.app("wiki"), "the first app");
+  await system.until(
+    // The change of the machine, and the three apps.
+    ({ configSources: [one] }) => one?.changes.length === 4,
+    "all changes in Git",
+  );
   const done = await system.change(
     "/api/config/apply",
     await system.applyAll(),

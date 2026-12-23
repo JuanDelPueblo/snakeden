@@ -46,8 +46,15 @@ export type AccessContext = {
   app: string;
   /** The app that puts a login in front of others. */
   login?: LoginApp;
+  /** Traefik itself lets in only Tailscale, whatever the file of the app says. */
+  isClosed?: true;
   /** What each middleware does that isn't in the file itself. */
-  middlewares: Pick<Middleware, "name" | "kind" | "ranges">[];
+  middlewares: OtherMiddleware[];
+};
+
+type OtherMiddleware = Pick<Middleware, "name" | "kind" | "ranges"> & {
+  /** It's from Traefik itself, so it stays when another app goes. */
+  isShared?: true;
 };
 
 export type LoginApp = {
@@ -71,7 +78,13 @@ const harmless = new Set([
   "stripPrefixRegex",
 ]);
 
-const tailscaleName = (app: string) => `${app}-tailscale`;
+/** One that all apps share, or a new one for this app. */
+const tailscaleName = ({ app, middlewares }: AccessContext) =>
+  middlewares.find((one) => one.isShared && isTailscale(one))?.name ??
+  `${app}-tailscale`;
+const isTailscale = ({ ranges = [] }: Pick<Middleware, "ranges">) =>
+  ranges.length > 0 && ranges.every((one) => tailscaleRanges.includes(one));
+
 /** Traefik takes the names of its files with and without the end. */
 const plainName = (name: string) => name.replace(/@file$/, "");
 
@@ -90,11 +103,9 @@ function guards(
   return (full) => {
     const name = plainName(full);
     if (name === login?.middleware) return "login";
-    const { kind = "", ranges = [] } = known.get(name) ?? {};
-    const isTailscale =
-      ranges.length > 0 && ranges.every((one) => tailscaleRanges.includes(one));
-    if (isTailscale) return "tailscale";
-    return harmless.has(kind) ? "nobody" : undefined;
+    const found = known.get(name);
+    if (found && isTailscale(found)) return "tailscale";
+    return harmless.has(found?.kind ?? "") ? "nobody" : undefined;
   };
 }
 
@@ -148,9 +159,10 @@ export function withAccess(
   const now = accessOf(text, context);
   if (now === undefined || now === "by-hand") return undefined;
   if (now === access) return text;
-  const { app, login } = context;
+  const { login, middlewares } = context;
   if (access === "login" && !login) return undefined;
-  const own = tailscaleName(app);
+  const own = tailscaleName(context);
+  const isShared = middlewares.some(({ name }) => name === own);
   const added =
     access === "login"
       ? login!.middleware
@@ -161,7 +173,7 @@ export function withAccess(
   const guardOf = guards(text, context);
   const isGuard = (name: string) => guardOf(name) !== "nobody";
   // A definition with this name does something else, and other files can use it.
-  if (added === own && own in definitions) return undefined;
+  if (added === own && !isShared && own in definitions) return undefined;
 
   const wanted = structuredClone(dataOf(text));
   const http = asData(wanted.http);
@@ -178,13 +190,16 @@ export function withAccess(
   }
   const rest = { ...definitions };
   delete rest[own];
-  if (added === own) {
+  if (added === own && !isShared) {
     rest[own] = { ipAllowList: { sourceRange: tailscaleRanges } };
   }
   if (Object.keys(rest).length > 0) http.middlewares = rest;
   else delete http.middlewares;
 
-  const written = writeAccess(text, { added, own, isGuard });
+  const written = writeAccess(text, {
+    ...{ added, isGuard, own },
+    isDefined: added === own && !isShared,
+  });
   return written !== undefined && isSame(dataOf(written), wanted)
     ? written
     : undefined;
@@ -211,6 +226,8 @@ function writeAccess(
   change: {
     added: string | undefined;
     own: string;
+    /** The file needs the middleware for Tailscale too. */
+    isDefined: boolean;
     isGuard: (name: string) => boolean;
   },
 ): string | undefined {
@@ -230,10 +247,10 @@ function writeAccess(
     if (!splice) return undefined;
     splices.push(...splice);
   }
-  const { added, own } = change;
+  const { own, isDefined } = change;
   const definitions = pairOf(http, "middlewares");
   const list = definitions?.value;
-  if (added === own) {
+  if (isDefined) {
     const lines = (indent: string) => [
       `${indent}${own}:`,
       `${indent}  ipAllowList:`,

@@ -54,6 +54,8 @@ export type HomeDns = {
   names: number;
   /** Those that it doesn't know, although it should. */
   missing: string[];
+  /** Machines whose addresses only open over Tailscale, by their id. Pi-hole doesn't get their names. */
+  closed?: string[];
   /** Why it can't get them. */
   problem?: string;
   /** The machine asks its own app for names, so it couldn't repair it. */

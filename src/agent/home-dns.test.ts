@@ -176,7 +176,7 @@ test("a machine has its names only when it's in the same network", () => {
     ["photos.example.com", "192.0.2.20"],
     ["films.example.com", "192.0.2.10"],
   ];
-  expect([...homeNames(files, own)].sort()).toEqual(expected.sort());
+  expect([...homeNames(files, own).names].sort()).toEqual(expected.sort());
 
   // From the network at home, nobody gets into one that is only for Tailscale.
   const only = `  middlewares:
@@ -186,7 +186,22 @@ test("a machine has its names only when it's in the same network", () => {
     "home/films/traefik.yaml",
     web("films.example.com", ", middlewares: [films-tailscale]") + only,
   );
-  expect([...homeNames(files, own).keys()]).toEqual(["photos.example.com"]);
+  expect([...homeNames(files, own).names.keys()]).toEqual([
+    "photos.example.com",
+  ]);
+
+  // The same goes for a whole machine whose firewall keeps Traefik closed.
+  files.set(
+    "attic/traefik/compose.yaml",
+    'services: { traefik: { image: "traefik:v3.8.3", ports: ["443:443"] } }\n',
+  );
+  files.set("attic/traefik/app.toml", "ports = []\n");
+  expect(homeNames(files, own)).toEqual({
+    names: new Map(),
+    closed: ["attic"],
+  });
+  files.set("attic/traefik/app.toml", 'ports = ["443/tcp"]\n');
+  expect(homeNames(files, own).names.size).toBe(1);
 });
 
 test("blocking can be paused for five minutes", async () => {

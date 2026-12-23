@@ -62,6 +62,8 @@ export type InstallSite = {
   pools: string[];
   /** The app that can ask for a login first, at addresses below its domain. */
   login?: { name: string; domain: string };
+  /** Traefik lets in only Tailscale, whatever an app chooses. */
+  isClosed?: true;
   /** The address of the machine at home. */
   lan?: string;
 };

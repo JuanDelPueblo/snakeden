@@ -558,6 +558,7 @@ function Questions({
               value={fields.access}
               login={site.login?.name}
               clients={template?.loginHint}
+              isClosed={site.isClosed}
               mistake={mistakeAt("access")}
               onChange={(access) => onChange({ access })}
             />

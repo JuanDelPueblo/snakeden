@@ -1,7 +1,7 @@
 import { machineFile, readRepo } from "../config/check-repo.ts";
 import { composeFile, settingsFile, traefikFile } from "../config/app.ts";
 import type { Files } from "../config/files.ts";
-import { namesAtHome } from "../config/services.ts";
+import { isClosedAtHome, namesAtHome } from "../config/services.ts";
 import { layoutOf } from "./apps/layout.ts";
 import { networkOf } from "./machine/addresses.ts";
 import type { Run } from "./run.ts";
@@ -49,7 +49,8 @@ export async function readConfigFiles(
 
 /**
  * Where each app at home is, by its name: the address of its machine in this network. A machine
- * elsewhere, or one without a fixed address, has none of them.
+ * elsewhere, or one without a fixed address, has none of them. `closed` has the machines whose addresses
+ * open only over Tailscale, so that their names must not lead to the network at home.
  */
 export function homeNames(
   files: Files,
@@ -57,17 +58,22 @@ export function homeNames(
     machine: string;
     /** With the size of the network. */ address: string;
   },
-): Map<string, string> {
+): { names: Map<string, string>; closed: string[] } {
   const home = networkOf(own.address);
   const names = new Map<string, string>();
+  const closed: string[] = [];
   for (const one of readRepo(files).machines) {
     const address =
       one.machine.network?.address ??
       (one.id === own.machine ? own.address : undefined);
     if (!address || networkOf(address) !== home) continue;
+    if (isClosedAtHome(one.apps)) {
+      closed.push(one.id);
+      continue;
+    }
     for (const name of namesAtHome(one)) {
       names.set(name, address.split("/")[0]!);
     }
   }
-  return names;
+  return { names, closed };
 }

@@ -24,7 +24,6 @@ import {
   readYaml,
 } from "../../../config/data.ts";
 import { type Files, isName } from "../../../config/files.ts";
-import { readImage } from "../../../config/image.ts";
 import { identify } from "../../../config/identity.ts";
 import { portText } from "../../../config/ports.ts";
 import { readSopsRules, recipientsFor } from "../../../config/sops.ts";
@@ -34,7 +33,12 @@ import {
   withAccess,
 } from "../../../config/access.ts";
 import { readAppSettings } from "../../../config/app-settings.ts";
-import { accessContext, loginOf } from "../../../config/services.ts";
+import {
+  accessContext,
+  isClosedAtHome,
+  isTraefik,
+  loginOf,
+} from "../../../config/services.ts";
 import { exposeOwn } from "./expose.ts";
 import {
   type AnswerMistake,
@@ -92,12 +96,6 @@ const hostsOf = (apps: App[]) => [
   ),
 ];
 
-const isTraefik = ({ compose }: App) =>
-  compose?.services.some(
-    ({ image }) =>
-      image && readImage(image).name.split("/").at(-1) === "traefik",
-  ) ?? false;
-
 /** What the form has to know about a machine before anything is typed. */
 export function siteOf({
   machine,
@@ -137,6 +135,7 @@ export function siteOf({
     ...(login?.domain && {
       login: { name: login.name, domain: login.domain },
     }),
+    ...(own && isClosedAtHome(own.apps) && { isClosed: true }),
     ...(address && { lan: address.split("/")[0]! }),
   };
 }

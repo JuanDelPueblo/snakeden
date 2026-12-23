@@ -122,9 +122,9 @@ export class HomeDns {
     const toml = files.get(`${machine}/machine.toml`) ?? "";
     const address =
       readMachine(toml, () => {}).network?.address ?? (await this.addressNow());
-    const names = address
+    const { names, closed } = address
       ? homeNames(files, { machine, address })
-      : new Map<string, string>();
+      : { names: new Map<string, string>(), closed: [] };
     const problem = address
       ? await this.write(app, names)
       : "Nobody knows the address of this machine at home. Write it into [network] in machine.toml.";
@@ -142,6 +142,7 @@ export class HomeDns {
       ...{ app: app.id, name: identify(app).name },
       answers: !isSilent,
       ...{ names: names.size, missing: missing.slice(0, 50) },
+      ...(closed.length > 0 && { closed: closed.slice(0, 50) }),
       ...(problem && { problem }),
       ...(this.asksItself(place) && { asksItself: true }),
       ...blocking,

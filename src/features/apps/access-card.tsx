@@ -6,13 +6,14 @@ import {
   withAccess,
 } from "@/config/access.ts";
 import { joinNames } from "@/web/apps.ts";
+import { Fact, Facts } from "@/web/components/facts.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import type { AccessInfo } from "./access.ts";
 import { AccessField } from "./access-field.tsx";
 import type { Draft } from "./draft.ts";
 
-const title = "Who can open it";
+const title = "Access";
 
 /** Shows what traefik.yaml says about it in words, and changes only that in the file. */
 export function AccessCard({
@@ -39,8 +40,10 @@ export function AccessCard({
   if (isLocked) {
     return (
       <SectionCard title={title}>
-        <p className="font-medium">{accessLabels[access]}</p>
-        <p className="text-muted-foreground">
+        <Facts>
+          <Fact name="Who can open it">{accessLabels[access]}</Fact>
+        </Facts>
+        <p className="mt-3 text-muted-foreground">
           {access === "by-hand"
             ? accessHints()[access]
             : "Change it in its traefik.yaml. It can't be changed here."}
@@ -57,6 +60,7 @@ export function AccessCard({
           value={access}
           login={canLogIn ? login?.name : undefined}
           clients={clients}
+          isClosed={context.isClosed}
           onChange={(next) => {
             const changed = withAccess(text, next, context);
             if (changed === undefined) return;

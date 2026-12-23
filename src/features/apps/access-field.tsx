@@ -9,6 +9,7 @@ export function AccessField({
   value,
   login,
   clients,
+  isClosed,
   mistake,
   onChange,
 }: {
@@ -17,6 +18,8 @@ export function AccessField({
   login?: string;
   /** What wouldn't work behind a login. */
   clients?: string;
+  /** Traefik lets in only Tailscale anyway. */
+  isClosed?: boolean;
   mistake?: string;
   onChange: (value: Chosen) => void;
 }) {
@@ -33,6 +36,12 @@ export function AccessField({
           .filter((one) => one !== "login" || login || value === "login")
           .map((one) => ({ value: one, label: accessLabels[one] }))}
       />
+      {value !== "tailscale" && isClosed && (
+        <ProblemNote level="info">
+          Traefik on this machine lets in only your Tailscale network, so nobody
+          else gets there. Its app.toml says how to change that.
+        </ProblemNote>
+      )}
       {value === "login" && clients && <ProblemNote>{clients}</ProblemNote>}
     </div>
   );

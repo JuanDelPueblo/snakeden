@@ -9,6 +9,7 @@ import { SectionCard } from "@/web/components/section-card.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
+import { useDen } from "@/web/live.ts";
 import { appPath } from "@/web/paths.ts";
 
 const mostShown = 3;
@@ -27,6 +28,9 @@ export function DnsCard({
   const { appId, name, answers, blocks } = dns;
   const pause = useAction("/api/machines/dns/pause");
   const isPaused = blocks === false;
+  const machines = useDen("machines");
+  const nameOf = (one: string) =>
+    machines?.find(({ id }) => id === one)?.name ?? one;
   return (
     <SectionCard title="DNS at home" description={seen}>
       <div className="flex flex-col gap-4">
@@ -67,6 +71,16 @@ export function DnsCard({
                 : []),
             ])}{" "}
             can't be opened at home. If that stays, restart {name}.
+          </ProblemNote>
+        )}
+        {dns.closed && (
+          <ProblemNote
+            level="info"
+            title={`${name} leaves out the apps on ${joinNames(dns.closed.map(nameOf))}`}
+          >
+            Traefik there lets in only your Tailscale network. To open those
+            apps at home without Tailscale, open its ports 80/tcp and 443/tcp in
+            its app.toml.
           </ProblemNote>
         )}
         {dns.asksItself && (
