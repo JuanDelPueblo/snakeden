@@ -13,6 +13,10 @@ const plates = {
   lg: "dark:bg-foreground/85 dark:p-1.5",
 };
 
+/** The same plate for each, so that wide, small and round pictures all stand in one line. */
+const frame =
+  "grid size-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-muted";
+
 /** What is known about each picture, by its address. "closed" is one whose site lets nobody look. */
 const looks = new Map<string, "dark" | "fine" | "closed">();
 
@@ -24,11 +28,14 @@ export function AppIcon({
   name,
   src,
   size = "md",
+  framed = false,
   className,
 }: {
   name: string;
   src?: string;
   size?: keyof typeof sizes;
+  /** Puts it on a plate, where pictures stand below and next to each other. It has a size of its own then. */
+  framed?: boolean;
   className?: string;
 }) {
   const [broken, setBroken] = useState<string>();
@@ -38,11 +45,13 @@ export function AppIcon({
     if (connected) setBroken(undefined);
   }, [connected]);
   const [, draw] = useReducer((count: number) => count + 1, 0);
-  const box = cn("shrink-0", sizes[size], className);
+  const box = framed
+    ? "size-8"
+    : cn("shrink-0", sizes[size], className);
   if (src && src !== broken) {
     const look = looks.get(src);
     const isClosed = look === "closed";
-    return (
+    const picture = (
       <img
         key={isClosed ? "closed" : "open"}
         src={src}
@@ -68,19 +77,31 @@ export function AppIcon({
         }}
         className={cn(
           "object-contain",
-          look === "dark" && plates[size],
+          look === "dark" && !framed && plates[size],
           // A thin light edge has to do where nobody can tell.
           isClosed && "dark:[filter:drop-shadow(0_0_1px_rgb(255_255_255/0.7))]",
           box,
         )}
       />
     );
+    if (!framed) return picture;
+    return (
+      <span
+        className={cn(
+          frame,
+          look === "dark" && "dark:bg-foreground/85",
+          className,
+        )}
+      >
+        {picture}
+      </span>
+    );
   }
   return (
     <span
       aria-hidden
       className={cn(
-        box,
+        framed ? cn(frame, "text-base", className) : box,
         "grid place-items-center bg-accent font-semibold text-accent-foreground",
       )}
     >
