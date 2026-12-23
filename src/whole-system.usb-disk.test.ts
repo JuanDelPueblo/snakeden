@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { sh } from "./agent/backups/test-lab.ts";
+import { password, sh } from "./agent/backups/test-lab.ts";
 import type { Backup, BackupTarget, DenState } from "./core/types.ts";
 import {
   breakEntry,
@@ -37,7 +37,6 @@ import { machineId, wholeSystem, type WholeSystem } from "./whole-system.ts";
 const monitor = process.env.USB_MONITOR;
 /** The folder of a pool that is backed up too. */
 const photos = process.env.USB_FOLDER ?? "";
-const password = "abcd-efgh-jkmn-pqrs-tuvw-xyz2-3456";
 const place = "/run/snakeden/disk";
 const target = `${machineId}/Films`;
 const compose = `services:
