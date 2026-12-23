@@ -1,0 +1,353 @@
+import {
+  type App,
+  composeFile,
+  readApp,
+  secretsFile,
+  traefikFile,
+} from "./app.ts";
+import { checkReadApp, checkRecipients, collide } from "./check-app.ts";
+import { sharedNamesOf, sharedNetwork } from "./compose.ts";
+import { type Files, filesIn, foldersIn, isName, nameRule } from "./files.ts";
+import { type Machine, readMachine, secretsOf } from "./machine.ts";
+import { overlaps, portText } from "./ports.ts";
+import { type Problem, reportTo } from "./problem.ts";
+import {
+  isRecipient,
+  readEncryptedValues,
+  readSopsRules,
+  recipientsFor,
+  type SopsRules,
+} from "./sops.ts";
+
+export const machineFile = "machine.toml";
+const sopsFile = ".sops.yaml";
+
+export type MachineFolder = {
+  /** The name of the folder, and the id of the machine in the den. */
+  id: string;
+  machine: Machine;
+  apps: App[];
+};
+
+/** Reads all machines and apps. The problems are only about files that can't be read. */
+export function readRepo(files: Files): {
+  machines: MachineFolder[];
+  problems: Problem[];
+} {
+  const problems: Problem[] = [];
+  const machines = foldersIn(files)
+    .filter((id) => files.has(`${id}/${machineFile}`))
+    .map((id) => {
+      const inside = filesIn(files, id);
+      const apps = foldersIn(inside)
+        .filter((app) => inside.has(`${app}/${composeFile}`))
+        .map((name) => {
+          const read = readApp(`${id}/${name}`, filesIn(inside, name));
+          problems.push(...read.problems);
+          return read.app;
+        });
+      const file = `${id}/${machineFile}`;
+      const machine = readMachine(
+        inside.get(machineFile)!,
+        reportTo(problems, file),
+      );
+      return { id, machine, apps };
+    });
+  return { machines, problems };
+}
+
+/** Checks every machine and app, and what only shows when they are compared with each other. */
+export function checkRepo(
+  files: Files,
+  { secretsCanWait = false }: { secretsCanWait?: boolean } = {},
+): Problem[] {
+  const { machines, problems } = readRepo(files);
+  const reportIn = (file: string) => reportTo(problems, file);
+  if (machines.length === 0) {
+    reportIn(".")(
+      `There is no machine here. Make a folder with the name of the machine, and a file ${machineFile} in it. It may be empty.`,
+    );
+  }
+  checkFolders(files, reportIn);
+  const rules = checkRules(files, machines, secretsCanWait, reportIn);
+
+  for (const { id, machine, apps } of machines) {
+    if (!isName(id)) {
+      reportIn(`${id}/${machineFile}`)(
+        `"${id}" can't be the name of a machine. ${nameRule}`,
+      );
+    }
+    const keys = (file: string) => rules && recipientsFor(rules, file);
+    for (const app of apps) {
+      problems.push(
+        ...checkReadApp(app, {
+          mayUseDocker: machine.dockerSocket.includes(app.id),
+          recipients: keys(`${app.folder}/${secretsFile}`),
+          secretsCanWait,
+        }),
+      );
+    }
+    for (const name of machine.dockerSocket) {
+      if (apps.some((app) => app.id === name)) continue;
+      reportIn(`${id}/${machineFile}`)(
+        `docker_socket names ${name}, but there is no such app. Remove it.`,
+      );
+    }
+    checkMachineSecrets(
+      files,
+      { id, machine, apps },
+      keys,
+      secretsCanWait,
+      reportIn,
+    );
+    checkPortsTogether(machine, apps, reportIn);
+    checkNamesTogether(apps, reportIn);
+    checkRoutersTogether(apps, reportIn);
+  }
+  return sortProblems(problems);
+}
+
+type ReportIn = (file: string) => ReturnType<typeof reportTo>;
+
+/** Folders that look like an app or a machine, but wouldn't count as one. */
+function checkFolders(files: Files, reportIn: ReportIn) {
+  for (const top of foldersIn(files)) {
+    const inside = filesIn(files, top);
+    const isMachine = inside.has(machineFile);
+    if (!isMachine) {
+      if (
+        foldersIn(inside).some((one) => inside.has(`${one}/${composeFile}`))
+      ) {
+        reportIn(top)(
+          `This folder has apps, but no ${machineFile}. Add one to make it a machine. It may be empty.`,
+        );
+      }
+      continue;
+    }
+    for (const name of foldersIn(inside)) {
+      if (inside.has(`${name}/${composeFile}`)) continue;
+      const other = [...filesIn(inside, name).keys()].find((file) =>
+        /^(docker-)?compose\.ya?ml$/.test(file),
+      );
+      reportIn(`${top}/${name}`)(
+        other
+          ? `Rename ${other} to ${composeFile}. SnakeDen looks for that name only.`
+          : `This folder has no ${composeFile}, so it isn't an app. Add the file, or remove the folder.`,
+      );
+    }
+  }
+}
+
+function checkRules(
+  files: Files,
+  machines: MachineFolder[],
+  secretsCanWait: boolean,
+  reportIn: ReportIn,
+): SopsRules | undefined {
+  const text = files.get(sopsFile);
+  const report = reportIn(sopsFile);
+  if (text === undefined) {
+    const hasSecrets = [...files.keys()].some((path) =>
+      /\/secrets(\.env|\/)/.test(path),
+    );
+    if (hasSecrets) {
+      report("This file is missing. It says which key encrypts which secrets.");
+    }
+    return undefined;
+  }
+  const read = readSopsRules(text);
+  if ("mistake" in read) {
+    report(read.mistake, read);
+    return undefined;
+  }
+  const { rules } = read;
+  for (const one of new Set(rules.flatMap(({ recipients }) => recipients))) {
+    if (isRecipient(one)) continue;
+    report(
+      `"${one}" isn't a public key of age. It begins with age1 and is 62 characters long.`,
+      { level: secretsCanWait ? "warning" : "error" },
+    );
+  }
+  const keysOf = ({ id }: MachineFolder) =>
+    recipientsFor(rules, `${id}/app/${secretsFile}`) ?? [];
+  for (const [i, machine] of machines.entries()) {
+    const keys = keysOf(machine);
+    if (keys.length === 0) {
+      report(
+        `No rule here is for the secrets of ${machine.id}. Add one with path_regex: ^${machine.id}/ and the public key of that machine.`,
+      );
+      continue;
+    }
+    const same = machines
+      .slice(0, i)
+      .find((other) => keysOf(other).join() === keys.join());
+    if (same) {
+      report(
+        `${same.id} and ${machine.id} have the same key, so each could read the secrets of the other. Give each machine its own.`,
+      );
+    }
+  }
+  return rules;
+}
+
+/** What the machine itself needs is in a file next to machine.toml. */
+function checkMachineSecrets(
+  files: Files,
+  { id, machine }: MachineFolder,
+  keys: (file: string) => string[] | undefined,
+  secretsCanWait: boolean,
+  reportIn: ReportIn,
+) {
+  const file = `${id}/${secretsFile}`;
+  const text = files.get(file);
+  const wanted = secretsOf(machine);
+  const report = reportIn(file);
+  if (text === undefined) {
+    if (wanted.length === 0) return;
+    const list = wanted.map(({ name, about }) => `${name} (${about})`);
+    report(
+      `This file is missing. ${machineFile} needs these in it: ${list.join(", ")}. Encrypt it with: sops encrypt --in-place ${file}`,
+      { level: secretsCanWait ? "warning" : "error" },
+    );
+    return;
+  }
+  const secrets = readEncryptedValues(text);
+  if (!secrets || secrets.plain.length > 0) {
+    report(
+      `This file isn't encrypted. Change what is in it, and encrypt it with: sops encrypt --in-place ${file}`,
+    );
+    return;
+  }
+  checkRecipients(secrets, keys(file), file, report);
+  for (const { name, about } of wanted) {
+    if (secrets.names.includes(name) && !secrets.empty.includes(name)) continue;
+    report(`${name} is missing, ${about}. Add it with: sops ${file}`);
+  }
+}
+
+function checkPortsTogether(machine: Machine, apps: App[], reportIn: ReportIn) {
+  const seen: { app: App; port: Parameters<typeof collide>[0] }[] = [];
+  for (const app of apps) {
+    const own = app.compose?.services.flatMap(({ ports }) => ports) ?? [];
+    for (const port of own) {
+      const report = reportIn(`${app.folder}/${composeFile}`);
+      const other = seen.find((one) => collide(one.port, port));
+      const text = portText({
+        ...(port.published ?? port.container),
+        protocol: port.container.protocol,
+      });
+      if (other) {
+        report(
+          `The app ${other.app.id} already uses the port ${text} of the machine. Give one of them another.`,
+          { line: port.line },
+        );
+      }
+      const { published, container } = port;
+      const isTaken =
+        published &&
+        machine.ports.some((one) =>
+          overlaps(one, { ...published, protocol: container.protocol }),
+        );
+      if (isTaken) {
+        report(
+          `${machineFile} lists the port ${text} for the machine itself. Use another, or remove it there.`,
+          { line: port.line },
+        );
+      }
+    }
+    seen.push(...own.map((port) => ({ app, port })));
+  }
+}
+
+/** Docker would send a request to any of the services that share a name. */
+function checkNamesTogether(apps: App[], reportIn: ReportIn) {
+  const shared = new Map<string, App>();
+  const containers = new Map<string, App>();
+  for (const app of apps) {
+    const { compose } = app;
+    if (!compose) continue;
+    for (const service of compose.services) {
+      const report = reportIn(`${app.folder}/${composeFile}`);
+      for (const name of sharedNamesOf(compose, service)) {
+        const other = shared.get(name);
+        if (other && other !== app) {
+          report(
+            `The app ${other.id} also has "${name}" in the network ${sharedNetwork}, so requests would reach either of them. Rename the service, or take it out of the network if only its own app needs it.`,
+            { line: service.line },
+          );
+        }
+        shared.set(name, app);
+      }
+      const { containerName } = service;
+      if (containerName === undefined) continue;
+      const other = containers.get(containerName);
+      if (other) {
+        report(
+          `The app ${other.id} also has a container named "${containerName}". Remove container_name.`,
+          { line: service.lineOf("container_name") },
+        );
+      }
+      containers.set(containerName, app);
+    }
+  }
+}
+
+/** Traefik reads the files of all apps as one, so their names must differ, and may refer to each other. */
+function checkRoutersTogether(apps: App[], reportIn: ReportIn) {
+  const names = new Map<string, App>();
+  const hosts = new Map<string, App>();
+  const middlewares = new Set(
+    apps.flatMap(
+      ({ traefik }) =>
+        traefik?.middlewares.map(({ name, protocol }) => protocol + name) ?? [],
+    ),
+  );
+  for (const app of apps) {
+    const { traefik } = app;
+    if (!traefik) continue;
+    const report = reportIn(`${app.folder}/${traefikFile}`);
+    for (const kind of ["routers", "services", "middlewares"] as const) {
+      for (const { name, protocol, line } of traefik[kind]) {
+        const id = `${protocol} ${kind} ${name}`;
+        const other = names.get(id);
+        if (other) {
+          report(
+            `The app ${other.id} also has "${name}" under ${protocol}.${kind}, and Traefik would drop both. Rename one.`,
+            { line },
+          );
+        }
+        names.set(id, app);
+      }
+    }
+    for (const router of traefik.routers) {
+      const { name, protocol, line } = router;
+      for (const host of new Set(router.hosts)) {
+        const other = hosts.get(protocol + host);
+        if (other && other !== app) {
+          report(
+            `The app ${other.id} already has the address ${host}. Give one of them another.`,
+            { line },
+          );
+        }
+        hosts.set(protocol + host, app);
+      }
+      for (const middleware of router.middlewares) {
+        if (middleware.endsWith("@internal")) continue;
+        const wanted = middleware.replace(/@file$/, "");
+        if (middlewares.has(protocol + wanted)) continue;
+        report(
+          `The router ${name} uses the middleware ${middleware}, which no app on this machine has. Traefik would refuse the address. Add it, or check the spelling.`,
+          { line },
+        );
+      }
+    }
+  }
+}
+
+function sortProblems(problems: Problem[]): Problem[] {
+  const order = (a: string | number, b: string | number) =>
+    a < b ? -1 : a > b ? 1 : 0;
+  return problems.sort(
+    (a, b) => order(a.file, b.file) || order(a.line ?? 0, b.line ?? 0),
+  );
+}
