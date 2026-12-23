@@ -475,7 +475,7 @@ Measured in virtual machines with four processors and 6 GB of memory on GitHub's
 
 The computers of GitHub differ a lot, and a virtual machine in a virtual machine is ten times slower on some of them. `image/test/patience.sh` has what every script needs because of that:
 
-- `wait_for` waits for as long as a console or a disk shows something new, and gives up after some minutes of silence. A start that works was never silent for more than 14 seconds. When `guest_answers` gives up, the log has the last lines of the console.
+- `wait_for` waits for as long as a console or a disk shows something new, and gives up after some minutes of silence. A start that works was never silent for more than half a minute. When `guest_answers` gives up, the log has the last lines of the console.
 - When a script fails and the kernel says that QEMU itself has crashed, the log says so in words. `image/test/prove.sh NAME` then cleans up and starts over once.
 
 | Job            | What it proves                                                                                                                                                                                                                                                                                     |
