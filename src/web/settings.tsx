@@ -20,6 +20,7 @@ import { List, ListRow } from "@/web/components/list.tsx";
 import { EmptyState, LevelIcon } from "@/web/components/notes.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
+import { formatFullDay } from "@/web/format.ts";
 import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
@@ -195,7 +196,7 @@ function Connections() {
 }
 
 function ConnectionRow({ connection }: { connection: Connection }) {
-  const { name, state, problem, answeredAt } = connection;
+  const { name, state, problem, answeredAt, tokens = [] } = connection;
   const failed = state === "failed";
   return (
     <ListRow
@@ -213,14 +214,19 @@ function ConnectionRow({ connection }: { connection: Connection }) {
       }
       title={name}
       detail={
-        failed && (
+        (failed || tokens.length > 0) && (
           <>
-            {problem}
-            {answeredAt && (
+            {failed && problem}
+            {failed && answeredAt && (
               <span className="block">
                 Last answered <RelativeTime at={answeredAt} />
               </span>
             )}
+            {tokens.map(({ name, endsAt }) => (
+              <span key={name} className="block [overflow-wrap:anywhere]">
+                {name} ends on {formatFullDay(endsAt)}
+              </span>
+            ))}
           </>
         )
       }

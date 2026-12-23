@@ -212,10 +212,13 @@ async function passOn(request: Request, target: string): Promise<Response> {
   }
   const { method } = request;
   const hasBody = method !== "GET" && method !== "HEAD";
-  return await fetch(target + pathname + search, {
+  const answer = await fetch(target + pathname + search, {
     ...{ method, headers, redirect: "manual", decompress: false },
     ...(hasBody && { body: await request.arrayBuffer() }),
   });
+  if (hostname === "ghcr.io" || method === "HEAD") return answer;
+  // Passed on in pieces, it would lose its length, and restic takes that for a damaged file.
+  return new Response(await answer.arrayBuffer(), answer);
 }
 
 /** Asks for a token like the registry of GitHub: everybody gets one, but it doesn't open everything. */
@@ -226,7 +229,7 @@ function refuseImage(
   const { pathname } = new URL(request.url);
   const [kind, value] = request.headers.get("authorization")?.split(" ") ?? [];
   if (pathname === "/token") {
-    // Docker first asks in a newer way, which GitHub doesn't know, and then in this one.
+    // Docker asks this way first, and with GET when it's refused.
     if (request.method === "POST") return new Response(null, { status: 405 });
     const login = Buffer.from(`${images.user}:${images.password}`);
     if (!value) return Response.json({ token: "everybody" });

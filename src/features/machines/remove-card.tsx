@@ -27,9 +27,9 @@ export function RemoveCard({ machine }: { machine: Machine }) {
   const isInUse = apps.length > 0 && !isOffline;
   const dens = useDen("dens");
   const hasHome = dens?.role === "main" && dens.home?.machineId === id;
-  const homeToo = hasHome
-    ? " The home den on it goes too. If the machine isn't in your hands anymore, also change the password and the session key of this den."
-    : "";
+  const homeToo = hasHome ? " The home den on it goes too." : "";
+  // It can still have all of this, and only the person can make it worthless.
+  const changeAll = `If somebody else may have the machine, replace its tokens for GitHub, Cloudflare, backups and registries${hasHome ? ", and the password and the session key of this den" : ""}.`;
   // It also has a problem while it takes too long.
   const canThrowOut = isInUse || operation?.problem !== undefined;
 
@@ -63,7 +63,7 @@ export function RemoveCard({ machine }: { machine: Machine }) {
                 description: isOffline
                   ? "Its apps, their data and SnakeDen's program stay on it. To remove the program, run this on the machine:"
                   : own.length > 0
-                    ? `Its apps and their data stay on it, but you can't see or start them here anymore.${homeToo}`
+                    ? `Its apps and their data stay on it, but you can't see or start them here anymore.${homeToo}${hasHome ? ` ${changeAll}` : ""}`
                     : undefined,
                 details: isOffline && leaveCommand,
                 action: "Remove machine",
@@ -89,7 +89,7 @@ export function RemoveCard({ machine }: { machine: Machine }) {
             onClick={() =>
               confirm({
                 title: `Remove ${name} anyway?`,
-                description: `${own.length > 0 ? "Its apps keep running, but you can't see or stop them here anymore. " : ""}SnakeDen's program stays on it.${homeToo} To remove the program, run this on the machine:`,
+                description: `${own.length > 0 ? "Its apps keep running, but you can't see or stop them here anymore. " : ""}SnakeDen's program stays on it.${homeToo} ${changeAll} To remove the program, run this on the machine:`,
                 details: leaveCommand,
                 action: "Remove machine",
                 destructive: true,

@@ -6,7 +6,7 @@
 #   rehearse-vps.sh replace   over the running Debian
 #   rehearse-vps.sh rescue    from a rescue system, onto a disk that nobody uses
 #
-# Each does everything twice, with the same image and the same config repo.
+# Each does everything twice, with the same image and the same config repo: once with UEFI, once with BIOS.
 cd "$(dirname "$0")"; . ./lib.sh; . ./lan.sh; . ./rehearsal/world.sh; . ./rehearsal/den.sh
 way="$1"
 # Whoever waits for this sees in the statuses of the commit how far it is.
@@ -66,6 +66,8 @@ old_server() {
       --volume /srv/push.json:/push.json:ro --volume /srv/notes:/data ghcr.io/juandelpueblo/pretend-notes:v1.0.0 > /dev/null"
   sleep 5
   on "for text in 'first note' 'a note with ünïcödé'; do curl -fsS -H 'Authorization: Bearer $server_secret' --data \"\$text\" http://127.0.0.1:8080/api/notes; done"
+  # A real one has started more than once. From then on, netplan tells NetworkManager to leave the card alone.
+  vm_reboot
   on 'for i in $(seq 300); do head -c 20000 /dev/urandom > /srv/notes/uploads/file-$i; done; chown -R 1000:1000 /srv/notes/uploads; docker logs notes'
 }
 save_data() {
@@ -82,7 +84,7 @@ wait_for_system() {
   local limit=$((SECONDS + 900)) now
   until now="$(boot_id)"; [ -n "$now" ] && [ "$now" != "$1" ]; do
     [ "$SECONDS" -lt "$limit" ] || { sudo tail -c 8000 "$WORK"/server.log; fail "SnakeDen does not come"; }
-    on 'journalctl -b -u snakeden-replace --no-pager -o cat | tail -40; free -m; findmnt /' > "$answers/in-memory.new" 2> /dev/null && mv "$answers/in-memory.new" "$answers/in-memory-$way.txt"
+    on 'journalctl -b -u snakeden-replace --no-pager -o cat | tail -40; free -m; findmnt /; nmcli device; udevadm info /sys/class/net/e* | grep -i manage' > "$answers/in-memory.new" 2> /dev/null && mv "$answers/in-memory.new" "$answers/in-memory-$way.txt"
     sleep 5
   done
 }
@@ -120,7 +122,7 @@ install_from_rescue() {
   local limit=$((SECONDS + 900))
   while [ "$SECONDS" -lt "$limit" ]; do
     sudo kill -0 "$pid" 2> /dev/null || break
-    on 'journalctl -b -u snakeden-replace --no-pager -o cat | tail -40; free -m; findmnt /' > "$answers/in-memory.new" 2> /dev/null && mv "$answers/in-memory.new" "$answers/in-memory-$way.txt"
+    on 'journalctl -b -u snakeden-replace --no-pager -o cat | tail -40; free -m; findmnt /; nmcli device; udevadm info /sys/class/net/e* | grep -i manage' > "$answers/in-memory.new" 2> /dev/null && mv "$answers/in-memory.new" "$answers/in-memory-$way.txt"
     sleep 5
   done
   if sudo kill -0 "$pid" 2> /dev/null; then
@@ -154,6 +156,7 @@ everything_works() {
   apps_run
   on 'timedatectl show --property Timezone --value' | grep -qx Europe/Berlin || fail "The time zone is another one"
   for _ in $(seq 30); do den_login && break; sleep 2; done
+  den_login || { on 'nft list ruleset | grep -v "^#" | head -200; docker logs --tail 30 snakeden-snakeden-1'; fail "The owner cannot log in from the phone"; }
   den_shows '(.machines | length) == 1 and .machines[0].online and ([.apps[] | select(.state == "running")] | length) == 4'
   visit notes.example.org/api/about | tee "$answers/about.json"; echo
   jq -e --arg version "$1" '.version == ($version | tonumber) and .project == "pretend" and .user == 1000 and .client == "10.0.2.2"' "$answers/about.json" > /dev/null || fail "The app does not know its secret, its version or its visitors"
@@ -240,7 +243,7 @@ system_update() {
 restart_from_den() {
   local before start=$SECONDS body; before="$(boot_id)"
   body="$(den_state | jq -c --arg update "${2:-}" '{id: "cloud", seen: .machines[0].system.bootId, apps: [.apps[] | select(.state == "running") | .id]} + if $update == "" then {} else {$update} end')"
-  den /api/machines/restart --data "$body"; echo
+  den_starts /api/machines/restart "$body"
   vm_wait_new_boot "$before" 400
   for _ in $(seq 60); do den_login 2> /dev/null && break; sleep 2; done
   den_shows '([.apps[] | select(.state == "running")] | length) == 4' 240
@@ -277,8 +280,13 @@ write_repo
 published first
 make_rescue
 
+# What the consoles have said is worth keeping, whatever happens.
+trap 'sudo cp "$WORK"/*.log "$answers/" 2> /dev/null; sudo chown -R "$USER" "$answers"' EXIT
+
 for round in 1 2; do
-  say "ROUND $round, $way"
+  # Nobody knows beforehand which of both a rented server has.
+  export FIRMWARE=uefi; if [ "$round" = 2 ]; then FIRMWARE=bios; fi
+  say "ROUND $round, $way, $FIRMWARE"
   expected=('first note' 'a note with ünïcödé')
   MAY_CHANGE_WORKFLOWS=yes git -C "$pc" push -q --force origin "$first_commit:main"; git -C "$pc" reset -q --hard "$first_commit"
   sudo rm -rf "$world/backups/cloud"

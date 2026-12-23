@@ -1,15 +1,50 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { isIPv6 } from "node:net";
 import { join } from "node:path";
 import type { Run } from "../run.ts";
 import { writeSafely } from "../store.ts";
 import { Queue } from "./queue.ts";
-import type { Plan } from "../../config/plan.ts";
+import type { Opening } from "../../config/openings.ts";
 import { AppProblem } from "./types.ts";
 
-/** Opens ports for apps. Everything else stays closed from outside of Tailscale. */
+/** What an app may do in the network. */
+export type NetworkRights = {
+  /** Ports of the machine that lead to it. */
+  openings: Opening[];
+  /** Bridges from which its containers may reach other devices in Tailscale. */
+  waysOut: string[];
+};
+
+/** Lets apps in and out. Everything else stays closed from outside of Tailscale. */
 export interface Firewall {
-  /** Opens exactly these ports for the app, and closes its others. */
-  open(app: string, ports: Plan["ports"]): Promise<void>;
+  /** Gives the app exactly these rights, and takes its others. */
+  allow(app: string, rights: NetworkRights): Promise<void>;
+}
+
+const table = "inet snakeden";
+
+function rulesFor({ openings, waysOut }: NetworkRights): string[] {
+  const rules = openings.flatMap(({ from, to, protocol, address }) => {
+    const place = address
+      ? `ct original ${isIPv6(address) ? "ip6" : "ip"} daddr ${address} `
+      : "";
+    const port = from === to ? from : `${from}-${to}`;
+    // The number that the visitor used. Docker has put the one of the container in its place by now.
+    const rule = `${place}meta l4proto ${protocol} ct original proto-dst ${port} accept`;
+    // "allowed" is for what a program of the machine takes, which Docker can be for an IPv6 address.
+    return [
+      `add rule ${table} allowed ${rule}`,
+      `add rule ${table} published ${rule}`,
+    ];
+  });
+  const isBridge = (name: string) => /^[\w.-]{1,15}$/.test(name);
+  for (const bridge of waysOut.filter(isBridge)) {
+    rules.push(`add rule ${table} tailnet iifname "${bridge}" accept`);
+  }
+  if (rules.length === 0) return [];
+  // An older system doesn't have these two. Without them, it would ignore the whole file.
+  const chains = ["published", "tailnet"];
+  return [...chains.map((name) => `add chain ${table} ${name}`), ...rules];
 }
 
 /** The firewall of the system image, which reads a file for each app. */
@@ -20,13 +55,10 @@ export function createFirewall(
   changes = new Queue(),
 ): Firewall {
   return {
-    open: (app, ports) =>
+    allow: (app, rights) =>
       changes.run(async () => {
         const path = join(folder, `${app}.nft`);
-        const rules = ports.map(({ from, to, protocol }) => {
-          const port = from === to ? from : `${from}-${to}`;
-          return `add rule inet snakeden allowed ${protocol} dport ${port} accept\n`;
-        });
+        const rules = rulesFor(rights).map((rule) => `${rule}\n`);
         const before = existsSync(path) ? readFileSync(path, "utf8") : "";
         if (rules.join("") === before) return;
         const write = (text: string) =>

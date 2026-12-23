@@ -149,6 +149,8 @@ const requests = {
   }),
   /** Gets it onto the disk, and changes nothing else. */
   "download-update": object({ kind: oneOf("download-update"), seen: id }),
+  /** Removes old states and images of apps. The machine does it by itself when its disk gets full. */
+  "make-space": object({ kind: oneOf("make-space") }),
   /** Goes to an older version of the system, one that the machine has listed, and pauses updates. */
   "switch-system": object({
     kind: oneOf("switch-system"),
@@ -532,6 +534,8 @@ export const parseReport = object({
   restartNeededSince: optional(date),
   /** The system before the last update, when the machine can go back to it. */
   previous: optional(object({ id, name: text(200) })),
+  /** Errors since the start that the memory couldn't correct. Undefined when it can't notice them. */
+  memoryErrors: optional(whole()),
   /** What somebody has changed by hand. Undefined when it couldn't be found out. */
   changedFiles: optional(
     object({ files: list(changedFile, 200), isCut: optional(flag) }),
@@ -796,6 +800,24 @@ const ownState = object({
       blocks: optional(flag),
       pausedUntil: optional(date),
     }),
+  ),
+  /** The tokens of GitHub in the secrets of this machine that end some day. */
+  tokens: optional(list(object({ name: text(200), endsAt: date }), 20)),
+  /** What came back after the last outage. It's there for a day. */
+  comeback: optional(
+    object({
+      at: date,
+      /** "battery": the UPS was almost empty. "cut": the machine went off without shutting down. */
+      cause: oneOf("battery", "cut"),
+      apps: whole(),
+      vms: whole(),
+      missingApps: list(text(300), 20),
+      missingVms: list(text(300), 20),
+    }),
+  ),
+  /** Disks that should have tested themselves long ago, and why they didn't. */
+  untestedDisks: optional(
+    list(object({ id, name: text(100), problem: optional(words) }), 200),
   ),
   vms: list(
     object({

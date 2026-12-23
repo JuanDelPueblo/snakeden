@@ -1,8 +1,8 @@
-import { statfsSync } from "node:fs";
+import { existsSync, readFileSync, statfsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join, normalize, resolve } from "node:path";
-import type { Owner } from "../../config/app-settings.ts";
-import { composeFile, secretsFile } from "../../config/app.ts";
+import { type Owner, readAppSettings } from "../../config/app-settings.ts";
+import { composeFile, secretsFile, settingsFile } from "../../config/app.ts";
 import { machineFile } from "../../config/check-repo.ts";
 import { readMachine } from "../../config/machine.ts";
 import { type Plan, planApp } from "../../config/plan.ts";
@@ -46,6 +46,7 @@ export async function readPlan(
 ): Promise<Plan> {
   return planApp({
     ...{ app, machine, files: await repo.texts(folder) },
+    others: await repo.neighbours(commit, machine, app),
     machineToml: await repo.text(commit, `${machine}/${machineFile}`),
     sopsYaml: await repo.text(commit, ".sops.yaml"),
   });
@@ -150,9 +151,30 @@ export async function prepare(
   };
 }
 
+/** The same as in `prepare`, for files that are on this machine already. */
+export async function decryptSecrets(
+  options: Pick<PrepareOptions, "layout" | "variables" | "secrets">,
+  app: string,
+  folder: string,
+  to: string,
+): Promise<void> {
+  const file = join(folder, settingsFile);
+  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  // It was without mistakes when this version was installed.
+  const { secretFiles } = readAppSettings(text, () => {});
+  const { variables } = projectOf(options, app, folder, to);
+  await options.secrets.decrypt(
+    folder,
+    to,
+    secretFiles,
+    Object.keys(variables),
+  );
+}
+
 export async function clearPrepared(paths: AppPaths): Promise<void> {
   await rm(paths.nextFolder, { recursive: true, force: true });
   await rm(paths.nextSecrets, { recursive: true, force: true });
+  await rm(paths.oldSecrets, { recursive: true, force: true });
 }
 
 /** What Compose needs for an app whose files and secrets are in these folders. */

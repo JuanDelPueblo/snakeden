@@ -237,6 +237,12 @@ export class OwnMachine {
     });
   }
 
+  /** Undefined until the first look. */
+  vms = () => this.state?.vms;
+
+  /** False when nobody knows. */
+  isOnBattery = () => this.state?.ups?.power === "battery";
+
   /** What `more` says has changed. */
   hasMore(): void {
     this.tell();
@@ -295,6 +301,6 @@ export type OwnMachineOptions = {
     readConfig: () => Promise<Pick<MachineFiles, "toml" | "secrets">>,
   ): MachineSettings;
   /** What somebody else knows about the machine. */
-  more?(): Pick<OwnState, "dns">;
+  more?(): Pick<OwnState, "dns" | "tokens" | "untestedDisks" | "comeback">;
   tell(state: OwnState): void;
 };

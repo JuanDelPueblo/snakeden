@@ -157,17 +157,18 @@ These are about apps. Each names the app by its folder in the config repo:
 
 These are about the machine itself:
 
-| Request           | Arguments                                       | What the agent does                                                                                                                      |
-| ----------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `apply-machine`   | The id of the differences that the person saw   | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes                             |
-| `control-vm`      | The name of a VM, `start`, `stop` or `restart`  | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                                                  |
-| `save-vm`         | The name of a VM                                | Saves how its disk is now                                                                                                                |
-| `undo-vm`         | The name of a VM, one of its earlier states     | Saves how its disk is now, and makes it what it was. The VM is off meanwhile.                                                            |
-| `delete-vm-state` | The same                                        | Deletes that state                                                                                                                       |
-| `delete-vm`       | The name of a VM, and its disk if that goes too | Deletes a VM that `machine.toml` doesn't have anymore. The disk only goes if it's the last one that this VM had, and no other VM has it. |
-| `open-console`    | The name of a VM, the size of the window        | Opens its text console. The den gets `console` messages until it sends `close-console`.                                                  |
-| `find-places`     | None                                            | Sends the pools with their free space, and folders and ISO files on them                                                                 |
-| `pause-blocking`  | Whether to pause                                | Lets [Pi-hole](services.md#pause-blocking) on this machine answer everything for five minutes, or ends that                              |
+| Request           | Arguments                                       | What the agent does                                                                                                                                           |
+| ----------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apply-machine`   | The id of the differences that the person saw   | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes                                                  |
+| `control-vm`      | The name of a VM, `start`, `stop` or `restart`  | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                                                                       |
+| `save-vm`         | The name of a VM                                | Saves how its disk is now                                                                                                                                     |
+| `undo-vm`         | The name of a VM, one of its earlier states     | Saves how its disk is now, and makes it what it was. The VM is off meanwhile.                                                                                 |
+| `delete-vm-state` | The same                                        | Deletes that state                                                                                                                                            |
+| `delete-vm`       | The name of a VM, and its disk if that goes too | Deletes a VM that `machine.toml` doesn't have anymore. The disk only goes if it's the last one that this VM had, and no other VM has it.                      |
+| `open-console`    | The name of a VM, the size of the window        | Opens its text console. The den gets `console` messages until it sends `close-console`.                                                                       |
+| `find-places`     | None                                            | Sends the pools with their free space, and folders and ISO files on them                                                                                      |
+| `make-space`      | None                                            | Removes [old snapshots and images](apps.md#when-the-disk-gets-full) if the disk is almost full. The agent does it by itself, and the den only hears about it. |
+| `pause-blocking`  | Whether to pause                                | Lets [Pi-hole](services.md#pause-blocking) on this machine answer everything for five minutes, or ends that                                                   |
 
 These are about [backups](backups.md). Each names a target as `machine.toml` does, except the last three:
 
@@ -224,6 +225,14 @@ Nothing new from Git happens without a person. What somebody has agreed to once,
 
 The file and its secrets come from the copy of the config repo on the machine. So all of this works without the den and without a network.
 
+### Tests of disks
+
+Disks can test themselves, and find sectors that they can't read before you need them. The agent starts a short test of each disk every week and a long one every month. A long one reads the whole disk, and takes the place of a short one. `[disk_tests]` in `machine.toml` changes how often.
+
+The tests begin between midnight and 5:00, on a few disks each night, so that not all of them are busy at once. In a pool, only one disk tests itself at a time. No test begins while the pool is checked or rebuilt, while a backup runs, or on battery. A test that has begun goes on, because the disk itself makes room for everything else. A disk that sleeps wakes up for its test. On a machine that is never on at night, the tests begin by day after a while.
+
+An error that a test finds is an alert, and the disk counts as failing. After an error in a long test, only another long test without one ends that. You can start it on the page of the machine. A disk that doesn't manage a test for two months also gets an alert.
+
 ### Changes from the app
 
 Shares and VMs can be added, changed and removed in the app. It changes the same `machine.toml` that you can edit by hand, with one commit. `src/config/edit-toml.ts` changes only the lines that have to change, so comments and the order stay, and it refuses a file that it doesn't understand. The machine then gets exactly this change: if something else waits for it under "Config changes", the app asks you to apply that first. If somebody pushes something at the same moment, nothing is changed. A new share or VM that the machine can't make is taken back in Git. Any other change that fails stays there, and you find it under "Config changes".
@@ -255,6 +264,41 @@ If the den runs on the same machine, it always answers. The agent then also asks
 ### At the start
 
 The service begins with the machine: it takes a change of the network back that was interrupted, unlocks folders and mounts them, and starts the VMs that were waiting for them. Then it finishes the changes of apps that were interrupted, and clears away what an interrupted backup has left. Only after that does it accept new ones.
+
+### After an outage
+
+When a machine starts again after a power cut, or because its UPS had been almost empty, the agent waits until every app and VM that should run does, for ten minutes at most. Then one alert says that everything is back, or names what isn't. Apps that somebody has stopped and VMs without `autostart` don't count. The alert goes away by itself after a day. A restart that somebody has asked for gives none.
+
+The agent writes down when it is told to end. If that is missing at the next start of the machine, the machine went off without shutting down. `src/agent/comeback.ts` does this.
+
+## Alerts compared with TrueNAS
+
+TrueNAS 25.10 has almost 150 kinds of alerts. They are in `src/middlewared/middlewared/alert/source` of its source. This is what becomes of those that matter at home:
+
+| TrueNAS warns about                             | In SnakeDen                                                                                                                                                                        |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A pool that isn't healthy, or almost full       | Yes. Almost full begins at 90 %, and gets urgent at 96 %.                                                                                                                          |
+| The disk that the system is on                  | Yes, like every other disk and folder                                                                                                                                              |
+| Errors of disks, failed tests, no spare sectors | Yes. SnakeDen also says when a disk doesn't manage its tests.                                                                                                                      |
+| A disk that is too hot                          | Yes, by the limit that the disk names                                                                                                                                              |
+| Snapshots, replications and rsync that fail     | Yes, for the earlier states of folders, for backups and for copies of VMs. SnakeDen also says when a backup is late or damaged, or when a test of it fails. A success is no alert. |
+| Shares that can't be used, or are locked        | Yes, with the reason                                                                                                                                                               |
+| The UPS: on battery, low, silent, worn out      | Yes                                                                                                                                                                                |
+| Apps that can't start                           | Yes, also apps that are down, unhealthy or only partly running, and Docker itself                                                                                                  |
+| Errors that the memory can't correct            | Yes. TrueNAS only does that on its own hardware.                                                                                                                                   |
+| A clock that is wrong                           | Yes, from five minutes on. On the machine that the den runs on, nobody notices.                                                                                                    |
+| Updates of the system                           | Only when one has waited for a week, closes a serious hole, was refused or didn't work                                                                                             |
+| Updates of apps, new features of a pool         | No alert. "Updates" lists those of apps.                                                                                                                                           |
+| Changed files of the system                     | No alert. The page of the machine lists them.                                                                                                                                      |
+| Certificates that end soon                      | Not yet. Traefik renews them by itself, but nobody is told when that fails.                                                                                                        |
+| Failed sign-ins over SSH                        | No. SSH only takes keys, never a password, and on a server that the internet reaches, the tries never stop. The den itself slows down whoever guesses its password.                |
+| Old SMB protocols and weak passwords for shares | Not needed. Samba refuses them.                                                                                                                                                    |
+| Too many snapshots, full quotas                 | No. SnakeDen deletes old snapshots itself, and sets no quotas.                                                                                                                     |
+| The wear of an SSD                              | No. Most SSDs work long after the number that their maker names. The alert comes when the spare memory runs out.                                                                   |
+| iSCSI, Active Directory, KMIP, FIPS, VMware     | No, because SnakeDen has none of these                                                                                                                                             |
+| Two controllers, enclosures, licenses, support  | No. These are about the hardware and the contracts of the company behind TrueNAS.                                                                                                  |
+
+SnakeDen also warns about a machine that is offline, a VM that has failed or is gone, a DNS server at home that doesn't answer, and two copies of a machine.
 
 ## What an attacker could do
 

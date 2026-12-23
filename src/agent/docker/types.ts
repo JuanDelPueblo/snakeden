@@ -52,6 +52,10 @@ export interface Docker {
   resolve(project: Project): Promise<ResolvedProject>;
   /** Downloads the images that aren't there yet, also those of automations. */
   pull(project: Project): Promise<void>;
+  /** Makes the containers and networks of a project without starting anything. */
+  create(project: Project): Promise<void>;
+  /** The names that the machine has for the networks of a project. */
+  bridges(project: string): Promise<string[]>;
   /** Makes and starts what is missing or has changed, and removes what the file doesn't have any more. */
   up(project: Project): Promise<void>;
   /**

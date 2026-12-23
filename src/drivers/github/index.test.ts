@@ -37,7 +37,7 @@ afterEach(async () => {
 
 /** Starts a den's driver. A second one with the same database is the den after a restart. */
 function startDriver(
-  options: { token?: string; bot?: string } = {},
+  options: { token?: string; machinesToken?: string; bot?: string } = {},
   readEvery?: number,
 ) {
   const driver = githubDriver(
@@ -749,4 +749,58 @@ test("a look at GitHub in the middle doesn't make the den forget what it writes"
   expect(den.state.updates).toMatchObject([{ accepted: true }]);
   await den.driver.takeBackUpdate(update!.id, "Go back");
   expect(await github.file(notes)).toContain("local/notes:v1.0.0");
+});
+
+test("the den says two weeks before a token ends", async () => {
+  const day = 86_400_000;
+  const second = Math.floor(Date.now() / 1000) * 1000;
+  const ends: Record<string, string> = {
+    [token]: new Date(second + 13 * day).toISOString(),
+    machines: new Date(second + 100 * day).toISOString(),
+  };
+  const api = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      const { pathname, search } = new URL(request.url);
+      const own = request.headers.get("authorization")!.slice(7);
+      const answer = await fetch(github.api + pathname + search, {
+        headers: {
+          ...Object.fromEntries(request.headers),
+          authorization: `Bearer ${token}`,
+        },
+      });
+      const headers = new Headers(answer.headers);
+      headers.delete("content-encoding");
+      headers.set(
+        "github-authentication-token-expiration",
+        `${ends[own]!.slice(0, 19).replace("T", " ")} UTC`,
+      );
+      return new Response(await answer.arrayBuffer(), {
+        status: answer.status,
+        headers,
+      });
+    },
+  });
+  const real = github.api;
+  Object.assign(github, { api: `http://localhost:${api.port}` });
+  try {
+    const den = startDriver({ machinesToken: "machines" });
+    Object.assign(github, { api: real });
+    expect(await den.connection()).toEqual({
+      state: "connected",
+      tokens: [
+        { name: "GITHUB_TOKEN", endsAt: ends[token]! },
+        { name: "GITHUB_MACHINES_TOKEN", endsAt: ends.machines! },
+      ],
+    });
+    expect(den.state.alerts).toMatchObject([
+      {
+        ...{ id: "github/token/GITHUB_TOKEN", source: "github" },
+        ...{ level: "warning", title: "GITHUB_TOKEN ends soon" },
+      },
+    ]);
+    await den.end();
+  } finally {
+    await api.stop(true);
+  }
 });

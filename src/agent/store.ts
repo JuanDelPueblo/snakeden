@@ -201,6 +201,23 @@ export class JobStore {
     return true;
   }
 
+  /** Adds one that is over already. */
+  record(
+    id: string,
+    request: Request,
+    {
+      startedAt,
+      endedAt,
+      note,
+    }: { [K in "startedAt" | "endedAt" | "note"]: string },
+  ): void {
+    const number = Math.max(0, ...this.all().map(({ job }) => job.number)) + 1;
+    this.write(id, {
+      ...{ number, begun: true, request, status: "succeeded" },
+      ...{ startedAt, endedAt, note: shorten(note, 500) },
+    });
+  }
+
   request(id: string): Request | undefined {
     return this.stored(id)?.request;
   }

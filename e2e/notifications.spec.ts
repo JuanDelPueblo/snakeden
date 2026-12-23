@@ -8,7 +8,20 @@ test.use({ serviceWorkers: "allow" });
 async function pretendPush(page: Page) {
   await page.addInitScript(() => {
     let permission: NotificationPermission = "default";
-    let subscription: object | null = null;
+    let subscription: PushSubscription | null = null;
+    // As if this browser had agreed before, under a key that the den doesn't have anymore.
+    if (localStorage.getItem("old-key")) {
+      permission = "granted";
+      const endpoint = "https://fcm.googleapis.com/fcm/send/old";
+      subscription = {
+        endpoint,
+        options: { applicationServerKey: new Uint8Array(65).buffer },
+        async unsubscribe() {
+          subscription = null;
+          return true;
+        },
+      } as unknown as PushSubscription;
+    }
     Object.defineProperty(Notification, "permission", {
       get: () => permission,
     });
@@ -24,7 +37,11 @@ async function pretendPush(page: Page) {
         .replaceAll("=", "");
     Object.assign(PushManager.prototype, {
       getSubscription: async () => subscription,
-      async subscribe() {
+      async subscribe({
+        applicationServerKey,
+      }: {
+        applicationServerKey: string;
+      }) {
         const { publicKey } = await crypto.subtle.generateKey(
           { name: "ECDH", namedCurve: "P-256" },
           true,
@@ -37,13 +54,20 @@ async function pretendPush(page: Page) {
         };
         subscription = {
           endpoint,
-          options: {},
+          options: {
+            applicationServerKey: Uint8Array.from(
+              atob(
+                applicationServerKey.replaceAll("-", "+").replaceAll("_", "/"),
+              ),
+              (letter) => letter.charCodeAt(0),
+            ).buffer,
+          },
           toJSON: () => ({ endpoint, keys }),
           async unsubscribe() {
             subscription = null;
             return true;
           },
-        };
+        } as unknown as PushSubscription;
         return subscription;
       },
     });
@@ -84,6 +108,32 @@ test("notifications are asked for after a tap, and a device can be renamed and t
     .click();
   await expect(own).toBeHidden();
   await expect(start).toBeVisible();
+});
+
+test("a browser with an old key subscribes again when the app opens", async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("old-key", "yes"));
+  await pretendPush(page);
+  await page.route("**/api/notifications/devices", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ json: { id: "renewed", name: "This one", push: true } })
+      : route.fallback(),
+  );
+  const sent = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      request.url().endsWith("/api/notifications/devices"),
+  );
+  await logIn(page, "/apps");
+  expect((await sent).postDataJSON()).toMatchObject({
+    isRenewal: true,
+    replaces: expect.stringMatching(/^[0-9a-f]{32}$/),
+    subscription: { endpoint: expect.not.stringMatching(/\/old$/) },
+  });
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("push-device")))
+    .toBe("renewed");
 });
 
 test("a device whose notifications ended says so and offers what helps", async ({

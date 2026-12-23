@@ -659,7 +659,7 @@ const engine = createAppEngine({
   ...{ machine, repo: { url: repo.folder }, keyFile },
   ...{ root, socket, home: join(folder, "home") },
   traefik: { host: "127.0.0.1", port: traefikPort },
-  firewall: { open: async () => {} },
+  firewall: { allow: async () => {} },
   isMounted: () => true,
 });
 
@@ -709,6 +709,7 @@ async function filesFor(template: Template): Promise<Record<string, string>> {
       [`${machine}/machine.toml`, `pools = ["${pool}"]\n`],
     ]),
     ...{ pools: [pool], others: [], isKeyMissing: false },
+    dens: { role: "main" as const },
   };
   const planned = planInstall(
     template,

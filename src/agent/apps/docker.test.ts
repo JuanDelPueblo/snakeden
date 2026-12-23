@@ -14,7 +14,8 @@ import {
 import { get } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sharedNetworkRange } from "../../config/compose.ts";
+import { denNetworkRange, sharedNetworkRange } from "../../config/compose.ts";
+import { readSpace } from "../disk-space.ts";
 import { run } from "../run.ts";
 import { createAppEngine, type EngineOptions } from "./engine.ts";
 import { layoutOf } from "./layout.ts";
@@ -28,7 +29,7 @@ import { Volumes } from "./volumes.ts";
 //
 // With "btrfs", "copies" or "kills" in place of 1, only that part runs, for example on machines of its own.
 // It needs sops, age-keygen and mkfs.btrfs. Everything made in Docker is called "dentest-...", except for
-// the network "proxy". DOCKER_SOCKET names another socket, and with RESTART_DOCKER, a command that restarts
+// the networks "proxy" and "den". DOCKER_SOCKET names another socket, and with RESTART_DOCKER, a command that restarts
 // Docker, it also plays a restart of the machine.
 const wanted = process.env.DOCKER_TEST;
 const parts = ["btrfs", "copies", "kills"] as const;
@@ -211,7 +212,7 @@ describe.skipIf(!wanted)("with a real Docker", () => {
     const startEngine = () => {
       engine = createAppEngine({
         ...options,
-        firewall: { open: async () => {} },
+        firewall: { allow: async () => {} },
       });
       return engine;
     };
@@ -266,8 +267,8 @@ describe.skipIf(!wanted)("with a real Docker", () => {
       - --providers.file.directory=/apps
     ports: ["127.0.0.1:${traefikPort}:443"]
     volumes: ["${layoutOf(root).traefik}:/apps:ro"]
-    networks: { proxy: { ipv4_address: ${sharedNetworkRange.traefik} } }
-networks: { proxy: { external: true } }
+    networks: { proxy: { ipv4_address: ${sharedNetworkRange.traefik} }, den: { ipv4_address: ${denNetworkRange.traefik} } }
+networks: { proxy: { external: true }, den: { external: true } }
 `,
       });
       await engine.deploy(traefik, commit);
@@ -290,6 +291,38 @@ networks: { proxy: { external: true } }
       const inode = statSync(layoutOf(root).app(app).data).ino;
       if (isBtrfs) expect(inode).toBe(256);
     }, 120_000);
+
+    test("Traefik reaches the den, and an app doesn't", async () => {
+      const serve = "echo den > /tmp/index.html; httpd -f -p 4400 -h /tmp";
+      const den = docker(
+        ...["run", "--detach", "--name", silent, "--network", "den"],
+        ...[images[0]!, "sh", "-c", serve],
+      );
+      try {
+        const address = docker(
+          ...[
+            "inspect",
+            "--format",
+            "{{.NetworkSettings.Networks.den.IPAddress}}",
+          ],
+          den,
+        );
+        expect(address).toStartWith("172.30.254.1");
+        const get = (container: string, host: string) =>
+          docker(
+            ...["exec", container, "wget", "-qO-", "-T", "2"],
+            `http://${host}:4400/`,
+          );
+        for (const host of [silent, address]) {
+          expect(get(`${traefik}-traefik-1`, host)).toBe("den");
+          expect(() => get(`${app}-web-1`, host)).toThrow(
+            /timed out|bad address/,
+          );
+        }
+      } finally {
+        docker("rm", "--force", den);
+      }
+    }, 30_000);
 
     testIn("btrfs", "copies")(
       "a file or a secret alone reaches the containers",
@@ -323,6 +356,8 @@ networks: { proxy: { external: true } }
         const before = (await report()).snapshots[0]!;
         const { snapshot } = await engine.undo(app, before.id);
         expect(await ask("/version")).toBe("1\n");
+        // Decrypted anew, for the user of the app.
+        expect(await ask("/secret")).toBe("another secret");
         expect(data()).toBe("1\n");
         await engine.undo(app, snapshot!);
         expect(await ask("/version")).toBe("2\n");
@@ -330,6 +365,22 @@ networks: { proxy: { external: true } }
       },
       180_000,
     );
+
+    testIn("btrfs")("btrfs says itself how full it is", async () => {
+      const free = async () => {
+        const { usedBytes, totalBytes } = (await readSpace(run, root))!;
+        expect(totalBytes).toBe(2 * 1024 ** 3);
+        return totalBytes - usedBytes;
+      };
+      await run(["sync", "--file-system", root]);
+      const before = await free();
+      const file = join(root, "large");
+      must("fallocate", "--length", "500M", file);
+      await run(["sync", "--file-system", root]);
+      const taken = before - (await free());
+      expect(Math.abs(taken - 500 * 1024 ** 2)).toBeLessThan(20 * 1024 ** 2);
+      rmSync(file);
+    });
 
     testIn("btrfs", "copies")(
       "data from a backup, and the way back from it",
@@ -382,7 +433,7 @@ networks: { proxy: { external: true } }
         // Any program in Go can say "404 page not found", such as another Traefik.
         const commit = repo.save(silent, {
           "compose.yaml": `services:
-  web:
+  silent:
     image: traefik:v3.6
     command: --entrypoints.web.address=:80
     networks: { proxy: { aliases: [${silent}] } }
@@ -454,7 +505,7 @@ networks: { proxy: { external: true } }
         must("btrfs", "--quiet", "subvolume", "delete", within);
         // The app can still make one while the new version is prepared.
         engine = createAppEngine({
-          ...{ ...options, firewall: { open: async () => {} } },
+          ...{ ...options, firewall: { allow: async () => {} } },
           atPoint: async (point) => {
             if (point === "begun") make();
           },

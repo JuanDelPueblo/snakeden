@@ -306,6 +306,27 @@ class RealDocker implements Docker {
     return this.compose.pull(project);
   }
 
+  create(project: Project): Promise<void> {
+    return this.compose.create(project);
+  }
+
+  async bridges(project: string): Promise<string[]> {
+    const filters = { label: [`${projectLabel}=${project}`] };
+    const query = { filters: JSON.stringify(filters) };
+    const found = (await this.api.get("/networks", query)) as {
+      Id: string;
+      Driver: string;
+      Options?: Record<string, string> | null;
+    }[];
+    return found
+      .filter(({ Driver }) => Driver === "bridge")
+      .map(
+        ({ Id, Options }) =>
+          Options?.["com.docker.network.bridge.name"] ??
+          `br-${Id.slice(0, 12)}`,
+      );
+  }
+
   up(project: Project): Promise<void> {
     return this.compose.up(project);
   }

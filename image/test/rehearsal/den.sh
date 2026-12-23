@@ -22,10 +22,22 @@ den_shows() {
     sleep 2
   done
 }
+# den_starts PATH BODY: like a person who presses the button again when the den says that something else is
+# still running, such as its look at Git.
+den_starts() {
+  local answer start=$SECONDS
+  until answer="$(den "$1" --data "$2")"; do
+    echo "$answer" >&2
+    [ "$((SECONDS - start))" -lt 120 ] || fail "The den does not start $1"
+    sleep 3
+  done
+  if [ "$((SECONDS - start))" -gt 2 ]; then result "The den was busy before $1" "$((SECONDS - start)) seconds"  >&2; fi
+  echo "$answer"
+}
 # den_does PATH BODY: starts a change in the den, and waits for its end.
 den_does() {
   local id status limit=$((SECONDS + 1500))
-  id="$(den "$1" --data "$2" | tee /dev/stderr | jq -r .id)"
+  id="$(den_starts "$1" "$2" | jq -r .id)"
   while :; do
     status="$(den_state | jq -r --arg id "$id" '.operations[] | select(.id == $id) | .status' 2> /dev/null || true)"
     case "$status" in

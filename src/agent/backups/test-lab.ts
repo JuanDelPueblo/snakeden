@@ -180,7 +180,7 @@ export class Lab {
       repo: { url: this.repo.folder },
       keyFile: this.keyFile,
       ...{ root: this.root, home: join(this.folder, "root") },
-      firewall: { open: async () => {} },
+      firewall: { allow: async () => {} },
       traefik: { host: "127.0.0.1", port: 9 },
       ...(this.socket
         ? { socket: this.socket }

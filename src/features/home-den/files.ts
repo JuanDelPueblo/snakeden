@@ -3,23 +3,6 @@ export const homeApp = "home-den";
 /** The one secret in it. */
 export const homeSecret = "HOME_DEN_KEY";
 
-/** The name of the home den, below that of the main one, so that one login is good for both. */
-export function homeUrlOf(main: URL): string {
-  const url = new URL(main);
-  url.hostname = `home.${main.hostname}`;
-  return url.origin;
-}
-
-/** Another site below the name of the main den. It would get the login that both dens share. */
-export function siteBelow(main: URL, home: string, urls: string[]) {
-  return urls
-    .flatMap((url) => URL.parse(url)?.hostname ?? [])
-    .find(
-      (host) =>
-        host.endsWith(`.${main.hostname}`) && host !== new URL(home).hostname,
-    );
-}
-
 export type HomeFiles = {
   /** The image of the main den. */
   image: string;
@@ -52,7 +35,9 @@ services:
       ${homeSecret}: \${${homeSecret}}
     volumes:
       - \${APP_DATA}:/data
-    networks: [proxy]
+    # Traefik reaches it in one, and nobody else is there. The other is its own, and leads to the main den
+    # over Tailscale.
+    networks: { default: { gw_priority: 1 }, den: {} }
     labels:
       homepage.group: System
       homepage.name: Home den
@@ -61,11 +46,13 @@ services:
       homepage.description: Works at home while the main den is away
 
 networks:
-  proxy:
+  # Only Traefik and SnakeDen are in here.
+  den:
     external: true
 `,
     "app.toml": `updates = "ask"  # The main den updates it.
 owner = "1000:1000"
+tailscale = true  # It reaches the main den that way.
 `,
     "traefik.yaml": `http:
   middlewares:
@@ -105,5 +92,27 @@ export function withImage(compose: string, image: string): string {
     (_, start: string) => `${start}${image}`,
   );
 }
+
+/**
+ * Moves a home den from before into the networks of now. It was with all apps, where one of them could
+ * listen in, and all containers could reach other devices in Tailscale. When somebody has changed its
+ * networks, everything stays as it is.
+ */
+export function withNetworks(files: { compose: string; settings: string }) {
+  const { settings } = files;
+  const before = /^( +)networks: \[(?:proxy|den)\]$/m;
+  const compose = before.test(files.compose)
+    ? files.compose
+        .replace(before, "$1networks: { default: { gw_priority: 1 }, den: {} }")
+        .replace(/^(networks:\n(?: +#.*\n)*) {2}proxy:\n/m, "$1  den:\n")
+    : files.compose;
+  const isNeeded =
+    compose.includes("gw_priority:") && !/^tailscale\s*=/m.test(settings);
+  return {
+    compose,
+    settings: isNeeded ? `tailscale = true\n${settings}` : settings,
+  };
+}
+
 export const imageIn = (compose: string): string | undefined =>
   /^\s+image:\s*["']?((?:\S*\/)?snakeden[:@][^\s"']+)/m.exec(compose)?.[1];

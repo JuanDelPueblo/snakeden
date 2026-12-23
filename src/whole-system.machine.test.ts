@@ -249,3 +249,18 @@ test("an agent that is killed knows the machine again when it's back", async () 
   );
   expect(failedChanges).toBeDefined();
 }, 30_000);
+
+test("after a power cut, one alert says what came back, and a restart gives none", async () => {
+  const outages = (state: DenState) =>
+    state.alerts.filter(({ title }) => title.endsWith("after an outage"));
+  expect(outages(await system.read())).toEqual([]);
+  await system.cutPower();
+  system.startAgent();
+  const [alert] = await system.until((state) => {
+    const found = outages(state);
+    return found.length > 0 && found;
+  }, "the alert");
+  expect(alert!.text).toStartWith("It had gone off without shutting down");
+  // The pretend Incus forgets its VMs, so this one is really gone.
+  expect(alert!.text).toEndWith("The VM dev doesn't run.");
+}, 30_000);

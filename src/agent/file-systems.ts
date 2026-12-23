@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { readSpace } from "./disk-space.ts";
 import type { FileSystemReport } from "./protocol.ts";
 import type { Run } from "./run.ts";
 
@@ -36,7 +37,7 @@ export async function readFileSystems(
   const chosen = chooseMounts(mounts, new Set(pools));
   const usages = await Promise.all(
     chosen.map(({ path }) =>
-      readUsage(options.run, path).catch((error: unknown) => {
+      readSpace(options.run, path).catch((error: unknown) => {
         console.error(`Couldn't read how full ${path} is:`, error);
         return undefined;
       }),
@@ -116,21 +117,3 @@ const unescape = (text: string) =>
   text.replace(/\\([0-7]{3})/g, (_, code: string) =>
     String.fromCharCode(Number.parseInt(code, 8)),
   );
-
-/** In a process of its own, because a broken disk can stop whoever asks for good. */
-async function readUsage(
-  run: Run,
-  path: string,
-): Promise<FileSystemReport["usage"] | undefined> {
-  const { out } = await run(["stat", "-f", "-c", "%S %b %f %a", "--", path], {
-    timeoutMs: 5_000,
-  });
-  const [size = 0, blocks = 0, free = 0, available = 0] = out
-    .trim()
-    .split(" ")
-    .map(Number);
-  if (!(blocks > 0)) return undefined;
-  const used = blocks - free;
-  // As df does it: what is kept for root is neither used nor available.
-  return { usedBytes: used * size, totalBytes: (used + available) * size };
-}

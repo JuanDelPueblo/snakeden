@@ -92,6 +92,8 @@ export type PushMessage = {
   /** The entry to mark as read when the person taps. A test message has none. */
   id?: number;
   unread: number;
+  /** The browser has to subscribe again, with the key that the den has now. */
+  hasNewKey?: true;
 };
 
 /** The page that shows one entry of the inbox. */

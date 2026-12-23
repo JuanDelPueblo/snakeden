@@ -243,7 +243,7 @@ After five wrong passwords or passkeys, a client has to wait one second. Each fu
 Behind a reverse proxy, every connection comes from the proxy. The den then takes the last address in the `X-Forwarded-For` header, which is the one that the proxy added. Clients can make up every address before it. The den reads the header only when the connection comes from a private address. Three rules follow for the setup:
 
 - The reverse proxy must send `X-Forwarded-For`. Otherwise all browsers and all machines that connect count as one client.
-- Let only the reverse proxy reach the den's port. Anyone else in the private network could make up the header and guess without waiting.
+- Let only the reverse proxy reach the den's port. Anyone else in the private network could make up the header and guess without waiting, or pose as the den and read the password. On a machine of SnakeDen, [the network `den`](config-repo.md#the-network-den) does that. There, the den believes only the address of Traefik.
 - If a second proxy stands in front of the first, all of its visitors count as one client, unless the first proxy is set up to pass their addresses on as the last entry.
 
 ## New versions from Git
@@ -264,7 +264,7 @@ Two drivers work together here. The GitHub driver is an `UpdatesDriver`. The oth
    | Commit statuses       | Read           | Checks of Renovate and other services                 |
    | Actions               | Read           | Checks that run as workflows in GitHub                |
 
-   GitHub adds Metadata (read) by itself. This is `GITHUB_TOKEN`. A token ends on the date that you choose, and Connections in Settings then says so.
+   GitHub adds Metadata (read) by itself. This is `GITHUB_TOKEN`. A token ends on the date that you choose. Connections in Settings shows it, and SnakeDen warns you two weeks before, also about `GITHUB_MACHINES_TOKEN` and the token of a machine for `ghcr.io`.
 
 3. Set `GITHUB_REPO` and `GITHUB_TOKEN`. If Renovate runs under another account than `renovate[bot]`, set `GITHUB_BOT` to its name.
 
@@ -321,7 +321,7 @@ A version that the den accepted itself isn't another change. The page of the app
 
 If something else than the version is in the way after step 3, Git has the version and the app doesn't run it. The den writes the version to the table `accepted_updates` before it asks for the merge, so it knows this also after a lost answer or a restart. The app then says that Git has the version, and "Update app" continues with step 4 without a second merge. The entry ends when the update is done. It also ends when the app turns out to run the version, or when Git has another one by then.
 
-An update of SnakeDen itself ends the den in step 5. The agent goes on without it, and the next den asks the agent how it ended. If the new version doesn't start, the old one comes back and says so.
+An update of SnakeDen itself ends the den in step 5. The agent goes on without it, and the next den asks the agent how it ended. If the new version doesn't start or doesn't answer, the old one comes back with its data from before the update, puts its version into Git again, and says so in the history and as a notification. A version that runs but never answers gets five minutes. `src/whole-system.own-den.test.ts` tries all of this with a real Docker, also with a [home den](home-den.md).
 
 ### Limits
 

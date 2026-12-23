@@ -212,7 +212,12 @@ export class Push {
           subscription: JSON.stringify(subscription),
           now: Date.now(),
         });
+      // Messages may have waited for this.
+      this.database
+        .query("UPDATE push_queue SET due_at = ? WHERE device_id = ?")
+        .run(Date.now(), id);
     })();
+    this.wake();
     return toDevice(this.find(id)!);
   }
 
@@ -310,6 +315,32 @@ export class Push {
     } finally {
       this.isTelling = false;
     }
+  }
+
+  /** The last message with the old keys. What comes until a browser has the new one waits for it. */
+  async tellNewKey(before: VapidKeys): Promise<void> {
+    const devices = this.database
+      .query<DeviceRow, []>(
+        "SELECT * FROM push_devices WHERE subscription <> ''",
+      )
+      .all();
+    for (const { id } of devices) this.setProblem(id, needsNewKey);
+    const message: PushMessage = {
+      title: "Open SnakeDen on this device",
+      body: "Notifications have a new key. This device gets no more of them until you open the app.",
+      level: "warning",
+      at: Date.now(),
+      tag: "new key",
+      quiet: false,
+      open: "/settings",
+      unread: this.options.inbox().unread(),
+      hasNewKey: true,
+    };
+    await Promise.all(
+      devices
+        .filter(({ push }) => push === 1)
+        .map((device) => this.send(device, message, keepMs.warning, before)),
+    );
   }
 
   private get database(): Database {
@@ -448,6 +479,9 @@ export class Push {
       case "gone":
         return this.end(device.id);
       case "refused":
+        if (device.problem === needsNewKey) {
+          return this.putOff(job, retryMs.at(-1)!);
+        }
         logError(
           `The push service refused a message for ${device.name}`,
           outcome.reason,
@@ -456,19 +490,21 @@ export class Push {
         return this.finish(job);
       case "later": {
         const wait = retryMs[Math.min(job.attempts, retryMs.length - 1)]!;
-        this.database
-          .query(
-            `UPDATE push_queue SET attempts = attempts + 1, due_at = $due
-            WHERE device_id = $device AND key = $key AND queued_at = $queued`,
-          )
-          .run({
-            due: Date.now() + Math.max(wait, outcome.afterMs),
-            device: job.device_id,
-            key: job.key,
-            queued: job.queued_at,
-          });
+        return this.putOff(job, Math.max(wait, outcome.afterMs));
       }
     }
+  }
+
+  private putOff({ device_id, key, queued_at }: Job, ms: number): void {
+    this.database
+      .query(
+        `UPDATE push_queue SET attempts = attempts + 1, due_at = $due
+        WHERE device_id = $device AND key = $key AND queued_at = $queued`,
+      )
+      .run({
+        ...{ due: Date.now() + ms, device: device_id },
+        ...{ key, queued: queued_at },
+      });
   }
 
   /** Takes a job out, unless a newer message has taken its place while it was being sent. */
@@ -484,6 +520,7 @@ export class Push {
     device: DeviceRow,
     message: PushMessage,
     ttlMs: number,
+    keys?: VapidKeys,
   ): Promise<Outcome> {
     const { endpoint, ...request } = this.request(
       JSON.parse(device.subscription) as PushSubscription,
@@ -491,6 +528,7 @@ export class Push {
       ttlMs,
       urgencyOf(message),
       message.tag,
+      keys,
     );
     let response: Response;
     try {
@@ -523,12 +561,13 @@ export class Push {
     ttlMs: number,
     urgency: Urgency,
     tag?: string,
+    keys = this.options.keys,
   ): {
     endpoint: string;
     headers: Record<string, string>;
     body: Buffer<ArrayBuffer>;
   } {
-    const { contact, keys } = this.options;
+    const { contact } = this.options;
     const { endpoint, headers, body } = generateRequestDetails(
       subscription,
       payload,
@@ -556,6 +595,7 @@ function urgencyOf({ level, quiet }: PushMessage): Urgency {
   return quiet ? "low" : "normal";
 }
 
+const needsNewKey = "Open SnakeDen on this device to get notifications again.";
 const refusedText =
   "The last notification was refused. Remove this device and turn on notifications again there.";
 

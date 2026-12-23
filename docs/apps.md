@@ -15,7 +15,7 @@ Everything is in `/var/lib/snakeden`, which only root can open.
 | `apps/<app>`           | The data, `APP_DATA`                                                                                                    |
 | `cache/<app>`          | What the app can make again, `APP_CACHE`                                                                                |
 | `secrets/<app>`        | The decrypted files from `secrets/`, and `.env` with the values from `secrets.env`                                      |
-| `snapshots/<app>/<id>` | The app at one moment: its data, its files and its secrets                                                              |
+| `snapshots/<app>/<id>` | The app at one moment: its data and its files from Git                                                                  |
 | `traefik/<app>.yaml`   | The addresses of the app. Traefik watches this folder.                                                                  |
 | `state/<app>.json`     | What is deployed, a change that isn't over, versions and builds that failed, the newest builds, and the last 30 results |
 | `logs/<app>`           | What containers said before they were removed                                                                           |
@@ -31,7 +31,7 @@ You can move data to `apps/<app>` before the first deploy. The agent makes a sub
 The first part changes nothing. The app still runs, and any problem ends the deploy with a message.
 
 1. Get the main branch from Git, and make sure that the commit is on it. After a force push, an old commit isn't.
-2. Read the folder of the app and run the checks of the config repo.
+2. Read the folder of the app and run the checks of the config repo, also against the other apps of this machine in the same commit.
 3. Write the files next to the ones in use, and decrypt the secrets with the key of the machine.
 4. Let Compose read its file with all variables, and check the result once more.
 5. Make sure that no other container has the same name or port.
@@ -43,13 +43,24 @@ The second part is the change:
 
 1. Write down what is about to happen.
 2. Remove the containers of the app.
-3. Make a snapshot of its data, files and secrets.
-4. Put the new files and secrets in place, then the file for Traefik and the ports for the firewall.
+3. Make a snapshot of its data and files. A copy of the decrypted secrets waits in `secrets/<app>.before` until the change is over.
+4. Put the new files and secrets in place, then the file for Traefik and the ports for the firewall. The firewall gets the ports of the machine that lead to this app, never the ones in its containers, because other apps have the same.
 5. Start the app, and wait until it's healthy.
 6. Write down that the new version has worked.
-7. Delete old snapshots and images. The five newest snapshots stay for up to 14 days, and the newest one stays however old it is. The images of the version before stay too.
+7. Delete old snapshots and images. The five newest snapshots stay for up to 14 days, and the newest one stays however old it is. The images of the version before stay too. When the disk gets full, more goes: see [below](#when-the-disk-gets-full).
 
 An app that somebody has stopped goes through the same steps, but isn't started. It doesn't matter whether they stopped it in SnakeDen or with `docker stop`.
+
+### When the disk gets full
+
+A full disk stops every app. So the agent looks at its start and every ten minutes how much room there is, and begins to clean when less than 12% and less than 60 GB are free. That is a bit earlier than the warning of the den, which comes with 10% and 50 GB.
+
+1. It removes images that no app runs and that the last undo doesn't need.
+2. It removes snapshots, the oldest first, until there is some room again. The newest one of each app always stays, with its image.
+
+The history then says what is gone, such as "Removed 3 old snapshots on Home server, because its disk was almost full". The agent only writes that down when it's done, because a full disk has no room for a record. If there is nothing left to remove, the warning comes and a person has to look.
+
+On btrfs, the agent asks `btrfs filesystem usage` instead of Linux. Btrfs keeps a part of the disk for its own records, and when that is full, nothing can be written, although `df` still shows free space. If `df` shows less, that counts, because btrfs also counts space that it can never use, for example on two disks with copies of each other that differ in size.
 
 ### When a version doesn't work
 
@@ -111,7 +122,7 @@ The tag of the image is the tag in Git. For a branch, it's the date and the firs
 
 ## Undo
 
-Each snapshot in the report is a moment before an update, an undo or a restore. An undo makes a snapshot of now first, so it can be undone too. After that, it takes the same steps as a deploy, with the files and secrets of the snapshot instead of the ones in Git. The version that was left counts as one that failed, or the next automatic update would bring it back.
+Each snapshot in the report is a moment before an update, an undo or a restore. An undo makes a snapshot of now first, so it can be undone too. After that, it takes the same steps as a deploy, with the files of the snapshot instead of the ones in Git. The agent decrypts the secrets of that version before it stops the app, which needs no internet. The version that was left counts as one that failed, or the next automatic update would bring it back.
 
 ## When an app is healthy
 
@@ -149,9 +160,9 @@ The [checks of the config repo](config-repo.md#checks) run again on the machine.
 - The sign-ins for registries are in `/root/.docker/config.json`. The agent changes only the ones that it wrote. An undo uses the passwords that Git has now.
 - Logs of containers are shown as they are.
 
-## The network `proxy`
+## The networks `proxy` and `den`
 
-The agent makes it with fixed addresses, so that Traefik can have one of its own. If the network has other addresses, the agent makes it anew the next time that it starts an app and no container uses it.
+The agent makes both with fixed addresses, so that Traefik can have one of its own. It makes `den` only for apps that use it, which are [Traefik and SnakeDen](config-repo.md#the-network-den). If a network has other addresses, the agent makes it anew the next time that it starts an app and no container uses it.
 
 ## Tests
 
@@ -163,11 +174,14 @@ The tests with a real Docker need root rights, `sops`, `age` and `btrfs-progs`:
 sudo env "PATH=$PATH" DOCKER_TEST=1 bun test src/agent/apps/docker.test.ts
 ```
 
-They install real apps, let updates fail, and kill the process of the agent at many points. Everything that they make in Docker has a name with `dentest-`, except for the network `proxy`. With `RESTART_DOCKER="systemctl restart docker"`, they also restart Docker in the middle of a change. Don't do that on a computer whose containers you need.
+They install real apps, let updates fail, and kill the process of the agent at many points. Everything that they make in Docker has a name with `dentest-`, except for the networks `proxy` and `den`. With `RESTART_DOCKER="systemctl restart docker"`, they also restart Docker in the middle of a change. Don't do that on a computer whose containers you need.
+
+`src/agent/apps/firewall.test.ts` tests the firewall of the system image, with `DOCKER_TEST=firewall`. It starts a Docker of its own and plays a visitor from the internet and another machine in Tailscale.
 
 ## Why it is built this way
 
-- **One snapshot for data, files and secrets.** A database that a new version has changed is worth nothing to the old version. So all of it goes back together, in the same way for a failed update and for an undo.
+- **No decrypted secret in a snapshot.** A snapshot stays for weeks, and the encrypted files in it are enough. Only while a change goes on, the agent keeps the decrypted ones too, so the way back from a failed update doesn't depend on the key. The agent removes the secrets from snapshots that an older version has made.
+- **One snapshot for data and files.** A database that a new version has changed is worth nothing to the old version. So all of it goes back together, in the same way for a failed update and for an undo.
 - **The snapshot is made while the app is stopped.** A copy of a running database can be broken. The app is away for some seconds during each update.
 - **`docker compose` for changes, the API of Docker for reading.** Compose knows best how to start its own files. The API says how things are, and tells at once when something changes.
 - **Whatever was interrupted goes back.** To go on would need to know how far the new version got with the data. The snapshot is known to be right.

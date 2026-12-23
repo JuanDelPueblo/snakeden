@@ -14,19 +14,21 @@ services:
       GITHUB_REPO: someone/config
       GITHUB_TOKEN: ${GITHUB_TOKEN}
       GITHUB_MACHINES_TOKEN: ${GITHUB_MACHINES_TOKEN}
-      # ntfy runs on this machine too, so nothing leaves it.
-      NTFY_URL: http://ntfy
+      # Through Traefik on this machine, because the den shares no network with ntfy.
+      NTFY_URL: https://ntfy.example.org
       NTFY_TOKEN: ${NTFY_TOKEN}
       NTFY_TOPICS: apps
     volumes:
       - ${APP_DATA}:/data
     networks:
-      - proxy
+      - den
+    extra_hosts:
+      - "ntfy.example.org:172.30.254.2"
     labels:
       - homepage.group=System
       - homepage.name=SnakeDen
       - homepage.href=https://den.example.org
 
 networks:
-  proxy:
+  den:
     external: true

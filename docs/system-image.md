@@ -68,14 +68,22 @@ There is no swap on a disk. Instead, up to half of the memory, 4 GB at most, can
 
 ### The firewall
 
-From other networks, only SSH and Tailscale's own port are open. Everything is open over Tailscale. Ports that containers publish and the ports of shares are closed too. To open one, put a rule on the machine:
+From other networks, only SSH and Tailscale's own port are open. Everything is open over Tailscale. Ports that containers publish and the ports of shares are closed too. The agent opens the ones that `app.toml` and `machine.toml` ask for. By hand, put a rule on the machine:
 
 ```bash
 echo 'add rule inet snakeden allowed udp dport 53 accept' > /etc/snakeden/firewall.d/dns.nft
 systemctl reload snakeden-firewall
 ```
 
-Docker replaces the port before the firewall sees it. For a container, name the port that the program in the container listens on. For shares, open 445 for Samba and 2049 for NFS, both TCP.
+That is for a program of the machine. For shares, open 445 for Samba and 2049 for NFS, both TCP. For a container, name the port that visitors use, which is the first one in `"8053:53"`:
+
+```
+add rule inet snakeden published meta l4proto udp ct original proto-dst 8053 accept
+```
+
+Docker replaces the port before the firewall sees it, and many containers listen on the same one. So a rule with `dport` would open all of them, and rules in `allowed` don't count for containers.
+
+Containers can't reach other devices in Tailscale. [`tailscale = true`](config-repo.md#the-way-to-tailscale) in `app.toml` lets one app out.
 
 ### Starting and stopping
 
@@ -479,6 +487,8 @@ Measured in virtual machines with four processors and 6 GB of memory on GitHub's
 | `signed`       | Updates without a signature and with the wrong one are refused, and one with the right one is taken. The script that publishes, against a registry in the test                                                                                                                                     |
 | `iso`          | Installation from the ISO, by answering the questions on the screen and with a second stick, installing again with the data kept, and sticks that nobody took out, with UEFI and BIOS                                                                                                              |
 | `replace`      | A running Debian replaced, with UEFI and an address from DHCP, and with BIOS and a fixed address. What it refuses before anything changes                                                                                                                                                          |
+
+Once a week, `.github/workflows/rehearsal.yml` also moves a whole server: a Debian with Docker and data becomes a machine with SnakeDen, with a config repo, Traefik with certificates, Tailscale, updates, a backup, and a disk that is lost. GitHub, Cloudflare, Let's Encrypt and the server of Tailscale are played by programs next to it. Run it by hand under Actions before you change something in setup, in the installation or in the firewall.
 
 Not tested:
 

@@ -109,6 +109,8 @@ export class TestMachine {
   /** The mount points that are there. */
   readonly mounts = new Set<string>();
   readonly openPorts = new Map<string, string>();
+  /** Then nothing can be decrypted anymore. */
+  isKeyGone = false;
   engine: AppEngine;
 
   constructor() {
@@ -124,9 +126,12 @@ export class TestMachine {
       ...{ root: this.root, home: this.home },
       docker: this.docker,
       firewall: {
-        open: async (app, ports) => {
-          const text = ports.map(({ from, protocol }) => `${from}/${protocol}`);
-          if (text.length > 0) this.openPorts.set(app, text.join());
+        allow: async (app, { openings, waysOut }) => {
+          const ports = openings.map(
+            ({ from, protocol }) => `${from}/${protocol}`,
+          );
+          const text = [...ports, ...waysOut].join();
+          if (text) this.openPorts.set(app, text);
           else this.openPorts.delete(app);
         },
       },
@@ -136,7 +141,10 @@ export class TestMachine {
       timing: { limitMs: 30, crashingMs: -1, everyMs: 5 },
       leastFreeBytes: 0,
       ...options,
-      run: withFakeSops(options.run ?? run),
+      run: async (command, more) =>
+        command[0] === "sops" && this.isKeyGone
+          ? { code: 1, out: "", error: "failed to get the data key" }
+          : await withFakeSops(options.run ?? run)(command, more),
     });
     return this.engine;
   }
