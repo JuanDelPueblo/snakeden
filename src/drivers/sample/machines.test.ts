@@ -16,14 +16,15 @@ test("the pretend machines refuse what a person hasn't seen", async () => {
   const garage = () =>
     den.state.read().machines.find(({ id }) => id === "garage-server");
   const progress: Progress = { step() {} };
-  const { bootId, previous } = garage()!.system!;
+  const { bootId, previous, updates } = garage()!.system!;
   const apps = ["garage-server/frigate", "garage-server/duplicati"];
   const refusals = await Promise.all(
     [
-      care.installUpdate("garage-server", "older", progress),
+      care.downloadUpdate("garage-server", "older", progress),
       care.goBack("garage-server", "older", progress),
       care.restart("garage-server", "older", apps, progress),
       care.restart("garage-server", bootId, apps.slice(1), progress),
+      care.restart("garage-server", bootId, apps, progress, "older"),
     ].map((one) =>
       one.then(
         () => 200,
@@ -31,7 +32,7 @@ test("the pretend machines refuse what a person hasn't seen", async () => {
       ),
     ),
   );
-  expect(refusals).toEqual([409, 409, 409, 409]);
+  expect(refusals).toEqual([409, 409, 409, 409, 409]);
   expect(() => care.invite({ name: "garage SERVER" })).toThrow("already");
 
   await care.goBack("garage-server", previous!.id, progress);
@@ -42,7 +43,10 @@ test("the pretend machines refuse what a person hasn't seen", async () => {
   await Bun.sleep(150);
   expect(garage()).toMatchObject({
     online: true,
-    system: { previous: { name: "2026-12-04" } },
+    system: {
+      previous: { name: updates!.runs!.name },
+      updates: { runs: { name: previous!.name }, pausedAt: expect.any(String) },
+    },
   });
 
   // Its apps still run.

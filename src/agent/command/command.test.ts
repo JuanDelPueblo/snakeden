@@ -27,6 +27,15 @@ service = "clean"
 schedule = "0 4 * * *"
 `;
 
+const changedFiles = [
+  { id: "a", path: "/etc/hosts", kind: "changed" as const, canShow: true },
+  {
+    id: "b",
+    path: "/etc/passwd",
+    kind: "changed" as const,
+    note: "Users: bob",
+  },
+];
 let home: TestMachine;
 let machine: PretendMachine;
 let runtimeFolder: string;
@@ -90,7 +99,10 @@ async function startService() {
   const requests = new Requests({
     jobs: new JobStore(home.root),
     runner: { start: async () => {}, isRunning: async () => false },
-    machine: { apps, own, backups } as unknown as Machine,
+    machine: {
+      ...{ apps, own, backups },
+      downloads: { hold: async () => () => {} },
+    } as unknown as Machine,
     tell() {},
     finished: async () => {
       await apps.tellNow();
@@ -102,6 +114,7 @@ async function startService() {
   await Bun.$`mkdir -p ${runtimeFolder}`;
   const server = startLocalServer(runtimeFolder, {
     ...{ apps, own, backups, requests },
+    changedFiles: { list: async () => changedFiles },
   });
   await apps.start(stopping.signal);
   await requests.settle();
@@ -368,4 +381,16 @@ schedule = "0 3 * * *"
   await expect(snakeden("backup nowhere")).rejects.toThrow('these: "Vault"');
   expect((await snakeden("restore --all Vault")).code).toBe(0);
   await expect(snakeden("restore")).rejects.toThrow(Usage);
+});
+
+test("what somebody has changed by hand is listed", async () => {
+  await startService();
+  const words = await snakeden("changes");
+  expect(words.out).toContain("Changed  /etc/passwd  Users: bob");
+  expect(words.out).toContain("/usr/etc");
+  const { out } = await snakeden("changes --json");
+  expect(JSON.parse(out)).toMatchObject([
+    { path: "/etc/hosts", kind: "changed" },
+    { note: "Users: bob" },
+  ]);
 });
