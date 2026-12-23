@@ -290,3 +290,38 @@ test("a build can be stopped, and leaves no version behind", async () => {
   expect(await running).toContain("Somebody stopped it");
   expect(await home.docker.versionsOf("local/tool")).toEqual([tag]);
 });
+
+test("a kill right after the new image is there needs no second one", async () => {
+  await deploy();
+  await writeRenewed();
+  loseImages();
+  const { state } = home.layout.app("tool");
+  const before = read(state)!;
+  await home.engine.start("tool");
+  const tag = await tagNow();
+  expect(calls("build")).toHaveLength(2);
+  // The files have the new image already, and what the machine remembers doesn't.
+  home.docker.running.clear();
+  writeFileSync(state, before);
+  home.start();
+  await home.engine.start("tool");
+  expect(await tagNow()).toBe(tag);
+  expect(calls("build")).toHaveLength(2);
+  await writeRenewed();
+  expect((await report()).changes).toBeUndefined();
+});
+
+test("an image that doesn't work leaves Git alone, until one does", async () => {
+  const commit = save(files("0", "", { "image/crashes": "" }));
+  await expect(home.engine.deploy("tool", commit)).rejects.toThrow();
+  const { deployed, renewed } = await report();
+  expect(deployed).toBeUndefined();
+  expect(renewed).toBeUndefined();
+  await deploy({ "image/crashes": undefined });
+  const tag = await tagNow();
+  // The first one had this name for a moment.
+  expect(tag).toEndWith(".2");
+  await writeRenewed();
+  expect(await report()).toMatchObject({ state: "running" });
+  expect((await report()).changes).toBeUndefined();
+});

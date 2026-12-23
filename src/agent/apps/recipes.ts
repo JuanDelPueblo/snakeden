@@ -58,18 +58,16 @@ export class Recipes {
     return await this.next(image, commit, [...known, ...tags]);
   }
 
-  /** The same from the files of one version of the app. */
+  /** The same from the files of one version of the app, as long as this machine has them. */
   async inVersion(
+    app: string,
     folder: string,
     { image, source }: RecipeBuild,
     known: string[],
   ): Promise<SourceVersion> {
-    const commit = await this.repo.folderAt(folder, source.folder);
-    if (!commit) {
-      throw new AppProblem(
-        `This version of the app has no folder ${source.folder}.`,
-      );
-    }
+    const commit =
+      (await this.repo.folderAt(folder, source.folder)) ??
+      (await this.look(app, source));
     return await this.next(image, commit, known);
   }
 

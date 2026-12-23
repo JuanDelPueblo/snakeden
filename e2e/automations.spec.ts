@@ -209,6 +209,34 @@ test("an automation can use another image, and says what is missing", async ({
   await expect(title(page, "Automations")).toBeVisible();
 });
 
+test("a build from a folder says when it runs, and waits for no project", async ({
+  page,
+  isMobile,
+}) => {
+  await logIn(page, "/automations");
+  const row = rowOf(page, "Build Caddy");
+  await expect(row).toContainText("Caddy on Cloud server");
+  if (!isMobile) {
+    await expect(row).toContainText(
+      "Every Sunday at 05:00, and when its files change",
+    );
+  }
+  await row.getByRole("button", { name: "Show log" }).click();
+  await expect(row.getByRole("region")).toContainText(
+    "Nothing in the image is new",
+  );
+  await row.getByRole("button", { name: "More for Build Caddy" }).click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  await expect(title(page, "Edit Build Caddy")).toBeVisible();
+  const choices = page.getByRole("radiogroup", { name: "When to run" });
+  await expect(choices.getByRole("radio")).toHaveCount(2);
+  await expect(choices).toContainText(
+    "And when the folder image changes in Git",
+  );
+  await expect(field(page, "Repeat")).toHaveValue("week");
+  await expect(field(page, "Day")).toHaveValue("0");
+});
+
 test("a build can get another schedule, and keeps the rest in its file", async ({
   page,
 }) => {

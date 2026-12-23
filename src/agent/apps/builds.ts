@@ -244,7 +244,7 @@ export class Builds {
       if (!isLater) {
         this.requireStarted(`${image}:${tags[0]}`);
         const known = [...tags, ...knownTags(app, image)];
-        const version = await recipes.inVersion(folder, build, known);
+        const version = await recipes.inVersion(app, folder, build, known);
         await this.makeWithLog(app, build, version, work);
         renewed(app, image, version);
         to = version.tag;

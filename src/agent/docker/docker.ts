@@ -530,5 +530,8 @@ const settingsIn = (config: Record<string, unknown>): string =>
     [
       ...["Entrypoint", "Cmd", "Env", "User", "WorkingDir", "Volumes"],
       ...["ExposedPorts", "Healthcheck", "StopSignal", "Shell"],
-    ].map((key) => config[key] ?? null),
+    ].map((key) => {
+      const value = config[key] ?? null;
+      return key === "Env" && Array.isArray(value) ? value.toSorted() : value;
+    }),
   );
