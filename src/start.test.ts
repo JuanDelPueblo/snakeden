@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loginSecret } from "./core/login-secret.ts";
 import { Sessions } from "./core/session.ts";
 import { type Settings, readSettings } from "./core/settings.ts";
 import type { DenState, LogLine, Operation } from "./core/types.ts";
@@ -66,8 +67,9 @@ function post(path: string, body: unknown, headers = {}) {
 
 /** The cookie of somebody who logged in that long ago and hasn't been back since. */
 function cookieFrom(ageMs: number): string {
-  const sessions = new Sessions({ url: new URL(origin), password, sessionKey });
-  return sessions.create(Date.now() - ageMs).split(";")[0]!;
+  const secret = loginSecret({ password, sessionKey });
+  const sessions = new Sessions(new URL(origin), () => secret);
+  return sessions.create(Date.now() - ageMs)[0]!.split(";")[0]!;
 }
 
 /** Reads a stream as a browser would, and closes it when the caller stops reading. */
@@ -467,10 +469,11 @@ test("logs start with the last lines and then go on", async () => {
 
 test("logging out ends the session in this browser", async () => {
   const response = await post("/api/logout", {});
-  expect(response.headers.getSetCookie().length).toBeGreaterThan(0);
-  for (const value of response.headers.getSetCookie()) {
-    expect(value).toContain("snakeden_session=; Max-Age=0");
-  }
+  // The second one can be left from a home den.
+  const [own, shared, ...rest] = response.headers.getSetCookie();
+  expect(own).toStartWith("snakeden_session=; Max-Age=0");
+  expect(shared).toStartWith("snakeden_shared=; Max-Age=0");
+  expect(rest).toEqual([]);
 });
 
 test("only the state stream renews a session, so a slow answer can't undo a log-out", async () => {

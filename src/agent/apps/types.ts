@@ -81,8 +81,21 @@ export interface AppEngine {
     },
     step?: Step,
   ): Promise<AppResult>;
-  /** Runs an automation of the app, by the name of its Compose service, and waits for its end. */
-  runJob(app: string, service: string, step?: Step): Promise<AppResult>;
+  /**
+   * Runs an automation of the app, by the name of its Compose service or the id of its build, and waits
+   * for its end. A build only does something when there is a new version. With `byItself`, it doesn't try
+   * one again that went wrong a short time ago.
+   */
+  runJob(
+    app: string,
+    job: string,
+    options?: { byItself?: boolean },
+    step?: Step,
+  ): Promise<AppResult>;
+  /** Ends an automation early. Resolves when it's over, also when none runs. */
+  stopJob(app: string, job: string): Promise<void>;
+  /** Asks the repos that automations wait for, and answers with those that have something new for one. */
+  findDue(): Promise<{ app: string; job: string }[]>;
 
   logs(app: string, options?: LogOptions): Promise<AppLogLine[]>;
   /** Sends new lines as they come, until `signal` ends it. */
@@ -126,8 +139,10 @@ export type AppResult = {
   step?: string;
   /** The version that was installed, or should have been. */
   commit?: string;
-  /** The Compose service of an automation. */
+  /** The Compose service of an automation, or the id of a build. */
   job?: string;
+  /** Somebody has ended it early, so that it didn't succeed is no bad news. */
+  stopped?: true;
   /** The snapshot from before the change, which `undo` takes. */
   snapshot?: string;
 };
@@ -174,6 +189,16 @@ export type AppReport = {
   data?: { bytes: number; measuredAt: string };
   /** Newest first. */
   history: AppResult[];
+  /** The newest version of each project that is built here. `isOld` when Git names a newer one all the same. */
+  built?: {
+    image: string;
+    tag: string;
+    commit: string;
+    at: string;
+    isOld?: boolean;
+  }[];
+  /** Why the repo that an automation waits for couldn't be asked. */
+  jobProblems?: { job: string; text: string }[];
 };
 
 export type ServiceReport = {
@@ -233,7 +258,7 @@ export type LogOptions = {
   lines?: number;
   /** ISO date */
   since?: string;
-  /** Those of the last version that failed here, or of the last run of this automation. */
+  /** Those of the last version that failed here, or of the run of this automation now, else the last one. */
   of?: "failed" | { job: string };
 };
 

@@ -1,3 +1,4 @@
+import { makeParent, parentsToMake } from "../machine/datasets.ts";
 import type { Run } from "../run.ts";
 
 /** Everything that the backups ask of ZFS. Nothing else here starts one of its programs. */
@@ -101,9 +102,12 @@ export class Zfs {
   }
 
   async createParents(dataset: string): Promise<void> {
-    await this.must([
-      ...["zfs", "create", "-p", "-o", "canmount=off", dataset],
-    ]);
+    const names = await this.must(["zfs", "list", "-H", "-o", "name"]);
+    const known = names.split("\n").map((name) => ({ name }));
+    // The last part is one that only holds others too.
+    for (const name of parentsToMake(`${dataset}/copy`, known)) {
+      await this.must(makeParent(name));
+    }
   }
 
   /**

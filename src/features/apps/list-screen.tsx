@@ -23,6 +23,7 @@ import { SearchField } from "@/web/components/search-field.tsx";
 import { Card } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
+import { useIsHome } from "@/web/dens.ts";
 import { useDen } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
 import { cameWithBack } from "@/web/navigation.ts";
@@ -78,15 +79,19 @@ export default function AppsScreen() {
   );
 }
 
-const InstallLink = () => (
-  <Link
-    href={installPath()}
-    className={cn(buttonVariants(), "max-sm:col-span-2")}
-  >
-    <PlusIcon />
-    Install app
-  </Link>
-);
+function InstallLink() {
+  // Only the main den can write to Git.
+  if (useIsHome()) return null;
+  return (
+    <Link
+      href={installPath()}
+      className={cn(buttonVariants(), "max-sm:col-span-2")}
+    >
+      <PlusIcon />
+      Install app
+    </Link>
+  );
+}
 
 function AppList({ apps }: { apps: App[] }) {
   const machines = useDen("machines") ?? [];

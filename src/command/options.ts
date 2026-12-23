@@ -10,6 +10,8 @@ export type Options = {
   json: boolean;
   /** Set for a script that has decided already. */
   yes: boolean;
+  /** Hears where the home den is, each time that the main den says so. */
+  noteHome?: (url: string | undefined) => void;
 };
 
 /** `error` is for what isn't part of the answer. */
@@ -23,11 +25,14 @@ export type Terminal = {
 /** How long to wait for systems that haven't said anything since the den has started. */
 const patienceMs = 10_000;
 
+type Reading = Pick<Options, "client" | "terminal" | "noteHome">;
+
 /** What the den shows now. */
 export async function readState({
   client,
   terminal,
-}: Pick<Options, "client" | "terminal">): Promise<DenState> {
+  noteHome,
+}: Reading): Promise<DenState> {
   const end = performance.now() + patienceMs;
   let last: DenState | undefined;
   const late = new AbortController();
@@ -45,6 +50,8 @@ export async function readState({
     clearTimeout(timer);
   }
   if (!last) throw client.silent();
+  // An older den says nothing about this.
+  if (last.dens?.role === "main") noteHome?.(last.dens.home?.url);
   for (const { name, answeredAt } of last.connections) {
     if (!answeredAt) terminal.error(`${name}: not known yet`);
   }
@@ -56,7 +63,7 @@ export async function readState({
  * nobody would find out that they have changed the wrong one.
  */
 export async function readToChange(
-  options: Pick<Options, "client" | "terminal">,
+  options: Reading,
   name: string,
 ): Promise<DenState> {
   const state = await readState(options);

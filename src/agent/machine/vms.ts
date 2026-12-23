@@ -4,7 +4,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Machine } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
 import type { Step } from "../system.ts";
-import { type Dataset, readDatasets } from "./datasets.ts";
+import {
+  type Dataset,
+  makeParent,
+  parentsToMake,
+  readDatasets,
+} from "./datasets.ts";
 import type { Paths } from "./files.ts";
 import { Incus, IncusError, type Instance } from "./incus.ts";
 import type { Memory } from "./memory.ts";
@@ -141,7 +146,10 @@ export async function lookAtVms(
       added.push(addVm(vm, wanted, clone, incus, run, memory, paths));
       continue;
     }
-    const different = differences(now, wanted);
+    const different = [
+      ...differences(now, wanted),
+      ...(clone ? ["its disk"] : []),
+    ];
     if (different.length === 0) continue;
     changed.push({
       vm,
@@ -176,15 +184,20 @@ export async function lookAtVms(
       title: `Change the ${group.length > 1 ? "VMs" : "VM"} ${group
         .map(({ vm }) => vm.name)
         .join(" and ")}`,
-      details: group.flatMap(({ vm }) =>
-        group.length > 1 ? [`${vm.name}:`, ...describe(vm)] : describe(vm),
-      ),
+      details: group.flatMap(({ vm, clone }) => [
+        ...(group.length > 1 ? [`${vm.name}:`] : []),
+        ...describe(vm),
+        ...(clone ? [`Its disk is made from ${clone.from}.`] : []),
+      ]),
       ...(group.some(({ isInterrupted }) => isInterrupted) && {
         warning: `${group
           .map(({ vm }) => vm.name)
           .join(
             " and ",
           )} ${group.length > 1 ? "shut down and start" : "shuts down and starts"} again.`,
+      }),
+      // When its disk is gone, a new clone would be an old state of it, also while the VM is off.
+      ...(group.some(({ isInterrupted, clone }) => isInterrupted || clone) && {
         needsPerson: true as const,
       }),
       exact: group.map(({ wanted, clone }) => ({ wanted, clone })),
@@ -281,13 +294,13 @@ async function lookAtDisk(
 /** The volume that it comes from isn't touched, so the VM can go back to where it was. */
 async function makeDisk(vm: Vm, clone: Clone, run: Run, paths: Paths) {
   const { from, to } = clone;
-  const isThere = (await readDatasets(run)).some(({ name }) => name === to);
-  if (!isThere) {
-    await must(
-      run,
-      ["zfs", "clone", "-p", from, to],
-      `Couldn't make the disk ${to}.`,
-    );
+  const datasets = await readDatasets(run);
+  if (!datasets.some(({ name }) => name === to)) {
+    const sentence = `Couldn't make the disk ${to}.`;
+    for (const parent of parentsToMake(to, datasets)) {
+      await must(run, makeParent(parent), sentence);
+    }
+    await must(run, ["zfs", "clone", from, to], sentence);
   }
   // udev makes the link to it a moment later.
   for (let waited = 0; !existsSync(placeOf(vm, paths)); waited += 200) {

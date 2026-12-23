@@ -23,6 +23,12 @@ export class Schedules {
     this.lookedAt = now();
   }
 
+  /** Runs it as soon as nothing is in its way. */
+  add(app: string, job: string): void {
+    const key = `${app} ${job}`;
+    if (!this.due.has(key)) this.due.set(key, { app, job, since: this.now() });
+  }
+
   async run(apps: Scheduled[]): Promise<void> {
     if (this.isBusy) return;
     this.isBusy = true;
@@ -31,10 +37,13 @@ export class Schedules {
       // The clock was corrected, or the machine has slept. What was missed long ago stays missed.
       const from = Math.min(now, Math.max(this.lookedAt, now - longestWaitMs));
       this.lookedAt = now;
-      const known = new Set<string>();
+      const known = new Set(
+        running(apps).flatMap(({ id, about }) =>
+          about.jobs.map(({ service }) => `${id} ${service}`),
+        ),
+      );
       for (const { app, job, schedule } of schedulesOf(apps)) {
         const key = `${app} ${job}`;
-        known.add(key);
         const next = nextTime(schedule, from);
         if (next !== undefined && next <= now) {
           this.due.set(key, { app, job, since: now });
@@ -59,14 +68,15 @@ export class Schedules {
   }
 }
 
+const running = (apps: Scheduled[]) =>
+  apps.filter(({ deployed, stopped }) => deployed && !stopped);
+
 const schedulesOf = (apps: Scheduled[]) =>
-  apps
-    .filter(({ deployed, stopped }) => deployed && !stopped)
-    .flatMap(({ id: app, about }) =>
-      about.jobs.flatMap(({ service: job, schedule }) =>
-        schedule ? [{ app, job, schedule }] : [],
-      ),
-    );
+  running(apps).flatMap(({ id: app, about }) =>
+    about.jobs.flatMap(({ service: job, schedule }) =>
+      schedule ? [{ app, job, schedule }] : [],
+    ),
+  );
 
 function nextTime(schedule: string, after: number): number | undefined {
   try {
