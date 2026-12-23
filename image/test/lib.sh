@@ -107,6 +107,7 @@ vm_wait_new_boot() {
 vm_stop() {
   on systemctl poweroff 2>/dev/null || true
   local pid; pid="$(sudo cat "$WORK/pid${VM_SLOT:-}" 2>/dev/null || true)"
-  for _ in $(seq 90); do [ -n "$pid" ] && sudo kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done
-  sudo kill "$pid"
+  for _ in $(seq "${STOP_SECONDS:-90}"); do [ -n "$pid" ] && sudo kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done
+  echo "The machine does not switch itself off, so it loses its power"
+  sudo kill "$pid"; while sudo kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
 }

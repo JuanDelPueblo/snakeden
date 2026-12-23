@@ -9,7 +9,7 @@ vm=10.0.2.31 vm_mac=52:54:00:12:34:31
 sam_password="$(openssl rand -hex 10)"
 # at_home: what comes next is about this server, and not about another machine.
 at_home() {
-  export VM_HOST="$home" VM_SLOT=-home VM_MEMORY=6144 VM_VARS=home TRUENAS="$home"
+  export VM_HOST="$home" VM_SLOT=-home VM_MEMORY=6144 VM_VARS=home STOP_SECONDS=300 TRUENAS="$home"
   # Without the CD drive that QEMU adds by itself: its AHCI controller can crash.
   lan=(-nodefaults -vga std -netdev "tap,id=net,ifname=home0,script=$WORK/plug,downscript=no" -device "virtio-net-pci,netdev=net,mac=$home_mac")
 }
@@ -147,7 +147,11 @@ truenas_works() {
   local limit=$((SECONDS + 180))
   [ "$(tn 'zpool list -H -o name,health' | xargs)" = "boot-pool ONLINE ignis ONLINE terra ONLINE" ] || { tn 'zpool list; zpool import'; fail "$1: the pools are not open"; }
   until pc Media 'ls films/*' 2> /dev/null | grep -q film.mkv; do [ "$SECONDS" -lt "$limit" ] || { pc Media ls || true; fail "$1: the share Media does not answer"; }; sleep 3; done
-  pc Home 'get letter.txt -' 2> /dev/null | grep -q 'a letter' || fail "$1: the share Home does not work"
+  # TrueNAS starts Samba again after it has loaded its settings, so an answer from one share is no promise.
+  until pc Home 'get letter.txt -' > "$WORK/pc/letter" 2>&1 && grep -q 'a letter' "$WORK/pc/letter"; do
+    [ "$SECONDS" -lt "$limit" ] || { cat "$WORK/pc/letter"; tn 'tail -20 /var/log/samba4/log.smbd; ls -la /mnt/terra/home/sam'; fail "$1: the share Home does not work"; }
+    echo "RETRIED: the share Home in TrueNAS: $(tail -1 "$WORK/pc/letter")"; sleep 3
+  done
   echo "$1" > "$WORK/pc/now.txt"; pc Projects "cd den; put $WORK/pc/now.txt now.txt" || fail "$1: nobody can write into the share Projects"
   # A virtual machine in a virtual machine doesn't always start on the computers of GitHub. That says nothing
   # about the move, so it gets a second start here, in TrueNAS. In SnakeDen, it doesn't.

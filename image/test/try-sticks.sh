@@ -19,16 +19,17 @@ one() {
     sleep 0.2
   done
   if [ "$verdict" != starts ] && [ -z "${n["$name first"]:-}" ]; then n["$name first"]=1; echo "TRACE of $name"; sudo grep -an -m1 -A1 -B14 'usb_msd_cmd_cancel' "$WORK/t.trace" | cut -c1-200 || sudo tail -n 20 "$WORK/t.trace"; fi
-  pid="$(sudo cat "$WORK/pid")"; sudo kill -9 "$pid"; while sudo kill -0 "$pid" 2> /dev/null; do sleep 0.1; done
+  pid="$(sudo cat "$WORK/pid")"
+  [ -n "${n["$name rings"]:-}" ] || n["$name rings"]="$(sudo ls -l "/proc/$pid/fd" | grep -c uring || true)"
+  sudo kill -9 "$pid"; while sudo kill -0 "$pid" 2> /dev/null; do sleep 0.1; done
   sudo truncate -s 0 "$WORK/t.trace"; n["$name $verdict"]=$((${n["$name $verdict"]:-0} + 1))
 }
 usb() { printf -- '-device usb-storage,bus=%s.0,drive=%s,removable=on%s' "$1" "$2" "${3:-}"; }
-for round in $(seq 40); do
-  one "two sticks, one controller" -device qemu-xhci,id=a $(usb a iso ,bootindex=0) "${answers[@]}" $(usb a answers)
-  one "two sticks, two controllers" -device qemu-xhci,id=a -device qemu-xhci,id=b $(usb a iso ,bootindex=0) "${answers[@]}" $(usb b answers)
-  one "answers on a virtio disk" -device qemu-xhci,id=a $(usb a iso ,bootindex=0) "${answers[@]}" -device virtio-blk-pci,drive=answers
-  one "one stick" -device qemu-xhci,id=a $(usb a iso ,bootindex=0)
-  one "two sticks, one controller, usb 2" -device usb-ehci,id=a $(usb a iso ,bootindex=0) "${answers[@]}" $(usb a answers)
-  one "two sticks, one processor" -device qemu-xhci,id=a $(usb a iso ,bootindex=0) "${answers[@]}" $(usb a answers) -smp 1
+sysctl kernel.io_uring_disabled; uname -r; qemu-system-x86_64 --version | head -1
+for round in $(seq 80); do
+  sudo sysctl -q kernel.io_uring_disabled=0
+  one "with io_uring" -device qemu-xhci,id=a $(usb a iso ,bootindex=0) "${answers[@]}" $(usb a answers)
+  sudo sysctl -q kernel.io_uring_disabled=2
+  one "without io_uring" -device qemu-xhci,id=a $(usb a iso ,bootindex=0) "${answers[@]}" $(usb a answers)
 done
 for key in "${!n[@]}"; do echo "COUNT $key: ${n[$key]}"; done | sort
