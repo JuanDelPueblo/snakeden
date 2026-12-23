@@ -330,6 +330,17 @@ Only the snapshot has the lists after that. To get them back, run `zfs rollback 
 
 TrueNAS keeps the keys in its own settings and not in the pool. Export them there before the machine is replaced. Put the key of `tank/private` into `/var/lib/snakeden/machine/keys/tank/private.key`, readable only for root, and the agent unlocks the dataset after each start. ZFS itself opens a pool without its encrypted datasets. Until they are unlocked, the folder of a locked dataset is an ordinary, empty folder, so an app that has its data there must not start before.
 
+### A disk of a mirror that has died
+
+The pool stays open with the disks that are left, and SnakeDen says which pool misses one. `zpool status tank` shows the missing disk as a long number with the word `UNAVAIL`. Shut the machine down, put a new disk of at least the same size in, start again, and look up the name of the new one with `ls -l /dev/disk/by-id`. Then:
+
+```bash
+zpool replace tank NUMBER /dev/disk/by-id/NEW-DISK
+zpool status tank
+```
+
+Everything on the new disk is lost. The pool copies its data to it, which can take a day. Apps and shares work in the meantime, but nothing may happen to the other disk. TrueNAS 25.10 can still open the pool afterwards.
+
 ## Secure Boot
 
 AlmaLinux's bootloader and kernel start with Secure Boot on any computer. The ZFS module isn't signed by AlmaLinux, so the kernel refuses it until the key that signed it is known to the machine: "Key was rejected by service". Everything else works before that, SSH and Docker included.

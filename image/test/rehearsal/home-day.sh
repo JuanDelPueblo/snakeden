@@ -57,7 +57,7 @@ make_cloud() {
 }
 start_cloud() {
   at_cloud
-  cp --sparse=always "$WORK/cloud-new.raw" "$WORK/cloud.raw"
+  cp --sparse=always "$WORK/cloud-new.raw" "$WORK/cloud.raw"; sync
   # shellcheck disable=SC2046
   vm_start cloud -smp 2 $(disk "$WORK/cloud.raw" system)
   vm_wait
@@ -76,11 +76,15 @@ install_snakeden() {
   mcopy -i "$WORK/answers.img" "$WORK/answers.txt" ::answers.txt
   # shellcheck disable=SC2086
   vm_start installer $boot $pools -device qemu-xhci \
-    -drive "if=none,id=iso,format=raw,readonly=on,file=$iso" -device usb-storage,drive=iso,removable=on,bootindex=0 \
+    -drive "if=none,id=iso,format=raw,readonly=on,cache=none,file=$iso" -device usb-storage,drive=iso,removable=on,bootindex=0 \
     -drive "if=none,id=answers,format=raw,file=$WORK/answers.img" -device usb-storage,drive=answers
   pid="$(sudo cat "$WORK/pid$VM_SLOT")"
   for _ in $(seq 300); do sudo kill -0 "$pid" 2> /dev/null || break; sleep 2; done
-  if sudo kill -0 "$pid" 2> /dev/null; then sudo tail -c 5000 "$WORK/installer.log"; fail "The installer does not finish"; fi
+  if sudo kill -0 "$pid" 2> /dev/null; then
+    sudo head -c 6000 "$WORK/installer.log"; sudo tail -c 3000 "$WORK/installer.log"
+    sudo grep -qa 'Install SnakeDen' "$WORK/installer.log" || fail "The firmware has not started the stick"
+    fail "The installer does not finish"
+  fi
   result "SnakeDen installed from the stick" "$((SECONDS - start)) seconds"
   [ "$(sudo sha256sum "$WORK/ignis.raw" "$WORK/terra1.raw" "$WORK/terra2.raw")" = "$before" ] || fail "The installer has changed a disk with a pool"
   result "The disks with the pools after the installation" "the same, bit for bit"
@@ -233,8 +237,15 @@ files_at_home() {
   page files '/api/resources/items?path=%2Ffilms&source=Media' -H 'Remote-User: sam' > "$answers/files.json" || true
   grep -q film.mkv "$answers/files.json" || { head -c 600 "$answers/files.json"; on docker logs --tail 20 files-files-1; fail "$1: the app for files does not show the films"; }
 }
+# look_into_vm: how far its system came, from a copy of its disk.
+look_into_vm() {
+  on 'set +e; zfs snapshot ignis/vms/devbox@look; zfs clone -o volmode=full ignis/vms/devbox@look ignis/look; udevadm settle; mkdir -p /run/look
+    mount -o ro,noload /dev/zvol/ignis/look-part1 /run/look && { journalctl --directory /run/look/var/log/journal --list-boots --no-pager | tail -4
+      journalctl --directory /run/look/var/log/journal -b -0 --no-pager | tail -40; umount /run/look; }
+    cat /proc/loadavg; ps -eo pid,pcpu,etimes,comm | grep qemu' || true
+}
 vm_at_home() {
-  vm_answers || { on 'snakeden vms; incus list; incus console devbox --show-log | tail -30; bridge link; journalctl -b -u incus --no-pager | tail -20'; fail "$1: the virtual machine does not answer"; }
+  vm_answers || { look_into_vm; on 'snakeden vms; incus list; incus console devbox --show-log | tail -30; bridge link; journalctl -b -u incus --no-pager | tail -20'; fail "$1: the virtual machine does not answer"; }
   in_vm 'ip -br link; ip -br address' | tee "$answers/vm-at-home.txt"
   [ "$(in_vm cat /root/file)" = 'before the move' ] || fail "$1: the virtual machine has another file"
   [ "$(in_vm cat /home/sam/Projects/den/now.txt)" = "$1" ] || { in_vm 'mount; journalctl -b --no-pager | grep -iE "nfs|mount" | tail'; on 'exportfs -v; systemctl status nfs-server --no-pager'; denials; fail "$1: the virtual machine does not see its folder"; }

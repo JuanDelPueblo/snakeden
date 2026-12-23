@@ -9,6 +9,9 @@
 cd "$(dirname "$0")"; . ./lib.sh; . ./lan.sh; . ./guest.sh; . ./app.sh; . ./rehearsal/world.sh; . ./rehearsal/den.sh
 TN_ISO=https://download.truenas.com/TrueNAS-SCALE-Goldeye/25.10.8/TrueNAS-SCALE-25.10.8.iso
 TN_SHA256=af5c8cea73d6258429aa0cad4b1a30732bd85db36b1ce9ce14a55be8f419d7bc
+# This computer copies many GB between the rounds. While it writes them, reading through its cache can take a
+# minute, and the machines gave up: the firmware on the stick, and TrueNAS on whoever asked it something.
+export DISK_CACHE=none
 . ./truenas.sh; . ./rehearsal/home-before.sh; . ./rehearsal/home-day.sh
 part="$1"
 answers="$WORK/answers"; mkdir -p "$answers"
@@ -58,7 +61,7 @@ for round in $(seq "${2:-1}"); do
   say "ROUND $round"
   answers="$WORK/answers/round-$round"; mkdir -p "$answers"
   for file in boot ignis terra1 terra2; do cp --sparse=always "$WORK/$file-before.raw" "$WORK/$file.raw"; done
-  cp "$WORK/home-before.vars" "$WORK/home.vars"
+  cp "$WORK/home-before.vars" "$WORK/home.vars"; sync
   start_cloud
   at_home
   # shellcheck disable=SC2086
