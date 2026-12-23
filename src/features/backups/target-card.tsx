@@ -85,7 +85,7 @@ export function TargetCard({
     >
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-          <State target={target} />
+          <State target={target} isShown={operation !== undefined} />
           <div className="flex grow gap-2 *:first:grow @sm:grow-0 @sm:*:first:grow-0">
             {isBusy && !isOutdated ? (
               <Button
@@ -209,7 +209,14 @@ export function TargetCard({
   );
 }
 
-function State({ target }: { target: BackupTarget }) {
+function State({
+  target,
+  isShown,
+}: {
+  target: BackupTarget;
+  /** The steps of what runs are below already. */
+  isShown: boolean;
+}) {
   const { busy, goodAt } = target;
   const level = targetLevel(target);
   const look = (icon: ReactNode, text: ReactNode, detail?: ReactNode) => (
@@ -226,7 +233,8 @@ function State({ target }: { target: BackupTarget }) {
       Last good backup <RelativeTime at={goodAt} />
     </>
   );
-  if (busy) return look(<Spinner className="text-primary" />, busy.step, last);
+  if (busy && !isShown)
+    return look(<Spinner className="text-primary" />, busy.step, last);
   if (!goodAt) {
     const icon = level ? (
       <LevelIcon level={level} />

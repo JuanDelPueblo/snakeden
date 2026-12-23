@@ -64,7 +64,7 @@ function Row({
         </>
       }
       trailing={
-        <RowTime className="basis-full @lg:basis-auto @lg:text-right">
+        <RowTime className="basis-full @md:basis-auto @md:text-right">
           <span className="block">
             {lastAt ? (
               <>

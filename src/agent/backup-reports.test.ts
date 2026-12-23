@@ -33,7 +33,7 @@ test("a report is cut to what the den takes", () => {
     rest,
   );
   expect(targets[0]).toMatchObject({
-    ...{ bytes: 120_000_000, last: { endedAt: at, succeeded: false } },
+    ...{ bytes: 123_000_000, last: { endedAt: at, succeeded: false } },
   });
   expect(targets[0]!.alerts[0]!.text).toHaveLength(1000);
   expect(items).toHaveLength(1);

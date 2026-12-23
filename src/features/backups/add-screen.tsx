@@ -211,7 +211,7 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
                   />
                 )}
               </Field>
-              <Field label="Folder in it">
+              <Field label="Folder">
                 {(props) => (
                   <Input
                     {...props}

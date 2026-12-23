@@ -49,6 +49,19 @@ sudo snakeden compose photos exec database psql -U photos
 
 SnakeDen doesn't know about changes that you make with it. The next update or restart of the app undoes them.
 
+## Backups
+
+| Command                                | What it does                                                                                                         |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `snakeden backups`                     | Shows each target with its last and its next backup, and what has none                                               |
+| `snakeden backups <app>`               | Lists the backups of an app in all targets                                                                           |
+| `snakeden backup [target]`             | Backs up everything that goes to a target now. With only one target, leave out its name.                             |
+| `snakeden restore <app> <id>`          | Gives an app the data of a backup. `--then` also brings back the version of the app from that time.                  |
+| `snakeden restore <app> <id> --anyway` | Does it although some files are missing in the backup. Without `--anyway`, the command says what is missing.         |
+| `snakeden restore --all <target>`      | After a new installation: installs each app that Git has and that isn't there yet, with the data of its last backup. |
+
+[Backups](backups.md) explains how to set them up. `snakeden undo <app>` takes a restore back.
+
 ## The machine
 
 | Command                         | What it does                                                                                                                            |
@@ -96,6 +109,6 @@ Steps and warnings are on the error output too, so the output holds only the ans
 
 ## How it works
 
-The commands about apps, VMs and `machine.toml` talk to the service of SnakeDen on the same machine, through the socket `/run/snakeden/agent.sock`. Only root can open it. The service treats them like requests from the den: the same checks, one change at a time for each app and VM, and none while the system itself is being updated. The den sees these changes too.
+The commands about apps, backups, VMs and `machine.toml` talk to the service of SnakeDen on the same machine, through the socket `/run/snakeden/agent.sock`. Only root can open it. The service treats them like requests from the den: the same checks, one change at a time for each app and VM, and none while the system itself is being updated. The den sees these changes too.
 
 The code is in `src/agent/command` and `src/agent/local.ts`.

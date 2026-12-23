@@ -9,6 +9,7 @@ Every server in SnakeDen runs [SnakeDen's system](system-image.md) and joins the
 | `src/agent`                | The program that runs on a machine, as root, under systemd. `protocol.ts` is shared with the den.        |
 | `src/agent/apps`           | The part that installs, updates and undoes apps, and finishes what a power failure has interrupted       |
 | `src/agent/machine`        | The part that makes the machine what its `machine.toml` says: users, pools, shares, UPS, network and VMs |
+| `src/agent/backups`        | The part that makes [backups](backups.md) and restores them                                              |
 | `src/agent/docker`         | The only code that speaks with Docker                                                                    |
 | `src/agent/command`        | The [command line](command-line.md)                                                                      |
 | `src/agent/install.sh`     | What the pasted command runs. It installs the agent.                                                     |
@@ -106,7 +107,24 @@ These are about the machine itself:
 | `apply-machine` | The id of the differences that the person saw  | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes |
 | `control-vm`    | The name of a VM, `start`, `stop` or `restart` | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                      |
 
-There is no request that carries a command, a script, a path or an address to download from, and none may be added. Everything that runs comes from the main branch of the config repo. A new one gets its own entry in `Request`, its own check, and its own function in `src/agent/requests.ts`.
+These are about [backups](backups.md). Each names a target as `machine.toml` does, except the last three:
+
+| Request                 | Arguments                                                                    | What the agent does                                                                                                                                         |
+| ----------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `back-up`               | None                                                                         | Backs up everything that goes there                                                                                                                         |
+| `stop-backup`           | None                                                                         | Ends what runs there                                                                                                                                        |
+| `check-backups`         | None                                                                         | Reads all data there again                                                                                                                                  |
+| `repair-backups`        | None                                                                         | Takes out what is damaged, and backs up again                                                                                                               |
+| `test-restore`          | None                                                                         | Restores something, compares it, and throws it away                                                                                                         |
+| `remove-future-backups` | The ids of backups                                                           | Deletes them, if they are dated in the future                                                                                                               |
+| `browse-backup`         | A backup, a path inside of it                                                | Sends the names in that folder                                                                                                                              |
+| `restore-files`         | A backup, a path inside of it                                                | Puts the file or folder next to where it was, under another name                                                                                            |
+| `restore-machine`       | None                                                                         | Installs the apps that Git has and that aren't there yet, with their data                                                                                   |
+| `restore-app`           | An app, a target, a backup of it, `now` or `then`, what the person agreed to | Gives the app that data. It refuses a backup of another app. If files are missing in it, it says so and changes nothing until somebody agrees to just that. |
+| `list-backups`          | An app or a folder                                                           | Asks every target for the backups of it                                                                                                                     |
+| `seal-backup`           | A new password, the sign-in of rclone                                        | Encrypts them for `backup.env` and `backup/rclone.conf`, and sends the encrypted files back. It refuses a password if Git has one.                          |
+
+There is no request that carries a command, a script, a path on the machine or an address to download from, and none may be added. The paths above only choose something inside of a backup, and can't lead out of it. Everything that runs comes from the main branch of the config repo. A new one gets its own entry in `Request`, its own check, and its own function in `src/agent/requests.ts`.
 
 A request that takes longer is a job. The agent writes each job to the disk before it starts, runs it in a systemd unit of its own, and tells the den about every step. So an update that restarts the agent, the network or the den goes on, and the den hears the result when the agent is back. The den never sends a request twice.
 
@@ -114,7 +132,9 @@ Changes of apps run in the service itself, because the journal of `src/agent/app
 
 Changes of the machine itself run in the service too, next to those of apps. Only a change of the network stops the apps from changing, because an app that is just being downloaded or tried would fail without a connection, and its new version would count as broken. While the settings of the machine or a VM change, no system update and no restart can begin. A VM has one change at a time.
 
-A value for `seal-secrets` is in no job, no log and no message that comes back. The agent gives it to SOPS in a file in memory, because everybody on a machine can read the arguments of a program.
+A backup goes on next to everything else, however long it takes. When the system is updated or restarted, the agent ends it, and it begins again afterwards. While somebody restores files or a whole machine, no update of the system and no restart can begin.
+
+A value for `seal-secrets` or `seal-backup` is in no job, no log and no message that comes back. The agent gives it to SOPS in a file in memory, because everybody on a machine can read the arguments of a program.
 
 ### Reports about apps
 
@@ -129,6 +149,10 @@ The agent runs the automations of `app.toml` itself, by the clock of the machine
 ### Reports about the machine itself
 
 One more message says what differs from `machine.toml`, and what the machine does for others: its shares, the earlier states of folders that it keeps, its UPS and its VMs. It also has the pools that are missing, and what ZFS and the disks have written to the journal. The agent looks at all of this once a minute and sends it only when something is different. What doesn't fit into a message is cut, and says so.
+
+### Reports about backups
+
+Another message has the state of each target and what is copied where. It also names disks that somebody has plugged in and that nothing uses, so that the app can offer them. The agent sends it when something has changed. It never has the password.
 
 ## The settings of a machine
 
@@ -146,7 +170,7 @@ If the den runs on the same machine, it always answers. The agent then also asks
 
 ### At the start
 
-The service begins with the machine: it takes a change of the network back that was interrupted, unlocks folders and mounts them, and starts the VMs that were waiting for them. Then it finishes the changes of apps that were interrupted. Only after that does it accept new ones.
+The service begins with the machine: it takes a change of the network back that was interrupted, unlocks folders and mounts them, and starts the VMs that were waiting for them. Then it finishes the changes of apps that were interrupted, and clears away what an interrupted backup has left. Only after that does it accept new ones.
 
 ## What an attacker could do
 

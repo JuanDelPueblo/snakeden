@@ -65,7 +65,7 @@ export function fitBackups(
 }
 
 /** Every small change would be news otherwise. */
-const rounded = (bytes: number) => Math.round(bytes / 1e7) * 1e7;
+const rounded = (bytes: number) => Number(bytes.toPrecision(3));
 
 const empty = (): BackupsState => ({
   ...{ now: new Date().toISOString(), hasPassword: false },

@@ -146,7 +146,7 @@ function Row({
             {size > 0 && formatBytes(size)}
           </span>
           {/* The others end with an arrow. */}
-          {!canRestore && <span className="hidden w-4 @3xl:block" />}
+          {!canRestore && <span className="hidden w-3 @3xl:block" />}
         </div>
       }
     />
