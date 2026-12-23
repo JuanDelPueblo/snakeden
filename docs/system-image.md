@@ -473,6 +473,11 @@ Measured in virtual machines with four processors and 6 GB of memory on GitHub's
 
 `.github/workflows/image.yml` builds two versions of the image from two images of AlmaLinux and runs one job for each part. Each job has real virtual machines, with KVM. The scripts are `image/test/prove-*.sh`. All of it takes about 40 minutes. By hand, start the workflow on any branch. It then publishes nothing.
 
+The computers of GitHub differ a lot, and a virtual machine in a virtual machine is ten times slower on some of them. `image/test/patience.sh` has what every script needs because of that:
+
+- `wait_for` waits for as long as a console or a disk shows something new, and gives up after some minutes of silence. A start that works was never silent for more than 14 seconds. When `guest_answers` gives up, the log has the last lines of the console.
+- When a script fails and the kernel says that QEMU itself has crashed, the log says so in words. `image/test/prove.sh NAME` then cleans up and starts over once.
+
 | Job            | What it proves                                                                                                                                                                                                                                                                                     |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `life`         | The layout of the disk, memory, firewall, app and pool, an app from the snapshot of its data, update, going back by hand, installing again with the data kept, a new system disk, a missing pool, one whose first dataset has no folder, disks that the installer refuses, a processor without AVX |

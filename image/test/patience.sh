@@ -38,11 +38,11 @@ guest_consoles() {
 }
 
 qemu_runs() { local pid; pid="$(sudo cat "$WORK/pid" 2> /dev/null)" && sudo kill -0 "$pid" 2> /dev/null; }
-# "return" without a number would give back the code from before in here, because this runs at the end of a script.
 # qemu_crash: what the kernel of this computer, or of the machine, says about a QEMU that has crashed since the
 # start of this script. Fails when there was none.
 qemu_crash() {
   local crash='(qemu|/KVM).*(segfault|general protection|trap (invalid opcode|divide error))|segfault.* in qemu'
+  # At the end of a script, "return" without a number would give back the code from before.
   sudo dmesg | awk -v since="$started_at" -F '[][ ]+' '$2 >= since' | grep -E "$crash" | tail -n 3 && return 0
   # Only a machine that still answers can say it.
   [ -n "${machine:-}" ] && qemu_runs && on dmesg 2> /dev/null | grep -E "$crash" | tail -n 3

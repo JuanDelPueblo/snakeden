@@ -74,6 +74,10 @@ say "Its console"
 agent console web > "$answers/console.json"
 grep -q 'login: ' "$answers/console.json" || { cat "$answers/console.json"; fail "The console says nothing"; }
 result "Its text console asks who is there" yes
+# From here on, its kernel is quiet. Each letter on the serial console stops all three machines for a moment, and with
+# them a start takes twice as long, on slow computers more than ten minutes.
+in_guest 'sudo sed -i -E "/vmlinuz/ s/ (console=ttyS0|earlyprintk=)[^ ]*//g; /vmlinuz/ s/\$/ quiet/; s/set timeout=[0-9]+/set timeout=0/" /boot/grub/grub.cfg; sync'
+if in_guest 'grep -E "vmlinuz.*ttyS0" /boot/grub/grub.cfg'; then fail "The guest still writes to the serial console"; fi
 
 say "A snapshot, and a larger disk"
 in_guest 'echo before > note; sync'
