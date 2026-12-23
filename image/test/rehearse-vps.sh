@@ -148,7 +148,7 @@ install_over_debian() {
   local before
   on 'DEBIAN_FRONTEND=noninteractive apt-get install -q -y podman > /dev/null'
   before="$(boot_id)"
-  on podman run --quiet --rm --privileged --pid=host --network=host "$os" /usr/libexec/snakeden/replace-linux --disk /dev/disk/by-id/virtio-system --name cloud
+  on timeout 1200 podman run --quiet --rm --privileged --pid=host --network=host "$os" /usr/libexec/snakeden/replace-linux --disk /dev/disk/by-id/virtio-system --name cloud
   wait_for_system "$before"
 }
 make_rescue() {
@@ -171,14 +171,19 @@ install_from_rescue() {
   on 'apt-get update -q > /dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -q -y podman > /dev/null; df -h /'
   # The image needs more space than a rescue system has in memory. The disk is empty anyway, so it goes there first.
   on 'set -e; disk=/dev/disk/by-id/virtio-system; for part in $(lsblk --noheadings --list --output MOUNTPOINTS $disk | grep / || true); do umount $part; done; wipefs --all --quiet $disk; mkfs.ext4 -q -F $disk; mkdir -p /var/lib/containers; mount $disk /var/lib/containers'
-  on podman run --quiet --rm --privileged --pid=host --network=host "$os" /usr/libexec/snakeden/replace-linux --disk /dev/disk/by-id/virtio-system --name cloud
+  on timeout 1200 podman run --quiet --rm --privileged --pid=host --network=host "$os" /usr/libexec/snakeden/replace-linux --disk /dev/disk/by-id/virtio-system --name cloud --rescue
   pid="$(sudo cat "$WORK/pid")"
-  for _ in $(seq 180); do
+  say "The rescue system goes on in memory"
+  local limit=$((SECONDS + 900))
+  while [ "$SECONDS" -lt "$limit" ]; do
     sudo kill -0 "$pid" 2> /dev/null || break
     on 'journalctl -b -u snakeden-replace --no-pager -o cat | tail -40; free -m; findmnt /' > "$answers/in-memory.new" 2> /dev/null && mv "$answers/in-memory.new" "$answers/in-memory-$way.txt"
     sleep 5
   done
-  if sudo kill -0 "$pid" 2> /dev/null; then sudo tail -c 8000 "$WORK/rescue.log"; cat "$answers/in-memory-$way.txt"; fail "The rescue system does not finish"; fi
+  if sudo kill -0 "$pid" 2> /dev/null; then
+    on 'uptime; systemctl --failed --no-pager; systemctl list-jobs --no-pager; journalctl -b --no-pager | tail -60' || true
+    sudo tail -c 8000 "$WORK/rescue.log"; cat "$answers/in-memory-$way.txt"; fail "The rescue system does not finish"
+  fi
   rm -f "$WORK/server.vars"
   start_server; vm_wait
 }
