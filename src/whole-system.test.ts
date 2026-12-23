@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { AppSettings } from "./features/apps/settings-api.ts";
 import {
   type Files,
   machineId,
