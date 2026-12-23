@@ -1,10 +1,11 @@
 import { join } from "node:path";
 import { exportClients, type Machine } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
-import { networkOf } from "./addresses.ts";
+import { covers, networkOf } from "../../config/addresses.ts";
 import { type Dataset, datasetOf, gapIn } from "./datasets.ts";
 import {
   header,
+  inOneLine,
   isAsWanted,
   isFree,
   isOurs,
@@ -15,7 +16,7 @@ import {
 } from "./files.ts";
 import type { Memory } from "./memory.ts";
 import { must, Service } from "./programs.ts";
-import type { Findings } from "./types.ts";
+import { type Findings, MachineProblem } from "./types.ts";
 
 /** exports(5). Everything that a client does counts as done by one user, so its own users don't matter. */
 export function exportsFile(
@@ -41,9 +42,16 @@ export function exportsFile(
         // Off again as soon as the dataset is gone.
         ...(/[\s,()]/.test(home) ? [] : [`mountpoint=${home}`]),
       ];
-      return exportClients(one).map(
-        (client) => `"${path}" ${networkOf(client)}(${options.join(",")})\n`,
-      );
+      return exportClients(one).map((client) => {
+        const who = networkOf(client);
+        // A second client in the same text would be one with rights that nobody has given.
+        if (!/^[\da-f.:]+(\/\d+)?$/i.test(who) || /["\\]/.test(path)) {
+          throw new MachineProblem(
+            `NFS can't share ${JSON.stringify(path)} with ${JSON.stringify(client)}, so nothing was written.`,
+          );
+        }
+        return `${inOneLine(`"${path}" ${who}(${options.join(",")})`)}\n`;
+      });
     });
   return header + lines.join("");
 }
@@ -92,29 +100,35 @@ export async function lookAtExports(
       isOurs(text) ? text.split("\n").filter((line) => line[0] === '"') : [];
     const old = linesOf(before);
     const next = linesOf(content);
-    const pathOf = (line: string) => line.split('"')[1]!;
-    const placeOf = (line: string) => line.split("(")[0]!;
+    /** The writer lets no quote into a path. */
+    const partsOf = (line: string) => {
+      const [, path = "", client = "", mode] =
+        /^"([^"]*)" ([^(]+)\((r[ow])/.exec(line) ?? [];
+      return { path, client, mode };
+    };
+    const [olds, nexts] = [old.map(partsOf), next.map(partsOf)];
+    const isThere = (path: string) => nexts.some((one) => one.path === path);
     const details = [
       ...next
         .filter((line) => !old.includes(line))
-        .map((line) => {
-          const [, client, mode] = /" ([^(]+)\((r[ow])/.exec(line) ?? [];
+        .map(partsOf)
+        .map(({ path, client, mode }) => {
           const how = mode === "ro" ? ", to read only" : "";
-          return `${pathOf(line)}, for ${client}${how}`;
+          return `${path}, for ${client}${how}`;
         }),
-      ...old
-        .filter((line) => !next.some((one) => pathOf(one) === pathOf(line)))
-        .map((line) => `${pathOf(line)} is taken away. Its files stay.`),
-      ...old
+      ...[...new Set(olds.map(({ path }) => path))]
+        .filter((path) => !isThere(path))
+        .map((path) => `${path} is taken away. Its files stay.`),
+      ...olds
         .filter(
-          (line) =>
-            next.some((one) => pathOf(one) === pathOf(line)) &&
-            !next.some((one) => placeOf(one) === placeOf(line)),
+          ({ path, client }) =>
+            isThere(path) &&
+            // Another network can still have it.
+            !nexts.some(
+              (one) => one.path === path && covers(one.client, client),
+            ),
         )
-        .map((line) => {
-          const client = placeOf(line).split('" ')[1];
-          return `${pathOf(line)} is closed for ${client}.`;
-        }),
+        .map(({ path, client }) => `${path} is closed for ${client}.`),
     ];
     found.changes.push({
       title: "Change the folders for NFS",

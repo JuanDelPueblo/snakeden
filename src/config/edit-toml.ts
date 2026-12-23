@@ -68,6 +68,19 @@ export function changeTable(
       changes.push({ ...known, lines: [] });
       continue;
     }
+    const before = now[key];
+    const rows =
+      Array.isArray(before) && Array.isArray(value)
+        ? changedRows(
+            lines.slice(known.from, known.to + 1),
+            before as string[],
+            value,
+          )
+        : undefined;
+    if (rows) {
+      changes.push({ ...known, lines: rows });
+      continue;
+    }
     const first = lines[known.from]!;
     const comment = lines[known.to]!.slice(known.valueEnd);
     const start = first.slice(0, known.valueStart);
@@ -84,6 +97,56 @@ export function changeTable(
       without({ ...before, ...values } as Values),
     ]),
   );
+}
+
+/**
+ * A list with a line for each entry: only the lines of those that come or go change, so the comments behind
+ * the others stay. Undefined when it's written in another way, or when others change their places.
+ */
+function changedRows(
+  rows: string[],
+  before: string[],
+  next: string[],
+): string[] | undefined {
+  const kept = before.filter((one) => next.includes(one));
+  const added = next.slice(kept.length);
+  const isPlain =
+    rows.length > 2 &&
+    /\[\s*(#.*)?$/.test(rows[0]!) &&
+    /^\s*\]/.test(rows.at(-1)!) &&
+    Bun.deepEquals(next.slice(0, kept.length), kept);
+  if (!isPlain) return undefined;
+  const row = /^(\s*)("(?:[^"\\]|\\.)*"|'[^']*')(\s*)(,?)(\s*(?:#.*)?)$/;
+  let index = 0;
+  let last = -1;
+  let indent = "  ";
+  const result = [rows[0]!];
+  for (const line of rows.slice(1, -1)) {
+    const parts = row.exec(line);
+    if (!parts) {
+      // A comment about those below it, or two in one line.
+      if (line.trim() && !isComment(line)) return undefined;
+      result.push(line);
+      continue;
+    }
+    indent = parts[1]!;
+    if (!next.includes(before[index++]!)) continue;
+    last = result.length;
+    result.push(line);
+  }
+  if (index !== before.length) return undefined;
+  if (added.length > 0) {
+    if (last >= 0) {
+      result[last] = result[last]!.replace(
+        row,
+        (line, indent, text, gap, comma, rest) =>
+          comma ? line : `${indent}${text},${gap}${rest}`,
+      );
+    }
+    const lines = added.map((one) => `${indent}${quote(one)},`);
+    result.splice(last >= 0 ? last + 1 : result.length, 0, ...lines);
+  }
+  return [...result, rows.at(-1)!];
 }
 
 export function removeTable(text: string, place: Place): string | undefined {

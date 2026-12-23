@@ -55,9 +55,9 @@ test("only the values that differ change, with their comments and spelling", () 
   expect(
     changeTable(file, media, { name: "Films", path: "/mnt/tank/media" }),
   ).toBe(file.replace('"Media"     # as', '"Films"     # as'));
-  // A list over several lines becomes one line only when it changes.
-  expect(changeTable(file, media, { users: ["ada"] })).toBe(
-    file.replace(/\[\n {2}"sam".*?\n\]/s, '["ada"]'),
+  // A list over several lines loses only the line of the one who goes.
+  expect(changeTable(file, media, { users: ["ada"] })).toContain(
+    'users = [\n  "ada",\n]\n',
   );
   expect(changeTable(file, media, { users: ["sam", "ada"] })).toBe(file);
   expect(
@@ -143,4 +143,27 @@ test.each([
 ])("a file with %s isn't touched", (_, text) => {
   expect(changeTable(text, media, { name: "Films" })).toBeUndefined();
   expect(removeTable(text, media)).toBeUndefined();
+});
+
+test("a list with a line for each entry keeps the comments of those that stay", () => {
+  const list = (rows: string) =>
+    `[[export]]\npath = "/a"\nclient = [ # Who\n${rows}]\nuser = "sam"\n`;
+  const text = list(
+    '  "192.0.2.20", # The laptop\n  # Upstairs\n  "192.0.2.21", # The desktop\n  "192.0.2.22" # The box\n',
+  );
+  const change = (client: string[]) =>
+    changeTable(text, { key: "export", by: { path: "/a" } }, { client });
+  expect(change(["192.0.2.20", "192.0.2.22", "192.0.2.30"])).toBe(
+    list(
+      '  "192.0.2.20", # The laptop\n  # Upstairs\n  "192.0.2.22", # The box\n  "192.0.2.30",\n',
+    ),
+  );
+  expect(change(["192.0.2.21"])).toBe(
+    list('  # Upstairs\n  "192.0.2.21", # The desktop\n'),
+  );
+  expect(change(["192.0.2.30"])).toBe(list('  # Upstairs\n  "192.0.2.30",\n'));
+  // In another order, the whole list is written anew.
+  expect(change(["192.0.2.22", "192.0.2.20"])).toContain(
+    'client = ["192.0.2.22", "192.0.2.20"]\n',
+  );
 });

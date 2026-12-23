@@ -8,10 +8,11 @@ import {
   writersOf,
 } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
-import { networkOf } from "./addresses.ts";
+import { networkOf } from "../../config/addresses.ts";
 import { type Dataset, datasetOf, gapIn } from "./datasets.ts";
 import {
   header,
+  inOneLine,
   isAsWanted,
   isFree,
   isOurs,
@@ -102,8 +103,10 @@ function rightsOf(share: Share): Record<string, string> {
 
 const section = (name: string, settings: Record<string, string>) =>
   [
-    `[${name}]`,
-    ...Object.entries(settings).map(([key, value]) => `  ${key} = ${value}`),
+    inOneLine(`[${name}]`),
+    ...Object.entries(settings).map(([key, value]) =>
+      inOneLine(`  ${key} = ${value}`),
+    ),
     "",
   ].join("\n");
 

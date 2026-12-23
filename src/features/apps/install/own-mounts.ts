@@ -214,7 +214,7 @@ export class Mounts {
         targets.some((target) => forProject.test(target)));
     if (isFromProject) {
       wrong(
-        `What is in ${shown} comes with the project, because the app only reads it, and those files aren't here. Put the folder on a pool of the machine and write its path into the file, such as /mnt/${this.tools.pools[0] ?? "tank"}/${posix.basename(shown)}. Or take the line out, if the app works without it.`,
+        `The content of ${shown} comes with the project, because the app only reads it, and those files aren't here. Put the folder on a pool of the machine and write its path into the file, such as /mnt/${this.tools.pools[0] ?? "tank"}/${posix.basename(shown)}. Or take the line out, if the app works without it.`,
       );
       return false;
     }
@@ -252,7 +252,7 @@ export class Mounts {
     this.names.delete(name);
     this.files[`files/${name}`] = id;
     ask({
-      ...{ id, kind: "file", label: `What is in ${base}` },
+      ...{ id, kind: "file", label: `Content of ${base}` },
       hint: "The app reads this file. It goes into Git as it is, so leave out passwords.",
       ...(looks !== "file" && { orFolder: name }),
       ...(looks === "folder?" && { default: "folder" }),

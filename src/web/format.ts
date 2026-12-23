@@ -199,14 +199,14 @@ export function formatRelative(at: number, now: number): string {
   return difference > 0 ? "in a moment" : "just now";
 }
 
-/** The two largest units, for example "3 days 4 hr" or "12 sec". */
-export function formatDuration(milliseconds: number): string {
+/** The largest units, for example "3 days 4 hr" or "12 sec". */
+export function formatDuration(milliseconds: number, most = 2): string {
   let rest = Math.max(milliseconds, 0);
   const parts: string[] = [];
   for (const [unit, length] of [...spans, ["second", 1000] as const]) {
     const count = Math.floor(rest / length);
     rest -= count * length;
-    if (count > 0 && parts.length < 2) {
+    if (count > 0 && parts.length < most) {
       parts.push(
         new Intl.NumberFormat("en", {
           style: "unit",

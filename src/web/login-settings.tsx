@@ -127,8 +127,8 @@ export function LoginSettings() {
       <div className="border-t border-border/70 px-4 py-3">
         <h3 className="font-medium">Password</h3>
         <p className="text-muted-foreground">
-          It always works, also without a passkey. To change it, open the
-          settings of the app SnakeDen, and replace DEN_PASSWORD under
+          The password always works, also without a passkey. To change it, open
+          the settings of the app SnakeDen, and replace DEN_PASSWORD under
           "Secrets".
         </p>
       </div>

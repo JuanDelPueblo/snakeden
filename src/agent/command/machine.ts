@@ -161,7 +161,7 @@ export async function showVms({
       memory % 1024 === 0 ? `${memory / 1024} GiB` : `${memory} MiB`,
       autostart ? "Starts with the machine" : "",
     ]);
-    terminal.out(table([["VM", "STATE", "CPUS", "MEMORY", ""], ...rows]));
+    terminal.out(table([["VM", "STATE", "THREADS", "MEMORY", ""], ...rows]));
     const problems = new Set(vms.flatMap(({ problem }) => problem ?? []));
     if (problems.size > 0) terminal.out(`\n${[...problems].join("\n")}`);
   }

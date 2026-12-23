@@ -391,7 +391,7 @@ test("the keyboard keeps its place when a button goes away", async ({
   await remove("8096").press("Enter");
   await expect(remove("7359")).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "Add address" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Add port" })).toBeFocused();
 });
 
 test("the note about what to fix first goes away with the problem", async ({
@@ -426,4 +426,61 @@ test("only apps whose files can be changed offer it", async ({ page }) => {
   };
   await say("/api/events", "state", { apps: [app] });
   await expect(link).toBeHidden();
+});
+
+test("saving is on the left on a computer, and as wide as the page on every phone", async ({
+  page,
+  isMobile,
+}) => {
+  await logIn(page, "/apps/home-server/jellyfin/settings");
+  await field(page, "TZ").fill("Europe/Rome");
+  for (const width of isMobile ? [360, 412, 600] : [1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const button = (await save(page).boundingBox())!;
+    const card = (await changes(page).boundingBox())!;
+    expect(button.x - card.x).toBeLessThan(20);
+    if (isMobile) expect(card.width - button.width).toBeLessThan(40);
+    else expect(button.width).toBeLessThan(200);
+  }
+});
+
+test("a connection says in a few words since when nothing answers", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/settings");
+  const ago = (minutes: number) =>
+    new Date(Date.now() - minutes * 60_000).toISOString();
+  const silent = (name: string, minutes?: number): Connection => ({
+    ...{ id: name, name, state: "failed", problem: `${name} doesn't answer.` },
+    advice: "Restart the machine.",
+    ...(minutes !== undefined && { answeredAt: ago(minutes) }),
+  });
+  const refused: Connection = {
+    ...{ id: "github", name: "Updates", state: "failed" },
+    ...{ problem: "GitHub refuses the token.", answeredAt: ago(130) },
+  };
+  await say("/api/events", "state", {
+    connections: [
+      ...[silent("Short", 1.5), silent("Long", 150), silent("Never")],
+      refused,
+    ],
+  });
+  const row = (name: string) =>
+    page
+      .getByRole("region", { name: "Connections" })
+      .getByRole("listitem")
+      .filter({ hasText: name });
+  await expect(row("Short")).toHaveText(
+    "ShortNo answer for 1 minNot connected",
+  );
+  await expect(row("Long")).toContainText(
+    "No answer for 2 hr. Restart the machine.",
+  );
+  await expect(row("Never")).toContainText(
+    "No answer yet. Restart the machine.",
+  );
+  await expect(row("Updates")).toContainText(
+    "GitHub refuses the token.Last answered 2 hr ago",
+  );
 });

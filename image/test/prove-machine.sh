@@ -136,7 +136,6 @@ bash -e -c "$(shown once)" || { denials; fail "The command to open the folder do
 # Another user than the one of the share, and not root.
 echo "from a desktop" > /mnt/media/desktop.txt || { ls -lan /mnt/media; fail "A person on a desktop cannot save a file"; }
 [ "$(on stat -c %u:%g /mnt/tank/media/desktop.txt)" = 1000:1000 ] || fail "A file from a desktop has the wrong owner"
-sudo umount /mnt/media
 shown desktop | sudo tee -a /etc/fstab
 bash -e -c "$(shown afterwards)" || fail "The line for a desktop does not work"
 [ "$(cat /mnt/media/films/film.txt)" = 'a film' ] || fail "The folder does not open by itself"

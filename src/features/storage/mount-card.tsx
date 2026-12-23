@@ -3,7 +3,9 @@ import type { Machine } from "@/core/types.ts";
 import { Command } from "@/web/components/command.tsx";
 import { Field, Select } from "@/web/components/form.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
+import { useDen } from "@/web/live.ts";
 import { isTailscale, nfsMount } from "./nfs-mount.ts";
+import { shareKind } from "./words.ts";
 
 /** How a Linux computer opens a folder that is shared over NFS. */
 export function MountCard({
@@ -18,7 +20,10 @@ export function MountCard({
   clients: string[];
 }) {
   const [kind, setKind] = useState<"desktop" | "server">("desktop");
-  const mount = nfsMount({ address: address ?? "ADDRESS", path });
+  const others = (useDen("shares") ?? [])
+    .filter((share) => shareKind(share) === "NFS")
+    .map((share) => share.path);
+  const mount = nfsMount({ address: address ?? "ADDRESS", path, others });
   const notes = [
     !address && `Write the address of ${name} in place of ADDRESS.`,
     clients.some(isTailscale) &&
@@ -51,7 +56,7 @@ export function MountCard({
           name="Line"
           note={
             kind === "desktop"
-              ? `While ${name} is away, programs get an error instead of hanging.`
+              ? `While ${name} is away, programs get an error. A file that is being saved can be incomplete then.`
               : `While ${name} is away, programs wait.`
           }
         >

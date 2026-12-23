@@ -1,4 +1,6 @@
+import { isIPv4, isIPv6 } from "node:net";
 import { posix } from "node:path";
+import { clientKey } from "./addresses.ts";
 import { type Backup, checkBackup, readBackup } from "./backup.ts";
 import { diskSizes, readDiskSize, wholeGigabytes } from "./disk-size.ts";
 import { isName, nameRule } from "./files.ts";
@@ -170,15 +172,18 @@ export const sshKeys = {
 const isPlain = (path: string) =>
   posix.normalize(path) === path && !path.endsWith("/");
 
+/**
+ * These end in files that root reads, so nothing else may pass. isIPv4 refuses a zero in front, which some
+ * programs read as an octal number. isIPv6 takes the name of a network card behind a "%".
+ */
 const isIp = (text: string) =>
-  /^\d+(\.\d+){3}$/.test(text)
-    ? text.split(".").every((part) => Number(part) < 256)
-    : text.includes(":") && URL.canParse(`http://[${text}]`);
+  isIPv4(text) || (isIPv6(text) && !text.includes("%"));
 const addresses = { is: isIp, hint: "Write an address such as 192.0.2.1." };
 const withSize = (text: string) => {
-  const [address = "", size = ""] = text.split("/");
+  const [address = "", size = "", ...rest] = text.split("/");
   const isRight =
-    /^\d+$/.test(size) &&
+    rest.length === 0 &&
+    /^[1-9]\d*$/.test(size) &&
     // A smaller number would mean half of the internet or more.
     Number(size) >= 8 &&
     Number(size) <= (address.includes(":") ? 128 : 32);
@@ -192,6 +197,8 @@ const clients = {
   is: (text: string) => isIp(text) || withSize(text),
   hint: "Write an address such as 192.0.2.20, or a network such as 192.0.2.0/24.",
 };
+/** The den hears of no more. */
+const mostClients = 100;
 const ids = {
   is: (id: number) => id > 0 && id < 65534,
   hint: "Use a number from 1 to 65533.",
@@ -319,6 +326,11 @@ export function readMachine(text: string, report: Report): Machine {
     if (client?.length === 0) {
       table.report('"client" is empty. Add an address, or remove the export.');
     }
+    if (Array.isArray(client) && client.length > mostClients) {
+      table.report(
+        `"client" has more than ${mostClients} addresses. Name networks in their place.`,
+      );
+    }
     const user = table.need("user", table.text("user", accounts));
     // Most of those that want NFS are programs with a place for their files.
     const isWritable = table.boolean("writable") ?? true;
@@ -330,6 +342,8 @@ export function readMachine(text: string, report: Report): Machine {
   const backup = file.table("backup");
   if (backup) machine.backup = readBackup(backup);
   file.finish();
+  // After the others, because those say what belongs there instead.
+  file.refuseHidden();
   checkTogether(machine, report);
   return machine;
 }
@@ -581,6 +595,20 @@ function checkTogether(machine: Machine, report: Report) {
   };
   for (const { name, users } of shares) {
     for (const user of users) needUser(`The share "${name}"`, user);
+  }
+  for (const [path, all] of Map.groupBy(exports, ({ path }) => path)) {
+    const known = new Map<string, string>();
+    for (const client of all.flatMap(exportClients)) {
+      const before = known.get(clientKey(client));
+      if (before === undefined) known.set(clientKey(client), client);
+      else {
+        report(
+          before === client
+            ? `The folder ${path} is shared with ${client} twice. Remove one.`
+            : `The folder ${path} is shared with ${before} and ${client}, which are the same. Remove one.`,
+        );
+      }
+    }
   }
   for (const { path, user } of exports) {
     needUser(`The export of ${path}`, user);
