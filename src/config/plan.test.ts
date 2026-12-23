@@ -55,3 +55,85 @@ test("problems are errors only", () => {
     .replaceAll("${DB_PASSWORD}", "x");
   expect(plan("photos", { "compose.yaml": compose }).problems).toEqual([]);
 });
+
+test("a machine refuses an app that takes what another one has", () => {
+  const app = (service: string, host: string) =>
+    new Map([
+      [
+        "compose.yaml",
+        `services:
+  ${service}:
+    image: example/app:1.2.3
+    ports: ["8080:80"]
+    networks: [proxy]
+networks: { proxy: { external: true } }
+`,
+      ],
+      ["app.toml", "ports = []"],
+      [
+        "traefik.yaml",
+        `http:
+  routers: { ${host.split(".")[0]}: { rule: "Host(\`${host}\`)", service: ${service} } }
+  services: { ${service}: { loadBalancer: { servers: [{ url: "http://${service}:80" }] } } }
+`,
+      ],
+    ]);
+  const files = app("snakeden", "den.example.com");
+  const others = new Map([["snakeden", app("snakeden", "den.example.com")]]);
+  const input = { app: "evil", machine: "home", files };
+  expect(planApp(input).problems).toEqual([]);
+  const { problems } = planApp({ ...input, others });
+  for (const words of [
+    ...["already has the address den.example.com", 'also has "snakeden" in'],
+    ...["already uses the port 8080/tcp", "under http.routers"],
+  ]) {
+    expect(problems.join()).toContain(words);
+  }
+  // What is wrong between others isn't about this app.
+  const twice = new Map([
+    ["one", app("a", "a.example.com")],
+    ["two", app("a", "a.example.com")],
+  ]);
+  const quiet = new Map([
+    ["compose.yaml", "services: { web: { image: example/app:1.2.3 } }"],
+  ]);
+  expect(planApp({ ...input, files: quiet, others: twice }).problems).toEqual(
+    [],
+  );
+});
+
+test("a machine takes no den that its Traefik can't reach", () => {
+  const files = new Map([
+    [
+      "compose.yaml",
+      `services:
+  snakeden: { image: "example/snakeden:1.0.0", networks: [den] }
+networks: { den: { external: true } }
+`,
+    ],
+  ]);
+  const problemsNextTo = (networks: string) =>
+    planApp({
+      ...{ app: "snakeden", machine: "home", files },
+      others: new Map([
+        [
+          "traefik",
+          new Map([
+            [
+              "compose.yaml",
+              `services:
+  traefik: { image: "traefik:v3.8.3", networks: ${networks} }
+networks: { proxy: { external: true }, den: { external: true } }
+`,
+            ],
+          ]),
+        ],
+      ]),
+    }).problems;
+  expect(problemsNextTo("[proxy]")).toEqual([
+    expect.stringContaining("Traefik isn't in the network den, so nobody"),
+  ]);
+  expect(
+    problemsNextTo("{ proxy: {}, den: { ipv4_address: 172.30.254.2 } }"),
+  ).toEqual([]);
+});

@@ -28,8 +28,8 @@ import {
   homeFiles,
   homeSecret,
   imageIn,
-  inOwnNetwork,
   withImage,
+  withNetworks,
 } from "./files.ts";
 import type { MainSide } from "./main-side.ts";
 
@@ -150,6 +150,12 @@ async function findOldTraefik(github: UpdatesDriver, machineId: string) {
   return machine && traefikWithoutDen(machine.apps);
 }
 
+const oldTraefik = (machine: string, { folder }: { folder: string }) =>
+  new Problem(
+    `Nobody could open the home den, because Traefik on ${machine} isn't in the network den. Add that to ${folder}/${composeFile}, update Traefik, and try again. ${denNetworkHelp}`,
+    409,
+  );
+
 /** Can run again after a failure. It then makes a new key, and keeps the files that are there. */
 export async function addHome(
   options: SetUpOptions,
@@ -167,10 +173,7 @@ export async function addHome(
 
   const traefik = await findOldTraefik(github, machineId);
   if (traefik) {
-    throw new Problem(
-      `Nobody could open the home den, because Traefik on ${machine.name} isn't in the network den. Add that to ${traefik.folder}/${composeFile}, update Traefik, and try again. ${denNetworkHelp}`,
-      409,
-    );
+    throw oldTraefik(machine.name, traefik);
   }
   progress.step(`Encrypting its key for ${machine.name}`);
   const key = newHomeKey();
@@ -178,16 +181,21 @@ export async function addHome(
     { name: homeSecret, value: writeHomeKey(key) },
   ]);
   progress.step("Saving its files in Git");
+  let compose = "";
   await github.changeFiles(
     [
       ...Object.entries(files).map(([path, text]) => ({
         file: inGit(path),
-        change: (before: string) =>
-          before === ""
-            ? text
-            : path === "compose.yaml"
-              ? inOwnNetwork(withImage(before, image))
-              : before,
+        change(before: string) {
+          if (before === "") return text;
+          if (path === "compose.yaml") {
+            compose = withImage(before, image);
+            return withNetworks({ compose, settings: "" }).compose;
+          }
+          return path === "app.toml"
+            ? withNetworks({ compose, settings: before }).settings
+            : before;
+        },
       })),
       { file: sealed.file, change: () => sealed.text },
     ],
@@ -277,28 +285,43 @@ export async function updateHome(
   if (!github || !repo) throw new Problem("This needs GitHub.", 409);
   const file = gitFile(repo, "main", `${app.id}/compose.yaml`);
   progress.step("Saving the version in Git");
-  const { apps } = den.state.read();
-  const isBehind = apps.some(
+  const state = den.state.read();
+  const isBehind = state.apps.some(
     ({ machineId, services, updateAvailable, settingsInGit }) =>
       machineId === app.machineId &&
       services.some(({ image }) => isImageOf(image, "traefik")) &&
       (updateAvailable || settingsInGit?.otherChanges !== undefined),
   );
-  // It only moves once Traefik is there too. Until then, it works as before.
-  const canMove = !isBehind && !(await findOldTraefik(github, app.machineId));
+  const traefik = await findOldTraefik(github, app.machineId);
+  const machine = state.machines.find(({ id }) => id === app.machineId);
+  let compose = "";
   await github.changeFiles(
     [
       {
         file,
         change(text) {
           const same = withImage(text, image);
-          const next = canMove ? inOwnNetwork(same) : same;
-          if (imageIn(next) === image) return next;
+          ({ compose } = withNetworks({ compose: same, settings: "" }));
+          // It can only move after Traefik, and in its old network the machine refuses it.
+          if (compose !== same && traefik) {
+            throw oldTraefik(machine?.name ?? app.machineId, traefik);
+          }
+          if (compose !== same && isBehind) {
+            throw new Problem(
+              `The home den gets a network of its own with this version, and Traefik has to be there first. Update Traefik on ${machine?.name ?? app.machineId}.`,
+              409,
+            );
+          }
+          if (imageIn(compose) === image) return compose;
           throw new Problem(
             `SnakeDen can't change the version in ${app.id}/compose.yaml. Write ${image} there yourself.`,
             409,
           );
         },
+      },
+      {
+        file: gitFile(repo, "main", `${app.id}/app.toml`),
+        change: (settings) => withNetworks({ compose, settings }).settings,
       },
     ],
     "Give the home den the version of the main den",

@@ -96,7 +96,10 @@ result "Proof 3, an app is back after a restart with its data on the pool" yes
 say "The firewall"
 reach() { timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/5432 && printf "\0\0\0\10\4\322\26\57" >&3 && [ -n "$(head -c1 <&3)" ]' 2>/dev/null; }
 if reach; then fail "The port of an app is open to the network"; fi
+# This is for a program of the machine. Many containers listen on the same port, so it opens none of them.
 on 'mkdir -p /etc/snakeden/firewall.d; echo "add rule inet snakeden allowed tcp dport 5432 accept" > /etc/snakeden/firewall.d/notes.nft; systemctl reload snakeden-firewall'
+if reach; then fail "A port of the machine opens a container"; fi
+on 'echo "add rule inet snakeden published meta l4proto tcp ct original proto-dst 5432 accept" > /etc/snakeden/firewall.d/notes.nft; systemctl reload snakeden-firewall'
 reach || fail "The port of an app stays closed after opening it"
 # A mistake in one file must neither open everything nor hide the other files.
 on 'echo "this is no rule" > /etc/snakeden/firewall.d/mistake.nft; systemctl reload snakeden-firewall'

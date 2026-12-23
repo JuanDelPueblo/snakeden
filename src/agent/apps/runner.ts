@@ -2,14 +2,20 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Owner } from "../../config/app-settings.ts";
-import { composeFile, traefikFile } from "../../config/app.ts";
+import {
+  type App,
+  composeFile,
+  readApp,
+  settingsFile,
+  traefikFile,
+} from "../../config/app.ts";
 import {
   denNetwork,
   denNetworkRange,
-  readCompose,
   sharedNetwork,
   sharedNetworkRange,
 } from "../../config/compose.ts";
+import { openingsOf } from "../../config/openings.ts";
 import { type Docker, DockerError, type Project } from "../docker/types.ts";
 import { shorten, writeSafely } from "../store.ts";
 import type { Step } from "../system.ts";
@@ -98,7 +104,35 @@ export class Runner {
     await this.ensureNetworks(app);
     await this.prepareFolders(app, version);
     await atPoint("starting");
-    await docker.up(this.project(app));
+    const project = this.project(app);
+    if (this.deployed(app)?.settings.tailscale) {
+      // Its networks have to be there before anybody can let them out.
+      await docker.create(project);
+      await this.allow(app);
+    }
+    await docker.up(project);
+  }
+
+  /** Gives the app what its files ask for in the network. */
+  async allow(app: string): Promise<void> {
+    const { docker, firewall } = this.options;
+    const found = this.deployed(app);
+    await firewall.allow(app, {
+      openings: found ? openingsOf(found) : [],
+      waysOut: found?.settings.tailscale ? await docker.bridges(app) : [],
+    });
+  }
+
+  /** The app as its deployed files describe it. */
+  private deployed(app: string): App | undefined {
+    const { folder } = this.options.layout.app(app);
+    const files = [composeFile, settingsFile].flatMap((name) => {
+      const path = join(folder, name);
+      return existsSync(path)
+        ? [[name, readFileSync(path, "utf8")] as const]
+        : [];
+    });
+    return files.length > 0 ? readApp(app, new Map(files)).app : undefined;
   }
 
   /** Somebody may have removed what was built here, and no registry has it. */
@@ -193,7 +227,8 @@ export class Runner {
     } else {
       await rm(traefik, { force: true });
     }
-    await firewall.open(app, version?.ports ?? []);
+    if (version) await this.allow(app);
+    else await firewall.allow(app, { openings: [], waysOut: [] });
   }
 
   missingMount(version: Version): string | undefined {
@@ -218,11 +253,8 @@ export class Runner {
   }
 
   private async ensureNetworks(app: string): Promise<void> {
-    const file = join(this.options.layout.app(app).folder, composeFile);
-    const read = readCompose(readFileSync(file, "utf8"));
-    const usesDen =
-      "compose" in read &&
-      read.compose.networks.some(({ key, name = key }) => name === denNetwork);
+    const networks = this.deployed(app)?.compose?.networks ?? [];
+    const usesDen = networks.some(({ key, name = key }) => name === denNetwork);
     await this.ensureNetwork(sharedNetwork, sharedNetworkRange);
     if (usesDen) await this.ensureNetwork(denNetwork, denNetworkRange);
   }

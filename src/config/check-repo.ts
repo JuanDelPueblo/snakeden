@@ -137,6 +137,22 @@ export function checkRepo(
   return sortProblems(problems);
 }
 
+/**
+ * What keeps an app from running next to the others of its machine: the same port, name or address. Only
+ * what is about this app.
+ */
+export function checkNextTo(app: App, others: App[], machine: Machine) {
+  const problems: Problem[] = [];
+  const reportIn = (file: string) => reportTo(problems, file);
+  // Each of these reports the later one of two.
+  const apps = [...others, app];
+  checkPortsTogether(machine, apps, reportIn);
+  checkNamesTogether(apps, reportIn);
+  checkDenTogether(apps, reportIn);
+  checkRoutersTogether(apps, reportIn);
+  return problems.filter(({ file }) => file.startsWith(`${app.folder}/`));
+}
+
 type ReportIn = (file: string) => ReturnType<typeof reportTo>;
 
 /** Folders that look like an app or a machine, but wouldn't count as one. */

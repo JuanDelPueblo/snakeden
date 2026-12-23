@@ -50,6 +50,8 @@ export type AppSettings = {
   ports: OpenPort[];
   /** Somebody wrote `ports = []`: the firewall stays closed, and only Tailscale gets through. */
   isClosed?: true;
+  /** Its containers may reach other devices in Tailscale. */
+  tailscale: boolean;
   /** Without these mount points it must not start. */
   needs: string[];
   jobs: Job[];
@@ -76,6 +78,7 @@ export type Owner = { user: number; group: number };
 export const defaultSettings = (): AppSettings => ({
   updates: "ask",
   ports: [],
+  tailscale: false,
   needs: [],
   jobs: [],
   builds: [],
@@ -131,6 +134,7 @@ export function readAppSettings(text: string, report: Report): AppSettings {
     .texts("ports", openPortRule)
     .map((port) => readOpenPort(port)!);
   if (/^ports\s*=\s*\[\s*\]/m.test(text)) settings.isClosed = true;
+  settings.tailscale = file.boolean("tailscale") ?? false;
   settings.needs = file.texts("needs", pathRule);
   settings.backup = file.boolean("backup") ?? true;
   const provides = file.text("provides", {

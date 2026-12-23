@@ -38,6 +38,16 @@ async function deploy(tag: string, more?: AppFiles) {
 const report = async (): Promise<AppReport> => (await home.engine.list())[0]!;
 const downs = () => home.docker.calls.filter((one) => one.startsWith("down"));
 
+/** Another app, which shares nothing with the wiki. */
+const films = (more: AppFiles = {}): AppFiles => ({
+  "compose.yaml": `services:
+  films:
+    image: films:1.0
+    restart: unless-stopped
+`,
+  ...more,
+});
+
 /** Everything of the wiki must be from the same version. */
 function expectVersion(tag: string) {
   const paths = home.layout.app("wiki");
@@ -50,7 +60,7 @@ function expectVersion(tag: string) {
   );
   expect(read(join(paths.secrets, "key.pem"))).toBe(`key of ${tag}`);
   expect(read(paths.traefik)).toEndWith(`# ${tag}\n`);
-  expect(home.openPorts.get("wiki")).toBe("53/udp");
+  expect(home.openPorts.get("wiki")).toBe("5353/udp");
   expect(home.state("wiki")).not.toHaveProperty("change");
   expect(
     allIn(join(home.root, "deployed")).filter((one) => !one.includes("/")),
@@ -579,7 +589,7 @@ test("a removed app leaves its data, unless somebody wants it gone", async () =>
 
 test("one change at a time for each app, and none while the system changes", async () => {
   const commit = home.repo.save("wiki", wiki("1"));
-  home.repo.save("films", wiki("1"));
+  home.repo.save("films", films());
   const { engine } = home;
   const first = engine.deploy("wiki", commit);
   await expect(engine.deploy("wiki", commit)).rejects.toThrow("still busy");
@@ -1066,4 +1076,52 @@ test("puts other data in the place of the app's, and takes it back", async () =>
   const [aside] = allIn(home.layout.removed);
   expect(message).toContain(join(home.layout.removed, aside!));
   expect(allIn(home.layout.removed)).toEqual([aside!, `${aside}/old`]);
+});
+
+test("an app that takes the address of another one isn't installed", async () => {
+  await deploy("1");
+  const [address, name] = ["traefik.yaml", "compose.yaml"].map(
+    (file) => wiki("1")[file]!,
+  );
+  const thief = {
+    "compose.yaml": name!.replace("5353:53", "5454:53"),
+    "traefik.yaml": address!
+      .replaceAll(/^( {4})wiki:/gm, "$1films:")
+      .replace("service: wiki", "service: films"),
+    "app.toml": settings(),
+    "wiki.conf": "",
+    "secrets.env": wiki("1")["secrets.env"],
+    "secrets/key.pem": wiki("1")["secrets/key.pem"],
+  };
+  const commit = home.repo.save("films", thief);
+  await expect(home.engine.deploy("films", commit)).rejects.toThrow(
+    /The app wiki also has "web" in the network proxy.*already has the address wiki\.example\.com/,
+  );
+  expect(home.docker.running.has("films")).toBe(false);
+  const [app] = (await home.engine.list()).filter(({ id }) => id === "films");
+  expect(app!.changes!.problems.join()).toContain("wiki.example.com");
+  // It goes away with the problem, although nothing changed in the folder of this app.
+  home.repo.git("rm", "-r", "--quiet", "home/wiki");
+  home.repo.commit();
+  const [now] = (await home.engine.check()).filter(({ id }) => id === "films");
+  expect(now!.changes!.problems).toEqual([]);
+});
+
+test("an app gets out to Tailscale only while its files say so", async () => {
+  const deployFilms = (more: AppFiles) =>
+    home.engine.deploy("films", home.repo.save("films", films(more)));
+  await deployFilms({ "app.toml": "tailscale = true\n" });
+  expect(home.openPorts.get("films")).toBe("br-films");
+  // The networks have to be there before the app starts.
+  expect(home.docker.calls.slice(-2)).toEqual(["create films", "up films"]);
+  await deployFilms({ "app.toml": "tailscale = false\n" });
+  expect(home.openPorts.has("films")).toBe(false);
+
+  // What an older agent has written is put right at the start, without a restart of the app.
+  await deploy("1");
+  home.openPorts.set("wiki", "53/udp");
+  home.docker.calls.length = 0;
+  await home.start().recover();
+  expect(home.openPorts.get("wiki")).toBe("5353/udp");
+  expect(home.docker.calls.filter((one) => /^(up|down)/.test(one))).toEqual([]);
 });

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { composeFile, settingsFile, traefikFile } from "../../config/app.ts";
 import type { Run } from "../run.ts";
 import { isIn } from "./layout.ts";
 import { Queue } from "./queue.ts";
@@ -25,6 +26,8 @@ type Entry = {
 export class ConfigRepo {
   private readonly options: ConfigRepoOptions;
   private readonly fetches = new Queue();
+  /** What `neighbours` has read last, with Git's name for all that the machine had then. */
+  private apps?: { folder: string; files: Map<string, Map<string, string>> };
 
   constructor(options: ConfigRepoOptions) {
     this.options = options;
@@ -129,6 +132,30 @@ export class ConfigRepo {
   async text(within: string, path: string): Promise<string | undefined> {
     const id = await this.find(`${within}:${path}`);
     return id && (await this.git(["cat-file", "blob", id]));
+  }
+
+  /** The files that tell how the other apps of a machine use what they share, by their names. */
+  async neighbours(
+    commit: string,
+    machine: string,
+    app: string,
+  ): Promise<Map<string, Map<string, string>>> {
+    const folder = await this.folderAt(commit, machine);
+    if (!folder) return new Map();
+    if (this.apps?.folder !== folder) {
+      const names = await this.foldersWith(commit, machine, composeFile);
+      const files = new Map<string, Map<string, string>>();
+      for (const [name, id] of names) {
+        const texts = new Map<string, string>();
+        for (const file of [composeFile, settingsFile, traefikFile]) {
+          const text = await this.text(id, file);
+          if (text !== undefined) texts.set(file, text);
+        }
+        files.set(name, texts);
+      }
+      this.apps = { folder, files };
+    }
+    return new Map([...this.apps.files].filter(([name]) => name !== app));
   }
 
   /** The text of each file in a folder, by its path there. */

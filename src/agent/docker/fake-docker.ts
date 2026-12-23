@@ -156,6 +156,14 @@ export class FakeDocker implements Docker {
     this.tell?.(project);
   }
 
+  async create(project: Project): Promise<void> {
+    this.calls.push(`create ${project.name}`);
+  }
+
+  async bridges(project: string): Promise<string[]> {
+    return [`br-${project}`];
+  }
+
   async ensureNetwork({ name }: Network): Promise<boolean> {
     this.networks.add(name);
     return true;

@@ -45,9 +45,16 @@ afterAll(async () => {
   rmSync(pretended, { recursive: true });
   if (!isAsked) return;
   await system.killAgent();
-  must("umount", system.agentFolder);
+  // What the agent had just started, such as Git, ends a moment after it.
+  const end = Date.now() + 20_000;
+  const isFree = () =>
+    Bun.spawnSync(["umount", system.agentFolder]).exitCode === 0;
+  while (!isFree()) {
+    if (Date.now() > end) must("umount", system.agentFolder);
+    await Bun.sleep(200);
+  }
   await system.stop();
-});
+}, 40_000);
 
 /** Writes until not a single byte fits anymore. */
 function fill(): void {

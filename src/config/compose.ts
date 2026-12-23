@@ -36,7 +36,12 @@ export type Service = {
   image?: string;
   containerName?: string;
   /** By the key of the network in this file, with the other names that the service has there. */
-  networks: { key: string; aliases: string[]; address?: string }[];
+  networks: {
+    key: string;
+    aliases: string[];
+    address?: string;
+    priority: number;
+  }[];
   /** Such as "host". */
   networkMode?: string;
   mounts: Mount[];
@@ -179,15 +184,19 @@ function readService(name: string, service: Data, { lineOf }: Lines): Service {
 function readNetworks({ networks, network_mode }: Data): Service["networks"] {
   if (network_mode !== undefined) return [];
   const list = Array.isArray(networks)
-    ? networks.map((key) => ({ key: String(key), aliases: [] }))
+    ? networks.map((key) => ({ key: String(key), aliases: [], priority: 0 }))
     : Object.entries(asData(networks)).map(([key, value]) => ({
         key,
         aliases: asList(asData(value).aliases).map(String),
         ...(isText(asData(value).ipv4_address) && {
           address: String(asData(value).ipv4_address),
         }),
+        // Docker sends what leaves through the network with the highest one.
+        priority: Number(asData(value).gw_priority ?? 0) || 0,
       }));
-  return list.length > 0 ? list : [{ key: "default", aliases: [] }];
+  return list.length > 0
+    ? list
+    : [{ key: "default", aliases: [], priority: 0 }];
 }
 
 /** Returns the line when it can't be read. */

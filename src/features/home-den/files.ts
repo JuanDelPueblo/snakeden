@@ -35,7 +35,9 @@ services:
       ${homeSecret}: \${${homeSecret}}
     volumes:
       - \${APP_DATA}:/data
-    networks: [den]
+    # Traefik reaches it in one, and nobody else is there. The other is its own, and leads to the main den
+    # over Tailscale.
+    networks: { default: { gw_priority: 1 }, den: {} }
     labels:
       homepage.group: System
       homepage.name: Home den
@@ -50,6 +52,7 @@ networks:
 `,
     "app.toml": `updates = "ask"  # The main den updates it.
 owner = "1000:1000"
+tailscale = true  # It reaches the main den that way.
 `,
     "traefik.yaml": `http:
   middlewares:
@@ -90,11 +93,26 @@ export function withImage(compose: string, image: string): string {
   );
 }
 
-/** The first home dens were in the network of all apps, where one of them could listen in. */
-export const inOwnNetwork = (compose: string): string =>
-  compose
-    .replace(/^( +networks: )\[proxy\]$/m, "$1[den]")
-    .replace(/^networks:\n {2}proxy:\n/m, "networks:\n  den:\n");
+/**
+ * Moves a home den from before into the networks of now. It was with all apps, where one of them could
+ * listen in, and all containers could reach other devices in Tailscale. When somebody has changed its
+ * networks, everything stays as it is.
+ */
+export function withNetworks(files: { compose: string; settings: string }) {
+  const { settings } = files;
+  const before = /^( +)networks: \[(?:proxy|den)\]$/m;
+  const compose = before.test(files.compose)
+    ? files.compose
+        .replace(before, "$1networks: { default: { gw_priority: 1 }, den: {} }")
+        .replace(/^(networks:\n(?: +#.*\n)*) {2}proxy:\n/m, "$1  den:\n")
+    : files.compose;
+  const isNeeded =
+    compose.includes("gw_priority:") && !/^tailscale\s*=/m.test(settings);
+  return {
+    compose,
+    settings: isNeeded ? `tailscale = true\n${settings}` : settings,
+  };
+}
 
 export const imageIn = (compose: string): string | undefined =>
   /^\s+image:\s*["']?((?:\S*\/)?snakeden[:@][^\s"']+)/m.exec(compose)?.[1];

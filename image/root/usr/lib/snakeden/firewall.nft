@@ -1,17 +1,33 @@
 # Everything arrives over Tailscale. From other networks only SSH is open, so
 # that a machine can be reached before it has joined Tailscale.
 #
-# Ports that containers publish are closed there too. To open one, put a file
-# such as /etc/snakeden/firewall.d/dns.nft on the machine:
+# Ports that containers publish are closed there too. The agent opens the ones
+# that app.toml asks for. By hand, put a file such as
+# /etc/snakeden/firewall.d/dns.nft on the machine. For a program of the machine:
 #   add rule inet snakeden allowed udp dport 53 accept
-# Docker changes the port before this table sees it, so for a container write
-# the port that the container listens on.
+# For a container, write the port that visitors use, which is the first one in
+# "8053:53". Docker has put the one of the container in its place by then, and
+# many containers listen on the same:
+#   add rule inet snakeden published meta l4proto udp ct original proto-dst 8053 accept
 #
 # This table is separate from the rules of Docker and Tailscale.
 table inet snakeden
 delete table inet snakeden
 table inet snakeden {
   chain allowed {
+  }
+  chain published {
+  }
+  # Bridges of apps with "tailscale = true". What leaves a container there has
+  # the address of this machine, so other devices can't tell it from the machine.
+  # Only names are for everybody: Tailscale answers those on this machine.
+  chain tailnet {
+    ip daddr 100.100.100.100 meta l4proto { tcp, udp } th dport 53 accept
+    ip6 daddr fd7a:115c:a1e0::53 meta l4proto { tcp, udp } th dport 53 accept
+  }
+  chain out {
+    jump tailnet
+    drop
   }
   chain input {
     type filter hook input priority filter; policy drop;
@@ -27,9 +43,10 @@ table inet snakeden {
   chain forward {
     type filter hook forward priority filter - 10; policy accept;
     ct state established,related accept
+    iifname != "tailscale0" oifname "tailscale0" goto out
     iifname { "lo", "tailscale0", "docker0" } accept
     iifname "br-*" accept
-    ct status dnat jump allowed
+    ct status dnat jump published
     ct status dnat drop
   }
   # Tailscale gives everything that it passes on the address of this machine. That is for the way into other

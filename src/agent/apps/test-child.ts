@@ -16,7 +16,7 @@ const kill = () => process.kill(process.pid, "SIGKILL");
 let count = 0;
 const engine = createAppEngine({
   ...options,
-  firewall: { open: async () => {} },
+  firewall: { allow: async () => {} },
   atPoint: async (name) => {
     count++;
     if (Number(point) < 0 && count === 1) setTimeout(kill, -point);

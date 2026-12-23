@@ -957,6 +957,12 @@ class Engine implements AppEngine {
     await rm(this.layout.app(app).oldSecrets, { recursive: true, force: true });
     await this.snapshots.forgetSecrets(app);
     if (!deployed) return undefined;
+    try {
+      // An older agent may have written its rules in another way.
+      await this.runner.allow(app);
+    } catch (error) {
+      console.error(`Couldn't set the firewall for ${app}:`, error);
+    }
     const begun = newBegun();
     const mount = stopped ? undefined : this.runner.missingMount(deployed);
     if (stopped || mount) {

@@ -212,7 +212,7 @@ describe.skipIf(!wanted)("with a real Docker", () => {
     const startEngine = () => {
       engine = createAppEngine({
         ...options,
-        firewall: { open: async () => {} },
+        firewall: { allow: async () => {} },
       });
       return engine;
     };
@@ -433,7 +433,7 @@ networks: { proxy: { external: true }, den: { external: true } }
         // Any program in Go can say "404 page not found", such as another Traefik.
         const commit = repo.save(silent, {
           "compose.yaml": `services:
-  web:
+  silent:
     image: traefik:v3.6
     command: --entrypoints.web.address=:80
     networks: { proxy: { aliases: [${silent}] } }
@@ -505,7 +505,7 @@ networks: { proxy: { external: true } }
         must("btrfs", "--quiet", "subvolume", "delete", within);
         // The app can still make one while the new version is prepared.
         engine = createAppEngine({
-          ...{ ...options, firewall: { open: async () => {} } },
+          ...{ ...options, firewall: { allow: async () => {} } },
           atPoint: async (point) => {
             if (point === "begun") make();
           },

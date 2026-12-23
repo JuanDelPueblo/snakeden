@@ -659,7 +659,7 @@ const engine = createAppEngine({
   ...{ machine, repo: { url: repo.folder }, keyFile },
   ...{ root, socket, home: join(folder, "home") },
   traefik: { host: "127.0.0.1", port: traefikPort },
-  firewall: { open: async () => {} },
+  firewall: { allow: async () => {} },
   isMounted: () => true,
 });
 

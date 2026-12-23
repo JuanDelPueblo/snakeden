@@ -55,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [btrfs, copies, kills, den, own-den, setup]
+        part: [btrfs, copies, kills, firewall, den, own-den, setup]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,6 +80,9 @@ jobs:
         run: >
           sudo env "PATH=$PATH" "DOCKER_TEST=$PART" "RESTART_DOCKER=systemctl restart docker"
           bun test src/agent/apps/docker.test.ts
+      - name: Open and close the firewall of the system image
+        if: matrix.part == 'firewall'
+        run: sudo env "PATH=$PATH" CI=true DOCKER_TEST=firewall bun test src/agent/apps/firewall.test.ts
       - name: Fill a disk, and start the agent on it
         if: matrix.part == 'btrfs'
         run: sudo env "PATH=$PATH" DISK_TEST=1 bun test src/whole-system.full-disk.test.ts

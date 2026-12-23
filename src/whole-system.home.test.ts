@@ -464,8 +464,17 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
       ({ dens }) => dens.role === "main" && !dens.home?.connected,
       "the home den that is gone",
     );
+    // This one is from the time when it was with all apps, and when every container got to Tailscale.
+    const now = await github.file(`${homeId}/compose.yaml`);
+    const inOwn = "networks: { default: { gw_priority: 1 }, den: {} }";
+    const old = now
+      .replace(inOwn, "networks: [proxy]")
+      .replace("\n  den:\n", "\n  proxy:\n");
+    expect(old).not.toMatch(/ den: *(\{|$)/m);
     await github.push("main", {
       "vps/snakeden/compose.yaml": compose("ghcr.io/example/snakeden:1.1.0"),
+      [`${homeId}/compose.yaml`]: old,
+      [`${homeId}/app.toml`]: 'updates = "ask"\nowner = "1000:1000"\n',
     });
     await main.installAll("vps");
     const done = await main.until(
@@ -480,8 +489,11 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     expect(world.imageOf("home", homeApp)).toBe(
       "ghcr.io/example/snakeden:1.1.0",
     );
-    expect(await github.file(`${homeId}/compose.yaml`)).toContain(
-      "image: ghcr.io/example/snakeden:1.1.0\n",
+    expect(await github.file(`${homeId}/compose.yaml`)).toBe(
+      now.replace("snakeden:1.0.0", "snakeden:1.1.0"),
+    );
+    expect(await github.file(`${homeId}/app.toml`)).toContain(
+      "tailscale = true\n",
     );
     goOn();
     await main.until(

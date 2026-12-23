@@ -46,6 +46,7 @@ export async function readPlan(
 ): Promise<Plan> {
   return planApp({
     ...{ app, machine, files: await repo.texts(folder) },
+    others: await repo.neighbours(commit, machine, app),
     machineToml: await repo.text(commit, `${machine}/${machineFile}`),
     sopsYaml: await repo.text(commit, ".sops.yaml"),
   });
