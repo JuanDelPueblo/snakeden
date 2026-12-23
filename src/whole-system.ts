@@ -74,7 +74,13 @@ export async function wholeSystem(
             agentFolder: join(folder, "programs"),
             access: { repo: { url: `https://github.com/${repo}.git` } },
           },
-          { pace: { lookMs: 20, askMs: 300, reportEveryMs: 1, staleMs: 300 } },
+          {
+            pace: {
+              ...{ lookMs: 20, askMs: 300, reportEveryMs: 1, staleMs: 300 },
+              // Everything here happens much more often.
+              mostMessages: 2000,
+            },
+          },
         ),
         drivers: [
           githubDriver(

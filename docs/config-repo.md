@@ -121,6 +121,7 @@ It is a normal Compose file, so `docker compose` can run it without SnakeDen. Th
 Keep these things in mind:
 
 - An image needs an exact version, or a digest. `latest`, `stable` and a bare `17` lead to another image tomorrow, and then nobody can go back to the one of today. With both, as in `traefik:v3.7.1@sha256:…`, the digest counts and the version is for people.
+- An image that begins with `local/` comes from no registry. The machine builds it, as a `[[build]]` in `app.toml` says.
 - Mount every folder that the image declares as a volume. Docker otherwise makes a volume without a name for it, and the checks can't see that. `docker image inspect` lists them under `Volumes`. For a folder that the app doesn't need, use `tmpfs`.
 - The network `proxy` is on every machine. Traefik reaches an app there by the name of its service, and apps reach each other. Leave a database out of it, so that only its own app can reach it.
 - `proxy` is `172.30.255.0/24`. Traefik can have the fixed address `172.30.255.2` for apps that trust only their proxy. All other addresses come from `172.30.255.128/25`.
@@ -138,6 +139,7 @@ Keep these things in mind:
 | `owner`          | Who owns new folders in `APP_DATA` and `APP_CACHE`, as numbers of the user and the group, such as `"1000:1000"`. Default: [as each service needs it](#composeyaml).                                                                          |
 | `backup`         | `false` leaves the app out of the [backups](backups.md). Default `true`.                                                                                                                                                                     |
 | `[[job]]`        | Something that the app does once and then ends, see below                                                                                                                                                                                    |
+| `[[build]]`      | An image that the machine makes from the code of a project. See [Automations](automations.md#build-an-image-on-the-machine).                                                                                                                 |
 | `[secret_files]` | Who owns a file from `secrets/`, such as `"push.json" = "1000:1000"`. Default root, and only the owner can read it.                                                                                                                          |
 
 A job is a service in the Compose file that doesn't start with the app:
@@ -156,7 +158,7 @@ service = "clean"
 schedule = "0 4 * * *"
 ```
 
-`schedule` has the five fields of cron, in the time zone of the machine: minute, hour, day, month, weekday. Without it, the job runs only when somebody presses its button.
+`schedule` has the five fields of cron, in the time zone of the machine: minute, hour, day, month, weekday. Without it, the job runs only when somebody presses its button. With `repo` and `ref`, it runs when a project has a new version. [Automations](automations.md) explains all of that.
 
 ## traefik.yaml
 

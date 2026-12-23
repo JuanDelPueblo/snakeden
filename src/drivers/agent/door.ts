@@ -69,8 +69,6 @@ type Socket = ServerWebSocket<Visitor>;
 const mostWaiting = 256;
 const mostWaitingOfOne = 4;
 const countMs = 10_000;
-/** Reports, steps, logs and signs of life together stay far below this. */
-const mostMessages = 200;
 
 const unknownMachine =
   "SnakeDen doesn't know this machine. Add it again in SnakeDen.";
@@ -209,7 +207,7 @@ export function machineDoor(
     const isCurrent = last !== undefined && now - last.from <= countMs;
     const { count, from } = isCurrent ? last : { count: 0, from: now };
     counts.set(machineId, { count: count + 1, from });
-    return count >= mostMessages;
+    return count >= pace.mostMessages;
   }
 
   function hear(socket: Socket, text: string): void {

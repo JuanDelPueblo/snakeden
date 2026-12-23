@@ -37,7 +37,6 @@ export class Registries {
       images.some((image) => hostOf(image) === host),
     );
     if (wanted.length === 0) return;
-    const passwords = await this.decrypt(encrypted);
     const { layout, home } = this.options;
     const path = join(home, ".docker", "config.json");
     const config = readConfig(path);
@@ -51,23 +50,34 @@ export class Registries {
       registries.some(({ host }) => keyOf(host) === key),
     );
     for (const key of ours) if (!kept.includes(key)) delete auths[key];
-    for (const { host, user } of wanted) {
-      const name = registrySecretOf(host);
-      const password = passwords[name];
-      if (typeof password !== "string" || !password) {
-        throw new AppProblem(
-          `The secrets.env of this machine has no ${name}, and ${host} needs it.`,
-        );
-      }
-      const auth = Buffer.from(`${user}:${password}`).toString("base64");
-      auths[keyOf(host)] = { auth };
-    }
+    Object.assign(auths, await this.authsOf(wanted, encrypted));
     const keys = [
       ...new Set([...kept, ...wanted.map((one) => keyOf(one.host))]),
     ];
     // First what is ours, so that nothing is left behind when only one of the two gets written.
     writeSafely(record, JSON.stringify(keys));
     writeSafely(path, JSON.stringify({ ...config, auths }, null, 2));
+  }
+
+  /** The sign-ins to some registries, by the name that Docker has for each. */
+  async authsOf(
+    registries: Machine["registries"],
+    encrypted: string | undefined,
+  ): Promise<Record<string, { auth: string }>> {
+    const passwords = await this.decrypt(encrypted);
+    return Object.fromEntries(
+      registries.map(({ host, user }) => {
+        const name = registrySecretOf(host);
+        const password = passwords[name];
+        if (typeof password !== "string" || !password) {
+          throw new AppProblem(
+            `The secrets.env of this machine has no ${name}, and ${host} needs it.`,
+          );
+        }
+        const auth = Buffer.from(`${user}:${password}`).toString("base64");
+        return [keyOf(host), { auth }];
+      }),
+    );
   }
 
   /** Forgets the passwords that came from machine.toml, when the machine leaves its den. */

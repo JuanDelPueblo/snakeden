@@ -12,6 +12,7 @@ import type { Downloads } from "./system-care.ts";
 import type {
   AppRequest,
   Job,
+  LogLine,
   Request,
   RequestKind,
   SignedRelease,
@@ -33,7 +34,11 @@ export type Machine = {
   replaceProgram(program: SignedRelease, step: Step): Promise<void>;
   /** Removes the rest of what `join` has set up: the service, the program and the keys. */
   leave(): Promise<void>;
-  apps: Pick<MachineApps, "check" | "change" | "hold" | "seal" | "endingOf">;
+  apps: Pick<
+    MachineApps,
+    | ("check" | "change" | "hold" | "seal" | "endingOf")
+    | ("stopJob" | "readJobLog")
+  >;
   own: Pick<OwnMachine, "change" | "changesNetwork" | "endingOf">;
   backups: Pick<
     MachineBackups,
@@ -43,6 +48,7 @@ export type Machine = {
   tellListed(id: string, listed: ListedBackups): void;
   tellEntries(id: string, listed: BackupEntries): void;
   tellSealedBackup(id: string, sealed: SealedBackup): void;
+  tellJobLog(id: string, lines: LogLine[]): void;
   /** Sends the den what somebody has changed in a file of the system. */
   tellFileChange(id: string, diff: string): void;
   /** Only a file that this machine has reported itself. */
@@ -155,6 +161,15 @@ const handlers: { [K in Handled]: Handler<K> } = {
   "undo-app": changesApp(),
   "remove-app": changesApp(),
   "run-job": changesApp(),
+  "stop-job": {
+    how: "read",
+    run: ({ app, job }, { apps }) => apps.stopJob(app, job),
+  },
+  "read-job-log": {
+    how: "read",
+    run: async ({ app, job }, machine, _, id) =>
+      machine.tellJobLog(id, await machine.apps.readJobLog(app, job)),
+  },
   "apply-machine": {
     how: "own",
     // An app that is just being downloaded or tried would fail without a network, and its new version

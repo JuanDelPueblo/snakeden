@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  type BuiltVersion,
   gitFile,
   Problem,
   type Progress,
@@ -9,6 +10,7 @@ import {
   type UpdatesDriver,
 } from "../../core/drivers.ts";
 import { logError } from "../../core/log.ts";
+import { readImage } from "../../config/image.ts";
 import { Accepted, type Proposal } from "./accepted.ts";
 import {
   type Comparison,
@@ -27,6 +29,7 @@ import {
   imageChanges,
   imagesIn,
   otherChanges,
+  putImages,
 } from "./versions.ts";
 
 export type GithubOptions = {
@@ -98,6 +101,19 @@ export function githubDriver(
     bot.toLowerCase() === "renovate[bot]" ? "Renovate" : "the bot";
   const idOf = (number: number) => `${repo}#${number}`;
   const numberOf = (id: string) => Number(id.slice(repo.length + 1));
+  /** No pull request belongs to them. */
+  const isBuilt = (id: string) => id.startsWith(`${repo}#built-`);
+  let offers: BuiltVersion[] = [];
+  /** Those that are just being written into Git, so nobody has to find out how that went. */
+  const writing = new Set<string>();
+  /** By id. */
+  const built = () =>
+    new Map(
+      offers.map((version) => {
+        const proposal = describeBuilt(version);
+        return [proposal.update.id, proposal];
+      }),
+    );
 
   const isFromBot = ({ user, head, base }: Pull) =>
     user?.login.toLowerCase() === bot.toLowerCase() &&
@@ -178,6 +194,33 @@ export function githubDriver(
     };
   }
 
+  function describeBuilt(version: BuiltVersion): Proposal {
+    const { app, file, url, commit, major, images } = version;
+    const files = [file];
+    const wanted = Object.fromEntries(
+      images.map(({ service, image }) => [service, image]),
+    );
+    const hash = new Bun.CryptoHasher("sha256")
+      .update(JSON.stringify([files, wanted]))
+      .digest("hex");
+    return {
+      ...{ images, app },
+      update: {
+        id: `${repo}#built-${hash.slice(0, 16)}`,
+        ...{ commit, url, major, files, images: wanted },
+        changes: images.map(({ service, before, image }) => ({
+          service,
+          from: readImage(before).tag ?? "",
+          to: readImage(image).tag ?? "",
+        })),
+        hasNotes: false,
+        ...(accepted.hasFailed({ files, images: wanted }) && {
+          failedBefore: true,
+        }),
+      },
+    };
+  }
+
   async function readContent(pull: Pull, again = false): Promise<Content> {
     const { head, base } = pull;
     const known = contents.get(contentKey(pull));
@@ -224,7 +267,12 @@ export function githubDriver(
         else await settings.checkSaved(proposal);
         continue;
       }
-      if (mergedAt === null) {
+      if (writing.has(id)) continue;
+      if (mergedAt === null && isBuilt(id)) {
+        // The den ended before it knew whether Git has it.
+        if (await isInGit(update)) accepted.merged(id);
+        else accepted.remove(id);
+      } else if (mergedAt === null) {
         const { head, merged, state } = await readPull(numberOf(id));
         // While it's open, a merge whose answer got lost can still come.
         if (head.sha !== commit) accepted.remove(id);
@@ -303,7 +351,7 @@ export function githubDriver(
 
   /** Everything that waits, with what is in Git already but not running yet. */
   function current(): Map<string, Proposal> {
-    const all = new Map(proposals);
+    const all = new Map([...proposals, ...built()]);
     for (const { update, notes, mergedAt } of accepted.all()) {
       if (mergedAt === null || !update.id.startsWith(`${repo}#`)) continue;
       const { problem: _, waiting: __, ...rest } = update;
@@ -314,6 +362,42 @@ export function githubDriver(
 
   const reportUpdates = () =>
     report({ updates: [...current().values()].map(({ update }) => update) });
+
+  /** A version that a machine has built. Its image is there, and Git gets its name. */
+  async function write({ id, commit }: Seen, progress: Progress) {
+    const proposal = built().get(id);
+    if (!proposal || proposal.update.commit !== commit) throw newerVersion();
+    const { update, images = [], app = "an app" } = proposal;
+    progress.step("Accepting the new version");
+    writing.add(id);
+    accepted.begin(proposal);
+    try {
+      const change = (text: string) => {
+        const next = putImages(text, images);
+        if (next !== undefined) return next;
+        throw new Problem(
+          "Git names another version by now. Look at it and update again.",
+          409,
+        );
+      };
+      const versions = update.changes.map(({ to }) => to);
+      await settings.changeFiles(
+        update.files.map((file) => ({ file, change })),
+        `Update ${app} to ${[...new Set(versions)].join(", ")}`.replace(
+          /\s+/g,
+          " ",
+        ),
+      );
+    } catch (error) {
+      // Without an answer, the file itself tells at the next look.
+      const isLost = error instanceof RequestError && error.isLost;
+      if (!isLost) accepted.remove(id);
+      throw error;
+    } finally {
+      writing.delete(id);
+    }
+    accepted.merged(id);
+  }
 
   /** Resolves when the version is in Git for sure. */
   async function merge({ id, commit, files }: Seen, progress: Progress) {
@@ -447,7 +531,7 @@ export function githubDriver(
         return;
       }
       try {
-        await merge(update, progress);
+        await (isBuilt(id) ? write(update, progress) : merge(update, progress));
         forgetOlder(id);
         done.add(id);
         proposals.delete(id);
@@ -458,6 +542,12 @@ export function githubDriver(
         // Others may conflict now.
         readSoon();
       }
+    },
+
+    offerBuilt(versions) {
+      const isSame = Bun.deepEquals(offers, versions);
+      offers = versions;
+      if (!isSame) reportUpdates();
     },
 
     updateArrived(id) {
