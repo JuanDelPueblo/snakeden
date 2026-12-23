@@ -1,7 +1,7 @@
 import { join } from "node:path";
-import type { Machine } from "../../config/machine.ts";
+import { exportClients, type Machine } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
-import { networkOf } from "./addresses.ts";
+import { covers, networkOf } from "../../config/addresses.ts";
 import { type Dataset, datasetOf, gapIn } from "./datasets.ts";
 import {
   header,
@@ -27,7 +27,8 @@ export function exportsFile(
 ): string {
   const lines = exports
     .filter(({ path }) => !broken.has(path))
-    .flatMap(({ path, client, user, isReadOnly }) => {
+    .flatMap((one) => {
+      const { path, user, isReadOnly } = one;
       const account = users.find(({ name }) => name === user);
       const group = groups.find(({ name }) => name === account?.groups[0]);
       if (!account || !group) return [];
@@ -41,14 +42,16 @@ export function exportsFile(
         // Off again as soon as the dataset is gone.
         ...(/[\s,()]/.test(home) ? [] : [`mountpoint=${home}`]),
       ];
-      const who = networkOf(client);
-      // A second client in the same text would be one with rights that nobody has given.
-      if (!/^[\da-f.:]+(\/\d+)?$/i.test(who) || /["\\]/.test(path)) {
-        throw new MachineProblem(
-          `NFS can't share ${JSON.stringify(path)} with ${JSON.stringify(client)}, so nothing was written.`,
-        );
-      }
-      return `${inOneLine(`"${path}" ${who}(${options.join(",")})`)}\n`;
+      return exportClients(one).map((client) => {
+        const who = networkOf(client);
+        // A second client in the same text would be one with rights that nobody has given.
+        if (!/^[\da-f.:]+(\/\d+)?$/i.test(who) || /["\\]/.test(path)) {
+          throw new MachineProblem(
+            `NFS can't share ${JSON.stringify(path)} with ${JSON.stringify(client)}, so nothing was written.`,
+          );
+        }
+        return `${inOneLine(`"${path}" ${who}(${options.join(",")})`)}\n`;
+      });
     });
   return header + lines.join("");
 }
@@ -97,18 +100,35 @@ export async function lookAtExports(
       isOurs(text) ? text.split("\n").filter((line) => line[0] === '"') : [];
     const old = linesOf(before);
     const next = linesOf(content);
-    const pathOf = (line: string) => line.split('"')[1]!;
+    /** The writer lets no quote into a path. */
+    const partsOf = (line: string) => {
+      const [, path = "", client = "", mode] =
+        /^"([^"]*)" ([^(]+)\((r[ow])/.exec(line) ?? [];
+      return { path, client, mode };
+    };
+    const [olds, nexts] = [old.map(partsOf), next.map(partsOf)];
+    const isThere = (path: string) => nexts.some((one) => one.path === path);
     const details = [
       ...next
         .filter((line) => !old.includes(line))
-        .map((line) => {
-          const [, client, mode] = /" ([^(]+)\((r[ow])/.exec(line) ?? [];
+        .map(partsOf)
+        .map(({ path, client, mode }) => {
           const how = mode === "ro" ? ", to read only" : "";
-          return `${pathOf(line)}, for ${client}${how}`;
+          return `${path}, for ${client}${how}`;
         }),
-      ...old
-        .filter((line) => !next.some((one) => pathOf(one) === pathOf(line)))
-        .map((line) => `${pathOf(line)} is taken away. Its files stay.`),
+      ...[...new Set(olds.map(({ path }) => path))]
+        .filter((path) => !isThere(path))
+        .map((path) => `${path} is taken away. Its files stay.`),
+      ...olds
+        .filter(
+          ({ path, client }) =>
+            isThere(path) &&
+            // Another network can still have it.
+            !nexts.some(
+              (one) => one.path === path && covers(one.client, client),
+            ),
+        )
+        .map(({ path, client }) => `${path} is closed for ${client}.`),
     ];
     found.changes.push({
       title: "Change the folders for NFS",

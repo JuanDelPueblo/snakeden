@@ -195,11 +195,11 @@ test("an app that can't be installed says why", async ({ page }) => {
   await expect(page.getByText("Jellyfin can't be installed yet")).toBeVisible();
   await expect(page.getByText(app.installProblem!)).toBeVisible();
   await say("/api/events", "state", {
-    apps: [
+    apps: [{ ...app, state: "running" }],
+    loads: [
       {
-        ...app,
-        state: "running",
-        usage: { memoryBytes: 2 ** 29, cores: 0.42 },
+        ...{ machineId: app.machineId, vms: [] },
+        apps: [{ id: app.id, memoryBytes: 2 ** 29, cores: 0.42 }],
       },
     ],
   });

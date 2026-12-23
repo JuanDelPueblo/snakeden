@@ -4,7 +4,9 @@ import {
   existsSync,
   lstatSync,
   readdirSync,
+  readlinkSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { run, type Run } from "../run.ts";
@@ -100,26 +102,39 @@ test("an app gets its image from the code that Git names", async () => {
 test("the files in an image can be read by the user of the app", async () => {
   project.save({ "bin/start": "#!/bin/sh\n", "src/app.js": "1\n" });
   chmodSync(join(project.folder, "bin/start"), 0o755);
-  symlinkSync("/etc/shadow", join(project.folder, "src/link"));
+  // Whatever a link leads to isn't in the image, and nobody may change it.
+  const outside = join(home.folder, "outside");
+  writeFileSync(outside, "secret", { mode: 0o600 });
+  symlinkSync(outside, join(project.folder, "src/link"));
   project.save({}, "v1.1.0");
   const modes: Record<string, string> = {};
+  const modeOf = (file: string) => (lstatSync(file).mode & 0o777).toString(8);
+  let secrets: string[] = [];
   const build = home.docker.build.bind(home.docker);
   spyOn(home.docker, "build").mockImplementation(async (options) => {
     const { context } = options;
     for (const one of ["", "bin", "bin/start", "src/app.js"]) {
-      modes[one] = (lstatSync(join(context, one)).mode & 0o777).toString(8);
+      modes[one] = modeOf(join(context, one));
     }
+    expect(readlinkSync(join(context, "src/link"))).toBe(outside);
+    // The secrets of the build are next to the code, where only root gets.
+    for (const file of [join(context, ".."), ...Object.values(options.secrets)])
+      expect(modeOf(file)).toEndWith("00");
+    secrets = Object.keys(options.secrets);
     await build(options);
   });
   // As the service has it, so that nobody can read its own files.
   const before = process.umask(0o077);
   try {
-    await deploy(notes("v1.1.0"));
+    const files = notes("v1.1.0", 'secrets = ["KEY"]\n');
+    await deploy({ ...files, "secrets.env": fakeValues({ KEY: "secret" }) });
   } finally {
     process.umask(before);
   }
   const expected = { "": "755", bin: "755", "bin/start": "755" };
   expect(modes).toEqual({ ...expected, "src/app.js": "644" });
+  expect(secrets).toEqual(["KEY"]);
+  expect(modeOf(outside)).toBe("600");
 });
 
 test("a new tag is built, and Git decides whether it's installed", async () => {

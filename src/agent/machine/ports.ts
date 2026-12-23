@@ -1,11 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Machine } from "../../config/machine.ts";
+import { exportClients, type Machine } from "../../config/machine.ts";
 import { portText } from "../../config/ports.ts";
 import type { Queue } from "../apps/queue.ts";
 import type { Run } from "../run.ts";
-import { isVersion6, networkOf } from "./addresses.ts";
+import { isVersion6, networkOf } from "../../config/addresses.ts";
 import {
   header,
   inOneLine,
@@ -27,7 +27,7 @@ function openPorts(machine: Machine) {
     machine.shares.flatMap((share) => clientsOf(share, machine)),
   );
   const forExports = new Set(
-    machine.exports.map(({ client }) => networkOf(client)),
+    machine.exports.flatMap(exportClients).map(networkOf),
   );
   const rows = [
     ...machine.ports.map((port) => ({

@@ -70,6 +70,11 @@ export class Disks {
     return this.linkOf(uuid) !== undefined;
   }
 
+  /** Throws, with a sentence for people, when no backup would be written to it. Nothing changes on it. */
+  async tryOut(uuid: string, name: string): Promise<void> {
+    await this.requireGood(uuid, { name, mayWrite: true });
+  }
+
   /** Mounts it, unless it is already. `close` has to be called afterwards, however it went. */
   async open(
     uuid: string,
@@ -379,7 +384,7 @@ const errorsOn = (name: string) =>
   problem(
     `The disk "${name}" has errors. Copy your own files from it, then repair it on a Windows PC or Mac.`,
   );
-const unusable = (name: string) =>
+export const unusable = (name: string) =>
   problem(
     `The disk "${name}" has a format that backups can't be written to. Use a disk with exFAT, ext4 or XFS, or add a partition with one of these to this disk. Its other files can stay.`,
   );

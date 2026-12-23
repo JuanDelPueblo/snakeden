@@ -305,7 +305,7 @@ function changedWhen(before: AutomationForm, when: When): Values {
   };
 }
 
-function placeOf(settings: string, id: string): Place | undefined {
+function placeOf(settings: string, id: string): Place<string> | undefined {
   const { jobs, builds } = settingsIn(settings).settings;
   const build = builds.find(({ image }) => buildIdOf(image) === id);
   if (build) return { key: "build", by: { image: build.image } };

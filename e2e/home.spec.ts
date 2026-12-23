@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import type {
   App,
   DenState,
-  Machine,
+  MachineLoad,
   Operation,
   Pool,
 } from "../src/core/types.ts";
@@ -487,30 +487,26 @@ test("nothing moves while values change", async ({ page }) => {
       }),
     );
   // The rest of the state stays as it is, because a new problem may well move things.
-  const machines = await page.evaluate(
+  const loads = await page.evaluate(
     () =>
-      new Promise<Machine[]>((resolve) => {
+      new Promise<MachineLoad[]>((resolve) => {
         const stream = new EventSource("/api/events");
         stream.addEventListener("state", ({ data }) => {
           stream.close();
-          resolve((JSON.parse(data) as DenState).machines);
+          resolve((JSON.parse(data) as DenState).loads);
         });
       }),
   );
-  await say("/api/events", "state", { machines });
+  await say("/api/events", "state", { loads });
   const everything = page.getByRole("main").getByRole("link");
   const before = await places(everything);
   for (const share of [0.02, 1]) {
-    const changed = machines.map((one) =>
-      one.memory
-        ? {
-            ...one,
-            cpuUse: share,
-            memory: { ...one.memory, usedBytes: share * one.memory.totalBytes },
-          }
-        : one,
-    );
-    await say("/api/events", "state", { machines: changed });
+    const changed = loads.map((one) => ({
+      ...one,
+      cores: share * one.threads!,
+      memory: { ...one.memory!, usedBytes: share * one.memory!.totalBytes },
+    }));
+    await say("/api/events", "state", { loads: changed });
     await expect(machine).toContainText(share === 1 ? "100%" : "2%");
     expect(await places(everything)).toEqual(before);
   }

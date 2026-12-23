@@ -182,6 +182,16 @@ test("a den changes files through the API with a token that has only Contents", 
   await expect(den.get("/pulls")).rejects.toMatchObject({ status: 403 });
 });
 
+test("a tag can be deleted without the right to change workflows", async () => {
+  await changeRepo(repoWith("write"), add, "Start");
+  const owner = join(root, "owner");
+  await $`git clone --quiet ${bare} ${owner}`.quiet();
+  await $`git -C ${owner} push --quiet origin HEAD:refs/tags/v1`.quiet();
+  await $`git -C ${owner} push --quiet origin :refs/tags/v1`.quiet();
+  expect(await $`git -C ${bare} tag`.text()).toBe("");
+  rmSync(owner, { recursive: true });
+});
+
 test("a token that has ended opens nothing anymore", async () => {
   await changeRepo(repoWith("write"), add, "Start");
   ended.add("reader");

@@ -1,9 +1,14 @@
-import type { MachineSystem, Pool } from "../../core/types.ts";
+import type { DriverUpdate } from "../../core/drivers.ts";
+import type { MachineLoad, MachineSystem, Pool } from "../../core/types.ts";
+import { inLists, minuteMs, type PastHour } from "../../agent/past-usage.ts";
+import type { Link } from "./link.ts";
 import type {
+  AgentMessage,
   AppsState,
   BackupsState,
   OwnState,
   Report,
+  UsageReport,
 } from "../../agent/protocol.ts";
 
 const earliest = Date.UTC(2000, 0);
@@ -163,8 +168,11 @@ export function readItemId(id: string): Item | undefined {
 }
 
 /** One folder can be there for several clients. */
-export const exportId = ({ path, client }: OwnState["exports"][number]) =>
-  `${path} ${client}`;
+export const exportId = ({
+  path,
+  client,
+  clients = [client],
+}: OwnState["exports"][number]) => [path, ...clients].join(" ");
 export const snapshotId = ({
   dataset,
   schedule,
@@ -231,9 +239,137 @@ export function systemOf(
   };
 }
 
-export const poolsOf = (machineId: string, { pools }: Report): Pool[] =>
+export const poolsOf = (
+  machineId: string,
+  { pools }: Report,
+  own?: Pick<OwnState, "vms" | "shares" | "exports">,
+): Pool[] =>
   pools.map((pool) => ({
     ...pool,
     id: `${machineId}/${pool.name}`,
     machineId,
+    contents: pool.contents.map(({ app, volume, folder, ...entry }) => {
+      const vm = volume && own?.vms.find(({ disk }) => disk === volume);
+      if (vm)
+        return { ...entry, label: vm.name, vmId: `${machineId}/${vm.name}` };
+      const path = folder && `/mnt/${folder}`;
+      const share = path && own?.shares.find((one) => one.path === path);
+      const nfs = path && own?.exports.find((one) => one.path === path);
+      return {
+        ...entry,
+        ...(app && { appId: `${machineId}/${app}` }),
+        ...(share && { shareId: `${machineId}/share ${share.name}` }),
+        ...(!share &&
+          nfs && { shareId: `${machineId}/export ${exportId(nfs)}` }),
+      };
+    }),
   }));
+
+export function loadOf(
+  machineId: string,
+  { machine, apps, vms = [] }: UsageReport,
+): MachineLoad {
+  const idOf = (name: string) => `${machineId}/${name}`;
+  return {
+    machineId,
+    ...(machine && { ...machine, memory: possible(machine.memory) }),
+    apps: unique(apps, ({ app }) => app).map(({ app, ...needs }) => ({
+      ...{ id: idOf(app), ...needs },
+    })),
+    vms: unique(vms, ({ vm }) => vm).map(({ vm, cards, ...needs }) => ({
+      ...{ id: idOf(vm), ...needs },
+      ...(cards && {
+        cards: cards.map(({ received, sent, ...card }) => ({
+          ...{ ...card, receivedBytes: received, sentBytes: sent },
+        })),
+      }),
+    })),
+  };
+}
+
+/** Takes the minutes over that a machine knows, on the clock of the den. */
+export function hearPast(
+  past: PastHour,
+  message: Omit<Extract<AgentMessage, { type: "past-usage" }>, "type">,
+): void {
+  const { now, endedAt, processor, memory, peaks } = message;
+  const at = Date.parse(clockOf(now).move(endedAt));
+  const oldest = Math.round(at / minuteMs) - processor.length + 1;
+  const busyAt = (lists: typeof peaks, i: number) => {
+    const [one, other] = [lists.processor[i], lists.memory[i]];
+    return one == null || other == null
+      ? undefined
+      : { processor: one, memory: other };
+  };
+  for (const i of processor.keys()) {
+    const average = busyAt({ processor, memory }, i);
+    if (average) past.set(oldest + i, average, busyAt(peaks, i));
+  }
+}
+
+/** So that its highest moment is known right away, and not only when the minute is over. */
+export function noteNow(past: PastHour, { machine }: UsageReport): void {
+  if (machine?.cores === undefined) return;
+  const memory = possible(machine.memory);
+  past.note({
+    processor: Math.min(1, machine.cores / machine.threads),
+    memory: memory.usedBytes / Math.max(1, memory.totalBytes),
+  });
+}
+
+/** What each machine is doing now and did in the last hour, as far as it has said. */
+export function loadsOf(
+  machineId: string,
+  link: Pick<Link, "usage" | "past">,
+): Pick<DriverUpdate, "loads" | "pastLoads"> {
+  const past = link.past.read();
+  return {
+    ...(link.usage && { loads: [loadOf(machineId, link.usage)] }),
+    ...(past && {
+      pastLoads: [
+        { machineId, ...inLists(past.averages), highest: past.highest },
+      ],
+    }),
+  };
+}
+
+/** Where the agent keeps the data of the apps. */
+const appsFolder = "/var/lib/snakeden/apps/";
+
+/** Says how much of each file system belongs to apps and VMs. */
+export function withParts(
+  fileSystems: MachineSystem["fileSystems"],
+  apps: AppsState["apps"] | undefined,
+  vms: OwnState["vms"] | undefined,
+): MachineSystem["fileSystems"] {
+  const placeOf = (path: string) =>
+    fileSystems
+      .filter((one) => path.startsWith(`${one.path.replace(/\/$/, "")}/`))
+      .toSorted((a, b) => b.path.length - a.path.length)[0];
+  const withApps = placeOf(appsFolder);
+  const measured = apps?.flatMap(({ data }) => (data ? [data.bytes] : []));
+  const isUncounted = apps?.some(({ deployed, data }) => deployed && !data);
+  return fileSystems.map((one) => {
+    const { usedBytes } = one.usage;
+    // It's measured once a day, and copies can share their space, so it can be more than there is.
+    const fitting = (sizes: number[]) =>
+      Math.min(
+        usedBytes,
+        sizes.reduce((sum, bytes) => sum + bytes, 0),
+      );
+    const files = vms?.flatMap(({ disk, fileBytes }) =>
+      disk && fileBytes && placeOf(disk) === one ? [fileBytes] : [],
+    );
+    const appBytes =
+      one === withApps && measured?.length ? fitting(measured) : undefined;
+    const vmBytes = files?.length
+      ? Math.min(fitting(files), usedBytes - (appBytes ?? 0))
+      : undefined;
+    return {
+      ...one,
+      ...(appBytes !== undefined && { appBytes }),
+      ...(vmBytes !== undefined && { vmBytes }),
+      ...(one === withApps && isUncounted && { isUncounted: true as const }),
+    };
+  });
+}

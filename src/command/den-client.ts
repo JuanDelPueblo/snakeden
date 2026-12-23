@@ -107,7 +107,7 @@ export class DenClient {
     try {
       for await (const { event, data } of this.events("/api/events", either)) {
         if (event !== "state") continue;
-        // Only what has changed arrives, but each list comes whole.
+        // Only what has changed arrives. How busy the machines are stays as it was at first.
         state = { ...state, ...(JSON.parse(data) as Partial<DenState>) };
         const found = look(state);
         if (found !== undefined) return found;

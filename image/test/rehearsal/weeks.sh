@@ -148,6 +148,12 @@ both_tokens_end() {
   den_shows '[.apps[] | select(.state == "running")] | length == 5' 180
   look_for_versions
 }
+usage() {
+  say "What the machine needs now"
+  den_shows '.loads[] | select(.machineId == "cloud") | .threads == 2 and .cores > 0 and .cores <= 2 and .memory.usedBytes > 300000000 and .memory.usedBytes < .memory.totalBytes' 120
+  den_shows '.loads[] | select(.machineId == "cloud") | [.apps[] | select(.memoryBytes > 0)] | length == 5' 120
+  result "The machine needs" "$(den_state | jq -c '.loads[] | select(.machineId == "cloud")')"
+}
 only_what_the_token_may() {
   # The den never asks GitHub for anything that needs another permission.
   if grep -E 'api\.github\.com/repos/[^ ]+/(pulls|actions|statuses|check-runs|check-suites)' "$WORK/world.log"; then fail "The den asks for more than its token may do"; fi
@@ -159,6 +165,7 @@ weeks() {
   timed "A topic" topic
   timed "An automation" automation
   timed "New tokens of GitHub" both_tokens_end
+  usage
   only_what_the_token_may
 }
 # weeks_are_back: what has to be there on a new disk, after a restore.

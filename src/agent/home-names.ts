@@ -3,7 +3,7 @@ import { composeFile, settingsFile, traefikFile } from "../config/app.ts";
 import type { Files } from "../config/files.ts";
 import { isClosedAtHome, namesAtHome } from "../config/services.ts";
 import { layoutOf } from "./apps/layout.ts";
-import { networkOf } from "./machine/addresses.ts";
+import { networkOf } from "../config/addresses.ts";
 import type { Run } from "./run.ts";
 
 /** What the names at home come from: these files of every machine and app in the config repo. */

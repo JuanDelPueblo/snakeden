@@ -106,6 +106,8 @@ export function pretendGithub(options: {
 const hook = `#!/bin/sh
 [ "$MAY_CHANGE_WORKFLOWS" ] && exit 0
 while read -r old new ref; do
+  # Somebody deletes a branch or a tag.
+  [ "$new" != 0000000000000000000000000000000000000000 ] || continue
   # The first commit has none before it, which Git knows as an empty tree.
   git cat-file -e "$old" 2> /dev/null || old=4b825dc642cb6eb9a060e54bf8d69288fbee4904
   if ! git diff --quiet "$old" "$new" -- .github/workflows; then

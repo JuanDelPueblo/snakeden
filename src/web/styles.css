@@ -61,6 +61,13 @@
   --input: oklch(0.83 0.01 155);
   --ring: oklch(0.55 0.14 152);
   --radius: 0.75rem;
+  --chart: #4472e3;
+  /* What takes the space, see `partKinds`. usage-colors.test.ts checks them for people who see fewer colours. */
+  --part-apps: #1b2eae;
+  --part-vms: #7e4fe9;
+  --part-files: #219291;
+  --part-snapshots: #740060;
+  --part-system: #59625c;
 }
 
 .dark {
@@ -84,6 +91,12 @@
   --border: oklch(0.3 0.008 160);
   --input: oklch(0.42 0.012 160);
   --ring: oklch(0.72 0.15 151);
+  --chart: #5888fc;
+  --part-apps: #2b84fe;
+  --part-vms: #cfa1fd;
+  --part-files: #79e9d1;
+  --part-snapshots: #a1628e;
+  --part-system: #9aa49f;
 }
 
 @theme inline {
@@ -103,6 +116,12 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-warning: var(--warning);
+  --color-chart: var(--chart);
+  --color-part-apps: var(--part-apps);
+  --color-part-vms: var(--part-vms);
+  --color-part-files: var(--part-files);
+  --color-part-snapshots: var(--part-snapshots);
+  --color-part-system: var(--part-system);
   --color-warning-surface: var(--warning-surface);
   --color-highlight: var(--highlight);
   --color-destructive: var(--destructive);
@@ -192,4 +211,13 @@
     outline: 3px solid CanvasText;
     outline-offset: 0;
   }
+}
+
+/* Space that nothing uses yet, but nothing else can have. */
+@utility bg-part-reserved {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--part-system) 0 1.5px,
+    transparent 1.5px 4px
+  );
 }

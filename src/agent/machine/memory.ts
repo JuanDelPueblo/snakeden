@@ -48,6 +48,10 @@ const parseMemory = object({
    * already then, so it doesn't say anymore what was different.
    */
   sharesToClose: optional(list(word, 1000)),
+  /** Where each VM was reached last, for people who look for one that is off. */
+  vmAddresses: optional(
+    list(object({ vm: word, mac: word, address: word }), 100),
+  ),
   /** What the agent has done by itself, and how it went. */
   tasks: list(
     object({ key: text(1000), at: word, problem: optional(sentences) }),

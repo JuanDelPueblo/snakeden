@@ -1,5 +1,6 @@
 import { CopyIcon } from "lucide-react";
 import { type ReactNode, type Ref, useId } from "react";
+import { lowerFirst } from "@/core/change-words.ts";
 import { Button } from "@/web/components/ui/button.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 
@@ -7,6 +8,7 @@ import { toast } from "@/web/components/ui/toast.tsx";
 export function Command({
   children,
   command,
+  name = "Command",
   note,
   buttonRef,
   isMain = false,
@@ -14,6 +16,8 @@ export function Command({
   /** Says where to paste it. */
   children: ReactNode;
   command: string;
+  /** For the button and the message, when it's something else, such as a line for a file. */
+  name?: string;
   /** Next to the button. */
   note?: ReactNode;
   buttonRef?: Ref<HTMLButtonElement>;
@@ -25,11 +29,11 @@ export function Command({
   async function copy() {
     try {
       await navigator.clipboard.writeText(command);
-      toast.add({ type: "success", title: "Command copied" });
+      toast.add({ type: "success", title: `${name} copied` });
     } catch {
       toast.add({
         type: "error",
-        title: "Couldn't copy the command. Select it and copy it yourself.",
+        title: `Couldn't copy the ${lowerFirst(name)}. Select it and copy it yourself.`,
       });
     }
   }
@@ -48,7 +52,7 @@ export function Command({
           onClick={copy}
         >
           <CopyIcon />
-          Copy command
+          Copy {lowerFirst(name)}
         </Button>
         {note && <p className="text-muted-foreground">{note}</p>}
       </div>

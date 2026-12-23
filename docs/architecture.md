@@ -14,7 +14,7 @@ SnakeDen isn't ready to be installed yet. The agent makes a machine what its `ma
 
 1. A driver in `src/drivers` talks to one system and translates its replies into the types in `src/core/types.ts`. It reports them as a `DriverUpdate`.
 2. The den merges the updates of all drivers into one `DenState`.
-3. The browser holds one event stream open (`GET /api/events`). The first message carries the whole state. Later messages carry only the keys that changed, each one complete.
+3. The browser holds one event stream open (`GET /api/events`). The first message carries the whole state. Later messages carry only the keys that changed, each one complete. Only `loads`, which says how busy the machines are, comes in parts: `changed` has the machines that have news. The stream is compressed.
 4. Screens in `src/features` read that state. They never fetch it themselves.
 
 When a system stops answering, its driver reports the failed connection and nothing else. The last known values stay on screen with their age.
@@ -94,7 +94,7 @@ Every path except the login and the app shell needs a session, and a few also ta
 | `POST /api/vms/delete-state`                       | `{ id, state }`, answers with the `Operation`                                                                                                                                                                                                                                                                                |
 | `GET /api/vms/console?id=&columns=&rows=`          | A WebSocket with the bytes of the text console. A text from the browser is `{ columns, rows }`, and the last one from the den `{ problem? }`.                                                                                                                                                                                |
 | `GET /api/shares/options?machine=` or `?share=`    | Folders and people to choose from, and what the share is now, as `ShareOptions`                                                                                                                                                                                                                                              |
-| `POST /api/shares/save`                            | `{ id?, machine, kind, path }` with `name`, `users`, `writers` and `passwords` for `smb`, or `client`, `user` and `isWritable` for `nfs`. `writers` are those of the users who can change files. Without `id`, it's a new one. Answers with the `Operation`. No answer has a password.                                       |
+| `POST /api/shares/save`                            | `{ id?, machine, kind, path }` with `name`, `users`, `writers` and `passwords` for `smb`, or `clients`, `user` and `isWritable` for `nfs`. `writers` are those of the users who can change files. Without `id`, it's a new one. Answers with the `Operation`. No answer has a password.                                      |
 | `POST /api/shares/remove`                          | `{ id }`, answers with the `Operation`                                                                                                                                                                                                                                                                                       |
 | `POST /api/backups/run`                            | `{ id, action }` of a target, answers with the `Operation`. `action` is `back-up`, `check-backups`, `repair-backups` or `test-backups`.                                                                                                                                                                                      |
 | `POST /api/backups/stop`                           | `{ id }` of a target, answers 204 when nothing runs there anymore. What runs then ends as `stopped`, which is no failure.                                                                                                                                                                                                    |
@@ -628,7 +628,7 @@ The tools under SnakeDen split things into many categories. SnakeDen merges them
 | Commits and files in the config repo  | Config changes             |
 | Timers and scheduled jobs             | Automations                |
 | Datasets, subvolumes and folders      | The space that an app uses |
-| Snapshots                             | Earlier states             |
+| Snapshots of apps with their version  | Earlier states             |
 
 The interface uses the words on the right for these things.
 
