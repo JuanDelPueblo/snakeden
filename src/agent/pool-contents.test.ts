@@ -71,15 +71,28 @@ test("a typical pool becomes a short list in which every byte counts once", () =
     }),
     dataset("fast/unused-disk", { own: 3 * mb, type: "VOLUME" }),
   ]);
+  const kinds = poolContents(root).flatMap(({ label, kind }) =>
+    kind ? [[label, kind]] : [],
+  );
+  expect(kinds).toEqual([
+    ["immich", "apps"],
+    ["jellyfin", "apps"],
+    ["Disk of windows-disk", "vms"],
+    ["App images and system files", "system"],
+    ["Snapshots", "snapshots"],
+    ["Disk of unused-disk", "vms"],
+    ["Other app data", "apps"],
+  ]);
   const list = contents(root);
   expect(list).toEqual({
     Media: 1500,
     immich: 300,
     jellyfin: 120,
-    "VM disks": 103,
+    "Disk of windows-disk": 100,
+    "Disk of unused-disk": 3,
     "Home folders": 50,
     "App images and system files": 40,
-    "Old versions (snapshots)": 17,
+    Snapshots: 17,
     "Other files": 5,
     "Other app data": 2,
   });
@@ -116,6 +129,7 @@ test("space set aside for a folder is not called system files", () => {
     dataset("tank/media", { own: 10 * mb, reservation: 100 * mb }),
   ]);
   expect(contents(root)).toEqual({ "Reserved space": 90, Media: 10 });
+  expect(poolContents(root)[0]!.kind).toBe("reserved");
 });
 
 test("numbers that disagree during writes never add up to more than what is used", () => {
@@ -133,7 +147,41 @@ test("an app isn't mixed up with an entry of the same name", () => {
     dataset("tank/media", { own: 5 * mb }),
   ]);
   expect(poolContents(root)).toEqual([
-    { label: "Media", bytes: 5 * mb },
-    { label: "Media", bytes: 2 * mb },
+    { label: "Media", bytes: 5 * mb, folder: "tank/media" },
+    { label: "Media", bytes: 2 * mb, kind: "apps", app: "Media" },
+  ]);
+});
+
+test("a disk of a VM, an app and a folder say which one they are", () => {
+  const root = dataset("tank", {}, [
+    dataset("tank/vms", {}, [
+      dataset("tank/vms/dev", { own: 30 * mb, type: "VOLUME" }),
+    ]),
+    dataset("tank/apps", {}, [dataset("tank/apps/wiki", { own: 20 * mb })]),
+    dataset("tank/photos", { own: 10 * mb }),
+    // Two with one name are together, and lead nowhere.
+    dataset("tank/a", {}, [dataset("tank/a/music", { own: 3 * mb })]),
+    dataset("tank/b", {}, [dataset("tank/b/music", { own: 2 * mb })]),
+  ]);
+  expect(poolContents(root)).toEqual([
+    {
+      ...{ label: "Disk of dev", kind: "vms", volume: "tank/vms/dev" },
+      bytes: 30 * mb,
+    },
+    { label: "wiki", bytes: 20 * mb, kind: "apps", app: "wiki" },
+    { label: "Photos", bytes: 10 * mb, folder: "tank/photos" },
+    { label: "Music", bytes: 5 * mb },
+  ]);
+});
+
+test("a folder called snapshots doesn't count as snapshots", () => {
+  const root = dataset("tank", {}, [
+    dataset("tank/snapshots", { own: 900 * mb }),
+    dataset("tank/photos", { own: 10 * mb, snapshots: 2 * mb }),
+  ]);
+  expect(poolContents(root)).toEqual([
+    { label: "Snapshots", bytes: 900 * mb, folder: "tank/snapshots" },
+    { label: "Photos", bytes: 10 * mb, folder: "tank/photos" },
+    { label: "Snapshots", bytes: 2 * mb, kind: "snapshots" },
   ]);
 });

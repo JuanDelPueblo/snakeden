@@ -1,4 +1,5 @@
-import { describeChange, lowerFirst, upperFirst } from "@/core/change-words.ts";
+import { describeChange, upperFirst } from "@/core/change-words.ts";
+import { lostTitle } from "@/core/connection-list.ts";
 import type {
   Alert,
   App,
@@ -13,6 +14,8 @@ import { lastResult } from "@/web/last-result.ts";
 import {
   appPath,
   backupsPath,
+  configPath,
+  connectionPath,
   diskPath,
   machinePartPath,
   machinePath,
@@ -96,15 +99,19 @@ export function findProblems({
     if (connection.state !== "failed") continue;
     const machineId = machineOf(connection);
     if (machineId && offline.has(machineId)) continue;
-    const { id, name, problem, answeredAt } = connection;
+    const { id, purpose, problem, answeredAt } = connection;
     found.push({
       id: `connection ${id}`,
       level: "warning",
-      title: `Couldn't load ${lowerFirst(name)}`,
+      title: lostTitle(connection),
       text: problem,
       since: answeredAt,
       machineId,
-      href: machineId ? machinePartPath(machineId, "system") : "/settings",
+      href: machineId
+        ? machinePartPath(machineId, "system")
+        : purpose === undefined
+          ? "/settings"
+          : connectionPath(id),
     });
   }
 
@@ -137,6 +144,9 @@ export function findProblems({
     const pool = pools.find((one) => one.id === alert.poolId);
     const vm = vms.find((one) => one.id === alert.vmId);
     const machine = machines.find((one) => one.id === machineId);
+    const service = connections.find(
+      (one) => one.id === alert.source && one.purpose !== undefined,
+    );
     const subject = app?.id ?? pool?.id;
     if (subject) {
       if (covered.has(subject)) continue;
@@ -158,13 +168,17 @@ export function findProblems({
               ? vmPath(vm.id)
               : alert.isAboutBackups
                 ? backupsPath
-                : alert.isAboutStorage && !alert.diskId
-                  ? "/storage"
-                  : machine
-                    ? alert.diskId
-                      ? diskPath(machine.id, alert.diskId)
-                      : machinePartPath(machine.id, alert.part ?? "system")
-                    : "/settings",
+                : alert.isAboutGit
+                  ? configPath
+                  : alert.isAboutStorage && !alert.diskId
+                    ? "/storage"
+                    : machine
+                      ? alert.diskId
+                        ? diskPath(machine.id, alert.diskId)
+                        : machinePartPath(machine.id, alert.part ?? "system")
+                      : service
+                        ? connectionPath(service.id)
+                        : "/settings",
     });
   }
   /** Their parts stop and start one after the other, and the change says how it ends. */
@@ -223,7 +237,7 @@ export function findProblems({
       level: "warning",
       title: `Couldn't load ${name}`,
       text: problem,
-      href: "/config",
+      href: configPath,
     });
   }
   for (const operation of operations) {

@@ -420,7 +420,7 @@ test.skipIf(!hasSops)(
     const files = await world.files();
     expect(checkRepo(files)).toEqual([]);
     expect([...files.keys()].sort()).toEqual([
-      ...[".github/workflows/checks.yaml", ".sops.yaml"],
+      ".sops.yaml",
       ...["home-server/machine.toml", "home-server/secrets.env"],
       ...["app.toml", "compose.yaml", "secrets.env", "traefik.yaml"].map(
         (name) => `home-server/snakeden/${name}`,
@@ -510,7 +510,6 @@ async function push(world: World, files: Record<string, string>) {
   }
   await $`git add . && git -c user.name=Test -c user.email=test@example.com commit -qm "Change something" && git push -q origin main`
     .cwd(copy)
-    .env({ ...process.env, MAY_CHANGE_WORKFLOWS: "1" })
     .quiet();
 }
 
@@ -692,7 +691,6 @@ test.skipIf(!hasSops)(
     );
     await $`git add . && git -c user.name=Test -c user.email=test@example.com commit -qm "Add attic" && git push -q origin main`
       .cwd(copy)
-      .env({ ...process.env, MAY_CHANGE_WORKFLOWS: "1" })
       .quiet();
 
     const attic = newMachine(world, undefined, home.den.origin);
@@ -881,7 +879,7 @@ test.skipIf(!hasSops)(
     // From now on, the den decides again.
     for (let i = 0; i < 100; i++) {
       const access = readFileSync(joinPath(machine.root, "access.json"));
-      if (!access.includes("ByHand")) return;
+      if (!access.includes("oldToken")) return;
       await Bun.sleep(50);
     }
     throw new Error("The machine still doesn't listen to the den.");

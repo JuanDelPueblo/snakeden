@@ -7,7 +7,7 @@ import { ShowMore } from "@/web/components/show-more.tsx";
 import { formatSchedule, formatUpcoming } from "@/web/format.ts";
 
 /** Which folders a machine remembers as they were, and when it does that. */
-export function EarlierStatesCard({
+export function SnapshotsCard({
   schedules,
   machine,
 }: {
@@ -19,8 +19,8 @@ export function EarlierStatesCard({
   );
   return (
     <SectionCard
-      title="Earlier states"
-      description={[machine, "How folders were before, kept on the same disks"]
+      title="Snapshots"
+      description={[machine, "On the same disks, so they're no backup"]
         .filter(Boolean)
         .join(". ")}
       padded={false}

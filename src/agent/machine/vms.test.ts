@@ -170,7 +170,7 @@ test("a VM that a person has made is left alone", async () => {
   });
   const settings = machine.settings();
   expect((await settings.look()).problems[0]?.text).toContain(
-    "that SnakeDen hasn't made",
+    "SnakeDen hasn't made that one",
   );
   await apply(settings);
   await expect(settings.controlVm("dev", "stop")).rejects.toThrow(

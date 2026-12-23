@@ -613,7 +613,6 @@ test("only the rows with news are drawn again", async ({ page }) => {
     name: "Home server",
     online: true,
     capabilities: ["apps"],
-    cpuUse: 0.1,
   };
   const apps = ["Grafana", "Jellyfin", "Wiki"].map((name): App => ({
     id: `home-server/${name.toLowerCase()}`,
@@ -673,7 +672,12 @@ test("only the rows with news are drawn again", async ({ page }) => {
   await say("/api/events", "heartbeat");
   expect(await redrawn(), "after a heartbeat").toEqual([]);
   await tell({
-    machines: [{ ...machine, cpuUse: 0.2 }],
+    loads: [
+      {
+        ...{ machineId: machine.id, threads: 4, cores: 0.2, vms: [] },
+        apps: [{ id: apps[0]!.id, cores: 0.1, memoryBytes: 1e8 }],
+      },
+    ],
     connections: [{ ...connection, answeredAt: "2026-01-01T00:00:10Z" }],
   });
   expect(await redrawn(), "after new statistics").toEqual([]);

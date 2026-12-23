@@ -186,9 +186,9 @@ export class OwnMachine {
     if (request.kind !== "apply-machine" && request.kind !== "control-vm") {
       const left = {
         "delete-vm": "Some of the VM may still be there.",
-        "save-vm": "Look at its earlier states, and try again if you need to.",
+        "save-vm": "Look at its snapshots, and try again if you need to.",
         "delete-vm-state":
-          "Look at its earlier states, and try again if you need to.",
+          "Look at its snapshots, and try again if you need to.",
         "undo-vm": "Look at the VM, and go back again.",
       }[request.kind];
       return {

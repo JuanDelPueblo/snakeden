@@ -1,3 +1,4 @@
+import { PastHour } from "../../agent/past-usage.ts";
 import { randomUUID } from "node:crypto";
 import {
   type ConsoleReader,
@@ -18,9 +19,18 @@ import type {
   OwnState,
   Report,
   Request,
+  UsageReport,
 } from "../../agent/protocol.ts";
 import type { Pace } from "./pace.ts";
-import { past, tidy, tidyApps, tidyBackups, tidyOwn } from "./report.ts";
+import {
+  hearPast,
+  noteNow,
+  past,
+  tidy,
+  tidyApps,
+  tidyBackups,
+  tidyOwn,
+} from "./report.ts";
 
 /** One open connection to an agent that has proved who it is. */
 export type Line = {
@@ -73,7 +83,8 @@ type Answer = Extract<
   }
 >;
 
-export type LinkEvent = "report" | "apps" | "own" | "backups" | "lost";
+export type LinkEvent =
+  "report" | "apps" | "own" | "backups" | "usage" | "lost";
 
 /** An agent that fails over and over makes a new number each time. */
 const mostRuns = 100;
@@ -93,9 +104,10 @@ export class Link {
   own: OwnState | undefined;
   /** The same about its backups. */
   backups: BackupsState | undefined;
-  /** What each app that runs needed a moment ago. */
-  usage: ReadonlyMap<string, { cores?: number; memoryBytes: number }> =
-    new Map();
+  /** How busy it was a moment ago. */
+  usage: UsageReport | undefined;
+  /** Also what it was before a restart of the machine, which knows nothing about that anymore. */
+  readonly past = new PastHour();
   /** Whether there is a line on which a report has arrived. */
   isReady = false;
   /** Aborted when the machine was removed. */
@@ -163,8 +175,14 @@ export class Link {
     if (!run) return;
     this.hearRun(run);
     if (this.home() === "no say") return;
-    line.send({ type: "config-access", ...this.access });
+    this.giveAccess();
     this.introduce();
+  }
+
+  /** Says how the machine gets to the config repo. */
+  giveAccess(): void {
+    if (this.home() === "no say") return;
+    this.line?.send({ type: "config-access", ...this.access });
   }
 
   /** Says which den the machine may trust besides this one. */
@@ -227,8 +245,15 @@ export class Link {
       return;
     }
     if (message.type === "usage") {
-      this.usage = new Map(message.apps.map((one) => [one.app, one]));
-      this.tell("apps");
+      const { type: _, ...usage } = message;
+      this.usage = usage;
+      noteNow(this.past, usage);
+      this.tell("usage");
+      return;
+    }
+    if (message.type === "past-usage") {
+      hearPast(this.past, message);
+      this.tell("usage");
       return;
     }
     if (message.type === "log" || message.type === "log-end") {

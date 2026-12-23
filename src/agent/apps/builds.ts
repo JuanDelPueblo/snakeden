@@ -5,7 +5,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { chmod, mkdir, realpath, rm } from "node:fs/promises";
+import { mkdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Build } from "../../config/app-settings.ts";
 import { readImage } from "../../config/image.ts";
@@ -381,7 +381,7 @@ export class Builds {
     commit: string,
     target: string,
   ): Promise<void> {
-    await mkdir(target, { mode: 0o755 });
+    await mkdir(target);
     const environment = {
       GIT_INDEX_FILE: `${target}.index`,
       GIT_WORK_TREE: target,
@@ -398,7 +398,12 @@ export class Builds {
       ],
       options,
     );
-    await chmod(target, 0o755);
+    // Nobody but root can read what the agent writes. In an image, that would shut out the app itself.
+    const { code, error } = await this.options.run(
+      ["chmod", "--recursive", "go=rX", "--", target],
+      { timeoutMs: 10 * minute },
+    );
+    if (code !== 0) throw new Error(error);
   }
 
   /** One file for each, because everybody on the machine can see the words of a command. */

@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
-import type { AppUsage } from "../apps/types.ts";
 import type { ListedBackups } from "../backup-shapes.ts";
-import { type LocalState, socketIn } from "../local.ts";
+import { type AppNeeds, type LocalState, socketIn } from "../local.ts";
 import type { ChangedFile, Job, LogLine, Request } from "../protocol.ts";
 import { AgentProblem } from "../system.ts";
 
@@ -28,7 +27,7 @@ export class Client {
     return this.get("/changes");
   }
 
-  usage(): Promise<Record<string, AppUsage>> {
+  usage(): Promise<Record<string, AppNeeds>> {
     return this.get("/usage");
   }
 

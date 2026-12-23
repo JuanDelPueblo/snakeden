@@ -72,8 +72,11 @@ export class MachineApps {
   private isStarted = false;
   private apps: AppReport[] = [];
   private main: Main | undefined;
+  private mistakes: AppsState["mistakes"];
   private checkedAt: string | undefined;
   private isStarting = false;
+  /** Ends when the newest access has been taken over. */
+  private taking: Promise<unknown> | undefined;
   private isLooking = false;
   private readonly refreshing = new Queue();
   /** A look at the apps waits for its turn. */
@@ -139,18 +142,36 @@ export class MachineApps {
     if (access) void this.look();
   }
 
-  /** Takes over how to reach Git and the registry. */
-  async setAccess(message: ConfigAccess): Promise<void> {
-    const { access } = this.options;
-    const result = access.update(message);
-    this.isOtherRepo = result === "other repo";
-    if (result === "changed") await this.use(access.repo()!);
+  /**
+   * Takes over how to reach Git and the registry, once `ready` is over. Whoever asks for a look at Git
+   * from here on gets it with the new access.
+   */
+  async setAccess(
+    message: ConfigAccess,
+    ready: Promise<unknown> = Promise.resolve(),
+  ): Promise<void> {
+    const taking = this.takeOver(message, Promise.all([ready, this.taking]));
+    this.taking = taking.catch(() => {});
+    await taking;
     // The token may be the one that was missing.
     if (!this.isOtherRepo && this.engine) await this.look();
     this.tellSoon();
   }
 
+  private async takeOver(
+    message: ConfigAccess,
+    before: Promise<unknown>,
+  ): Promise<void> {
+    await before;
+    const { access } = this.options;
+    const result = access.update(message);
+    this.isOtherRepo = result === "other repo";
+    if (result === "changed") await this.use(access.repo()!);
+  }
+
   async check(): Promise<void> {
+    // The engine before may have a token that is worth nothing anymore.
+    await this.taking;
     const engine = this.requireEngine();
     try {
       await engine.check();
@@ -216,18 +237,9 @@ export class MachineApps {
     return (await this.engine?.list()) ?? [];
   }
 
-  /** What each app needs now, without digits that only make noise. */
-  async usage(): Promise<
-    { app: string; cores?: number; memoryBytes: number }[]
-  > {
-    const all = Object.entries((await this.engine?.usage()) ?? {});
-    const own = new Set(this.apps.map(({ id }) => id));
-    return all
-      .filter(([app]) => own.has(app))
-      .map(([app, { cores, memoryBytes }]) => ({
-        ...{ app, memoryBytes: Math.round(memoryBytes / 1e6) * 1e6 },
-        ...(cores !== undefined && { cores: Math.round(cores * 100) / 100 }),
-      }));
+  /** The names of the apps, as the last look at them found them. */
+  names(): string[] {
+    return this.apps.map(({ id }) => id);
   }
 
   /** Whether the den itself runs here. */
@@ -264,6 +276,7 @@ export class MachineApps {
       ...(secretsKey && { secretsKey }),
       ...(keyInGit && { keyInGit }),
       apps: this.apps,
+      ...(this.mistakes && { mistakes: this.mistakes }),
       files: this.main?.files ?? new Map(),
       nextRuns: this.schedules.next(this.apps),
       automations: {
@@ -447,8 +460,21 @@ export class MachineApps {
       this.isRefreshDue = false;
       const apps = await this.list();
       this.main = await this.options.readMain();
+      const { commit } = this.main ?? {};
+      this.mistakes = commit && (await this.findMistakes(commit.id));
       this.apps = apps;
     });
+  }
+
+  /** Whatever goes wrong here must not hide how the apps are. */
+  private async findMistakes(commit: string): Promise<AppsState["mistakes"]> {
+    try {
+      return await this.options.findMistakes?.(commit);
+    } catch (error) {
+      console.error("Couldn't check the config repo:", error);
+      // Nothing was corrected, so what was found before still counts.
+      return this.mistakes;
+    }
   }
 
   /** A look at Git that nobody waits for. */
@@ -497,6 +523,8 @@ export type MachineAppsOptions = {
   makeEngine(repo: RepoAccess): AppEngine;
   /** What the main branch holds, in the copy on this machine. */
   readMain(): Promise<Main | undefined>;
+  /** What is wrong in a commit of it. */
+  findMistakes?(commit: string): Promise<AppsState["mistakes"]>;
   /** What sealing a secret needs. Without a public key, this machine has none. */
   seal(): Omit<SealOptions, "publicKey"> & { publicKey?: string };
   tell(state: AppsState): void;

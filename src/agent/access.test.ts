@@ -53,7 +53,7 @@ test("a den can't lead a machine to another repo", () => {
   expect(access.update({ repo: { url: other, token: "x" } })).toBe("same");
 });
 
-test("a token from setup stays until the den says the same one", () => {
+test("after setup has given a token, only the one from before doesn't count", () => {
   const tell = (token: string, byHand = false) =>
     access.update({ repo: { url, token } }, { byHand });
   const token = () => readFileSync(join(folder, "repo-token"), "utf8");
@@ -61,7 +61,16 @@ test("a token from setup stays until the den says the same one", () => {
   tell("new", true);
   tell("old");
   expect(token()).toBe("new");
-  tell("new");
+  expect(readFileSync(join(folder, "access.json"), "utf8")).not.toMatch(
+    /"(old|new)"/,
+  );
+  // Setup runs once more before the den has any of them.
+  tell("newer", true);
+  tell("old");
+  expect(token()).toBe("newer");
+  // Somebody has replaced it on the page of GitHub, and not with the one from setup.
+  tell("another");
+  expect(token()).toBe("another");
   tell("next");
   expect(token()).toBe("next");
 });

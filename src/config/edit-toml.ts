@@ -5,7 +5,10 @@ export type Value = string | number | boolean | string[];
 export type Values = Record<string, Value | undefined>;
 
 /** One `[[key]]` of a file, found by one of its values, such as the VM with the name "dev". */
-export type Place = { key: string; by: Record<string, string> };
+export type Place<Value = string | string[]> = {
+  key: string;
+  by: Record<string, Value>;
+};
 
 /**
  * Changes a file of TOML the way a careful person does: only the lines that have to change. Comments, the
@@ -68,6 +71,19 @@ export function changeTable(
       changes.push({ ...known, lines: [] });
       continue;
     }
+    const before = now[key];
+    const rows =
+      Array.isArray(before) && Array.isArray(value)
+        ? changedRows(
+            lines.slice(known.from, known.to + 1),
+            before as string[],
+            value,
+          )
+        : undefined;
+    if (rows) {
+      changes.push({ ...known, lines: rows });
+      continue;
+    }
     const first = lines[known.from]!;
     const comment = lines[known.to]!.slice(known.valueEnd);
     const start = first.slice(0, known.valueStart);
@@ -84,6 +100,56 @@ export function changeTable(
       without({ ...before, ...values } as Values),
     ]),
   );
+}
+
+/**
+ * A list with a line for each entry: only the lines of those that come or go change, so the comments behind
+ * the others stay. Undefined when it's written in another way, or when others change their places.
+ */
+function changedRows(
+  rows: string[],
+  before: string[],
+  next: string[],
+): string[] | undefined {
+  const kept = before.filter((one) => next.includes(one));
+  const added = next.slice(kept.length);
+  const isPlain =
+    rows.length > 2 &&
+    /\[\s*(#.*)?$/.test(rows[0]!) &&
+    /^\s*\]/.test(rows.at(-1)!) &&
+    Bun.deepEquals(next.slice(0, kept.length), kept);
+  if (!isPlain) return undefined;
+  const row = /^(\s*)("(?:[^"\\]|\\.)*"|'[^']*')(\s*)(,?)(\s*(?:#.*)?)$/;
+  let index = 0;
+  let last = -1;
+  let indent = "  ";
+  const result = [rows[0]!];
+  for (const line of rows.slice(1, -1)) {
+    const parts = row.exec(line);
+    if (!parts) {
+      // A comment about those below it, or two in one line.
+      if (line.trim() && !isComment(line)) return undefined;
+      result.push(line);
+      continue;
+    }
+    indent = parts[1]!;
+    if (!next.includes(before[index++]!)) continue;
+    last = result.length;
+    result.push(line);
+  }
+  if (index !== before.length) return undefined;
+  if (added.length > 0) {
+    if (last >= 0) {
+      result[last] = result[last]!.replace(
+        row,
+        (line, indent, text, gap, comma, rest) =>
+          comma ? line : `${indent}${text},${gap}${rest}`,
+      );
+    }
+    const lines = added.map((one) => `${indent}${quote(one)},`);
+    result.splice(last >= 0 ? last + 1 : result.length, 0, ...lines);
+  }
+  return [...result, rows.at(-1)!];
 }
 
 export function removeTable(text: string, place: Place): string | undefined {
@@ -242,11 +308,39 @@ type Scanned = {
   join: (lines: string[]) => string;
 };
 
-const bare = /^\s*([\w-]+)\s*=\s*/;
+/** Quotes are for names with a dot, such as "push.json". */
+const keyStart = /^\s*(?:([\w-]+)|"([^"\\]*)"|'([^']*)')\s*=\s*/;
 const header =
   /^\s*(\[\[|\[)\s*([\w-]+(?:\s*\.\s*[\w-]+)*)\s*(\]\]|\])\s*(#.*)?$/;
 
-/** Undefined for a file with something in it that isn't plain, such as a key in quotes. */
+/**
+ * Finds the line of a key, or of the table when it isn't there. The path is empty for the top of the file.
+ * Of several tables with the same path, `index` is the number.
+ */
+export function tomlLines(
+  text: string,
+): (
+  table: { path: string; index: number },
+  key?: string,
+) => number | undefined {
+  const file = scan(text);
+  return ({ path, index }, key) => {
+    if (!file) return undefined;
+    const table = file.tables.find(
+      (one) => one.key === path && one.index === index,
+    );
+    const keys = path === "" ? file.keys : table?.keys;
+    const own = keys?.find((one) => one.key === key);
+    // A table that nobody knows is a key of the one around it.
+    const below = file.tables.find(
+      (one) => one.key === (path === "" ? key : `${path}.${key}`),
+    );
+    const at = own?.from ?? below?.at ?? table?.at;
+    return at === undefined ? undefined : at + 1;
+  };
+}
+
+/** Undefined for a file with something in it that isn't plain, such as a key with a dot. */
 function scan(text: string): Scanned | undefined {
   const newLine = text.includes("\r\n") ? "\r\n" : "\n";
   // Two kinds in one file would mean to change lines that nobody has asked for.
@@ -268,12 +362,12 @@ function scan(text: string): Scanned | undefined {
       tables.push({ key, index, isList, at, keys: [] });
       continue;
     }
-    const found = bare.exec(line);
+    const found = keyStart.exec(line);
     if (!found) return undefined;
     const end = endOfValue(lines, at, found[0].length);
     if (!end) return undefined;
     (tables.at(-1)?.keys ?? keys).push({
-      key: found[1]!,
+      key: found[1] ?? found[2] ?? found[3]!,
       ...{ from: at, to: end.line, valueStart: found[0].length },
       valueEnd: end.column,
     });
@@ -355,7 +449,9 @@ function find(
   if (!data) return undefined;
   const all = tablesIn(data, key);
   const matches = all.flatMap((one, index) =>
-    Object.entries(by).every(([name, value]) => one[name] === value)
+    Object.entries(by).every(([name, value]) =>
+      Bun.deepEquals(one[name], value),
+    )
       ? [index]
       : [],
   );

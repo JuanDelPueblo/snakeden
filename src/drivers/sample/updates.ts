@@ -7,6 +7,8 @@ import {
 } from "../../core/drivers.ts";
 import { fileOf } from "./files.ts";
 import { sampleConfig } from "./installs.ts";
+import { purpose } from "../github/connection.ts";
+import { githubSample, sampleTokens } from "./connections.ts";
 import type { Homelab } from "./homelab.ts";
 import type { Wait } from "./index.ts";
 
@@ -42,17 +44,15 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
   let tries = 0;
 
   return {
-    id: "sample-updates",
-    name: "Updates",
+    id: "github",
+    name: "GitHub",
+    purpose,
+    details: githubSample(wait),
 
     async run(send, signal) {
       report = send;
       await wait(700);
-      const endsAt = new Date(Date.now() + 200 * 24 * 3_600_000).toISOString();
-      const tokens = ["GITHUB_TOKEN", "GITHUB_MACHINES_TOKEN"].map((name) => ({
-        ...{ name, endsAt },
-      }));
-      report({ connection: { state: "connected", tokens } });
+      report({ connection: { state: "connected", tokens: sampleTokens() } });
       reportUpdates();
       await new Promise((resolve) =>
         signal.addEventListener("abort", resolve, { once: true }),
@@ -82,6 +82,10 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
         if (next) write(file!, readFile(file!).text.replaceAll(image, next));
       }
       proposal.update = { ...proposal.update, accepted: true };
+      const name = app?.id.split("/")[1] ?? "an app";
+      report({
+        events: [{ kind: "saved", text: `Accepted a new version of ${name}` }],
+      });
       reportUpdates();
     },
 
@@ -133,7 +137,7 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
       }
     },
 
-    async saveSettings({ files, images, replaces }, progress) {
+    async saveSettings({ files, images, message, replaces }, progress) {
       progress.step("Saving the new settings");
       await wait(1200);
       if (files.some(({ file }) => file.includes("/forgejo/"))) {
@@ -148,6 +152,7 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
         throw changedInGit();
       }
       for (const { file, text } of files) write(file, text);
+      report({ events: [{ kind: "saved", text: `Saved "${message}"` }] });
       const id = `example/homelab#settings-${Bun.randomUUIDv7()}`;
       const { file } = files[0]!;
       homelab.proposals.push({

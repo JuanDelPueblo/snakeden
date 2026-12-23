@@ -27,14 +27,16 @@ export function describeOwn(
         ...{ clients: users, writers: writers ?? (isWritable ? users : []) },
         ...(problem && { problem }),
       })),
-      ...exports.map((one) => ({
-        ...{ id: idOf(`export ${exportId(one)}`), machineId, path: one.path },
-        ...{
-          clients: [one.client],
-          writers: one.isReadOnly ? [] : [one.client],
-        },
-        ...(one.problem && { problem: one.problem }),
-      })),
+      ...exports.map((one) => {
+        const { path, client, clients = [client], isReadOnly, problem } = one;
+        return {
+          ...{ id: idOf(`export ${exportId(one)}`), machineId, path, clients },
+          ...{
+            writers: isReadOnly ? [] : clients,
+            ...(problem && { problem }),
+          },
+        };
+      }),
     ],
     snapshots: snapshots.map((one) => ({
       ...{ id: idOf(snapshotId(one)), machineId, folder: one.dataset },
@@ -75,6 +77,7 @@ function describeVm(machineId: string, vm: ReportedVm): Vm {
     address,
     states,
     disk,
+    network,
   } = vm;
   const why =
     problem ??
@@ -89,6 +92,7 @@ function describeVm(machineId: string, vm: ReportedVm): Vm {
     memoryBytes: memory * 2 ** 20,
     startsWithMachine: autostart,
     ...(address && { address }),
+    ...(network && { network }),
     ...{ ...(states && { states }), ...(disk && { disk }) },
     actions: vmActions[state],
     ...(why && { problem: why }),

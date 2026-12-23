@@ -8,6 +8,8 @@ import { dirname, join } from "node:path";
 import type { Release } from "./api.ts";
 
 export const token = "github_pat_only_for_tests";
+/** "none" stands for an account that is suspended. */
+type Rights = "read" | "write" | "none";
 
 /** Keeps the Git settings of whoever runs the tests out of them. Signing, for one, can ask for a key. */
 export const noGitConfig = {
@@ -48,6 +50,8 @@ export async function fakeGithub(
   const releases = new Map<string, Release[]>();
   /** Every request as "GET /commits", without what follows a question mark. */
   const requests: string[] = [];
+  /** What each token may do. Only the first one is there from the start. */
+  const tokens = new Map<string, Rights>([[token, "write"]]);
   /** What GitHub says to whoever pushes to the main branch, when a rule protects it. */
   let rule: string | undefined;
   /** Answers in place of the fake while it returns something. */
@@ -236,11 +240,75 @@ export async function fakeGithub(
     );
   }
 
+  const askForLogin = () =>
+    new Response("Invalid username or token.\n", {
+      status: 401,
+      headers: { "WWW-Authenticate": 'Basic realm="GitHub"' },
+    });
+
+  /** Whatever a machine reads, answered by Git itself. */
+  async function serveGit(request: Request): Promise<Response> {
+    const { pathname, search } = new URL(request.url);
+    const { headers, method } = request;
+    const body = new Uint8Array(await request.arrayBuffer());
+    const run = Bun.spawn(["git", "http-backend"], {
+      ...{ stdin: body, stdout: "pipe", stderr: "ignore" },
+      env: {
+        ...{ PATH: process.env.PATH, ...noGitConfig },
+        ...{ GIT_PROJECT_ROOT: folder, GIT_HTTP_EXPORT_ALL: "1" },
+        GIT_PROTOCOL: headers.get("git-protocol") ?? "",
+        PATH_INFO: pathname.replace(`/${repo}.git`, "/.git"),
+        ...{ REQUEST_METHOD: method, QUERY_STRING: search.slice(1) },
+        CONTENT_TYPE: headers.get("content-type") ?? "",
+        CONTENT_LENGTH: `${body.byteLength}`,
+        HTTP_CONTENT_ENCODING: headers.get("content-encoding") ?? "",
+      },
+    });
+    const answer = Buffer.from(await new Response(run.stdout).arrayBuffer());
+    const end = answer.indexOf("\r\n\r\n");
+    const lines = answer.toString("latin1", 0, end).split("\r\n");
+    const given = new Headers(
+      lines.map((line): [string, string] => {
+        const [name = "", ...value] = line.split(": ");
+        return [name, value.join(": ")];
+      }),
+    );
+    const status = Number.parseInt(given.get("status") ?? "200", 10);
+    given.delete("status");
+    return new Response(answer.subarray(end + 4), { status, headers: given });
+  }
+
   /** "Create a tree", "Create a commit" and "Update a reference" */
   async function answer(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    if (request.headers.get("authorization") !== `Bearer ${token}`) {
-      return refuse(401, "Bad credentials");
+    const [kind = "", login = ""] = (
+      request.headers.get("authorization") ?? ""
+    ).split(" ");
+    const given =
+      kind === "Basic"
+        ? Buffer.from(login, "base64").toString().split(":")[1]!
+        : login;
+    const rights = tokens.get(given);
+    // What Git itself asks before it reads or pushes.
+    if (url.pathname === `/${repo}.git/info/refs`) {
+      const service = url.searchParams.get("service");
+      if (!rights) return askForLogin();
+      if (rights === "none") return new Response("", { status: 403 });
+      if (service === "git-upload-pack") return serveGit(request);
+      if (service === "git-receive-pack" && rights !== "write") {
+        return new Response("", { status: 403 });
+      }
+      const type = `application/x-${service}-advertisement`;
+      return new Response("", { headers: { "Content-Type": type } });
+    }
+    if (url.pathname === `/${repo}.git/git-upload-pack`) {
+      return rights ? serveGit(request) : askForLogin();
+    }
+    if (!rights) return refuse(401, "Bad credentials");
+    if (rights === "none") return refuse(403, "Your account was suspended");
+    if (url.pathname === "/user") return Response.json({ login: "sam" });
+    if (request.method !== "GET" && rights !== "write") {
+      return refuse(403, "Resource not accessible by personal access token");
     }
     const [, of] =
       /^\/repos\/([^/]+\/[^/]+)\/releases$/.exec(url.pathname) ?? [];
@@ -254,7 +322,7 @@ export async function fakeGithub(
     const query = url.searchParams;
 
     if (path === "") {
-      return Response.json({ full_name: repo });
+      return Response.json({ full_name: repo, default_branch: "main" });
     }
     if (isBeyondRights(path)) {
       return refuse(403, "Resource not accessible by personal access token");
@@ -315,6 +383,13 @@ export async function fakeGithub(
 
   return {
     api: server.url.origin,
+    /** The same server answers for Git. */
+    git: server.url.origin,
+    /** Lets another token in, or none with this name anymore. */
+    allow: (name: string, rights: Rights | undefined) => {
+      if (rights) tokens.set(name, rights);
+      else tokens.delete(name);
+    },
     requests,
     releases,
     /** Adds a commit to the main branch. */

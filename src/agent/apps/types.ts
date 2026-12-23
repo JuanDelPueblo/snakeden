@@ -1,3 +1,4 @@
+import type { Mistake } from "../protocol.ts";
 import type { About } from "../../config/plan.ts";
 import { AgentProblem, type Step } from "../system.ts";
 
@@ -31,8 +32,6 @@ export interface AppEngine {
    * runs, and what the last undo needs, always stays.
    */
   makeSpace(step: Step): Promise<{ snapshots: number; images: number }>;
-  /** What each running app needs in this moment. */
-  usage(): Promise<Record<string, AppUsage>>;
   /**
    * Tells the new list each time something in it has changed, a second later at the most, until
    * `signal` ends it. It also starts apps whose mount points are back, and measures their data.
@@ -286,6 +285,8 @@ export type AppChanges = {
   images: { service: string; from?: string; to?: string }[];
   /** Why it can't be deployed as it is. Empty when nothing speaks against it. */
   problems: string[];
+  /** The same with their places. */
+  mistakes: Mistake[];
   /** This exact folder was tried here before and went wrong, or somebody has undone it. */
   failedBefore?: { at: string; message: string };
 };
@@ -299,12 +300,6 @@ export type SnapshotReport = {
   /** The version that ran at that time. */
   commit: string;
   images: { service: string; image: string }[];
-};
-
-export type AppUsage = {
-  /** How many cores it keeps busy, for example 0.5. Missing at the first look. */
-  cores?: number;
-  memoryBytes: number;
 };
 
 export type LogOptions = {

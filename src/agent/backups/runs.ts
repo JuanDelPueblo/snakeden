@@ -52,6 +52,7 @@ export async function runBackup(options: RunOptions): Promise<BackupResult> {
   try {
     step("Opening the target");
     const opened = await options.open(signal);
+    let isSure = false;
     try {
       const { restic } = opened;
       await restic.unlock();
@@ -61,9 +62,10 @@ export async function runBackup(options: RunOptions): Promise<BackupResult> {
       // A kill must not hide what is good, except on a disk, which can still lose it.
       if (target.kind !== "disk") rememberGood(state, name, saved);
       await lookAfter(options, opened, known, notes);
+      isSure = items.every(({ problem }) => !problem) && notes.length === 0;
     } finally {
       // Only then is everything on a disk that somebody is about to take away.
-      await opened.close();
+      await opened.close(isSure);
     }
   } catch (error) {
     failure = error;

@@ -91,6 +91,50 @@ test("a VM begins with an image, and its first start makes the user", async () =
   });
 });
 
+test("the network of a VM is known, and its last address while it's off", async () => {
+  await apply();
+  const network = async () => (await settings().state()).vms[0]!.network!;
+  expect(await network()).toMatchObject({
+    cards: [{ mac: "02:00:00:12:34:56", isUp: true, addresses: [] }],
+    hasTools: false,
+  });
+  machine.addresses.set("dev", "192.0.2.77");
+  machine.hasTools = true;
+  expect(await network()).toEqual({
+    cards: [
+      {
+        ...{ name: "enp5s0", mac: "02:00:00:12:34:56", network: "br0" },
+        ...{ isHome: true, isUp: true, addresses: ["192.0.2.77"] },
+      },
+    ],
+    others: [{ name: "tailscale0", addresses: ["100.101.102.103"] }],
+    hasTools: true,
+  });
+  expect((await settings().state()).vms[0]?.address).toBe("192.0.2.77");
+
+  // Whatever the VM says, the machine goes on telling about everything else.
+  machine.hasTools = false;
+  machine.addresses.set("dev", `2001:db8::1%${"x".repeat(400)}`);
+  expect((await settings().state()).vms[0]).toMatchObject({
+    ...{ name: "dev", state: "running" },
+    network: { cards: [{ addresses: [] }], lastAddress: "192.0.2.77" },
+  });
+
+  await settings().controlVm("dev", "stop");
+  // The agent has begun anew in between, too.
+  const off = (await settings().state()).vms[0]!;
+  expect(off.network).toEqual({
+    cards: [
+      {
+        ...{ name: "lan", mac: "02:00:00:12:34:56", network: "br0" },
+        ...{ isHome: true, addresses: [] },
+      },
+    ],
+    ...{ others: [], lastAddress: "192.0.2.77" },
+  });
+  expect(off).not.toHaveProperty("address");
+});
+
 test("an ISO starts while the disk is empty, and can go afterwards", async () => {
   machine.toml = toml('size = "8GiB"\niso = "/mnt/tank/photos/linux.iso"');
   writeFileSync(join(machine.paths.mnt, "tank/photos/linux.iso"), "");
@@ -313,7 +357,7 @@ test("while a VM goes back, others can be used, but nothing starts from its disk
   const tried = Promise.withResolvers<string>();
   await one.undoVm("dev", first!.id, (title) => {
     steps.push(title);
-    if (title !== "Putting the earlier state back") return;
+    if (title !== "Putting the snapshot back") return;
     // Nothing waits for the copying, or this would never end.
     one
       .controlVm("twin", "start")
@@ -324,12 +368,12 @@ test("while a VM goes back, others can be used, but nothing starts from its disk
       .then(tried.resolve);
   });
   expect(await tried.promise).toBe(
-    "twin can't start, because dev has the same disk and is going back to an earlier state.",
+    "twin can't start, because dev has the same disk and is going back to a snapshot.",
   );
   expect(steps.at(-1)).toBe("Starting dev");
 });
 
-test("all earlier states can be seen and deleted, and there is an end", async () => {
+test("all snapshots can be seen and deleted, and there is an end", async () => {
   await apply();
   const one = settings();
   for (let day = 1; day <= 50; day++) {
@@ -383,7 +427,7 @@ test("half a disk is never used, and is made anew", async () => {
   machine.toml = machine.toml.replace("12:34:56", "12:34:57");
   machine.datasets.set("tank/vms/other-unfinished", { type: "volume" });
   expect((await apply()).failed.at(-1)?.problem).toBe(
-    "There already is something called tank/vms/other-unfinished. Rename it.",
+    "Something else is called tank/vms/other-unfinished. Rename that.",
   );
 });
 
@@ -410,7 +454,7 @@ test("a VM is only deleted after it's gone from the file, and its disk only when
   await settings().deleteVm("dev", "tank/vms/dev");
 });
 
-test("a VM goes back to an earlier state, and comes back from there", async () => {
+test("a VM goes back to a snapshot, and comes back from there", async () => {
   await apply();
   const one = settings();
   const states = async () => (await one.state()).vms[0]!.states!;
@@ -449,7 +493,7 @@ test("a VM goes back to an earlier state, and comes back from there", async () =
   await one.deleteVmState("dev", first!.id);
   expect(await states()).toHaveLength(2);
   await expect(one.undoVm("dev", first!.id)).rejects.toThrow(
-    "This state of dev isn't there anymore.",
+    "This snapshot of dev isn't there anymore.",
   );
   // What somebody else has saved is nobody's business here.
   machine.snapshots.set("tank/vms/dev@snakeden-saved-20260101T000000Z", {});

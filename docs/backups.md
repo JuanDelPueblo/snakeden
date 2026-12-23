@@ -135,7 +135,49 @@ An interruption is harmless at any moment. The next backup goes on with what has
 
 ### A disk that you plug in
 
-Prepare the disk once with a file system that Linux can read, for example `mkfs.ext4`. SnakeDen never formats a disk. Then plug it in. The machine mounts it, backs up, and unmounts it. Take it away when SnakeDen says so. If you take it away too early, plug it in again.
+A disk with exFAT, ext4 or XFS works as it is. Most disks for USB are sold with exFAT. SnakeDen never formats a disk, and other files on it stay as they are. The backups only use the folder `snakeden/<machine>`, or the one in `path`. Owners, rights, links and all names of files are stored in the files of restic, so they also come back from exFAT, which can't hold them itself.
+
+Plug the disk in. The machine mounts it, backs up, and unmounts it. Take it away when SnakeDen says so. If you take it away too early, plug it in again, and the backup starts again.
+
+A disk that has only backups on it and ext4 as its format is the safest choice. exFAT has no journal, which is a list of the changes that a disk is in the middle of. When you take such a disk away too early, or the power fails, files on it can be lost, and not only those that were being written. SnakeDen writes next to your other files there. So keep another copy of every file on it that exists nowhere else.
+
+Before SnakeDen writes to an exFAT disk for the first time after you have plugged it in, it checks the disk. It copies what the disk knows about its files, tries a repair on the copy, and compares the two. On a disk with very many files, this takes minutes. If a repair would change anything, SnakeDen writes nothing to the disk, and asks you to [repair it](#repairing-a-disk). It never repairs a disk itself, because a repair can shorten or delete files. It also doesn't write to a disk that is mounted anywhere else on the machine.
+
+To look into the backups or to restore from them, SnakeDen opens the disk only for reading. That also works with a disk that has errors, and changes nothing on exFAT.
+
+Another format, such as NTFS, FAT32 or ext2, needs a change first. You can still restore from FAT32 and ext2, if there are backups on it already. There are three ways:
+
+- Use another disk.
+- Keep the files on the disk, and add a partition with exFAT next to them. On Windows, open Disk Management, choose "Shrink Volume" for the partition that is there, and then "New Simple Volume" with exFAT in the space that this frees.
+- Copy the files to another place, format the disk with exFAT, and copy them back. This deletes everything that is still on the disk.
+
+### Repairing a disk
+
+A disk with exFAT can have errors after it was taken away too early.
+
+1. Copy the files that matter to you from the disk to another place. A repair can shorten or delete files that are damaged.
+2. Let another computer repair it:
+   - On Windows, right-click the disk in File Explorer, choose "Properties", then "Tools" and "Check". Or run `chkdsk X: /f`, with the letter of the disk for `X`.
+   - On a Mac, open Disk Utility, choose the disk, and then "First Aid".
+   - On Linux, run `lsblk --fs` to find the disk. Run `sudo umount /dev/sdX1` and then `sudo fsck.exfat -p /dev/sdX1`, with its name.
+3. Plug the disk into the machine again. The backup starts by itself.
+4. If SnakeDen then says that some backups are damaged, choose "Repair backups" there. This only concerns the backups, and brings back what is still on the machine.
+
+On Windows, this also gives back space that an interrupted backup has left taken without a file.
+
+### How a disk with exFAT is checked
+
+`src/agent/backups/exfat.ts` does it. The answer of `fsck.exfat -n` isn't enough: it says "clean" when the end of the top folder counts as free space, and the next new folder would then empty that part. A repair of the disk itself is out of the question, because `fsck.exfat -p` can empty a file that shares its space with a damaged one. So the check works on a copy:
+
+1. `exfat2img` copies the tables and the folders of the disk to `/var/lib/snakeden/backup/tmp`, without the content of files. This takes about 140 MB for a disk of 4 TB.
+2. `fsck.exfat -p` repairs the copy.
+3. The copy may not differ from what it was before, except for the note that nobody has closed the disk. Everything that one of the programs reports is an error too.
+
+Four oddities that other systems leave on healthy disks are allowed, as long as the table and the list of free space stay the same: an empty file with a wrong flag, a name with a character that isn't allowed, records of TexFAT or Windows CE in the top folder, and an addition of a vendor without its number.
+
+A disk whose table of capital letters isn't compressed and has the full 128 KB counts as one with errors, although it's healthy. `fsck.exfat` can't read such a table, up to version 1.3.0, because it keeps the size in 16 bits. If a repair finds nothing and SnakeDen still refuses the disk, this can be the reason. Then format the disk anew after you have copied its files, or use another one.
+
+The check runs before the first write after the disk was plugged in or the agent was started, after a backup that failed, and when Linux has counted writes that weren't from SnakeDen. The disk is mounted with `dirsync`. Without it, the driver of the system image left errors on each of eight disks that were pulled out in the middle of a backup, and with it on none.
 
 ### Disks of VMs
 

@@ -112,8 +112,8 @@ export const notLoggedIn = (address: string) =>
   );
 
 export async function showMachines(options: Options): Promise<number> {
-  const { machines, apps } = await readState(options);
-  const all = machines.map((machine) => machineShape(machine, apps));
+  const state = await readState(options);
+  const all = state.machines.map((machine) => machineShape(machine, state));
   return answer(options, all, () =>
     listOr(
       "There are no machines yet.",
@@ -145,15 +145,18 @@ export async function showApps(
 ): Promise<number> {
   const state = await readState(options);
   const all = onMachine(state, state.apps, machine);
-  return answer(options, all.map(appShape), () =>
+  const shapes = all.map((app) => appShape(app, state));
+  return answer(options, shapes, () =>
     listOr(
       "There are no apps.",
       ["APP", "STATE", "VERSION", "MEMORY", "DATA", ""],
-      all.map((app) => [
+      all.map((app, n) => [
         app.id,
         app.isBusy ? "Changing" : stateWords[app.state],
         /:([^:/@]+)(@|$)/.exec(app.services[0]?.image ?? "")?.[1] ?? "",
-        app.usage ? sizeWords(app.usage.memoryBytes) : "",
+        shapes[n]!.memoryBytes === undefined
+          ? ""
+          : sizeWords(shapes[n]!.memoryBytes),
         app.dataBytes === undefined ? "" : sizeWords(app.dataBytes),
         app.updateAvailable
           ? "Update ready"
@@ -174,7 +177,7 @@ export async function showVms(
   return answer(options, all.map(vmShape), () =>
     listOr(
       "There are no VMs.",
-      ["VM", "STATE", "CPUS", "MEMORY", ""],
+      ["VM", "STATE", "THREADS", "MEMORY", ""],
       all.map((vm) => [
         ...[vm.id, stateWords[vm.state], String(vm.cpus)],
         `${Number((vm.memoryBytes / 1024 ** 3).toFixed(1))} GiB`,

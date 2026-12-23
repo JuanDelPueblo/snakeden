@@ -142,6 +142,25 @@ test("one strange entry doesn't hide the others", () => {
   expect(ups?.problem).toContain("doesn't understand");
 });
 
+test("what is only sometimes there never costs the whole report", () => {
+  const quiet = spyOn(console, "error").mockImplementation(() => {});
+  const at = "2026-01-01T00:00:00.000Z";
+  const fitting = fitOwnState(
+    state({
+      tokens: [{ name: "x".repeat(300), endsAt: at }],
+      comeback: {
+        ...{ at, cause: "cut", apps: 1, vms: 0, missingVms: [] },
+        missingApps: [`Wiki\uD800${"x".repeat(400)}`],
+      },
+      dns: { app: "Pi hole" } as unknown as OwnState["dns"],
+    }),
+  );
+  quiet.mockRestore();
+  expect(fitting.tokens).toBeUndefined();
+  expect(fitting.dns).toBeUndefined();
+  expect(fitting.comeback!.missingApps[0]).toStartWith("Wiki");
+});
+
 /** One whose answer to a program can be held back, as on a machine that is busy. */
 function startSlowly(program: string) {
   const { run } = machine;
@@ -222,4 +241,19 @@ test("a look at Git that took longer doesn't bring back what was there before", 
   await slow.release();
   await older;
   expect(own.current().look!.id).toBe(id);
+});
+
+test("a VM that says something strange about its network can still be seen", () => {
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  const vm = {
+    ...{ name: "dev", cpus: 2, memory: 2 ** 30, autostart: true },
+    state: "running" as const,
+  };
+  const network = {
+    cards: [{ name: "x".repeat(500), mac: "02:00:00:12:34:56", addresses: [] }],
+    others: [],
+  };
+  const state = { ...start().current(), vms: [{ ...vm, network }] };
+  expect(fitOwnState(state).vms).toEqual([vm]);
+  error.mockRestore();
 });

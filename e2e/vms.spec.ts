@@ -88,7 +88,7 @@ test("a VM is added, changed and removed", async ({ page, isMobile }) => {
     .getByRole("button", { name: "Restart VM" })
     .click();
   await expect(title(page, name)).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText("8 GB")).toBeVisible();
+  await expect(page.getByText("8 GB", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Remove VM" }).click();
   const question = page.getByRole("alertdialog", { name: `Remove ${name}?` });
@@ -174,14 +174,14 @@ test("the console says why it's closed, and opens again", async ({ page }) => {
   await expect(page.getByText("The console is closed")).toBeHidden();
 });
 
-test("a VM goes back to an earlier state", async ({ page, isMobile }) => {
+test("a VM goes back to a snapshot", async ({ page, isMobile }) => {
   // Both sizes share one den, and a VM does one thing at a time.
   test.skip(isMobile);
   const patience = { timeout: 20_000 };
   await logIn(page, "/vms/home-server/linux-test");
-  const card = page.getByRole("region", { name: "Earlier states" });
-  await expect(card).toContainText("Nothing saved yet");
-  await card.getByRole("button", { name: "Save now" }).click();
+  const card = page.getByRole("region", { name: "Snapshots" });
+  await expect(card).toContainText("No snapshots yet");
+  await card.getByRole("button", { name: "Take snapshot" }).click();
   await expect(card.getByRole("listitem")).toHaveCount(1, patience);
   const goBack = card.getByRole("button", { name: /^Go back to/ });
   await expect(goBack).toBeEnabled(patience);
@@ -198,9 +198,56 @@ test("a VM goes back to an earlier state", async ({ page, isMobile }) => {
     .getByRole("button", { name: /^Delete/ })
     .click();
   await page
-    .getByRole("alertdialog", { name: /^Delete the state of/ })
-    .getByRole("button", { name: "Delete state" })
+    .getByRole("alertdialog", { name: /^Delete the snapshot of/ })
+    .getByRole("button", { name: "Delete snapshot" })
     .click();
   await expect(states).toHaveCount(1, patience);
   await expect(card).not.toContainText("Before going back");
+});
+
+test("the network of a VM has its addresses, and says why some are missing", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const network = page.getByRole("region", { name: "Network" });
+  await logIn(page, "/vms/home-server/home-assistant");
+  await expect(network).toContainText("Connected");
+  await expect(network).toContainText("Home network, br0");
+  await expect(network.getByRole("listitem")).toHaveText([
+    ...["192.0.2.41", "2001:db8:12::41"],
+    ...["100.101.102.103", "fd7a:115c:a1e0::6601:6667"],
+  ]);
+  await expect(network.getByRole("heading", { level: 3 })).toHaveText([
+    "Tailscale",
+  ]);
+  await expect(network).toContainText(/Received18 GB, now [\d.]+ kB\/s/);
+  await network.getByRole("button", { name: "Copy 192.0.2.41" }).click();
+  await expect(page.getByText("Address copied")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "192.0.2.41",
+  );
+
+  await page.goto("/vms/home-server/old-accounting");
+  await expect(network).toContainText(
+    "Install the Incus agent in the VM to see all of its addresses.",
+  );
+  // Another test may have started this one, and the phone starts another one.
+  if (isMobile) return;
+  await page.goto("/vms/home-server/windows-11");
+  await expect(network).toContainText("192.0.2.42");
+  const stop = page.getByRole("button", { name: "Stop VM" });
+  if (await stop.isVisible()) {
+    await stop.click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Stop VM" })
+      .click();
+  }
+  await expect(network).toContainText("Last address192.0.2.42", {
+    timeout: 10_000,
+  });
+  await expect(network.getByText("Connected", { exact: true })).toBeHidden();
+  await expect(network).not.toContainText("Received");
 });

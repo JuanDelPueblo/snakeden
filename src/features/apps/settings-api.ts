@@ -2,6 +2,7 @@ import { readEncryptedValues } from "../../config/sops.ts";
 import type { Den } from "../../core/den.ts";
 import { changedInGit, moreChanges, Problem } from "../../core/drivers.ts";
 import { type Api, readBody, textField } from "../../core/http.ts";
+import type { App, Operation } from "../../core/types.ts";
 import { type AccessInfo, readAccess } from "./access.ts";
 import { keepsRunning } from "./keeps-running.ts";
 import {
@@ -9,6 +10,7 @@ import {
   findAppInGit,
   readTexts,
   saveNewFiles,
+  type SaveOptions,
 } from "./save-files.ts";
 import { isEncrypted, isValues } from "./settings-files.ts";
 
@@ -46,111 +48,150 @@ export const settingsWords = (name: string) => ({
   action: "settings",
 });
 
+type Wanted = SaveOptions & {
+  files: { file: string; seen: string; text: string }[];
+  secrets: { name: string; value: string }[];
+  /** The id of the other changes that the person has seen. */
+  otherChanges?: unknown;
+};
+
 /** Reads and changes the files in Git that an app is made from. */
-export function settingsApi(den: Den): Api {
+export function appSettings(den: Den) {
   const { state } = den;
+  return {
+    /** The names of the secrets of an app. */
+    async secretNames(id: string): Promise<string[]> {
+      const { git } = findAppInGit(state, id);
+      const values = git.files.find(({ file }) => isValues(file));
+      if (!values) return [];
+      const [encrypted] = await git.driver.readFiles([values.file]);
+      return readEncryptedValues(encrypted?.text ?? "")?.names ?? [];
+    },
+
+    async read(id: string): Promise<AppSettings> {
+      const { app, driver, git } = findAppInGit(state, id);
+      // New settings install whatever else Git has, so the page needs to know about that.
+      void driver.checkFiles(id);
+      const values = git.files.find(({ file }) => isValues(file));
+      const [found, [encrypted], access] = await Promise.all([
+        readTexts(git),
+        values ? git.driver.readFiles([values.file]) : [],
+        // The other settings don't need it.
+        readAccess(app, git.driver).catch(() => undefined),
+      ]);
+      const files = found.map(({ file, version, text }): SettingsFile => ({
+        file,
+        path: file.replace(/^[^:]*:/, ""),
+        version,
+        text,
+        others: git.files.find((one) => one.file === file)!.others,
+      }));
+      return {
+        files,
+        ...(driver.sealSecrets && {
+          secrets: readEncryptedValues(encrypted?.text ?? "")?.names ?? [],
+          secretsVersion: encrypted?.version ?? "",
+        }),
+        ...(access && { access }),
+      };
+    },
+
+    /** Saves them in Git and starts to use them. Throws a `Problem` when something speaks against it. */
+    async save(id: string, wanted: Wanted): Promise<Operation> {
+      const { app, driver, git } = findAppInGit(state, id);
+      const { secrets, otherChanges, onInstalled, maySame } = wanted;
+      const changes = [...wanted.files];
+      for (const { file } of changes) {
+        const own = git.files.find((one) => one.file === file);
+        // A text that somebody typed would replace the secrets and could be read by everybody.
+        if (!own || isEncrypted(file)) {
+          throw new Problem(
+            `${app.name} isn't made from this file anymore. Open its settings again.`,
+            409,
+          );
+        }
+        if (own.others.length > 0) {
+          throw new Problem(
+            `${own.others.join(", ")} uses this file too, so it can't be changed here.`,
+            409,
+          );
+        }
+      }
+      requireSeen(app, otherChanges);
+
+      const values = git.files.find(({ file }) => isValues(file));
+      const before = [
+        ...(await readTexts(git)),
+        // Its names tell whether every variable has a value.
+        ...(values ? await git.driver.readFiles([values.file]) : []),
+      ];
+      if (secrets.length > 0) {
+        if (!driver.sealSecrets) {
+          throw new Problem(
+            `The secrets of ${app.name} can't be changed here.`,
+            409,
+          );
+        }
+        const { file, seen, text } = await driver.sealSecrets(app.id, secrets);
+        changes.push({ file, seen, text });
+        if (!values) before.push({ file, version: "", text: "" });
+      }
+      // The machine has looked at Git for the secrets, so it may know more by now. What was saved here
+      // before is no surprise, and gets installed along with the rest.
+      const now = findAppInGit(state, id);
+      requireSeen(now.app, otherChanges);
+      const after = before.map((one) => {
+        const change = changes.find(({ file }) => file === one.file);
+        if (change && change.seen !== one.version) throw changedInGit();
+        return { file: one.file, text: change?.text ?? one.text };
+      });
+      checkNewFiles(den, now, { before, after });
+      const isCalm = keepsRunning(
+        app,
+        changes.map(({ file, text }) => ({
+          path: file,
+          before: before.find((one) => one.file === file)?.text ?? "",
+          after: text,
+        })),
+        secrets,
+      );
+      return saveNewFiles(
+        den,
+        now,
+        { before, after, changes },
+        settingsWords(app.name),
+        {
+          ...(isCalm && { leavesStopped: true }),
+          ...(onInstalled && { onInstalled }),
+          ...(maySame && { maySame }),
+        },
+      );
+    },
+  };
+}
+
+/** Throws when the machine would also install changes that nobody has looked at. */
+function requireSeen({ name, settingsInGit }: App, seen: unknown): void {
+  const { otherChanges } = settingsInGit ?? {};
+  if (otherChanges && otherChanges.id !== seen) throw moreChanges(name);
+}
+
+export function settingsApi(den: Den): Api {
+  const settings = appSettings(den);
   return {
     "/api/apps/settings": {
       async GET(request) {
         const id = new URL(request.url).searchParams.get("id") ?? "";
-        const { app, driver, git } = findAppInGit(state, id);
-        // New settings install whatever else Git has, so the page needs to know about that.
-        void driver.checkFiles(id);
-        const values = git.files.find(({ file }) => isValues(file));
-        const [found, [encrypted], access] = await Promise.all([
-          readTexts(git),
-          values ? git.driver.readFiles([values.file]) : [],
-          // The other settings don't need it.
-          readAccess(app, git.driver).catch(() => undefined),
-        ]);
-        const files = found.map(({ file, version, text }): SettingsFile => ({
-          file,
-          path: file.replace(/^[^:]*:/, ""),
-          version,
-          text,
-          others: git.files.find((one) => one.file === file)!.others,
-        }));
-        const answer: AppSettings = {
-          files,
-          ...(driver.sealSecrets && {
-            secrets: readEncryptedValues(encrypted?.text ?? "")?.names ?? [],
-            secretsVersion: encrypted?.version ?? "",
-          }),
-          ...(access && { access }),
-        };
-        return Response.json(answer);
+        return Response.json(await settings.read(id));
       },
 
       async POST(request) {
         const body = await readBody(request);
-        const found = findAppInGit(state, textField(body, "id"));
-        const { app, driver, git } = found;
         const secrets = readSecrets(body.secrets);
-        const changes = readChanges(body.files, secrets.length > 0);
-        for (const { file } of changes) {
-          const own = git.files.find((one) => one.file === file);
-          // A text that somebody typed would replace the secrets and could be read by everybody.
-          if (!own || isEncrypted(file)) {
-            throw new Problem(
-              `${app.name} isn't made from this file anymore. Open its settings again.`,
-              409,
-            );
-          }
-          if (own.others.length > 0) {
-            throw new Problem(
-              `${own.others.join(", ")} uses this file too, so it can't be changed here.`,
-              409,
-            );
-          }
-        }
-        const { otherChanges } = app.settingsInGit ?? {};
-        if (otherChanges && otherChanges.id !== body.otherChanges) {
-          throw moreChanges(app.name);
-        }
-
-        const values = git.files.find(({ file }) => isValues(file));
-        const before = [
-          ...(await readTexts(git)),
-          // Its names tell whether every variable has a value.
-          ...(values ? await git.driver.readFiles([values.file]) : []),
-        ];
-        if (secrets.length > 0) {
-          if (!driver.sealSecrets) {
-            throw new Problem(
-              `The secrets of ${app.name} can't be changed here.`,
-              409,
-            );
-          }
-          const { file, seen, text } = await driver.sealSecrets(
-            app.id,
-            secrets,
-          );
-          changes.push({ file, seen, text });
-          if (!values) before.push({ file, version: "", text: "" });
-        }
-        const after = before.map((one) => {
-          const change = changes.find(({ file }) => file === one.file);
-          if (change && change.seen !== one.version) throw changedInGit();
-          return { file: one.file, text: change?.text ?? one.text };
+        const operation = await settings.save(textField(body, "id"), {
+          files: readChanges(body.files, secrets.length > 0),
+          ...{ secrets, otherChanges: body.otherChanges },
         });
-        checkNewFiles(den, found, { before, after });
-        const words = settingsWords(app.name);
-        const isCalm = keepsRunning(
-          app,
-          changes.map(({ file, text }) => ({
-            path: file,
-            before: before.find((one) => one.file === file)?.text ?? "",
-            after: text,
-          })),
-          secrets,
-        );
-        const operation = saveNewFiles(
-          den,
-          found,
-          { before, after, changes },
-          words,
-          isCalm ? { leavesStopped: true } : {},
-        );
         return Response.json(operation);
       },
     },

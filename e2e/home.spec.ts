@@ -1,9 +1,8 @@
 import type { Locator, Page } from "@playwright/test";
 import type {
-  Alert,
   App,
   DenState,
-  Machine,
+  MachineLoad,
   Operation,
   Pool,
 } from "../src/core/types.ts";
@@ -488,30 +487,26 @@ test("nothing moves while values change", async ({ page }) => {
       }),
     );
   // The rest of the state stays as it is, because a new problem may well move things.
-  const machines = await page.evaluate(
+  const loads = await page.evaluate(
     () =>
-      new Promise<Machine[]>((resolve) => {
+      new Promise<MachineLoad[]>((resolve) => {
         const stream = new EventSource("/api/events");
         stream.addEventListener("state", ({ data }) => {
           stream.close();
-          resolve((JSON.parse(data) as DenState).machines);
+          resolve((JSON.parse(data) as DenState).loads);
         });
       }),
   );
-  await say("/api/events", "state", { machines });
+  await say("/api/events", "state", { loads });
   const everything = page.getByRole("main").getByRole("link");
   const before = await places(everything);
   for (const share of [0.02, 1]) {
-    const changed = machines.map((one) =>
-      one.memory
-        ? {
-            ...one,
-            cpuUse: share,
-            memory: { ...one.memory, usedBytes: share * one.memory.totalBytes },
-          }
-        : one,
-    );
-    await say("/api/events", "state", { machines: changed });
+    const changed = loads.map((one) => ({
+      ...one,
+      cores: share * one.threads!,
+      memory: { ...one.memory!, usedBytes: share * one.memory!.totalBytes },
+    }));
+    await say("/api/events", "state", { loads: changed });
     await expect(machine).toContainText(share === 1 ? "100%" : "2%");
     expect(await places(everything)).toEqual(before);
   }
@@ -658,29 +653,13 @@ test("a machine leads from the list of all to its own page", async ({
   await expect(title(page, "Machines")).toBeVisible();
 });
 
-test("the settings say when the tokens for Git end, and what to do then", async ({
-  page,
-}) => {
-  const say = await speakForDen(page);
-  await logIn(page, "/settings");
-  await expect(page.getByText(/^GITHUB_TOKEN ends on .*20\d\d/)).toBeVisible();
-  await expect(
-    page.getByText(/^GITHUB_MACHINES_TOKEN ends on .*20\d\d/),
-  ).toBeVisible();
-  const alert: Alert = {
-    ...{ id: "github/token/GITHUB_TOKEN", source: "github", level: "warning" },
-    title: "GITHUB_TOKEN ends on 3 January 2027",
-    text: "Create a new token on GitHub.",
-    since: new Date().toISOString(),
-  };
-  const token = { name: "GITHUB_TOKEN", endsAt: "2027-01-03T12:00:00Z" };
-  await say("/api/events", "state", {
-    alerts: [alert],
-    connections: [
-      { id: "github", name: "GitHub", state: "connected", tokens: [token] },
-    ],
-  });
-  await expect(page.getByText(alert.text!)).toBeVisible();
+test("the page of GitHub says when its tokens end", async ({ page }) => {
+  await logIn(page, "/settings/connections/github");
+  const tokens = page.getByRole("region", { name: "Tokens" });
+  for (const name of ["GITHUB_TOKEN", "GITHUB_MACHINES_TOKEN"]) {
+    await expect(tokens).toContainText(name);
+  }
+  await expect(tokens.getByText(/^Ends on .*20\d\d/)).toHaveCount(2);
 });
 
 test("without any apps, Home offers to install one", async ({ page }) => {

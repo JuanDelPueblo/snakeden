@@ -10,6 +10,8 @@ import { emptyTree } from "./config-repo.ts";
 import { stateOf } from "./health.ts";
 import type { NewerImages } from "./newer-images.ts";
 import type { PrepareOptions } from "./prepare.ts";
+import { toMistakes } from "../mistakes.ts";
+import { shorten } from "../store.ts";
 import { missingMount, missingWords, readPlan } from "./prepare.ts";
 import type { Snapshots } from "./snapshots.ts";
 import type { AppState, AppStates, Version } from "./state.ts";
@@ -17,7 +19,6 @@ import {
   type AppChanges,
   AppProblem,
   type AppReport,
-  type AppUsage,
   type RunState,
   type ServiceReport,
 } from "./types.ts";
@@ -47,9 +48,10 @@ export class Reports {
   private inGit?: InGit;
   /** Two folders always differ in the same way, so each pair is only compared once. */
   private readonly comparisons = new Map<string, Comparison>();
+  /** The last one of each app. */
+  private readonly latest = new Map<string, Comparison>();
   /** By the name of the folder, which always holds the same. */
   private readonly files = new Map<string, string[]>();
-  private readonly lastCpu = new Map<string, { at: number; used: number }>();
   /** Apps whose containers may have changed. "*" stands for all of them. */
   private readonly stale = new Set<string>();
   private woken = Promise.withResolvers<void>();
@@ -129,35 +131,6 @@ export class Reports {
       this.wake();
       await sleep(1_000);
     }
-  }
-
-  async usage(): Promise<Record<string, AppUsage>> {
-    const { docker } = this.options;
-    const running = (await docker.containers()).filter(
-      ({ state, project }) => state === "running" && project,
-    );
-    const usage: Record<string, AppUsage> = {};
-    const seen = new Set<string>();
-    await Promise.all(
-      running.map(async ({ id, project }) => {
-        const found = await docker.usage(id).catch(() => undefined);
-        if (!found) return;
-        const at = performance.now();
-        const before = this.lastCpu.get(id);
-        this.lastCpu.set(id, { at, used: found.cpuNanoseconds });
-        seen.add(id);
-        const app = (usage[project!] ??= { memoryBytes: 0 });
-        app.memoryBytes += found.memoryBytes;
-        if (!before || at <= before.at) return;
-        const busyMs = (found.cpuNanoseconds - before.used) / 1e6;
-        const cores = Math.max(0, busyMs / (at - before.at));
-        app.cores = (app.cores ?? 0) + cores;
-      }),
-    );
-    for (const id of this.lastCpu.keys()) {
-      if (!seen.has(id)) this.lastCpu.delete(id);
-    }
-    return usage;
   }
 
   async isInGit(app: string): Promise<boolean> {
@@ -383,22 +356,43 @@ export class Reports {
     try {
       const plan = await readPlan(this.options, app, commit, folder);
       const compose = await repo.text(folder, composeFile);
+      const paths = await this.filesOf(folder);
       const from = deployed?.folder ?? emptyTree;
       const isThere = !deployed || (await repo.has(from));
       comparison = {
-        ...{ id, folder, about: plan.about, problems: plan.problems },
+        ...{ id, folder, about: plan.about },
+        problems: plan.problems.map((one) => shorten(one, 2000)).slice(0, 100),
+        mistakes: toMistakes(
+          plan.mistakes,
+          new Map(paths.map((path) => [`${machine}/${app}/${path}`, ""])),
+        ),
         // Without the old folder, for example after the copy of the repo was made anew, there is no diff.
         files: isThere ? await repo.compare(from, folder) : [],
         images: compareImages(deployed?.services ?? [], imagesIn(compose)),
       };
     } catch (error) {
       // What is wrong in Git must not hide how the app is now.
-      if (!(error instanceof AppProblem)) throw error;
+      const place = { file: `${machine}/${app}`, kind: "folder" as const };
+      const nothing = { files: [], images: [] };
+      if (!(error instanceof AppProblem)) {
+        console.error(`Couldn't check what Git has for ${app}:`, error);
+        // What was found before is the best that is known. The next look tries again.
+        const before = this.latest.get(app);
+        if (before?.folder === folder) return before;
+        const text =
+          "This app couldn't be checked. The log of the machine has the details.";
+        return {
+          ...{ id, folder, about: aboutOf(app), ...nothing },
+          ...{ problems: [text], mistakes: [{ ...place, text }] },
+        };
+      }
+      const { message: text } = error;
       comparison = {
-        ...{ id, folder, about: aboutOf(app), files: [], images: [] },
-        problems: [error.message],
+        ...{ id, folder, about: aboutOf(app), ...nothing },
+        ...{ problems: [text], mistakes: [{ ...place, text }] },
       };
     }
+    this.latest.set(app, comparison);
     if (this.comparisons.size > 200) this.comparisons.clear();
     this.comparisons.set(key, comparison);
     return comparison;

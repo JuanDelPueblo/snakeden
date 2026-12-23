@@ -42,9 +42,7 @@ export function lookAtSnapshots(
       ({ name }) => name === dataset.split("/")[0],
     );
     if (isPoolOpen && !datasets.some(({ name }) => name === dataset)) {
-      found.problems.push(
-        `There are no earlier states of ${dataset}, because it doesn't exist.`,
-      );
+      found.problems.push(`${dataset} doesn't exist, so it has no snapshots.`);
     }
     const before = agreed.find((one) => keyOf(one) === keyOf(entry));
     const details = [
@@ -52,11 +50,11 @@ export function lookAtSnapshots(
       ...(withChildren ? ["The folders below it are included."] : []),
     ];
     if (!before) {
-      const title = `Keep earlier states of ${dataset}`;
+      const title = `Keep snapshots of ${dataset}`;
       found.changes.push({ title, details, make });
     } else if (before.keep !== keep || before.withChildren !== withChildren) {
       found.changes.push({
-        title: `Change how earlier states of ${dataset} are kept`,
+        title: `Change how snapshots of ${dataset} are kept`,
         details,
         ...(keep < before.keep && {
           warning: `Older ones than the newest ${keep} are deleted.`,

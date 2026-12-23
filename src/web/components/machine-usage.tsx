@@ -1,48 +1,31 @@
 import { cn } from "cn";
-import type { Level, Machine, Usage } from "@/core/types.ts";
-import { UsageBar } from "@/web/components/usage-bar.tsx";
+import type { Machine } from "@/core/types.ts";
+import { UsageBar, UsageLegend } from "@/web/components/usage-bar.tsx";
 import { share } from "@/web/format.ts";
+import { busyOf, useBusy } from "@/web/busy.ts";
 import { useDen } from "@/web/live.ts";
+import {
+  memoryParts,
+  type PartKind,
+  processorParts,
+  type Storage,
+  storageOf,
+} from "@/web/usage-parts.ts";
 
 /**
  * How busy a machine is and how full its storage is, as many next to each other as fit. Its pools say more
- * than its file systems. Where the pools have a place of their own, the file systems are here. Nothing
- * when nobody knows any of it.
+ * than its file systems. Nothing when nobody knows any of it. The page needs a `MachineUsageLegend`.
  */
 export function MachineUsage({
   machine,
-  withPools = true,
   className,
 }: {
   machine: Machine;
-  /** Turn this off where the pools have a place of their own. */
-  withPools?: boolean;
   className?: string;
 }) {
-  const { id, online, cpuUse, memory, system } = machine;
-  const pools = useDen("pools")?.filter((pool) => pool.machineId === id) ?? [];
-  const isBusyKnown = online !== false;
-  // A pool that could not be opened since the den started has no size.
-  const sized = pools.filter(({ usage }) => usage.totalBytes > 0);
-  const own = (system?.fileSystems ?? []).map(
-    ({ path, level = null, ...rest }) => ({
-      ...rest,
-      level,
-      name: path === "/" ? "System" : path,
-    }),
-  );
-  const storage: {
-    name: string;
-    usage: Usage;
-    readOnly?: boolean;
-    level?: Level | null;
-  }[] = withPools && pools.length > 0 ? sized : own;
-  if (
-    storage.length === 0 &&
-    !(isBusyKnown && (cpuUse !== undefined || memory))
-  ) {
-    return null;
-  }
+  const busy = useBusy(machine);
+  const storage = storageOf(machine, useDen("pools") ?? [], true);
+  if (storage.length === 0 && !busy) return null;
   return (
     <div
       className={cn(
@@ -50,23 +33,64 @@ export function MachineUsage({
         className,
       )}
     >
-      {/* How busy a machine was before it went offline says nothing. */}
-      {isBusyKnown && cpuUse !== undefined && (
-        <UsageBar label="Processor" value={cpuUse} />
-      )}
-      {isBusyKnown && memory && <UsageBar label="Memory" memory={memory} />}
-      {storage.map(({ name, usage, readOnly, level }) =>
-        // One that nothing can write to is often full, which is no problem.
-        readOnly ? (
+      {busy && (
+        <>
           <UsageBar
-            key={name}
-            label={`${name} (read-only)`}
-            value={share(usage)}
+            label="Processor"
+            value={busy.cores / busy.threads}
+            parts={processorParts(busy)}
+            isPending={busy.isPending}
           />
-        ) : (
-          <UsageBar key={name} label={name} usage={usage} level={level} />
-        ),
+          <UsageBar
+            label="Memory"
+            memory={busy.memory}
+            parts={memoryParts(busy)}
+            isPending={busy.isPending}
+          />
+        </>
       )}
+      {storage.map((one) => (
+        <StorageBar key={one.name} storage={one} />
+      ))}
     </div>
   );
+}
+
+/** A pool or a file system. */
+export function StorageBar({
+  storage: { name, usage, level, parts },
+  withAmounts,
+}: {
+  storage: Storage;
+  withAmounts?: boolean;
+}) {
+  return parts ? (
+    <UsageBar label={name} {...{ usage, level, parts, withAmounts }} />
+  ) : (
+    <UsageBar label={`${name} (read-only)`} value={share(usage)} />
+  );
+}
+
+/** What the colours in the `MachineUsage` of all these machines mean. Name only those that are shown. */
+export function MachineUsageLegend({
+  machines,
+  className,
+}: {
+  machines: Machine[];
+  className?: string;
+}) {
+  const loads = useDen("loads") ?? [];
+  const pools = useDen("pools") ?? [];
+  const [apps, vms] = [useDen("apps"), useDen("vms")];
+  const kinds = new Set<PartKind>(
+    machines.flatMap((machine) => {
+      const load = loads.find(({ machineId }) => machineId === machine.id);
+      const busy = busyOf(machine, load, { apps, vms });
+      return [
+        ...(busy ? [...processorParts(busy), ...memoryParts(busy)] : []),
+        ...storageOf(machine, pools, true).flatMap(({ parts = [] }) => parts),
+      ].map(({ kind }) => kind);
+    }),
+  );
+  return <UsageLegend kinds={kinds} className={className} />;
 }

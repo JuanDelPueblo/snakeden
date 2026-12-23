@@ -59,6 +59,8 @@ const id = text(64, /^[A-Za-z0-9][\w-]*$/);
 /** One spelling for what the rules of machine.toml call a name. */
 const vmName = text(40, /^[a-z0-9]+(-[a-z0-9]+)*$/);
 const words = text(500);
+const macAddress = text(17, /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/);
+const ipAddress = text(100, /^[0-9a-f.:]+$/i);
 const bytes = whole();
 /** The folder of an app in the config repo. */
 const appName = text(40, /^[a-z0-9]+(-[a-z0-9]+)*$/);
@@ -466,7 +468,20 @@ const pool = object({
   ),
   /** Null when it was never checked. */
   checkedAt: nullable(optional(date)),
-  contents: list(object({ label: text(200), bytes }), 200),
+  contents: list(
+    object({
+      ...{ label: text(200), bytes },
+      /** The name of the app that the folder belongs to, if there is such an app. */
+      app: optional(text(300)),
+      /** The full name of a volume, such as "tank/vms/dev". */
+      volume: optional(text(500)),
+      /** The dataset that is all of this, such as "tank/photos". */
+      folder: optional(text(500)),
+      /** Unset for files, and for whatever nobody can name. */
+      kind: optional(oneOf("apps", "vms", "snapshots", "system", "reserved")),
+    }),
+    200,
+  ),
 });
 export type PoolReport = ReturnType<typeof pool>;
 
@@ -525,6 +540,8 @@ export const parseReport = object({
   bootId,
   startedAt: date,
   agentVersion: whole(1),
+  /** The agent also says how busy the machine is. */
+  tellsUsage: optional(oneOfTrue),
   architecture: oneOf(...architectures),
   /** For example "AlmaLinux 10.3". */
   system: text(100),
@@ -582,6 +599,26 @@ const appResult = object({
   stopped: optional(oneOfTrue),
   snapshot: optional(id),
 });
+const mistakeFields = {
+  /** From the top of the repo. */
+  file: text(1000),
+  line: optional(whole()),
+  text: sentences,
+  /** Set when the file is a folder, or isn't there and should be. */
+  kind: optional(oneOf("folder", "missing")),
+  /** As in `Problem`. */
+  cause: optional(oneOf("key", "other-file")),
+};
+const mistake = object(mistakeFields);
+/** Something in the config repo that a person has to correct. */
+export type Mistake = ReturnType<typeof mistake>;
+const repoMistake = object({
+  ...mistakeFields,
+  /** The machine takes over nothing from its machine.toml until then. */
+  stopsMachine: optional(oneOfTrue),
+});
+export type RepoMistake = ReturnType<typeof repoMistake>;
+
 const appReport = object({
   id: appName,
   about: object({
@@ -649,6 +686,8 @@ const appReport = object({
         }),
       ),
       problems: list(sentences),
+      /** The same with their places. An older agent doesn't say them. */
+      mistakes: optional(list(mistake, 50)),
       failedBefore: optional(object({ at: date, message: sentences })),
     }),
   ),
@@ -707,6 +746,11 @@ const apps = object({
   /** Whether `.sops.yaml` names it for this machine. "other" means that it names only others. */
   keyInGit: optional(oneOf("yes", "no", "other")),
   apps: list(appReport, 300),
+  /**
+   * What is wrong in the part of the config repo that is about this machine, besides what `changes` says.
+   * Missing from an older agent, and before the first look.
+   */
+  mistakes: optional(list(repoMistake, 50)),
   /** When automations run next. */
   nextRuns: list(object({ app: appName, job: service, at: date }), 500),
   /**
@@ -779,6 +823,8 @@ const ownState = object({
     object({
       path: text(1000),
       client: text(100),
+      /** Missing from an older agent, whose exports have only one. */
+      clients: optional(list(text(100))),
       user: text(100),
       isReadOnly: optional(oneOfTrue),
       problem: optional(words),
@@ -853,7 +899,28 @@ const ownState = object({
       memory: whole(),
       autostart: flag,
       state: oneOf("running", "stopped", "missing", "failed", "unknown"),
-      address: optional(text(100, /^[0-9a-f.:]+$/i)),
+      address: optional(ipAddress),
+      network: optional(
+        object({
+          cards: list(
+            object({
+              name: text(40),
+              mac: macAddress,
+              network: optional(text(40)),
+              isHome: optional(oneOfTrue),
+              isUp: optional(flag),
+              addresses: list(ipAddress, 20),
+            }),
+            20,
+          ),
+          others: list(
+            object({ name: text(40), addresses: list(ipAddress, 20) }),
+            20,
+          ),
+          hasTools: optional(flag),
+          lastAddress: optional(ipAddress),
+        }),
+      ),
       states: optional(
         list(
           object({
@@ -866,6 +933,8 @@ const ownState = object({
       ),
       /** The path of a file, or the name of a volume. */
       disk: optional(text(500)),
+      /** What the file of its disk takes. */
+      fileBytes: optional(bytes),
       problem: optional(words),
     }),
     100,
@@ -887,6 +956,53 @@ export const parseOwnState = ownState;
 
 export type { BackupsState } from "./backup-shapes.ts";
 export const parseBackups = backupsState;
+
+const needs = {
+  /** How many threads it keeps busy, for example 0.5. Missing at the first look. */
+  cores: optional(number(0, 10_000)),
+  /** Without the files that Linux only keeps in memory for the next time. */
+  memoryBytes: bytes,
+};
+/** How busy the machine is now. The system needs what no app and no VM does. */
+const usageReport = {
+  /** Agents from before December 2026 only know what the apps need. */
+  machine: optional(
+    object({
+      /** How many threads the processor has. */
+      threads: whole(1, 10_000),
+      cores: needs.cores,
+      memory: usage,
+    }),
+  ),
+  /** Those that run. */
+  apps: list(object({ app: appName, ...needs }), 300),
+  vms: optional(
+    list(
+      object({
+        ...{ vm: vmName, ...needs },
+        /** What its network cards have moved since the VM has started, seen from the VM. */
+        cards: optional(
+          list(
+            object({
+              ...{ mac: macAddress, received: bytes, sent: bytes },
+              /** Now, in bytes. Missing at the first look. */
+              ...{
+                receivedPerSecond: optional(bytes),
+                sentPerSecond: optional(bytes),
+              },
+            }),
+            20,
+          ),
+        ),
+      }),
+      100,
+    ),
+  ),
+};
+export type UsageReport = Omit<
+  Extract<AgentMessage, { type: "usage" }>,
+  "type"
+>;
 
 const agentMessages = {
   /** The machine itself, when something has changed. */
@@ -927,17 +1043,22 @@ const agentMessages = {
       isCut: optional(oneOfTrue),
     }),
   }),
-  /** What the apps that run need now. */
-  usage: object({
-    type: oneOf("usage"),
-    apps: list(
-      object({
-        app: appName,
-        cores: optional(number(0, 10_000)),
-        memoryBytes: bytes,
-      }),
-      300,
-    ),
+  usage: object({ type: oneOf("usage"), ...usageReport }),
+  /** How busy the machine was in the last hour. It comes with each new line, and each time a minute ends. */
+  "past-usage": object({
+    type: oneOf("past-usage"),
+    /** The clock of the machine. */
+    now: date,
+    /** The last minute in the lists, by its start. */
+    endedAt: date,
+    /** Shares from 0 to 1, one for each minute, oldest first. Null when nobody has measured. */
+    processor: list(nullable(number(0, 1)), 60),
+    memory: list(nullable(number(0, 1)), 60),
+    /** The highest moment of each minute. */
+    peaks: object({
+      processor: list(nullable(number(0, 1)), 60),
+      memory: list(nullable(number(0, 1)), 60),
+    }),
   }),
   /** The backups, when something about them has changed. */
   backups: object({ type: oneOf("backups"), backups: backupsState }),

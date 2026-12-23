@@ -23,6 +23,9 @@ import { NotFoundScreen } from "@/web/not-found.tsx";
 import { backupsPath } from "@/web/paths.ts";
 import { type Kept, missingIn, newPassword, noteOf } from "./words.ts";
 
+/** No other format that is offered has such a short one. */
+const isExfat = (uuid: string) => /^[\dA-F]{4}-[\dA-F]{4}$/i.test(uuid);
+
 type Kind = "cloud" | "folder" | "disk";
 
 /** Sets up a place for backups. The first one also gets the password that opens all of them. */
@@ -258,12 +261,19 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
           {kind === "disk" &&
             (disks.length === 0 ? (
               <ProblemNote level="info" title={`Plug the disk into ${machine}`}>
-                It appears here in a moment. It needs a file system that Linux
-                can write to, such as ext4.
+                The disk appears here in a moment. Disks with exFAT, ext4 or XFS
+                work as they are, and other files on them stay. A disk with NTFS
+                needs a partition with one of these first.
               </ProblemNote>
             ) : (
               <>
-                <Field label="Disk">
+                <Field
+                  label="Disk"
+                  hint={
+                    isExfat(uuid) &&
+                    "exFAT can lose files when the disk is unplugged too early. Keep a copy of your own files somewhere else."
+                  }
+                >
                   {(props) => (
                     <Select {...props} value={uuid} onChange={setUuid}>
                       {!disks.some((one) => one.uuid === uuid) && (

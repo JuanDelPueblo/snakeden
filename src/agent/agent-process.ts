@@ -28,6 +28,7 @@ import { readMachineFiles } from "./machine-files.ts";
 import { busyPools } from "./machine/pools.ts";
 import type { MachineSettings } from "./machine/types.ts";
 import { OwnMachine, type OwnMachineOptions } from "./own-machine.ts";
+import { inLists, MinuteAverages, minuteMs } from "./past-usage.ts";
 import { densToReach, MainLine, placeOf, reachDen } from "./reach.ts";
 import {
   type AgentMessage,
@@ -38,6 +39,7 @@ import {
   type Job,
   parseReport,
 } from "./protocol.ts";
+import { mistakeFinder } from "./mistakes.ts";
 import { readMain } from "./read-main.ts";
 import type { createReporter } from "./report.ts";
 import {
@@ -54,6 +56,7 @@ import {
   type SystemCareOptions,
 } from "./system-care.ts";
 import { AgentProblem } from "./system.ts";
+import { UsageReader, type UsageOptions } from "./usage.ts";
 import { VmConsoles } from "./vm-console.ts";
 
 /** The service: keeps the line to the den, looks after the apps, and answers the command line. */
@@ -92,6 +95,7 @@ export async function runAgent(
         ...found,
         ...(changed && { changedFiles: changed }),
         agentVersion,
+        tellsUsage: true,
         architecture: options.architecture,
         jobs: requests.list(),
       });
@@ -159,8 +163,8 @@ export async function runAgent(
         if (message.type === "home-den") return trustHome(message.den);
         const { type: _, ...given } = message;
         // Before the end of `start`, two engines could look after the same apps.
-        void ready
-          .then(() => apps.setAccess(given))
+        void apps
+          .setAccess(given, ready)
           .catch((error) =>
             console.error("Couldn't use the config repo:", error),
           );
@@ -171,6 +175,9 @@ export async function runAgent(
           tellMachine(true),
           tellBackups(true),
         ]);
+        // What the den has is from before the line broke.
+        void tellKnownUsage();
+        tellPast();
       },
       changed(address) {
         if (address === undefined) {
@@ -240,6 +247,9 @@ export async function runAgent(
     access,
     makeEngine: options.makeEngine(state.machineId),
     readMain: () => readMain(run, folder, state.machineId),
+    findMistakes: mistakeFinder({
+      ...{ run, root: folder, machine: state.machineId },
+    }),
     seal,
     restoreApp: (request, step) => backups.restoreApp(request, step),
     tell: (state) => tell({ type: "apps", apps: state }),
@@ -405,8 +415,19 @@ export async function runAgent(
     if (!/^(seal|machine|changes)-/.test(name)) continue;
     rmSync(join(runtimeFolder, name), { recursive: true, force: true });
   }
+  const { clock: now = Date.now } = options.timing ?? {};
+  const averages = new MinuteAverages();
+  const usage = new UsageReader({
+    ...{ docker: options.docker, incusSocket: options.incusSocket },
+    apps: () => apps.names(),
+    vms: () =>
+      (own.vms() ?? [])
+        .filter(({ state }) => state === "running")
+        .map(({ name }) => name),
+    ...options.timing?.usage,
+  });
   const local = startLocalServer(runtimeFolder, {
-    ...{ apps, own, backups, requests, changedFiles },
+    ...{ apps, own, backups, requests, changedFiles, usage },
   });
   const ready = getReady();
   /** The apps need the pools, so the machine comes first. */
@@ -451,19 +472,40 @@ export async function runAgent(
     },
     options.timing?.spaceMs ?? 10 * 60_000,
   );
-  let isAsking = false;
-  const clock = setInterval(async () => {
-    // Nobody else wants to know it all the time.
-    if (isAsking || !lines().some(({ connection }) => connection.isOpen)) {
-      return;
-    }
-    isAsking = true;
-    await tellUsage().catch(report("tell what the apps need"));
-    isAsking = false;
-  }, options.timing?.usageMs ?? 30_000);
-  async function tellUsage() {
-    const usage = await apps.usage();
-    if (usage.length > 0) tell({ type: "usage", apps: usage });
+  const clock = setInterval(() => {
+    // Without a den too, because it shows the last hour later.
+    void usage
+      .read()
+      .then((found) => {
+        tell({ type: "usage", ...found });
+        const { cores, threads, memory } = found.machine ?? {};
+        if (cores === undefined || !threads || !memory) return;
+        const busy = {
+          processor: cores / threads,
+          memory: memory.usedBytes / memory.totalBytes,
+        };
+        if (averages.add(busy, now())) tellPast();
+      })
+      .catch(report("tell how busy the machine is"));
+  }, options.timing?.usageMs ?? 10_000);
+  /** A look right after another one would only see a moment, so a new line gets what is known. */
+  async function tellKnownUsage() {
+    await usage
+      .readOnce()
+      .then((found) => tell({ type: "usage", ...found }))
+      .catch(report("tell how busy the machine is"));
+  }
+  function tellPast() {
+    const past = averages.past.read(now());
+    if (!past) return;
+    const { newest, averages: minutes, peaks } = past;
+    tell({
+      type: "past-usage",
+      now: new Date(now()).toISOString(),
+      endedAt: new Date(newest * minuteMs).toISOString(),
+      ...inLists(minutes),
+      peaks: inLists(peaks),
+    });
   }
   try {
     const watching = requests.watch(signal);
@@ -520,8 +562,8 @@ export type AgentOptions = {
     | ("tellPlaces" | "tellSealed" | "tellListed" | "tellEntries")
     | ("tellSealedBackup" | "tellJobLog")
   >;
-  /** To find Pi-hole among the containers. */
-  docker: HomeDnsOptions["docker"];
+  /** To find Pi-hole among the containers, and what each app needs. */
+  docker: HomeDnsOptions["docker"] & UsageOptions["docker"];
   runner: JobRunner;
   reporter: ReturnType<typeof createReporter>;
   architecture: Architecture;
@@ -557,6 +599,9 @@ export type AgentOptions = {
     connection?: ConnectionOptions["timing"];
     apps?: MachineAppsOptions["timing"];
     usageMs?: number;
+    /** For the minutes of the last hour. */
+    clock?: () => number;
+    usage?: Pick<UsageOptions, "readText" | "firstLookMs">;
     spaceMs?: number;
     system?: Pick<SystemCareOptions, "now" | "delay" | "roundMs">;
     disksMs?: number;

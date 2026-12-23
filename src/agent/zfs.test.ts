@@ -53,7 +53,7 @@ test("a healthy pool has its disks, its space and its contents", async () => {
   expect(pool!.disks).toHaveLength(5);
   expect(pool!.contents.map(({ label }) => label)).toEqual([
     "Media",
-    "Old versions (snapshots)",
+    "Snapshots",
     "Reserved space",
     "jellyfin",
     // A layer of an image isn't an app.

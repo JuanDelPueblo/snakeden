@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ConfigAccess } from "./protocol.ts";
@@ -7,9 +8,12 @@ import { readJson, writeSafely } from "./store.ts";
 const parseSaved = object({
   url: text(300),
   hasToken: flag,
-  /** Setup has given the token, and the den hasn't said the same yet. */
-  isTokenByHand: optional(flag),
+  /** The one that the den said before setup gave another, as a hash. It doesn't count anymore. */
+  oldToken: optional(text(100)),
 });
+const hashOf = (token: string | undefined) =>
+  token && createHash("sha256").update(token).digest("hex");
+
 type Saved = ReturnType<typeof parseSaved>;
 
 export type RepoAccess = { url: string; tokenFile?: string };
@@ -36,8 +40,9 @@ export class Access {
    * Takes over what the den says. The repo stays the one that this machine has heard of first. Whoever
    * chooses the repo chooses what runs here as root, and a den in wrong hands must not be able to.
    *
-   * A token that setup gives (`byHand`) stays until the den says the same one. The den gets it only through
-   * Git, and until then it goes on with one that may have ended.
+   * After setup has given a token (`byHand`), the one that the den has said until then is ignored. The den
+   * gets the new one only through Git, and until then it goes on with one that may have ended. Any other
+   * token counts, because somebody has given it to the den since.
    */
   update(
     { repo }: ConfigAccess,
@@ -45,14 +50,17 @@ export class Access {
   ): "changed" | "same" | "other repo" {
     const saved = this.read() ?? { url: "", hasToken: false };
     if (repo && saved.url && saved.url !== repo.url) return "other repo";
-    if (!repo || (saved.isTokenByHand && !byHand && !this.has(repo.token))) {
+    if (!repo) return "same";
+    if (!byHand && saved.oldToken && saved.oldToken === hashOf(repo.token)) {
       return "same";
     }
+    // Setup may run twice before the den says something new.
+    const oldToken = saved.oldToken ?? hashOf(this.token());
     if (repo.token === undefined) rmSync(this.tokenPath, { force: true });
     else this.write(this.tokenPath, repo.token);
     const next: Saved = {
       ...{ url: repo.url, hasToken: repo.token !== undefined },
-      ...(byHand && { isTokenByHand: true }),
+      ...(byHand && oldToken && { oldToken }),
     };
     this.write(this.path, JSON.stringify(next));
     return next.url !== saved.url ? "changed" : "same";
@@ -62,7 +70,7 @@ export class Access {
   fits({ repo }: ConfigAccess): boolean {
     const saved = this.read();
     if (!saved || saved.url !== repo?.url) return false;
-    return this.has(repo.token);
+    return this.token() === repo.token;
   }
 
   /** For root on the machine itself, when the config repo has moved. */
@@ -79,11 +87,10 @@ export class Access {
     }
   }
 
-  private has(token: string | undefined): boolean {
-    const own = existsSync(this.tokenPath)
+  private token(): string | undefined {
+    return existsSync(this.tokenPath)
       ? readFileSync(this.tokenPath, "utf8")
       : undefined;
-    return own === token;
   }
 
   private read(): Saved | undefined {

@@ -43,6 +43,7 @@ export const restorePath = (
   `${backupsPath}/restore?${new URLSearchParams({ machine: machineId, item, ...inside })}`;
 export const machinePath = (id: string) => `/machines/${encode(id)}`;
 /** One card on the page of a machine, or one of its disks. */
+export const configPath = "/config";
 export const machinePartPath = (id: string, part: MachinePart) =>
   `${machinePath(id)}#${part}`;
 export const diskPath = (id: string, disk: string) =>
@@ -53,6 +54,10 @@ export const addMachinePath = "/machines/add";
 export const machineSetupPath = (id: string) =>
   `${addMachinePath}?${new URLSearchParams({ machine: id })}`;
 
+/** `id` is that of a `ListedConnection`, such as "machine/home-server". */
+export const connectionPath = (id: string) =>
+  `/settings/connections/${encode(id)}`;
+
 export function targetPath({ kind, id }: Operation["target"]): string {
   switch (kind) {
     case "app":
@@ -62,7 +67,7 @@ export function targetPath({ kind, id }: Operation["target"]): string {
     case "automation":
       return automationsPath;
     case "config":
-      return "/config";
+      return configPath;
     case "machine":
       return machinePath(id);
     case "backup":

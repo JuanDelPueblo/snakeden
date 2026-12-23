@@ -1,87 +1,226 @@
 import { cn } from "cn";
 import type { Level, Usage } from "@/core/types.ts";
+import { LevelIcon } from "@/web/components/notes.tsx";
 import {
   formatBytes,
   formatMemory,
   formatPercent,
   share,
 } from "@/web/format.ts";
+import {
+  type Part,
+  type PartKind,
+  partKinds,
+  visibleParts,
+} from "@/web/usage-parts.ts";
 
 type Amount =
   /**
-   * Space on a disk. Only this turns amber and red, because only space runs out for good. `level` decides
-   * the colour where something else knows whether it's too full. Null means that it isn't.
+   * Space on a disk. Only this can turn amber and red, because only space runs out for good. `level`
+   * decides the colour where something else knows whether it's too full. Null means that it isn't.
    */
   | { usage: Usage; level?: Level | null; memory?: never; value?: never }
   | { memory: Usage; usage?: never; value?: never }
   /** From 0 to 1, for a plain share such as the processor. */
   | { value: number; usage?: never; memory?: never };
 
-/** How much of something is in use, always with the numbers next to the bar. */
-export function UsageBar({
-  label,
-  className,
-  ...amount
-}: {
+type UsageBarProps = {
   label: string;
+  /** What it consists of, in the unit of the amount. */
+  parts?: Part[];
+  /** Says the name and amount of each part below the bar. Without it, a `UsageLegend` has to be near. */
+  withAmounts?: boolean;
+  /** The numbers are on their way. Until then, all of it stands without them. */
+  isPending?: boolean;
   className?: string;
-} & Amount) {
-  const bytes = amount.usage ?? amount.memory;
-  const format = amount.memory ? formatMemory : formatBytes;
-  const value = bytes ? share(bytes) : (amount.value ?? 0);
-  const level = !amount.usage
-    ? "fine"
-    : amount.level === undefined
-      ? value < 0.85
-        ? "fine"
-        : value < 0.95
-          ? "high"
-          : "full"
-      : amount.level === "critical"
-        ? "full"
-        : amount.level
-          ? "high"
-          : "fine";
+} & Amount;
+
+/** In the place of a number that is on its way. */
+const Pending = () => (
+  <>
+    <span aria-hidden>–</span>
+    <span className="sr-only">not known yet</span>
+  </>
+);
+
+/** How much of something is in use, always with the numbers next to the bar. */
+export function UsageBar({ className, ...props }: UsageBarProps) {
   return (
     <div className={cn("min-w-0", className)}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <span className="text-muted-foreground">{label}</span>
-        <span>
-          {bytes && (
-            <>
-              {format(bytes.usedBytes)}
-              <span className="text-muted-foreground">
-                {" "}
-                of {format(bytes.totalBytes)}
-              </span>{" "}
-            </>
-          )}
-          <span
-            className={cn(
-              "font-medium",
-              level === "high" && "text-warning",
-              level === "full" && "text-destructive",
-            )}
-          >
-            {formatPercent(value)}
-            {level !== "fine" && " full"}
+      <UsageHead {...props} />
+      <PartsBar {...props} />
+    </div>
+  );
+}
+
+const valueOf = ({ usage, memory, value = 0 }: Amount) =>
+  usage || memory ? share((usage ?? memory)!) : value;
+
+/** Undefined while there is enough space. */
+function levelOf(amount: Amount): "warning" | "critical" | undefined {
+  if (!amount.usage) return undefined;
+  const value = share(amount.usage);
+  if (amount.level === undefined) {
+    return value < 0.85 ? undefined : value < 0.95 ? "warning" : "critical";
+  }
+  if (amount.level === null) return undefined;
+  return amount.level === "critical" ? "critical" : "warning";
+}
+
+/** What it is and how much of it is in use, for a bar or a chart below. */
+export function UsageHead({
+  label,
+  isPending = false,
+  ...amount
+}: { label: string; isPending?: boolean } & Amount) {
+  const bytes = isPending ? undefined : (amount.usage ?? amount.memory);
+  const format = amount.memory ? formatMemory : formatBytes;
+  const level = levelOf(amount);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-3">
+      <span className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">
+        {label}
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        {bytes && (
+          <span>
+            {format(bytes.usedBytes)}
+            <span className="text-muted-foreground">
+              {" "}
+              of {format(bytes.totalBytes)}
+            </span>
           </span>
+        )}
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 font-medium",
+            level === "warning" && "text-warning",
+            level === "critical" && "text-destructive",
+          )}
+        >
+          {level && <LevelIcon level={level} />}
+          {isPending ? <Pending /> : formatPercent(valueOf(amount))}
+          {level && " full"}
         </span>
-      </div>
+      </span>
+    </div>
+  );
+}
+
+export function PartsBar({
+  parts = [],
+  withAmounts = false,
+  isPending = false,
+  ...amount
+}: Pick<UsageBarProps, "parts" | "withAmounts" | "isPending"> & Amount) {
+  const level = levelOf(amount);
+  const drawn = isPending ? [] : visibleParts(parts, valueOf(amount));
+  const total = drawn.reduce((sum, one) => sum + one.amount, 0) || 1;
+  const format = amount.usage
+    ? formatBytes
+    : amount.memory
+      ? formatMemory
+      : formatPercent;
+  return (
+    <>
       <div
         aria-hidden
-        className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-foreground/10 forced-colors:h-2 forced-colors:border"
+        className={cn(
+          "mt-1.5 overflow-hidden rounded-full bg-foreground/10 forced-colors:border",
+          withAmounts ? "h-3" : "h-2",
+          level && "outline-2 outline-offset-2",
+          level === "warning" && "outline-warning",
+          level === "critical" && "outline-destructive",
+        )}
       >
         <div
           className={cn(
-            "h-full origin-left rounded-full transition-transform duration-500 forced-colors:bg-[CanvasText]!",
-            level === "fine" && "bg-foreground/55",
-            level === "high" && "bg-warning",
-            level === "full" && "bg-destructive",
+            "flex h-full gap-0.5 overflow-hidden rounded-full transition-[width] duration-500",
+            valueOf(amount) > 0 && "min-w-0.75",
           )}
-          style={{ transform: `scaleX(${value})` }}
-        />
+          style={{ width: `${valueOf(amount) * 100}%` }}
+        >
+          {parts.length === 0 && (
+            <span className="grow bg-foreground/55 forced-colors:bg-[CanvasText]!" />
+          )}
+          {drawn.map(({ kind, amount }) => (
+            <span
+              key={kind}
+              className={cn(
+                "min-w-0.5 basis-0 transition-[flex-grow] duration-500 forced-colors:bg-[CanvasText]!",
+                partKinds[kind].color,
+              )}
+              // Together at least 1, or they leave some of the room free.
+              style={{ flexGrow: (amount / total) * 100 || 1 }}
+            />
+          ))}
+        </div>
       </div>
-    </div>
+      {parts.length > 0 && (
+        <ul
+          className={
+            // Columns of a fixed width, or a longer number would move the page.
+            withAmounts
+              ? "mt-2 grid grid-cols-[repeat(auto-fill,10rem)] gap-x-4 gap-y-1 whitespace-nowrap"
+              : "sr-only"
+          }
+        >
+          {parts.map(({ kind, amount }) => (
+            <li key={kind} className="inline-flex items-center gap-1.5">
+              <Swatch kind={kind} />
+              <span className="text-muted-foreground">
+                {partKinds[kind].name}
+              </span>{" "}
+              {isPending ? <Pending /> : format(amount)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+const Swatch = ({ kind }: { kind: PartKind }) => (
+  <span
+    aria-hidden
+    className={cn(
+      "size-2.5 shrink-0 rounded-[3px] forced-colors:hidden",
+      partKinds[kind].color,
+    )}
+  />
+);
+
+/** The names of the colours, for all bars of a page or a card that don't say their amounts. */
+export function UsageLegend({
+  kinds,
+  className,
+}: {
+  kinds: ReadonlySet<PartKind>;
+  className?: string;
+}) {
+  // One colour says nothing that the label of the bar doesn't.
+  if (kinds.size < 2) return null;
+  // Both have the same colour.
+  const isMixed = kinds.has("system") && kinds.has("other");
+  return (
+    <ul
+      // Each bar says it to screen readers by itself.
+      aria-hidden
+      className={cn(
+        "flex flex-wrap gap-x-4 gap-y-1 text-[0.8125rem] text-muted-foreground",
+        className,
+      )}
+    >
+      {(Object.keys(partKinds) as PartKind[])
+        .filter((kind) => kinds.has(kind) && !(isMixed && kind === "other"))
+        .map((kind) => (
+          <li key={kind} className="inline-flex items-center gap-1.5">
+            <Swatch kind={kind} />
+            {isMixed && kind === "system"
+              ? "System and other"
+              : partKinds[kind].name}
+          </li>
+        ))}
+    </ul>
   );
 }

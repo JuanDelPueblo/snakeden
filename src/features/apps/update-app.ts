@@ -122,7 +122,7 @@ export function resumeChanges({ state, operations }: Den): void {
     const ending =
       // Whoever has changed them wants to correct them.
       action === "settings" || action.endsWith("-automation")
-        ? { ...version, takeBack: undefined }
+        ? version && { ...version, takeBack: undefined }
         : version;
     operations.resume(
       id,
@@ -131,7 +131,7 @@ export function resumeChanges({ state, operations }: Den): void {
           appId,
           job,
           target.kind === "vm" ? withoutName(target.name, progress) : progress,
-          ending as Pick<NewVersion, "arrived" | "takeBack"> | undefined,
+          ending,
         );
         if (context.fromGit && updates) {
           await takeOutOfGit(target, owner, updates, progress);

@@ -23,9 +23,11 @@ import { connectDocker } from "./docker/docker.ts";
 import { createFirewall } from "./apps/firewall.ts";
 import { Queue } from "./apps/queue.ts";
 import { createBackups } from "./backups/backups.ts";
+import { backupLayoutOf } from "./backups/layout.ts";
 import { bootcUpdater } from "./bootc.ts";
 import { ChangedFiles } from "./changed-files.ts";
 import { countStates } from "./command/apps.ts";
+import { checkDisks } from "./command/check-disks.ts";
 import { table } from "./command/table.ts";
 import { describeUps } from "./command/machine.ts";
 import { Client } from "./command/client.ts";
@@ -107,6 +109,8 @@ Backups
 
 Machine
   status                     Show how this machine is
+  check-disks                Check whether the disks on USB are good for backups.
+                             Nothing is written to them
   changes                    Show which files of the system somebody has changed
   setup                      Make this the first machine, or bring it back after
                              it was installed again. --again: the second one
@@ -532,7 +536,7 @@ const flagsOf: Record<
 /** What only makes sense on the machine itself. */
 const localCommands = [
   ...["agent", "job", "trial", "join", "address", "repo", "key", "leave"],
-  ...["setup", "version", "compose", "machine"],
+  ...["setup", "version", "compose", "machine", "check-disks"],
 ];
 
 /** Whether a command is for a den, and not for the service on this machine. */
@@ -578,6 +582,7 @@ async function main(args: string[]): Promise<number> {
     key: [],
     leave: [],
     status: [],
+    "check-disks": [],
     dens: [],
     version: [],
   };
@@ -626,6 +631,11 @@ async function main(args: string[]): Promise<number> {
       return showPublicKey(json);
     case "status":
       return await showStatus(json);
+    case "check-disks":
+      return await checkDisks({
+        ...{ run, terminal, json },
+        temporary: backupLayoutOf(dataFolder).temporary,
+      });
     case "dens":
       return await showDens(json);
     default: {

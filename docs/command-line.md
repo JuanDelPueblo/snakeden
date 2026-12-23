@@ -71,23 +71,24 @@ SnakeDen doesn't know about changes that you make with it. The next update or re
 
 ### The machine
 
-| Command                         | What it does                                                                                                                            |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `snakeden status`               | Shows whether the machine is connected, how many apps run, and what is being changed                                                    |
-| `snakeden setup`                | Makes this the first machine, or brings it back after a new installation. [Setting up SnakeDen](setup.md) is the guide.                 |
-| `snakeden machine`              | Asks Git, and shows what differs from `machine.toml`. Also shows the shares, the snapshots and the UPS.                                 |
-| `snakeden apply`                | Shows the same and makes the changes. Look at `snakeden machine` first, because it doesn't ask.                                         |
-| `snakeden changes`              | Lists the files of the system that somebody has [changed by hand](machines.md#what-somebody-has-changed-by-hand)                        |
-| `snakeden vms`                  | Lists the VMs                                                                                                                           |
-| `snakeden vm start <vm>`        | Starts a VM. `stop` shuts it down, and `restart` does both.                                                                             |
-| `snakeden join <address> <key>` | Joins a den, with the key from "Add machine". `--key` asks for the [key for secrets](#the-key-for-secrets) that the machine had before. |
-| `snakeden address <address>`    | Uses another address of the same den                                                                                                    |
-| `snakeden dens`                 | Lists the dens that the machine trusts, and whether each is connected                                                                   |
-| `snakeden repo`                 | Shows the address of the config repo                                                                                                    |
-| `snakeden repo <address>`       | Uses another config repo. [Machines](machines.md#the-config-repo-of-a-machine) explains why only this command can do that.              |
-| `snakeden key`                  | Shows the public key for secrets, which belongs into `.sops.yaml`                                                                       |
-| `snakeden leave`                | Leaves the den, and deletes its passwords and keys, except the one for secrets. Apps and their data stay.                               |
-| `snakeden version`              | Shows the version of the program                                                                                                        |
+| Command                         | What it does                                                                                                                                                                      |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `snakeden status`               | Shows whether the machine is connected, how many apps run, and what is being changed                                                                                              |
+| `snakeden setup`                | Makes this the first machine, or brings it back after a new installation. [Setting up SnakeDen](setup.md) is the guide.                                                           |
+| `snakeden machine`              | Asks Git, and shows what differs from `machine.toml`. Also shows the shares, the snapshots and the UPS.                                                                           |
+| `snakeden apply`                | Shows the same and makes the changes. Look at `snakeden machine` first, because it doesn't ask.                                                                                   |
+| `snakeden changes`              | Lists the files of the system that somebody has [changed by hand](machines.md#what-somebody-has-changed-by-hand)                                                                  |
+| `snakeden check-disks`          | Says of each disk on USB whether it is good for [backups](backups.md#a-disk-that-you-plug-in). Nothing is written to them, and it also works before the machine has joined a den. |
+| `snakeden vms`                  | Lists the VMs                                                                                                                                                                     |
+| `snakeden vm start <vm>`        | Starts a VM. `stop` shuts it down, and `restart` does both.                                                                                                                       |
+| `snakeden join <address> <key>` | Joins a den, with the key from "Add machine". `--key` asks for the [key for secrets](#the-key-for-secrets) that the machine had before.                                           |
+| `snakeden address <address>`    | Uses another address of the same den                                                                                                                                              |
+| `snakeden dens`                 | Lists the dens that the machine trusts, and whether each is connected                                                                                                             |
+| `snakeden repo`                 | Shows the address of the config repo                                                                                                                                              |
+| `snakeden repo <address>`       | Uses another config repo. [Machines](machines.md#the-config-repo-of-a-machine) explains why only this command can do that.                                                        |
+| `snakeden key`                  | Shows the public key for secrets, which belongs into `.sops.yaml`                                                                                                                 |
+| `snakeden leave`                | Leaves the den, and deletes its passwords and keys, except the one for secrets. Apps and their data stay.                                                                         |
+| `snakeden version`              | Shows the version of the program                                                                                                                                                  |
 
 An app and a VM can have the same name. So `snakeden start` is only for apps, and `snakeden vm start` only for VMs.
 

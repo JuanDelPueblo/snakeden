@@ -55,9 +55,9 @@ test("only the values that differ change, with their comments and spelling", () 
   expect(
     changeTable(file, media, { name: "Films", path: "/mnt/tank/media" }),
   ).toBe(file.replace('"Media"     # as', '"Films"     # as'));
-  // A list over several lines becomes one line only when it changes.
-  expect(changeTable(file, media, { users: ["ada"] })).toBe(
-    file.replace(/\[\n {2}"sam".*?\n\]/s, '["ada"]'),
+  // A list over several lines loses only the line of the one who goes.
+  expect(changeTable(file, media, { users: ["ada"] })).toContain(
+    'users = [\n  "ada",\n]\n',
   );
   expect(changeTable(file, media, { users: ["sam", "ada"] })).toBe(file);
   expect(
@@ -126,9 +126,20 @@ test("a value with quotes and odd characters comes back as it was", () => {
   }
 });
 
+test("keys in quotes are keys like all others", () => {
+  // Names of files have a dot, so nobody can write them without.
+  const secrets = `[secret_files]\n# Only for the app\n"push.json" = "1000:1000"\n'a b' = "1:1"\n`;
+  const added = addTable(secrets, "job", { name: "Tidy up" });
+  expect(added).toBe(`${secrets}\n[[job]]\nname = "Tidy up"\n`);
+  const quoted = '[[share]]\n"name" = "Media" # as before\n';
+  const changed = changeTable(quoted, media, { name: "Films" });
+  expect(changed).toBe('[[share]]\n"name" = "Films" # as before\n');
+  expect(removeTable(quoted, media)).toBe("");
+});
+
 test.each([
   ["tables in one line", 'share = [{ name = "Media" }]\n'],
-  ["a key in quotes", '[[share]]\n"name" = "Media"\n'],
+  ["a key that needs a backslash", '[[share]]\nname = "Media"\n"a\\tb" = 1\n'],
   ["a key with a dot", '[[share]]\nname = "Media"\na.b = 1\n'],
   [
     "a text over several lines",
@@ -143,4 +154,27 @@ test.each([
 ])("a file with %s isn't touched", (_, text) => {
   expect(changeTable(text, media, { name: "Films" })).toBeUndefined();
   expect(removeTable(text, media)).toBeUndefined();
+});
+
+test("a list with a line for each entry keeps the comments of those that stay", () => {
+  const list = (rows: string) =>
+    `[[export]]\npath = "/a"\nclient = [ # Who\n${rows}]\nuser = "sam"\n`;
+  const text = list(
+    '  "192.0.2.20", # The laptop\n  # Upstairs\n  "192.0.2.21", # The desktop\n  "192.0.2.22" # The box\n',
+  );
+  const change = (client: string[]) =>
+    changeTable(text, { key: "export", by: { path: "/a" } }, { client });
+  expect(change(["192.0.2.20", "192.0.2.22", "192.0.2.30"])).toBe(
+    list(
+      '  "192.0.2.20", # The laptop\n  # Upstairs\n  "192.0.2.22", # The box\n  "192.0.2.30",\n',
+    ),
+  );
+  expect(change(["192.0.2.21"])).toBe(
+    list('  # Upstairs\n  "192.0.2.21", # The desktop\n'),
+  );
+  expect(change(["192.0.2.30"])).toBe(list('  # Upstairs\n  "192.0.2.30",\n'));
+  // In another order, the whole list is written anew.
+  expect(change(["192.0.2.22", "192.0.2.20"])).toContain(
+    'client = ["192.0.2.22", "192.0.2.20"]\n',
+  );
 });

@@ -1,3 +1,4 @@
+import { readTokenPage, writeTokenPage } from "../../config/github-token.ts";
 import type { Run } from "../run.ts";
 import { ageKeyOf, newAgeKey, type AgeKey } from "../age-key.ts";
 import { timeZoneOf } from "../apps/machine.ts";
@@ -36,10 +37,6 @@ export type Asking = {
 
 const createRepoText = `Create the repository first, if you have none: https://github.com/new?name=homelab-config&visibility=private
 Leave everything else there as it is, so that it's empty.`;
-
-/** Fine-grained tokens can be filled in through the address, except for the repository. */
-const tokenPage = (name: string, repo: string, rights: string) =>
-  `https://github.com/settings/personal-access-tokens/new?name=${encodeURIComponent(name)}&target_name=${repo.split("/")[0]}&expires_in=366&${rights}`;
 
 const tokenText = (what: string, page: string) => `${what} Open this page:
 
@@ -96,12 +93,12 @@ async function askRepo(
 export const writeTokenText = (repo: string) =>
   tokenText(
     "SnakeDen needs a token that can change the config repo.",
-    tokenPage("SnakeDen", repo, "contents=write&workflows=write"),
+    writeTokenPage(repo),
   );
 export const readTokenText = (repo: string) =>
   tokenText(
     "SnakeDen needs a token that can only read the config repo.",
-    tokenPage("SnakeDen machines", repo, "contents=read"),
+    readTokenPage(repo),
   );
 
 export type FirstMachine = {

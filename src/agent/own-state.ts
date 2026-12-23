@@ -15,9 +15,10 @@ export function fitOwnState(state: OwnState): OwnState {
     snapshots: sound("snapshots", state.snapshots.map(withShortProblem), 200),
     news: sound("news", state.news, 100),
   };
+  const rest = withoutStrange(state);
   for (const count of detailCounts) {
     const fitting = parseOwnState({
-      ...state,
+      ...rest,
       ...(state.problem && { problem: shorten(state.problem, 500) }),
       ...(look && {
         look: {
@@ -31,10 +32,14 @@ export function fitOwnState(state: OwnState): OwnState {
       ...lists,
       vms: sound(
         "vms",
-        state.vms.map((vm) => ({
-          ...withShortProblem(vm),
-          ...(vm.states && { states: vm.states.slice(0, Math.max(count, 5)) }),
-        })),
+        state.vms.map((vm) =>
+          withFittingNetwork({
+            ...withShortProblem(vm),
+            ...(vm.states && {
+              states: vm.states.slice(0, Math.max(count, 5)),
+            }),
+          }),
+        ),
         100,
       ),
       ups: fitUps(state.ups),
@@ -42,6 +47,41 @@ export function fitOwnState(state: OwnState): OwnState {
     if (count === 0 || sizeOf(fitting) <= largestState) return fitting;
   }
   throw new Error("Not reached.");
+}
+
+/** What is only sometimes there. Something strange in one of them must not cost the whole report. */
+function withoutStrange(state: OwnState): OwnState {
+  const { dns, tokens, comeback, failed, untestedDisks } = state;
+  const short = (all: string[]) => all.map((one) => shorten(one, 300));
+  const all = {
+    ...{ dns, failed },
+    tokens: tokens?.slice(0, 20),
+    untestedDisks: untestedDisks?.slice(0, 200).map(withShortProblem),
+    comeback: comeback && {
+      ...comeback,
+      missingApps: short(comeback.missingApps).slice(0, 20),
+      missingVms: short(comeback.missingVms).slice(0, 20),
+    },
+  };
+  const kept = { ...state };
+  for (const [key, value] of Object.entries(all)) {
+    try {
+      Object.assign(kept, { [key]: value });
+      if (value) parseOwnState({ ...empty, [key]: value });
+    } catch (error) {
+      console.error(
+        `What the machine says about its ${key} doesn't fit:`,
+        error,
+      );
+      Object.assign(kept, { [key]: undefined });
+    }
+  }
+  return {
+    ...kept,
+    missingPools: state.missingPools
+      .slice(0, 50)
+      .map((one) => shorten(one, 100)),
+  };
 }
 
 type Change = NonNullable<OwnState["look"]>["changes"][number];
@@ -85,16 +125,27 @@ function sound<K extends "shares" | "exports" | "snapshots" | "vms" | "news">(
   entries: OwnState[K],
   most: number,
 ): OwnState[K] {
-  const fitting = (entries as unknown[]).slice(0, most).filter((entry) => {
-    try {
-      parseOwnState({ ...empty, [key]: [entry] });
-      return true;
-    } catch (error) {
-      console.error(`One of the ${key} doesn't fit:`, entry, error);
-      return false;
-    }
-  });
+  const fitting = (entries as unknown[])
+    .slice(0, most)
+    .filter((entry) => fits(key, entry));
   return fitting as OwnState[K];
+}
+
+function fits(key: keyof OwnState, entry: unknown): boolean {
+  try {
+    parseOwnState({ ...empty, [key]: [entry] });
+    return true;
+  } catch (error) {
+    console.error(`One of the ${key} doesn't fit:`, entry, error);
+    return false;
+  }
+}
+
+/** The VM itself says what its network is like, and somebody still wants to stop it. */
+function withFittingNetwork(vm: OwnState["vms"][number]) {
+  if (fits("vms", vm)) return vm;
+  const { network: _, address: __, ...rest } = vm;
+  return rest;
 }
 
 function fitUps(ups: OwnState["ups"]): OwnState["ups"] {

@@ -23,7 +23,9 @@ function nextAt(hours?: number): string {
 
 export function sampleShares(machineId: string): Share[] {
   const shared = (one: Omit<Share, "id" | "machineId">): Share => ({
-    ...{ id: `${machineId}/share ${one.name ?? one.path}`, machineId, ...one },
+    ...one,
+    machineId,
+    id: `${machineId}/${one.name ? `share ${one.name}` : `export ${[one.path, ...one.clients].join(" ")}`}`,
   });
   return [
     shared({
@@ -98,19 +100,22 @@ export const folderAlerts = (machineId: string, source: string): Alert[] => [
 export const machineChanges = (): ConfigChange[] => [
   {
     ...{ id: "look 0", kind: "machine", title: "Add the user grandma" },
-    details: ["Number 1004.", "In the group family."],
+    details: [
+      "The number of the user is 1004.",
+      "Its files belong to the group family.",
+    ],
   },
   {
     ...{
       id: "look 1",
       kind: "machine",
-      title: "Keep earlier states of fast/home",
+      title: "Keep snapshots of fast/home",
     },
     details: ["Every day at 03:00. The last 14 stay."],
   },
   {
     ...{ id: "look 2", kind: "machine", title: "Change the VM linux-test" },
-    details: ["It gets 4 processors in place of 2."],
+    details: ["4 threads in place of 2"],
     warning: "linux-test restarts.",
   },
 ];

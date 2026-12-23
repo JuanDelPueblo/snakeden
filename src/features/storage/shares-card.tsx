@@ -8,7 +8,7 @@ import { ShowMore } from "@/web/components/show-more.tsx";
 import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { addSharePath, changeSharePath } from "@/web/paths.ts";
 import { useOutdated } from "@/web/problems.ts";
-import { shareName, whoCanOpen } from "./words.ts";
+import { shareKind, shareName, whoCanOpen } from "./words.ts";
 
 /** The folders that a machine shares with others, and whether they can be used now. */
 export function SharesCard({
@@ -76,7 +76,9 @@ export function SharesCard({
                 detail={
                   <>
                     <span className="block">{share.path}</span>
-                    <span className="block">{whoCanOpen(share)}</span>
+                    <span className="block">
+                      {shareKind(share)}. {whoCanOpen(share)}
+                    </span>
                     {share.problem && (
                       <span className="block font-medium text-warning">
                         {share.problem}

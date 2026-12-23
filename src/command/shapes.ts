@@ -22,8 +22,12 @@ const known = <T extends object>(value: T): T =>
     Object.entries(value).filter(([, one]) => one !== undefined),
   ) as T;
 
-export const machineShape = (machine: Machine, apps: App[]) =>
-  known({
+export const machineShape = (
+  machine: Machine,
+  { apps, loads }: Pick<DenState, "apps" | "loads">,
+) => {
+  const load = loadOf(loads, machine.id);
+  return known({
     id: machine.id,
     name: machine.name,
     state:
@@ -38,11 +42,21 @@ export const machineShape = (machine: Machine, apps: App[]) =>
     apps: apps.filter(({ machineId }) => machineId === machine.id).length,
     updateAvailable: machine.system?.updates?.available !== undefined,
     restartNeeded: machine.system?.restartNeededSince !== undefined,
-    cpuUse: machine.cpuUse,
-    memory: machine.memory,
+    cpuUse:
+      load?.cores !== undefined && load.threads
+        ? Math.round((load.cores / load.threads) * 1000) / 1000
+        : undefined,
+    memory: load?.memory,
   });
+};
 
-export const appShape = (app: App) =>
+/** An older den says nothing about this. */
+const loadOf = (loads: DenState["loads"] | undefined, machineId: string) =>
+  loads?.find((one) => one.machineId === machineId);
+const needsOf = ({ loads }: Pick<DenState, "loads">, { id, machineId }: App) =>
+  loadOf(loads, machineId)?.apps.find((one) => one.id === id);
+
+export const appShape = (app: App, state: Pick<DenState, "loads">) =>
   known({
     id: app.id,
     name: app.name,
@@ -58,7 +72,7 @@ export const appShape = (app: App) =>
         known({ changes, major, unsure, why, highest, problem }),
     ),
     updatesItself: app.updatesItself === true,
-    memoryBytes: app.usage?.memoryBytes,
+    memoryBytes: needsOf(state, app)?.memoryBytes,
     dataBytes: app.dataBytes,
     problem: app.installProblem,
   });

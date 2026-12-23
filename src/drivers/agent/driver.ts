@@ -10,13 +10,15 @@ import {
 import { alertsOf, copiedProblem, withLevels } from "./alerts.ts";
 import { agentApps, agentDns } from "./apps-driver.ts";
 import { describeApps, type Place } from "./apps.ts";
+import { agentDetails } from "./connection.ts";
 import { agentBackups, describeBackups } from "./backups.ts";
+import { aboutGit, mistakesOfMachine } from "./git-alerts.ts";
 import type { Link } from "./link.ts";
 import { agentMachine, agentVms } from "./machines-driver.ts";
 import type { Pace } from "./pace.ts";
 import type { FindRelease } from "./releases.ts";
 import { describeOwn, describeSelf, missingPools } from "./own.ts";
-import { poolsOf, systemOf } from "./report.ts";
+import { loadsOf, poolsOf, systemOf, withParts } from "./report.ts";
 
 type MachinePart = NonNullable<DriverUpdate["machines"]>[number];
 
@@ -49,12 +51,13 @@ export function agentDriver(
     if (!report) return;
     heardAt = new Date().toISOString();
     place.hasDen = report.bootId === config.ownBootId;
-    const known = poolsOf(machineId, report);
+    const known = poolsOf(machineId, report, own);
     const pools = own
       ? [...missingPools(machineId, own, known), ...known]
       : known;
     const alerts = findAlerts(
       ...([report, pools, isCopied, link.apps?.apps, own, backups] as const),
+      link.apps && aboutGit(place, link.apps),
     );
     const parts = own && describeOwn(machineId, own);
     // The way to the backups is there, so a machine that can make some has it too.
@@ -64,6 +67,7 @@ export function agentDriver(
       parts?.shares.length ||
       parts?.snapshots.length;
     const { secretsKey, keyInGit } = link.apps ?? {};
+    const mistakes = link.apps ? mistakesOfMachine(place, link.apps) : [];
     const canChange = own && config.repo ? (true as const) : undefined;
     last = {
       id: machineId,
@@ -76,7 +80,9 @@ export function agentDriver(
             hasOther: keyInGit === "other",
           },
         }),
+      ...(mistakes.length > 0 && { mistakesInGit: mistakes }),
       startedAt: report.startedAt,
+      ...(report.tellsUsage && { tellsLoad: true }),
       capabilities: [
         ...(link.apps ? (["apps"] as const) : []),
         ...(hasStorage ? (["storage"] as const) : []),
@@ -91,7 +97,11 @@ export function agentDriver(
           agentUpdate: findRelease(report) && true,
           problem: isCopied ? copiedProblem(name) : undefined,
         }),
-        fileSystems: withLevels(report, alerts),
+        fileSystems: withParts(
+          withLevels(report, alerts),
+          link.apps?.apps,
+          own?.vms,
+        ),
       },
     };
     tell({
@@ -114,8 +124,8 @@ export function agentDriver(
           ),
         ],
       }),
-      ...(link.apps &&
-        describeApps(place, link.apps, report.jobs, link.usage, own)),
+      ...(link.apps && describeApps(place, link.apps, report.jobs, own)),
+      ...loadsOf(machineId, link),
     });
     onAnswer(true);
   }
@@ -128,10 +138,13 @@ export function agentDriver(
     ...agentMachine(link, place, pace),
     id,
     name: `Apps and system of ${name}`,
+    isMachine: true,
+    details: agentDetails(link, findRelease, pace),
     run(tell, signal) {
       const { promise, resolve } = Promise.withResolvers<void>();
       const failLater = (ms: number) =>
         setTimeout(() => {
+          link.usage = undefined;
           tell({
             connection: {
               state: "failed",
@@ -139,6 +152,8 @@ export function agentDriver(
               advice: "Restart the machine.",
             },
             machines: [{ ...last, online: false, offlineSince: heardAt }],
+            // When it's back, the numbers from before say nothing.
+            loads: [],
           });
           onAnswer(false);
         }, ms);
@@ -152,7 +167,10 @@ export function agentDriver(
         if (event !== "report" && event !== "lost" && !link.isReady) return;
         clearTimeout(failing);
         if (event === "lost") failing = failLater(pace.graceMs);
-        else show(tell);
+        else if (event === "usage") {
+          // Nothing else has changed, and this comes every few seconds.
+          tell(loadsOf(machineId, link));
+        } else show(tell);
       });
       const end = () => {
         stop();

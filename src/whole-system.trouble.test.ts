@@ -396,12 +396,51 @@ test("too many secrets at once are refused with a reason", async () => {
       "These secrets are too long to save at once. Save them one after the other.",
   });
   // The page also shows what the app needs from its machine.
-  const used = await system.until(
-    (state) => system.app("wiki")(state)?.usage?.cores !== undefined,
-    "the use of memory",
+  const used = await system.until((state) => {
+    const load = state.loads?.find((one) => one.machineId === machineId);
+    const wiki = load?.apps.find(({ id }) => id === `${machineId}/wiki`);
+    return wiki?.cores !== undefined && load;
+  }, "the use of memory");
+  const { cores, threads, memory, apps } = used;
+  expect(apps).toMatchObject([{ memoryBytes: 2e6 }]);
+  expect(threads).toBeGreaterThan(0);
+  expect(cores).toBeGreaterThanOrEqual(apps[0]!.cores!);
+  expect(memory!.usedBytes).toBeLessThan(memory!.totalBytes);
+  const past = await system.until(
+    ({ pastLoads = [] }) =>
+      pastLoads.find(({ processor }) => processor.length > 1),
+    "the last minutes",
   );
-  expect(used).toBe(true);
+  expect(past.machineId).toBe(machineId);
+  expect(past.memory.at(-1)).toBeCloseTo(
+    memory!.usedBytes / memory!.totalBytes,
+    0,
+  );
 }, 40_000);
+
+test("how busy a machine is comes with it, after a start of the den and a new connection", async () => {
+  await startWith(app("wiki", "wiki:1.0.0"));
+  /** How long somebody who has just opened the app sees the machine without its numbers. */
+  async function gap(): Promise<number> {
+    let seenAt = 0;
+    await system.until(({ machines, loads }) => {
+      const machine = machines.find(({ id }) => id === machineId);
+      if (!machine?.online) return false;
+      seenAt ||= performance.now();
+      expect(machine.tellsLoad).toBe(true);
+      return loads.some((one) => one.machineId === machineId && one.memory);
+    }, "how busy the machine is");
+    return performance.now() - seenAt;
+  }
+  // Later numbers are joined for five seconds, and these must not wait for that.
+  expect(await gap()).toBeLessThan(3000);
+  await system.stopDen();
+  await system.startDen();
+  expect(await gap()).toBeLessThan(3000);
+  await system.killAgent();
+  system.startAgent();
+  expect(await gap()).toBeLessThan(3000);
+}, 60_000);
 
 test("a test that waits in vain says for what, and a busy disk isn't a reason", async () => {
   const files = { ...machine, ...app("wiki", "wiki:1.0.0") };

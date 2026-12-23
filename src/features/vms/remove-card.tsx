@@ -22,7 +22,7 @@ export function RemoveCard({
   const withStates =
     states.length === 0
       ? ""
-      : `, with its ${states.length === 1 ? "earlier state" : `${states.length} earlier states`}`;
+      : `, with its ${states.length === 1 ? "snapshot" : `${states.length} snapshots`}`;
 
   function ask(keepDisk: boolean) {
     confirm({

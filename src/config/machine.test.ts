@@ -136,6 +136,8 @@ test.each([
   ['groups = ["family"]', 'groups = ["work"]', "in the group work"],
   ['"192.0.2.10/24"', '"192.0.2.10"', "such as 192.0.2.10/24"],
   ['"192.0.2.1"', '"192.0.2.300"', '"gateway" isn\'t right'],
+  ['"192.0.2.20"', '["192.0.2.20", "*"]', '"*" in client isn\'t right'],
+  ['"192.0.2.20"', "[]", '"client" is empty'],
   ['"192.0.2.20"', '"*"', '[[export]] "/mnt/tank/projects": "client"'],
   ["uid = 1000", "uid = 0", '[[user]] "sam": "uid" isn\'t right'],
   ['"0 3 * * *"', '"daily"', "Write five fields"],
@@ -154,7 +156,7 @@ test.each([
   [
     "[[share]]",
     '[[snapshots]]\ndataset = "tank/photos"\nschedule = "0  3 * * *"\nkeep = 3\n[[share]]',
-    'There are two [[snapshots]] of tank/photos at "0 3 * * *".',
+    'Two [[snapshots]] are of tank/photos at "0 3 * * *".',
   ],
   ['name = "Photos"', 'name = "homes"', "Samba keeps global, homes"],
   ['path = "/mnt/tank/photos"', 'path = "/mnt/tank/%U"', '"path" isn\'t right'],
@@ -237,4 +239,62 @@ path = "https://backup.example.com/a\\nb"
 schedule = "0 2 * * *"
 `;
   expect(read(target).problems.join()).toContain(say);
+});
+
+test("a mistake is named with its line, also in a file that can't be read", () => {
+  const linesOf = (text: string) => {
+    const problems: Problem[] = [];
+    readMachine(text, reportTo(problems, "machine.toml"));
+    return [...new Set(problems.map(({ line }) => line))];
+  };
+  expect(
+    linesOf('pools = ["tank"]\n\n[ups]\nshutdown_after = "soon"\n'),
+  ).toEqual([4]);
+  expect(linesOf('# Mine\npool = ["tank"]\n')).toEqual([2]);
+  const shares = `[[share]]
+name = "Films"
+path = "/mnt/tank/films"
+users = []
+
+[[share]]
+# The path is wrong.
+name = "Photos"
+path = "tank"
+users = ["sam"]
+`;
+  expect(linesOf(shares)).toEqual([9]);
+  // From a computer with Windows.
+  const text = "pools = []\r\n\r\n[ups]\r\nshutdown_after =\r\n";
+  expect(linesOf(text)).toEqual([4]);
+  // Without the key, the table is the place.
+  expect(linesOf(shares.replace('path = "tank"\n', ""))).toEqual([6]);
+  expect(linesOf("[[shares]]\nname = 1\n")).toEqual([1]);
+  expect(linesOf("[ups]\nshutdown_after = 5\n\n# Then\npools = \n")).toEqual([
+    5,
+  ]);
+  expect(linesOf('pools = [\n  "tank",\n')).toEqual([1]);
+  // In a text over several lines, anything can look like a key.
+  expect(linesOf('pools = """\nups = 1\n"""\n')).toEqual([undefined]);
+});
+
+test("a folder over NFS has each client once, and no more than the den hears of", () => {
+  const twice = `${full}
+[[export]]
+path = "/mnt/tank/projects"
+client = ["192.0.2.20/32"]
+user = "sam"
+writable = false
+`;
+  expect(read(twice).problems).toEqual([
+    "The folder /mnt/tank/projects is shared with 192.0.2.20 and 192.0.2.20/32, which are the same. Remove one.",
+  ]);
+  const many = (count: number) =>
+    full.replace(
+      '"192.0.2.20"',
+      JSON.stringify(
+        Array.from({ length: count }, (_, i) => `198.51.100.${i}`),
+      ),
+    );
+  expect(read(many(100)).problems).toEqual([]);
+  expect(read(many(101)).problems.join()).toContain("more than 100 addresses");
 });

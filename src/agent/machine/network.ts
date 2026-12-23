@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Machine } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
 import type { Step } from "../system.ts";
-import { isVersion6 } from "./addresses.ts";
+import { isVersion6 } from "../../config/addresses.ts";
 import {
   header,
   inOneLine,

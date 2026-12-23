@@ -12,7 +12,9 @@ import { bootcUpdater } from "./bootc.ts";
 import { ChangedFiles } from "./changed-files.ts";
 import { FakeBootc } from "./fake-bootc.ts";
 import { LastLook } from "./last-look.ts";
+import { createBackups } from "./backups/backups.ts";
 import { fakeBackups } from "./backups/fake-backups.ts";
+import { CopiedFolders } from "./backups/test-lab.ts";
 import { createAppEngine, type EngineOptions } from "./apps/engine.ts";
 import { FakeDocker } from "./docker/fake-docker.ts";
 import type { Project } from "./docker/types.ts";
@@ -144,30 +146,32 @@ const updater = bootcUpdater({
   ...{ run: system.run, look: new LastLook(folder), root: folder },
   freeBytes: async () => 1e12,
 });
-const options: Partial<EngineOptions> =
-  process.env.REAL_DOCKER === undefined
-    ? {
-        docker: new LastingDocker(),
-        // The disk of the computer that runs the tests may be busy with something else for a minute.
-        run: async (command, options) =>
-          command[0] === "sync"
-            ? { code: 0, out: "", error: "" }
-            : await (isMoved ? runGit : run)(command, options),
-        firewall: { allow: async () => {} },
-        // Nothing listens there.
-        traefik: { host: "127.0.0.1", port: 9 },
-        timing: { limitMs: 50, crashingMs: -1, everyMs: 5, steadyMs: 0 },
-      }
-    : {
-        socket: process.env.REAL_DOCKER,
-        firewall: { allow: async () => {} },
-        timing: {
-          crashingMs: 3000,
-          ...(process.env.LIMIT_MS && {
-            limitMs: Number(process.env.LIMIT_MS),
-          }),
-        },
-      };
+const startedAt = Date.now();
+const lasting =
+  process.env.REAL_DOCKER === undefined ? new LastingDocker() : undefined;
+const options: Partial<EngineOptions> = lasting
+  ? {
+      docker: lasting,
+      // The disk of the computer that runs the tests may be busy with something else for a minute.
+      run: async (command, options) =>
+        command[0] === "sync"
+          ? { code: 0, out: "", error: "" }
+          : await (isMoved ? runGit : run)(command, options),
+      firewall: { allow: async () => {} },
+      // Nothing listens there.
+      traefik: { host: "127.0.0.1", port: 9 },
+      timing: { limitMs: 50, crashingMs: -1, everyMs: 5, steadyMs: 0 },
+    }
+  : {
+      socket: process.env.REAL_DOCKER,
+      firewall: { allow: async () => {} },
+      timing: {
+        crashingMs: 3000,
+        ...(process.env.LIMIT_MS && {
+          limitMs: Number(process.env.LIMIT_MS),
+        }),
+      },
+    };
 
 if (command === "join") {
   saveAgeKey(folder, newAgeKey());
@@ -235,7 +239,11 @@ await runAgent(
       replaceProgram: async () => {},
       leave: async () => {},
     },
-    docker: options.docker ?? { containers: async () => [] },
+    docker: lasting ?? {
+      containers: async () => [],
+      listRunning: async () => [],
+      pidOf: async () => undefined,
+    },
     runner: {
       // The real one starts a process of its own.
       async start(id) {
@@ -266,11 +274,20 @@ await runAgent(
           }),
         }),
       }),
-    makeBackups: (_, files, engine) =>
-      fakeBackups({
-        ...{ root: folder, store: inFolder("copies"), files, engine },
-        isWaiting: () => existsSync(inFolder("backup-waits")),
-      }),
+    makeBackups: (machine, files, engine) =>
+      process.env.REAL_BACKUPS === undefined
+        ? fakeBackups({
+            ...{ root: folder, store: inFolder("copies"), files, engine },
+            isWaiting: () => existsSync(inFolder("backup-waits")),
+          })
+        : createBackups({
+            ...{ machine, files, engine, root: folder },
+            ...{ keyFile: keyFileIn(folder), machineFiles: ["state.json"] },
+            // Not every computer has ZFS.
+            ...(process.env.REAL_BACKUPS === "copies" && {
+              ...{ folders: new CopiedFolders(), isMounted: () => true },
+            }),
+          }),
     makeSettings: (readConfig) => {
       const settings = home.settings({
         ...{ readConfig, roundMs: 200, now: () => new Date() },
@@ -311,6 +328,12 @@ await runAgent(
         ...{ tellMs: 20, scheduleMs: 200 },
         ...(projectsAt && { watchMs: 200 }),
         ...(registryAt && { newerMs: 300 }),
+      },
+      // A minute takes less than a second.
+      clock: () => startedAt + (Date.now() - startedAt) * 100,
+      usage: {
+        firstLookMs: 20,
+        ...(lasting && { readText: (path) => lasting.readText(path) }),
       },
       ...{ usageMs: 200, disksMs: 50, holdMs: 100, spaceMs: 100 },
       comeback: { everyMs: 50, patienceMs: 5_000 },

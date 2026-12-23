@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Newest } from "../newest.ts";
-import { type Machine, readMachine, writersOf } from "../../config/machine.ts";
+import {
+  exportClients,
+  type Machine,
+  readMachine,
+  writersOf,
+} from "../../config/machine.ts";
+import { shorten } from "../store.ts";
 import {
   hasErrors,
   type Problem as Mistake,
@@ -135,8 +141,10 @@ export function createMachineSettings(
     const mistakes: Mistake[] = [];
     const machine = readMachine(toml, reportTo(mistakes, "machine.toml"));
     if (hasErrors(mistakes)) {
+      const { line, text } = mistakes[0]!;
+      const where = line === undefined ? "" : ` in line ${line}`;
       throw new MachineProblem(
-        `machine.toml has a mistake, so nothing can change: ${mistakes[0]!.text}`,
+        `machine.toml has a mistake${where}, so nothing can change: ${text}`,
       );
     }
     const agreed = agreedMachine();
@@ -239,7 +247,7 @@ export function createMachineSettings(
         const problem =
           error instanceof MachineProblem
             ? error.message
-            : "It didn't work. The log of the agent says more.";
+            : "That didn't work. The log of the agent says more.";
         result.failed.push({ topic, title: planned.title, problem });
       }
     }
@@ -348,7 +356,7 @@ export function createMachineSettings(
         return error.message;
       }),
       machine.ups && readUpsState(),
-      readVms(machine.vms, run, memory, paths),
+      readVms(machine.vms, run, memory, paths, machine.network?.bridge),
     ]);
     const withProblem = (path: string) => {
       const problem =
@@ -369,10 +377,15 @@ export function createMachineSettings(
           ...withProblem(path),
         };
       }),
-      exports: machine.exports.map(({ path, client, user, isReadOnly }) => ({
-        ...{ path, client, user, ...(isReadOnly && { isReadOnly }) },
-        ...withProblem(path),
-      })),
+      exports: machine.exports.map((one) => {
+        const { path, user, isReadOnly } = one;
+        const clients = exportClients(one);
+        return {
+          ...{ path, clients, client: shorten(clients.join(", "), 100) },
+          ...{ user, ...(isReadOnly && { isReadOnly }) },
+          ...withProblem(path),
+        };
+      }),
       snapshots: snapshotStates(
         machine.snapshots,
         typeof storage === "string" ? undefined : storage.datasets,
@@ -392,7 +405,7 @@ export function createMachineSettings(
     if (!vm) throw new MachineProblem(`This machine has no VM named ${name}.`);
     if (vm.disk.startsWith("/")) {
       throw new MachineProblem(
-        `The disk of ${name} is a file, so it has no earlier states.`,
+        `The disk of ${name} is a file, so there are no snapshots.`,
       );
     }
     return vm.disk;
@@ -451,7 +464,7 @@ export function createMachineSettings(
         const failed: MachineResult["failed"] = [];
         if (network === "back") {
           const problem =
-            "This was interrupted before the new settings had proven to work, so the old ones are back.";
+            "The change was interrupted before the new settings had proven to work, so the old ones are back.";
           failed.push({ topic: "network", title: networkTitle, problem });
         }
         let opened: string[] = [];
