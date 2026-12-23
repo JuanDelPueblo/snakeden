@@ -250,17 +250,16 @@ describe.skipIf(!isWanted)("a den that updates itself", () => {
     expect(own.actions).not.toContain("stop");
   }, 180_000);
 
-  let number = 0;
   /** What somebody does who sees a new version and presses the button. */
   async function pressUpdate(version: string): Promise<string> {
-    await system.github.propose(++number, { files: files(version) });
+    system.publish(image(version));
     const { id, commit } = await until(
       (state) =>
         appIn(state)?.updates?.find(
           ({ changes, problem }) =>
             !problem && changes.some(({ to }) => to === version),
         ),
-      `the proposal of ${version}`,
+      `version ${version}`,
     );
     const answer = await system.post("/api/apps/action", {
       ...{ id: appId, action: "update", update: { id, commit } },
@@ -442,11 +441,13 @@ describe.skipIf(!isWanted)("a den that updates itself", () => {
         homeIsThere(state),
       "the home den with the new version",
     );
-    const { operations } = await system.read();
-    const follows = operations.filter(({ target }) => target.id === homeId);
-    expect(follows.at(0) ?? follows).toMatchObject({
-      ...{ status: "succeeded", automatic: true },
-    });
+    // The new version runs before the change is over, because the machine then waits whether it stays well.
+    const follows = await until(({ operations }) => {
+      // The newest comes first.
+      const last = operations.find(({ target }) => target.id === homeId);
+      return last?.status !== "running" && last;
+    }, "the end of its update");
+    expect(follows).toMatchObject({ status: "succeeded", automatic: true });
   }, 180_000);
 
   test("keeps a version away from the home den that doesn't work", async () => {

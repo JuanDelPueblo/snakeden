@@ -15,7 +15,7 @@ const mostTries = 3;
 
 /**
  * Installs new versions of apps that update by themselves, one app at a time on each machine. A person has
- * to look at a major version, at one that went wrong before, and at anything else that Git has for the app.
+ * to look at a major version, at one whose name says too little, at one that went wrong before, and at anything else that Git has for the app.
  */
 export function updateByItself(
   den: Den,
@@ -78,7 +78,7 @@ function nextOf(app: App) {
   if (!updatesItself || state !== "running" || otherChanges) return undefined;
   if (!actions.includes("update")) return undefined;
   return updates.find(
-    ({ problem, major, failedBefore, settings }) =>
-      !problem && !major && !failedBefore && !settings,
+    ({ problem, major, unsure, failedBefore, settings }) =>
+      !problem && !major && !unsure && !failedBefore && !settings,
   );
 }

@@ -167,9 +167,18 @@ export function findProblems({
                     : "/settings",
     });
   }
+  /** Their parts stop and start one after the other, and the change says how it ends. */
+  const changing = new Set(
+    operations
+      .filter(
+        ({ status, target }) => status === "running" && target.kind === "app",
+      )
+      .map(({ target }) => target.id),
+  );
   for (const app of apps) {
     const { id, machineId, state } = app;
     if (state !== "unhealthy" && state !== "partial") continue;
+    if (changing.has(id)) continue;
     if (covered.has(id) || offline.has(machineId)) continue;
     // Apps come back one part after the other.
     if (restarting.has(machineId)) continue;
