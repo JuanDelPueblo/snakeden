@@ -60,6 +60,8 @@ type CallOptions = {
   onProgress?: Progress;
   /** Codes that aren't errors. */
   allowed?: number[];
+  /** When it's stopped, it still gets this long to end by itself. */
+  graceMs?: number;
   /** How long to wait until nobody else uses the repository in a way that doesn't go with this. */
   patienceMs?: number;
   /** Gets the files that it lists, one by one, because there can be millions. */
@@ -137,7 +139,11 @@ export class Restic {
   }
 
   async init(): Promise<string> {
-    const { messages } = await this.call(["init"], { timeoutMs: 20 * minutes });
+    const { messages } = await this.call(["init"], {
+      timeoutMs: 20 * minutes,
+      // What is half made can't be used, and a person would have to clear it away.
+      graceMs: minutes / 2,
+    });
     const id = messages.find((one) => one.message_type === "initialized")?.id;
     return typeof id === "string" ? id : await this.id();
   }
@@ -422,12 +428,11 @@ export class Restic {
     throw this.problem(code, text.filter(Boolean).join("\n"));
   }
 
-  private async once(
-    command: string[],
-    { folder, timeoutMs = longestRunMs, onProgress, onNode }: CallOptions,
-  ): Promise<Answer> {
+  private async once(command: string[], options: CallOptions): Promise<Answer> {
+    const { folder, timeoutMs = longestRunMs, onProgress, onNode } = options;
+    if (this.signal?.aborted) throw this.stopped();
     const messages: Message[] = [];
-    const stalled = new AbortController();
+    const ending = new AbortController();
     let last = "";
     // Somebody can set the clock at any time.
     let lastMove = performance.now();
@@ -435,7 +440,7 @@ export class Restic {
     const watching = setInterval(() => {
       const now = performance.now();
       if (now - lastMove > stallMs || (full && now - full.at > fullMs))
-        stalled.abort();
+        ending.abort();
     }, 5_000);
     const onLine = (line: string) => {
       if (isFull(line)) full ??= { at: performance.now(), line };
@@ -465,7 +470,11 @@ export class Restic {
     const limit = access.uploadLimit
       ? ["--limit-upload", `${access.uploadLimit}`]
       : [];
-    const signals = [stalled.signal, ...(this.signal ? [this.signal] : [])];
+    let grace: Timer | undefined;
+    const stop = () => {
+      grace = setTimeout(() => ending.abort(), options.graceMs ?? 0);
+    };
+    this.signal?.addEventListener("abort", stop, { once: true });
     try {
       const answer = await this.run(
         [
@@ -481,7 +490,7 @@ export class Restic {
         {
           timeoutMs,
           onLine,
-          signal: AbortSignal.any(signals),
+          signal: ending.signal,
           environment: {
             // A line every five seconds is enough to see that it moves.
             RESTIC_PROGRESS_FPS: "0.2",
@@ -503,8 +512,8 @@ export class Restic {
     } catch (error) {
       if (error instanceof TargetProblem) throw error;
       if (this.signal?.aborted) throw this.stopped();
-      if (stalled.signal.aborted && full) throw this.problem(1, full.line);
-      if (stalled.signal.aborted || /took longer/.test(String(error))) {
+      if (ending.signal.aborted && full) throw this.problem(1, full.line);
+      if (ending.signal.aborted || /took longer/.test(String(error))) {
         throw new TargetProblem(
           "unreachable",
           `"${access.name}" stopped answering. Check its connection.`,
@@ -513,6 +522,8 @@ export class Restic {
       throw error;
     } finally {
       clearInterval(watching);
+      clearTimeout(grace);
+      this.signal?.removeEventListener("abort", stop);
     }
   }
 

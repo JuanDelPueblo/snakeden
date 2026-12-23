@@ -32,6 +32,39 @@ export function sh(command: string[], environment: object = {}): string {
   throw new Error(`${command.join(" ")}: ${stderr}${stdout}`);
 }
 
+/** Waits for something, and says for what when it doesn't come. */
+export async function until(
+  what: string | (() => string),
+  isThere: () => boolean,
+  limitMs = 60_000,
+): Promise<void> {
+  const deadline = performance.now() + limitMs;
+  while (!isThere()) {
+    if (performance.now() > deadline) {
+      const text = typeof what === "string" ? what : what();
+      throw new Error(`Waited ${limitMs / 1000} seconds for ${text}.`);
+    }
+    await Bun.sleep(5);
+  }
+}
+
+/** The process of the only restic that works with a repository. Other tests can have their own. */
+export function resticOf(repository: string): number {
+  const mark = `RESTIC_REPOSITORY=${repository}\0`;
+  const found = readdirSync("/proc").filter((pid) => {
+    try {
+      return (
+        readFileSync(`/proc/${pid}/comm`, "utf8") === "restic\n" &&
+        readFileSync(`/proc/${pid}/environ`, "utf8").includes(mark)
+      );
+    } catch {
+      return false;
+    }
+  });
+  if (found.length === 1) return Number(found[0]);
+  throw new Error(`${found.length} programs work with ${repository}.`);
+}
+
 /** A disk in a file, for tests as root. */
 export class TestDisk {
   readonly file: string;
@@ -243,6 +276,13 @@ ${more}
     return sh(["restic", "--no-cache", "-r", repository, ...command], {
       RESTIC_PASSWORD: password,
     });
+  }
+
+  /** The locks of a repository, without those that restic hasn't written to the end. */
+  locks(repository: string): string[] {
+    return readdirSync(join(repository, "locks")).filter((name) =>
+      /^[\da-f]{64}$/.test(name),
+    );
   }
 
   /** What an interruption could have left behind. */

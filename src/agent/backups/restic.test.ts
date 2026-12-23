@@ -15,12 +15,17 @@ afterEach(() => {
   rmSync(folder, { recursive: true });
 });
 
-function resticThat(does: string, onWait = () => {}): Restic {
+function resticThat(
+  does: string,
+  onWait = () => {},
+  signal?: AbortSignal,
+): Restic {
   const program = join(folder, "restic");
   writeFileSync(program, `#!/bin/sh\n${does}\n`);
   chmodSync(program, 0o755);
   return new Restic({
     ...{ run, machine: "home", hostname: "here", onWait },
+    ...(signal && { signal }),
     access: {
       ...{ name: "Vault", repository: "/x", isRemote: false },
       environment: { PATH: `${folder}:${process.env.PATH}` },
@@ -67,4 +72,17 @@ test("it waits for others here, and not for other computers", async () => {
   await expect(
     resticThat(`${locked("elsewhere")}; exit 11`).prune(),
   ).rejects.toThrow('The computer "elsewhere" uses the backups in "Vault"');
+});
+
+test("a new repository is finished before anything stops", async () => {
+  const controller = new AbortController();
+  const restic = resticThat(
+    `sleep 0.3; echo '{"message_type":"initialized","id":"abc"}'`,
+    undefined,
+    controller.signal,
+  );
+  const making = restic.init();
+  setTimeout(() => controller.abort(), 100);
+  expect(await making).toBe("abc");
+  await expect(restic.prune()).rejects.toThrow("It was stopped");
 });

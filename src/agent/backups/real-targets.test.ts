@@ -20,7 +20,7 @@ import {
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { run } from "../run.ts";
-import { Lab, password, sh, type TestDisk } from "./test-lab.ts";
+import { Lab, password, sh, type TestDisk, until } from "./test-lab.ts";
 import type { BackupsReport } from "./types.ts";
 
 /** Real restic and rclone, and disks that go away. Needs root. */
@@ -56,21 +56,43 @@ describe.skipIf(!process.env.BACKUP_TEST)("targets", () => {
       writeFileSync(lab.data("wiki", `${name}-${i}`), randomBytes(1e7));
     }
   };
+  /** Begins a backup, and answers when the data of the app is on its way. */
+  async function beginBackup() {
+    const steps: string[] = [];
+    const going = lab.backups.backUp("Vault", (step) => steps.push(step));
+    // Whoever only wants to know how it ends looks later.
+    going.catch(() => {});
+    await until(
+      () => `a backup of the app. The steps: ${steps.join(", ")}`,
+      () => steps.some((step) => step.startsWith("Backing up wiki")),
+    );
+    await Bun.sleep(1_000);
+    // Not the promise itself, or this would wait for its end.
+    return { going };
+  }
   /** Looks after everything by itself, until the report is as it should be. */
   async function watchUntil(
+    what: string,
     isRight: (report: BackupsReport) => boolean,
     meanwhile?: (report: BackupsReport) => void,
   ): Promise<BackupsReport> {
     const controller = new AbortController();
-    const { promise, resolve } = Promise.withResolvers<BackupsReport>();
+    let last: BackupsReport | undefined;
     const watching = lab.backups.watch((report) => {
       meanwhile?.(report);
-      if (isRight(report)) resolve(report);
+      last = report;
     }, controller.signal);
-    const report = await promise;
-    controller.abort();
-    await watching;
-    return report;
+    try {
+      await until(
+        () => `${what}. The last report: ${JSON.stringify(last)}`,
+        () => last !== undefined && isRight(last),
+        90_000,
+      );
+    } finally {
+      controller.abort();
+      await watching;
+    }
+    return last!;
   }
 
   test("a wrong password changes nothing", async () => {
@@ -128,7 +150,7 @@ describe.skipIf(!process.env.BACKUP_TEST)("targets", () => {
     lab.configure(lab.target());
     await lab.backups.backUp("Vault");
     const vault = join(lab.pool, "vault");
-    const locks = () => readdirSync(join(vault, "locks"));
+    const locks = () => lab.locks(vault);
     fill(50);
     /** Restic is killed in the middle of something. */
     const lock = async (host: string) => {
@@ -137,7 +159,7 @@ describe.skipIf(!process.env.BACKUP_TEST)("targets", () => {
         env: { ...process.env, RESTIC_PASSWORD: password },
         ...{ stdout: "ignore", stderr: "ignore" },
       });
-      while (locks().length === 0) await Bun.sleep(20);
+      await until("a lock of restic", () => locks().length > 0);
       holder.kill("SIGKILL");
       await holder.exited;
     };
@@ -314,6 +336,7 @@ every = "30d"
       const steps = new Set<string>();
       let isPluggedIn = false;
       const report = await watchUntil(
+        "a backup and a test of it",
         ({ targets: [target] }) =>
           target?.disk?.mayBeRemoved === true && target.test !== undefined,
         ({ targets: [target] }) => {
@@ -350,7 +373,7 @@ every = "30d"
       const place = join(lab.places, usb.uuid, "snakeden", "home", "data");
       const size = () =>
         existsSync(place) ? sh(["du", "-s", place]).split("\t")[0] : 0;
-      while (Number(size()) < 40_000) await Bun.sleep(20);
+      await until("40 MB on the disk", () => Number(size()) >= 40_000);
       // What is on it at this moment is all that it ever gets.
       const pulled = lab.copyDisk(usb);
       lab.pullOut(usb);
@@ -499,13 +522,12 @@ every = "30d"
   test("one at a time, and a restart of the system comes first", async () => {
     lab.configure(lab.target("Vault", "upload_limit = 5000"));
     fill(60);
-    const going = lab.backups.backUp("Vault").catch(String);
-    await Bun.sleep(3_000);
+    const { going } = await beginBackup();
     await expect(lab.backups.backUp("Vault")).rejects.toThrow(
       "Something else runs there",
     );
     const release = await lab.backups.hold();
-    expect(await going).toContain("It starts again by itself.");
+    await expect(going).rejects.toThrow("It starts again by itself.");
     expect(lab.leftovers()).toEqual([]);
     const target = await targetOf();
     expect(target.last!.interrupted).toBe(true);
@@ -514,16 +536,43 @@ every = "30d"
     release();
     lab.configure(lab.target());
     // The first good backup is followed by a test.
-    await watchUntil(({ targets: [target] }) => target!.test !== undefined);
+    await watchUntil(
+      "a backup by itself and a test of it",
+      ({ targets: [target] }) => target!.test !== undefined,
+    );
 
     lab.configure(lab.target("Vault", "upload_limit = 5000"));
     fill(60);
-    const again = lab.backups.backUp("Vault").catch(String);
-    await Bun.sleep(3_000);
+    const { going: again } = await beginBackup();
     await lab.backups.stop("Vault");
-    expect(await again).toContain("Somebody stopped it.");
+    await expect(again).rejects.toThrow("Somebody stopped it.");
     // It waits for its next time, because somebody wanted it so.
     expect(Date.parse((await targetOf()).nextAt!)).toBeGreaterThan(Date.now());
+  });
+
+  test("a restart in the very first moment leaves nothing half made", async () => {
+    lab.configure(lab.target());
+    const vault = join(lab.pool, "vault");
+    const keys = () =>
+      existsSync(join(vault, "keys"))
+        ? readdirSync(join(vault, "keys")).filter((name) => name.length === 64)
+        : [];
+    for (let i = 0; i < 3; i++) {
+      rmSync(vault, { recursive: true, force: true });
+      rmSync(join(lab.root, "backup", "state.json"), { force: true });
+      lab.start();
+      const going = lab.backups.backUp("Vault").catch(String);
+      // Restic needs the key and the config, and writes one right after the other.
+      const deadline = performance.now() + 60_000;
+      while (keys().length === 0 && performance.now() < deadline)
+        await Bun.sleep(0);
+      const release = await lab.backups.hold();
+      expect(await going).toContain("It starts again by itself.");
+      release();
+      expect(await lab.backups.backUp("Vault")).toMatchObject({
+        succeeded: true,
+      });
+    }
   });
 
   test("somebody can restore while a long backup runs", async () => {
@@ -534,8 +583,7 @@ every = "30d"
     });
     lab.configure(lab.target("Vault", "upload_limit = 5000"));
     fill(100);
-    const going = lab.backups.backUp("Vault");
-    await Bun.sleep(3_000);
+    const { going } = await beginBackup();
     const { path } = await lab.backups.restoreFiles({
       ...{ target: "Vault", backup: list!.backups[0]!.id },
       path: "db/written-by",
@@ -546,13 +594,11 @@ every = "30d"
 
     // The other way round, whoever waits says so and can be stopped.
     const vault = join(lab.pool, "vault");
-    const isLocked = () =>
-      readdirSync(join(vault, "locks")).some((name) =>
-        /^[\da-f]{64}$/.test(name),
-      );
+    const isLocked = () => lab.locks(vault).length > 0;
     let holder: Bun.Subprocess;
     // It's quick, so it may take a few times to catch it.
-    for (;;) {
+    for (let i = 0; ; i++) {
+      if (i > 50) throw new Error("It was never caught.");
       holder = Bun.spawn(
         ["restic", "-r", vault, "--no-cache", "repair", "index"],
         {
@@ -569,8 +615,10 @@ every = "30d"
     const blocked = lab.backups
       .backUp("Vault", (step) => steps.push(step))
       .catch(String);
-    while (!steps.some((step) => step.startsWith("Waiting")))
-      await Bun.sleep(100);
+    await until(
+      () => `a step that says so. The steps: ${steps.join(", ")}`,
+      () => steps.some((step) => step.startsWith("Waiting")),
+    );
     const began = performance.now();
     await lab.backups.stop("Vault");
     expect(performance.now() - began).toBeLessThan(5_000);
