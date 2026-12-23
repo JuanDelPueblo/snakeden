@@ -12,6 +12,7 @@ import { agentApps, agentDns } from "./apps-driver.ts";
 import { describeApps, type Place } from "./apps.ts";
 import { agentDetails } from "./connection.ts";
 import { agentBackups, describeBackups } from "./backups.ts";
+import { aboutGit } from "./git-alerts.ts";
 import type { Link } from "./link.ts";
 import { agentMachine, agentVms } from "./machines-driver.ts";
 import type { Pace } from "./pace.ts";
@@ -56,6 +57,7 @@ export function agentDriver(
       : known;
     const alerts = findAlerts(
       ...([report, pools, isCopied, link.apps?.apps, own, backups] as const),
+      link.apps && aboutGit(place, link.apps),
     );
     const parts = own && describeOwn(machineId, own);
     // The way to the backups is there, so a machine that can make some has it too.

@@ -43,6 +43,8 @@ export function alertsOf(
   apps?: ReportedApp[],
   own?: OwnState,
   backups?: BackupsState,
+  /** What is wrong in Git. */
+  inGit?: Found[],
 ) => Alert[] {
   let before = new Map<string, { level: Level; since: string }>();
   /** The alerts that the den shows, by key. */
@@ -82,7 +84,9 @@ export function alertsOf(
     ];
   }
 
-  return (report, pools, isCopied, apps = [], own, backups) => {
+  return (
+    ...[report, pools, isCopied, apps = [], own, backups, inGit = []]
+  ) => {
     const now = new Date();
     const levelBefore = (key: string) => before.get(key)?.level;
     const { name } = machine;
@@ -191,6 +195,7 @@ export function alertsOf(
     }
 
     found.push(...aboutApps(machine, apps));
+    found.push(...inGit);
     if (own) found.push(...aboutMachine(machine, own, report, pools, now));
     if (backups) found.push(...aboutBackups(machine, backups));
 

@@ -161,11 +161,6 @@ export async function git(
 export class Overtaken extends Error {}
 
 function explain(name: string, error: string): Error {
-  if (/workflow/i.test(error) && /refus|permission|scope/i.test(error)) {
-    return new AgentProblem(
-      `The token that can write lacks the permission Workflows (read and write) for ${name}. Edit it at https://github.com/settings/personal-access-tokens, and run setup again.`,
-    );
-  }
   if (/protected branch|GH006|GH013|rule violations/i.test(error)) {
     return new AgentProblem(
       `A rule of ${name} doesn't let setup add files to the branch main. Allow the owner of the token to push there, and run setup again.`,

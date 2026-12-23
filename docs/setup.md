@@ -102,10 +102,10 @@ The tokens end after a year, and GitHub sends you a mail before that. [Replace a
 
 If you create the tokens without the links, give them these permissions:
 
-| Token              | Permissions                            |
-| ------------------ | -------------------------------------- |
-| That can write     | Contents and Workflows: read and write |
-| That can only read | Contents: read-only                    |
+| Token              | Permissions              |
+| ------------------ | ------------------------ |
+| That can write     | Contents: read and write |
+| That can only read | Contents: read-only      |
 
 ### The token from Cloudflare
 

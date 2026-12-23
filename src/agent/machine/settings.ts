@@ -135,8 +135,10 @@ export function createMachineSettings(
     const mistakes: Mistake[] = [];
     const machine = readMachine(toml, reportTo(mistakes, "machine.toml"));
     if (hasErrors(mistakes)) {
+      const { line, text } = mistakes[0]!;
+      const where = line === undefined ? "" : ` in line ${line}`;
       throw new MachineProblem(
-        `machine.toml has a mistake, so nothing can change: ${mistakes[0]!.text}`,
+        `machine.toml has a mistake${where}, so nothing can change: ${text}`,
       );
     }
     const agreed = agreedMachine();

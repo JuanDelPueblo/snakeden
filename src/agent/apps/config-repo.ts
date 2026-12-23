@@ -167,6 +167,29 @@ export class ConfigRepo {
     return texts;
   }
 
+  /** The same for a folder with many others in it. One that can't be read doesn't hide the rest. */
+  async textsBelow(
+    folder: string,
+  ): Promise<{ texts: Map<string, string>; unreadable: Map<string, string> }> {
+    const texts = new Map<string, string>();
+    const unreadable = new Map<string, string>();
+    for (const { path, type, id, size } of await this.entries(folder, false)) {
+      if (type === "blob" && size <= most.bytes) {
+        texts.set(path, await this.git(["cat-file", "blob", id]));
+      }
+      if (type !== "tree") continue;
+      try {
+        for (const [file, text] of await this.texts(id)) {
+          texts.set(`${path}/${file}`, text);
+        }
+      } catch (error) {
+        if (!(error instanceof AppProblem)) throw error;
+        unreadable.set(path, error.message);
+      }
+    }
+    return { texts, unreadable };
+  }
+
   /** Writes the files of a folder to a place where nothing is. */
   async export(folder: string, target: string): Promise<void> {
     const entries = await this.safeEntries(folder);

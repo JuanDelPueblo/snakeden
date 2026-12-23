@@ -1,18 +1,50 @@
 import { type Data, isData } from "./data.ts";
+import { tomlLines } from "./edit-toml.ts";
 import type { Report } from "./problem.ts";
 
 /** Undefined when it can't be read. */
 export function readToml(text: string, report: Report): Table | undefined {
   try {
-    return new Table(Bun.TOML.parse(text) as Data, "", report);
+    const data = Bun.TOML.parse(text) as Data;
+    let scanned: ReturnType<typeof tomlLines> | undefined;
+    const lineOf: LineOf = (table, key) =>
+      (scanned ??= tomlLines(text))(table, key);
+    return new Table(data, "", report, { path: "", index: 0, lineOf });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     report(
       `This isn't valid TOML. ${reason.replace(/^TOML Parse error: /, "")}.`,
+      { line: lineOfMistake(text) },
     );
     return undefined;
   }
 }
+
+/** Bun doesn't say it: the one after the longest beginning of the file that can be read. */
+function lineOfMistake(text: string): number | undefined {
+  const lines = text.split("\n");
+  if (lines.length > mostLines) return undefined;
+  const canRead = (count: number) => {
+    try {
+      Bun.TOML.parse(lines.slice(0, count).join("\n"));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let count = lines.length - 1;
+  while (count > 0 && !canRead(count)) count--;
+  while (/^\s*(#.*)?$/.test(lines[count] ?? "x")) count++;
+  return count + 1;
+}
+const mostLines = 5000;
+
+type LineOf = (
+  table: { path: string; index: number },
+  key?: string,
+) => number | undefined;
+/** Which table of the file it is. Without `lineOf`, nobody knows where it stands. */
+type Position = { path: string; index: number; lineOf?: LineOf };
 
 type Rule<T> = { is: (value: T) => boolean; hint: string };
 
@@ -28,6 +60,7 @@ export class Table {
     /** For people, for example `[[job]] "Clean up"`. */
     readonly place: string,
     private readonly sendReport: Report,
+    private readonly position: Position = { path: "", index: 0 },
   ) {}
 
   /**
@@ -52,8 +85,10 @@ export class Table {
     look(this.data, "");
   }
 
-  report(text: string) {
-    this.sendReport(this.place ? `${this.place}: ${text}` : text);
+  /** With the key that it's about, the line is that of the key. */
+  report(text: string, key?: string) {
+    const line = this.position.lineOf?.(this.position, key);
+    this.sendReport(this.place ? `${this.place}: ${text}` : text, { line });
   }
 
   has(key: string): boolean {
@@ -93,11 +128,11 @@ export class Table {
       ) ?? [];
     return list.filter((one, index) => {
       if (rule && !rule.is(one)) {
-        this.report(`"${one}" in ${key} isn't right. ${rule.hint}`);
+        this.report(`"${one}" in ${key} isn't right. ${rule.hint}`, key);
         return false;
       }
       if (list.indexOf(one) < index) {
-        this.report(`"${one}" is in ${key} twice. Remove one.`);
+        this.report(`"${one}" is in ${key} twice. Remove one.`, key);
         return false;
       }
       return true;
@@ -113,7 +148,7 @@ export class Table {
   table(key: string): Table | undefined {
     const place = `[${this.pathOf(key)}]`;
     const data = this.read<Data>(key, isData, `a table that starts ${place}`);
-    return data && new Table(data, place, this.sendReport);
+    return data && new Table(data, place, this.sendReport, this.below(key, 0));
   }
 
   /** Each `[[key]]`. The name is the value that tells them apart for people. */
@@ -128,8 +163,21 @@ export class Table {
     return list.map((data, index) => {
       const called =
         typeof data[name] === "string" ? `"${data[name]}"` : `${index + 1}`;
-      return new Table(data, `${place} ${called}`, this.sendReport);
+      return new Table(
+        ...([data, `${place} ${called}`, this.sendReport] as const),
+        this.below(key, index),
+      );
     });
+  }
+
+  private below(key: string, index: number): Position {
+    const { path, lineOf } = this.position;
+    // In a table that there are several of, the number of this one says nothing.
+    const isInList = this.place.startsWith("[[");
+    return {
+      ...{ path: path ? `${path}.${key}` : key, index },
+      ...(!isInList && { lineOf }),
+    };
   }
 
   /** With the tables around it, as the file has it. */
@@ -150,6 +198,7 @@ export class Table {
       const known = [...this.asked].join(", ");
       this.report(
         `"${key}" isn't a setting here. Remove it, or check the spelling. The settings are ${known}.`,
+        key,
       );
     }
   }
@@ -164,11 +213,11 @@ export class Table {
     const value = this.data[key];
     if (value === undefined) return undefined;
     if (!isRight(value)) {
-      this.report(`"${key}" has to be ${wanted}.`);
+      this.report(`"${key}" has to be ${wanted}.`, key);
       return undefined;
     }
     if (rule && !rule.is(value as T)) {
-      this.report(`"${key}" isn't right. ${rule.hint}`);
+      this.report(`"${key}" isn't right. ${rule.hint}`, key);
       return undefined;
     }
     return value as T;

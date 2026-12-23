@@ -707,6 +707,21 @@ const apps = object({
   /** Whether `.sops.yaml` names it for this machine. "other" means that it names only others. */
   keyInGit: optional(oneOf("yes", "no", "other")),
   apps: list(appReport, 300),
+  /**
+   * What is wrong in the part of the config repo that is about this machine. Missing from an older agent,
+   * and before the first look.
+   */
+  mistakes: optional(
+    list(
+      object({
+        /** From the top of the repo. A folder, when it's about the folder as a whole. */
+        file: text(1000),
+        line: optional(whole()),
+        text: sentences,
+      }),
+      50,
+    ),
+  ),
   /** When automations run next. */
   nextRuns: list(object({ app: appName, job: service, at: date }), 500),
   /**

@@ -1,7 +1,7 @@
 export type Problem = {
   /** From the top of the repo, for example "home/jellyfin/compose.yaml". */
   file: string;
-  /** Undefined when it is about the file as a whole, or the file is TOML. */
+  /** Undefined when it is about the file as a whole, or nobody knows it. */
   line?: number;
   /** Sentences for people: what is wrong, and what to do. */
   text: string;

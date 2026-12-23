@@ -688,7 +688,7 @@ async function addNotes() {
     volumes: ["\${APP_DATA}:/data"]
 `,
   );
-  await $`git add . && git -c user.name=Test -c user.email=test@example.com commit -qm "Add notes" && MAY_CHANGE_WORKFLOWS=1 git push -q origin main`
+  await $`git add . && git -c user.name=Test -c user.email=test@example.com commit -qm "Add notes" && git push -q origin main`
     .cwd(copy)
     .quiet();
 }

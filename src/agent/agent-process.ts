@@ -38,6 +38,7 @@ import {
   type Job,
   parseReport,
 } from "./protocol.ts";
+import { mistakeFinder } from "./mistakes.ts";
 import { readMain } from "./read-main.ts";
 import type { createReporter } from "./report.ts";
 import {
@@ -240,6 +241,9 @@ export async function runAgent(
     access,
     makeEngine: options.makeEngine(state.machineId),
     readMain: () => readMain(run, folder, state.machineId),
+    findMistakes: mistakeFinder({
+      ...{ run, root: folder, machine: state.machineId },
+    }),
     seal,
     restoreApp: (request, step) => backups.restoreApp(request, step),
     tell: (state) => tell({ type: "apps", apps: state }),

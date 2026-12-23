@@ -2,6 +2,7 @@ import { CircleArrowUpIcon, CircleCheckIcon, RotateCwIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Machine, MachineSystem } from "@/core/types.ts";
 import { useAction } from "@/web/api.ts";
+import { AlertNote } from "@/web/components/alert-note.tsx";
 import { Fact } from "@/web/components/facts.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { StateCard } from "@/web/components/state-card.tsx";
@@ -83,10 +84,8 @@ export function SystemCard({
           (alerts && alerts.length > 0)) && (
           <>
             {outdated?.problem && <ProblemNote>{outdated.problem}</ProblemNote>}
-            {alerts?.map(({ id, level, title, text }) => (
-              <ProblemNote key={id} level={level} title={title}>
-                {text}
-              </ProblemNote>
+            {alerts?.map((alert) => (
+              <AlertNote key={alert.id} alert={alert} />
             ))}
             {problem && <ProblemNote>{problem}</ProblemNote>}
             {agentUpdate && (

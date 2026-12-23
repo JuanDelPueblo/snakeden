@@ -23,6 +23,7 @@ import { isImageOf, readImage } from "../../config/image.ts";
 import { isDateTag, newestTag } from "../../config/source.ts";
 import { isTag } from "../../config/newer-tags.ts";
 import { isDigest, placeOf } from "../../core/registry.ts";
+import { placeOf as placeInGit } from "./git-alerts.ts";
 import { ownChanges } from "./own.ts";
 import { describeSchedule } from "../../config/schedule-words.ts";
 
@@ -415,9 +416,18 @@ function configSourceOf(
   state: AppsState,
   own: OwnState | undefined,
 ): ConfigSource {
-  const { commit, checkedAt, problem, apps } = state;
+  const { commit, checkedAt, problem, apps, mistakes = [] } = state;
+  // Each change of an app has its own mistakes next to it.
+  const others = mistakes.filter(
+    ({ file }) =>
+      !apps.some(({ id }) => file.startsWith(`${place.machine.id}/${id}/`)),
+  );
+  const ownFile = `${place.machine.id}/machine.toml`;
+  const isTold = others.some(({ file }) => file === ownFile);
   const open = [
-    ...(own?.problem ? [own.problem] : []),
+    ...others.map((one) => `${placeInGit(one, place.machine.id)}: ${one.text}`),
+    // It only says the same about machine.toml.
+    ...(own?.problem && !isTold ? [own.problem] : []),
     ...(own?.look?.problems ?? []),
   ];
   return {

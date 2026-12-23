@@ -153,6 +153,8 @@ Some programs answer with the same 404 as Traefik. The agent then asks the app d
 
 The [checks of the config repo](config-repo.md#checks) run again on the machine. They keep an app inside its containers: it can't run a program on the machine, use a disk, or mount what belongs to others, unless `machine.toml` allows it. The agent also refuses:
 
+A mistake counts before anybody presses "Install". After each new commit, `src/agent/mistakes.ts` runs the checks over the whole folder of the machine and `.sops.yaml`, and the agent reports each error with its file and its line. That also finds what belongs to no app, such as a folder whose Compose file has another name. The den makes one alert for each app and one for the machine itself (`src/drivers/agent/git-alerts.ts`), with a link to the line on GitHub. While Git doesn't have the key of the machine, it leaves out the encrypted files, because then all of them would be wrong for the same reason.
+
 | What                                                            | Why                                                                                   |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | An image that declares a volume, when nothing is mounted there  | Docker would keep the data in a volume without a name, which is in no snapshot        |

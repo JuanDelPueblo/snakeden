@@ -8,14 +8,10 @@ import { isBeyondRights } from "../../drivers/github/fake-github.ts";
 export type Rights = {
   login?: string;
   contents?: "read" | "write";
-  workflows?: boolean;
   /** Only classic tokens have them, for example "read:packages". */
   scopes?: string;
 };
-export const allRights: Rights = {
-  contents: "write",
-  workflows: true,
-};
+export const allRights: Rights = { contents: "write" };
 
 type Handler = (request: Request, path: string) => Promise<Response>;
 
@@ -69,7 +65,7 @@ export function pretendGithub(options: {
     const [, token = ""] = Buffer.from(login.replace(/^basic /i, ""), "base64")
       .toString()
       .split(":");
-    const { contents, workflows } = tokens[token] ?? {};
+    const { contents } = tokens[token] ?? {};
     const isPush =
       url.searchParams.get("service") === "git-receive-pack" ||
       path.endsWith("/git-receive-pack");
@@ -99,7 +95,6 @@ export function pretendGithub(options: {
         CONTENT_LENGTH: `${body.byteLength}`,
         HTTP_CONTENT_ENCODING: request.headers.get("content-encoding") ?? "",
         REMOTE_USER: "setup",
-        MAY_CHANGE_WORKFLOWS: workflows ? "yes" : "",
       },
     });
     const output = Buffer.from(await new Response(run.stdout).arrayBuffer());
@@ -116,11 +111,15 @@ export function pretendGithub(options: {
   return { git, api };
 }
 
-/** GitHub looks at this too before it takes a push. */
+/**
+ * GitHub looks at this too before it takes a push. No token here has the permission Workflows, so a push
+ * with one may only leave them as they are. The tests themselves push without a token.
+ */
 const hook = `#!/bin/sh
-[ "$MAY_CHANGE_WORKFLOWS" ] && exit 0
-while read -r _ new ref; do
-  if git ls-tree -r --name-only "$new" | grep -q '^.github/workflows/'; then
+[ "$REMOTE_USER" ] || exit 0
+while read -r old new ref; do
+  case $old in *[!0]*) ;; *) old=$(git hash-object -t tree /dev/null) ;; esac
+  if ! git diff --quiet "$old" "$new" -- .github/workflows; then
     echo 'refusing to allow a Personal Access Token to create or update workflow without \`workflow\` scope' >&2
     exit 1
   fi

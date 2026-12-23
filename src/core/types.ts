@@ -565,6 +565,8 @@ export type Alert = {
    * it already, and for advice that everybody knows.
    */
   text?: string;
+  /** Where to solve it, when that isn't here. */
+  link?: Link;
   /** What to say when it's over, where "Resolved: " in front of the title would sound wrong. */
   endTitle?: string;
   /**

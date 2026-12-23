@@ -1,4 +1,4 @@
-/** A token of GitHub that something here uses, and when it ends. */
+/** A token that something here uses, and when it ends. */
 export type TokenEnd = {
   /** The name of the variable that has it, such as "GITHUB_TOKEN". */
   name: string;
@@ -27,8 +27,15 @@ export function aboutTokenEnd(
   { name, endsAt }: TokenEnd,
   todo: string,
   now: Date,
-  /** The machine that uses it. Leave it out for the den itself. */
-  machine?: string,
+  {
+    machine,
+    service = "GitHub",
+  }: {
+    /** The machine that uses it. Leave it out for the den itself. */
+    machine?: string;
+    /** Where it's from. */
+    service?: string;
+  } = {},
 ):
   | {
       level: "warning" | "critical";
@@ -46,7 +53,7 @@ export function aboutTokenEnd(
   return {
     level: isOver ? "critical" : "warning",
     title: `${name}${machine ? ` of ${machine}` : ""} ${isOver ? "ended" : "ends"} on ${date}`,
-    text: `Create a new token on GitHub. ${todo}`,
+    text: `Create a new token ${service === "GitHub" ? "on" : "in"} ${service}. ${todo}`,
     since: new Date(end - warningMs).toISOString(),
   };
 }
