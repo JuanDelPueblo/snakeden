@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test as anyTest } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ImageFacts } from "./core/drivers.ts";
@@ -14,6 +14,9 @@ const facts = (image: string): ImageFacts => ({
   image: image.includes(":") ? image : `${image}:1.0.0@${digest}`,
   ...{ volumes: [], ports: [] },
 });
+
+/** The machine encrypts the passwords of an app with it. */
+const test = anyTest.skipIf(!Bun.which("sops"));
 
 let system: WholeSystem;
 beforeAll(async () => {
