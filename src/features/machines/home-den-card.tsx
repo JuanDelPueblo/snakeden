@@ -41,26 +41,7 @@ export function HomeDenCard({ machine }: { machine: Machine }) {
               Runs here next to the main den, and works at home when the main
               den or the internet is down.
             </p>
-            {!home && (
-              <Button
-                variant="outline"
-                disabled={isBusy || machine.online === false}
-                focusableWhenDisabled
-                onClick={() =>
-                  confirm({
-                    title: `Add a home den on ${machine.name}?`,
-                    description:
-                      "It becomes an app on this machine. All machines but the one with the main den will also listen to it, and the same password opens it.",
-                    action: "Add home den",
-                    run: () =>
-                      send("/api/home-den/add", { machine: machine.id }),
-                  })
-                }
-              >
-                <HouseWifiIcon />
-                Add home den
-              </Button>
-            )}
+            {!home && <AddButton machine={machine} disabled={isBusy} />}
           </div>
         )}
         {operation && (
@@ -73,8 +54,36 @@ export function HomeDenCard({ machine }: { machine: Machine }) {
   );
 }
 
+function AddButton({
+  machine: { id, name, online },
+  disabled = false,
+}: {
+  machine: Machine;
+  disabled?: boolean;
+}) {
+  return (
+    <Button
+      variant="outline"
+      disabled={disabled || online === false}
+      focusableWhenDisabled
+      onClick={() =>
+        confirm({
+          title: `Add a home den on ${name}?`,
+          description:
+            "It becomes an app on this machine. All machines but the one with the main den will also listen to it, and the same password opens it.",
+          action: "Add home den",
+          run: () => send("/api/home-den/add", { machine: id }),
+        })
+      }
+    >
+      <HouseWifiIcon />
+      Add home den
+    </Button>
+  );
+}
+
 function Existing({ home, machine }: { home: HomeDenState; machine: Machine }) {
-  const { url, connected, isFound } = home;
+  const { url, connected, isFound, addAgain } = home;
   const { host } = new URL(url);
   const machines = useDen("machines") ?? [];
   const use = useAction("/api/home-den/machines");
@@ -93,6 +102,22 @@ function Existing({ home, machine }: { home: HomeDenState; machine: Machine }) {
           Open home den
         </a>
       </div>
+      {addAgain && (
+        <ProblemNote
+          title={
+            addAgain === "unanswered"
+              ? "It hasn't answered yet"
+              : "It has to be added again"
+          }
+        >
+          <span className="mb-3 block">
+            {addAgain === "unanswered"
+              ? "If it stays that way, add it again. That goes on where it stopped."
+              : "The password or the session key of this den has changed, so the home den is closed. Adding it again gives it the new one."}
+          </span>
+          <AddButton machine={machine} />
+        </ProblemNote>
+      )}
       {isFound === false && (
         <ProblemNote title={`Nobody finds ${host} yet`}>
           <span className="block">

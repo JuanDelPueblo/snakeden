@@ -127,8 +127,8 @@ export function start(
       ? undefined
       : new MainSide({
           ...{ database, care, den, timing: homeTiming.main },
+          login: secret!,
           read: () => ({
-            login: secret!,
             push: notifications.export(),
             keys: keys.export(),
             repo,
@@ -158,6 +158,11 @@ export function start(
     machinesApi(care),
     commandLineApi(keys, settings.url),
   ];
+  const sessions = new Sessions(settings.url, login, () =>
+    homeSide || main?.trusted
+      ? new URL(settings.home?.mainUrl ?? settings.url).hostname
+      : undefined,
+  );
   const server = serveDen(
     den,
     settings,
@@ -171,15 +176,17 @@ export function start(
     door,
     {
       keys,
-      sessions: new Sessions(settings.url, login, () =>
-        homeSide || main?.get()
-          ? new URL(settings.home?.mainUrl ?? settings.url).hostname
-          : undefined,
-      ),
+      sessions,
       whyClosed: settings.home && whyClosedAtHome(settings.home.mainUrl),
     },
   );
-  homeSide?.start({ care, keys, notifications, den }, signal);
+  homeSide?.start(
+    {
+      ...{ care, keys, notifications, den },
+      endSessions: () => sessions.endAll(),
+    },
+    signal,
+  );
 
   return {
     server,

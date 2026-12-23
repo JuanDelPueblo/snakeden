@@ -127,6 +127,7 @@ export function sampleCare(
     ownMachine: () => undefined,
     trusted: () => [],
     trustHome() {},
+    whenRemoved() {},
     follow() {},
 
     start(started, signal) {

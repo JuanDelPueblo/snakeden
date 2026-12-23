@@ -14,7 +14,7 @@ import type {
   Request,
 } from "../../agent/protocol.ts";
 import type { Pace } from "./pace.ts";
-import { tidy, tidyApps, tidyBackups, tidyOwn } from "./report.ts";
+import { past, tidy, tidyApps, tidyBackups, tidyOwn } from "./report.ts";
 
 /** One open connection to an agent that has proved who it is. */
 export type Line = {
@@ -381,6 +381,11 @@ export class Link {
     this.listeners.clear();
     this.line = undefined;
     this.isReady = false;
+  }
+
+  /** To the clock of the den. */
+  moveDate(date: string): string {
+    return past(date, this.clockMs);
   }
 
   private tell(event: LinkEvent): void {

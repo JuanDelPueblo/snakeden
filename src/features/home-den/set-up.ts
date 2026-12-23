@@ -26,6 +26,8 @@ import type { MainSide } from "./main-side.ts";
 
 const minute = 60_000;
 export const defaultTiming = {
+  /** How long a machine may take to say what runs on it, after a restart of the den. */
+  arrivalMs: minute,
   /** How long the home den may take to say that it's there. */
   answerMs: 3 * minute,
   askMs: 1000,
@@ -162,11 +164,15 @@ export async function addHome(
     `Add a home den on ${machine.name}`.replace(/\s+/g, " "),
   );
 
+  const { state } = options.den;
+  if (!state.read().machines.some(({ id }) => id === machineId)) {
+    throw new Problem(`${machine.name} was removed.`, 409);
+  }
   const own = options.care.ownMachine();
   // From here on, the machines know it, and it gets what it needs as soon as it asks.
   main.save({
     ...{ appId, machineId, url: homeUrl, publicKey: key.publicKey },
-    tokenHash: tokenHash(tokenOf(key)),
+    ...{ tokenHash: tokenHash(tokenOf(key)), login: main.login },
     without: main.get()?.without ?? (own ? [own] : []),
   });
 
@@ -186,17 +192,28 @@ export async function addHome(
 
 /** Takes the trust away first, so that a home den in wrong hands is out whatever follows. */
 export async function removeHome(
-  { den, main, repo }: SetUpOptions,
+  { den, main, repo, timing }: SetUpOptions,
   progress: Progress,
 ): Promise<void> {
   const { appId, machineId } = main.require();
   progress.step("Telling the machines");
   main.save(undefined);
   const { state } = den;
-  const { apps, machines } = state.read();
-  const machine = machines.find(({ id }) => id === machineId);
-  const app = apps.find(({ id }) => id === appId);
-  const isThere = machine?.online !== false;
+  const findMachine = () =>
+    state.read().machines.find(({ id }) => id === machineId);
+  // After a restart of the den, the machine needs a moment until it says what runs there.
+  const found = await until(timing.arrivalMs, timing.askMs, async () => {
+    if (findMachine()?.online === false) return "offline";
+    try {
+      return state.find("apps", appId) ?? "gone";
+    } catch (error) {
+      if (error instanceof Problem) return undefined;
+      throw error;
+    }
+  });
+  const machine = findMachine();
+  const isThere = found !== undefined && found !== "offline";
+  const app = typeof found === "object" ? found.entry : undefined;
   if (isThere && app?.installed && app.canRemove) {
     const { driver } = state.find("apps", appId)!;
     const { installed } = app;
@@ -213,7 +230,7 @@ export async function removeHome(
       .catch(() => {});
   } else if (machine) {
     throw new Problem(
-      `No machine listens to the home den anymore, but its app is still on ${machine.name}, which is offline. Remove the app there when the machine is back.`,
+      `No machine listens to the home den anymore, but its app is still on ${machine.name}, which doesn't answer. Remove the app there when the machine is back.`,
       409,
     );
   }

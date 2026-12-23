@@ -29,5 +29,9 @@ export function loginSecret({
   };
 }
 
+/** Names the login without telling anything about it. What was made under another one isn't valid anymore. */
+export const loginMark = ({ sessions }: LoginSecret): string =>
+  hmac(sessions, "home den v1").toString("base64url");
+
 export const hmac = (key: string | Buffer, text: string): Buffer =>
   createHmac("sha256", key).update(text).digest();

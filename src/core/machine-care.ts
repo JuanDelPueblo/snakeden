@@ -58,6 +58,8 @@ export interface MachineCare {
     den: { url: string; denKey: string } | undefined,
     uses: (id: string) => boolean,
   ): void;
+  /** Calls back for each machine that is taken off the list, however that happens. */
+  whenRemoved(listener: (id: string) => void): void;
   /** For a home den: from now on, its machines are these. */
   follow(machines: TrustedMachine[]): void;
 }

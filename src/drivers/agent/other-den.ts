@@ -20,36 +20,57 @@ const words: Partial<
   "restore-app": { action: "restore", title: (name) => `Restore ${name}` },
 };
 
+/** More than a person does. Otherwise a machine in wrong hands could fill the history. */
+const mostInAnHour = 40;
+
 /**
  * Shows what the other den does on a machine, while it runs and in the history. Each machine remembers its
  * last changes, so a den that was away finds out too.
  */
-export function adoptJobs(link: Link, den: Den, role: "main" | "home"): void {
+export function adoptJobs(
+  link: Link,
+  den: Pick<Den, "operations">,
+  {
+    role,
+    isShared,
+    now,
+  }: { role: "main" | "home"; isShared: () => boolean; now: () => number },
+): void {
   /** Those that this den has dealt with since its start. */
   const known = new Set<string>();
+  /** When it has dealt with the last ones. */
+  let taken: number[] = [];
   const from = role === "main" ? "the home den" : "the main den";
   link.listen((event) => {
     // The apps come next to the first report, and without them nobody knows their names.
     if (event === "lost" || !link.report || !link.apps || !link.isReady) return;
+    if (!isShared()) return;
     for (const job of link.report.jobs) {
       if (!job.den || job.den === role || !job.startedAt) continue;
       if (known.has(job.id)) continue;
+      taken = taken.filter((at) => now() - at < hour);
+      // The machine still has it later on, unless it's busy with many more.
+      if (taken.length >= mostInAnHour) return;
       const operation = describe(link, job);
       if (!operation) continue;
-      const id = operationId(job.id, job.startedAt);
-      if (job.status !== "running") {
+      const startedAt = link.moveDate(job.startedAt);
+      const elsewhere = { id: idOf(job.id, startedAt, den), startedAt };
+      const isTaken = () => {
         known.add(job.id);
+        taken.push(now());
+      };
+      if (job.status !== "running") {
+        isTaken();
         const { title, action, target } = operation;
         den.operations.record({
-          ...{ id, title, action, target, from, status: job.status },
-          startedAt: job.startedAt,
-          finishedAt: job.endedAt ?? job.startedAt,
+          ...{ ...elsewhere, title, action, target, from, status: job.status },
+          finishedAt: link.moveDate(job.endedAt ?? job.startedAt),
           ...(job.problem && { problem: job.problem }),
         });
         continue;
       }
       try {
-        den.operations.start({ ...operation, id, from }, (progress) => {
+        den.operations.start({ ...operation, elsewhere, from }, (progress) => {
           let last = job.step;
           if (last) progress.step(last);
           return link.follow(job.id, {
@@ -62,7 +83,7 @@ export function adoptJobs(link: Link, den: Den, role: "main" | "home"): void {
             awayMs: hour / 2,
           }).done;
         });
-        known.add(job.id);
+        isTaken();
       } catch (error) {
         // Something else is shown for the same thing. The end of this one still gets into the history.
         if (!(error instanceof Problem)) throw error;
@@ -142,12 +163,22 @@ function describe(link: Link, job: Job): NewOperation | undefined {
   }
 }
 
-/** The same each time, so that a job is in the history once. The history is in the order of the ids. */
-function operationId(job: string, startedAt: string): string {
-  const time = Date.parse(startedAt).toString(16).padStart(12, "0");
+/**
+ * The history is in the order of the ids, so they begin with the time. What follows is the same each time,
+ * so that a job is in the history once, although the clock of the machine may be another one by now.
+ */
+function idOf(
+  job: string,
+  startedAt: string,
+  { operations }: Pick<Den, "operations">,
+): string {
   const rest = createHash("sha256").update(job).digest("hex");
-  return [
-    ...[time.slice(0, 8), time.slice(8, 12), `7${rest.slice(0, 3)}`],
-    ...[`8${rest.slice(3, 6)}`, rest.slice(6, 18)],
+  const ending = [
+    ...[`7${rest.slice(0, 3)}`, `8${rest.slice(3, 6)}`, rest.slice(6, 18)],
   ].join("-");
+  const time = Date.parse(startedAt).toString(16).padStart(12, "0");
+  return (
+    operations.findId(ending) ??
+    `${time.slice(0, 8)}-${time.slice(8, 12)}-${ending}`
+  );
 }

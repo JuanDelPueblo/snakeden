@@ -3,6 +3,7 @@ import { lookup } from "node:dns/promises";
 import type { Den } from "../../core/den.ts";
 import { Problem } from "../../core/drivers.ts";
 import { tokenHash } from "../../core/home-key.ts";
+import { type LoginSecret, loginMark } from "../../core/login-secret.ts";
 import { type Api, eventStream } from "../../core/http.ts";
 import type { MachineCare } from "../../core/machine-care.ts";
 import {
@@ -29,6 +30,8 @@ export class MainSide {
   private saved: SavedHome | undefined;
   private heardAt: number | undefined;
   private readonly timing: MainTiming;
+  /** What a home den that is added now has to belong to. */
+  readonly login: string;
   private readonly listeners = new Set<(json: string) => void>();
   private last = "";
   private isFound: boolean | undefined;
@@ -38,12 +41,14 @@ export class MainSide {
       database: Database;
       care: MachineCare;
       den: Den;
+      login: LoginSecret;
       /** Everything but the machines, which depend on the home den. */
-      read: () => Omit<SharedWithHome, "machines" | "mainMachine">;
+      read: () => Omit<SharedWithHome, "login" | "machines" | "mainMachine">;
       timing?: Partial<MainTiming>;
     },
   ) {
     this.timing = { ...defaultTiming, ...options.timing };
+    this.login = loginMark(options.login);
     const row = options.database
       .query<{ value: string }, [string]>(
         "SELECT value FROM preferences WHERE key = ?",
@@ -53,6 +58,18 @@ export class MainSide {
   }
 
   start(signal: AbortSignal): void {
+    const { care, den } = this.options;
+    // Whoever throws a machine out doesn't trust what runs there. The den may also have ended in between.
+    care.whenRemoved((id) => {
+      if (id === this.saved?.machineId) this.save(undefined);
+    });
+    const { machines } = den.state.read();
+    if (
+      this.saved &&
+      !machines.some(({ id }) => id === this.saved!.machineId)
+    ) {
+      this.save(undefined);
+    }
     this.introduce();
     this.show();
     const timer = setInterval(() => {
@@ -88,6 +105,14 @@ export class MainSide {
 
   get(): SavedHome | undefined {
     return this.saved;
+  }
+
+  /**
+   * The home den as long as it may be trusted. After a change of the login, a key that was stolen before is
+   * worth nothing, and neither is one that an old backup of the database brings back.
+   */
+  get trusted(): SavedHome | undefined {
+    return this.saved?.login === this.login ? this.saved : undefined;
   }
 
   require(): SavedHome {
@@ -129,11 +154,10 @@ export class MainSide {
   private readonly ends = new Set<() => void>();
 
   private introduce(): void {
-    const { care } = this.options;
-    const { saved } = this;
-    care.trustHome(
-      saved && { url: saved.url, denKey: saved.publicKey },
-      (id) => saved !== undefined && !saved.without.includes(id),
+    const { trusted } = this;
+    this.options.care.trustHome(
+      trusted && { url: trusted.url, denKey: trusted.publicKey },
+      (id) => trusted !== undefined && !trusted.without.includes(id),
     );
   }
 
@@ -149,6 +173,9 @@ export class MainSide {
         home: {
           ...{ url: saved.url, appId: saved.appId, machineId: saved.machineId },
           connected: this.isConnected,
+          ...(!this.trusted
+            ? { addAgain: "login-changed" }
+            : !saved.hasAnswered && { addAgain: "unanswered" }),
           ...(this.isFound !== undefined && { isFound: this.isFound }),
           // Each sign of life would be a change for every browser.
           ...(heardAt !== undefined &&
@@ -164,27 +191,33 @@ export class MainSide {
   }
 
   private shared(): string | undefined {
-    const { saved } = this;
-    if (!saved) return undefined;
-    const { care, den, read } = this.options;
+    const { trusted } = this;
+    if (!trusted) return undefined;
+    const { care, den, login, read } = this.options;
     const own = care.ownMachine();
     const machine = den.state.read().machines.find(({ id }) => id === own);
     return JSON.stringify({
-      ...read(),
-      machines: care.trusted().filter(({ id }) => !saved.without.includes(id)),
+      ...{ ...read(), login },
+      machines: care
+        .trusted()
+        .filter(({ id }) => !trusted.without.includes(id)),
       ...(machine && { mainMachine: machine.name }),
     } satisfies SharedWithHome);
   }
 
   /** Throws unless the request comes from the home den. */
-  private requireHome(request: Request): void {
+  private hear(request: Request): void {
     const [, token = ""] =
       /^Bearer (home_[\w-]{43})$/.exec(
         request.headers.get("authorization") ?? "",
       ) ?? [];
     // The hash is no secret, so how long this takes tells nothing.
-    if (this.saved && tokenHash(token) === this.saved.tokenHash) return;
-    throw new Problem(unknownHome, 401);
+    const { trusted } = this;
+    if (!trusted || tokenHash(token) !== trusted.tokenHash) {
+      throw new Problem(unknownHome, 401);
+    }
+    this.heardAt = Date.now();
+    if (!trusted.hasAnswered) this.save({ ...trusted, hasAnswered: true });
   }
 
   /** What the home den asks for. */
@@ -192,8 +225,7 @@ export class MainSide {
     return {
       [sharedPath as "/api/home-den/shared"]: {
         GET: (request) => {
-          this.requireHome(request);
-          this.heardAt = Date.now();
+          this.hear(request);
           return eventStream(request, (send, close) => {
             const listener = (json: string) => send("shared", json);
             const json = this.shared();
@@ -210,8 +242,7 @@ export class MainSide {
       },
       [alivePath as "/api/home-den/alive"]: {
         POST: (request) => {
-          this.requireHome(request);
-          this.heardAt = Date.now();
+          this.hear(request);
           this.show();
           return new Response(null, { status: 204 });
         },

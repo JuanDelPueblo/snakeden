@@ -153,8 +153,10 @@ export function serveDen(
     }
 
     const session = sessions.read(request);
-    if (session) sessionEnds.set(request, session.expiresAt);
-    else if (!publicPaths.has(pathname) && !keyPaths.has(pathname)) {
+    if (session) {
+      sessionEnds.set(request, session.expiresAt);
+      accessEnds.set(request, sessions.ended);
+    } else if (!publicPaths.has(pathname) && !keyPaths.has(pathname)) {
       return problemResponse("Log in to continue.", 401);
     }
 

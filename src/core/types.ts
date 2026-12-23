@@ -631,6 +631,11 @@ export type HomeDenState = {
   connected: boolean;
   /** ISO date */
   answeredAt?: string;
+  /**
+   * Set when it has to be added again: it has never answered, or the login of the main den has changed since
+   * then.
+   */
+  addAgain?: "unanswered" | "login-changed";
   /** Whether its name leads anywhere. Missing while that isn't known. */
   isFound?: boolean;
   /** The ids of the machines that it can use. */

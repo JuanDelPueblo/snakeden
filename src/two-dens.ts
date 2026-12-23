@@ -11,6 +11,7 @@ import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DescribeImage } from "./core/drivers.ts";
+import { readHomeKey, tokenOf } from "./core/home-key.ts";
 import { MachineList } from "./core/machine-list.ts";
 import { readSettings } from "./core/settings.ts";
 import type { DenState, Operation } from "./core/types.ts";
@@ -82,6 +83,9 @@ const describeImage: DescribeImage = async (image) => ({
   ...{ image, volumes: [], ports: [] },
 });
 
+const homeKeyIn = (secrets: string) =>
+  new RegExp(`${homeSecret}=['"]?([\\w.-]+)`).exec(secrets)?.[1];
+
 export type TwoDens = Awaited<ReturnType<typeof twoDens>>;
 
 export async function twoDens(files: Record<string, string>) {
@@ -115,7 +119,7 @@ export async function twoDens(files: Record<string, string>) {
         ...{ aliveMs: 200, firstWaitMs: 50, longestWaitMs: 200 },
         ...{ outageMs: 700, steadyMs: 200, lookMs: 50 },
       },
-      setUp: { askMs: 100, answerMs: 10_000 },
+      setUp: { askMs: 100, answerMs: 4000 },
       keepUp: { lookMs: 100, provenMs: 0 },
       isOutsideThere: async () => isOutsideThere,
     },
@@ -164,11 +168,15 @@ export async function twoDens(files: Record<string, string>) {
     );
   }
 
+  /** The key in the environment of the container, and the one that the den in it has started with. */
+  const homeKeyNow = (): string | undefined => {
+    const file = join(folderOf("home"), "secrets", homeApp, ".env");
+    return existsSync(file) ? homeKeyIn(readFileSync(file, "utf8")) : undefined;
+  };
+  let runsWith: string | undefined;
   /** As its container would, with what the machine has put into its environment. */
   function startHome() {
-    const secrets = join(folderOf("home"), "secrets", homeApp, ".env");
-    const text = readFileSync(secrets, "utf8");
-    const key = new RegExp(`${homeSecret}=['"]?([\\w.-]+)`).exec(text)![1]!;
+    const key = (runsWith = homeKeyNow()!);
     const settings = readSettings({
       ...{ DEN_URL: homeUrl, MAIN_DEN_URL: mainUrl, HOME_DEN_KEY: key },
       ...{ PORT: String(homePort), DEN_DATA: join(folder, "home-den") },
@@ -201,7 +209,11 @@ export async function twoDens(files: Record<string, string>) {
   const looking = (async () => {
     while (!isOver) {
       await Bun.sleep(30);
-      const isUp = isHomeWanted && imageOf("home", homeApp) !== undefined;
+      // Docker makes another container for another key, too fast to be seen here.
+      const isUp =
+        isHomeWanted &&
+        imageOf("home", homeApp) !== undefined &&
+        (!home || homeKeyNow() === runsWith);
       if (isUp && !home) startHome();
       if (!isUp && home) {
         const last = home;
@@ -277,6 +289,17 @@ export async function twoDens(files: Record<string, string>) {
       }
       return undefined;
     }
+    /** Opens a stream as a page does. The answer is over when the den ends it. */
+    async function watch(): Promise<{ isOver: () => boolean }> {
+      const response = await fetch(`${at}/api/events`, { headers: { cookie } });
+      let isOver = false;
+      void (async () => {
+        for await (const _ of response.body!);
+      })()
+        .catch(() => {})
+        .finally(() => (isOver = true));
+      return { isOver: () => isOver };
+    }
     async function until<T>(
       look: (state: DenState) => T | undefined | false,
       what: string,
@@ -306,7 +329,7 @@ export async function twoDens(files: Record<string, string>) {
       );
     }
     const self = {
-      ...{ at, origin, post, read, until },
+      ...{ at, origin, post, read, until, watch },
       cookie: () => cookie,
       useCookie: (other: string) => void (cookie = other),
       async logIn(password = login.password): Promise<number> {
@@ -372,6 +395,12 @@ export async function twoDens(files: Record<string, string>) {
     setLogin: (next: Partial<typeof login>) => {
       login = { ...login, ...next };
     },
+    /** What a stolen home den would show the main one, as it stands in its container. */
+    homeToken: (): string => tokenOf(readHomeKey(homeKeyNow()!)!),
+    /** Whether a machine would obey a home den. */
+    trustsHome: (name: MachineName): boolean =>
+      JSON.parse(readFileSync(join(folderOf(name), "state.json"), "utf8"))
+        .home !== undefined,
     setOutside: (isThere: boolean) => void (isOutsideThere = isThere),
     /** Stops the home den, and starts it again when the answer is called. */
     async pauseHome() {

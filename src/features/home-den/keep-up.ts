@@ -26,13 +26,16 @@ export function keepHomeUpdated(
 
   function look(): void {
     const saved = main.get();
-    if (!saved || !main.isConnected) return;
+    if (!saved) return;
     if (performance.now() - startedAt < timing.provenMs) return;
     const own = ownApp(options);
     const home = den.state.read().apps.find(({ id }) => id === saved.appId);
     const image = denImageOf(own);
     if (!home || !image || own?.isBusy || home.isBusy) return;
-    if (home.state !== "running" || denImageOf(home) === image) return;
+    // Also when it doesn't connect or isn't well, because the next version may be what repairs it. One that
+    // somebody has stopped stays that way.
+    if (["stopped", "unknown"].includes(home.state)) return;
+    if (denImageOf(home) === image) return;
     // While Git has another version for the main den than the one that runs, it's being updated.
     if (own?.state !== "running") return;
     const { count, notBefore } = tries.get(image) ?? { count: 0, notBefore: 0 };

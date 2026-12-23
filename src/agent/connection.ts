@@ -252,7 +252,6 @@ function explain(address: string, message: string): LineProblem {
 }
 
 const defaultTiming = {
-  reportMs: 60_000,
   aliveMs: 20_000,
   silenceMs: 90_000,
   firstWaitMs: 1000,
@@ -268,8 +267,6 @@ export class Connection {
   /** A copy of this machine makes another one. */
   private readonly run = newNonce();
   private line: Line | undefined;
-  /** How many reports with a new look for updates were sent. */
-  private looks = 0;
   private silence: ReturnType<typeof setTimeout> | undefined;
   private heard = false;
 
@@ -315,18 +312,7 @@ export class Connection {
     return this.line?.waitingBytes() ?? 0;
   }
 
-  /** Reads everything and sends it. Throws when that isn't possible. */
-  async sendReport(findUpdates: boolean): Promise<void> {
-    const looks = this.looks;
-    const report = await this.options.readReport(findUpdates);
-    // Another one has overtaken it with a newer look for updates.
-    if (!findUpdates && looks !== this.looks) return;
-    if (findUpdates) this.looks++;
-    this.sendRead(report);
-  }
-
-  /** Sends one that was read for more than this den. */
-  sendRead(report: Report): void {
+  sendReport(report: Report): void {
     const { line } = this;
     if (!line) return;
     line.send(parseAgentMessage({ type: "report", report }));
@@ -387,21 +373,10 @@ export class Connection {
     this.heard = false;
     const stop = () => line.close("The program ends.");
     signal.addEventListener("abort", stop);
-    let reading = false;
-    const report = async () => {
-      if (reading) return;
-      reading = true;
-      try {
-        await this.sendReport(false);
-      } catch (error) {
-        console.error("Couldn't read the state of the machine:", error);
-      } finally {
-        reading = false;
-      }
-    };
     // What the first report says has ended, the den wants to see. A slow Docker must not hold it up.
-    void Promise.race([this.options.opened?.(), sleep(5000)]).then(report);
-    const reports = setInterval(() => void report(), this.timing.reportMs);
+    void Promise.race([this.options.opened?.(), sleep(5000)]).then(() =>
+      this.options.report(),
+    );
     const alive = setInterval(
       () => line.send({ type: "alive" }),
       this.timing.aliveMs,
@@ -409,7 +384,6 @@ export class Connection {
     if (signal.aborted) stop();
 
     const reason = await line.closed;
-    clearInterval(reports);
     clearInterval(alive);
     this.hear();
     signal.removeEventListener("abort", stop);
@@ -449,7 +423,8 @@ export class Connection {
 
 export type ConnectionOptions = {
   store: Pick<Store, "read" | "saveAddresses">;
-  readReport(findUpdates: boolean): Promise<Report>;
+  /** Wants a report at the start of a line. Whoever reads them does so for all lines, also later on. */
+  report(): void;
   receive(id: string, request: Request, arrival: { fresh: boolean }): void;
   /** Everything from the den that isn't a request and needs no answer. */
   hear?(message: Exclude<DenMessage, { type: "request" | "heard" }>): void;

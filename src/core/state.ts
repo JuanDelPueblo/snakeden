@@ -490,7 +490,7 @@ export class LiveState {
     return isKnown || isSaved ? undefined : changes;
   }
 
-  private isHomeDen({ id }: App): boolean {
+  isHomeDen({ id }: Pick<App, "id">): boolean {
     const { dens } = this.current;
     return dens.role === "main" && dens.home?.appId === id;
   }

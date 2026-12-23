@@ -18,11 +18,26 @@ export function homeDenApi(options: SetUpOptions): Api {
     ...{ kind: "app" as const, id: `${machineId}/${homeApp}` },
     name: "Home den",
   });
+  /** Two on different machines would each write themselves down as the one. */
+  function requireIdle(): void {
+    const other = den.state
+      .read()
+      .operations.find(
+        ({ status, target }) =>
+          status === "running" && target.id.endsWith(`/${homeApp}`),
+      );
+    if (!other) return;
+    throw new Problem(
+      `"${other.title}" is still running. Try again when it's done.`,
+      409,
+    );
+  }
   return {
     ...main.api(),
     "/api/home-den/add": {
       async POST(request) {
         const machine = textField(await readBody(request), "machine");
+        requireIdle();
         checkMachine(options, machine);
         const operation: Operation = den.operations.start(
           {
@@ -37,6 +52,7 @@ export function homeDenApi(options: SetUpOptions): Api {
     "/api/home-den/remove": {
       POST() {
         const { machineId } = main.require();
+        requireIdle();
         return Response.json(
           den.operations.start(
             {

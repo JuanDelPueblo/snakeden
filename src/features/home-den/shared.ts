@@ -37,6 +37,10 @@ export type SavedHome = {
   url: string;
   publicKey: string;
   tokenHash: string;
+  /** The `loginMark` of the time when it was added. With another login, nobody trusts it anymore. */
+  login: string;
+  /** Whether it has ever asked for something. */
+  hasAnswered?: boolean;
   /** The machines that it can't use. All others are fine, also those that join later. */
   without: string[];
 };

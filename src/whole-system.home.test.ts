@@ -1,6 +1,6 @@
 // Two dens and three machines. The home den runs as an app on one of them.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { runCommand } from "./command/index.ts";
 import { Logins } from "./command/logins.ts";
@@ -52,7 +52,20 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     const phone = world.pushes.subscribe("phone");
     await main.post("/api/notifications/devices", { subscription: phone });
 
-    const done = await main.change("/api/home-den/add", { machine: "home" });
+    const add = () => main.change("/api/home-den/add", { machine: "home" });
+    // One that never comes up can be added again, and goes on where it stopped.
+    const goOn = await world.pauseHome();
+    expect(await add()).toMatchObject({ status: "failed" });
+    expect((await main.read())!.dens).toMatchObject({
+      home: { connected: false, addAgain: "unanswered" },
+    });
+    goOn();
+    // Two at once would each write themselves down as the one.
+    const [done, other] = await Promise.all([
+      add(),
+      main.post("/api/home-den/add", { machine: "garage" }),
+    ]);
+    expect(other.status).toBe(409);
     expect(done).toMatchObject({ title: "Add home den", status: "succeeded" });
     expect(world.imageOf("home", homeApp)).toBe(
       "ghcr.io/example/snakeden:1.0.0",
@@ -73,6 +86,7 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     ]);
     expect(state.dens).toMatchObject({ role: "home", main: { answers: true } });
     const { dens } = (await main.read())!;
+    expect(dens).not.toHaveProperty("home.addAgain");
     expect(dens).toMatchObject({
       home: { connected: true, machines: ["home", "garage"] },
     });
@@ -117,6 +131,36 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     goOn();
     expect((await home.endOf(id)).status).toBe("succeeded");
     expect((await main.endOf(seen.id)).status).toBe("succeeded");
+  }, 30_000);
+
+  test("a restart of the main den in between is no failure, and changes no history", async () => {
+    const { main, home, pushes } = world;
+    const before = await calm(pushes);
+    const goOn = world.holdDocker("garage");
+    const id = await home.begin("/api/apps/action", {
+      ...{ id: "garage/photos", action: "restart" },
+    });
+    const find = () =>
+      main.until(
+        ({ operations }) =>
+          operations.find(({ status, from }) => status === "running" && from),
+        "the change of the home den",
+      );
+    const seen = await find();
+    await world.stopMain();
+    world.startMain();
+    expect((await find()).id).toBe(seen.id);
+    goOn();
+    expect((await home.endOf(id)).status).toBe("succeeded");
+    expect((await main.endOf(seen.id)).status).toBe("succeeded");
+    const { operations } = (await main.read())!;
+    expect(operations.filter((one) => one.id === seen.id)).toHaveLength(1);
+    expect(operations.some(({ status }) => status === "interrupted")).toBe(
+      false,
+    );
+    await calm(pushes);
+    const titles = pushes.deliveries.slice(before).map((one) => one.message);
+    expect(titles.filter(({ tag }) => tag !== "dens")).toEqual([]);
   }, 30_000);
 
   test("when both ask at the same moment, the machine does one after the other", async () => {
@@ -258,6 +302,9 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
         machines.every(({ online }) => online),
       "the end of the outage",
     );
+    // Everything else answers a moment before the line to the main den is open again.
+    await Bun.sleep(1200);
+    expect(pushes.deliveries).toHaveLength(before);
   }, 60_000);
 
   test("when only the line between them is gone, a device shows one message", async () => {
@@ -286,29 +333,60 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     const goOn = await world.pauseHome();
     const tablet = pushes.subscribe("tablet");
     await main.post("/api/notifications/devices", { subscription: tablet });
-    await world.stopMain();
-    world.setLogin({ password: "another long password" });
-    world.startMain();
-    expect(await main.logIn()).toBe(200);
     goOn();
     await main.until(
       ({ dens }) => dens.role === "main" && dens.home?.connected,
       "the home den",
     );
-    // Nobody gets in with the login from before.
-    const old = home.cookie();
-    expect(await home.logIn("a long password")).toBe(401);
-    home.useCookie(old);
-    expect(await home.read()).toBeUndefined();
-    expect(await home.logIn()).toBe(200);
+    await Bun.sleep(300);
     const devices = await fetch(`${home.at}/api/notifications/devices`, {
       headers: { cookie: home.cookie() },
     });
     expect(await devices.json()).toHaveLength(2);
   }, 60_000);
 
-  test("the home den gets the version of the main den, after that", async () => {
+  test("a new password closes the home den until it's added again", async () => {
+    const { main, home, pushes } = world;
+    const before = await calm(pushes);
+    const page = await home.watch();
+    const token = world.homeToken();
+    await Bun.sleep(100);
+    expect(page.isOver()).toBe(false);
+    await world.stopMain();
+    world.setLogin({ password: "another long password" });
+    world.startMain();
+    expect(await main.logIn()).toBe(200);
+    // Somebody may have changed it because this key was stolen.
+    expect(await askWith(token)).toBe(401);
+    while (!page.isOver()) await Bun.sleep(20);
+    while (machines.some(world.trustsHome)) await Bun.sleep(20);
+    expect(await home.read()).toBeUndefined();
+    expect(await home.logIn()).toBe(503);
+    await main.until(
+      ({ dens }) =>
+        dens.role === "main" && dens.home?.addAgain === "login-changed",
+      "the home den that has to be added again",
+    );
+    const isTold = () =>
+      pushes.deliveries
+        .slice(before)
+        .some(({ message }) => message.title.startsWith("The home den has to"));
+    while (!isTold()) await Bun.sleep(20);
+
+    const again = await main.change("/api/home-den/add", { machine: "home" });
+    expect(again).toMatchObject({ status: "succeeded" });
+    expect(await home.logIn("a long password")).toBe(401);
+    expect(await home.logIn()).toBe(200);
+    expect(await askWith(token)).toBe(401);
+  }, 60_000);
+
+  test("the home den gets the version of the main den, also when it can't connect", async () => {
     const { main, github } = world;
+    const goOn = await world.pauseHome();
+    await main.until(
+      ({ dens }) => dens.role === "main" && !dens.home?.connected,
+      "the home den that is gone",
+    );
     await github.push("main", {
       "vps/snakeden/compose.yaml": compose("ghcr.io/example/snakeden:1.1.0"),
     });
@@ -328,14 +406,16 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     expect(await github.file(`${homeId}/compose.yaml`)).toContain(
       "image: ghcr.io/example/snakeden:1.1.0\n",
     );
+    goOn();
+    await main.until(
+      ({ dens }) => dens.role === "main" && dens.home?.connected,
+      "the home den",
+    );
   }, 60_000);
 
   test("a machine can be left out, and isn't trusted then", async () => {
     const { main, home } = world;
-    const trusts = () =>
-      JSON.parse(
-        readFileSync(join(world.folderOf("garage"), "state.json"), "utf8"),
-      ).home !== undefined;
+    const trusts = () => world.trustsHome("garage");
     expect(trusts()).toBe(true);
     await main.post("/api/home-den/machines", { id: "garage", use: false });
     await home.until(({ machines }) => machines.length === 1, "one machine");
@@ -371,20 +451,70 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
 
   test("without it, nothing is left of the trust", async () => {
     const { main, github } = world;
+    // Its own page would leave the trust behind.
+    const { installed } = await main.app(homeId);
+    const asApp = await main.post("/api/apps/remove", {
+      ...{ id: homeId, installed, keepData: false, fromGit: true },
+    });
+    expect(asApp.status).toBe(409);
+    const data = join(world.folder, "main-den");
+    const kept = join(world.folder, "old-backup");
+    await world.stopMain();
+    cpSync(data, kept, { recursive: true });
+    world.startMain();
+    const token = world.homeToken();
+
     const done = await main.change("/api/home-den/remove");
     expect(done).toMatchObject({ status: "succeeded" });
     expect((await main.read())!.dens).not.toHaveProperty("home");
     expect(world.imageOf("home", homeApp)).toBeUndefined();
     await expect(github.file(`${homeId}/compose.yaml`)).rejects.toThrow();
-    for (const name of ["home", "garage"] as const) {
-      const state = readFileSync(
-        join(world.folderOf(name), "state.json"),
-        "utf8",
-      );
-      expect(JSON.parse(state)).not.toHaveProperty("home");
-    }
+    expect(machines.some(world.trustsHome)).toBe(false);
     expect(existsSync(join(world.folderOf("home"), "apps", homeApp))).toBe(
       false,
     );
+
+    // An old backup knows it again, but not under the login of now.
+    await world.stopMain();
+    world.setLogin({ sessionKey: "z".repeat(32) });
+    rmSync(data, { recursive: true });
+    cpSync(kept, data, { recursive: true });
+    world.startMain();
+    expect(await main.logIn()).toBe(200);
+    await main.until(
+      ({ dens }) =>
+        dens.role === "main" && dens.home?.addAgain === "login-changed",
+      "the home den that has to be added again",
+    );
+    expect(await askWith(token)).toBe(401);
+    await Bun.sleep(500);
+    expect(machines.some(world.trustsHome)).toBe(false);
   }, 60_000);
+
+  test("when its machine is thrown out, nobody trusts the home den on it anymore", async () => {
+    const { main } = world;
+    await main.until(
+      ({ machines }) => machines.every(({ online }) => online),
+      "the machines",
+    );
+    const done = await main.change("/api/home-den/add", { machine: "home" });
+    expect(done).toMatchObject({ status: "succeeded" });
+    while (!world.trustsHome("garage")) await Bun.sleep(20);
+    const token = world.homeToken();
+    expect(
+      (await main.post("/api/machines/expel", { id: "home" })).status,
+    ).toBe(204);
+    await main.until(({ dens }) => !("home" in dens), "no home den");
+    expect(await askWith(token)).toBe(401);
+    while (world.trustsHome("garage")) await Bun.sleep(20);
+  }, 60_000);
+
+  /** What the main den answers to whoever has this token. */
+  async function askWith(token: string): Promise<number> {
+    const answer = await fetch(`${world.main.at}/api/home-den/shared`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    await answer.body?.cancel();
+    return answer.status;
+  }
 });

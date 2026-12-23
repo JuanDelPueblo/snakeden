@@ -119,6 +119,7 @@ export function agentCare(options: CareOptions): {
   /** Ends the changes on a machine when it's expelled. */
   const endings = new Map<string, PromiseWithResolvers<never>>();
   let started: { den: Den; signal: AbortSignal } | undefined;
+  let tellRemoved = (_: string) => {};
   /** Whom the machines may trust besides this den. */
   let home: { den: HomeDen; uses: (id: string) => boolean } | undefined;
 
@@ -134,7 +135,12 @@ export function agentCare(options: CareOptions): {
     const link = new Link(id, name, pace, signal, options.access, () =>
       options.isHome ? "no say" : home?.uses(id) ? home.den : undefined,
     );
-    adoptJobs(link, den, options.isHome ? "home" : "main");
+    adoptJobs(link, den, {
+      role: options.isHome ? "home" : "main",
+      // A machine that listens to one den only can't say that another one has asked for something.
+      isShared: () => options.isHome === true || home?.uses(id) === true,
+      now,
+    });
     const takeOut = den.addDriver(
       agentDriver(
         link,
@@ -712,6 +718,10 @@ export function agentCare(options: CareOptions): {
       for (const { link } of kept.values()) link.introduce();
     },
 
+    whenRemoved(listener) {
+      tellRemoved = listener;
+    },
+
     follow(wanted) {
       const ids = new Set(wanted.map(({ id }) => id));
       for (const machine of [...machines.entries]) {
@@ -758,6 +768,7 @@ export function agentCare(options: CareOptions): {
     store.remove(id);
     cutOff(id);
     machines.remove(id);
+    tellRemoved(id);
   }
 
   /** Whether the machine has confirmed that it's clean. Nothing that it answers can keep it in the list. */

@@ -21,7 +21,7 @@ import {
 import { readMachineFiles } from "./machine-files.ts";
 import type { MachineSettings } from "./machine/types.ts";
 import { OwnMachine, type OwnMachineOptions } from "./own-machine.ts";
-import { placeOf, reachDen } from "./reach.ts";
+import { densToReach, MainLine, placeOf, reachDen } from "./reach.ts";
 import {
   type AgentMessage,
   type Architecture,
@@ -35,7 +35,7 @@ import { readMain } from "./read-main.ts";
 import type { createReporter } from "./report.ts";
 import { type JobRunner, type Machine, Requests } from "./requests.ts";
 import type { Run } from "./run.ts";
-import { addressesOf, type JobStore, type State, type Store } from "./store.ts";
+import type { JobStore, Store } from "./store.ts";
 import {
   careForSystem,
   Downloads,
@@ -67,29 +67,36 @@ export async function runAgent(
   const tell = (message: AgentMessage) => {
     for (const { connection } of lines()) connection.send(message);
   };
+  /** How many reports with a new look for updates were sent. */
   let looks = 0;
-  const sendReport = async (findUpdates: boolean) => {
+  /** Reads everything and sends it to both dens. Throws when that isn't possible. */
+  async function sendReport(findUpdates: boolean): Promise<void> {
     const before = looks;
-    const report = await readReport(findUpdates);
-    // Another one has overtaken it with a newer look for updates.
-    if (!findUpdates && before !== looks) return;
-    if (findUpdates) looks++;
-    for (const { connection } of lines()) connection.sendRead(report);
-  };
-  async function readReport(findUpdates: boolean) {
     const found = await reporter.read({ findUpdates });
     disks = new Map(found.disks.map((disk) => [disk.id, disk]));
     const changed = await changedFiles.listSome().catch((error: unknown) => {
       report("compare the files of the system")(error);
       return undefined;
     });
-    return parseReport({
+    const read = parseReport({
       ...found,
       ...(changed && { changedFiles: changed }),
       agentVersion,
       architecture: options.architecture,
       jobs: requests.list(),
     });
+    // Another one has overtaken it with a newer look for updates.
+    if (!findUpdates && before !== looks) return;
+    if (findUpdates) looks++;
+    for (const { connection } of lines()) connection.sendReport(read);
+  }
+  let isReading = false;
+  /** One at a time. Whoever connects meanwhile gets the one that is being read. */
+  async function reportSoon(): Promise<void> {
+    if (isReading) return;
+    isReading = true;
+    await sendReport(false).catch(report("read the state of the machine"));
+    isReading = false;
   }
 
   function newLine(den: "main" | "home"): Line {
@@ -100,7 +107,7 @@ export async function runAgent(
         ...(den === "home" && { refusedMs: 20_000 }),
         ...options.timing?.connection,
       },
-      readReport,
+      report: () => void reportSoon(),
       receive(id, request, arrival) {
         if (request.kind !== "follow-logs") {
           askers.set(id, line);
@@ -142,6 +149,7 @@ export async function runAgent(
       },
       changed(address) {
         if (address === undefined) logs.stopAll();
+        if (den === "main") mainLine.changed(address !== undefined);
         if (den === "main") options.changed?.(address);
         else options.homeChanged?.(address);
       },
@@ -155,6 +163,7 @@ export async function runAgent(
     const line: Line = { connection, logs };
     return line;
   }
+  const mainLine = new MainLine();
   const main = newLine("main");
   let home: Line | undefined;
   let endHome = () => {};
@@ -215,7 +224,7 @@ export async function runAgent(
         const repo = access.repo();
         return reachDen({
           // It may have moved since the start.
-          addresses: densOf(store.read() ?? state),
+          addresses: densToReach(store.read() ?? state, mainLine.isNeeded()),
           outside: apps.hasDen && repo ? placeOf(repo.url) : undefined,
         });
       }),
@@ -331,6 +340,9 @@ export async function runAgent(
       signal,
     );
   }
+  const reports = setInterval(() => {
+    if (lines().some(({ connection }) => connection.isOpen)) void reportSoon();
+  }, options.timing?.reportMs ?? 60_000);
   let isAsking = false;
   const clock = setInterval(async () => {
     // Nobody else wants to know it all the time.
@@ -352,6 +364,7 @@ export async function runAgent(
     await watching;
   } finally {
     clearInterval(clock);
+    clearInterval(reports);
     endHome();
     main.logs.stopAll();
     // Programs that still copy something would go on without anybody.
@@ -375,12 +388,6 @@ const homeStore = (store: Store): ConnectionOptions["store"] => ({
   // Only the main den says where the one at home is.
   saveAddresses() {},
 });
-
-/** One of them answering is enough to know that the network works. */
-const densOf = (state: State) => [
-  ...addressesOf(state),
-  ...(state.home ? [state.home.url] : []),
-];
 
 const report = (what: string) => (error: unknown) =>
   console.error(`Couldn't ${what}:`, error);
@@ -425,6 +432,7 @@ export type AgentOptions = {
   /** The same for the den at home. */
   homeChanged?: ConnectionOptions["changed"];
   timing?: {
+    reportMs?: number;
     connection?: ConnectionOptions["timing"];
     apps?: MachineAppsOptions["timing"];
     usageMs?: number;

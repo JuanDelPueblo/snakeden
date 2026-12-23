@@ -81,11 +81,14 @@ export class HomeSide {
       keys,
       notifications,
       den,
+      endSessions,
     }: {
       care: MachineCare;
       keys: Keys;
       notifications: Notifications;
       den: Den;
+      /** Ends every stream that was opened with a login. */
+      endSessions: () => void;
     },
     signal: AbortSignal,
   ): void {
@@ -105,6 +108,7 @@ export class HomeSide {
         }
       }
     };
+    this.endSessions = endSessions;
     this.release = () => {
       care.follow([]);
       keys.replace([]);
@@ -139,6 +143,7 @@ export class HomeSide {
 
   private setAnswering = (_: boolean) => {};
   private release = () => {};
+  private endSessions = () => {};
 
   private get headers() {
     return {
@@ -214,7 +219,9 @@ export class HomeSide {
   private receive(json: string): void {
     const shared = JSON.parse(json) as SharedWithHome;
     hideShared(shared);
+    const isOtherLogin = shared.login.sessions !== this.shared?.login.sessions;
     this.shared = shared;
+    if (isOtherLogin) this.endSessions();
     const path = this.path;
     const draft = `${path}.tmp`;
     try {
@@ -232,6 +239,7 @@ export class HomeSide {
     if (!this.shared) return;
     this.shared = undefined;
     this.release();
+    this.endSessions();
     try {
       rmSync(this.path, { force: true });
     } catch (error) {
@@ -269,12 +277,27 @@ export class HomeSide {
     }
   }
 
+  private async isMainThere(): Promise<boolean> {
+    return await fetch(`${this.options.mainUrl}/api/health`, {
+      // The connection from before may be dead.
+      ...{ keepalive: false, redirect: "manual" },
+      signal: AbortSignal.timeout(10 * second),
+    })
+      .then(
+        async (answer) => Object(await answer.json()).ok === true,
+        () => false,
+      )
+      .catch(() => false);
+  }
+
   /** Tells once that the main den is gone, and once that it's back. */
   private async watch(
     { inbox }: Notifications,
     signal: AbortSignal,
   ): Promise<void> {
     const { lookMs, outageMs, steadyMs } = this.timing;
+    /** How many looks in a row have found everything else but not the main den. */
+    let gone = 0;
     while (!signal.aborted) {
       await Bun.sleep(lookMs);
       if (signal.aborted) return;
@@ -282,12 +305,16 @@ export class HomeSide {
       if (!this.shared) continue;
       try {
         const lasted = Date.now() - this.since;
+        if (this.isAnswering) gone = 0;
         const open = inbox.openProblems().find(({ key }) => key === homeKey);
         if (!this.isAnswering && !open && lasted >= outageMs) {
-          // Without a way out of the home, the main den is likely fine, and says so itself.
-          if (!(await this.options.isOutsideThere()) || this.isAnswering) {
-            continue;
-          }
+          // Without a way out of the home, the main den is likely fine, and says so itself. When the way
+          // out has just come back, only a question tells whether the main den was ever gone.
+          const isGone =
+            (await this.options.isOutsideThere()) &&
+            !(await this.isMainThere());
+          gone = isGone ? gone + 1 : 0;
+          if (gone < 2 || this.isAnswering) continue;
           const name = this.shared?.mainMachine;
           inbox.save(
             {

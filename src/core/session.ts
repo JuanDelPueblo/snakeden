@@ -19,6 +19,8 @@ export type Session = {
 export class Sessions {
   private readonly attributes: string;
 
+  private ends = new AbortController();
+
   constructor(
     private readonly url: URL,
     /** Undefined for a home den that has never heard from the main one. */
@@ -27,6 +29,16 @@ export class Sessions {
     private readonly shared: () => string | undefined = () => undefined,
   ) {
     this.attributes = `Path=/; HttpOnly; SameSite=Lax${url.protocol === "https:" ? "; Secure" : ""}`;
+  }
+
+  /** Aborts when no session from now is good anymore, although its time isn't over. */
+  get ended(): AbortSignal {
+    return this.ends.signal;
+  }
+
+  endAll(): void {
+    this.ends.abort();
+    this.ends = new AbortController();
   }
 
   /** Whether this den can tell a right password from a wrong one. */
