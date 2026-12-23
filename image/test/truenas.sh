@@ -45,7 +45,7 @@ tn_install() {
   password="$(openssl rand -hex 16)"; tn_password="$password"
   # One connection can be so slow that this takes half an hour.
   if [ ! -f "$WORK/truenas.iso" ]; then
-    sudo apt-get install -q -y --no-install-recommends aria2 > /dev/null
+    [ -x /usr/bin/aria2c ] || sudo apt-get install -q -y --no-install-recommends aria2 > /dev/null
     aria2c --quiet --max-connection-per-server=8 --split=8 --max-tries=5 --dir="$WORK" --out=truenas.iso "$TN_ISO"
   fi
   echo "$TN_SHA256  $WORK/truenas.iso" | sha256sum --check

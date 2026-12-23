@@ -15,11 +15,11 @@ answers="$WORK/answers"; mkdir -p "$answers"
 say() {
   printf '\n=== [%s s] %s\n' "$SECONDS" "$*"
   if [ -n "${GH_TOKEN:-}" ]; then
-    gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f "context=rehearsal-home/$part" -f "description=$(printf "%s s: %.110s" "$SECONDS" "$*")" || true
+    gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f "context=rehearsal-home/$part${NUMBER:-}" -f "description=$(printf "%s s: %.110s" "$SECONDS" "$*")" || true
   fi
 }
 timed() { local name="$1" start=$SECONDS; shift; "$@"; result "$name" "$((SECONDS - start)) seconds"; }
-sudo apt-get install -q -y --no-install-recommends smbclient python3-websocket bind9-dnsutils mtools dosfstools > /dev/null
+sudo apt-get install -q -y --no-install-recommends smbclient python3-websocket bind9-dnsutils mtools dosfstools aria2 > /dev/null
 more_hosts=("$home_mac,$home")
 
 if [ "$part" = back ]; then
@@ -43,9 +43,12 @@ at_cloud
 say "Start the networks"; network
 say "Start the pretended internet and the phone"; start_world
 write_repo; add_home_to_repo
+# Both at once saves ten minutes.
+(at_home; make_home; tn_stop) > "$WORK/make-home.txt" 2>&1 & preparing=$!
 make_cloud
-at_home; make_home
-tn_stop
+say "Wait for TrueNAS"
+wait "$preparing" || { cat "$WORK/make-home.txt"; fail "The server at home cannot be prepared"; }
+cat "$WORK/make-home.txt"
 for file in boot ignis terra1 terra2; do cp --sparse=always "$WORK/$file.raw" "$WORK/$file-before.raw"; done
 cp "$WORK/home.vars" "$WORK/home-before.vars"
 df -h /
