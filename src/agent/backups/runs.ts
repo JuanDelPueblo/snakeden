@@ -1,17 +1,22 @@
 import type { BackupTarget, Keep } from "../../config/backup.ts";
 import { shorten } from "../store.ts";
-import { HelperProblem, type Step } from "../system.ts";
+import { AgentProblem, type Step } from "../system.ts";
 import type { Freezer } from "./frozen.ts";
-import type { Gate } from "./gate.ts";
 import { dataFolder, isSame, manifestFile, nameOf, tagOf } from "./layout.ts";
 import { type OpenRepository, removeHalfWritten } from "./repositories.ts";
-import { type Backup, type Restic, TargetProblem } from "./restic.ts";
+import {
+  type Backup,
+  byAge,
+  isFromFuture,
+  ownDiskFull,
+  type Restic,
+  TargetProblem,
+} from "./restic.ts";
 import { isOld, partsFor } from "./schedule.ts";
 import type { BackupState, TargetState } from "./state.ts";
 import { BackupProblem, type BackupResult, type Item } from "./types.ts";
 
 const week = 7 * 24 * 3_600_000;
-const day = 24 * 3_600_000;
 
 type RunOptions = {
   target: BackupTarget;
@@ -21,7 +26,6 @@ type RunOptions = {
   open: (signal: AbortSignal) => Promise<OpenRepository>;
   freezer: Freezer;
   state: BackupState;
-  gate: Gate;
   signal: AbortSignal;
   /** Set when it was ended early. */
   stopped: () => Stopped | undefined;
@@ -50,17 +54,13 @@ export async function runBackup(options: RunOptions): Promise<BackupResult> {
     const opened = await options.open(signal);
     try {
       const { restic } = opened;
-      const known = await options.gate.share(async () => {
-        const known = await restic.backups();
-        await saveAll(options, restic, known, items, saved);
-        return known;
-      });
-      await options.gate.alone(async () => {
-        await confirm(options, restic);
-        // A kill must not hide what is good, except on a disk, which can still lose it.
-        if (target.kind !== "disk") rememberGood(state, name, saved);
-        await lookAfter(options, opened, known, notes);
-      });
+      await restic.unlock();
+      const known = await restic.backups();
+      await saveAll(options, restic, known, items, saved);
+      await confirm(options, restic);
+      // A kill must not hide what is good, except on a disk, which can still lose it.
+      if (target.kind !== "disk") rememberGood(state, name, saved);
+      await lookAfter(options, opened, known, notes);
     } finally {
       // Only then is everything on a disk that somebody is about to take away.
       await opened.close();
@@ -129,14 +129,14 @@ async function saveAll(
       if (!saved) return;
       const { at, ...result } = saved;
       results.push(result);
-      const { bytes = 0, problem } = result;
-      if (!problem) good.push({ item, at, bytes });
+      const { bytes = 0, problem, note } = result;
+      if (!problem) good.push({ item, at, bytes, ...(note && { note }) });
     } catch (error) {
       if (error instanceof TargetProblem && error.kind !== "other") {
         if (error.kind !== "full" || hasMadeSpace) throw error;
         hasMadeSpace = true;
         step("Making space");
-        await makeSpace(target.keep, restic, known, items);
+        if (!(await makeSpace(target.keep, restic, known, items))) throw error;
         await save(item, isLast);
         return;
       }
@@ -162,7 +162,7 @@ async function saveOne(
     // It was removed in the meantime.
     if (!frozen) return undefined;
     const { folder, manifest } = frozen;
-    const last = known.find(
+    const last = byAge(known).find(
       (one) => isSame(one.item, item) && !one.isIncomplete,
     );
     const saved = await restic.backUp(
@@ -182,6 +182,8 @@ async function saveOne(
       problem = `Some files couldn't be read. ${text}`;
     } else if (files !== wanted) {
       problem = `There are ${wanted} files, but ${files} were saved.`;
+    } else {
+      ({ problem } = frozen);
     }
     const backup = problem ? await restic.markIncomplete(saved.id) : saved.id;
     known.unshift({
@@ -250,11 +252,11 @@ async function lookAfter(
   const { name, keep } = target;
   const now = new Date();
   try {
-    const clock = clockProblem(known, now, name);
-    state.updateTarget(name, { clock });
+    const future = known.filter(isFromFuture).map(({ id }) => id);
+    state.updateTarget(name, { future: future.slice(0, 1000) });
     const { prunedAt, checkedAt, checkedPart = 0 } = state.target(name);
     // With a wrong clock, the newest backups could look like the oldest.
-    if (!clock && isOld(prunedAt, now, week)) {
+    if (future.length === 0 && isOld(prunedAt, now, week)) {
       step("Removing old backups");
       if (folder) removeHalfWritten(folder);
       await restic.forget(tagsIn(known), keep);
@@ -292,34 +294,29 @@ async function lookAfter(
 
 class DamageFound extends BackupProblem {}
 
-/** Drops what is too old before its time, because nothing new fits. */
+/** Drops what is too old before its time, because nothing new fits. False while somebody restores. */
 async function makeSpace(
   keep: Keep,
   restic: Restic,
   known: Backup[],
   items: Item[],
-): Promise<void> {
+): Promise<boolean> {
   const tags = tagsIn(known).filter((tag) =>
     items.some((item) => tagOf(item) === tag),
   );
-  if (!clockProblem(known, new Date(), "")) await restic.forget(tags, keep);
-  await restic.prune({ isFull: true });
+  try {
+    if (!known.some(isFromFuture)) await restic.forget(tags, keep);
+    await restic.prune({ isFull: true });
+    return true;
+  } catch (error) {
+    if (error instanceof TargetProblem && error.kind === "locked") return false;
+    throw error;
+  }
 }
 
 const tagsIn = (known: Backup[]) => [
   ...new Set(known.map(({ item }) => tagOf(item))),
 ];
-
-function clockProblem(
-  known: Backup[],
-  now: Date,
-  name: string,
-): string | undefined {
-  const newest = Math.max(0, ...known.map(({ at }) => Date.parse(at)));
-  if (newest < now.getTime() + day) return undefined;
-  const date = new Date(newest).toISOString().slice(0, 10);
-  return `A backup in "${name}" is from ${date}, which is in the future. Check the date of this machine. Until then, old backups stay.`;
-}
 
 function explain(error: unknown, { stopped }: RunOptions): string {
   const why = stopped();
@@ -332,10 +329,10 @@ function explain(error: unknown, { stopped }: RunOptions): string {
 
 /** The message for a person. Everything else is for the log. */
 export function errorText(error: unknown): string {
-  if (error instanceof HelperProblem) return error.message;
+  if (error instanceof AgentProblem) return error.message;
   console.error("A backup went wrong:", error);
   const { message } = error as Partial<Error>;
   return message && /no space left|ENOSPC/i.test(message)
-    ? "The disk of this machine is full. Free some space, and try again."
+    ? ownDiskFull
     : "Something unexpected went wrong. The log of the agent says more.";
 }

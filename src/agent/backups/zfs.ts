@@ -100,17 +100,6 @@ export class Zfs {
     return value === "-" || value === "" ? undefined : value;
   }
 
-  async set(dataset: string, properties: Record<string, string>) {
-    const list = Object.entries(properties).map(
-      ([key, one]) => `${key}=${one}`,
-    );
-    await this.must(["zfs", "set", ...list, dataset]);
-  }
-
-  async rename(from: string, to: string): Promise<void> {
-    await this.must(["zfs", "rename", from, to]);
-  }
-
   async createParents(dataset: string): Promise<void> {
     await this.must([
       ...["zfs", "create", "-p", "-o", "canmount=off", dataset],
@@ -118,8 +107,8 @@ export class Zfs {
   }
 
   /**
-   * Copies a snapshot to another pool, or only what is new since a mark that both sides have. When it's
-   * interrupted, what has arrived stays, and `resume` goes on. It never changes what is there already.
+   * Copies a snapshot to another pool, or only what is new since a mark that both sides have. It never
+   * changes what is there already, and what is interrupted leaves nothing.
    */
   async send(
     options: {
@@ -140,7 +129,7 @@ export class Zfs {
       // Large blocks and compressed data go over as they are.
       ["zfs", "send", "-L", "-c", "-e", ...from, `${dataset}@${snapshot}`],
       [
-        ...["zfs", "receive", "-s", "-u"],
+        ...["zfs", "receive", "-u"],
         ...Object.entries(properties).flatMap(([name, value]) => [
           "-o",
           `${name}=${value}`,
@@ -149,19 +138,6 @@ export class Zfs {
       ],
       signal,
     );
-  }
-
-  async resume(token: string, to: string, signal?: AbortSignal) {
-    await this.pipe(
-      ["zfs", "send", "-t", token],
-      ["zfs", "receive", "-s", "-u", to],
-      signal,
-    );
-  }
-
-  /** Throws away what has arrived of an interrupted copy. */
-  async forgetPartial(to: string): Promise<void> {
-    await this.must(["zfs", "receive", "-A", to]);
   }
 
   private async pipe(from: string[], to: string[], signal?: AbortSignal) {

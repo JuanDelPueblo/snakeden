@@ -79,23 +79,17 @@ Put `backup.env` next to `machine.toml`:
 BACKUP_PASSWORD=...
 ```
 
-Choose a long password, and save it in your password manager before the first backup. A target of the kind `rest` also takes `BACKUP_REST_USER` and `BACKUP_REST_PASSWORD`. Encrypt the file with `sops encrypt --in-place home/backup.env`. A rule in `.sops.yaml` has to fit `home/backup.env` and `home/backup/rclone.conf`, for example with this path:
-
-```yaml
-creation_rules:
-  - path_regex: ^home/(backup\.env|backup/rclone\.conf|([^/]+/)?secrets(\.env|/[^/]+))$
-    age: age1... # the public key of the machine
-```
+Choose a long password, and save it in your password manager before the first backup. A target of the kind `rest` also takes `BACKUP_REST_USER` and `BACKUP_REST_PASSWORD`. Encrypt the file with `sops encrypt --in-place home/backup.env`. The rule for the machine in `.sops.yaml` has to fit this file too, as the one in [The config repo](config-repo.md#a-small-example) does.
 
 If you change the password later, the machine can't open its backups any more, and says so. Put the old one back, or add the new one on the machine with `restic key add`.
 
 ## Google Drive
 
-rclone does the work for Google Drive, and for every other service that it knows.
+rclone does the work for Google Drive. The machine also takes remotes of the types `dropbox`, `onedrive`, `box`, `pcloud`, `b2`, `s3`, `webdav` and `sftp`. It refuses others, and settings that could start a program or read files of the machine, because rclone runs as root.
 
 1. Create an OAuth client of your own in the Google Cloud console, and publish it. The one that all users of rclone share is slow, and the sign-in of an unpublished client ends after a week. The scope `drive.file` is enough. rclone then only sees what it has made itself.
 2. Sign in, as below. The result is a file `rclone.conf` with a section such as `[drive]`. This name is the part before the colon in `path`.
-3. Save the file as `home/backup/rclone.conf` and encrypt it as a whole: `sops encrypt --input-type binary --in-place home/backup/rclone.conf`.
+3. Save the file as `home/backup/rclone.conf` and encrypt it as a whole: `sops encrypt --input-type binary --output-type binary --in-place home/backup/rclone.conf`.
 
 ### Sign in
 
@@ -103,7 +97,7 @@ Run `rclone config` on a computer with a browser, choose a new remote of the typ
 
 <!-- Replace this section if you sign in another way. -->
 
-The service can give rclone a new sign-in from time to time. The machine keeps that one in `/var/lib/snakeden/backup/rclone.conf` and goes on with it. The file in Git is only the beginning. When you replace the file in Git, the machine begins with the new one.
+The service can give rclone a new sign-in from time to time. The machine keeps that one in `/var/lib/snakeden/backup/rclone` and goes on with it. The file in Git is only the beginning. When you replace the file in Git, the machine begins with the new one.
 
 SnakeDen sends at most ten requests per second to Google Drive, and deletes old files there for good instead of moving them to the trash.
 
@@ -112,11 +106,11 @@ SnakeDen sends at most ten requests per second to Google Drive, and deletes old 
 A backup of a target takes one thing after the other:
 
 1. It makes a snapshot of the data, which takes a moment. The app goes on to run. Databases handle this like a power failure. While an app is being updated, the backup waits.
-2. It writes down next to the data which version of the app it belongs to, how many files there are, and what is in some of them.
+2. It writes down next to the data which version of the app it belongs to, how many files there are, and how large they are.
 3. restic saves the snapshot. It encrypts everything, and it only reads files that have changed since the last time. Then the snapshot goes away.
 4. At the end it checks that the target has every file that it should have. Only then does the backup count as good.
 
-Once a week, it also removes backups that are too old and reads a part of the data again. After about two months, it has read everything. The first good backup and then one each month is followed by a test: something chosen at random is restored to a place where nobody uses it, compared, and thrown away. When it's too large for the disk of the machine, only some files of it are.
+Once a week, it also removes backups that are too old and reads a part of the data again. After about two months, it has read everything. The first good backup and then one each month is followed by a test: something chosen at random is restored to a place where nobody uses it, compared, and thrown away. When it's too large for the disk of the machine, only 20 files of it are.
 
 If a backup fails, the next try comes after ten minutes, then after an hour, then every six hours or at the next scheduled time. SnakeDen raises an alert when it fails twice in a row, when the last good backup is older than two intervals, when a test or a check finds something wrong, and when a disk stays away for too long.
 
@@ -128,7 +122,9 @@ Prepare the disk once with a file system that Linux can read, for example `mkfs.
 
 ### Disks of VMs
 
-ZFS itself copies these to another pool, and only the blocks that have changed. On the first pool, a bookmark remembers what the copy has. If the connection between both is lost, the old copy stays next to a new one, as `<name>-before-<time>`. Delete it with `zfs destroy -r` when you don't need it.
+ZFS itself copies these to another pool, and only the blocks that have changed. On the first pool, a bookmark remembers what the copy has. A copy that is interrupted begins again the next time.
+
+Nothing else may change the copy or make snapshots of it, because then nothing new fits to it. SnakeDen says which snapshot is in the way. It never renames or deletes a copy by itself.
 
 To use a copy, stop the VM, and send the copy back under a new name:
 
@@ -143,17 +139,22 @@ Then write the new name into `disk` of the VM in `machine.toml`.
 
 Nothing that you restore replaces something without a way back:
 
-- **A file or a folder** comes back next to where it was, as `<name>.restored-<date>`. If its folder is gone, it lands in the last one on the way that is still there.
-- **An app** stops, gets a snapshot, and starts with the old data. If it doesn't work with that, everything goes back to the state before. You can also undo a restore that worked. The version of the app stays the one of now.
+- **A file or a folder** comes back next to where it was, as `<name>.restored-<date>`. If its folder is gone, it lands in the last one on the way that is still there. Files that were one file with several names are separate files afterwards.
+- **An app** stops, gets a snapshot, and starts with the old data. If it doesn't work with that, everything goes back to the state before. You can also undo a restore that worked. You choose whether it runs the version of now or the one that has written the data.
 - **A whole machine** gets the newest backup of each app that the config repo has for it. Apps that run already stay as they are, so you can start it again after an interruption. Apps without a backup are only named.
+- **A backup that misses something**, because files couldn't be read or a repair has taken them out, comes back only when you agree to what SnakeDen says about it.
 
 Folders of pools aren't part of the last one. Restore them one by one.
+
+## When the date was wrong
+
+A backup that was made with a wrong date can seem to be from the future. SnakeDen prefers all others to it and shows an alert. Check the date of the machine. If it's right, delete those backups. Until then, SnakeDen removes no old backups, because the newest could look like the oldest.
 
 ## When a target is damaged
 
 A disk that fails or a file that somebody deleted can damage old backups. New backups refer to files that are there already, so they can't be trusted either, and SnakeDen doesn't count them as good until the target is repaired.
 
-First look for the cause, such as a disk with errors. If something was only missing for a while, put it back and check the target again. Otherwise let SnakeDen repair it: it reads everything, takes out what is damaged, and backs up again. Old backups lose the files that were damaged. All others stay.
+First look for the cause, such as a disk with errors. If something was only missing for a while, put it back and check the target again. Otherwise let SnakeDen repair it: it reads everything, takes out what is damaged, and backs up again. What is still on the machine also comes back into the old backups. Files that are only in old backups lose the damaged part.
 
 If the backups are gone altogether, SnakeDen doesn't make new ones in the same place without a word. Give the target a new name when you want to begin anew.
 

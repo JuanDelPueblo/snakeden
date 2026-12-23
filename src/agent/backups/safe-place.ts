@@ -5,6 +5,17 @@ import {
   openSync,
   readlinkSync,
 } from "node:fs";
+import {
+  copyFile,
+  lchown,
+  lstat,
+  lutimes,
+  mkdir,
+  open,
+  readdir,
+  readlink,
+  symlink,
+} from "node:fs/promises";
 import { join } from "node:path";
 
 /** An open folder. Its path here leads to it, wherever it's moved in the meantime. */
@@ -68,3 +79,50 @@ function shortenName(name: string): string {
   while (Buffer.byteLength(short) > 200) short = short.slice(0, -1);
   return short.toWellFormed();
 }
+
+/**
+ * Copies a file or a folder that only root can reach into an open folder that others can write to. Each
+ * step begins at an open folder and makes something new, so a link that somebody puts there in this moment
+ * leads nowhere. Names are bytes, because not all of them are text.
+ */
+export async function copyInto(
+  from: string | Buffer,
+  folder: Pick<OpenFolder, "path">,
+  name: string | Buffer,
+): Promise<void> {
+  const to = joined(folder.path, name);
+  const stat = await lstat(from);
+  const { uid, gid, atime, mtime } = stat;
+  if (stat.isSymbolicLink()) {
+    await symlink(await readlink(from, { encoding: "buffer" }), to);
+    await lchown(to, uid, gid);
+    await lutimes(to, atime, mtime);
+    return;
+  }
+  // What else there is, such as a pipe, a program makes by itself.
+  if (!stat.isFile() && !stat.isDirectory()) return;
+  if (stat.isFile()) {
+    // On btrfs, this takes no space.
+    const { COPYFILE_EXCL, COPYFILE_FICLONE } = constants;
+    await copyFile(from, to, COPYFILE_EXCL | COPYFILE_FICLONE);
+  } else {
+    await mkdir(to, { mode: 0o700 });
+  }
+  const kind = stat.isFile() ? constants.O_NONBLOCK : constants.O_DIRECTORY;
+  const made = await open(to, constants.O_RDONLY | constants.O_NOFOLLOW | kind);
+  try {
+    if (stat.isDirectory()) {
+      for (const one of await readdir(from, { encoding: "buffer" })) {
+        await copyInto(joined(from, one), { path: pathOf(made.fd) }, one);
+      }
+    }
+    await made.chown(uid, gid);
+    await made.chmod(stat.mode & 0o7777);
+    await made.utimes(atime, mtime);
+  } finally {
+    await made.close();
+  }
+}
+
+const joined = (folder: string | Buffer, name: string | Buffer) =>
+  Buffer.concat([Buffer.from(folder), Buffer.from("/"), Buffer.from(name)]);

@@ -146,6 +146,12 @@ export function alertsFor(
       text: `A test of the backups in "${name}" went wrong. ${state.test.message}`,
     });
   }
-  if (state.clock) alerts.push({ kind: "clock", text: state.clock });
+  const { future: backups = [] } = state;
+  if (backups.length > 0) {
+    alerts.push({
+      ...{ kind: "clock", backups },
+      text: `Backups in "${name}" are dated in the future, because a clock was wrong when they were made, or this one is wrong now. Check the date of this machine. If it's right, delete those backups. Until then, no old ones are removed.`,
+    });
+  }
   return alerts;
 }

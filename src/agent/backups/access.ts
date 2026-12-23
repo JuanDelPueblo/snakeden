@@ -8,7 +8,7 @@ import {
   type BackupSecrets,
   hider,
   placeRcloneConfig,
-  remoteIn,
+  readRemote,
 } from "./secrets.ts";
 
 /** An open way to a target. */
@@ -36,10 +36,12 @@ export async function openWay(
 ): Promise<Way> {
   const { layout, machine, disks, isMounted } = options;
   mkdirSync(layout.temporary, { recursive: true, mode: 0o700 });
+  const [remote = ""] = target.kind === "rclone" ? target.path.split(":") : [];
+  const { config: known } = layout.rclone(remote);
   const configs = [
     secrets.rclone ?? "",
     // What rclone has got since then is as secret.
-    existsSync(layout.rclone) ? readFileSync(layout.rclone, "utf8") : "",
+    existsSync(known) ? readFileSync(known, "utf8") : "",
   ];
   const { name, uploadLimit } = target;
   const access = {
@@ -107,9 +109,8 @@ export async function openWay(
       `"${name}" needs the file backup/rclone.conf next to machine.toml. Sign in with rclone, and save it there.`,
     );
   }
-  const config = placeRcloneConfig(secrets.rclone, layout);
-  const [remote = ""] = target.path.split(":");
-  const type = remoteIn(secrets.rclone, remote).get("type");
+  const { type, text } = readRemote(secrets.rclone, remote);
+  const config = placeRcloneConfig(remote, text, layout);
   const environment = {
     ...access.environment,
     RCLONE_CONFIG: config,

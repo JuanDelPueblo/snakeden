@@ -17,9 +17,11 @@ export const backupLayoutOf = (root: string) => {
     frozen: join(top, "frozen"),
     /** What is being restored. It's on the same disk as the data of the apps. */
     restored: join(top, "restored"),
-    rclone: join(top, "rclone.conf"),
-    /** Names the file in Git that the one of rclone began with. */
-    rcloneStart: join(top, "rclone.start"),
+    /** Of each remote, and what names the text in Git that it began with. */
+    rclone: (remote: string) => ({
+      config: join(top, "rclone", `${shortHash(remote)}.conf`),
+      start: join(top, "rclone", `${shortHash(remote)}.start`),
+    }),
   };
 };
 export type BackupLayout = ReturnType<typeof backupLayoutOf>;

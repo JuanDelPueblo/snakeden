@@ -1,4 +1,6 @@
+import { statfsSync } from "node:fs";
 import { totalmem } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Run } from "../run.ts";
 import { shorten } from "../store.ts";
 import { itemOf } from "./layout.ts";
@@ -41,6 +43,7 @@ export class TargetProblem extends BackupProblem {
   }
 }
 
+type Progress = (part: number) => void;
 type Message = Record<string, unknown> & { message_type?: string };
 type Answer = {
   code: number;
@@ -54,9 +57,13 @@ type CallOptions = {
   folder?: string;
   timeoutMs?: number;
   /** How far it is, from 0 to 1. */
-  onProgress?: (part: number) => void;
+  onProgress?: Progress;
   /** Codes that aren't errors. */
   allowed?: number[];
+  /** How long to wait until nobody else uses the repository in a way that doesn't go with this. */
+  patienceMs?: number;
+  /** Gets the files that it lists, one by one, because there can be millions. */
+  onNode?: (node: Message) => void;
 };
 
 export type Backup = {
@@ -84,8 +91,14 @@ const hours = 60 * minutes;
 /** Without any progress for this long, nothing will come any more. */
 const stallMs = 3 * hours;
 const longestRunMs = 20 * 24 * hours;
+/** After half an hour, restic takes a lock for old when nobody has renewed it. */
+const patienceMs = 35 * minutes;
+/** Restic can stand still for ever when a disk is full, instead of ending. */
+const fullMs = minutes;
 /** On a backup that has files missing. It's another group for `forget`, so it never replaces a whole one. */
 const incompleteTag = "incomplete";
+/** Clocks differ a little. */
+const futureMs = hours;
 
 export class Restic {
   private readonly run: Run;
@@ -93,6 +106,7 @@ export class Restic {
   private readonly machine: string;
   private readonly signal: AbortSignal | undefined;
   private readonly hostname: string;
+  private readonly onWait: () => void;
 
   constructor(options: {
     run: Run;
@@ -102,12 +116,15 @@ export class Restic {
     /** The one that restic itself writes into its locks. */
     hostname: string;
     signal?: AbortSignal;
+    /** Called when something else has to end first. */
+    onWait?: () => void;
   }) {
     this.run = options.run;
     this.access = options.access;
     this.machine = options.machine;
     this.hostname = options.hostname;
     this.signal = options.signal;
+    this.onWait = options.onWait ?? (() => {});
   }
 
   /** The id of the repository. A problem of the kind "missing" when nothing is there. */
@@ -125,6 +142,11 @@ export class Restic {
     return typeof id === "string" ? id : await this.id();
   }
 
+  /** Removes the locks of programs that are gone, but never one that is in use. */
+  async unlock(): Promise<void> {
+    await this.once(["unlock"], { timeoutMs: 20 * minutes });
+  }
+
   /** Newest first. */
   async backups(): Promise<Backup[]> {
     const { out } = await this.call(["snapshots", "--no-lock"], {
@@ -139,7 +161,7 @@ export class Restic {
     names: string[],
     tag: string,
     parent: string | undefined,
-    onProgress: (part: number) => void,
+    onProgress: Progress,
   ): Promise<Saved> {
     const { messages, code } = await this.call(
       [
@@ -190,11 +212,12 @@ export class Restic {
    */
   async check(
     part?: { number: number; of: number },
-    onProgress?: (part: number) => void,
+    onProgress?: Progress,
   ): Promise<string | undefined> {
     const { messages, code } = await this.call(
       [
-        "check",
+        // It only reads, so nobody has to wait for it, not even a restore.
+        ...["check", "--no-lock"],
         // It would otherwise get everything about the files anew each time.
         ...(part
           ? [`--read-data-subset=${part.number}/${part.of}`]
@@ -224,19 +247,28 @@ export class Restic {
         ...tags.flatMap((tag) => ["--tag", tag]),
         ...amounts.flatMap(([name, amount]) => [`--keep-${name}`, `${amount}`]),
       ],
-      { timeoutMs: 6 * hours },
+      { timeoutMs: 6 * hours, patienceMs: minutes },
     );
+  }
+
+  /** Deletes some backups, whatever their age is. */
+  async remove(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await this.call(["forget", ...ids.map(requireId)], {
+      ...{ timeoutMs: 6 * hours, patienceMs: minutes },
+    });
   }
 
   /** Deletes data that no backup needs. It can be interrupted at any moment. */
   async prune(options: { isFull?: boolean } = {}): Promise<void> {
-    await this.call([
-      "prune",
-      ...["--max-unused", "10%"],
+    const command = [
+      ...["prune", "--max-unused", "10%"],
       // To put half empty files together takes space first.
       ...(options.isFull ? ["--max-repack-size", "0"] : []),
       ...this.packing(),
-    ]);
+    ];
+    // While somebody restores, there is no hurry.
+    await this.call(command, { patienceMs: minutes });
   }
 
   /** How much space everything takes there. */
@@ -267,17 +299,16 @@ export class Restic {
     return messages.filter((one) => one.message_type === "node");
   }
 
-  /** How many bytes a restore would write. */
-  async sizeOf(backup: string, paths: string[]): Promise<number> {
-    const { messages } = await this.call(
-      [
-        ...["restore", "--dry-run", requireId(backup)],
-        ...["--target", "/nonexistent", ...included(paths)],
-      ],
-      { timeoutMs: 6 * hours },
+  /** Tells everything that is in a part of a backup, one after the other. */
+  async walk(
+    backup: string,
+    top: string,
+    onNode: (node: Message) => void,
+  ): Promise<void> {
+    await this.call(
+      ["ls", "--no-lock", "--recursive", requireId(backup), top],
+      { timeoutMs: 24 * hours, onNode },
     );
-    const summary = messages.find((one) => one.message_type === "summary");
-    return Number(summary?.total_bytes ?? 0);
   }
 
   /** Writes some paths of a backup into a folder and reads them again to be sure. */
@@ -287,14 +318,15 @@ export class Restic {
     top: string,
     paths: string[],
     to: string,
-    onProgress?: (part: number) => void,
+    onProgress?: Progress,
   ): Promise<{ files: number }> {
     const { messages } = await this.call(
       [
         ...["restore", `${requireId(backup)}:${top}`, "--target", to],
-        ...["--verify", ...included(paths)],
+        // Files with holes, such as databases, don't grow to their full size.
+        ...["--verify", "--sparse", ...included(paths)],
       ],
-      onProgress && { onProgress },
+      { patienceMs: 3 * hours, ...(onProgress && { onProgress }) },
     );
     const problems = errorsIn(messages);
     if (problems.length > 0) throw this.problem(1, problems.join(" "));
@@ -302,23 +334,35 @@ export class Restic {
     return { files: Number(summary?.files_restored ?? 0) };
   }
 
-  /** Takes out what can't be read any more, so that the next backup brings it again. */
-  async repair(): Promise<void> {
+  /** Takes out what can't be read any more. The next backup brings back what is still there. */
+  async removeDamaged(): Promise<void> {
     await this.call(["repair", "index"]);
     // What is damaged inside is only found by reading it.
     const { messages } = await this.call(["check", "--read-data"], {
       allowed: [0, 1],
     });
     const summary = messages.find((one) => one.message_type === "summary");
-    const broken = summary?.broken_packs;
-    if (Array.isArray(broken) && broken.length > 0) {
-      const ids = broken.filter((one) => /^[\da-f]{64}$/.test(String(one)));
-      // It puts a copy of them where it runs, which nobody would ever look at.
-      await this.call(["repair", "packs", ...ids.map(String)], {
+    const broken = Array.isArray(summary?.broken_packs)
+      ? summary.broken_packs.map(String)
+      : [];
+    const ids = broken.filter((one) => /^[\da-f]{64}$/.test(one));
+    // A command can't be of any length.
+    for (let i = 0; i < ids.length; i += 1000) {
+      await this.call(["repair", "packs", ...ids.slice(i, i + 1000)], {
+        // It puts a copy of them where it runs, which nobody would ever look at.
         folder: this.access.environment.TMPDIR ?? "/tmp",
       });
     }
+  }
+
+  /** Makes backups usable again that miss something, as far as that goes. */
+  async repairBackups(): Promise<void> {
+    const before = new Set((await this.backups()).map(({ id }) => id));
     await this.call(["repair", "snapshots", "--forget"]);
+    // Those from which it has taken something are new ones.
+    for (const { id, isIncomplete } of await this.backups()) {
+      if (!before.has(id) && !isIncomplete) await this.markIncomplete(id);
+    }
   }
 
   /** Large files are faster to delete and to list over a network. */
@@ -330,11 +374,39 @@ export class Restic {
     command: string[],
     options: CallOptions = {},
   ): Promise<Answer> {
-    const answer = await this.once(command, options);
-    if (answer.code !== 11) return this.judge(answer, options);
-    await this.clearLocks();
-    return this.judge(await this.once(command, options), options);
+    const deadline = performance.now() + (options.patienceMs ?? patienceMs);
+    for (;;) {
+      const answer = await this.once(command, options);
+      if (answer.code !== 11) return this.judge(answer, options);
+      const text = answer.error + answer.out;
+      const [, host] = / on (\S+) by /.exec(text) ?? [];
+      const { name } = this.access;
+      if (host && host !== this.hostname) {
+        throw new TargetProblem(
+          "locked",
+          `The computer "${shorten(host, 60)}" uses the backups in "${name}" at the moment. It works again when that is done, or half an hour after that computer has gone.`,
+        );
+      }
+      await this.unlock();
+      if (performance.now() > deadline) {
+        const words = `Something else uses "${name}". Try again when it's done.`;
+        throw new TargetProblem("locked", words);
+      }
+      this.onWait();
+      await this.pause(2_000);
+    }
   }
+
+  private async pause(ms: number): Promise<void> {
+    try {
+      await sleep(ms, undefined, this.signal && { signal: this.signal });
+    } catch {
+      throw this.stopped();
+    }
+  }
+
+  private stopped = () =>
+    new TargetProblem("stopped", "It was stopped before it was done.");
 
   private judge(answer: Answer, { allowed = [0] }: CallOptions): Answer {
     const { code, messages, error } = answer;
@@ -352,16 +424,21 @@ export class Restic {
 
   private async once(
     command: string[],
-    { folder, timeoutMs = longestRunMs, onProgress }: CallOptions,
+    { folder, timeoutMs = longestRunMs, onProgress, onNode }: CallOptions,
   ): Promise<Answer> {
     const messages: Message[] = [];
     const stalled = new AbortController();
     let last = "";
-    let lastMove = Date.now();
+    // Somebody can set the clock at any time.
+    let lastMove = performance.now();
+    let full: { at: number; line: string } | undefined;
     const watching = setInterval(() => {
-      if (Date.now() - lastMove > stallMs) stalled.abort();
-    }, minutes);
+      const now = performance.now();
+      if (now - lastMove > stallMs || (full && now - full.at > fullMs))
+        stalled.abort();
+    }, 5_000);
     const onLine = (line: string) => {
+      if (isFull(line)) full ??= { at: performance.now(), line };
       if (!line.startsWith("{")) return;
       let message: Message;
       try {
@@ -370,14 +447,15 @@ export class Restic {
         return;
       }
       if (message.message_type !== "status") {
-        lastMove = Date.now();
-        messages.push(message);
+        lastMove = performance.now();
+        if (onNode && message.message_type === "node") onNode(message);
+        else messages.push(message);
         return;
       }
       const { bytes_done, files_done, bytes_restored, files_restored } =
         message;
       const now = [bytes_done, files_done, bytes_restored, files_restored];
-      if (now.join() !== last) lastMove = Date.now();
+      if (now.join() !== last) lastMove = performance.now();
       last = now.join();
       if (typeof message.percent_done === "number") {
         onProgress?.(message.percent_done);
@@ -424,12 +502,8 @@ export class Restic {
       return { ...answer, messages };
     } catch (error) {
       if (error instanceof TargetProblem) throw error;
-      if (this.signal?.aborted) {
-        throw new TargetProblem(
-          "stopped",
-          "It was stopped before it was done.",
-        );
-      }
+      if (this.signal?.aborted) throw this.stopped();
+      if (stalled.signal.aborted && full) throw this.problem(1, full.line);
       if (stalled.signal.aborted || /took longer/.test(String(error))) {
         throw new TargetProblem(
           "unreachable",
@@ -442,39 +516,35 @@ export class Restic {
     }
   }
 
-  /**
-   * A program that was killed leaves its lock behind. Nobody else backs up to this place, and nothing of
-   * this process is in the way, so a lock with the name of this machine is always an old one.
-   */
-  private async clearLocks(): Promise<void> {
-    const quick = { timeoutMs: 20 * minutes };
-    // Removes those that are old, or whose program on this machine is gone.
-    await this.once(["unlock"], quick);
-    const { out } = await this.once(["list", "locks", "--no-lock"], quick);
-    const ids = out.split("\n").filter((line) => /^[\da-f]{64}$/.test(line));
-    for (const id of ids) {
-      const lock = await this.once(["cat", "lock", id, "--no-lock"], quick);
-      let host: unknown;
-      try {
-        ({ hostname: host } = JSON.parse(lock.out) as { hostname?: unknown });
-      } catch {
-        // It has just gone away, or it was half written.
-        continue;
-      }
-      if (host === this.hostname) continue;
-      throw new TargetProblem(
-        "locked",
-        `The computer "${shorten(String(host), 60)}" uses the backups in "${this.access.name}" at the moment. It works again when that is done, or half an hour after that computer has gone.`,
-      );
-    }
-    if (ids.length > 0) await this.once(["unlock", "--remove-all"], quick);
-  }
-
   private problem(code: number, text: string): TargetProblem {
-    const { name, hide } = this.access;
+    const { name, hide, environment } = this.access;
     const { kind, words } = explain(code, text, name);
+    const { TMPDIR: own } = environment;
+    if (kind === "full" && own && isOwnDiskFull(text, own)) {
+      return new TargetProblem("other", ownDiskFull);
+    }
     const detail = shorten(hide(text).replace(/\s+/g, " ").trim(), 500);
     return new TargetProblem(kind, words ?? `restic says: ${detail}`);
+  }
+}
+
+/** Not the limit of requests, which a service also calls a quota. */
+const isFull = (text: string) =>
+  /no space left|storage ?quota|insufficient storage|disk quota exceeded/i.test(
+    text,
+  );
+
+export const ownDiskFull =
+  "The disk of this machine is full. Free some space, and try again.";
+
+/** Restic puts its files together on this machine before it sends them. */
+function isOwnDiskFull(text: string, folder: string): boolean {
+  if (text.includes(folder)) return true;
+  try {
+    const { bavail, bsize } = statfsSync(folder);
+    return bavail * bsize < 100 * mib;
+  } catch {
+    return false;
   }
 }
 
@@ -493,23 +563,13 @@ export function explain(
       words: `The password in backup.env doesn't open the backups in "${name}". Put the one back that they were made with.`,
     };
   }
-  if (code === 11) {
-    return {
-      kind: "locked",
-      words: `Something else uses "${name}". Try again.`,
-    };
-  }
   if (/already contains keys|already initialized/i.test(text)) {
     return {
       kind: "half-made",
-      words: `The place for the backups in "${name}" has only a part of what belongs there. Choose an empty folder, or put the missing files back.`,
+      words: `The place for the backups in "${name}" has only a part of what belongs there. If it never had a backup, the beginning was interrupted. Then empty the folder. Otherwise put the missing files back.`,
     };
   }
-  if (
-    /no space left|quota.{0,20}exceeded|insufficient storage|disk quota/i.test(
-      text,
-    )
-  ) {
+  if (isFull(text)) {
     return {
       kind: "full",
       words: `"${name}" is full. Free some space there, or keep fewer backups.`,
@@ -562,6 +622,16 @@ export function explain(
 export const memoryLimit = (total: number) =>
   `${Math.round(Math.min(Math.max(total / 6, 256 * mib), 2048 * mib) / mib)}MiB`;
 const mib = 1024 * 1024;
+
+/** A date in the future says that a clock was wrong, or that it's wrong now. */
+export const isFromFuture = ({ at }: { at: string }) =>
+  Date.parse(at) > Date.now() + futureMs;
+
+/** Newest first, except that those from the future come last. */
+export const byAge = <T extends { at: string }>(backups: T[]): T[] => [
+  ...backups.filter((one) => !isFromFuture(one)),
+  ...backups.filter(isFromFuture),
+];
 
 const requireId = (id: string) => {
   if (!/^[\da-f]{8,64}$/.test(id))

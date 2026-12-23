@@ -72,34 +72,107 @@ export async function readSecrets(
 }
 
 /**
+ * What rclone.conf may have. Other settings can start programs or read any file of the machine, and rclone
+ * runs as root.
+ */
+const oauth = ["client_id", "client_secret", "token"];
+const allowedSettings: Record<string, string[]> = {
+  drive: [
+    ...[...oauth, "scope", "root_folder_id", "team_drive"],
+    "service_account_credentials",
+  ],
+  dropbox: oauth,
+  onedrive: [...oauth, "region", "drive_id", "drive_type", "tenant"],
+  box: [...oauth, "access_token", "box_sub_type", "root_folder_id"],
+  pcloud: [...oauth, "hostname", "root_folder_id", "username", "password"],
+  b2: ["account", "key"],
+  s3: [
+    ...["provider", "access_key_id", "secret_access_key", "region"],
+    ...["endpoint", "location_constraint", "acl", "storage_class"],
+    ...["force_path_style", "no_check_bucket", "server_side_encryption"],
+  ],
+  webdav: ["url", "vendor", "user", "pass"],
+  sftp: ["host", "port", "user", "pass", "key_pem", "key_file_pass"],
+};
+
+/**
+ * Takes one remote out of rclone.conf and writes it anew, so that rclone reads nothing that wasn't
+ * understood here.
+ */
+export function readRemote(
+  config: string,
+  name: string,
+): { type: string; text: string } {
+  const values = new Map<string, string>();
+  let isHere = false;
+  let isThere = false;
+  for (const line of config.split(/\r?\n/)) {
+    if (!line.trim() || /^\s*[#;]/.test(line)) continue;
+    const [, section] = /^\s*\[(.+)\]\s*$/.exec(line) ?? [];
+    if (section !== undefined) {
+      isHere = section === name;
+      isThere ||= isHere;
+      continue;
+    }
+    if (!isHere) continue;
+    const [, key, value = ""] =
+      /^\s*([\w.-]+)\s*=\s*(.*?)\s*$/.exec(line) ?? [];
+    if (!key) {
+      throw new BackupProblem(
+        `rclone.conf has a line for "${name}" that isn't a setting. Make the file again with rclone.`,
+      );
+    }
+    values.set(key, value);
+  }
+  if (!isThere) {
+    throw new BackupProblem(
+      `rclone.conf doesn't have the remote "${name}". Check the name before the colon in the path of the target.`,
+    );
+  }
+  const type = values.get("type") ?? "";
+  values.delete("type");
+  const allowed = Object.hasOwn(allowedSettings, type)
+    ? allowedSettings[type]!
+    : undefined;
+  if (!allowed) {
+    throw new BackupProblem(
+      `The remote "${name}" in rclone.conf has a type that can't be used here. These can: ${Object.keys(allowedSettings).join(", ")}.`,
+    );
+  }
+  const other = [...values.keys()].find((key) => !allowed.includes(key));
+  if (other) {
+    throw new BackupProblem(
+      `The remote "${name}" in rclone.conf has the setting ${other}, which can't be used here. Remove it. These can be used: ${allowed.join(", ")}.`,
+    );
+  }
+  const lines = [...values].map(([key, value]) => `${key} = ${value}`);
+  return {
+    type,
+    text: [`[${name}]`, `type = ${type}`, ...lines, ""].join("\n"),
+  };
+}
+
+/**
  * The config that rclone uses and writes to, because some services give it a new sign-in from time to time
  * and refuse the old one. The file in Git is only where it began, until somebody puts another one there.
  */
-export function placeRcloneConfig(text: string, layout: BackupLayout): string {
-  const start = shortHash(text);
+export function placeRcloneConfig(
+  remote: string,
+  text: string,
+  layout: BackupLayout,
+): string {
+  const { config, start } = layout.rclone(remote);
+  const hash = shortHash(text);
   const isSameStart =
-    existsSync(layout.rclone) &&
-    existsSync(layout.rcloneStart) &&
-    readFileSync(layout.rcloneStart, "utf8") === start;
+    existsSync(config) &&
+    existsSync(start) &&
+    readFileSync(start, "utf8") === hash;
   if (!isSameStart) {
     // In this order, a kill in between only means that it's done again.
-    writeSafely(layout.rclone, text);
-    writeSafely(layout.rcloneStart, start);
+    writeSafely(config, text);
+    writeSafely(start, hash);
   }
-  return layout.rclone;
-}
-
-/** The settings of one remote, such as `type`. */
-export function remoteIn(config: string, name: string): Map<string, string> {
-  const values = new Map<string, string>();
-  let isHere = false;
-  for (const line of config.split(/\r?\n/)) {
-    const [, section] = /^\s*\[(.+)\]\s*$/.exec(line) ?? [];
-    if (section !== undefined) isHere = section === name;
-    const [, key, value = ""] = /^\s*([\w-]+)\s*=\s*(.*?)\s*$/.exec(line) ?? [];
-    if (isHere && key) values.set(key, value);
-  }
-  return values;
+  return config;
 }
 
 /** Makes texts safe to show: every secret in it becomes dots. */

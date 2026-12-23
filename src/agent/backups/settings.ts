@@ -7,6 +7,7 @@ import { readMachine } from "../../config/machine.ts";
 import type { Layout } from "../apps/layout.ts";
 import type { AppStates } from "../apps/state.ts";
 import type { VmCopy } from "./vm-copies.ts";
+import { errorText } from "./runs.ts";
 import { BackupProblem, type Item } from "./types.ts";
 
 export type Settings = {
@@ -44,32 +45,31 @@ export function requireTarget({ targets }: Settings, name: string) {
   throw new BackupProblem(`machine.toml has no backup target "${name}".`);
 }
 
-/** The apps with data on this machine. */
-export function appsWithData(
-  states: AppStates,
-  layout: Layout,
-): { app: string; name: string; isLeftOut: boolean }[] {
-  return states.names().flatMap((app) => {
-    let deployed;
-    try {
-      ({ deployed } = states.read(app));
-    } catch (error) {
-      // One damaged app must not keep the others from having a backup.
-      console.error(`Couldn't read the state of ${app}:`, error);
-      return [];
-    }
+export type SavedApp = {
+  app: string;
+  name: string;
+  isLeftOut: boolean;
+  /** Why it can't be saved. A backup of it is still tried, and says so. */
+  problem?: string;
+};
+
+/** The apps of this machine, also those whose state or data is damaged. */
+export function appsOf(states: AppStates, layout: Layout): SavedApp[] {
+  return states.names().flatMap((app): SavedApp[] => {
     const { data, folder } = layout.app(app);
-    if (!deployed || !existsSync(data)) return [];
     const file = join(folder, settingsFile);
-    const settings = existsSync(file)
-      ? readAppSettings(readFileSync(file, "utf8"), () => {})
-      : undefined;
-    return [
-      {
-        ...{ app, name: deployed.about.name },
-        isLeftOut: settings?.backup === false,
-      },
-    ];
+    const isLeftOut =
+      existsSync(file) &&
+      !readAppSettings(readFileSync(file, "utf8"), () => {}).backup;
+    try {
+      const { deployed } = states.read(app);
+      if (!deployed) return [];
+      const { name } = deployed.about;
+      const problem = `Its data isn't in ${data}.`;
+      return [{ app, name, isLeftOut, ...(!existsSync(data) && { problem }) }];
+    } catch (error) {
+      return [{ app, name: app, isLeftOut, problem: errorText(error) }];
+    }
   });
 }
 
@@ -77,7 +77,7 @@ export function appsWithData(
 export const itemsFor = (
   target: BackupTarget,
   { folders }: Settings,
-  apps: ReturnType<typeof appsWithData>,
+  apps: SavedApp[],
 ): Item[] => [
   ...apps
     .filter(

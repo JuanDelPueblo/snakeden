@@ -1,23 +1,17 @@
-import { lstatSync } from "node:fs";
-import { join } from "node:path";
 import { list, object, optional, type Shape, text, whole } from "../shape.ts";
 import type { Run } from "../run.ts";
 import { parseItem } from "./state.ts";
 import type { Item } from "./types.ts";
 
-const samples = 20;
-const largestSample = 64 * 1024 * 1024;
-
-/** What is in a folder, counted by somebody else than restic, and a few files by their content. */
+/** What is in a folder. The sizes tell when a repair has taken something out of a file. */
 export type Survey = {
   files: number;
   folders: number;
   others: number;
   bytes: number;
-  sample: { path: string; bytes: number; sha256: string }[];
 };
 
-/** Saved with each backup, so that a restore knows what belongs to it and what it should look like. */
+/** Saved with each backup, so that a restore knows what belongs to it and how much it should be. */
 export type Manifest = {
   machine: string;
   item: Item;
@@ -30,10 +24,11 @@ export type Manifest = {
     folder: string;
     images: { service: string; image: string }[];
   };
-  content: Survey;
+  content: Survey & {
+    /** What it takes on the disk. Files with holes take less than their size. */
+    diskBytes: number;
+  };
 };
-
-const longPath = text(4096);
 
 export const parseManifest: Shape<Manifest> = object({
   machine: text(100),
@@ -52,95 +47,58 @@ export const parseManifest: Shape<Manifest> = object({
     folders: whole(),
     others: whole(),
     bytes: whole(),
-    sample: list(
-      object({ path: longPath, bytes: whole(), sha256: text(64) }),
-      samples,
-    ),
+    diskBytes: whole(),
   }),
 });
 
-/** Looks at everything in a folder that nobody changes at the moment. */
+/** Counts what is in a folder that nobody changes at the moment, by the program `find`. */
 export async function survey(
   run: Run,
   folder: string,
-  options: { signal?: AbortSignal; sample?: number } = {},
-): Promise<Survey> {
+  signal?: AbortSignal,
+): Promise<Manifest["content"] & { problem?: string }> {
   const counts = { files: 0, folders: 0, others: 0, bytes: 0 };
-  const { signal, sample = samples } = options;
-  const chosen: { path: string; bytes: number }[] = [];
-  let seen = 0;
-  const { code, error } = await run(
+  let blocks = 0;
+  const { code } = await run(
     [
       ...["nice", "-n", "19", "find", folder, "-mindepth", "1"],
-      ...["-printf", "%y\\t%s\\t%P\\n"],
+      // Without the names, which can have any sign in them.
+      ...["-printf", "%y %s %b\\n"],
     ],
     {
       timeoutMs: 24 * 3_600_000,
       ...(signal && { signal }),
       onLine: (line) => {
-        const [, kind, size, path = ""] =
-          /^([a-zD])\t(\d+)\t(.*)$/.exec(line) ?? [];
+        const [, kind, size, taken] = /^(\w) (\d+) (\d+)$/.exec(line) ?? [];
         // Restic leaves sockets out, because a program makes them anew.
         if (!kind || kind === "s") return;
+        blocks += Number(taken);
         if (kind === "d") counts.folders++;
         else if (kind !== "f") counts.others++;
         else {
-          const bytes = Number(size);
           counts.files++;
-          counts.bytes += bytes;
-          if (bytes > largestSample) return;
-          // Each one gets the same chance, however many there are.
-          const place = Math.floor(Math.random() * ++seen);
-          if (chosen.length < sample) chosen.push({ path, bytes });
-          else if (place < sample) chosen[place] = { path, bytes };
+          counts.bytes += Number(size);
         }
       },
     },
   );
-  if (code !== 0) throw new Error(`Couldn't look at ${folder}: ${error}`);
-  const known: Survey["sample"] = [];
-  for (const { path, bytes } of chosen) {
-    const sha256 = await hashOf(join(folder, path), bytes);
-    // The name can have signs that can't be shown.
-    if (sha256) known.push({ path, bytes, sha256 });
-  }
-  return { ...counts, sample: known };
-}
-
-/** Undefined when it isn't a file of this size. */
-export async function hashOf(
-  path: string,
-  bytes: number,
-): Promise<string | undefined> {
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (!stat?.isFile() || stat.size !== bytes) return undefined;
-  const hash = new Bun.CryptoHasher("sha256");
-  for await (const part of Bun.file(path).stream()) hash.update(part);
-  return hash.digest("hex");
+  return {
+    ...counts,
+    diskBytes: blocks * 512,
+    ...(code !== 0 && { problem: "Some folders couldn't be read." }),
+  };
 }
 
 /** What differs, in words, or undefined when everything fits. */
-export async function compare(
-  wanted: Survey,
-  folder: string,
-  found: Survey | undefined,
-): Promise<string | undefined> {
-  if (found) {
-    for (const [key, what] of [
-      ["files", "files"],
-      ["folders", "folders"],
-      ["others", "links and other entries"],
-      ["bytes", "bytes"],
-    ] as const) {
-      if (wanted[key] !== found[key]) {
-        return `The backup should have ${wanted[key]} ${what}, but ${found[key]} came back.`;
-      }
-    }
-  }
-  for (const { path, bytes, sha256 } of wanted.sample) {
-    if ((await hashOf(join(folder, path), bytes)) !== sha256) {
-      return `The file ${path} came back with another content.`;
-    }
+export function compare(wanted: Survey, found: Survey): string | undefined {
+  for (const [key, what] of [
+    ["files", "files"],
+    ["folders", "folders"],
+    ["others", "links and other entries"],
+    ["bytes", "bytes"],
+  ] as const) {
+    if (wanted[key] === found[key]) continue;
+    return `There should be ${wanted[key]} ${what}, but there are ${found[key]}.`;
   }
   return undefined;
 }

@@ -31,7 +31,7 @@ if (import.meta.main) {
   const backups = createBackups({
     ...options,
     ...{ run: dying, folders: new CopiedFolders() },
-    engine: { list: nobody, deploy: nobody, undo: nobody },
+    engine: { list: nobody, restoreData: nobody },
     files: async () => files,
   });
   await backups.backUp(target);

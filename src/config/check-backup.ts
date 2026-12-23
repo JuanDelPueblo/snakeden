@@ -61,7 +61,7 @@ export function checkBackupFiles(
     const encrypted = readEncryptedFile(rcloneText);
     if (typeof encrypted !== "object" || encrypted.plain.length > 0) {
       reportRclone(
-        `This file isn't encrypted as a whole. Sign in with rclone again, and encrypt the new file with: sops encrypt --input-type binary --in-place ${rclonePath}`,
+        `This file isn't encrypted as a whole. Sign in with rclone again, and encrypt the new file with: sops encrypt --input-type binary --output-type binary --in-place ${rclonePath}`,
       );
     } else {
       checkRecipients(encrypted, keys(rclonePath), rclonePath, reportRclone);

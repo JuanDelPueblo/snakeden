@@ -71,8 +71,6 @@ const parseTarget = object({
   place: optional(word),
   /** The id of the repository there. Another one, or none, would mean that the backups are gone. */
   repository: optional(word),
-  /** It's being made, so what is there can be incomplete. */
-  isNew: optional(flag),
   /** When the last run began and ended, whether it worked or not. */
   startedAt: optional(word),
   endedAt: optional(word),
@@ -82,7 +80,15 @@ const parseTarget = object({
   /** Newest first. */
   results: list(parseResult),
   /** From when the newest backup of each item is that can be trusted. */
-  good: list(object({ item: parseItem, at: word, bytes: whole() }), 1000),
+  good: list(
+    object({
+      item: parseItem,
+      at: word,
+      bytes: whole(),
+      note: optional(sentences),
+    }),
+    1000,
+  ),
   checkedAt: optional(word),
   /** Which part of the data was read last, counted from 1. */
   checkedPart: optional(whole()),
@@ -93,8 +99,8 @@ const parseTarget = object({
   prunedAt: optional(word),
   bytes: optional(whole()),
   test: optional(parseTest),
-  /** The newest backup is from the future. */
-  clock: optional(sentences),
+  /** The backups that are dated in the future. */
+  future: optional(list(word, 1000)),
   /** When the disk was plugged in the last time. */
   seenAt: optional(word),
 });
@@ -112,18 +118,21 @@ export type VmState = ReturnType<typeof parseVm>;
 const parseState = object({
   targets: list(parseTarget),
   vms: list(parseVm),
-  /** Files that are being restored next to others. They are incomplete until they have their name. */
-  halfRestored: list(path, 1000),
-  /** Snapshots of apps that only exist for a restore, as "app/id". */
-  borrowed: list(word, 1000),
+  /**
+   * Files that are being restored next to others: the folder that nobody else can move, the way from there
+   * and the name. They are incomplete until they get another name.
+   */
+  halfRestored: list(object({ top: path, inside: path, name: word }), 1000),
 });
+export type HalfRestored = ReturnType<
+  typeof parseState
+>["halfRestored"][number];
 type State = ReturnType<typeof parseState>;
 
 const nothing = (): State => ({
   targets: [],
   vms: [],
   halfRestored: [],
-  borrowed: [],
 });
 
 /** What the machine remembers about its backups. The targets themselves know which backups there are. */
@@ -168,14 +177,12 @@ export class BackupState {
     return now;
   }
 
-  /** What has to be cleared away when nobody finishes it. */
-  get leftovers(): Pick<State, "halfRestored" | "borrowed"> {
-    const { halfRestored, borrowed } = this.state;
-    return { halfRestored, borrowed };
+  get halfRestored(): HalfRestored[] {
+    return this.state.halfRestored;
   }
 
-  updateLeftovers(change: Partial<Pick<State, "halfRestored" | "borrowed">>) {
-    this.save(change);
+  set halfRestored(halfRestored: HalfRestored[]) {
+    this.save({ halfRestored });
   }
 
   private save(change: Partial<State>): void {

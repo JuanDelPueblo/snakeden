@@ -33,6 +33,23 @@ describe.skipIf(!process.env.BACKUP_TEST)("targets", () => {
   });
   afterEach(() => lab.remove());
 
+  const aWeekLater = () => {
+    const path = join(lab.root, "backup", "state.json");
+    const state = JSON.parse(readFileSync(path, "utf8"));
+    delete state.targets[0].prunedAt;
+    writeFileSync(path, JSON.stringify(state));
+    lab.start();
+  };
+  const freePort = () => 20_000 + Math.floor(Math.random() * 20_000);
+  const serve = (what: "webdav" | "restic", folder: string, port: number) =>
+    Bun.spawn(
+      [
+        ...["rclone", "serve", what, folder],
+        ...["--addr", `127.0.0.1:${port}`, "--user", "home"],
+        ...["--pass", "server-password", "--config", "/dev/null"],
+      ],
+      { stdout: "ignore", stderr: "ignore" },
+    );
   const targetOf = async () => (await lab.backups.report()).targets[0]!;
   const fill = (megabytes: number, name = "large") => {
     for (let i = 0; i < megabytes / 10; i++) {
@@ -94,28 +111,17 @@ describe.skipIf(!process.env.BACKUP_TEST)("targets", () => {
     expect(existsSync(join(lab.pool, "vault"))).toBe(false);
   });
 
-  test("an interrupted beginning is begun again, but only when it's ours", async () => {
+  test("a place that has only a part of a repository is left alone", async () => {
     lab.configure(lab.target());
     const vault = join(lab.pool, "vault");
     lab.restic(vault, "init");
     rmSync(join(vault, "config"));
     await expect(lab.backups.backUp("Vault")).rejects.toThrow(
-      "has only a part of what belongs there",
+      "Then empty the folder.",
     );
-    // The second time, this machine has been there before.
+    expect(readdirSync(join(vault, "keys"))).toHaveLength(1);
+    rmSync(vault, { recursive: true });
     expect((await lab.backups.backUp("Vault")).succeeded).toBe(true);
-    expect(readdirSync(vault).join()).toContain("keys.unfinished-");
-
-    // With data in it, it's left alone.
-    await lab.backups.backUp("Vault");
-    rmSync(join(vault, "config"));
-    rmSync(join(lab.root, "backup", "state.json"));
-    lab.start();
-    for (let i = 0; i < 2; i++) {
-      await expect(lab.backups.backUp("Vault")).rejects.toThrow(
-        "has only a part of what belongs there",
-      );
-    }
   });
 
   test("only the lock of somebody else is in the way", async () => {
@@ -140,7 +146,11 @@ describe.skipIf(!process.env.BACKUP_TEST)("targets", () => {
     expect(locks()).toEqual([]);
 
     await lock("other-computer");
-    await expect(lab.backups.backUp("Vault")).rejects.toThrow(
+    aWeekLater();
+    // Somebody can restore there while this machine goes on. Only nothing is deleted meanwhile.
+    const { succeeded, message } = await lab.backups.backUp("Vault");
+    expect(succeeded).toBe(true);
+    expect(message).toContain(
       'The computer "other-computer" uses the backups in "Vault"',
     );
     expect(locks()).toHaveLength(1);
@@ -149,8 +159,11 @@ describe.skipIf(!process.env.BACKUP_TEST)("targets", () => {
   test("rclone keeps the sign-in that it has got, until Git has a new one", async () => {
     const remote = join(lab.folder, "cloud");
     mkdirSync(remote);
-    const config = (token: string) =>
-      `[cloud]\ntype = alias\nremote = ${remote}\ntoken = {"access_token":"${token}"}\n`;
+    const port = freePort();
+    const server = serve("webdav", remote, port);
+    const obscured = sh(["rclone", "obscure", "server-password"]).trim();
+    const config = (more = "") =>
+      `[cloud]\ntype = webdav\nurl = http://127.0.0.1:${port}\nuser = home\npass = ${obscured}\n${more}`;
     const toml = `
 [[backup.target]]
 name = "Cloud"
@@ -160,51 +173,69 @@ schedule = "0 3 1 1 *"
 upload_limit = 100000
 `;
     const secrets = { BACKUP_PASSWORD: password };
-    lab.configure(toml, secrets, config("first-token"));
-    expect((await lab.backups.backUp("Cloud")).succeeded).toBe(true);
-    expect(existsSync(join(remote, "backups/home/config"))).toBe(true);
+    try {
+      await Bun.sleep(500);
+      lab.configure(toml, secrets, config());
+      expect((await lab.backups.backUp("Cloud")).succeeded).toBe(true);
+      expect(existsSync(join(remote, "backups/home/config"))).toBe(true);
 
-    const own = join(lab.root, "backup", "rclone.conf");
-    writeFileSync(own, config("refreshed-token"));
-    lab.start();
-    await lab.backups.backUp("Cloud");
-    expect(readFileSync(own, "utf8")).toContain("refreshed-token");
-    lab.configure(toml, secrets, config("second-token"));
-    await lab.backups.backUp("Cloud");
-    expect(readFileSync(own, "utf8")).toContain("second-token");
+      const folder = join(lab.root, "backup", "rclone");
+      const [name] = readdirSync(folder).filter((one) => one.endsWith("conf"));
+      const own = join(folder, name!);
+      writeFileSync(own, `${config()}vendor = refreshed\n`);
+      lab.start();
+      await lab.backups.backUp("Cloud");
+      expect(readFileSync(own, "utf8")).toContain("refreshed");
+      lab.configure(toml, secrets, config("vendor = other\n"));
+      await lab.backups.backUp("Cloud");
+      expect(readFileSync(own, "utf8")).not.toContain("refreshed");
 
-    const [list] = await lab.backups.list({
-      item: { kind: "app", app: "wiki" },
-    });
-    expect(list!.backups).toHaveLength(3);
-    const backup = list!.backups[0]!.id;
-    rmSync(lab.data("wiki", "db"), { recursive: true });
-    await lab.backups.restoreApp({ target: "Cloud", backup });
-    expect(existsSync(lab.data("wiki", "db/written-by"))).toBe(true);
+      const [list] = await lab.backups.list({
+        item: { kind: "app", app: "wiki" },
+      });
+      expect(list!.backups).toHaveLength(3);
+      const backup = list!.backups[0]!.id;
+      rmSync(lab.data("wiki", "db"), { recursive: true });
+      await lab.backups.restoreApp({ target: "Cloud", backup });
+      expect(existsSync(lab.data("wiki", "db/written-by"))).toBe(true);
 
-    lab.configure(
-      toml.replace("cloud:", "other:"),
-      secrets,
-      config("second-token"),
-    );
-    await expect(lab.backups.backUp("Cloud")).rejects.toThrow(
-      "rclone.conf doesn't have the remote",
-    );
+      lab.configure(toml.replace("cloud:", "other:"), secrets, config());
+      await expect(lab.backups.backUp("Cloud")).rejects.toThrow(
+        `rclone.conf doesn't have the remote "other"`,
+      );
+    } finally {
+      server.kill("SIGKILL");
+    }
+  });
+
+  test("rclone.conf can't start a program", async () => {
+    const pwned = join(lab.folder, "pwned");
+    const script = join(lab.folder, "x.sh");
+    writeFileSync(script, `#!/bin/sh\nid > ${pwned}\n`, { mode: 0o755 });
+    const toml = `
+[[backup.target]]
+name = "Drive"
+kind = "rclone"
+path = "drive:b"
+schedule = "0 3 1 1 *"
+`;
+    for (const config of [
+      `type = sftp\nhost = example.com\nssh = ${script}`,
+      `type = webdav\nurl = http://127.0.0.1:9/\nbearer_token_command = ${script}`,
+    ]) {
+      lab.configure(toml, undefined, `[drive]\n${config}\n`);
+      await expect(lab.backups.backUp("Drive")).rejects.toThrow(
+        "which can't be used here",
+      );
+      expect(existsSync(pwned)).toBe(false);
+    }
   });
 
   test("a server for restic asks for a user", async () => {
     const remote = join(lab.folder, "server");
     mkdirSync(remote);
-    const port = 20_000 + Math.floor(Math.random() * 20_000);
-    const server = () =>
-      Bun.spawn(
-        [
-          ...["rclone", "serve", "restic", remote],
-          ...["--addr", `127.0.0.1:${port}`, "--user", "home"],
-          ...["--pass", "server-password", "--config", "/dev/null"],
-        ],
-        { stdout: "ignore", stderr: "ignore" },
-      );
+    const port = freePort();
+    const server = () => serve("restic", remote, port);
     let running = server();
     const toml = `
 [[backup.target]]
@@ -357,6 +388,8 @@ every = "30d"
       await expect(lab.backups.backUp("USB disk")).rejects.toThrow(
         /can't be opened|can't read the file system/,
       );
+      const { disk } = await targetOf();
+      expect(disk).toMatchObject({ isThere: true, mayBeRemoved: false });
       expect(lab.leftovers()).toEqual([]);
     });
   });
@@ -399,13 +432,6 @@ every = "30d"
     const halfWritten = join(vault, "data", "00", `${"a".repeat(64)}-tmp-123`);
     writeFileSync(halfWritten, "half");
 
-    const aWeekLater = () => {
-      const path = join(lab.root, "backup", "state.json");
-      const state = JSON.parse(readFileSync(path, "utf8"));
-      delete state.targets[0].prunedAt;
-      writeFileSync(path, JSON.stringify(state));
-      lab.start();
-    };
     const days = async (app: string) => {
       const [list] = await lab.backups.list({ item: { kind: "app", app } });
       return list!.backups.map(({ at }) => at.slice(0, 10));
@@ -426,9 +452,16 @@ every = "30d"
     aWeekLater();
     await lab.backups.backUp("Vault");
     expect(await days("wiki")).toHaveLength(8);
-    expect((await targetOf()).alerts).toEqual([
-      expect.objectContaining({ kind: "clock" }),
-    ]);
+    const { alerts } = await targetOf();
+    expect(alerts).toEqual([expect.objectContaining({ kind: "clock" })]);
+    const [list] = await lab.backups.list();
+    const [good] = list!.backups.filter((one) => !one.isFromFuture);
+    await expect(lab.backups.removeFuture("Vault", [good!.id])).rejects.toThrow(
+      "Only backups that are dated in the future",
+    );
+    await lab.backups.removeFuture("Vault", alerts[0]!.backups!);
+    expect((await targetOf()).alerts).toEqual([]);
+    expect(await days("wiki")).toHaveLength(7);
   });
 
   test("files that can't be read don't make a good backup", async () => {
@@ -510,5 +543,38 @@ every = "30d"
     expect(readFileSync(path, "utf8")).toBe("1\n");
     expect((await targetOf()).busy!.step).toStartWith("Backing up wiki");
     expect((await going).succeeded).toBe(true);
+
+    // The other way round, whoever waits says so and can be stopped.
+    const vault = join(lab.pool, "vault");
+    const isLocked = () =>
+      readdirSync(join(vault, "locks")).some((name) =>
+        /^[\da-f]{64}$/.test(name),
+      );
+    let holder: Bun.Subprocess;
+    // It's quick, so it may take a few times to catch it.
+    for (;;) {
+      holder = Bun.spawn(
+        ["restic", "-r", vault, "--no-cache", "repair", "index"],
+        {
+          env: { ...process.env, RESTIC_PASSWORD: password },
+          ...{ stdout: "ignore", stderr: "ignore" },
+        },
+      );
+      while (!isLocked() && holder.exitCode === null) await Bun.sleep(1);
+      holder.kill("SIGSTOP");
+      if (isLocked()) break;
+      holder.kill("SIGKILL");
+    }
+    const steps: string[] = [];
+    const blocked = lab.backups
+      .backUp("Vault", (step) => steps.push(step))
+      .catch(String);
+    while (!steps.some((step) => step.startsWith("Waiting")))
+      await Bun.sleep(100);
+    const began = performance.now();
+    await lab.backups.stop("Vault");
+    expect(performance.now() - began).toBeLessThan(5_000);
+    expect(await blocked).toContain("Somebody stopped it.");
+    holder.kill("SIGKILL");
   });
 });

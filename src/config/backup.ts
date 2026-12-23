@@ -199,7 +199,11 @@ function readKeep(table: Table): Keep {
 /** What only shows when [backup] is compared with the rest of machine.toml. */
 export function checkBackup(
   { targets, folders, vms }: Backup,
-  machine: { pools: string[]; vms: { name: string; disk: string }[] },
+  machine: {
+    pools: string[];
+    vms: { name: string; disk: string }[];
+    snapshots: { dataset: string }[];
+  },
   report: Report,
 ) {
   const twice = (what: string) => (value: string | number) =>
@@ -245,6 +249,11 @@ export function checkBackup(
   for (const { name, to } of vms) {
     const pool = to.split("/")[0]!;
     needPool(`The backup of the VM ${name}`, pool);
+    if (machine.snapshots.some(({ dataset }) => dataset === `${to}/${name}`)) {
+      report(
+        `There are snapshots of ${to}/${name}, which is the backup of the VM ${name}. Nothing new would fit to it then. Remove them.`,
+      );
+    }
     const vm = machine.vms.find((one) => one.name === name);
     if (!vm) {
       report(

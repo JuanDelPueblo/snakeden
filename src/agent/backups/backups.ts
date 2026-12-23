@@ -3,8 +3,6 @@ import { type BackupTarget, slugOf } from "../../config/backup.ts";
 import { type Layout, layoutOf } from "../apps/layout.ts";
 import { endLeftovers, withMark } from "../apps/leftovers.ts";
 import { isMountPoint } from "../apps/machine.ts";
-import { Queue } from "../apps/queue.ts";
-import { Snapshots } from "../apps/snapshots.ts";
 import { AppStates } from "../apps/state.ts";
 import type { AppEngine, AppResult } from "../apps/types.ts";
 import { Volumes } from "../apps/volumes.ts";
@@ -13,17 +11,15 @@ import type { Step } from "../system.ts";
 import { freeBytesOf } from "./access.ts";
 import { Disks } from "./disks.ts";
 import { type FolderSnapshots, Freezer, ZfsFolders } from "./frozen.ts";
-import { Gate } from "./gate.ts";
 import { type BackupLayout, backupLayoutOf, isSame } from "./layout.ts";
-import { type PutData, putDataAsSnapshot } from "./put-data.ts";
 import { type OpenRepository, Repositories } from "./repositories.ts";
-import { TargetProblem } from "./restic.ts";
+import { isFromFuture, TargetProblem } from "./restic.ts";
 import { Restores } from "./restores.ts";
 import { errorText, findDamage, runBackup, type Stopped } from "./runs.ts";
 import { alertsFor, isDue, isOld, nextOf, nextRun } from "./schedule.ts";
 import { readSecrets } from "./secrets.ts";
 import {
-  appsWithData,
+  appsOf,
   itemsFor,
   readSettings,
   requireTarget,
@@ -54,7 +50,7 @@ export type BackupsOptions = {
   files: () => Promise<BackupFiles>;
   /** The age key of this machine. It's never in a backup. */
   keyFile: string;
-  engine: Pick<AppEngine, "list" | "deploy" | "undo">;
+  engine: Pick<AppEngine, "list" | "restoreData">;
   /** Where everything is. */
   root?: string;
   /** Where disks get mounted that somebody plugs in. */
@@ -62,7 +58,6 @@ export type BackupsOptions = {
   /** Files below `root` without which this machine isn't the one that the den knows. Its keys by default. */
   machineFiles?: string[];
   // The rest is for tests.
-  putData?: PutData;
   run?: Run;
   isMounted?: (path: string) => boolean;
   folders?: FolderSnapshots;
@@ -94,7 +89,6 @@ class Service implements Backups {
   private readonly run: Run;
   private readonly states: AppStates;
   private readonly state: BackupState;
-  private readonly snapshots: Snapshots;
   private readonly disks: Disks;
   private readonly freezer: Freezer;
   private readonly repositories: Repositories;
@@ -103,9 +97,6 @@ class Service implements Backups {
 
   /** What runs, by the name of the target. VMs have one too. */
   private readonly busy = new Map<string, Busy>();
-  private readonly gates = new Map<string, Gate>();
-  /** They share one config that each of them can write to. */
-  private readonly rclone = new Queue();
   /** Restores, which nobody interrupts. */
   private readonly restoring = new Set<Promise<unknown>>();
   private isHeld = false;
@@ -130,7 +121,6 @@ class Service implements Backups {
     const volumes = new Volumes(run);
     this.states = new AppStates(apps);
     this.state = new BackupState(layout);
-    this.snapshots = new Snapshots(apps, volumes);
     this.disks = new Disks({
       run,
       places: options.disks ?? "/run/snakeden/disk",
@@ -145,14 +135,8 @@ class Service implements Backups {
       ...{ run, machine, layout, state: this.state, disks: this.disks },
       isMounted,
     });
-    const putData =
-      options.putData ??
-      putDataAsSnapshot({
-        ...{ engine, layout: apps, states: this.states, volumes },
-        ...{ snapshots: this.snapshots, state: this.state },
-      });
     this.restores = new Restores({
-      ...{ run, apps, layout, state: this.state, volumes, engine, putData },
+      ...{ run, apps, layout, state: this.state, volumes, engine },
       ...{ machineFiles, isMounted },
     });
     this.vmCopies = new VmCopies(run);
@@ -165,7 +149,6 @@ class Service implements Backups {
       () => this.disks.clear(),
       () => this.freezer.clear(),
       () => this.restores.clear(),
-      () => this.returnBorrowed(),
       () => rm(this.layout.temporary, { recursive: true, force: true }),
     ]) {
       try {
@@ -179,30 +162,37 @@ class Service implements Backups {
   async report(): Promise<BackupsReport> {
     const settings = await this.settings();
     const now = new Date();
-    const apps = appsWithData(this.states, this.apps);
-    const goesTo = (wanted: Item) =>
-      settings.targets
+    const apps = appsOf(this.states, this.apps);
+    const reportOf = (item: Item, name: string): ItemReport => {
+      const good = settings.targets
         .filter((target) =>
-          itemsFor(target, settings, apps).some((one) => isSame(one, wanted)),
+          itemsFor(target, settings, apps).some((one) => isSame(one, item)),
         )
-        .map((target) => {
-          const { good } = this.state.target(target.name);
-          const last = good.find(({ item }) => isSame(item, wanted));
-          return {
-            target: target.name,
-            ...(last && { at: last.at, bytes: last.bytes }),
-          };
-        });
+        .map(({ name }) => ({
+          target: name,
+          last: this.state
+            .target(name)
+            .good.find((one) => isSame(one.item, item)),
+        }));
+      const note = good.find(({ last }) => last?.note)?.last?.note;
+      return {
+        ...{ item, name },
+        backups: good.map(({ target, last }) => ({
+          target,
+          ...(last && { at: last.at, bytes: last.bytes }),
+        })),
+        ...(note && { note }),
+      };
+    };
     const items: ItemReport[] = [
-      ...apps.map(({ app, name, isLeftOut }): ItemReport => {
-        const item: Item = { kind: "app", app };
-        const backups = goesTo(item);
-        return { item, name, backups, ...(isLeftOut && { isLeftOut }) };
-      }),
-      ...settings.folders.map(({ path }): ItemReport => {
-        const item: Item = { kind: "folder", path };
-        return { item, name: path, backups: goesTo(item) };
-      }),
+      ...apps.map(({ app, name, isLeftOut, problem }) => ({
+        ...reportOf({ kind: "app", app }, name),
+        ...(isLeftOut && { isLeftOut }),
+        ...(problem && !isLeftOut && { problem }),
+      })),
+      ...settings.folders.map(({ path }) =>
+        reportOf({ kind: "folder", path }, path),
+      ),
     ];
     return {
       ...(settings.problem && { problem: settings.problem }),
@@ -219,7 +209,7 @@ class Service implements Backups {
     signal: AbortSignal,
   ): Promise<void> {
     let last = "";
-    let lastLook = 0;
+    let nextLook = 0;
     const { everyMs = 15_000 } = this.options;
     while (!signal.aborted) {
       const woken = new Promise<void>((resolve) => {
@@ -227,8 +217,8 @@ class Service implements Backups {
       });
       try {
         // Being woken only means that there is something new to tell.
-        if (Date.now() - lastLook >= everyMs || Date.now() < lastLook) {
-          lastLook = Date.now();
+        if (performance.now() >= nextLook) {
+          nextLook = performance.now() + everyMs;
           await this.lookAfter();
         }
         const report = await this.report();
@@ -250,9 +240,7 @@ class Service implements Backups {
   }
 
   async backUp(name: string, step?: Step): Promise<BackupResult> {
-    const result = await this.tryBackUp(name, step);
-    if (!result.succeeded) throw new BackupProblem(result.message);
-    return result;
+    return requireSuccess(await this.tryBackUp(name, step));
   }
 
   async copyVm(name: string, step?: Step): Promise<void> {
@@ -286,13 +274,11 @@ class Service implements Backups {
   }
 
   async check(name: string, step?: Step): Promise<void> {
-    await this.withRepository(name, step, async ({ restic }, gate, step) => {
+    await this.withRepository(name, step, async ({ restic }, step) => {
       const title = "Reading all backups again";
       step(title);
-      const damage = await gate.alone(() =>
-        findDamage(restic, { number: 1, of: 1 }, (part) =>
-          step(`${title}, ${Math.floor(part * 100)} %`),
-        ),
+      const damage = await findDamage(restic, { number: 1, of: 1 }, (part) =>
+        step(`${title}, ${Math.floor(part * 100)} %`),
       );
       this.state.updateTarget(name, {
         checkedAt: new Date().toISOString(),
@@ -307,10 +293,18 @@ class Service implements Backups {
   }
 
   async repair(name: string, step?: Step): Promise<BackupResult> {
-    await this.withRepository(name, step, async ({ restic }, gate, step) => {
-      await gate.alone(async () => {
+    const target = requireTarget(await this.settings(), name);
+    const result = await this.work(name, step, async (step, busy) => {
+      await this.withOpen(target, step, busy, async ({ restic }) => {
         step("Reading everything and taking out what is damaged");
-        await restic.repair();
+        await restic.removeDamaged();
+      });
+      // What is still on this machine comes back, also into the old backups. The rest shows afterwards.
+      const first = await this.runNow(target, step, busy);
+      if (busy.why) return first;
+      await this.withOpen(target, step, busy, async ({ restic }) => {
+        step("Repairing the backups that miss something");
+        await restic.repairBackups();
         step("Reading all backups again");
         const damage = await restic.check({ number: 1, of: 1 });
         this.state.updateTarget(name, {
@@ -323,22 +317,37 @@ class Service implements Backups {
           );
         }
       });
+      return await this.runNow(target, step, busy);
     });
-    return await this.backUp(name, step);
+    return requireSuccess(result);
+  }
+
+  async removeFuture(
+    name: string,
+    backups: string[],
+    step?: Step,
+  ): Promise<void> {
+    await this.withRepository(name, step, async ({ restic }, step) => {
+      step("Deleting backups");
+      const future = (await restic.backups()).filter(isFromFuture);
+      const isOther = (id: string) => !future.some((one) => one.id === id);
+      if (backups.some(isOther)) {
+        throw new BackupProblem(
+          "Only backups that are dated in the future can be deleted. Look at them again.",
+        );
+      }
+      await restic.remove(backups);
+      const left = future.filter(({ id }) => !backups.includes(id));
+      this.state.updateTarget(name, { future: left.map(({ id }) => id) });
+    });
   }
 
   async testRestore(name: string, step?: Step): Promise<TestResult> {
-    return await this.withRepository(
-      name,
-      step,
-      async ({ restic }, gate, step) => {
-        const test = await gate.share(() =>
-          this.restores.test(restic, name, step),
-        );
-        this.state.updateTarget(name, { test });
-        return test;
-      },
-    );
+    return await this.withRepository(name, step, async ({ restic }, step) => {
+      const test = await this.restores.test(restic, name, step);
+      this.state.updateTarget(name, { test });
+      return test;
+    });
   }
 
   async list(
@@ -361,6 +370,7 @@ class Service implements Backups {
                 .map(({ isIncomplete, ...rest }) => ({
                   ...rest,
                   ...(isIncomplete && { isIncomplete }),
+                  ...(isFromFuture(rest) && { isFromFuture: true }),
                 })),
             };
           } catch (error) {
@@ -392,17 +402,19 @@ class Service implements Backups {
     from: { target: string; backup: string; path: string },
     step: Step = () => {},
   ): Promise<{ path: string }> {
-    return await this.restore(from.target, ({ restic }) =>
+    return await this.restore(from.target, step, ({ restic }) =>
       this.restores.files(restic, from.backup, from.path, step),
     );
   }
 
   async restoreApp(
-    from: { target: string; backup: string; version?: "now" | "then" },
+    from: Parameters<Backups["restoreApp"]>[0],
     step: Step = () => {},
   ): Promise<AppResult> {
-    return await this.restore(from.target, ({ restic }) =>
-      this.restores.app(restic, from.backup, from.version ?? "now", step),
+    const { target, backup, version = "now", accepts } = from;
+    const options = { version, ...(accepts && { accepts }) };
+    return await this.restore(target, step, ({ restic }) =>
+      this.restores.app(restic, backup, options, step),
     );
   }
 
@@ -410,7 +422,7 @@ class Service implements Backups {
     target: string,
     step: Step = () => {},
   ): Promise<MachineRestore> {
-    return await this.restore(target, ({ restic }) =>
+    return await this.restore(target, step, ({ restic }) =>
       this.restores.machine(restic, step),
     );
   }
@@ -429,31 +441,34 @@ class Service implements Backups {
 
   private async tryBackUp(name: string, step?: Step): Promise<BackupResult> {
     const target = requireTarget(await this.settings(), name);
-    return await this.work(name, step, async (step, busy) => {
-      const go = async () => {
-        const settings = await this.settings();
-        const apps = appsWithData(this.states, this.apps);
-        return await runBackup({
-          target,
-          items: itemsFor(target, settings, apps),
-          slot: slugOf(name),
-          open: async (signal) =>
-            await this.repositories.open(target, await this.secrets(), {
-              ...{ mayCreate: true, signal },
-            }),
-          freezer: this.freezer,
-          state: this.state,
-          gate: this.gateOf(name),
-          signal: busy.controller.signal,
-          stopped: () => busy.why,
-          step,
-        });
-      };
-      const isGone = () => this.interrupt(busy, "pulled");
-      return await this.watchingDisk(target, isGone, () => {
-        if (target.kind !== "rclone") return go();
-        step("Waiting for another backup");
-        return this.rclone.run(go);
+    return await this.work(name, step, (step, busy) =>
+      this.runNow(target, step, busy),
+    );
+  }
+
+  private async runNow(
+    target: BackupTarget,
+    step: Step,
+    busy: Busy,
+  ): Promise<BackupResult> {
+    const { name } = target;
+    const isGone = () => this.interrupt(busy, "pulled");
+    return await this.watchingDisk(target, isGone, async () => {
+      const settings = await this.settings();
+      const apps = appsOf(this.states, this.apps);
+      return await runBackup({
+        target,
+        items: itemsFor(target, settings, apps),
+        slot: slugOf(name),
+        open: async (signal) =>
+          await this.repositories.open(target, await this.secrets(), {
+            ...{ mayCreate: true, signal, onWait: waiting(step) },
+          }),
+        freezer: this.freezer,
+        state: this.state,
+        signal: busy.controller.signal,
+        stopped: () => busy.why,
+        step,
       });
     });
   }
@@ -548,24 +563,36 @@ class Service implements Backups {
   private async withRepository<T>(
     name: string,
     outerStep: Step | undefined,
-    work: (repository: OpenRepository, gate: Gate, step: Step) => Promise<T>,
+    work: (repository: OpenRepository, step: Step) => Promise<T>,
   ): Promise<T> {
     const target = requireTarget(await this.settings(), name);
-    return await this.work(name, outerStep, (step, busy) => {
-      const isGone = () => this.interrupt(busy, "pulled");
-      return this.watchingDisk(target, isGone, async () => {
-        const { signal } = busy.controller;
-        step("Opening the target");
-        const secrets = await this.secrets();
-        const opened = await this.repositories.open(target, secrets, {
-          signal,
-        });
-        try {
-          return await work(opened, this.gateOf(name), step);
-        } finally {
-          await opened.close();
-        }
-      });
+    return await this.work(name, outerStep, (step, busy) =>
+      this.withOpen(target, step, busy, (opened) => work(opened, step)),
+    );
+  }
+
+  private async withOpen<T>(
+    target: BackupTarget,
+    step: Step,
+    busy: Busy,
+    work: (repository: OpenRepository) => Promise<T>,
+  ): Promise<T> {
+    const isGone = () => this.interrupt(busy, "pulled");
+    return await this.watchingDisk(target, isGone, async () => {
+      const { signal } = busy.controller;
+      step("Opening the target");
+      const opened = await this.repositories.open(
+        target,
+        await this.secrets(),
+        {
+          ...{ signal, onWait: waiting(step) },
+        },
+      );
+      try {
+        return await work(opened);
+      } finally {
+        await opened.close();
+      }
     });
   }
 
@@ -573,6 +600,7 @@ class Service implements Backups {
   private async reading<T>(
     name: string,
     work: (repository: OpenRepository) => Promise<T>,
+    step: Step = () => {},
   ): Promise<T> {
     if (this.isHeld) throw new BackupProblem(heldText);
     const target = requireTarget(await this.settings(), name);
@@ -581,7 +609,7 @@ class Service implements Backups {
     const go = async () => {
       const secrets = await this.secrets();
       const opened = await this.repositories.open(target, secrets, {
-        ...{ signal, isUrgent: true },
+        ...{ signal, isUrgent: true, onWait: waiting(step) },
       });
       try {
         return await work(opened);
@@ -590,9 +618,8 @@ class Service implements Backups {
       }
     };
     try {
-      return await this.gateOf(name).share(() =>
-        this.watchingDisk(target, () => controller.abort(), go),
-      );
+      const isGone = () => controller.abort();
+      return await this.watchingDisk(target, isGone, go);
     } catch (error) {
       if (!signal.aborted) throw error;
       throw new BackupProblem("The disk was pulled out before this was done.");
@@ -601,9 +628,10 @@ class Service implements Backups {
 
   private async restore<T>(
     name: string,
+    step: Step,
     work: (repository: OpenRepository) => Promise<T>,
   ): Promise<T> {
-    const restoring = this.reading(name, work);
+    const restoring = this.reading(name, work, step);
     this.restoring.add(restoring);
     try {
       return await restoring;
@@ -635,12 +663,6 @@ class Service implements Backups {
     busy.controller.abort();
   }
 
-  private gateOf(name: string): Gate {
-    const gate = this.gates.get(name) ?? new Gate();
-    this.gates.set(name, gate);
-    return gate;
-  }
-
   private async settings(): Promise<Settings> {
     const { machineToml = "" } = await this.options.files();
     if (this.known?.text !== machineToml) {
@@ -655,15 +677,6 @@ class Service implements Backups {
     return await readSecrets(await this.options.files(), {
       ...{ run, keyFile, layout },
     });
-  }
-
-  /** Snapshots that only existed for a restore that was interrupted. */
-  private async returnBorrowed(): Promise<void> {
-    for (const one of this.state.leftovers.borrowed) {
-      const [app = "", id = ""] = one.split("/");
-      await this.snapshots.remove(app, id);
-    }
-    this.state.updateLeftovers({ borrowed: [] });
   }
 
   private reportOf(target: BackupTarget, now: Date): TargetReport {
@@ -688,6 +701,8 @@ class Service implements Backups {
           mayBeRemoved:
             isThere &&
             !busy &&
+            // After a failure, it's needed again soon.
+            last?.succeeded === true &&
             !isDue(target, state, now, { isThere, isNew: false }),
         },
       }),
@@ -711,6 +726,14 @@ class Service implements Backups {
       ...(problem && { problem }),
     };
   }
+}
+
+const waiting = (step: Step) => () =>
+  step("Waiting until something else is done there");
+
+function requireSuccess(result: BackupResult): BackupResult {
+  if (result.succeeded) return result;
+  throw new BackupProblem(result.message);
 }
 
 const heldText =

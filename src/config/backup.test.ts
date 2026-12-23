@@ -129,6 +129,11 @@ test.each([
   ['to = ["Vault"]', "", '[[backup.folder]] "/mnt/tank/photos": "to"'],
   ['to = "vault/vms"', 'to = "tank/copies"', "both would be lost together"],
   ['disk = "tank/vms/dev"', 'disk = "/mnt/tank/dev.img"', "is a file"],
+  [
+    "[[backup.vm]]",
+    '[[snapshots]]\ndataset = "vault/vms/dev"\nschedule = "0 1 * * *"\nkeep = 3\n\n[[backup.vm]]',
+    "There are snapshots of vault/vms/dev, which is the backup",
+  ],
 ])("explains %s becoming %s", (from, to, problem) => {
   expect(full).toContain(from);
   expect(read(full.replace(from, to)).problems.join("\n")).toContain(problem);

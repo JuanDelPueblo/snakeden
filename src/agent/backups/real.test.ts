@@ -225,6 +225,22 @@ to = ["Vault"]
     await backUp();
   });
 
+  test("old data comes back with the version that has written it", async () => {
+    await lab.install("notes", "1");
+    await backUp();
+    const backup = await newest({ kind: "app", app: "notes" });
+    await lab.install("notes", "2");
+    const image = () => lab.docker.running.get("notes")![0]!.image;
+    expect(image()).toBe("wiki:2.0");
+    const from = { target: "Vault", backup };
+    await lab.backups.restoreApp({ ...from, version: "then" });
+    expect(image()).toBe("wiki:1.0");
+    expect(readFileSync(lab.data("notes", "db/written-by"), "utf8")).toBe(
+      "1\n",
+    );
+    await lab.engine.remove("notes", { keepData: false });
+  });
+
   test("a removed app comes back with its data", async () => {
     const backup = await newest();
     await lab.engine.remove("wiki", { keepData: false });
@@ -243,9 +259,11 @@ to = ["Vault"]
     await lab.install("broken");
     await backUp();
     await lab.engine.remove("broken", { keepData: false });
-    lab.repo.save("broken", {
-      "compose.yaml": "services: { web: { image: 'broken:2-crashes' } }",
-    });
+    const compose = "home/broken/compose.yaml";
+    const file = join(lab.repo.folder, compose);
+    const text = readFileSync(file, "utf8");
+    lab.repo.write(compose, text.replace("wiki:1.0", "wiki:2.0-crashes"));
+    lab.repo.commit();
     await lab.engine.check();
     const backup = await newest({ kind: "app", app: "broken" });
     for (let i = 0; i < 2; i++) {
@@ -270,7 +288,7 @@ to = ["Vault"]
         steps.push(step),
       );
       expect(result.succeeded).toBe(true);
-      expect(result.message).toMatch(/^All \d+ files came back, and \d+ were/);
+      expect(result.message).toMatch(/^All \d+ files came back\.$/);
       tested.add(result.item.kind);
     }
     expect([...tested].sort()).toEqual(["app", "folder"]);
@@ -296,7 +314,7 @@ to = ["Vault"]
     expect(manifest).toMatchObject({
       machine: "home",
       item: { kind: "app", app: "wiki" },
-      app: { name: "Wiki", images: [{ image: "wiki:1" }, {}] },
+      app: { name: "Wiki", images: [{ image: "wiki:1.0" }, {}] },
     });
   });
 

@@ -1,9 +1,10 @@
 import { existsSync, readdirSync } from "node:fs";
 import { copyFile, mkdir, rm, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { isIn, type Layout } from "../apps/layout.ts";
-import { isMountPoint } from "../apps/machine.ts";
+import { isMountPoint, mountPoints } from "../apps/machine.ts";
 import type { AppStates } from "../apps/state.ts";
+import { AppProblem } from "../apps/types.ts";
 import type { Volumes } from "../apps/volumes.ts";
 import type { Run } from "../run.ts";
 import { writeSafely } from "../store.ts";
@@ -23,6 +24,8 @@ export type Frozen = {
   /** Has the data and the manifest. It's the same path each time. */
   folder: string;
   manifest: Manifest;
+  /** What isn't in it although it should be. */
+  problem?: string;
   /** What isn't in it, although somebody may think so. */
   note?: string;
 };
@@ -69,22 +72,27 @@ export class Freezer {
     const at = new Date().toISOString();
     let app: Manifest["app"];
     let note: string | undefined;
+    let gap: string | undefined;
     if (item.kind === "app") {
       const frozen = await this.freezeApp(item.app, data, signal);
       if (!frozen) return undefined;
-      ({ app, note } = frozen);
+      ({ app, gap } = frozen);
     } else if (item.kind === "folder") {
       note = await this.options.folders.take(item.path, data, slot);
     } else {
       await this.copyMachine(data);
     }
-    const content = await survey(run, data, signal && { signal });
+    const { problem = gap, ...content } = await survey(run, data, signal);
     const manifest = {
       ...{ machine, item, at, content },
       ...(app && { app }),
     };
     writeSafely(join(folder, manifestFile), JSON.stringify(manifest));
-    return { folder, manifest, ...(note && { note }) };
+    return {
+      ...{ folder, manifest },
+      ...(problem && { problem }),
+      ...(note && { note }),
+    };
   }
 
   async thaw(item: Item, slot: string): Promise<void> {
@@ -117,9 +125,9 @@ export class Freezer {
     app: string,
     data: string,
     signal: AbortSignal | undefined,
-  ): Promise<{ app: Manifest["app"]; note?: string } | undefined> {
+  ): Promise<{ app: Manifest["app"]; gap?: string } | undefined> {
     const { apps, states, volumes, patienceMs = 15 * 60_000 } = this.options;
-    const deadline = Date.now() + patienceMs;
+    const deadline = performance.now() + patienceMs;
     const source = apps.app(app).data;
     const look = () => {
       const { change, deployed, history } = states.read(app);
@@ -128,7 +136,10 @@ export class Freezer {
     for (;;) {
       const before = look();
       if (!before.change) {
-        if (!before.deployed || !existsSync(source)) return undefined;
+        if (!before.deployed) return undefined;
+        if (!existsSync(source)) {
+          throw new BackupProblem(`The data of this app isn't in ${source}.`);
+        }
         await volumes.copy(source, data, { readOnly: true });
         const after = look();
         const isSame =
@@ -140,10 +151,10 @@ export class Freezer {
           const images = services.map(({ name, image }) => ({
             ...{ service: name, image },
           }));
-          const note = await this.missingIn(source);
+          const gap = await this.gapIn(source);
           return {
             app: { name: about.name, commit, folder, images },
-            ...(note && { note }),
+            ...(gap && { gap }),
           };
         }
         await volumes.remove(data);
@@ -153,7 +164,7 @@ export class Freezer {
           "A change of this app got stuck, so its data isn't in order. Look at the app first.",
         );
       }
-      if (Date.now() > deadline) {
+      if (performance.now() > deadline) {
         throw new BackupProblem("This app was being changed the whole time.");
       }
       signal?.throwIfAborted();
@@ -161,21 +172,15 @@ export class Freezer {
     }
   }
 
-  /** A volume in the data of an app isn't in a snapshot of it. */
-  private async missingIn(source: string): Promise<string | undefined> {
-    const { code, out } = await this.options.run([
-      ...["btrfs", "subvolume", "list", "-o", source],
-    ]);
-    if (code !== 0) return undefined;
-    // The paths begin at the top of the disk, and other volumes can only be in this one.
-    const [first] = out.split("\n").flatMap((line) => {
-      const [, path] = / path (.+)$/.exec(line) ?? [];
-      return path ? [basename(path)] : [];
-    });
-    return (
-      first &&
-      `The folder "${first}" in the data of this app is a volume of its own, so it isn't in the backup.`
-    );
+  /** A volume or a mounted disk in the data of an app isn't in a snapshot of it. */
+  private async gapIn(source: string): Promise<string | undefined> {
+    try {
+      await this.options.volumes.requireWhole(source);
+      return undefined;
+    } catch (error) {
+      if (error instanceof AppProblem) return error.message;
+      throw error;
+    }
   }
 
   private async copyMachine(data: string): Promise<void> {
@@ -253,17 +258,22 @@ export class ZfsFolders implements FolderSnapshots {
     const others = mounted
       .filter(({ folder }) => folder !== path && isIn(path, folder))
       .sort((a, b) => a.folder.length - b.folder.length);
-    const missing: string[] = [];
-    for (const { dataset, folder } of others) {
-      if (!dataset.startsWith(`${top.dataset}/`)) {
-        missing.push(folder);
-        continue;
-      }
+    const saved = others.filter(({ dataset }) =>
+      dataset.startsWith(`${top.dataset}/`),
+    );
+    for (const { dataset, folder } of saved) {
       const place = join(to, folder.slice(path.length));
       await this.mount(`${dataset}@${name}`, place);
     }
+    // Anything can be mounted there, such as a USB disk or a share of another computer.
+    const missing = mountPoints().filter(
+      (one) =>
+        one !== path &&
+        isIn(path, one) &&
+        !saved.some(({ folder }) => folder === one),
+    );
     if (missing.length === 0) return undefined;
-    return `${missing.join(", ")} belongs to another dataset, so it isn't in the backup. Add it as a folder of its own.`;
+    return `Something else is mounted at ${[...new Set(missing)].join(", ")}, so it isn't in the backup.`;
   }
 
   async release(to: string, slot: string): Promise<void> {

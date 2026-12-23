@@ -7,7 +7,7 @@ import {
   test,
 } from "bun:test";
 import { rmSync } from "node:fs";
-import { fakeSecret } from "../apps/test-machine.ts";
+import { fakeValues } from "../apps/test-machine.ts";
 import { Lab, sh } from "./test-lab.ts";
 
 /** Needs a Docker that nobody else uses. */
@@ -40,7 +40,7 @@ describe.skipIf(!process.env.BACKUP_TEST || !socket)("a real database", () => {
     lab.configure(lab.target());
     const commit = lab.repo.save(project, {
       "compose.yaml": compose,
-      "secrets.env": fakeSecret({ PASSWORD: "only-for-a-test" }),
+      "secrets.env": fakeValues({ PASSWORD: "only-for-a-test" }),
     });
     await lab.engine.deploy(project, commit);
     sql("create table notes (id serial primary key, body text)");

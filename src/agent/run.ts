@@ -23,7 +23,7 @@ export type Run = (
 
 /** What is kept of each output, in characters. The rest is read and dropped. */
 const longestOutput = 8 * 1024 * 1024;
-const longestLine = 64 * 1024;
+const longestLine = 1024 * 1024;
 /** What a program gets to end by itself, and what its children get to let go of the output. */
 const graceMs = 3_000;
 

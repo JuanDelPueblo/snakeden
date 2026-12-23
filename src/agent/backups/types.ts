@@ -1,9 +1,23 @@
 import type { AppResult } from "../apps/types.ts";
-import { HelperProblem, type Step } from "../system.ts";
+import { AgentProblem, type Step } from "../system.ts";
 
 /** An error whose message is written for the person who uses SnakeDen. It never holds a secret. */
-export class BackupProblem extends HelperProblem {
+export class BackupProblem extends AgentProblem {
   override name = "BackupProblem";
+}
+
+/**
+ * The backup isn't quite what was there when it was made, for example because some files couldn't be read.
+ * Whoever wants it anyway says so with the same words.
+ */
+export class BackupDiffers extends BackupProblem {
+  override name = "BackupDiffers";
+  readonly difference: string;
+
+  constructor(difference: string) {
+    super(`${difference} Restore it only if you have nothing better.`);
+    this.difference = difference;
+  }
 }
 
 /**
@@ -43,6 +57,11 @@ export interface Backups {
    * files that are damaged. Then it backs up everything.
    */
   repair(target: string, step?: Step): Promise<BackupResult>;
+  /**
+   * Deletes backups that are dated in the future. They would hide the newer ones, and no rule for old
+   * backups fits them. An alert names them.
+   */
+  removeFuture(target: string, backups: string[], step?: Step): Promise<void>;
   /** Restores something to a place where nobody uses it, compares it, and throws it away. */
   testRestore(target: string, step?: Step): Promise<TestResult>;
 
@@ -57,10 +76,17 @@ export interface Backups {
   ): Promise<{ path: string }>;
   /**
    * Puts the data of an app back, also of one that isn't here any more. The app gets a snapshot first, so
-   * this can be undone, and goes back by itself when it doesn't work with the old data.
+   * this can be undone, and goes back by itself when it doesn't work with the old data. It throws a
+   * `BackupDiffers` before it changes anything, unless `accepts` has the same difference.
    */
   restoreApp(
-    from: { target: string; backup: string; version?: "now" | "then" },
+    from: {
+      target: string;
+      backup: string;
+      /** The version of the app to run with it: the one of now, or the one that has written the data. */
+      version?: "now" | "then";
+      accepts?: string;
+    },
     step?: Step,
   ): Promise<AppResult>;
   /**
@@ -117,6 +143,8 @@ export type BackupAlert = {
   kind: "late" | "failed" | "damaged" | "test" | "away" | "clock";
   /** What is wrong and what to do, in sentences for people. */
   text: string;
+  /** Those that `removeFuture` takes. */
+  backups?: string[];
 };
 
 export type ItemReport = {
@@ -126,6 +154,10 @@ export type ItemReport = {
   backups: { target: string; at?: string; bytes?: number }[];
   /** Its app.toml says that it needs none. */
   isLeftOut?: true;
+  /** Why it can't be saved now. */
+  problem?: string;
+  /** What isn't in the backups, although somebody may think so. */
+  note?: string;
 };
 
 export type VmReport = {
@@ -185,8 +217,10 @@ export type ListedBackup = {
   item: Item;
   bytes?: number;
   files?: number;
-  /** Some files couldn't be read at that time. */
+  /** Some files couldn't be read at that time, or were taken out by a repair. */
   isIncomplete?: true;
+  /** Dated later than now, so nobody knows how old it really is. */
+  isFromFuture?: true;
 };
 
 export type BackupEntry = {
@@ -199,7 +233,8 @@ export type BackupEntry = {
 export type MachineRestore = {
   apps: {
     app: string;
-    outcome: "restored" | "no-backup" | "failed";
+    /** With "incomplete", there are only backups that `restoreApp` asks about. */
+    outcome: "restored" | "no-backup" | "incomplete" | "failed";
     /** Of the backup. */
     at?: string;
     message?: string;

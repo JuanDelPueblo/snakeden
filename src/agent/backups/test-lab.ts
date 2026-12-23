@@ -14,10 +14,9 @@ import { basename, join } from "node:path";
 import { FakeDocker } from "../docker/fake-docker.ts";
 import { createAppEngine } from "../apps/engine.ts";
 import { layoutOf } from "../apps/layout.ts";
-import { readPlainly } from "../apps/plain-reader.ts";
-import { fakeSecret, TestRepo, wiki } from "../apps/test-machine.ts";
+import { TestRepo, wiki, withFakeSops } from "../apps/test-machine.ts";
 import type { AppEngine } from "../apps/types.ts";
-import { run, type Run } from "../run.ts";
+import { run } from "../run.ts";
 import { type BackupsOptions, createBackups } from "./backups.ts";
 import type { FolderSnapshots } from "./frozen.ts";
 import type { BackupFiles, Backups } from "./types.ts";
@@ -147,8 +146,7 @@ export class Lab {
       machine,
       repo: { url: this.repo.folder },
       keyFile: this.keyFile,
-      readApp: readPlainly,
-      root: this.root,
+      ...{ root: this.root, home: join(this.folder, "root") },
       firewall: { open: async () => {} },
       traefik: { host: "127.0.0.1", port: 9 },
       ...(this.socket
@@ -158,7 +156,7 @@ export class Lab {
             timing: { limitMs: 30, crashingMs: -1, everyMs: 5 },
           }),
       leastFreeBytes: 0,
-      run: withFakeSops(),
+      run: withFakeSops(run),
     });
     return this.engine;
   }
@@ -221,12 +219,17 @@ ${more}
   /** Installs an app that writes its version into its data. */
   async install(app: string, tag = "1"): Promise<string> {
     const files = wiki(tag);
-    // Each needs an address of its own.
-    files["traefik.yaml"] = undefined;
-    const commit = this.repo.save(
-      app,
-      Object.fromEntries(Object.entries(files).filter(([, text]) => text)),
+    // Only one can have the address and the port.
+    const compose = files["compose.yaml"]!.replace(
+      /^ +(ports|networks): .*\n/gm,
+      "",
     );
+    const commit = this.repo.save(app, {
+      ...{ "wiki.conf": files["wiki.conf"], "compose.yaml": compose },
+      ...{ "secrets.env": files["secrets.env"] },
+      "secrets/key.pem": files["secrets/key.pem"],
+      "app.toml": files["app.toml"]!.replace(/^ports.*\n/m, ""),
+    });
     await this.engine.deploy(app, commit);
     return commit;
   }
@@ -261,7 +264,10 @@ ${more}
       .filter(
         (line) => line.includes(this.places) || line.includes("/frozen/"),
       );
-    return [...inside, ...subvolumes, ...mounts];
+    const drafts = readdirSync(this.pool).filter((name) =>
+      name.startsWith(".restoring-"),
+    );
+    return [...inside, ...subvolumes, ...mounts, ...drafts];
   }
 
   /** Takes everything away. The folders are only deleted when nothing is mounted in them any more. */
@@ -284,19 +290,4 @@ ${more}
     rmSync(this.folder, { recursive: true, force: true });
     rmdirSync(this.pool);
   }
-}
-
-/** The apps of the tests have secrets that are none. */
-function withFakeSops(): Run {
-  return async (command, options) => {
-    if (command[0] !== "sops") return await run(command, options);
-    const text = readFileSync(command.at(-1)!, "utf8");
-    const [start = ""] = fakeSecret("").split('"');
-    const content = text.slice(start.length);
-    const target = command[command.indexOf("--output") + 1];
-    if (!command.includes("--output"))
-      return { code: 0, out: content, error: "" };
-    writeFileSync(target!, JSON.parse(content));
-    return { code: 0, out: "", error: "" };
-  };
 }

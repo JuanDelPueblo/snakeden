@@ -4,7 +4,7 @@ import { BackupProblem } from "./types.ts";
 import { type Mark, Zfs, ZfsError } from "./zfs.ts";
 
 /** On a copy: which volume it's of. Without it, nothing here touches a dataset. */
-const property = "snakeden:copy-of";
+export const copyProperty = "snakeden:copy-of";
 const ours = /^snakeden-copy-\d{8}T\d{6}Z$/;
 
 export type VmCopy = {
@@ -19,7 +19,8 @@ export type VmCopy = {
 
 /**
  * Copies the disks of VMs to another pool with ZFS itself, which only sends the blocks that have changed.
- * Restic would have to read the whole disk each time.
+ * Restic would have to read the whole disk each time. What is interrupted leaves nothing in the copy and
+ * begins again the next time. Nothing here renames or deletes a copy.
  */
 export class VmCopies {
   private readonly zfs: Zfs;
@@ -46,117 +47,110 @@ export class VmCopies {
         `The disk ${disk} isn't there. Check that its pool is open.`,
       );
     }
-    await this.finishPartial(vm, to, step, signal);
-
-    let known = await zfs.marksOf(to);
-    if (known && (await zfs.property(to, property)) !== disk) {
+    const known = await zfs.marksOf(to);
+    if (known && (await zfs.property(to, copyProperty)) !== disk) {
       throw new BackupProblem(
         `${to} is there already, and it isn't a copy of ${disk}. Rename it, or choose another place.`,
       );
     }
-    let base = known && findBase((await zfs.marksOf(disk)) ?? [], known);
-    if (known && !base) {
-      // Nothing connects them any more. The old copy may be the only good one, so it stays.
-      const aside = `${to}-before-${timeName(new Date())}`;
-      await zfs.rename(to, aside);
-      known = undefined;
-      base = undefined;
-    }
+    const base = known && findBase(to, disk, await zfs.marksOf(disk), known);
+    await this.tidySource(disk, base);
     if (!known) await zfs.createParents(vm.to);
 
     step(`Copying the disk of ${vm.name}`);
     const snapshot = nextName(known);
     await zfs.snapshot(disk, snapshot);
-    await zfs.send(
-      {
-        ...{ dataset: disk, snapshot, to },
-        ...(base
-          ? { since: base }
-          : {
-              properties: copyProperties(disk),
-            }),
-      },
-      signal,
-    );
+    try {
+      const properties = {
+        // If somebody wrote to it, the next part wouldn't fit any more.
+        readonly: "on",
+        [copyProperty]: disk,
+      };
+      await zfs.send(
+        {
+          ...{ dataset: disk, snapshot, to },
+          ...(base ? { since: base } : { properties }),
+        },
+        signal,
+      );
+    } catch (error) {
+      // It keeps old blocks, and there would be one more after each try.
+      await zfs.destroySnapshot(disk, snapshot).catch(() => {});
+      throw error;
+    }
     await this.tidy(vm, to);
   }
 
-  /** Goes on with a copy that was interrupted, because the first one can take many hours. */
-  private async finishPartial(
-    { disk, name }: VmCopy,
-    to: string,
-    step: Step,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    const token = await this.zfs.property(to, "receive_resume_token");
-    if (!token) return;
-    step(`Going on with the copy of ${name}`);
-    try {
-      await this.zfs.resume(token, to, signal);
-    } catch (error) {
-      if (!(error instanceof ZfsError) || signal?.aborted) throw error;
-      // Its snapshot is gone, for example. What had arrived before isn't touched by this.
-      await this.zfs.forgetPartial(to);
-      return;
-    }
-    if ((await this.zfs.property(to, property)) !== undefined) return;
-    // The first copy may lose its properties on the way. What it has says whose it is.
-    const marks = (await this.zfs.marksOf(to)) ?? [];
-    if (marks.length > 0 && marks.every(isOurs)) {
-      await this.zfs.set(to, copyProperties(disk));
-    }
-  }
-
-  /** Runs after each copy, so what an interrupted one has left goes away with the next. */
   private async tidy({ disk, keep }: VmCopy, to: string): Promise<void> {
     const { zfs } = this;
     const copies = ((await zfs.marksOf(to)) ?? []).filter(isOurs);
     const newest = copies.at(-1);
-    if (!newest) throw new BackupProblem(`The copy didn't arrive in ${to}.`);
-    const marks = ((await zfs.marksOf(disk)) ?? []).filter(isOurs);
-    const has = (isBookmark: boolean) =>
-      marks.some(
-        (one) => one.guid === newest.guid && one.isBookmark === isBookmark,
-      );
-    // It's enough for the next copy, and unlike a snapshot, it keeps no old blocks.
-    if (!has(true) && has(false)) await zfs.bookmark(disk, newest.name);
-    for (const { name, isBookmark, guid } of marks) {
-      if (!isBookmark) await zfs.destroySnapshot(disk, name);
-      else if (guid !== newest.guid) await zfs.destroyBookmark(disk, name);
+    const source = (await zfs.marksOf(disk)) ?? [];
+    const same = source.filter(({ guid }) => guid === newest?.guid);
+    if (!newest || same.length === 0) {
+      throw new BackupProblem(`The copy didn't arrive in ${to}.`);
     }
+    // It's enough for the next copy, and unlike a snapshot, it keeps no old blocks.
+    if (!same.some(({ isBookmark }) => isBookmark)) {
+      await zfs.bookmark(disk, newest.name);
+    }
+    await this.tidySource(disk, { ...newest, isBookmark: true });
     for (const { name } of copies.slice(0, -Math.max(keep, 1))) {
       await zfs.destroySnapshot(to, name);
     }
   }
-}
 
-const copyProperties = (disk: string) => ({
-  // If somebody wrote to it, the next part wouldn't fit any more.
-  readonly: "on",
-  [property]: disk,
-});
+  /** Removes what earlier copies have left on the disk, except for the one that both sides know. */
+  private async tidySource(disk: string, kept: Mark | undefined) {
+    for (const mark of ((await this.zfs.marksOf(disk)) ?? []).filter(isOurs)) {
+      const { name, guid, isBookmark } = mark;
+      if (guid === kept?.guid && isBookmark === kept.isBookmark) continue;
+      if (isBookmark) await this.zfs.destroyBookmark(disk, name);
+      else await this.zfs.destroySnapshot(disk, name);
+    }
+  }
+}
 
 const isOurs = ({ name }: Mark) => ours.test(name);
 
-/** The newest state that both sides know. The copy must have nothing newer than that. */
-function findBase(source: Mark[], copy: Mark[]): Mark | undefined {
-  const newest = copy.findLast(({ isBookmark }) => !isBookmark);
-  if (!newest) return undefined;
-  const same = source.filter(({ guid }) => guid === newest.guid);
-  return same.find(({ isBookmark }) => !isBookmark) ?? same[0];
+/** The newest state that both sides know. ZFS only adds to a copy that has nothing newer. */
+function findBase(
+  to: string,
+  disk: string,
+  source: Mark[] = [],
+  known: Mark[],
+): Mark {
+  const copies = known.filter(({ isBookmark }) => !isBookmark);
+  const isCommon = (mark: Mark) =>
+    isOurs(mark) && source.some(({ guid }) => guid === mark.guid);
+  const last = copies.findLastIndex(isCommon);
+  if (last < 0) {
+    throw new BackupProblem(
+      `The copy ${to} and the disk ${disk} have no snapshot in common any more, so nothing new fits to it. Rename the copy with "zfs rename", and a new one begins.`,
+    );
+  }
+  const inTheWay = copies.slice(last + 1).map(({ name }) => `${to}@${name}`);
+  if (inTheWay.length > 0) {
+    throw new BackupProblem(
+      `Something else has made snapshots of the copy, so nothing new fits to it: ${inTheWay.join(", ")}. Delete them with "zfs destroy", and see to it that no more are made of ${to}.`,
+    );
+  }
+  const { guid } = copies[last]!;
+  const same = source.filter((one) => one.guid === guid);
+  return same.find(({ isBookmark }) => isBookmark) ?? same[0]!;
 }
 
 /** After the newest one, even when the clock went back. */
 function nextName(known: Mark[] | undefined): string {
-  const now = `snakeden-copy-${timeName(new Date())}`;
-  const last = known?.filter(isOurs).at(-1)?.name;
-  if (!last || last < now) return now;
-  const [, year, month, day, hour, minute, second] =
-    /(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(last)!;
-  const time = Date.parse(
-    `${year}-${month}-${day}T${hour}:${minute}:${second}Z`,
-  );
-  return `snakeden-copy-${timeName(new Date(time + 1000))}`;
+  const last = known?.filter(isOurs).at(-1)?.name ?? "";
+  for (let time = Date.now(); ;) {
+    const name = `snakeden-copy-${timeName(new Date(time))}`;
+    if (name > last) return name;
+    const [, year, month, day, hour, minute, second] =
+      /(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(last)!;
+    const date = `${year}-${month}-${day}T${hour}:${minute}:${second}Z`;
+    time = Date.parse(date) + 1000;
+  }
 }
 
 const timeName = (date: Date) => date.toISOString().replace(/[-:]|\.\d+/g, "");

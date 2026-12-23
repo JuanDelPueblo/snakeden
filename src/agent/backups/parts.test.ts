@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
+  chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -8,6 +10,8 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,12 +24,12 @@ import { FakeZfs } from "./fake-zfs.ts";
 import { Freezer, ZfsFolders } from "./frozen.ts";
 import { backupLayoutOf, folderNameOf, itemOf, tagOf } from "./layout.ts";
 import { explain, memoryLimit } from "./restic.ts";
-import { freeNameIn, openInside, realPathOf } from "./safe-place.ts";
+import { copyInto, freeNameIn, openInside, realPathOf } from "./safe-place.ts";
 import {
   hider,
   newBackupPassword,
   placeRcloneConfig,
-  remoteIn,
+  readRemote,
 } from "./secrets.ts";
 import { itemsFor, readSettings } from "./settings.ts";
 import { BackupState } from "./state.ts";
@@ -67,6 +71,10 @@ test("what restic says becomes a sentence for people", () => {
   expect(
     kindOf(1, `couldn't fetch token: invalid_grant: maybe token expired?`),
   ).toBe("sign-in");
+  // This is about how fast, not about how much.
+  expect(
+    kindOf(1, "Error 403: Quota exceeded for quota metric 'Queries'"),
+  ).toBe("other");
   expect(kindOf(1, "dial tcp: lookup x: no such host")).toBe("unreachable");
   expect(explain(1, "Something new", "Drive").words).toBeUndefined();
 });
@@ -97,21 +105,56 @@ test("secrets never show, not even in parts", () => {
       `pass"word-1 pass\\"word-1 rest-pass ya29.secret-access 1//secret-refresh GOCSPX-secret drive`,
     ),
   ).toBe("••• ••• ••• ••• ••• ••• drive");
-  expect(remoteIn(config, "drive").get("type")).toBe("drive");
-  expect(remoteIn(config, "other").get("client_secret")).toBeUndefined();
   expect(newBackupPassword()).toMatch(/^([a-z2-9]{4}-){6}[a-z2-9]{4}$/);
   expect(newBackupPassword()).not.toBe(newBackupPassword());
 });
 
 test("the config of rclone is only replaced by a new one from Git", () => {
   const layout = backupLayoutOf(folder);
-  const path = placeRcloneConfig(config, layout);
+  const path = placeRcloneConfig("drive", config, layout);
   expect(statSync(path).mode & 0o777).toBe(0o600);
   writeFileSync(path, "refreshed");
-  placeRcloneConfig(config, layout);
+  placeRcloneConfig("drive", config, layout);
   expect(readFileSync(path, "utf8")).toBe("refreshed");
-  placeRcloneConfig(`${config}\n`, layout);
+  placeRcloneConfig("drive", `${config}\n`, layout);
   expect(readFileSync(path, "utf8")).toBe(`${config}\n`);
+});
+
+test("rclone.conf can't make rclone do anything else", () => {
+  const { type, text } = readRemote(`# mine\n${config}`, "drive");
+  expect(type).toBe("drive");
+  expect(text).toStartWith("[drive]\ntype = drive\ntoken = {");
+  expect(text).not.toContain("other");
+  const refused = (remote: string) => {
+    try {
+      readRemote(`[drive]\n${remote}\n`, "drive");
+      return "fine";
+    } catch (error) {
+      return (error as Error).message;
+    }
+  };
+  expect(refused("type = webdav\nurl = https://dav.example.com")).toBe("fine");
+  for (const setting of [
+    "bearer_token_command = /x.sh",
+    "global.rc_addr = :1",
+    "override.dump = auth",
+    "service_account_file = /etc/shadow",
+    "ssh = /x.sh",
+  ]) {
+    const [name] = setting.split(" ");
+    for (const type of ["webdav", "sftp", "drive"]) {
+      expect(refused(`type = ${type}\n${setting}`)).toContain(
+        `has the setting ${name}, which can't be used`,
+      );
+    }
+  }
+  // Rclone also takes a colon, and quotes around a name.
+  for (const line of ["ssh: /x.sh", "`ssh` = /x.sh", '"ssh" = /x.sh']) {
+    expect(refused(`type = sftp\n${line}`)).toContain("isn't a setting");
+  }
+  expect(refused("type = local")).toContain("a type that can't be used");
+  expect(refused("type = constructor")).toContain("can't be used");
+  expect(() => readRemote(config, "gone")).toThrow('the remote "gone"');
 });
 
 test("a link never leads out of a folder", () => {
@@ -149,25 +192,52 @@ test("what is restored gets a name that is free", () => {
   writeFileSync(join(folder, long), "");
 });
 
-test("what came back is compared with what was there", async () => {
+test("everything in a folder is counted, whatever its name is", async () => {
   mkdirSync(join(folder, "a/b"), { recursive: true });
-  writeFileSync(join(folder, "a/one\nline\r.txt"), "1");
-  writeFileSync(join(folder, "a/two.txt"), "22");
+  for (const name of ["one\nline\r.txt", "two\u2028.txt", "👩‍💻.md"]) {
+    writeFileSync(join(folder, "a", name), "12");
+  }
+  writeFileSync(
+    Buffer.concat([Buffer.from(join(folder, "a/")), Buffer.from([0xff])]),
+    "12",
+  );
+  truncateSync(join(folder, "a/two\u2028.txt"), 5_000_000);
   symlinkSync("nowhere", join(folder, "link"));
-  const wanted = await survey(run, folder);
-  expect(wanted).toMatchObject({ files: 2, folders: 2, others: 1, bytes: 3 });
-  expect(wanted.sample.map(({ path }) => path)).toContain("a/two.txt");
-  const check = async () =>
-    await compare(wanted, folder, await survey(run, folder));
-  expect(await check()).toBeUndefined();
-  writeFileSync(join(folder, "a/two.txt"), "23");
-  expect(await check()).toBe(
-    "The file a/two.txt came back with another content.",
+  const { diskBytes, ...found } = await survey(run, folder);
+  expect(found).toEqual({ files: 4, folders: 2, others: 1, bytes: 5_000_006 });
+  expect(diskBytes).toBeLessThan(100_000);
+  expect(compare(found, found)).toBeUndefined();
+  expect(compare(found, { ...found, bytes: 7 })).toBe(
+    "There should be 5000006 bytes, but there are 7.",
   );
-  writeFileSync(join(folder, "more"), "");
-  expect(await check()).toBe(
-    "The backup should have 2 files, but 3 came back.",
-  );
+  expect((await survey(run, join(folder, "gone"))).problem).toBeString();
+});
+
+test("what goes into a folder of somebody else is exactly the same", async () => {
+  const [from, to] = [join(folder, "from"), join(folder, "to")];
+  mkdirSync(join(from, "deep/empty"), { recursive: true });
+  mkdirSync(to);
+  const odd = Buffer.concat([Buffer.from(`${from}/deep/`), Buffer.from([255])]);
+  writeFileSync(odd, "odd", { mode: 0o640 });
+  symlinkSync("/etc/passwd", join(from, "link"));
+  chmodSync(join(from, "deep"), 0o2750);
+  utimesSync(join(from, "deep"), 1, 2);
+  await copyInto(from, { path: to }, "all");
+  const list = (path: string) =>
+    Bun.spawnSync(["find", ".", "-printf", "%P %y %m %U:%G %s %T@ %l\\n"], {
+      cwd: path,
+    })
+      .stdout.toString()
+      // The rest of a second isn't worth much.
+      .replace(/(\.\d{3})\d+/g, "$1")
+      .split("\n")
+      .sort();
+  expect(list(join(to, "all"))).toEqual(list(from));
+  // It never writes to something that is there, nor through a link.
+  symlinkSync(join(folder, "outside"), join(to, "trap"));
+  await expect(copyInto(odd, { path: to }, "trap")).rejects.toThrow("EEXIST");
+  await expect(copyInto(from, { path: to }, "trap")).rejects.toThrow("EEXIST");
+  expect(existsSync(join(folder, "outside"))).toBe(false);
 });
 
 test("the state survives a restart, and a damaged one doesn't stop anything", () => {
@@ -266,6 +336,7 @@ test("the data of an app that is being changed isn't saved half done", async () 
   states.update("wiki", { deployed: version });
   const frozen = await freezer.freeze(item, "a");
   expect(copies).toBe(2);
+  expect(frozen!.problem).toBeUndefined();
   expect(frozen!.manifest).toMatchObject({
     app: { name: "Wiki", commit: "c1" },
     content: { files: 1, bytes: 5 },
@@ -300,7 +371,7 @@ test("a folder of a pool is read from a snapshot, with the datasets in it", asyn
   const folders = new ZfsFolders(zfs.run);
   const to = join(folder, "view");
   const note = await folders.take(join(pool, "media"), to, "a");
-  expect(note).toStartWith(`${join(pool, "media/usb")} belongs to another`);
+  expect(note).toBeUndefined();
   const mounted = () =>
     zfs.commands
       .filter((one) => one.startsWith("mount"))

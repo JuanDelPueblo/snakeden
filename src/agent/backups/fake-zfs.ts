@@ -7,8 +7,6 @@ type Dataset = {
   snapshots: Mark[];
   bookmarks: Mark[];
   properties: Record<string, string>;
-  /** What has arrived of an interrupted copy. */
-  partial?: { token: string };
 };
 
 /** Plays the programs of ZFS in memory, with the rules that make a copy fail. */
@@ -128,35 +126,14 @@ export class FakeZfs {
           .join("\n");
       }
       case "get": {
-        const { type, properties, partial } = this.need(last);
+        const { type, properties } = this.need(last);
         const key = rest.at(-2)!;
         if (key === "type") return type;
-        if (key === "receive_resume_token") return partial?.token ?? "-";
         return properties[key] ?? "-";
-      }
-      case "set": {
-        const { properties } = this.need(last);
-        for (const one of rest.slice(0, -1)) {
-          const [key = "", value = ""] = one.split("=");
-          properties[key] = value;
-        }
-        return "";
       }
       case "create":
         if (!this.datasets.has(last)) this.add(last, "filesystem");
         return "";
-      case "rename": {
-        const [from = "", to = ""] = rest;
-        this.datasets.set(to, this.need(from));
-        this.datasets.delete(from);
-        return "";
-      }
-      case "receive": {
-        const dataset = this.need(last);
-        delete dataset.partial;
-        if (dataset.snapshots.length === 0) this.datasets.delete(last);
-        return "";
-      }
       default:
         throw new Error(`Nobody knows ${verb}.`);
     }
@@ -165,22 +142,16 @@ export class FakeZfs {
   private copy(from: string[], to: string[]): string {
     const target = to.at(-1)!;
     if (to.includes("-F")) throw new Error("This could destroy something.");
-    const token = from.includes("-t") ? from.at(-1)! : undefined;
-    const [full = "", since] = token
-      ? token.split(" since ")
-      : [from.at(-1), from[from.indexOf("-i") + 1]];
-    const isWhole = token ? !since : !from.includes("-i");
-    const [name = "", snapshot] = full.split("@");
+    const isWhole = !from.includes("-i");
+    const since = from[from.indexOf("-i") + 1];
+    const [name = "", snapshot] = from.at(-1)!.split("@");
     const source = this.datasets.get(name);
     const mark = source?.snapshots.find((one) => one.name === snapshot);
     if (!source || !mark) throw new Error("dataset does not exist");
     if (this.isFull) throw new Error("cannot receive: out of space");
     let dataset = this.datasets.get(target);
     if (isWhole) {
-      if (dataset && !dataset.partial) {
-        throw new Error("destination already exists");
-      }
-      dataset ??= this.add(target, source.type);
+      if (dataset) throw new Error("destination already exists");
     } else {
       const [, sign, base = ""] = /([@#])(.+)$/.exec(since ?? "") ?? [];
       const list = sign === "#" ? source.bookmarks : source.snapshots;
@@ -196,17 +167,14 @@ export class FakeZfs {
     }
     if (this.breaksOff) {
       this.breaksOff = false;
-      dataset.partial = {
-        token: isWhole ? full : `${full} since ${since ?? ""}`,
-      };
       throw new Error("cannot receive: broken pipe");
     }
+    dataset ??= this.add(target, source.type);
     for (const [i, word] of to.entries()) {
       if (word !== "-o") continue;
       const [key = "", value = ""] = to[i + 1]!.split("=");
       dataset.properties[key] = value;
     }
-    delete dataset.partial;
     dataset.content = mark.content;
     dataset.snapshots.push({ ...mark });
     return "";

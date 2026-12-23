@@ -68,15 +68,29 @@ test("a dataset that isn't a copy is never touched", async () => {
   expect(zfs.marksOf(vm.disk)).toEqual([]);
 });
 
-test("a copy that nothing connects any more stays next to a new one", async () => {
+test("a copy that nothing connects any more is left alone", async () => {
   await copy();
   zfs.datasets.get(vm.disk)!.bookmarks = [];
-  await nextDay("tuesday");
-  expect(zfs.datasets.get(place)!.content).toBe("tuesday");
-  const aside = [...zfs.datasets.keys()].find((name) =>
-    name.startsWith(`${place}-before-`),
+  await expect(nextDay("tuesday")).rejects.toThrow(
+    'Rename the copy with "zfs rename"',
   );
-  expect(zfs.datasets.get(aside!)!.content).toBe("monday");
+  expect(zfs.datasets.get(place)!.content).toBe("monday");
+  expect([...zfs.datasets.keys()]).toHaveLength(4);
+});
+
+test("a newer snapshot of the copy is named, and nothing is copied anew", async () => {
+  await copy();
+  await nextDay("tuesday");
+  await zfs.run(["zfs", "snapshot", "-r", "vault@nightly-1"]);
+  for (const day of ["wednesday", "thursday"]) {
+    await expect(nextDay(day)).rejects.toThrow(`${place}@nightly-1. Delete`);
+  }
+  expect(zfs.marksOf(vm.disk)).toHaveLength(1);
+  expect(sends().filter((one) => !one.includes("'-i'"))).toHaveLength(1);
+  // An older one is in nobody's way.
+  await zfs.run(["zfs", "destroy", `${place}@nightly-1`]);
+  await nextDay("friday");
+  expect(zfs.datasets.get(place)!.content).toBe("friday");
 });
 
 test("a copy that somebody has written to says so", async () => {
@@ -86,25 +100,27 @@ test("a copy that somebody has written to says so", async () => {
   expect(zfs.datasets.get(place)!.content).toBe("changed");
 });
 
-test("an interrupted copy goes on where it stopped", async () => {
+test("a copy that breaks off begins again and leaves nothing", async () => {
   zfs.breaksOff = true;
   await expect(copy()).rejects.toThrow("ZFS says: cannot receive");
+  expect(zfs.marksOf(vm.disk)).toEqual([]);
+  expect(zfs.datasets.has(place)).toBe(false);
   await nextDay("tuesday");
-  expect(zfs.datasets.get(place)!.content).toBe("tuesday");
   zfs.breaksOff = true;
   await expect(nextDay("wednesday")).rejects.toThrow("ZFS says");
   await nextDay("thursday");
   expect(zfs.datasets.get(place)!.content).toBe("thursday");
-  expect(sends().filter((one) => one.includes("'-t'"))).toHaveLength(2);
-  expect(sends().filter((one) => !/'-t'|'-i'/.test(one))).toHaveLength(1);
   expect(zfs.marksOf(vm.disk)).toEqual(["#snakeden-copy-20260108T030000Z"]);
+  expect(zfs.commands.join("\n")).not.toMatch(/'-s'|'-A'|'-F'| rename /);
+});
 
-  // Its snapshot can be gone. Then only what had arrived is thrown away.
-  zfs.breaksOff = true;
-  await expect(nextDay("friday")).rejects.toThrow("ZFS says");
-  zfs.datasets.get(vm.disk)!.snapshots = [];
-  await nextDay("saturday");
-  expect(zfs.datasets.get(place)!.content).toBe("saturday");
+test("a full pool doesn't fill the other one with snapshots", async () => {
+  await copy();
+  zfs.isFull = true;
+  for (let i = 0; i < 3; i++) {
+    await expect(nextDay(`day ${i}`)).rejects.toThrow("is full");
+  }
+  expect(zfs.marksOf(vm.disk)).toEqual(["#snakeden-copy-20260105T030000Z"]);
 });
 
 test("a kill between two steps is no problem", async () => {
@@ -135,7 +151,7 @@ test("a kill between two steps is no problem", async () => {
     if (!isKilled) break;
   }
   expect(zfs.commands.length).toBeGreaterThan(commands);
-  expect(sends().filter((one) => !/'-t'|'-i'/.test(one))).toHaveLength(1);
+  expect(sends().filter((one) => !one.includes("'-i'"))).toHaveLength(1);
 });
 
 test("a full or missing pool is explained", async () => {
