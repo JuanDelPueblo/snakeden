@@ -245,6 +245,8 @@ export type App = {
   earlier?: EarlierState[];
   /** Whether it can be taken off its machine here. */
   canRemove?: true;
+  /** Set when its machine can take over changes of its automations. The time zone is that of schedules. */
+  automations?: { timeZone: string };
 };
 
 /** An app as it was right before it changed. */
@@ -597,6 +599,10 @@ export type Automation = {
     /** The version that was built last. */
     newest?: string;
   };
+  /** Since when it's there. A run from before belongs to another one with the same name. */
+  since?: string;
+  /** Somebody has turned it off, so it only runs when somebody asks. */
+  isOff?: true;
   /** Why nobody can tell whether there is something new. */
   problem?: string;
   /** Set when a run can be stopped, and when it leaves a log. */

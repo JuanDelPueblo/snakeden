@@ -13,8 +13,8 @@ import { leaveTo, useLeaveQuestion } from "@/web/navigation.ts";
 export function useChangeForm(
   isTouched: boolean,
   back: string,
-  /** Where to go afterwards. Usually that is `back`. */
-  next = back,
+  /** Where to go afterwards. Usually that is `back`. With `false`, the page stays and shows something else. */
+  next: string | false = back,
 ) {
   const [problem, setProblem] = useState<string>();
   const [pending, setPending] = useState(false);
@@ -25,7 +25,8 @@ export function useChangeForm(
     operationId !== undefined &&
     (operation === undefined || operation.status === "running");
 
-  useLeaveQuestion(isTouched && !isDone && !isRunning, back, (leave) =>
+  const isOver = isDone && next !== false;
+  useLeaveQuestion(isTouched && !isOver && !isRunning, back, (leave) =>
     confirm({
       title: "Leave without saving?",
       action: "Leave page",
@@ -33,21 +34,27 @@ export function useChangeForm(
     }),
   );
   useEffect(() => {
-    if (isDone) leaveTo(next);
+    if (isDone && next !== false) leaveTo(next);
   }, [isDone, next]);
 
-  async function submit(path: string, body: unknown): Promise<void> {
-    if (pending || isRunning) return;
+  async function submit<T extends Operation = Operation>(
+    path: string,
+    body: unknown,
+  ): Promise<T | undefined> {
+    if (pending || isRunning) return undefined;
     setPending(true);
     setProblem(undefined);
     try {
-      setOperationId((await send<Operation>(path, body)).id);
+      const started = await send<T>(path, body);
+      setOperationId(started.id);
+      return started;
     } catch (error) {
       if (!(error instanceof Problem)) throw error;
       setProblem(error.message);
+      return undefined;
     } finally {
       setPending(false);
     }
   }
-  return { submit, problem, operation, isBusy: pending || isRunning };
+  return { submit, problem, operation, isDone, isBusy: pending || isRunning };
 }

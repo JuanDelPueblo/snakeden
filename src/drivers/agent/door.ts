@@ -6,7 +6,7 @@ import type { Handler } from "../../core/http.ts";
 import { logError } from "../../core/log.ts";
 import { clientOf } from "../../core/login-limit.ts";
 import type { MachineDoor } from "../../core/server.ts";
-import { securityHeaders } from "../../core/web-files.ts";
+import { securityHeaders } from "../../core/security-headers.ts";
 import {
   type AgentMessage,
   type Join,

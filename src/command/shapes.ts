@@ -97,6 +97,7 @@ export const jobShape = (job: Automation) =>
     schedule: job.schedule,
     waitsFor: job.waitsFor,
     built: job.builds?.newest,
+    off: job.isOff,
     nextRunAt: job.nextRunAt,
     lastRun: job.lastRun,
   });

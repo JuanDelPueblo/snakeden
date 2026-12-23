@@ -61,9 +61,24 @@ export function sampleCare(
 
   function follow(id: string, name: string) {
     let send: Report = () => {};
+    let wasOffline = false;
     const report = () => {
       const known = homelab.systems.get(id);
       if (!known) return;
+      const isOffline =
+        homelab.machines.find((one) => one.id === id)?.online === false;
+      if (isOffline !== wasOffline) {
+        send({
+          connection: isOffline
+            ? {
+                state: "failed",
+                problem: `${name} doesn't answer.`,
+                advice: "Restart the machine.",
+              }
+            : { state: "connected" },
+        });
+      }
+      wasOffline = isOffline;
       send({
         machines: [{ id, system: structuredClone(known.system) }],
         alerts: structuredClone(known.alerts),
@@ -75,19 +90,8 @@ export function sampleCare(
       async run(answer, signal) {
         await wait(600);
         send = answer;
-        const isOffline =
-          homelab.machines.find((one) => one.id === id)?.online === false;
         // It has answered before, so its last values are known.
         send({ connection: { state: "connected" } });
-        if (isOffline) {
-          send({
-            connection: {
-              state: "failed",
-              problem: `${name} doesn't answer.`,
-              advice: "Restart the machine.",
-            },
-          });
-        }
         while (!signal.aborted) {
           report();
           await wait(2000);
@@ -233,6 +237,7 @@ export function sampleCare(
       await wait(4000);
 
       machine.online = true;
+      delete machine.offlineSince;
       machine.startedAt = now();
       system.bootId = crypto.randomUUID();
       delete system.restartNeededSince;

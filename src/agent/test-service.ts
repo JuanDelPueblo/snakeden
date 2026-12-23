@@ -60,6 +60,13 @@ class LastingDocker extends FakeDocker {
     return await super.runOnce(...options);
   }
 
+  override async exec(
+    ...options: Parameters<FakeDocker["exec"]>
+  ): Promise<number | undefined> {
+    while (existsSync(inFolder("job-waits"))) await Bun.sleep(10);
+    return await super.exec(...options);
+  }
+
   override async down(project: string): Promise<void> {
     while (existsSync(inFolder("down-waits"))) await Bun.sleep(10);
     await super.down(project);
@@ -281,11 +288,19 @@ await runAgent(
     },
     ...{ run, folder, runtimeFolder: inFolder("run") },
     incusSocket: home.paths.incus,
+    now: () =>
+      Date.now() +
+      (existsSync(inFolder("clock"))
+        ? Number(readFileSync(inFolder("clock"), "utf8"))
+        : 0),
     changed: (address) =>
       writeFileSync(inFolder("connected"), address === undefined ? "" : "yes"),
     timing: {
       connection: { firstWaitMs: 50, longestWaitMs: 100, refusedMs: 300 },
-      apps: { tellMs: 20, ...(projectsAt && { watchMs: 200 }) },
+      apps: {
+        ...{ tellMs: 20, scheduleMs: 200 },
+        ...(projectsAt && { watchMs: 200 }),
+      },
       usage: {
         firstLookMs: 20,
         ...(lasting && { readText: (path) => lasting.readText(path) }),
