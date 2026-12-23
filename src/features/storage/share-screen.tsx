@@ -51,7 +51,7 @@ export default function ShareScreen() {
   return (
     <>
       <PageHeader
-        title={share ? `Settings of ${shareName(share)}` : "Share a folder"}
+        title={share ? `${shareName(share)} settings` : "Share a folder"}
         back={back}
       />
       <div className="max-w-2xl">
@@ -287,6 +287,7 @@ function Form({
       <div className="flex flex-wrap justify-between gap-3">
         <Button
           type="submit"
+          className="max-sm:grow"
           disabled={isBusy || (kind === "smb" && !isOpen)}
           focusableWhenDisabled
         >
@@ -297,6 +298,7 @@ function Form({
           <Button
             type="button"
             variant="outline"
+            className="max-sm:grow"
             disabled={isBusy}
             focusableWhenDisabled
             onClick={() =>
@@ -346,7 +348,7 @@ function People({
   }
 
   return (
-    <SectionCard title="Who may open it?">
+    <SectionCard title="Who can open it?">
       <div className="flex flex-col gap-4">
         {people.length > 0 && (
           <ul className="flex flex-col gap-3">

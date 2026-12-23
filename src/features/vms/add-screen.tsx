@@ -286,7 +286,7 @@ function NewVm({
       )}
       <Button
         type="submit"
-        className="self-start"
+        className="self-start max-sm:w-full"
         disabled={isBusy || pool === ""}
         focusableWhenDisabled
       >

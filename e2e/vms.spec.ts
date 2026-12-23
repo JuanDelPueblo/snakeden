@@ -80,7 +80,7 @@ test("a VM is added, changed and removed", async ({ page, isMobile }) => {
   await expect(page.getByText("192.0.2.77")).toBeVisible({ timeout: 10_000 });
 
   await page.getByRole("link", { name: "Change settings" }).click();
-  await page.getByLabel("Memory in GiB").fill("8");
+  await page.getByLabel("Memory in GB").fill("8");
   await expect(page.getByLabel("Disk in GiB")).toHaveValue("20");
   await page.getByRole("button", { name: "Save settings" }).click();
   await page
