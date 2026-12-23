@@ -210,7 +210,7 @@ services:
     image: ${image}
     restart: unless-stopped
     read_only: true
-    security_opt: ["no-new-privileges:true"]
+    security_opt: ["no-new-privileges=true"]
     tmpfs:
       - /tmp
     environment:

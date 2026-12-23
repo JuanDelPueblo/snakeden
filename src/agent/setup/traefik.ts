@@ -12,7 +12,7 @@ services:
   traefik:
     image: ${image}
     restart: unless-stopped
-    security_opt: ["no-new-privileges:true"]
+    security_opt: ["no-new-privileges=true"]
     command:
       - --global.checknewversion=false
       - --global.sendanonymoususage=false

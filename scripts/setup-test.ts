@@ -184,6 +184,13 @@ os.execvp("runc", ["runc", *args])
 `,
 };
 
+/** The environment of a login on the machine, and nothing of this computer. */
+const environment = {
+  PATH: `${place("bin")}:${process.env.TOOLS ? `${process.env.TOOLS}:` : ""}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
+  HOME: "/run/home",
+  TERM: "xterm",
+};
+
 async function startEverything() {
   say("Building the program and the image of the den");
   const build = { SNAKEDEN_VERSION: version, SNAKEDEN_COMMIT: "a".repeat(40) };
@@ -302,7 +309,8 @@ async function startEverything() {
       ...(process.env.MIRROR ? ["--registry-mirror", process.env.MIRROR] : []),
     ],
     "dockerd.log",
-    { ...process.env, HTTPS_PROXY: proxy, https_proxy: proxy, NO_PROXY: "" },
+    // Nothing else of this computer, such as its folders for temporary files.
+    { PATH: environment.PATH, HOME: "/root", HTTPS_PROXY: proxy },
   );
   return { machine, outside };
 }
@@ -310,12 +318,6 @@ async function startEverything() {
 /** Only the pretend machine has it, on a file system that is gone with it. */
 const mark = "/run/pretend-machine";
 let spaces = { machine: 0, outside: 0 };
-/** The environment of a login on the machine, and nothing of this computer. */
-const environment = {
-  PATH: `${place("bin")}:${process.env.TOOLS ? `${process.env.TOOLS}:` : ""}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
-  HOME: "/run/home",
-  TERM: "xterm",
-};
 const enter = () => [
   ...["nsenter", "--target", `${spaces.machine}`, "--net", "--mount"],
 ];
