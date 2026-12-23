@@ -126,9 +126,9 @@ PY
     chown -R 568:568 dns; chown -R 568:100 films; chown -R 1000:100 files; ls -lan . films'
 
   say "A virtual machine on the pool"
-  VM_USER=truenas_admin on 'cat > /tmp/guest.qcow2' < "$WORK/guest.qcow2"
+  VM_USER=truenas_admin on 'sudo tee /var/tmp/guest.qcow2 > /dev/null' < "$WORK/guest.qcow2"
   tnw "
-    qemu-img convert -n -O raw /tmp/guest.qcow2 /dev/zvol/ignis/devbox-abc123; truncate -s 0 /tmp/guest.qcow2; sync
+    qemu-img convert -n -O raw /var/tmp/guest.qcow2 /dev/zvol/ignis/devbox-abc123; truncate -s 0 /var/tmp/guest.qcow2; sync
     id=\"\$(api vm.create '{\"name\": \"devbox\", \"vcpus\": 1, \"cores\": 1, \"threads\": 1, \"memory\": 1024, \"bootloader\": \"UEFI\", \"autostart\": true, \"cpu_mode\": \"HOST-PASSTHROUGH\"}' | field id)\"
     api vm.device.create '{\"vm\": '\$id', \"order\": 1001, \"attributes\": {\"dtype\": \"DISK\", \"path\": \"/dev/zvol/ignis/devbox-abc123\", \"type\": \"VIRTIO\"}}' > /dev/null
     api vm.device.create '{\"vm\": '\$id', \"order\": 1002, \"attributes\": {\"dtype\": \"NIC\", \"type\": \"VIRTIO\", \"nic_attach\": \"br0\", \"mac\": \"$vm_mac\"}}' > /dev/null
@@ -163,6 +163,7 @@ inventory='
 leave_truenas() {
   say "Before the wipe: plain permissions, snapshots, and the file with the settings"
   tn '
+    zfs snapshot -r terra@before-permissions
     for name in media projects home; do
       job filesystem.setperm "{\"path\": \"/mnt/terra/$name\", \"mode\": \"775\", \"uid\": 1000, \"gid\": 100, \"options\": {\"stripacl\": true, \"recursive\": true, \"traverse\": true}}" > /dev/null
     done

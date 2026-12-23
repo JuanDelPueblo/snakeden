@@ -28,7 +28,7 @@ fetch_programs() {
 
 # network: the server's network, and the ones behind it.
 network() {
-  sudo apt-get install -q -y --no-install-recommends dnsmasq-base expect age apache2-utils nmap sqlite3 > /dev/null
+  sudo apt-get install -q -y --no-install-recommends dnsmasq-base gdisk expect age apache2-utils nmap sqlite3 > /dev/null
   sudo sysctl -q net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1
   sudo ip link add lan0 type bridge
   sudo ip address add 10.0.2.2/24 dev lan0
@@ -97,7 +97,8 @@ tls_cert_path: $world/world.pem
 tls_key_path: $world/world.key
 log: { level: info }
 policy: { mode: file, path: "" }
-dns: { magic_dns: false, base_domain: tail.example.net, override_local_dns: false, nameservers: { global: [] } }
+# Like a new network at Tailscale: it knows the names of its devices, and leaves all others to the machine.
+dns: { magic_dns: true, base_domain: tail.example.net, override_local_dns: false, nameservers: { global: [] } }
 unix_socket: $WORK/headscale/socket
 YAML
   in_world "$WORK/programs/headscale" -c "$WORK/headscale/config.yaml" serve > "$WORK/headscale.log" 2>&1 &

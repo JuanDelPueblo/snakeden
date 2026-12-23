@@ -65,7 +65,7 @@ setup() {
   sign_in "$shown" & watcher=$!
   OUTPUT="$shown" REPO=someone/config READ_TOKEN=pretend-read-token KEY="$machine_key" RESTORE="$1" COMMAND="snakeden setup --again" \
     SSH="ssh -i $WORK/key -p $VM_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@$VM_HOST" \
-    expect "$here/setup.exp" || { on 'snakeden status; snakeden apps; journalctl -b -u snakeden-agent --no-pager | tail -60; docker ps -a; docker logs --tail 30 traefik-traefik-1' || true; denials; fail "Setup has failed"; }
+    expect "$here/setup.exp" || { on 'cat /etc/resolv.conf; ip route; getent ahosts github.com; curl -sSI https://github.com/ | head -3; env -i PATH="$PATH" git ls-remote https://github.com/x/y; tailscale status; tailscale dns status; snakeden status; snakeden apps; journalctl -b -u snakeden-agent --no-pager | tail -60; docker ps -a; docker logs --tail 30 traefik-traefik-1' || true; denials; fail "Setup has failed"; }
   kill "$watcher" 2> /dev/null || true
   if grep -qF -e "$machine_key" -e pretend-read-token "$shown"; then fail "Setup shows a secret"; fi
 }
