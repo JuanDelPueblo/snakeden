@@ -7,6 +7,7 @@ import { addressesOf, Store } from "./agent/store.ts";
 import { Client } from "./agent/command/client.ts";
 import { contentId } from "./core/content-id.ts";
 import { greet, reportOf } from "./drivers/agent/fake-agent.ts";
+import type { Pace } from "./drivers/agent/pace.ts";
 import {
   type Files,
   machineId,
@@ -28,8 +29,8 @@ let system: WholeSystem;
 afterEach(() => system.stop());
 
 /** A machine on which all of these run. */
-async function startWith(files: Files): Promise<void> {
-  system = await wholeSystem({ ...machine, ...files });
+async function startWith(files: Files, pace?: Partial<Pace>): Promise<void> {
+  system = await wholeSystem({ ...machine, ...files }, { pace });
   await system.join();
   system.startAgent();
   await installAll();
@@ -336,39 +337,50 @@ test("what somebody pushes while the den writes a version isn't installed unseen
   expect(versionOf(await now("wiki"))).toBe("2.0.0");
 }, 40_000);
 
-test("Git goes back to the version that ran, not to one that never did", async () => {
-  await startWith(app("wiki", "wiki:1.0.0"));
-  system.publish("wiki:2.0.0");
-  const first = await system.update("wiki", "2.0.0");
-  // The machine is gone as soon as Git has it.
-  let versionsLeft = 1;
-  system.github.intercept((name, go) =>
-    name.startsWith("PATCH /git/refs") && versionsLeft-- > 0
-      ? (async () => {
-          const answer = await go();
-          await system.killAgent();
-          return answer;
-        })()
-      : undefined,
-  );
-  expect((await system.change("/api/apps/action", first)).status).toBe(
-    "failed",
-  );
-  system.startAgent();
-  // Back, and it has compared itself with Git.
-  await system.until(
-    ({ machines, configSources: [one] }) =>
-      machines[0]!.online && one!.changes.length > 0,
-    "the machine",
-  );
-  system.publish("wiki:3.0.0", "crashes");
-  const second = await system.update("wiki", "3.0.0");
-  const failed = await system.change("/api/apps/action", second);
-  expect(failed.problem).toEndWith("Git has the version before again too.");
-  expect(versionOf(await now("wiki"))).toBe("1.0.0");
-  const file = `${machineId}/wiki/compose.yaml`;
-  expect(await system.github.file(file)).toBe(app("wiki", "wiki:1.0.0")[file]!);
-}, 60_000);
+test.each([
+  ["before the den asks it", 0],
+  ["when the den has just asked it", 40],
+])(
+  "Git goes back to the version that ran, not to one that never did, with a machine that dies %s",
+  async (_, laterMs) => {
+    // The den waits for a machine that is lost, for longer than this test does.
+    await startWith(app("wiki", "wiki:1.0.0"), { graceMs: 1000, awayMs: 1000 });
+    system.publish("wiki:2.0.0");
+    const first = await system.update("wiki", "2.0.0");
+    // The machine is gone as soon as Git has it.
+    let versionsLeft = 1;
+    system.github.intercept((name, go) =>
+      name.startsWith("PATCH /git/refs") && versionsLeft-- > 0
+        ? (async () => {
+            const answer = await go();
+            if (laterMs) setTimeout(() => void system.killAgent(), laterMs);
+            else await system.killAgent();
+            return answer;
+          })()
+        : undefined,
+    );
+    expect((await system.change("/api/apps/action", first)).status).toBe(
+      "failed",
+    );
+    system.startAgent();
+    // Back, and it has compared itself with Git.
+    await system.until(
+      ({ machines, configSources: [one] }) =>
+        machines[0]!.online && one!.changes.length > 0,
+      "the machine",
+    );
+    system.publish("wiki:3.0.0", "crashes");
+    const second = await system.update("wiki", "3.0.0");
+    const failed = await system.change("/api/apps/action", second);
+    expect(failed.problem).toEndWith("Git has the version before again too.");
+    expect(versionOf(await now("wiki"))).toBe("1.0.0");
+    const file = `${machineId}/wiki/compose.yaml`;
+    expect(await system.github.file(file)).toBe(
+      app("wiki", "wiki:1.0.0")[file]!,
+    );
+  },
+  60_000,
+);
 
 test("too many secrets at once are refused with a reason", async () => {
   await startWith(app("wiki", "wiki:1.0.0"));
