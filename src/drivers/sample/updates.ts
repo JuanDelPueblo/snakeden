@@ -11,9 +11,8 @@ import type { Homelab } from "./homelab.ts";
 import type { Wait } from "./index.ts";
 
 /** The proposals of the pretend homelab. Accepting one takes a moment and always works. */
-const isOfMachine = (file: string) => file.endsWith("/machine.toml");
-/** What somebody has changed in the settings of machines, by the name of the file. */
-const ofMachines = new Map<string, string>();
+const isOfMachine = (file: string) =>
+  /:[^/]+\/(machine\.toml|secrets\.env)$/.test(file);
 
 export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
   let report: Report = () => {};
@@ -101,9 +100,11 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
     async readFiles(files) {
       await wait(300);
       return files.map((file) => {
-        const text = isOfMachine(file) && ofMachines.get(file);
-        if (text === false) return readFile(file);
-        const now = text ?? 'pools = ["fast", "tank"]\n';
+        if (!isOfMachine(file)) return readFile(file);
+        const isSettings = file.endsWith("/machine.toml");
+        const now =
+          homelab.machineFiles.get(file) ??
+          (isSettings ? 'pools = ["fast", "tank"]\n' : "");
         return { file, version: contentId(now), text: now };
       });
     },
@@ -114,7 +115,7 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
       for (const { file, change } of files) {
         const [now] = isOfMachine(file) ? await this.readFiles([file]) : [];
         const next = change(now?.text ?? "");
-        if (isOfMachine(file)) ofMachines.set(file, next ?? "");
+        if (isOfMachine(file)) homelab.machineFiles.set(file, next ?? "");
         text += next ?? "";
       }
       for (const machine of homelab.machines) {

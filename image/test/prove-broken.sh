@@ -1,8 +1,9 @@
 #!/bin/bash
 # Updates that cannot work: the machine has to come back by itself.
-cd "$(dirname "$0")"; . ./lib.sh; . ./app.sh
+cd "$(dirname "$0")"; . ./lib.sh; . ./app.sh; . ./agent.sh
 answers="$WORK/answers"; mkdir -p "$answers"
 
+make_agent
 tag second
 install_disk second "$WORK/system.raw"
 truncate -s 4G "$WORK/one.raw" "$WORK/two.raw"
@@ -45,6 +46,22 @@ broken() {
   on 'journalctl --no-pager | grep -i greenboot | tail -60' > "$answers/greenboot-$1.txt" || true
 }
 broken broken-zfs 2
+
+say "What the agent knows about a version that did not work"
+# bootc compares with what it has downloaded last, and not with what runs. So it
+# says that there is nothing new, and the agent has to find out by itself.
+on bootc upgrade --check | tee "$answers/check-after-broken.txt"
+grep -q '^No changes in' "$answers/check-after-broken.txt" || fail "bootc finds the version that did not work"
+put_agent
+agent updates > "$answers/updates-after-broken.json"
+jq -e '.found.available.failedBefore and (.found.problem | not) and (.previous | not) and (.lost | not)' "$answers/updates-after-broken.json" ||
+  { cat "$answers/updates-after-broken.json"; fail "The agent does not know that this version did not work"; }
+tag second
+agent updates > "$answers/updates-withdrawn.json"
+jq -e '(.found.available | not) and (.found.problem | not)' "$answers/updates-withdrawn.json" ||
+  { cat "$answers/updates-withdrawn.json"; fail "The agent offers a version that was withdrawn"; }
+result "The agent knows a version that did not work, does not offer to go back to it, and forgets it once it is withdrawn" yes
+
 broken broken-ssh 3
 broken broken-start 4
 broken broken-hang 5

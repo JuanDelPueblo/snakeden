@@ -100,7 +100,15 @@ export function tidyOwn(state: OwnState): OwnState {
       lastAt: one.lastAt && move(one.lastAt),
       nextAt: one.nextAt && moveNext(one.nextAt),
     })),
-    vms: unique(state.vms, ({ name }) => name),
+    vms: unique(state.vms, ({ name }) => name).map((vm) => ({
+      ...vm,
+      states:
+        vm.states &&
+        unique(vm.states, ({ id }) => id).map((one) => ({
+          ...one,
+          at: move(one.at),
+        })),
+    })),
     news: state.news.map((one) => ({ ...one, at: move(one.at) })),
   };
 }

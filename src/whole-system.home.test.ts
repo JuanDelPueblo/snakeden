@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { runCommand } from "./command/index.ts";
 import { Logins } from "./command/logins.ts";
 import { newKey } from "./core/key-text.ts";
+import { TestAuthenticator } from "./core/test-authenticator.ts";
 import { homeApp } from "./features/home-den/files.ts";
 import { machines, type TwoDens, twoDens } from "./two-dens.ts";
 
@@ -268,6 +269,64 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
       "the home den",
     );
   }, 30_000);
+
+  test("a passkey of the main den opens the home den, and only the main den changes it", async () => {
+    const { main, home } = world;
+    const inText = (answer: Record<string, string | Buffer>) =>
+      Object.fromEntries(
+        Object.entries(answer).map(([name, value]) => [
+          name,
+          typeof value === "string" ? value : value.toString("base64url"),
+        ]),
+      );
+    const ask = async (den: typeof main, path: string, body = {}) =>
+      Object(await (await den.post(path, body)).json());
+    const place = { origin: main.origin, rpId: "localhost" };
+    const device = new TestAuthenticator("ES256", place);
+    const password = "a long password";
+    const { challenge } = await ask(main, "/api/passkeys/begin", {
+      password,
+      name: "Phone",
+    });
+    const { id } = await ask(main, "/api/passkeys/add", {
+      ...{ name: "Phone", ...inText(device.make(challenge)) },
+    });
+    const beginAtHome = async () =>
+      (await ask(home, "/api/login/passkey/begin")).request;
+    while (!(await beginAtHome())) await Bun.sleep(20);
+
+    const logIn = async (origin: string) => {
+      const { challenge } = await beginAtHome();
+      const answer = inText(device.use(challenge, { origin }));
+      return await home.post("/api/login/passkey", answer);
+    };
+    const login = await logIn(home.origin);
+    expect(login.status).toBe(200);
+    expect(login.headers.get("set-cookie")).toContain("snakeden_shared=");
+    expect((await logIn(main.origin)).status).toBe(401);
+
+    // Without the cookie of the password, only that of the passkey is left.
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    const isIn = async ({ at }: typeof main) =>
+      (
+        (await (
+          await fetch(`${at}/api/session`, { headers: { cookie } })
+        ).json()) as { loggedIn: boolean }
+      ).loggedIn;
+    expect([await isIn(main), await isIn(home)]).toEqual([true, true]);
+    const stream = await fetch(`${home.at}/api/events`, {
+      headers: { cookie },
+    });
+
+    const refused = await home.post("/api/passkeys/remove", { id });
+    expect(refused.status).toBe(409);
+    await main.post("/api/passkeys/remove", { id });
+    expect(await isIn(main)).toBeFalse();
+    // The home den hears of it a moment later, and ends what is open.
+    for await (const _ of stream.body!);
+    expect(await isIn(home)).toBeFalse();
+    expect(await beginAtHome()).toBeUndefined();
+  }, 20_000);
 
   test("without internet at home, the home den works and doesn't blame the main den", async () => {
     const { main, home, line, pushes } = world;

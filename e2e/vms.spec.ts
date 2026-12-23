@@ -51,3 +51,117 @@ test("a VM that ignores the request says so on its page", async ({
   await expect(state.getByText("Running", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Stop VM" })).toBeEnabled();
 });
+
+const key = `ssh-ed25519 ${"A".repeat(68)} sam@laptop`;
+
+test("a VM is added, changed and removed", async ({ page, isMobile }) => {
+  const name = isMobile ? "phone-vm" : "desk-vm";
+  // Both sizes share one den, and a second try finds what the first one has left.
+  test.setTimeout(90_000);
+  await logIn(page, "/vms");
+  await page.getByRole("link", { name: "Add VM" }).click();
+  await expect(title(page, "Add a VM to Home server")).toBeFocused();
+  await page.getByLabel("System", { exact: true }).selectOption("Ubuntu 26.04");
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByLabel("Your user name on it").fill("sam");
+  await page.getByLabel("SSH key").fill("-----BEGIN OPENSSH PRIVATE KEY-----");
+  await page.getByRole("button", { name: "Add VM" }).click();
+  await expect(page.getByRole("alert")).toContainText("a private key");
+  await page.getByLabel("SSH key").fill(key);
+  await page.getByLabel("Disk in GiB").fill("20");
+  await page.getByRole("button", { name: "Add VM" }).click();
+  // Another test may change the same machine right now, and this waits for it.
+  await expect(page.getByText("Downloading Ubuntu 26.04")).toBeVisible({
+    timeout: 20_000,
+  });
+  // The page leaves for the list by itself.
+  await expect(title(page, "VMs")).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("link", { name }).click();
+  await expect(page.getByText("192.0.2.77")).toBeVisible({ timeout: 10_000 });
+
+  await page.getByRole("link", { name: "Change settings" }).click();
+  await page.getByLabel("Memory in GB").fill("8");
+  await expect(page.getByLabel("Disk in GiB")).toHaveValue("20");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await page
+    .getByRole("alertdialog", { name: `Restart ${name} to change it?` })
+    .getByRole("button", { name: "Restart VM" })
+    .click();
+  await expect(title(page, name)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("8 GB")).toBeVisible();
+
+  await page.getByRole("button", { name: "Remove VM" }).click();
+  const question = page.getByRole("alertdialog", { name: `Remove ${name}?` });
+  await expect(question).toContainText(`fast/vms/${name} stays.`);
+  await question.getByRole("switch", { name: "Keep its disk" }).click();
+  await expect(question).toContainText("deleted for good");
+  await question.getByRole("button", { name: "Remove VM and disk" }).click();
+  await expect(title(page, "VM not found")).toBeVisible({ timeout: 20_000 });
+});
+
+test("the console of a VM takes what somebody types", async ({ page }) => {
+  await logIn(page, "/vms/home-server/home-assistant");
+  await page.getByRole("link", { name: "Open console" }).click();
+  await expect(title(page, "Home Assistant console")).toBeVisible();
+  // The lines are drawn, and a screen reader has them as a list next to that.
+  const screen = page.getByRole("group", { name: "Home Assistant console" });
+  await expect(screen).toContainText("home-assistant login:");
+  await page.getByLabel("Type into Home Assistant").press("s");
+  await page.keyboard.type("am");
+  await page.keyboard.press("Enter");
+  await expect(screen).toContainText("Hello, sam.");
+});
+
+test("the console says why it's closed, and opens again", async ({ page }) => {
+  let isOpen = false;
+  await page.routeWebSocket(/\/api\/vms\/console/, (line) => {
+    if (isOpen) return void line.connectToServer();
+    isOpen = true;
+    line.send(
+      JSON.stringify({
+        problem: "Somebody has opened this console somewhere else.",
+      }),
+    );
+    void line.close();
+  });
+  await logIn(page, "/vms/home-server/home-assistant/console");
+  await expect(
+    page.getByText("Somebody has opened this console somewhere else."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Open again" }).click();
+  await expect(
+    page.getByRole("group", { name: "Home Assistant console" }),
+  ).toContainText("home-assistant login:");
+  await expect(page.getByText("The console is closed")).toBeHidden();
+});
+
+test("a VM goes back to an earlier state", async ({ page, isMobile }) => {
+  // Both sizes share one den, and a VM does one thing at a time.
+  test.skip(isMobile);
+  const patience = { timeout: 20_000 };
+  await logIn(page, "/vms/home-server/linux-test");
+  const card = page.getByRole("region", { name: "Earlier states" });
+  await expect(card).toContainText("Nothing saved yet");
+  await card.getByRole("button", { name: "Save now" }).click();
+  await expect(card.getByRole("listitem")).toHaveCount(1, patience);
+  const goBack = card.getByRole("button", { name: /^Go back to/ });
+  await expect(goBack).toBeEnabled(patience);
+  await goBack.click();
+  const question = page.getByRole("alertdialog", { name: /^Take Linux test/ });
+  await expect(question).toContainText("so you can come back.");
+  await question.getByRole("button", { name: "Go back" }).click();
+  await expect(card).toContainText("Before going back", patience);
+  await expect(goBack.first()).toBeEnabled(patience);
+
+  const states = card.getByRole("listitem");
+  await states
+    .first()
+    .getByRole("button", { name: /^Delete/ })
+    .click();
+  await page
+    .getByRole("alertdialog", { name: /^Delete the state of/ })
+    .getByRole("button", { name: "Delete state" })
+    .click();
+  await expect(states).toHaveCount(1, patience);
+  await expect(card).not.toContainText("Before going back");
+});

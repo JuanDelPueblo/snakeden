@@ -157,7 +157,7 @@ If setup has made the password, it's there too. Save it now, because it isn't sh
 
 ## 7. Open SnakeDen
 
-Open the address on a device with Tailscale, and log in with the password. You see your machine and two apps:
+Open the address on a device with Tailscale, and log in with the password. If you want to log in with your fingerprint or your face from now on, choose "Add passkey" under Login in Settings. You see your machine and two apps:
 
 - **SnakeDen** is the app that you are looking at.
 - **Traefik** gives every app its address and its certificate.
@@ -285,6 +285,18 @@ If the data of SnakeDen itself is gone and there is no backup of it, it starts w
 4. Run `snakeden setup --again` with that key.
 
 If machine.toml names a place for backups that has none yet, answer "no" when setup offers to restore from it.
+
+## Change the password
+
+1. In SnakeDen, open the app SnakeDen, and choose "Change settings".
+2. Under "Secrets", replace `DEN_PASSWORD`. Use at least 12 characters.
+3. Save. SnakeDen starts again, and every browser and every computer has to log in anew. [Passkeys](architecture.md#passkeys) keep working.
+
+If you have lost the password, log in with a passkey and do the same. Without one, the machine that SnakeDen runs on still has the password. Show it there as root:
+
+```bash
+grep DEN_PASSWORD /var/lib/snakeden/secrets/snakeden/.env
+```
 
 ## Replace a token
 

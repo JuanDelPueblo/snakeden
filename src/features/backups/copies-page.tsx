@@ -156,10 +156,13 @@ function Row({
     let version: From["version"] = "now";
     confirm({
       title: `Restore ${name} from ${formatDate(at)}?`,
+      description:
+        "What it has saved since is gone from the app, but you can come back to now under Earlier states.",
       details: (
         <OldVersion onChange={(isOld) => (version = isOld ? "then" : "now")} />
       ),
       action: "Restore app",
+      destructive: true,
       run: () => restore({ target, backup: id, version }),
     });
   }
