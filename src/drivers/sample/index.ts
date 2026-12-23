@@ -5,7 +5,9 @@ import {
   type MachinesDriver,
   moreChanges,
   newerChanges,
+  type NewVersion,
   Problem,
+  type Progress,
   type Report,
   type TopicEvent,
   type VmsDriver,
@@ -16,7 +18,7 @@ import type { Api } from "../../core/http.ts";
 import type { MachineCare } from "../../core/machine-care.ts";
 import { MachineList } from "../../core/machine-list.ts";
 import type { SampleKind } from "../../core/settings.ts";
-import type { AppAction, LogLine, Machine } from "../../core/types.ts";
+import type { App, AppAction, LogLine, Machine } from "../../core/types.ts";
 import { backupsDriver } from "./backups.ts";
 import { seal, secretsOf } from "./files.ts";
 import {
@@ -36,6 +38,7 @@ import { logLine, newestLine, untilLine } from "./logs.ts";
 import { sampleMachine } from "./machine-settings.ts";
 import { sampleCare } from "./machines.ts";
 import { messagesDriver, sampleTopics } from "./messages.ts";
+import { sampleTrouble, type Trouble } from "./trouble.ts";
 import { updatesDriver } from "./updates.ts";
 
 /**
@@ -53,6 +56,8 @@ export function sampleHomelab(
   topics: string[];
   homeDen?: (den: Den, url: URL) => Api;
   describeImage: DescribeImage;
+  /** Nothing uses it by itself. */
+  trouble: Trouble;
 } {
   const homelab = buildHomelab(kind);
   const wait = (ms: number) => Bun.sleep(ms * pace);
@@ -80,6 +85,7 @@ export function sampleHomelab(
         sampleHomeDen({ den, url, wait, homelab, publish: apps.publish }),
     }),
     describeImage: describeSampleImage,
+    trouble: sampleTrouble(homelab, apps.publish, wait),
   };
 }
 
@@ -126,6 +132,55 @@ function appsDriver(
     return app;
   }
 
+  function findReachable(id: string) {
+    const app = findApp(id);
+    const machine = homelab.machines.find(({ id }) => id === app.machineId);
+    if (machine?.online === false) {
+      throw new Problem(
+        `${machine.name} doesn't answer. Make sure that it's on, and try again.`,
+        503,
+      );
+    }
+    return app;
+  }
+
+  /** The way back from a new version that doesn't work. */
+  async function goBack(
+    app: App,
+    version: NewVersion | undefined,
+    progress: Progress,
+  ): Promise<never> {
+    const before = app.services.map(({ image }) => image);
+    progress.step("Stopping the app");
+    await wait(1500);
+    for (const service of app.services) {
+      service.image = version?.images[service.name] ?? service.image;
+    }
+    progress.step("Starting the app");
+    setAppState(app, "starting");
+    reportApps();
+    await wait(1500);
+    progress.step("Waiting until it's healthy");
+    setAppState(app, "unhealthy");
+    reportApps();
+    await wait(3000);
+    progress.step("Going back to the version before");
+    setAppState(app, "stopped");
+    reportApps();
+    await wait(1500);
+    for (const [index, service] of app.services.entries()) {
+      service.image = before[index]!;
+    }
+    setAppState(app, "running");
+    // Git keeps a version that nobody has proposed there, but it isn't offered again.
+    app.updateAvailable = false;
+    await version?.takeBack?.();
+    reportApps();
+    throw new Problem(
+      `${app.name} ends again and again. The version before runs again, with its data from before.${version?.takeBack ? " Git has the version before again too." : ""}`,
+    );
+  }
+
   return {
     id: "sample-apps",
     name: "Apps",
@@ -164,7 +219,7 @@ function appsDriver(
     },
 
     async changeApp(appId, action, progress, version) {
-      const app = findApp(appId);
+      const app = findReachable(appId);
       const stop = async () => {
         progress.step("Stopping the app");
         await wait(1500);
@@ -235,6 +290,14 @@ function appsDriver(
               );
             }
           }
+          if (
+            homelab.nextUpdateFails &&
+            !version?.settings &&
+            app.state === "running"
+          ) {
+            homelab.nextUpdateFails = false;
+            await goBack(app, version, progress);
+          }
           app.updateAvailable = false;
           const at = new Date().toISOString();
           app.earlier = [
@@ -266,7 +329,7 @@ function appsDriver(
     ...sampleInstalls(homelab, wait, () => reportApps()),
 
     async undoApp(appId, earlier, installed, progress) {
-      const app = findApp(appId);
+      const app = findReachable(appId);
       const state = app.earlier?.find(({ id }) => id === earlier);
       if (!state || app.installed !== installed) {
         throw new Problem("Another version of this app runs by now.", 409);
@@ -299,7 +362,7 @@ function appsDriver(
     },
 
     async removeApp(appId, { keepData }, progress) {
-      const app = findApp(appId);
+      const app = findReachable(appId);
       progress.step("Stopping the app");
       await wait(1000);
       setAppState(app, "stopped");

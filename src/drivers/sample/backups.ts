@@ -15,7 +15,7 @@ import type {
   BackupTarget,
   MachineBackups,
 } from "../../core/types.ts";
-import type { Homelab } from "./homelab.ts";
+import { type Homelab, setAppState } from "./homelab.ts";
 import { machineFile } from "./machine-settings.ts";
 import type { Wait } from "./index.ts";
 
@@ -333,8 +333,13 @@ export function backupsDriver(
         ...["Putting the data in its place", "Starting the app"],
       ]) {
         progress.step(step);
+        if (app && step === "Stopping the app") setAppState(app, "stopped");
+        if (app && step === "Starting the app") setAppState(app, "starting");
+        publishApps();
         await wait(1500);
       }
+      if (app) setAppState(app, "running");
+      publishApps();
       if (app?.earlier) {
         const at = new Date().toISOString();
         const images = app.services.map(({ name, image }) => ({

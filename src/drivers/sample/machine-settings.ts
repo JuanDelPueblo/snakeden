@@ -317,6 +317,7 @@ export function sampleMachine(
         throw new Problem(`${name} isn't running. Start it first.`, 409);
       }
       const say = (text: string) => tell(Buffer.from(text));
+      say("\r\nThis VM is made up.\r\nIt only repeats what you type.\r\n");
       say(`\r\nDebian GNU/Linux 13 ${name} ttyS0\r\n\r\n${name} login: `);
       let typed = "";
       let isOpen = true;

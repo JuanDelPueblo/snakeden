@@ -1,0 +1,349 @@
+import type { FrameLocator, Page } from "@playwright/test";
+import { expect, test } from "./app.ts";
+
+/** What `docs/interface.md` promises about the demo. Each test has a den of its own, in its own page. */
+type Place = Page | FrameLocator;
+const slow = { timeout: 25_000 };
+const title = (place: Place, name: string | RegExp) =>
+  place.getByRole("heading", { level: 1, name, exact: true });
+const button = (place: Place, name: string | RegExp) =>
+  place.getByRole("button", { name, exact: true });
+const region = (place: Place, name: string | RegExp) =>
+  place.getByRole("region", { name, exact: true });
+const answer = (place: Place, question: string | RegExp, name: string) =>
+  place
+    .getByRole("alertdialog", { name: question })
+    .getByRole("button", { name, exact: true })
+    .click();
+
+const problems = new WeakMap<Page, string[]>();
+test.beforeEach(({ page, baseURL }) => {
+  const found: string[] = [];
+  problems.set(page, found);
+  page.on("pageerror", (error) => found.push(String(error)));
+  page.on("console", (message) => {
+    const isOfFrame = message.text().startsWith("An iframe which has both");
+    if (message.type() === "error" || message.type() === "warning") {
+      if (!isOfFrame) found.push(message.text());
+    }
+  });
+  page.on("request", (request) => {
+    const url = request.url();
+    if (!url.startsWith(baseURL!) && !url.startsWith("data:")) found.push(url);
+  });
+});
+test.afterEach(({ page }) => {
+  expect(problems.get(page)).toEqual([]);
+});
+
+/** Opens the demo and one of its sections. */
+async function open(page: Page, section?: string): Promise<Page> {
+  await page.goto("/some/page/index.html");
+  await expect(title(page, "Home")).toBeVisible();
+  if (section) await goTo(page, section);
+  return page;
+}
+
+async function goTo(place: Place, section: string) {
+  const main = place.getByRole("navigation", { name: "Main" });
+  const link = main.getByRole("link", { name: section });
+  await expect(main).toBeVisible();
+  if (await link.count()) await link.click();
+  else {
+    await main.getByRole("button", { name: "More" }).click();
+    await place
+      .getByRole("navigation", { name: "More" })
+      .getByRole("link", { name: section })
+      .click();
+  }
+  await expect(title(place, section)).toBeVisible();
+}
+
+async function openApp(place: Place, name: string) {
+  await goTo(place, "Apps");
+  await place.getByLabel("Filter apps").fill(name);
+  await place.getByRole("link", { name, exact: true }).click();
+  await expect(title(place, name)).toBeVisible();
+}
+
+const tryMore = async (place: Place, name: string) => {
+  await button(place, "Try more").click();
+  await place.getByRole("menuitem", { name }).click();
+};
+
+for (const frame of ["/framed", "/framed-same-origin"]) {
+  test(`the demo works in a page at ${frame}`, async ({ page }) => {
+    await page.goto(frame);
+    const place = page.frameLocator("iframe");
+    await expect(title(place, "Home")).toBeVisible();
+    await openApp(place, "Grafana");
+    await button(place, "Stop app").click();
+    await answer(place, "Stop Grafana?", "Stop app");
+    await expect(place.getByText("Grafana stopped in")).toBeVisible(slow);
+    // Playwright's own waits for the page around it, which stays.
+    await page.evaluate(() => history.back());
+    await expect(title(place, "Apps")).toBeVisible();
+    await expect(
+      place.getByRole("listitem").filter({ hasText: "Grafana" }),
+    ).toContainText("Stopped");
+    await goTo(place, "Settings");
+    await expect(region(place, "Notifications")).toContainText("Kitchen");
+  });
+}
+
+test("an app stops, starts and restarts", async ({ page }) => {
+  await open(page);
+  await openApp(page, "Navidrome");
+  await button(page, "Stop app").click();
+  await answer(page, "Stop Navidrome?", "Stop app");
+  await expect(page.getByText("Navidrome stopped in")).toBeVisible(slow);
+  await button(page, "Start app").click();
+  await expect(page.getByText("Navidrome started in")).toBeVisible(slow);
+  await button(page, "Restart app").click();
+  await answer(page, "Restart Navidrome?", "Restart app");
+  await expect(page.getByText("Navidrome restarted in")).toBeVisible(slow);
+});
+
+test("a problem goes away with its cause", async ({ page }) => {
+  await open(page);
+  await page.getByRole("link", { name: "Paperless-ngx isn't healthy" }).click();
+  await button(page, "Stop app").click();
+  await answer(page, "Stop Paperless-ngx?", "Stop app");
+  await expect(page.getByText("Paperless-ngx stopped in")).toBeVisible(slow);
+  await button(page, "Start app").click();
+  await expect(page.getByText("Paperless-ngx started in")).toBeVisible(slow);
+  await goTo(page, "Home");
+  await expect(page.getByText("11 problems need attention")).toBeVisible();
+  await expect(page.getByText("Paperless-ngx isn't healthy")).toBeHidden();
+});
+
+test("an update fails and goes back, works the second time and is undone", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await open(page);
+  await tryMore(page, "Let the next update fail");
+  await openApp(page, "Jellyfin");
+  await button(page, "Update app").click();
+  await answer(page, "Update Jellyfin?", "Update app");
+  await expect(page.getByText("Downloading the new version")).toBeVisible();
+  await expect(page.getByText("Going back to the version before")) //
+    .toBeVisible(slow);
+  await expect(page.getByText(/^Jellyfin ends again and again/).first()) //
+    .toBeVisible(slow);
+  await expect(page.getByText("10.11.4").first()).toBeVisible();
+
+  await button(page, "Update app").click();
+  await answer(page, "Update Jellyfin?", "Update app");
+  await expect(page.getByText("Jellyfin updated").first()).toBeVisible(slow);
+  await expect(button(page, "Update app")).toBeHidden();
+  await button(page, /^Go back to /)
+    .first()
+    .click();
+  await answer(page, /^Take Jellyfin back/, "Go back");
+  await expect(page.getByText("Went back to an earlier state").first()) //
+    .toBeVisible(slow);
+});
+
+test("an app gets another setting and is open to others", async ({ page }) => {
+  test.setTimeout(60_000);
+  await open(page);
+  await openApp(page, "Homebox");
+  await page.getByRole("link", { name: "Change settings" }).click();
+  await page.getByRole("textbox", { name: "TZ" }).fill("Europe/Paris");
+  const access = page.getByRole("combobox", { name: "Who can open it" });
+  await access.selectOption("Only over Tailscale");
+  const changes = region(page, "Changes");
+  await changes.getByRole("button", { name: "Save changes" }).click();
+  await expect(title(page, "Homebox")).toBeVisible(slow);
+  await page.getByRole("link", { name: "Change settings" }).click();
+  await expect(access).toHaveValue("tailscale");
+  await expect(page.getByRole("textbox", { name: "TZ" })) //
+    .toHaveValue("Europe/Paris");
+});
+
+test("apps are installed from the catalog and from a Compose file", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await open(page, "Apps");
+  await page.getByRole("link", { name: "Install app" }).click();
+  await page.getByRole("link", { name: "Mealie" }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Food");
+  await button(page, "Review install").click();
+  await button(page, "Install Food").click();
+  await expect(page.getByText("Food installed")).toBeVisible(slow);
+
+  await goTo(page, "Apps");
+  await page.getByRole("link", { name: "Install app" }).click();
+  await page.getByRole("link", { name: "Another app" }).click();
+  await page.getByRole("textbox", { name: "Text of the Compose file" })
+    .fill(`services:
+  notes:
+    image: ghcr.io/example/notes
+    ports: ["8099:3000"]
+    volumes: ["data:/data"]
+volumes: { data: {} }
+`);
+  await button(page, "Read file").click();
+  await button(page, "Review install").click();
+  await button(page, "Install Notes").click();
+  await expect(page.getByText("Notes installed")).toBeVisible(slow);
+  await openApp(page, "Food");
+  await openApp(page, "Notes");
+  await goTo(page, "Activity");
+  await page.getByRole("link", { name: "History" }).click();
+  await expect(page.getByText("Notes installed")).toBeVisible();
+});
+
+test("backups run now, and one brings the data of an app back", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await open(page, "Storage");
+  await page.getByRole("link", { name: "Backups" }).click();
+  const drive = region(page, "Google Drive of Home server");
+  await drive.getByRole("button", { name: /^Back up/ }).click();
+  await expect(drive.getByText(/^Backed up everything to/)).toBeVisible(slow);
+  await expect(drive).toContainText("Backed up just now");
+
+  await openApp(page, "Homebox");
+  await page.getByRole("link", { name: "Restore data" }).click();
+  await button(page, /^Restore/)
+    .first()
+    .click();
+  await answer(page, "Restore Homebox", "Restore app");
+  await expect(page.getByText("Homebox restored").first()).toBeVisible(slow);
+});
+
+test("a VM is made, stopped and started, and its console says what it is", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await open(page, "VMs");
+  await page.getByRole("link", { name: "Add VM" }).click();
+  await page.getByLabel("System", { exact: true }).selectOption("Ubuntu 26.04");
+  await page.getByLabel("Name", { exact: true }).fill("sandbox");
+  await page.getByLabel("Your user name on it").fill("sam");
+  await page
+    .getByLabel("SSH key")
+    .fill(`ssh-ed25519 ${"A".repeat(68)} sam@laptop`);
+  await button(page, "Add VM").click();
+  await expect(title(page, "VMs")).toBeVisible(slow);
+  await page.getByRole("link", { name: "sandbox" }).click();
+  await button(page, "Stop VM").click();
+  await answer(page, "Stop sandbox?", "Stop VM");
+  await expect(page.getByText("sandbox stopped in")).toBeVisible(slow);
+  await button(page, "Start VM").click();
+  await expect(page.getByText("sandbox started in")).toBeVisible(slow);
+  await page.getByRole("link", { name: "Open console" }).click();
+  await expect(page.getByRole("group", { name: "sandbox console" })) //
+    .toContainText("This VM is made up");
+});
+
+test("a folder is shared and changed", async ({ page }) => {
+  test.setTimeout(60_000);
+  await open(page, "Storage");
+  const shares = region(page, "Shares");
+  await shares.getByRole("link", { name: "Share a folder" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Music");
+  await page.getByLabel("Folder").fill("/mnt/tank/media/music");
+  await page.getByRole("checkbox", { name: "sam" }).check();
+  await button(page, "Share folder").click();
+  const music = shares.getByRole("listitem").filter({ hasText: "Music" });
+  await expect(music).toBeVisible(slow);
+  await music.getByRole("link", { name: "Music" }).click();
+  await page.getByRole("switch", { name: "They can change files" }).click();
+  await button(page, "Save share").click();
+  await expect(title(page, "Storage")).toBeVisible(slow);
+  await expect(music).toContainText("read only");
+});
+
+test("an automation runs by hand", async ({ page }) => {
+  await open(page, "Automations");
+  const row = page.getByRole("listitem").filter({
+    has: button(page, "Run now: Test the backup"),
+  });
+  await row.getByRole("button").click();
+  await expect(row).toContainText("Finished just now", slow);
+});
+
+test("a machine restarts into its new system", async ({ page }) => {
+  await open(page, "Machines");
+  await page.getByRole("link", { name: "Cloud server" }).click();
+  const updates = region(page, "System updates");
+  await button(page, "Restart into new version").click();
+  await answer(page, /^Restart Cloud server into/, "Restart machine");
+  await expect(page.getByText("Cloud server restarted in")).toBeVisible(slow);
+  await expect(updates).toContainText("Up to date");
+});
+
+test("a machine goes offline and comes back", async ({ page }) => {
+  await open(page);
+  await tryMore(page, "Take Garage server offline");
+  await page.getByRole("link", { name: /^Garage server is offline/ }).click();
+  await expect(title(page, "Garage server")).toBeVisible();
+  await tryMore(page, "Bring Garage server back");
+  await expect(page.getByText("Offline", { exact: true })).toHaveCount(0);
+  await openApp(page, "Frigate");
+  await expect(button(page, "Restart app")).toBeEnabled(slow);
+});
+
+test("settings are kept, and what the demo can't do says so", async ({
+  page,
+}) => {
+  await open(page, "Settings");
+  await page.getByText("Dark", { exact: true }).click();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await button(page, "Turn on notifications").click();
+  await expect(page.getByText("The demo can't send notifications.")) //
+    .toBeVisible();
+  await button(page, "Add passkey").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Password").fill("snakeden");
+  await dialog.getByRole("button", { name: "Add passkey" }).click();
+  await expect(dialog).toContainText("The demo can't keep passkeys.");
+  await page.keyboard.press("Escape");
+
+  await button(page, "Log out").click();
+  await expect(title(page, "Log in to SnakeDen")).toBeVisible();
+  await expect(page.getByText("Demo password: snakeden")).toBeVisible();
+  await page.getByLabel("Password", { exact: true }).fill("snakeden");
+  await button(page, "Log in").click();
+  await expect(title(page, "Settings")).toBeVisible();
+});
+
+test("starting over brings everything back", async ({ page }) => {
+  await open(page);
+  await openApp(page, "Homebox");
+  await button(page, "Stop app").click();
+  await answer(page, "Stop Homebox?", "Stop app");
+  await expect(page.getByText("Homebox stopped in")).toBeVisible(slow);
+  await tryMore(page, "Start over");
+  await expect(title(page, "Home")).toBeVisible();
+  await openApp(page, "Homebox");
+  await expect(button(page, "Stop app")).toBeEnabled();
+});
+
+test("a link of the made-up homelab says why it opens nothing", async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByRole("link", { name: /^Grafana \(opens/ }).click();
+  await expect(page.getByText("This address is made up.")).toBeVisible();
+});
+
+test("the line above the app covers nothing of it", async ({ page }) => {
+  await open(page);
+  const bar = page.getByRole("complementary", { name: "Demo" });
+  const { height = 0 } = (await bar.boundingBox()) ?? {};
+  await page.mouse.wheel(0, 600);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(300);
+  const top = await page.getByRole("banner").boundingBox();
+  expect(top!.y).toBeGreaterThanOrEqual(height);
+  const size = await page.evaluate(() => [
+    document.documentElement.scrollWidth,
+    innerWidth,
+  ]);
+  expect(size[0]).toBe(size[1]);
+});

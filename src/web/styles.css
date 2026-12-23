@@ -3,6 +3,9 @@
 @import "shadcn/tailwind.css";
 @import "@xterm/xterm/css/xterm.css";
 
+/* It has a style sheet of its own, which adds to this one. */
+@source not "../demo";
+
 @custom-variant dark (&:is(.dark *));
 
 /*

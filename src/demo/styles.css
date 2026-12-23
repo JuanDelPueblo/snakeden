@@ -1,0 +1,39 @@
+@import "../web/styles.css";
+
+/* The line above the app takes its room from the app, which fills the window otherwise. */
+html {
+  --demo-bar: 2.5rem;
+  scroll-padding-top: calc(5rem + var(--demo-bar));
+}
+#root {
+  .min-h-dvh {
+    min-height: calc(100dvh - var(--demo-bar));
+  }
+  .h-dvh {
+    height: calc(100dvh - var(--demo-bar));
+  }
+  .sticky.top-0 {
+    top: var(--demo-bar);
+  }
+}
+
+/* Tailwind doesn't look for classes in this folder, so that no other build has them. */
+.demo-bar {
+  @apply sticky top-0 z-40 flex items-center justify-between gap-3 border-b bg-muted pr-1 pl-4 text-xs text-muted-foreground;
+  height: var(--demo-bar);
+  > p {
+    @apply truncate;
+  }
+  strong {
+    @apply font-medium text-foreground;
+  }
+  > button {
+    @apply flex h-full shrink-0 items-center gap-1 rounded-md px-3 font-medium text-foreground;
+  }
+  > button > svg {
+    @apply size-3.5;
+  }
+}
+.demo-start {
+  @apply p-4 text-muted-foreground;
+}
