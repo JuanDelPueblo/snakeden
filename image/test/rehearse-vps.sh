@@ -114,19 +114,19 @@ old_server() {
   trust_world
   on 'apt-get update -q > /dev/null; DEBIAN_FRONTEND=noninteractive apt-get install -q -y docker.io sqlite3 rsync > /dev/null'
   on 'echo pretend-images-token | docker login ghcr.io --username Someone --password-stdin' 2> /dev/null
-  on "mkdir -p /srv/grassnotes && chown 1000:1000 /srv/grassnotes && echo '{ \"project\": \"old\" }' > /srv/push.json && chmod 644 /srv/push.json
+  on "mkdir -p /srv/old-notes && chown 1000:1000 /srv/old-notes && echo '{ \"project\": \"old\" }' > /srv/push.json && chmod 644 /srv/push.json
     docker run --detach --name notes --restart unless-stopped --publish 127.0.0.1:8080:8080 --env SERVER_SECRET=$server_secret --env SECRET_FILE=/push.json \
-      --volume /srv/push.json:/push.json:ro --volume /srv/grassnotes:/data ghcr.io/juandelpueblo/pretend-notes:v1.0.0 > /dev/null"
+      --volume /srv/push.json:/push.json:ro --volume /srv/old-notes:/data ghcr.io/juandelpueblo/pretend-notes:v1.0.0 > /dev/null"
   sleep 5
   on "for text in 'first note' 'a note with ünïcödé'; do curl -fsS -H 'Authorization: Bearer $server_secret' --data \"\$text\" http://127.0.0.1:8080/api/notes; done"
-  on 'for i in $(seq 300); do head -c 20000 /dev/urandom > /srv/grassnotes/uploads/file-$i; done; chown -R 1000:1000 /srv/grassnotes/uploads; docker logs notes'
+  on 'for i in $(seq 300); do head -c 20000 /dev/urandom > /srv/old-notes/uploads/file-$i; done; chown -R 1000:1000 /srv/old-notes/uploads; docker logs notes'
 }
 save_data() {
   say "Copy the data to the owner's computer, with the app stopped"
   rm -rf "$WORK/saved"; mkdir "$WORK/saved"
-  on 'docker stop notes > /dev/null; tar --create --gzip --numeric-owner --directory /srv grassnotes' > "$WORK/saved/grassnotes.tar.gz"
-  on 'cd /srv/grassnotes; find . -type f -print0 | sort -z | xargs -0 sha256sum' > "$WORK/saved/sums"
-  tar --list --gzip --file "$WORK/saved/grassnotes.tar.gz" > /dev/null
+  on 'docker stop notes > /dev/null; tar --create --gzip --numeric-owner --directory /srv old-notes' > "$WORK/saved/old-notes.tar.gz"
+  on 'cd /srv/old-notes; find . -type f -print0 | sort -z | xargs -0 sha256sum' > "$WORK/saved/sums"
+  tar --list --gzip --file "$WORK/saved/old-notes.tar.gz" > /dev/null
   wc -l "$WORK/saved/sums"
 }
 
@@ -192,7 +192,7 @@ look_at_system() {
 data_back() {
   say "Copy the data back"
   on 'set -e; mkdir -p -m 700 /var/lib/snakeden/apps; btrfs subvolume create /var/lib/snakeden/apps/notes
-    tar --extract --gzip --numeric-owner --same-owner --directory /var/lib/snakeden/apps/notes --strip-components 1' < "$WORK/saved/grassnotes.tar.gz"
+    tar --extract --gzip --numeric-owner --same-owner --directory /var/lib/snakeden/apps/notes --strip-components 1' < "$WORK/saved/old-notes.tar.gz"
   on 'cd /var/lib/snakeden/apps/notes; stat -c "%u:%g %n" . notes.sqlite; find . -type f -print0 | sort -z | xargs -0 sha256sum' > "$WORK/saved/back"
   head -2 "$WORK/saved/back"; tail -n +3 "$WORK/saved/back" | diff "$WORK/saved/sums" - || fail "The data is another one"
 }
