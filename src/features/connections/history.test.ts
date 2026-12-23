@@ -126,6 +126,17 @@ test("old rows go, and what still holds stays", () => {
   expect(history.events("ntfy", start)).toHaveLength(12);
 });
 
+test("a number that goes up in the words doesn't make another outage", () => {
+  const { database, history } = begin();
+  for (let days = 1; days < 6; days++) {
+    const at = start - (6 - days) * day;
+    history.look(bad(`Last here ${days} days ago.`), at);
+  }
+  const rows = database.query("SELECT * FROM connection_states").all();
+  expect(rows).toHaveLength(1);
+  expect(history.events("ntfy", start)).toHaveLength(1);
+});
+
 test("a refusal counts until something was saved", () => {
   const { history } = begin();
   history.happened("github", [{ text: "No", kind: "refused" }], start);

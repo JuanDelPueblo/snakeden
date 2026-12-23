@@ -104,7 +104,7 @@ export class ConnectionHistory {
   ): void {
     const last = this.now.get(connection);
     // Another reason is worth a new row, but the same trouble goes on.
-    if (last?.works === works && last.problem === problem) return;
+    if (last?.works === works && isSame(last.problem, problem)) return;
     const before = this.database
       .query<StateRow, [string]>(
         "SELECT * FROM connection_states WHERE connection = ? ORDER BY at DESC LIMIT 1",
@@ -241,7 +241,7 @@ export class ConnectionHistory {
     for (const [index, { from, to, works, problem }] of spans.entries()) {
       if (works === false) {
         // The same trouble goes on while the den is off.
-        if (outage?.problem === problem) outage!.to = to;
+        if (outage && isSame(outage.problem, problem)) outage.to = to;
         else {
           end(true);
           outage = { from, to, ...(problem && { problem }) };
@@ -277,7 +277,11 @@ export class ConnectionHistory {
       const next = Math.min(until, to);
       if (next <= end) return;
       const last = spans.at(-1);
-      if (last && last.works === rest.works && last.problem === rest.problem) {
+      if (
+        last &&
+        last.works === rest.works &&
+        isSame(last.problem, rest.problem)
+      ) {
         last.to = next;
       } else spans.push({ from: end, to: next, ...rest });
       end = next;
@@ -335,6 +339,10 @@ export class ConnectionHistory {
     })();
   }
 }
+
+/** "44 days ago" and "45 days ago" are the same trouble. */
+const isSame = (one = "", other = "") =>
+  one.replace(/\d+/g, "0") === other.replace(/\d+/g, "0");
 
 const iso = (at: number) => new Date(at).toISOString();
 

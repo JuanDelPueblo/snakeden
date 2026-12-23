@@ -169,6 +169,8 @@ export type ConnectionDetails = {
   without: string;
   /** The page of the service. */
   link?: Link;
+  /** A page of the app that belongs to it. `url` is only the path. */
+  settings?: Link;
   /** Asks the service only for what it says quickly, and leaves out what isn't known. It never fails. */
   read(): Promise<{ facts: ConnectionFact[]; tokens: ConnectionToken[] }>;
   /** Asks the service at the address from the settings. Throws a `Problem` when it doesn't work. */

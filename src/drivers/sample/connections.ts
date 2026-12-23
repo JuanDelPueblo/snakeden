@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { readTokenPage, writeTokenPage } from "../../config/github-token.ts";
 import { type ConnectionDetails, Problem } from "../../core/drivers.ts";
+import { topicSettings } from "../ntfy/connection.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type { Wait } from "./index.ts";
 
@@ -58,6 +59,7 @@ export const ntfySample = (
 ): ConnectionDetails => ({
   without: "No messages from your apps. ntfy keeps them for some hours.",
   link: { label: "Open ntfy", url: "https://ntfy.example.com" },
+  settings: topicSettings,
   read: async () => ({
     facts: [
       { name: "Address", value: "ntfy.example.com" },

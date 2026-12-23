@@ -16,6 +16,7 @@ import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
+import { TextLink } from "@/web/components/text-link.tsx";
 import { formatDate, formatDuration } from "@/web/format.ts";
 import { useLive, useRunningOperation } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
@@ -141,6 +142,13 @@ function Page({ connection }: { connection: ListedConnection }) {
                 <>
                   <DayStrip day={page.day} />
                   <PageFacts connection={connection} page={page} />
+                  {page.settings && (
+                    <p>
+                      <TextLink href={page.settings.url}>
+                        {page.settings.label}
+                      </TextLink>
+                    </p>
+                  )}
                 </>
               ) : (
                 !failure && <ListSkeleton rows={2} />

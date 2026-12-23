@@ -55,10 +55,10 @@ export function TokenCard({
                   size="sm"
                   variant="outline"
                   disabled={isBusy}
-                  aria-label={`Replace ${token.name}`}
                   onClick={() => onReplace(token)}
                 >
                   Replace token
+                  <span className="sr-only"> {token.name}</span>
                 </Button>
               )
             }

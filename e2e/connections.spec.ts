@@ -58,7 +58,7 @@ test("a token is replaced only by one that works", async ({
   isMobile,
 }) => {
   await logIn(page, "/settings/connections/github");
-  await button(page, "Replace GITHUB_TOKEN").click();
+  await button(page, "Replace token GITHUB_TOKEN").click();
   const dialog = page.getByRole("dialog", { name: "Replace GITHUB_TOKEN" });
   await expect(dialog).toContainText("then restarts with it");
   const field = dialog.getByLabel("New token");

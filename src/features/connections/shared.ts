@@ -26,6 +26,7 @@ export type ConnectionPage = {
   since?: string;
   without: string;
   link?: Link;
+  settings?: Link;
   facts: ConnectionFact[];
   tokens: ConnectionToken[];
   /** Set for one that tells about itself, so there is nothing to ask. */

@@ -128,6 +128,7 @@ export const connectionsApi =
         ...(since !== undefined && { since: new Date(since).toISOString() }),
         ...{ without: details.without, facts },
         ...(details.link && { link: details.link }),
+        ...(details.settings && { settings: details.settings }),
         ...(!details.test && { isUntestable: true }),
         tokens: [...tokens, ...others],
         ...(app && { tokenApp: app.id }),

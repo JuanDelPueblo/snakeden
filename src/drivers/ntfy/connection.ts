@@ -7,6 +7,12 @@ import { certificateProblem } from "../certificates.ts";
 
 export const purpose = "Messages from your apps";
 
+/** Where people choose the topics. */
+export const topicSettings = {
+  label: "Change topics",
+  url: "/settings#topics",
+};
+
 const patienceMs = 15_000;
 const rememberMs = 5 * 60_000;
 
@@ -104,6 +110,7 @@ export function ntfyDetails({
   return {
     without: "No messages from your apps. ntfy keeps them for some hours.",
     link: { label: "Open ntfy", url: address },
+    settings: topicSettings,
 
     async read() {
       const { username, endsAt } = await readAccount().catch(
