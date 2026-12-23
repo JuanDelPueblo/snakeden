@@ -187,7 +187,7 @@ function rowProblem(kind: Kind, row: Row, all: Row[]): string | undefined {
       }
       return isTwice ? `${right} is already in the list.` : undefined;
     case "addresses":
-      if (right === "") return "The number in the app is missing.";
+      if (right === "") return "The port in the app is missing.";
       return isTwice ? `${left} is already in the list.` : undefined;
   }
 }

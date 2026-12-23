@@ -44,6 +44,11 @@ export default function CommandLineScreen() {
   const connected = useLive("connected");
   const [state, setState] = useState<CommandLine>();
   const [problem, setProblem] = useState<string>();
+  const [search] = useSearchParams();
+  // A code comes from a computer that has the program already. It leaves the address before the visit ends.
+  const [hasCode] = useState(() => search.has("code"));
+  const isNew = state?.keys.length === 0 && !hasCode;
+  const setUp = state && <SetUpCard commandLine={state} />;
 
   const reload = useCallback(async () => {
     try {
@@ -76,7 +81,9 @@ export default function CommandLineScreen() {
             {problem}
           </ProblemNote>
         )}
-        <AllowCard onAllow={reload} />
+        {isNew && setUp}
+        {/* It would jump down when the other card comes. */}
+        {(state || problem || hasCode) && <AllowCard onAllow={reload} />}
         <SectionCard title="Computers" padded={false}>
           {!state && !problem && <ListSkeleton rows={1} />}
           {state?.keys.length === 0 && (
@@ -88,18 +95,26 @@ export default function CommandLineScreen() {
             ))}
           </List>
         </SectionCard>
-        {state && (
-          <SectionCard title="Set up a computer" description="For Linux">
-            <div className="flex flex-col gap-5">
-              <Command command={state.install}>Install the program:</Command>
-              <Command command={state.logIn}>
-                Then log in. It shows a code for this page:
-              </Command>
-            </div>
-          </SectionCard>
-        )}
+        {!isNew && setUp}
       </div>
     </>
+  );
+}
+
+function SetUpCard({
+  commandLine: { install, logIn },
+}: {
+  commandLine: CommandLine;
+}) {
+  return (
+    <SectionCard title="Set up a computer" description="For Linux">
+      <div className="flex flex-col gap-5">
+        <Command command={install}>Install the program:</Command>
+        <Command command={logIn}>
+          Then log in. It shows a code for this page:
+        </Command>
+      </div>
+    </SectionCard>
   );
 }
 
@@ -259,7 +274,7 @@ function Agreement({
           {code}
         </p>
         <fieldset className="grid gap-2 @lg:grid-cols-2">
-          <legend className="mb-1.5 font-medium">What it can do</legend>
+          <legend className="mb-1.5 font-medium">Rights</legend>
           {(Object.keys(rightsWords) as KeyRights[]).map((one) => (
             <label
               key={one}

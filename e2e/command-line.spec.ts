@@ -96,3 +96,53 @@ test("the address from the terminal leads to the question", async ({
     state: "refused",
   });
 });
+
+test("how to set up a computer comes first until there is one", async ({
+  page,
+}) => {
+  const key = {
+    ...{ id: "one", name: "Laptop", rights: "look" },
+    addedAt: new Date().toISOString(),
+  };
+  let keys: object[] = [];
+  await page.route("**/api/keys", (route) =>
+    route.fulfill({
+      json: { keys, install: "curl example | sh", logIn: "snakeden login" },
+    }),
+  );
+  await logIn(page, "/settings/command-line");
+  const headings = page.getByRole("main").getByRole("heading", { level: 2 });
+  const [setUp, logInOne, all] = [
+    "Set up a computer",
+    "Log in a computer",
+    "Computers",
+  ];
+  await expect(headings).toHaveText([setUp, logInOne, all]);
+  // Whoever has a code has the program.
+  await page.goto("/settings/command-line?code=bbbb-bbbb");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(headings).toHaveText([logInOne, all, setUp]);
+  // Its place stays when the code has left the address, before the list has the new computer.
+  await page.route("**/api/keys/find", (route) =>
+    route.fulfill({ json: { code: "BBBB-BBBB", name: "Laptop" } }),
+  );
+  await page.route("**/api/keys/allow", (route) => {
+    keys = [key];
+    return route.fulfill({ status: 204 });
+  });
+  await page.reload();
+  const [wait, goOn] = [Promise.withResolvers<void>(), "**/api/keys"];
+  await expect(headings).toHaveText(["Allow Laptop?", all, setUp]);
+  await page.route(goOn, async (route) => {
+    await wait.promise;
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Allow computer" }).click();
+  await expect(page).toHaveURL(/command-line$/);
+  await expect(headings).toHaveText([logInOne, all, setUp]);
+  wait.resolve();
+  await expect(page.getByRole("listitem")).toContainText("Laptop");
+  await expect(headings).toHaveText([logInOne, all, setUp]);
+  await page.goto("/settings/command-line");
+  await expect(headings).toHaveText([logInOne, all, setUp]);
+});

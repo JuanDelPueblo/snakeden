@@ -24,11 +24,16 @@ export const backupTargetPath = (id: string) =>
   `${backupsPath}#${encodeURIComponent(id)}`;
 export const addBackupPath = (machineId: string) =>
   `${backupsPath}/add?${new URLSearchParams({ machine: machineId })}`;
-/** The copies of one item, such as "app:wiki", or what is in a folder of one of them. */
+/**
+ * The copies of one item, such as "app:wiki", or what is in a folder of one of them. With `from`, the way
+ * back leads to the page of the app. It's in the address, so that it's still known after a reload.
+ */
 export const restorePath = (
   machineId: string,
   item: string,
-  inside?: { target: string; backup: string; path: string },
+  inside?: { from?: "app" } & Partial<
+    Record<"target" | "backup" | "path", string>
+  >,
 ) =>
   `${backupsPath}/restore?${new URLSearchParams({ machine: machineId, item, ...inside })}`;
 export const machinePath = (id: string) => `/machines/${encode(id)}`;
