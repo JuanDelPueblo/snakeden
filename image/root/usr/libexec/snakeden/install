@@ -51,9 +51,32 @@ case "$(lsblk --nodeps --noheadings --output TYPE "$disk")" in
   disk | loop) ;;
   *) fail "$disk is no whole disk" ;;
 esac
-[ -z "$(lsblk --noheadings --raw --output MOUNTPOINTS "$disk" | tr -d '[:space:]')" ] || fail "$disk is in use"
+# Whatever lies on top of the disk, such as RAID or LVM, can reach to other disks.
+if lsblk --noheadings --raw --output TYPE "$disk" | grep --quiet --invert-match --extended-regexp '^(disk|loop|part)$'; then
+  lsblk --output NAME,TYPE,SIZE,MOUNTPOINTS "$disk" >&2
+  fail "$disk belongs to a RAID, to LVM or to an encrypted disk. Take that apart first"
+fi
+# A container sees only its own mounts. Those of the machine are with its first process.
+if [ -e /run/.containerenv ] || [ -e /.dockerenv ]; then
+  [ "$(readlink /proc/1/ns/mnt)" != "$(readlink /proc/self/ns/mnt)" ] || fail "This needs --pid=host, to see whether the disk is in use"
+fi
+# alone PATH: whether nothing else uses this. The kernel knows, also about swap, an open pool and other containers.
+# udev may look at a disk for a moment. Opened for writing, it would look again and hide the partitions meanwhile.
+alone() {
+  for _ in 1 2 3 4 5; do
+    if python3 -c 'import os, sys; os.open(sys.argv[1], os.O_RDONLY | os.O_EXCL)' "$1" 2> /dev/null; then return; fi
+    sleep 1
+  done
+  return 1
+}
+mounted="$(findmnt --task 1 --raw --noheadings --output SOURCE | sed 's/\[.*//' | sort --unique)"
+while read -r path; do
+  if grep --quiet --line-regexp --fixed-strings "$path" <<< "$mounted"; then fail "$disk is in use: $path is mounted"; fi
+  alone "$path" || fail "$disk is in use: something has opened $path"
+done < <(lsblk --noheadings --raw --output PATH "$disk")
 [ -z "$name" ] || [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail "This is no name for a machine: $name"
 [ -z "$key" ] || ssh-keygen -l -f "$key" > /dev/null || fail "There is no key in $key"
+if [ -n "$key" ] && grep --quiet 'PRIVATE KEY' "$key"; then fail "$key is the private key. Name the public one, which ends with .pub"; fi
 
 # part NAME: the partition with this name on this disk. In a container, only blkid
 # reads names from the disk itself.
@@ -67,8 +90,24 @@ part() {
 mkdir --parents /var/mnt
 work="$(mktemp --directory --tmpdir=/var/mnt)"; top="$work/top"; root="$work/root"; saved="$work/saved"
 mkdir "$top" "$root"
-clean() { umount --recursive --quiet "$root" "$top" || true; }
+clean() { umount --recursive --quiet "$root" "$top" "$work/boot" || true; }
 trap clean EXIT
+
+# last_system: the folder of the system that would start next. After going back, that is not the newest one.
+last_system() {
+  local entry path
+  mkdir "$work/boot"; mount --options ro,noload "$(part snakeden-boot)" "$work/boot" 2> /dev/null || true
+  entry="$(awk '$1 == "version" { print $2, FILENAME }' "$work"/boot/loader/entries/*.conf 2> /dev/null | sort --numeric-sort | tail -1 | cut -d' ' -f2-)"
+  path="$(sed -n 's/^options .*ostree=\([^ ]*\).*/\1/p' "$entry" 2> /dev/null || true)"
+  umount --quiet "$work/boot" || true
+  path="$(realpath --canonicalize-existing "$top/system$path" 2> /dev/null || true)"
+  # Without a readable /boot, the newest one has to do.
+  if [ ! -d "$path/etc" ]; then
+    path="$(find "$top"/system/ostree/deploy/default/deploy -maxdepth 1 -name '*.origin' -printf '%T@ %p\n' 2> /dev/null | sort --numeric-sort | tail -1 | cut -d' ' -f2-)"
+    path="${path%.origin}"
+  fi
+  echo "$path"
+}
 
 if [ -n "$keep" ]; then
   for wanted in snakeden-efi snakeden-boot snakeden-system; do
@@ -80,11 +119,11 @@ if [ -n "$keep" ]; then
   # What makes this machine itself. It is saved first and deleted last, so that
   # this can start again when it was interrupted.
   saved="$top/saved"
-  origin="$(find "$top"/system/ostree/deploy/default/deploy -maxdepth 1 -name '*.origin' -printf '%T@ %p\n' 2> /dev/null | sort --numeric-sort | tail -1 | cut -d' ' -f2-)"
-  if [ -n "$origin" ] && [ ! -d "$saved" ]; then
-    etc="${origin%.origin}/etc"; var="$top/system/ostree/deploy/default/var"
+  old="$(last_system)"
+  if [ -n "$old" ] && [ ! -d "$saved" ]; then
+    etc="$old/etc"; var="$top/system/ostree/deploy/default/var"
     rm --recursive --force "$saved.new"; mkdir --parents "$saved.new/etc/ssh" "$saved.new/var/lib"
-    for file in hostname hostid machine-id snakeden NetworkManager/system-connections; do
+    for file in hostname hostid machine-id snakeden zfs/zpool.cache NetworkManager/system-connections; do
       if [ -e "$etc/$file" ]; then mkdir --parents "$saved.new/etc/$(dirname "$file")"; cp --archive "$etc/$file" "$saved.new/etc/$file"; fi
     done
     if [ -e "$etc/fstab" ]; then cp "$etc/fstab" "$saved.new/fstab"; fi
@@ -98,10 +137,11 @@ if [ -n "$keep" ]; then
     [ -n "$key" ] || fail "The system on $disk is too broken to know who this machine is. Name a key with --key and a name with --name. The data of the apps then still stays."
     mkdir --parents "$saved/etc"
   fi
-  if [ -z "$key" ]; then
-    [ -s "$saved/keys" ] || fail "The old system knows no key. Name one with --key"
-    key="$saved/keys"
-  fi
+  # A key that is named now comes on top of those from before.
+  touch "$saved/keys"
+  if [ -n "$key" ]; then cat "$key" "$saved/keys" | awk 'NF && !seen[$0]++' > "$saved/keys.new"; mv "$saved/keys.new" "$saved/keys"; fi
+  [ -s "$saved/keys" ] || fail "The old system knows no key. Name one with --key"
+  key="$saved/keys"
   if [ -d "$top/system" ]; then btrfs --quiet subvolume delete --commit-after --recursive "$top/system"; fi
   # The new system has never worked here, and has no version to go back to.
   rm --force "$top/snakeden/healthy-versions"
@@ -168,3 +208,6 @@ fstrim "$top" 2> /dev/null || true
 fstrim "$root/boot" 2> /dev/null || true
 umount --recursive "$root"; umount "$top"
 echo "SnakeDen is on $disk"
+if [ -d /sys/firmware/efi ]; then
+  echo "If another system starts instead, choose this disk in the menu of the mainboard: it may still have an entry for the old system."
+fi

@@ -118,10 +118,10 @@ result "Docker, the device of Tailscale and a pool work with Secure Boot" yes
 say "An update that is signed with the same key needs nobody"
 allow_test_registry
 tag signed-second
-old="$(on uname -r)"
+old="$(booted)"
 on bootc upgrade 2>&1 | tail -2
 vm_reboot
-[ "$(on uname -r)" != "$old" ] || fail "The kernel is the same"
+[ "$(booted)" != "$old" ] || fail "The update did not start"
 on zfs version | grep zfs-kmod || fail "ZFS does not load after the update"
 result "Proof 7, an update signed with the same key needs nobody" yes
 
