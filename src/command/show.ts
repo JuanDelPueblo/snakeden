@@ -427,9 +427,11 @@ export async function showActivity(
   );
 }
 
-/** After this long without a new line, what was there is complete. */
-const quietMs = 1200;
-const firstMs = 6000;
+/**
+ * The den doesn't say where the lines end that were there already. So they end with as many as were asked
+ * for, after a moment without a new one, or at the latest a while after the first.
+ */
+const logMs = { quiet: 1200, longest: 4000, first: 6000 };
 
 export async function showLogs(
   options: Options,
@@ -457,20 +459,24 @@ export async function showLogs(
   const query = new URLSearchParams({ id: app.id, lines: String(asked) });
   const leaving = new AbortController();
   let timer: Timer | undefined;
+  let latest = Infinity;
   const leaveAfter = (ms: number) => {
     clearTimeout(timer);
-    if (!follow) timer = setTimeout(() => leaving.abort(), ms);
+    if (follow) return;
+    const left = Math.min(ms, latest - performance.now());
+    timer = setTimeout(() => leaving.abort(), left);
   };
   let waiting: LogLine[] = [];
   let isEarly = true;
+  let arrived = 0;
   const flush = () => {
     isEarly = false;
     for (const line of waiting.slice(-count)) print(line);
     waiting = [];
   };
-  const early = follow ? setTimeout(flush, quietMs) : undefined;
+  const early = follow ? setTimeout(flush, logMs.quiet) : undefined;
   try {
-    leaveAfter(firstMs);
+    leaveAfter(logMs.first);
     for await (const { event, data } of client.events(
       `/api/apps/logs?${query}`,
       leaving.signal,
@@ -481,12 +487,14 @@ export async function showLogs(
       }
       if (event === "end") break;
       if (event !== "lines") continue;
-      const lines = (JSON.parse(data) as LogLine[]).filter(
-        (line) => !service || line.service === service,
-      );
-      leaveAfter(quietMs);
+      const all = JSON.parse(data) as LogLine[];
+      const lines = all.filter((one) => !service || one.service === service);
+      if (arrived === 0) latest = performance.now() + logMs.longest;
+      arrived += all.length;
+      leaveAfter(logMs.quiet);
       if (isEarly) waiting.push(...lines);
       else lines.forEach(print);
+      if (!follow && arrived >= asked) break;
     }
   } finally {
     clearTimeout(timer);

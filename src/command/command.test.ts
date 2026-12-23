@@ -148,6 +148,15 @@ test("makes changes, and the history says from where", async () => {
   expect(other).not.toHaveProperty("from");
 }, 20_000);
 
+test("the logs end, although the app goes on writing", async () => {
+  const { run } = await computer("look");
+  const { code, out } = await run(["logs", "jellyfin", "-n", "2", "--json"]);
+  expect(code).toBe(0);
+  expect(out.split("\n")).toHaveLength(2);
+  const one = await run(["logs", "immich", "database", "-n", "1", "--json"]);
+  expect(json(one.out)).toMatchObject({ service: "database" });
+}, 20_000);
+
 test("asks before something gets lost", async () => {
   const { run } = await computer("change");
   const command = ["undo", "navidrome", "earlier-0"];
