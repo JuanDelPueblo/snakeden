@@ -8,6 +8,7 @@ HERE="$PWD"
 # tn_start NAME [QEMU OPTIONS...]: like vm_start, with a BIOS and the web interface on port 8080.
 tn_start() {
   local name="$1"; shift
+  machine="$name"
   sudo qemu-system-x86_64 -name "$name" -machine q35,accel=kvm -cpu host -smp 4 -m 8192 \
     -netdev user,id=net,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:8080-:80 \
     -device virtio-net-pci,netdev=net -device virtio-rng-pci -display none \

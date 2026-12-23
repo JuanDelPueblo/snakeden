@@ -1,5 +1,5 @@
 # The system in the virtual machines of the machine, three machines deep. Source
-# this after lib.sh.
+# this after lan.sh.
 debian=https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2
 sum=95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42
 
@@ -20,16 +20,4 @@ make_guest() {
   if sudo grep -E 'vmlinuz.*ttyS0' "$WORK/debian/boot/grub/grub.cfg"; then fail "The guest still writes to the serial console"; fi
   sudo umount "$WORK/debian"; sudo losetup --detach "$loop"
   qemu-img convert -c -O qcow2 "$WORK/debian.raw" "$WORK/guest.qcow2"; rm "$WORK/debian.raw" "$WORK/debian.qcow2"
-}
-in_guest() { VM_HOST="$guest" on "$@"; }
-# guest_answers WHEN: waits until SSH in the virtual machine answers.
-guest_answers() {
-  local limit=$((SECONDS + 700))
-  until in_guest true 2> /dev/null; do
-    [ "$SECONDS" -lt "$limit" ] || {
-      on 'incus list; ip -br address; bridge link; iptables -S DOCKER-USER; top -b -n 1 | head -12; journalctl -b -u incus --no-pager | tail -20
-        for vm in $(incus list --format csv --columns n); do echo "--- $vm"; incus info --show-log "$vm" | tail -30; incus console "$vm" --show-log | tail -c 2000; done' || true
-      denials; fail "$1: the virtual machine does not answer"; }
-    sleep 2
-  done
 }

@@ -17,6 +17,7 @@ agent() {
     case "$(on systemctl is-active "$name" 2> /dev/null || true)" in
       inactive | failed) break ;;
     esac
+    qemu_runs || fail "The machine is gone while the agent works: $1"
     [ "$SECONDS" -lt "$limit" ] || { on "cat /run/$name.err"; fail "The agent does not finish: $1"; }
     sleep 2
   done

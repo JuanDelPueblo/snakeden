@@ -25,17 +25,7 @@ apply() {
   [ "$(jq -c .failed <<< "$made")" = '[]' ] || { echo "$made"; denials; on 'journalctl -b -u incus --no-pager | tail -20'; fail "$1: not everything worked"; }
   [ "$(agent look | jq -c '[.changes, .problems]')" = '[[],[]]' ] || { denials; fail "$1: something still differs"; }
 }
-in_guest() { VM_HOST="$guest" VM_USER=sam on "$@"; }
-# Three machines deep, each letter on the serial console takes long.
-guest_answers() {
-  local limit=$((SECONDS + 1500))
-  until in_guest true 2> /dev/null; do
-    [ "$SECONDS" -lt "$limit" ] || {
-      on 'incus list; incus info --show-log web | tail -30; journalctl -b -u incus --no-pager | tail -20; ip -br address; bridge link; ls -lZ /var/lib/snakeden/machine/seeds'
-      denials; fail "$1: the virtual machine does not answer"; }
-    sleep 2
-  done
-}
+guest_user=sam
 base='ports = ["22/tcp"]
 pools = ["tank"]
 

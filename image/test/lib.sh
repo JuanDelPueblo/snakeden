@@ -18,6 +18,8 @@ result() {
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then printf -- '- %s: %s\n' "$1" "$2" >> "$GITHUB_STEP_SUMMARY"; fi
 }
 
+. "$(dirname "${BASH_SOURCE[0]}")/patience.sh"
+
 # tag VERSION: what the machines get when they ask for "stable".
 tag() { skopeo copy --quiet --src-tls-verify=false --dest-tls-verify=false "docker://$REGISTRY/$NAME:$1" "docker://$REGISTRY/$NAME:stable"; }
 
@@ -43,6 +45,7 @@ install_disk() {
 # or in the network of lan.sh. Its console goes to $WORK/NAME.log. It has UEFI, or BIOS with FIRMWARE=bios.
 vm_start() {
   local name="$1" uefi net; shift
+  machine="$name"
   net=("${lan[@]:-}")
   if [ -z "${net[0]}" ]; then
     net=(-netdev user,id=net,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5432-:5432 -device virtio-net-pci,netdev=net)
@@ -55,8 +58,9 @@ vm_start() {
     -device virtio-rng-pci -display none -serial "file:$WORK/$name.log" \
     -monitor "unix:$WORK/monitor,server,nowait" -pidfile "$WORK/pid" -daemonize "$@"
 }
-# disk FILE [SERIAL]: options for a disk that a machine sees as /dev/disk/by-id/virtio-SERIAL.
-disk() { printf -- '-drive if=none,id=%s,format=raw,cache=writeback,file=%s -device virtio-blk-pci,drive=%s,serial=%s' "$2" "$1" "$2" "$2"; }
+# disk FILE [SERIAL]: options for a disk that a machine sees as /dev/disk/by-id/virtio-SERIAL. What it saves
+# stays in the memory of this computer for a while, which makes ZFS faster. Killing QEMU doesn't lose that.
+disk() { printf -- '-drive if=none,id=%s,format=raw,cache=unsafe,file=%s -device virtio-blk-pci,drive=%s,serial=%s' "$2" "$1" "$2" "$2"; }
 
 on() { ssh -i "$WORK/key" -p "${VM_PORT:-2222}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=3 -o ServerAliveInterval=5 "${VM_USER:-root}@${VM_HOST:-127.0.0.1}" "$@"; }
 # denials: what SELinux has refused since the start. It goes into the answers.
@@ -67,12 +71,9 @@ denials() {
 # booted: the version that runs. Two versions can have the same kernel.
 booted() { on bootc status --json | jq -r .status.booted.image.imageDigest; }
 boot_id() { on cat /proc/sys/kernel/random/boot_id 2>/dev/null || true; }
+# vm_wait [SECONDS]: waits until SSH answers, and gives up when the console says nothing new for so long.
 vm_wait() {
-  local limit=$((SECONDS + ${1:-240}))
-  until on true 2>/dev/null; do
-    [ "$SECONDS" -lt "$limit" ] || { sudo tail -n 60 "$WORK"/*.log; fail "The machine does not answer"; }
-    sleep 1
-  done
+  wait_for "The machine" "${1:-240}" console_signs on true || { sudo tail -n 60 "$WORK"/*.log; fail "The machine does not answer"; }
 }
 # vm_reboot [SECONDS]: restarts and waits for SSH. Prints how long it took.
 vm_reboot() {
@@ -94,14 +95,10 @@ vm_settled() {
     sleep 1
   done
 }
+has_new_boot() { local now; now="$(boot_id)"; [ -n "$now" ] && [ "$now" != "$1" ]; }
+# vm_wait_new_boot BOOT_ID SECONDS: the same after a restart.
 vm_wait_new_boot() {
-  local limit=$((SECONDS + $2)) now
-  while :; do
-    now="$(boot_id)"
-    if [ -n "$now" ] && [ "$now" != "$1" ]; then return; fi
-    [ "$SECONDS" -lt "$limit" ] || { sudo tail -n 60 "$WORK"/*.log; fail "The machine does not come back"; }
-    sleep 1
-  done
+  wait_for "The restart" "$2" console_signs has_new_boot "$1" || { sudo tail -n 60 "$WORK"/*.log; fail "The machine does not come back"; }
 }
 vm_stop() {
   on systemctl poweroff 2>/dev/null || true
