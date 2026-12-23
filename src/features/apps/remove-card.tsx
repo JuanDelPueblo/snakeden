@@ -28,7 +28,7 @@ export function RemoveCard({ app, machine }: { app: App; machine: string }) {
     setAsking(true);
     const { names: behind } = await load<{ names?: string[] }>(
       `/api/apps/behind?${query}`,
-    ).catch((error: unknown) => {
+    ).catch((error: unknown): { names?: string[] } => {
       if (error instanceof Problem) return {};
       throw error;
     });
