@@ -5,6 +5,12 @@ cd "$(dirname "$0")"; . ./lib.sh; . ./app.sh
 answers="$WORK/answers"; mkdir -p "$answers"
 name="10.0.2.2:5000/$NAME"
 
+say "What the image says about itself"
+skopeo inspect --tls-verify=false "docker://$REGISTRY/$NAME:second" | jq .Labels | tee "$answers/labels.json"
+for label in org.opencontainers.image.version org.opencontainers.image.created org.snakeden.kernel org.snakeden.zfs org.snakeden.security; do
+  [ -n "$(jq -r --arg label "$label" '.[$label] // empty' "$answers/labels.json")" ] || fail "The label $label is empty"
+done
+
 for key in right wrong; do
   echo test > "$WORK/password"
   skopeo generate-sigstore-key --output-prefix "$WORK/$key" --passphrase-file "$WORK/password"
