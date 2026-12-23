@@ -8,6 +8,7 @@ function pretendStep(id: string, state: { done: boolean }, works = true): Step {
     apply: async () => {
       if (works) state.done = true;
     },
+    settlesWithinMs: 50,
   };
 }
 
@@ -47,4 +48,22 @@ test("a step that still needs something stops everything after it", async () => 
   );
   await expect(run).rejects.toThrow(/"Do broken" didn't work.*Change broken/s);
   expect(after.done).toBe(false);
+});
+
+test("what shows a moment later counts as done", async () => {
+  let doneAt = Number.POSITIVE_INFINITY;
+  let looks = 0;
+  const slow: Step = {
+    title: "Start it",
+    async needed() {
+      looks++;
+      return performance.now() >= doneAt ? [] : ["Start it"];
+    },
+    async apply() {
+      doneAt = performance.now() + 250;
+    },
+  };
+  expect(await apply([slow], () => {})).toBe(true);
+  // Before, right after, and at least once more.
+  expect(looks).toBeGreaterThan(2);
 });

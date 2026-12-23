@@ -198,8 +198,9 @@ class Engine implements AppEngine {
     });
     mkdirSync(this.layout.empty, { recursive: true, mode: 0o700 });
     chmodSync(root, 0o700);
-    // Traefik may run as somebody else.
-    mkdirSync(this.layout.traefik, { recursive: true, mode: 0o755 });
+    mkdirSync(this.layout.traefik, { recursive: true });
+    // Traefik may run as somebody else, and by default nobody can read what this service makes.
+    chmodSync(this.layout.traefik, 0o755);
   }
 
   async recover(): Promise<AppResult[]> {
