@@ -32,6 +32,8 @@ services:
     restart: unless-stopped
     entrypoint: ["tail", "-n", "0", "-F", "/data/notification.txt"]
     network_mode: none
+    # Otherwise it doesn't hear that it has to stop.
+    init: true
     volumes:
       - ${APP_DATA}/data:/data:ro
     healthcheck:
