@@ -13,7 +13,12 @@ export type Step = {
   needed: () => Promise<string[]>;
   /** Does it. Can start from any state that an interrupted run leaves behind. */
   apply: (say: Say) => Promise<void>;
+  /** How long it can take after `apply` until `needed` sees it. */
+  settlesWithinMs?: number;
 };
+
+/** Enough for the agent, whose report is a moment behind, and for an API that answers with what it knew. */
+const usualSettlingMs = 20_000;
 
 /** What all steps together would change. */
 export async function plan(steps: Step[]): Promise<string[]> {
@@ -31,7 +36,7 @@ export async function apply(steps: Step[], say: Say): Promise<boolean> {
     say(step.title);
     await step.apply((line) => say(`  ${line}`));
     changed = true;
-    const left = await step.needed();
+    const left = await leftAfter(step);
     if (left.length > 0) {
       throw new AgentProblem(
         `"${step.title}" didn't work. This is still to do:\n${left.map((sentence) => `- ${sentence}`).join("\n")}`,
@@ -39,4 +44,16 @@ export async function apply(steps: Step[], say: Say): Promise<boolean> {
     }
   }
   return changed;
+}
+
+/** What is still to do. What was started may need a moment until it shows, so one look isn't enough. */
+async function leftAfter(step: Step): Promise<string[]> {
+  const { settlesWithinMs = usualSettlingMs } = step;
+  const end = performance.now() + settlesWithinMs;
+  for (let waitMs = 100; ; waitMs = Math.min(waitMs * 2, 2000)) {
+    const left = await step.needed();
+    const restMs = end - performance.now();
+    if (left.length === 0 || restMs <= 0) return left;
+    await Bun.sleep(Math.min(waitMs, restMs));
+  }
 }
