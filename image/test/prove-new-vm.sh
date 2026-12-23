@@ -144,7 +144,8 @@ usage many
 known="$(awk '$1 == "dnode_size" { print $3 }' "$answers/system-many.txt")"
 within "What ZFS knows about the small files" "$known" 250000000 1500000000
 many="$(number many .machine.memory.usedBytes)"
-within "What the agent counts more" "$((many - small))" -100000000 1000000000
+# Never too little, and at worst what Linux says itself.
+within "What the agent counts more" "$((many - small))" -100000000 "$(($(used_by_linux many) - $(used_by_linux small) + 50000000))"
 result "With 400,000 small files, of which ZFS holds $((known / 1000000)) MB" "the machine uses $((many / 1000000)) MB, and $(($(used_by_linux many) / 1000000)) MB for Linux"
 on 'docker rm --force busy; rm -r /mnt/tank/notes/large /mnt/tank/notes/many; echo 0 > /sys/module/zfs/parameters/zfs_arc_dnode_limit'
 in_guest 'kill "$(cat busy)"; rm busy /dev/shm/x'
