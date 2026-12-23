@@ -9,6 +9,8 @@ One private repository on GitHub says what runs on which machine. SnakeDen insta
 renovate.json                   how Renovate proposes new versions
 home/machine.toml               the machine "home"
 home/secrets.env                passwords that the machine itself needs, encrypted
+home/backup.env                 the password of its backups, encrypted
+home/backup/rclone.conf         the sign-in for a backup with rclone, encrypted
 home/photos/compose.yaml        the app "photos" on it, a normal Compose file
 home/photos/app.toml            what SnakeDen has to know beyond Compose
 home/photos/traefik.yaml        the web addresses of the app
@@ -17,7 +19,7 @@ home/photos/secrets/push.json   a secret that the app reads as a file, encrypted
 home/photos/settings.yaml       any other file that the Compose file mounts
 ```
 
-A folder at the top is a machine when it has a `machine.toml`, which may be empty. A folder in it is an app when it has a `compose.yaml`. All other files of an app are optional. SnakeDen ignores other folders and files at the top, so there is room for notes and workflows.
+A folder at the top is a machine when it has a `machine.toml`, which may be empty. A folder in it is an app when it has a `compose.yaml`. The folder `backup` is for the settings of backups, so no app can have that name. All other files of an app are optional. SnakeDen ignores other folders and files at the top, so there is room for notes and workflows.
 
 The name of the folder is the name of the machine or the app everywhere. It has lower case letters, digits and single dashes, and 40 characters at most. The Compose project has the name of the app. Leave `name:` out of the Compose file, or write the same name.
 
@@ -29,7 +31,7 @@ A machine with a pool named `tank`, and one app with a database and a web addres
 
 ```yaml
 creation_rules:
-  - path_regex: ^home/([^/]+/)?secrets(\.env|/[^/]+)$
+  - path_regex: ^home/(backup(\.env|/[^/]+)|([^/]+/)?secrets(\.env|/[^/]+))$
     age: age1... # the public key of the machine
 ```
 
@@ -132,6 +134,7 @@ Keep these things in mind:
 | `ports`          | Ports that the firewall opens for this app, such as `["53/udp", "8000-8010/tcp"]`. Write the port in the container, not the one of the machine.                      |
 | `needs`          | Mount points that must be there before the app starts, such as `["/mnt/tank"]`. Without them, Docker would make an empty folder, and the app would start anew in it. |
 | `owner`          | Who owns new folders in `APP_DATA` and `APP_CACHE`, as numbers of the user and the group, such as `"1000:1000"`. Default root. An app with its own `user` needs it.  |
+| `backup`         | `false` leaves the app out of the [backups](backups.md). Default `true`.                                                                                             |
 | `[[job]]`        | Something that the app does once and then ends, see below                                                                                                            |
 | `[secret_files]` | Who owns a file from `secrets/`, such as `"push.json" = "1000:1000"`. Default root, and only the owner can read it.                                                  |
 
@@ -188,21 +191,24 @@ sops encrypt --input-type binary --output-type binary --in-place home/photos/sec
 
 Everything is optional. What is missing stays as the system has it.
 
-| Key             | Meaning                                                                                                                                                                                                                                                                                                        |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pools`         | ZFS pools that have to be open before apps start, such as `["tank"]`. Each one is at `/mnt/<name>`.                                                                                                                                                                                                            |
-| `docker_socket` | Apps that may control Docker. Whoever controls Docker controls the machine.                                                                                                                                                                                                                                    |
-| `system_access` | Apps that may reach out of their containers: into folders such as `/` or `/etc`, to a disk, or with `privileged`. Whoever controls such an app controls the machine. An app in `docker_socket` may do that too.                                                                                                |
-| `ports`         | Ports of the machine itself that the firewall opens, such as `["22/tcp"]`. SnakeDen opens those for apps and shares by itself.                                                                                                                                                                                 |
-| `[network]`     | A fixed address: `address` with the size of the network, such as `"192.0.2.10/24"`, `gateway` and `dns`. `bridge` is the name of a bridge that holds the address. VMs need it. `nic_offload = false` lets Linux cut and join packets itself, for network cards that hang when they do it.                      |
-| `[ups]`         | `shutdown_after`: how many seconds on battery before the machine shuts down                                                                                                                                                                                                                                    |
-| `[[registry]]`  | A registry with private images: `host` and `user`                                                                                                                                                                                                                                                              |
-| `[[group]]`     | `name` and `gid`                                                                                                                                                                                                                                                                                               |
-| `[[user]]`      | `name`, `uid` and `groups`. The first group owns what the user makes.                                                                                                                                                                                                                                          |
-| `[[snapshots]]` | `dataset`, `schedule` as for a job, and `keep`, the number of snapshots that stay. `children = true` includes the datasets below it.                                                                                                                                                                           |
-| `[[share]]`     | A folder for computers over SMB: `name`, `path`, `users`, and `writable`, which is `false` by default. `clients` lists the addresses and networks that may use it. Without it, that is the network that the machine has its fixed address in. Tailscale always works.                                          |
-| `[[export]]`    | A folder over NFS: `path`, `client`, which is an address or a network, and `user`. Everything that the client does counts as done by that user.                                                                                                                                                                |
-| `[[vm]]`        | `name`, `cpus`, `memory` such as `"16GiB"`, `disk`, `mac`, and `autostart`, which is `true` by default. `disk` is a ZFS volume such as `"tank/vms/dev"`, or the path of a raw disk file. `from = "tank/old/dev@move"` makes the disk from a snapshot when it isn't there yet, and leaves the old one as it is. |
+| Key                 | Meaning                                                                                                                                                                                                                                                                                                        |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pools`             | ZFS pools that have to be open before apps start, such as `["tank"]`. Each one is at `/mnt/<name>`.                                                                                                                                                                                                            |
+| `docker_socket`     | Apps that may control Docker. Whoever controls Docker controls the machine.                                                                                                                                                                                                                                    |
+| `system_access`     | Apps that may reach out of their containers: into folders such as `/` or `/etc`, to a disk, or with `privileged`. Whoever controls such an app controls the machine. An app in `docker_socket` may do that too.                                                                                                |
+| `ports`             | Ports of the machine itself that the firewall opens, such as `["22/tcp"]`. SnakeDen opens those for apps and shares by itself.                                                                                                                                                                                 |
+| `[network]`         | A fixed address: `address` with the size of the network, such as `"192.0.2.10/24"`, `gateway` and `dns`. `bridge` is the name of a bridge that holds the address. VMs need it. `nic_offload = false` lets Linux cut and join packets itself, for network cards that hang when they do it.                      |
+| `[ups]`             | `shutdown_after`: how many seconds on battery before the machine shuts down                                                                                                                                                                                                                                    |
+| `[[registry]]`      | A registry with private images: `host` and `user`                                                                                                                                                                                                                                                              |
+| `[[group]]`         | `name` and `gid`                                                                                                                                                                                                                                                                                               |
+| `[[user]]`          | `name`, `uid` and `groups`. The first group owns what the user makes.                                                                                                                                                                                                                                          |
+| `[[snapshots]]`     | `dataset`, `schedule` as for a job, and `keep`, the number of snapshots that stay. `children = true` includes the datasets below it.                                                                                                                                                                           |
+| `[[share]]`         | A folder for computers over SMB: `name`, `path`, `users`, and `writable`, which is `false` by default. `clients` lists the addresses and networks that may use it. Without it, that is the network that the machine has its fixed address in. Tailscale always works.                                          |
+| `[[export]]`        | A folder over NFS: `path`, `client`, which is an address or a network, and `user`. Everything that the client does counts as done by that user.                                                                                                                                                                |
+| `[[vm]]`            | `name`, `cpus`, `memory` such as `"16GiB"`, `disk`, `mac`, and `autostart`, which is `true` by default. `disk` is a ZFS volume such as `"tank/vms/dev"`, or the path of a raw disk file. `from = "tank/old/dev@move"` makes the disk from a snapshot when it isn't there yet, and leaves the old one as it is. |
+| `[[backup.target]]` | A place for backups: `name`, `kind`, `path`, `schedule` and more. [Backups](backups.md#settings) explains them all.                                                                                                                                                                                            |
+| `[[backup.folder]]` | A folder of a pool that gets a backup: `path`, and `to`, the names of the targets                                                                                                                                                                                                                              |
+| `[[backup.vm]]`     | A VM whose disk is copied to another pool: `name`, `to`, which is a dataset such as `"vault/vms"`, `schedule`, and `keep`, which is 7 by default                                                                                                                                                               |
 
 An example with all of them:
 
@@ -210,7 +216,7 @@ An example with all of them:
 docker_socket = ["watcher"]
 system_access = ["monitor"]
 ports = ["22/tcp"]
-pools = ["tank"]
+pools = ["tank", "vault"]
 
 [network]
 address = "192.0.2.10/24"
@@ -256,11 +262,26 @@ cpus = 4
 memory = "16GiB"
 disk = "tank/vms/dev"
 mac = "02:00:00:12:34:56"
+
+[[backup.target]]
+name = "Vault"
+kind = "folder"
+path = "/mnt/vault/backups/home"
+schedule = "0 2 * * *"
+
+[[backup.folder]]
+path = "/mnt/tank/photos"
+to = ["Vault"]
+
+[[backup.vm]]
+name = "dev"
+to = "vault/vms"
+schedule = "30 3 * * *"
 ```
 
-The passwords for it are in `secrets.env` next to `machine.toml`. `REGISTRY_PASSWORD_GHCR_IO` belongs to the registry `ghcr.io`, and `SHARE_PASSWORD_SAM` to the shares of `sam`.
+The passwords for it are in `secrets.env` next to `machine.toml`. `REGISTRY_PASSWORD_GHCR_IO` belongs to the registry `ghcr.io`, and `SHARE_PASSWORD_SAM` to the shares of `sam`. The backups have their own file, `backup.env`, with `BACKUP_PASSWORD` in it.
 
-A change here waits under "Config changes" until somebody applies it. [Machines](machines.md#the-settings-of-a-machine) explains what the agent does by itself.
+A change here waits under "Config changes" until somebody applies it. [Machines](machines.md#the-settings-of-a-machine) explains what the agent does by itself. What is about backups counts as soon as the machine has seen it in Git.
 
 ## Checks
 
@@ -289,6 +310,7 @@ The agent runs the same checks again before it changes an app, and refuses one w
 - `include`, `extends`, profiles other than `job`, and networks from elsewhere, because the checks can't see behind them
 - a router without a service, or a service that Traefik can't reach
 - a folder below `/mnt` that isn't covered by `needs`
+- a backup into the folder that it is of, a copy of a VM in the same pool, and targets without their password or sign-in
 - settings that don't exist in `app.toml` and `machine.toml`
 
 Between the apps of one machine, they also refuse the same port, the same web address, the same name in the network `proxy`, and the same name for Traefik.

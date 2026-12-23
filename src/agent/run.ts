@@ -4,8 +4,8 @@ import type { Readable, Writable } from "node:stream";
 
 /**
  * Runs a program without a shell and gives back what it said, whatever its exit code. Throws only when it
- * couldn't start (the error then has the code "ENOENT" when it isn't installed), took too long, or is
- * still stuck from an earlier time.
+ * couldn't start (the error then has the code "ENOENT" when it isn't installed), took too long, was ended
+ * early, or is still stuck from an earlier time.
  */
 export type Run = (
   command: string[],
@@ -19,12 +19,14 @@ export type Run = (
     input?: string;
     /** What it asks, for example one disk. Unless something else is said, the whole command. */
     about?: string;
+    /** Ends it early. It then throws, like one that took too long. */
+    signal?: AbortSignal;
   },
 ) => Promise<{ code: number; out: string; error: string }>;
 
 /** What is kept of each output, in characters. The rest is read and dropped. */
 const longestOutput = 8 * 1024 * 1024;
-const longestLine = 64 * 1024;
+const longestLine = 1024 * 1024;
 /** What a program gets to end by itself, and what its children get to let go of the output. */
 const graceMs = 3_000;
 
@@ -46,9 +48,10 @@ const runOnce = (
   stuck: Set<string>,
 ): ReturnType<Run> =>
   new Promise((resolve, reject) => {
-    const { timeoutMs = 60_000, environment, onLine, input } = options;
+    const { timeoutMs = 60_000, environment, onLine, input, signal } = options;
     const [program = "", ...rest] = command;
     const about = options.about ?? command.join("\0");
+    if (signal?.aborted) throw new Error(`${program} was stopped.`);
     if (stuck.has(about)) {
       throw new Error(`An earlier ${program} is still stuck.`);
     }
@@ -64,7 +67,7 @@ const runOnce = (
     const out = collect(child.stdout, onLine);
     const error = collect(child.stderr, onLine);
     const timers: Timer[] = [];
-    let late = false;
+    let late: string | undefined;
 
     function end(signal: "SIGTERM" | "SIGKILL") {
       try {
@@ -75,12 +78,11 @@ const runOnce = (
     }
     function settle(code: number | null, signal: NodeJS.Signals | null) {
       for (const timer of timers) clearTimeout(timer);
+      options.signal?.removeEventListener("abort", stop);
       child.stdout.destroy();
       child.stderr.destroy();
       if (late) {
-        reject(
-          new Error(`${program} took longer than ${timeoutMs / 1000} seconds.`),
-        );
+        reject(new Error(late));
         return;
       }
       resolve({
@@ -90,23 +92,32 @@ const runOnce = (
       });
     }
 
+    function giveUp(why: string) {
+      if (late) return;
+      late = why;
+      end("SIGTERM");
+      timers.push(
+        setTimeout(() => {
+          end("SIGKILL");
+          // Most end in this moment. Nobody waits for the others.
+          stuck.add(about);
+          child.unref();
+          settle(null, null);
+        }, grace),
+      );
+    }
+    const stop = () => giveUp(`${program} was stopped.`);
+    signal?.addEventListener("abort", stop, { once: true });
     timers.push(
-      setTimeout(() => {
-        late = true;
-        end("SIGTERM");
-        timers.push(
-          setTimeout(() => {
-            end("SIGKILL");
-            // Most end in this moment. Nobody waits for the others.
-            stuck.add(about);
-            child.unref();
-            settle(null, null);
-          }, grace),
-        );
-      }, timeoutMs),
+      setTimeout(
+        () =>
+          giveUp(`${program} took longer than ${timeoutMs / 1000} seconds.`),
+        timeoutMs,
+      ),
     );
     child.once("error", (problem) => {
       for (const timer of timers) clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
       reject(problem);
     });
     child.once("close", settle);
