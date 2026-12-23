@@ -250,17 +250,16 @@ describe.skipIf(!isWanted)("a den that updates itself", () => {
     expect(own.actions).not.toContain("stop");
   }, 180_000);
 
-  let number = 0;
   /** What somebody does who sees a new version and presses the button. */
   async function pressUpdate(version: string): Promise<string> {
-    await system.github.propose(++number, { files: files(version) });
+    system.publish(image(version));
     const { id, commit } = await until(
       (state) =>
         appIn(state)?.updates?.find(
           ({ changes, problem }) =>
             !problem && changes.some(({ to }) => to === version),
         ),
-      `the proposal of ${version}`,
+      `version ${version}`,
     );
     const answer = await system.post("/api/apps/action", {
       ...{ id: appId, action: "update", update: { id, commit } },

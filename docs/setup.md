@@ -102,10 +102,10 @@ The tokens end after a year, and GitHub sends you a mail before that. [Replace a
 
 If you create the tokens without the links, give them these permissions:
 
-| Token              | Permissions                                                                                    |
-| ------------------ | ---------------------------------------------------------------------------------------------- |
-| That can write     | Contents, Pull requests and Workflows: read and write. Actions and Commit statuses: read-only. |
-| That can only read | Contents: read-only                                                                            |
+| Token              | Permissions                            |
+| ------------------ | -------------------------------------- |
+| That can write     | Contents and Workflows: read and write |
+| That can only read | Contents: read-only                    |
 
 ### The token from Cloudflare
 
@@ -165,10 +165,9 @@ Open the address on a device with Tailscale, and log in with the password. If yo
 ## What to do next
 
 1. If setup has asked for it, turn off the key expiry of the machine: open [your machines in Tailscale](https://login.tailscale.com/admin/machines), and choose "Disable key expiry" in the menu of the machine. Otherwise it leaves your network after some months.
-2. Install [Renovate](https://github.com/apps/renovate) for the config repo. It looks for new versions of your apps, and SnakeDen then shows them.
-3. Open SnakeDen on your phone, add it to the home screen, and turn on notifications.
-4. Add your other machines: choose "Add machine" on the page "Machines", and run the command from there on the other machine. Don't run `snakeden setup` on it.
-5. Add an app. [The config repo](config-repo.md) explains which files it needs, and [the next section](#give-an-app-an-address) how it gets an address.
+2. Open SnakeDen on your phone, add it to the home screen, and turn on notifications.
+3. Add your other machines: choose "Add machine" on the page "Machines", and run the command from there on the other machine. Don't run `snakeden setup` on it.
+4. Add an app. [The config repo](config-repo.md) explains which files it needs, and [the next section](#give-an-app-an-address) how it gets an address.
 
 ## Give an app an address
 

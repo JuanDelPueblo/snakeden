@@ -34,7 +34,6 @@ const world = serveHosts(
     tokens: {
       write: allRights,
       reader: { contents: "read" },
-      weak: { contents: "write" },
       "no-workflows": { ...allRights, workflows: false },
       classic: { login: "Someone", scopes: "repo, read:packages" },
       other: { login: "Someone" },
@@ -68,10 +67,7 @@ test("a token for the den is told what it lacks", async () => {
     "doesn't accept this token",
   );
   expect(await problemWithWriteToken(repoWith("reader"))).toContain(
-    "Contents (read and write), Pull requests (read and write), Commit statuses (read), Actions (read).",
-  );
-  expect(await problemWithWriteToken(repoWith("weak"))).not.toContain(
-    "Contents",
+    "lacks a permission for someone/config: Contents (read and write).",
   );
   expect(await problemWithWriteToken(repoWith("write", "a/b"))).toContain(
     "doesn't see a/b",

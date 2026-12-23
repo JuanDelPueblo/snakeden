@@ -30,10 +30,7 @@ afterEach(async () => {
 
 /** Starts a den's driver. A second one with the same database is the den after a restart. */
 function startDriver() {
-  const driver = githubDriver(
-    { repo, token, bot: "renovate[bot]", database, api: github.api },
-    5,
-  );
+  const driver = githubDriver({ repo, token, database, api: github.api }, 5);
   const state: DriverUpdate = {};
   const stop = new AbortController();
   const done = driver.run((update) => {
@@ -401,13 +398,14 @@ test("a question that GitHub refuses isn't taken for a missing commit", async ()
   const { driver, save, until } = startDriver();
   const id = await save({ [films]: after });
   await until((all) => all.length === 1);
-  const next = await github.push("main", { "other.yaml": "a" });
   let isDown = true;
   const refuse = (status: number) =>
     github.intercept(() =>
       isDown ? Promise.resolve(Response.json({}, { status })) : undefined,
     );
+  // The regular look mustn't see the new commit before the question.
   refuse(401);
+  const next = await github.push("main", { "other.yaml": "a" });
   await expect(driver.findSettings(id, next)).rejects.toThrow("GITHUB_TOKEN");
   refuse(502);
   await expect(driver.findSettings(id, next)).rejects.toThrow(

@@ -828,7 +828,7 @@ function proposals(): Proposal[] {
       update: {
         id: `example/homelab#${number}`,
         commit: `${number}`.repeat(20),
-        url: `https://github.com/example/homelab/pull/${number}`,
+        url: `https://github.com/example/${appId.split("/")[1]}/releases/tag/${to}`,
         changes: Object.keys(images).map((service) => ({ service, from, to })),
         major: false,
         hasNotes: notes !== undefined,
@@ -859,6 +859,7 @@ function proposals(): Proposal[] {
       ["32-apache", "33-apache"],
       {
         major: true,
+        highest: ["34-apache"],
         notes: `33.0.0
 
 - The files page has a new look
@@ -875,7 +876,10 @@ Turn off apps that don't support version 33 yet. The first start converts the da
       `${cloud}/miniflux`,
       { miniflux: "miniflux/miniflux:2.2.16" },
       ["2.2.15", "2.2.16"],
-      { problem: "One of its checks failed. Look at it before you go on." },
+      {
+        problem:
+          "This version also changes other apps, so it can't be accepted here.",
+      },
     ),
     propose(44, grafana, { grafana: "grafana/grafana:12.3.2" }, [
       "12.3.1",

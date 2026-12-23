@@ -179,6 +179,8 @@ const requests = {
 
   /** Looks at what Git has now. */
   "check-apps": object({ kind: oneOf("check-apps") }),
+  /** Asks the registries for newer versions of its apps. */
+  "find-newer": object({ kind: oneOf("find-newer") }),
   /** Installs what Git has for an app at a commit of the main branch. */
   deploy: object({
     kind: oneOf("deploy"),
@@ -672,6 +674,19 @@ const appReport = object({
       100,
     ),
   ),
+  newer: optional(
+    list(
+      object({
+        ...{ image: sentences, to: sentences },
+        step: optional(oneOf("unsure", "major")),
+        ...{ why: optional(sentences), highest: optional(sentences) },
+        names: optional(object({ from: sentences, to: sentences })),
+        source: optional(webAddress),
+      }),
+      100,
+    ),
+  ),
+  newerProblem: optional(sentences),
   jobProblems: optional(list(object({ job: service, text: sentences }), 100)),
   jobsSince: optional(list(object({ job: service, at: date }), 100)),
 });

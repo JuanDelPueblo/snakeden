@@ -26,12 +26,10 @@ export type Settings = {
   sample?: SampleKind;
   /** `topics` is only the start. The den keeps its own list. */
   ntfy?: { url: string; token: string; topics: string[] };
-  /** The repository that holds the config of all apps, where a bot proposes new versions. */
+  /** The repository that holds the config of all apps, where new versions are written. */
   github?: {
     /** "owner/name" */
     repo: string;
-    /** The account of the bot. */
-    bot: string;
     token: string;
     /** Can only read the repository. Every machine gets it. */
     machinesToken?: string;
@@ -161,7 +159,7 @@ export function readSettings(
           .filter(Boolean),
       };
     }
-    const github = ["REPO", "BOT", "TOKEN", "MACHINES_TOKEN"];
+    const github = ["REPO", "TOKEN", "MACHINES_TOKEN"];
     if (github.some((name) => read(`GITHUB_${name}`))) {
       const repo = need(
         "GITHUB_REPO",
@@ -172,7 +170,6 @@ export function readSettings(
       }
       settings.github = {
         repo,
-        bot: read("GITHUB_BOT") ?? "renovate[bot]",
         token: need(
           "GITHUB_TOKEN",
           "Create a token on GitHub that can use this repository.",
