@@ -208,6 +208,7 @@ function useEntries(): Group[] {
   const bookmarks = useDen("bookmarks");
   const configSources = useDen("configSources");
   const connections = useDen("connections");
+  const dens = useDen("dens");
   const machines = useDen("machines");
   const vms = useDen("vms");
   return useMemo(
@@ -218,10 +219,11 @@ function useEntries(): Group[] {
         bookmarks,
         configSources,
         connections,
+        dens,
         machines,
         vms,
       }),
-    [apps, backups, bookmarks, configSources, connections, machines, vms],
+    [apps, backups, bookmarks, configSources, connections, dens, machines, vms],
   );
 }
 
@@ -231,6 +233,7 @@ function listEntries({
   bookmarks = [],
   configSources = [],
   connections = [],
+  dens,
   machines = [],
   vms = [],
 }: Partial<DenState>) {
@@ -319,9 +322,14 @@ function listEntries({
         ...(backups.length > 0 ? [backupsSection] : []),
         ...(configSources.length > 0 ? [configSection] : []),
         settingsSection,
-        { href: installPath(), label: "Install app", icon: PlusIcon },
-        commandLineSection,
-        { href: addMachinePath, label: "Add machine", icon: PlusIcon },
+        // The main den has the rest.
+        ...(dens?.role === "home"
+          ? []
+          : [
+              { href: installPath(), label: "Install app", icon: PlusIcon },
+              commandLineSection,
+              { href: addMachinePath, label: "Add machine", icon: PlusIcon },
+            ]),
       ].map(({ href, label, icon: Icon }) => ({
         key: `page ${href}`,
         name: label,

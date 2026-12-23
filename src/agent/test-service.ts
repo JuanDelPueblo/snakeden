@@ -61,6 +61,7 @@ class LastingDocker extends FakeDocker {
   }
 
   override async down(project: string): Promise<void> {
+    while (existsSync(inFolder("down-waits"))) await Bun.sleep(10);
     await super.down(project);
     this.save();
     // Docker waits until the program has ended, and only then may somebody copy its data.
@@ -176,7 +177,8 @@ const bootIdPath = "/proc/sys/kernel/random/boot_id";
 const { starts } = system.state;
 const bootId =
   starts === 1
-    ? readFileSync(bootIdPath, "utf8").trim()
+    ? // Several machines can be on one computer in a test.
+      (process.env.BOOT_ID ?? readFileSync(bootIdPath, "utf8").trim())
     : `aaaaaaaa-0000-4000-8000-${String(starts).padStart(12, "0")}`;
 const jobsHere = new Set<string>();
 /** What a job of the system needs. */
@@ -258,7 +260,7 @@ await runAgent(
     changed: (address) =>
       writeFileSync(inFolder("connected"), address === undefined ? "" : "yes"),
     timing: {
-      connection: { firstWaitMs: 50, longestWaitMs: 100 },
+      connection: { firstWaitMs: 50, longestWaitMs: 100, refusedMs: 300 },
       apps: { tellMs: 20 },
       ...{ usageMs: 200, disksMs: 50, holdMs: 100 },
     },

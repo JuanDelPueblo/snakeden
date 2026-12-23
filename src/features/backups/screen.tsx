@@ -10,6 +10,7 @@ import { PageHeader } from "@/web/components/page-header.tsx";
 import { Card } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { buttonVariants } from "@/web/components/ui/button.tsx";
+import { useIsHome } from "@/web/dens.ts";
 import { useDen } from "@/web/live.ts";
 import { addBackupPath } from "@/web/paths.ts";
 import { useOutdated } from "@/web/problems.ts";
@@ -92,6 +93,7 @@ function AddLink({
   machine: Machine;
   isFirst?: boolean;
 }) {
+  if (useIsHome()) return null;
   return (
     <Link
       href={addBackupPath(id)}
@@ -113,13 +115,14 @@ function AddLink({
 
 function NothingYet({ machines }: { machines: Machine[] }) {
   const [only, second] = machines;
+  const isHome = useIsHome();
   return (
     <Card>
       <EmptyState
         icon={<ArchiveIcon />}
         title="Nothing is backed up"
         action={
-          only && !second ? (
+          only && !second && !isHome ? (
             <Link href={addBackupPath(only.id)} className={buttonVariants()}>
               Set up backups
             </Link>

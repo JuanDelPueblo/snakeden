@@ -1,0 +1,21 @@
+/** What only the main den does. The home den gets the result from there. */
+const paths = [
+  ...["/api/machines/invite", "/api/machines/save-key"],
+  ...["/api/machines/remove", "/api/machines/expel"],
+  ...["/api/machines/update-agent", "/api/profile"],
+  ...["/api/install/site", "/api/install/read"],
+  ...["/api/install/plan", "/api/install/start"],
+  ...["/api/keys/ask", "/api/keys/find", "/api/keys/allow"],
+  ...["/api/keys/refuse", "/api/keys/remove", "/api/keys/end"],
+  ...["/api/notifications/sources", "/api/notifications/devices"],
+  ...["/api/notifications/devices/change", "/api/apps/settings"],
+  ...["/api/notifications/devices/remove", "/api/backups/targets"],
+];
+
+/** Says why the home den doesn't do something. */
+export const whyClosedAtHome =
+  (mainUrl: string) =>
+  (method: string, path: string): string | undefined =>
+    method === "POST" && paths.includes(path)
+      ? `This is the home den. Do this in the main den at ${mainUrl}.`
+      : undefined;

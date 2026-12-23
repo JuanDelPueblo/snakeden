@@ -8,16 +8,17 @@ import type {
 
 const earliest = Date.UTC(2000, 0);
 
+/** A date of the past. `byMs` is how far the clock of the machine is behind. */
+export const past = (date: string, byMs = 0): string =>
+  new Date(
+    Math.min(Date.now(), Math.max(earliest, Date.parse(date) + byMs)),
+  ).toISOString();
+
 /**
  * Moves all dates from the clock of the machine to that of the den, and leaves out what can't be true.
  * Every date in a report is about the past.
  */
 export function tidy(report: Report, clockMs: number): Report {
-  const now = Date.now();
-  const past = (date: string, byMs = 0) =>
-    new Date(
-      Math.min(now, Math.max(earliest, Date.parse(date) + byMs)),
-    ).toISOString();
   const move = (date: string) => past(date, clockMs);
   const maybe = (date: string | undefined) => date && move(date);
   return {
@@ -77,10 +78,7 @@ function clockOf(date: string) {
   // The way of a message takes a moment, and that alone must not move every date.
   const byMs = Math.abs(clockMs) > 5000 ? clockMs : 0;
   return {
-    move: (date: string) =>
-      new Date(
-        Math.min(now, Math.max(earliest, Date.parse(date) + byMs)),
-      ).toISOString(),
+    move: (date: string) => past(date, byMs),
     moveNext: (date: string) => new Date(Date.parse(date) + byMs).toISOString(),
   };
 }

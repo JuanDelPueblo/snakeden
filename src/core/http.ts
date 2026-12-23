@@ -154,12 +154,15 @@ export class BrowserLine {
     private readonly listener: SocketListener,
     private readonly endsAt: number,
     readonly login?: number,
+    /** Aborts when nobody of this session may read on. */
+    private readonly access?: AbortSignal,
   ) {}
 
   open(socket: Bun.ServerWebSocket<unknown>): void {
     const close = () => socket.close();
     this.close = close;
     openLines.add(this);
+    this.access?.addEventListener("abort", close, { once: true });
     const leftMs = Math.min(longestStreamMs, this.endsAt - Date.now());
     this.timer = setTimeout(close, leftMs);
     this.listener.open((data) => socket.send(data), close);
@@ -173,6 +176,7 @@ export class BrowserLine {
   closed(): void {
     clearTimeout(this.timer);
     openLines.delete(this);
+    this.access?.removeEventListener("abort", this.close);
     this.listener.closed();
   }
 }
@@ -197,7 +201,10 @@ export function acceptSocket(
       403,
     );
   }
-  const data = new BrowserLine(listener, endsAt, logins.get(request));
+  const data = new BrowserLine(
+    ...([listener, endsAt, logins.get(request)] as const),
+    accessEnds.get(request),
+  );
   const isOpen = (server as unknown as Server<BrowserLine>).upgrade(request, {
     data,
   });
