@@ -31,6 +31,9 @@ describe.skipIf(!process.env.MACHINE_TEST || !hasSystemd())(
 
     beforeAll(() => {
       before = readFileSync(fstab, "utf8");
+      // The computers of GitHub have a line for /mnt with a disk that isn't there, and systemd opens
+      // nothing below a folder that is missing.
+      sh(`findmnt /mnt || sed -i -E '\\#^\\S+\\s+/mnt\\s#d' ${fstab}`);
       sh(`mkdir -p ${folder}/sdtest-{opened,new} /etc/exports.d
         for name in opened new; do echo "in $name" > ${folder}/sdtest-$name/file.txt; done`);
       const lines = ["opened", "new"].map(
