@@ -88,7 +88,7 @@ test("a VM is added, changed and removed", async ({ page, isMobile }) => {
     .getByRole("button", { name: "Restart VM" })
     .click();
   await expect(title(page, name)).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText("8 GB")).toBeVisible();
+  await expect(page.getByText("8 GB", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Remove VM" }).click();
   const question = page.getByRole("alertdialog", { name: `Remove ${name}?` });
@@ -208,6 +208,7 @@ test("a VM goes back to a snapshot", async ({ page, isMobile }) => {
 test("the network of a VM has its addresses, and says why some are missing", async ({
   page,
   context,
+  isMobile,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const network = page.getByRole("region", { name: "Network" });
@@ -232,8 +233,21 @@ test("the network of a VM has its addresses, and says why some are missing", asy
   await expect(network).toContainText(
     "Install the Incus agent in the VM to see all of its addresses.",
   );
+  // Another test may have started this one, and the phone starts another one.
+  if (isMobile) return;
   await page.goto("/vms/home-server/windows-11");
-  await expect(network).toContainText("Last address192.0.2.42");
+  await expect(network).toContainText("192.0.2.42");
+  const stop = page.getByRole("button", { name: "Stop VM" });
+  if (await stop.isVisible()) {
+    await stop.click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Stop VM" })
+      .click();
+  }
+  await expect(network).toContainText("Last address192.0.2.42", {
+    timeout: 10_000,
+  });
   await expect(network).not.toContainText("Connected");
   await expect(network).not.toContainText("Received");
 });
