@@ -5,8 +5,9 @@ import {
   PlusIcon,
   ServerCogIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect } from "react";
+import { type ComponentProps, type ReactNode, useEffect } from "react";
 import { Link, useParams } from "wouter";
+import { doing } from "@/core/change-words.ts";
 import type { App, Pool, Vm } from "@/core/types.ts";
 import { describeApp } from "@/web/apps.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
@@ -20,6 +21,7 @@ import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
+import { Spinner } from "@/web/components/spinner.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
 import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
@@ -277,7 +279,8 @@ function Vms({
                 title={vm.name}
                 detail={formatVmSize(vm)}
                 trailing={
-                  <StateBadge
+                  <CurrentState
+                    id={vm.id}
                     state={vm.state}
                     isOffline={outdated?.reason === "offline"}
                     isOld={outdated !== undefined}
@@ -341,7 +344,8 @@ function Apps({
                 title={app.name}
                 detail={describeApp(app)}
                 trailing={
-                  <StateBadge
+                  <CurrentState
+                    id={app.id}
                     state={app.state}
                     isOffline={isOffline}
                     isOld={outdated !== undefined}
@@ -353,5 +357,20 @@ function Apps({
         )}
       </ShowMore>
     </SectionCard>
+  );
+}
+
+/** The state of an app or a VM. While it's being changed it stops for a moment, and nobody wanted that. */
+function CurrentState({
+  id,
+  ...state
+}: { id: string } & ComponentProps<typeof StateBadge>) {
+  const operation = useRunningOperation(id);
+  if (!operation || state.isOffline) return <StateBadge {...state} />;
+  return (
+    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+      <Spinner className="text-primary" />
+      {doing(operation)}
+    </span>
   );
 }
