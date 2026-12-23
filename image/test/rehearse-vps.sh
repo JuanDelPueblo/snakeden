@@ -146,7 +146,7 @@ wait_for_system() {
   local limit=$((SECONDS + 900)) now
   until now="$(boot_id)"; [ -n "$now" ] && [ "$now" != "$1" ]; do
     [ "$SECONDS" -lt "$limit" ] || { sudo tail -c 8000 "$WORK"/server.log; fail "SnakeDen does not come"; }
-    on 'journalctl -b -u snakeden-replace --no-pager -o cat | tail -40; free -m; findmnt /' > "$answers/in-memory.new" 2> /dev/null && mv "$answers/in-memory.new" "$answers/in-memory-$way.txt"
+    on 'journalctl -b -u snakeden-replace --no-pager -o cat | tail -40; free -m; findmnt /; nmcli device; udevadm info /sys/class/net/e* | grep -i manage' > "$answers/in-memory.new" 2> /dev/null && mv "$answers/in-memory.new" "$answers/in-memory-$way.txt"
     sleep 5
   done
 }
@@ -184,7 +184,7 @@ install_from_rescue() {
   local limit=$((SECONDS + 900))
   while [ "$SECONDS" -lt "$limit" ]; do
     sudo kill -0 "$pid" 2> /dev/null || break
-    on 'journalctl -b -u snakeden-replace --no-pager -o cat | tail -40; free -m; findmnt /' > "$answers/in-memory.new" 2> /dev/null && mv "$answers/in-memory.new" "$answers/in-memory-$way.txt"
+    on 'journalctl -b -u snakeden-replace --no-pager -o cat | tail -40; free -m; findmnt /; nmcli device; udevadm info /sys/class/net/e* | grep -i manage' > "$answers/in-memory.new" 2> /dev/null && mv "$answers/in-memory.new" "$answers/in-memory-$way.txt"
     sleep 5
   done
   if sudo kill -0 "$pid" 2> /dev/null; then
