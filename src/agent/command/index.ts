@@ -78,7 +78,9 @@ const commands: Record<string, Command> = {
   jobs: { takes: [], run: showJobs },
   run: {
     takes: ["app", "job"],
-    run: (options, [app = "", job = ""]) => runAppJob(options, app, job),
+    flags: { stop: { type: "boolean" } },
+    run: (options, [app = "", job = ""], { stop }) =>
+      runAppJob(options, app, job, { stops: stop === true }),
   },
   check: { takes: [], run: checkGit },
   changes: { takes: [], run: showChanges },

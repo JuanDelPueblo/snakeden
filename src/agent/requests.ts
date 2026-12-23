@@ -12,6 +12,7 @@ import type { Downloads } from "./system-care.ts";
 import type {
   AppRequest,
   Job,
+  LogLine,
   Request,
   RequestKind,
   SignedRelease,
@@ -33,7 +34,11 @@ export type Machine = {
   replaceProgram(program: SignedRelease, step: Step): Promise<void>;
   /** Removes the rest of what `join` has set up: the service, the program and the keys. */
   leave(): Promise<void>;
-  apps: Pick<MachineApps, "check" | "change" | "hold" | "seal" | "endingOf">;
+  apps: Pick<
+    MachineApps,
+    | ("check" | "change" | "hold" | "seal" | "endingOf")
+    | ("stopJob" | "readJobLog")
+  >;
   own: Pick<OwnMachine, "change" | "changesNetwork" | "endingOf">;
   backups: Pick<
     MachineBackups,
@@ -43,6 +48,7 @@ export type Machine = {
   tellListed(id: string, listed: ListedBackups): void;
   tellEntries(id: string, listed: BackupEntries): void;
   tellSealedBackup(id: string, sealed: SealedBackup): void;
+  tellJobLog(id: string, lines: LogLine[]): void;
   /** Sends the den what somebody has changed in a file of the system. */
   tellFileChange(id: string, diff: string): void;
   /** Only a file that this machine has reported itself. */
@@ -155,6 +161,15 @@ const handlers: { [K in Handled]: Handler<K> } = {
   "undo-app": changesApp(),
   "remove-app": changesApp(),
   "run-job": changesApp(),
+  "stop-job": {
+    how: "read",
+    run: ({ app, job }, { apps }) => apps.stopJob(app, job),
+  },
+  "read-job-log": {
+    how: "read",
+    run: async ({ app, job }, machine, _, id) =>
+      machine.tellJobLog(id, await machine.apps.readJobLog(app, job)),
+  },
   "apply-machine": {
     how: "own",
     // An app that is just being downloaded or tried would fail without a network, and its new version
@@ -255,6 +270,8 @@ const defaultTiming = {
   /** How long a process can be gone before its job counts as failed. */
   lostMs: 10_000,
 };
+/** The machine stays in the hands of the main den, and gets its program from there. */
+const onlyForMain: RequestKind[] = ["leave", "update-agent"];
 /** More at the same time only makes all of them slower. */
 const mostAppsAtOnce = 4;
 type Timing = typeof defaultTiming;
@@ -293,7 +310,7 @@ export class Requests {
   async receive(
     id: string,
     request: HandledRequest,
-    { fresh }: { fresh: boolean },
+    { fresh, den }: { fresh: boolean; den?: Job["den"] },
   ): Promise<boolean> {
     const { jobs, runner } = this.options;
     const { kind } = request;
@@ -308,6 +325,9 @@ export class Requests {
         this.tell(known);
         return false;
       }
+      if (den === "home" && onlyForMain.includes(kind)) {
+        return refuse("Only the main den can do this.");
+      }
       if (!fresh) {
         return refuse("This request took too long to arrive. Try again.");
       }
@@ -321,7 +341,7 @@ export class Requests {
       const problem = this.whyNot(request, stopsApps);
       if (problem) return refuse(problem);
       this.mine.add(id);
-      if (!jobs.add(id, request, handler.how !== "job")) return false;
+      if (!jobs.add(id, request, handler.how !== "job", den)) return false;
       if (changesAnApp(request)) this.apps.set(id, request);
       else if (isOwn(request)) this.own.set(id, { ...request, stopsApps });
       else if (isBackup(request)) this.backups.add(id);

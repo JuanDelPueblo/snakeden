@@ -123,6 +123,13 @@ export function sampleCare(
   }
 
   return {
+    // The pretend home den does without all of this.
+    ownMachine: () => undefined,
+    trusted: () => [],
+    trustHome() {},
+    whenRemoved() {},
+    follow() {},
+
     start(started, signal) {
       den = started;
       isStopping = () => signal.aborted;

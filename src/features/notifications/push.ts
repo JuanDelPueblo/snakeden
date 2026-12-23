@@ -51,6 +51,15 @@ type DeviceRow = {
   problem: string | null;
 };
 
+/** A device as it goes to the home den. */
+export type SharedDevice = {
+  id: string;
+  name: string;
+  push: number;
+  subscription: string;
+  addedAt: number;
+};
+
 type Job = {
   device_id: string;
   key: string;
@@ -117,6 +126,43 @@ export class Push {
       .query<DeviceRow, []>("SELECT * FROM push_devices ORDER BY created_at")
       .all()
       .map(toDevice);
+  }
+
+  /** The devices with what is needed to reach them. */
+  export(): SharedDevice[] {
+    return this.database
+      .query<SharedDevice, []>(
+        "SELECT id, name, push, subscription, created_at AS addedAt FROM push_devices ORDER BY id",
+      )
+      .all();
+  }
+
+  /** Where the push services are. */
+  endpoints(): string[] {
+    return this.export().flatMap(({ subscription }) =>
+      subscription
+        ? (JSON.parse(subscription) as PushSubscription).endpoint
+        : [],
+    );
+  }
+
+  /** Takes over the devices of the main den, and forgets all others. */
+  replace(devices: SharedDevice[]): void {
+    const wanted = new Set(devices.map(({ id }) => id));
+    this.database.transaction(() => {
+      for (const { id } of this.devices()) {
+        if (!wanted.has(id)) this.remove(id);
+      }
+      for (const { id, name, push, subscription, addedAt } of devices) {
+        this.database
+          .query(
+            `INSERT INTO push_devices (id, name, push, subscription, created_at) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET name = excluded.name, push = excluded.push,
+              subscription = excluded.subscription`,
+          )
+          .run(id, name, push, subscription, addedAt);
+      }
+    })();
   }
 
   /** Adds a browser, or refreshes one that is known. Its name and switch stay as they are. */
