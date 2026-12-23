@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { existsSync, readdirSync, symlinkSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  symlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { run, type Run } from "../run.ts";
 import {
@@ -89,6 +95,31 @@ test("an app gets its image from the code that Git names", async () => {
   home.docker.images.clear();
   await home.engine.restart("notes");
   expect(calls("build")).toHaveLength(2);
+});
+
+test("the files in an image can be read by the user of the app", async () => {
+  project.save({ "bin/start": "#!/bin/sh\n", "src/app.js": "1\n" });
+  chmodSync(join(project.folder, "bin/start"), 0o755);
+  symlinkSync("/etc/shadow", join(project.folder, "src/link"));
+  project.save({}, "v1.1.0");
+  const modes: Record<string, string> = {};
+  const build = home.docker.build.bind(home.docker);
+  spyOn(home.docker, "build").mockImplementation(async (options) => {
+    const { context } = options;
+    for (const one of ["", "bin", "bin/start", "src/app.js"]) {
+      modes[one] = (lstatSync(join(context, one)).mode & 0o777).toString(8);
+    }
+    await build(options);
+  });
+  // As the service has it, so that nobody can read its own files.
+  const before = process.umask(0o077);
+  try {
+    await deploy(notes("v1.1.0"));
+  } finally {
+    process.umask(before);
+  }
+  const expected = { "": "755", bin: "755", "bin/start": "755" };
+  expect(modes).toEqual({ ...expected, "src/app.js": "644" });
 });
 
 test("a new tag is built, and Git decides whether it's installed", async () => {
