@@ -1,4 +1,4 @@
-import type { AppUsage } from "../apps/types.ts";
+import type { AppNeeds } from "../local.ts";
 import type { LocalState } from "../local.ts";
 import type { AppsState, Job, ReportedApp, Request } from "../protocol.ts";
 import { AgentProblem } from "../system.ts";
@@ -31,7 +31,7 @@ export async function showApps({
   // Docker may not answer, and the rest is still worth showing.
   const usage = await client
     .usage()
-    .catch((): Record<string, AppUsage> => ({}));
+    .catch((): Record<string, AppNeeds> => ({}));
   if (json) {
     const all = apps.apps.map((app) => ({ ...app, usage: usage[app.id] }));
     terminal.out(JSON.stringify({ ...apps, apps: all }));

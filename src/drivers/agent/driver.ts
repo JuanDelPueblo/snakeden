@@ -16,7 +16,7 @@ import { agentMachine, agentVms } from "./machines-driver.ts";
 import type { Pace } from "./pace.ts";
 import type { FindRelease } from "./releases.ts";
 import { describeOwn, describeSelf, missingPools } from "./own.ts";
-import { poolsOf, systemOf } from "./report.ts";
+import { loadOf, poolsOf, systemOf } from "./report.ts";
 
 type MachinePart = NonNullable<DriverUpdate["machines"]>[number];
 
@@ -56,7 +56,7 @@ export function agentDriver(
     const alerts = findAlerts(
       ...([report, pools, isCopied, link.apps?.apps, own, backups] as const),
     );
-    const parts = own && describeOwn(machineId, own, link.traffic);
+    const parts = own && describeOwn(machineId, own);
     // The way to the backups is there, so a machine that can make some has it too.
     const hasStorage =
       backups ||
@@ -114,8 +114,10 @@ export function agentDriver(
           ),
         ],
       }),
-      ...(link.apps &&
-        describeApps(place, link.apps, report.jobs, link.usage, own)),
+      ...(link.apps && describeApps(place, link.apps, report.jobs, own)),
+      ...(link.usage && {
+        loads: [loadOf(machineId, link.usage, link.traffic)],
+      }),
     });
     onAnswer(true);
   }
@@ -152,7 +154,10 @@ export function agentDriver(
         if (event !== "report" && event !== "lost" && !link.isReady) return;
         clearTimeout(failing);
         if (event === "lost") failing = failLater(pace.graceMs);
-        else show(tell);
+        else if (event === "usage") {
+          // Nothing else has changed, and this comes every few seconds.
+          tell({ loads: [loadOf(machineId, link.usage!, link.traffic)] });
+        } else show(tell);
       });
       const end = () => {
         stop();

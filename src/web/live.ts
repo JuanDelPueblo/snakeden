@@ -3,7 +3,7 @@
  * the browser, so that the app opens at once and also without a connection.
  */
 import { useSyncExternalStore } from "react";
-import type { DenState, Operation } from "@/core/types.ts";
+import type { DenState, MachineLoad, Operation } from "@/core/types.ts";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { remember } from "@/web/storage.ts";
 
@@ -56,6 +56,13 @@ export function useDen<K extends keyof DenState>(
   key: K,
 ): DenState[K] | undefined {
   return useSyncExternalStore(subscribe, () => shown[key]);
+}
+
+/** How busy a machine is. Ask for it only where it is shown, because it changes every few seconds. */
+export function useLoad(machineId: string): MachineLoad | undefined {
+  return useSyncExternalStore(subscribe, () =>
+    shown.loads?.find((load) => load.machineId === machineId),
+  );
 }
 
 /** Ask for `heardAt` only where it is shown, because it changes with every message. */

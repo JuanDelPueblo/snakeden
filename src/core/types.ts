@@ -17,9 +17,6 @@ export type Machine = {
   /** SnakeDen can add VMs and shares to it, and change them. */
   canChange?: true;
   // What follows stays as it was when a machine goes offline.
-  /** From 0 to 1. */
-  cpuUse?: number;
-  memory?: Usage;
   /** When the machine started, as an ISO date. */
   startedAt?: string;
   /** Set while it's offline and somebody knows, as an ISO date. */
@@ -236,8 +233,6 @@ export type App = {
   actions: AppAction[];
   /** How much space the app's data takes, where the machine can tell. */
   dataBytes?: number;
-  /** What it needs now, where the machine can tell. */
-  usage?: { memoryBytes: number; /** For example 0.5 */ cores?: number };
   /** Why it can't be installed yet, for one that only Git has. */
   installProblem?: string;
   /** Its machine is changing it or runs one of its automations, whoever has started that. */
@@ -369,7 +364,6 @@ export type VmNetwork = {
     isUp?: boolean;
     /** The one that is best to use comes first. */
     addresses: string[];
-    traffic?: VmTraffic;
   }[];
   /** What else the VM is connected with, such as Tailscale. */
   others: { name: string; addresses: string[] }[];
@@ -382,7 +376,7 @@ export type VmNetwork = {
 export type VmTraffic = {
   receivedBytes: number;
   sentBytes: number;
-  /** Over the last half minute. Missing right after the start. */
+  /** Over the last few seconds. Missing right after the start. */
   receivedPerSecond?: number;
   sentPerSecond?: number;
 };
@@ -424,8 +418,27 @@ export type Pool = {
     vmId?: string;
     /** For a folder that is shared. */
     shareId?: string;
+    /** Unset for apps and files. */
+    kind?: "snapshots" | "vms";
   }[];
 };
+
+/**
+ * How busy a machine was a moment ago. It changes every few seconds, so it has a place of its own, and
+ * the large lists of machines and apps stay as they are.
+ */
+export type MachineLoad = {
+  machineId: string;
+  /** How many threads its processor has. */
+  threads?: number;
+  /** How many of them are busy, for example 0.5. */
+  cores?: number;
+  memory?: Usage;
+  /** What its apps and VMs that run need of that. The system needs the rest. */
+  apps: Needs[];
+  vms: (Needs & { cards?: ({ mac: string } & VmTraffic)[] })[];
+};
+export type Needs = { id: string; cores?: number; memoryBytes: number };
 
 /** A folder that a machine shares with others. */
 export type Share = {
@@ -696,6 +709,7 @@ export type DenState = {
   apps: App[];
   bookmarks: Bookmark[];
   vms: Vm[];
+  loads: MachineLoad[];
   pools: Pool[];
   shares: Share[];
   snapshots: SnapshotSchedule[];

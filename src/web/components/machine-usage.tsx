@@ -2,7 +2,7 @@ import { cn } from "cn";
 import type { Level, Machine, Usage } from "@/core/types.ts";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { share } from "@/web/format.ts";
-import { useDen } from "@/web/live.ts";
+import { useDen, useLoad } from "@/web/live.ts";
 
 /**
  * How busy a machine is and how full its storage is, as many next to each other as fit. Its pools say more
@@ -19,7 +19,8 @@ export function MachineUsage({
   withPools?: boolean;
   className?: string;
 }) {
-  const { id, online, cpuUse, memory, system } = machine;
+  const { id, online, system } = machine;
+  const { cores, threads, memory } = useLoad(id) ?? {};
   const pools = useDen("pools")?.filter((pool) => pool.machineId === id) ?? [];
   const isBusyKnown = online !== false;
   // A pool that could not be opened since the den started has no size.
@@ -37,12 +38,7 @@ export function MachineUsage({
     readOnly?: boolean;
     level?: Level | null;
   }[] = withPools && pools.length > 0 ? sized : own;
-  if (
-    storage.length === 0 &&
-    !(isBusyKnown && (cpuUse !== undefined || memory))
-  ) {
-    return null;
-  }
+  if (storage.length === 0 && !(isBusyKnown && memory)) return null;
   return (
     <div
       className={cn(
@@ -51,8 +47,8 @@ export function MachineUsage({
       )}
     >
       {/* How busy a machine was before it went offline says nothing. */}
-      {isBusyKnown && cpuUse !== undefined && (
-        <UsageBar label="Processor" value={cpuUse} />
+      {isBusyKnown && cores !== undefined && threads && (
+        <UsageBar label="Processor" value={cores / threads} />
       )}
       {isBusyKnown && memory && <UsageBar label="Memory" memory={memory} />}
       {storage.map(({ name, usage, readOnly, level }) =>

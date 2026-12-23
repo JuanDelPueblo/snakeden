@@ -171,13 +171,12 @@ function DiskRow({
         {heat && <ProblemNote level={heat.level}>{heat.text}</ProblemNote>}
         <Facts>
           {/* The row says that already. */}
-          {!isFailing && <Fact name="Condition">{conditions[condition]}</Fact>}
+          {!isBad && <Fact name="Condition">{conditions[condition]}</Fact>}
           {pool && (
             <Fact name="Pool">
               <TextLink href={poolPath(pool.id)}>{pool.name}</TextLink>
             </Fact>
           )}
-          {!isBad && <Fact name="Condition">{conditions[condition]}</Fact>}
           {hoursOn !== undefined && (
             <Fact name="Running time">{formatHoursOn(hoursOn)}</Fact>
           )}

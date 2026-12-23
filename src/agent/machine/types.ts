@@ -50,8 +50,6 @@ export interface MachineSettings {
   tend(): Promise<void>;
   /** What the machine does now. */
   state(): Promise<MachineState>;
-  /** What the network cards of the VMs have moved. */
-  traffic(): Promise<VmTraffic[]>;
   /**
    * Calls `tend` and `repair` for as long as `signal` lets it, and tells the state whenever it's
    * different.
@@ -208,12 +206,6 @@ export type VmNetwork = {
   hasTools?: boolean;
   /** Only when it has none now. */
   lastAddress?: string;
-};
-
-/** The bytes since the VM has started, seen from the VM. */
-export type VmTraffic = {
-  vm: string;
-  cards: { mac: string; received: number; sent: number }[];
 };
 
 export type VmSavedState = {

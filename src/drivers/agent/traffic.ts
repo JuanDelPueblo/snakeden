@@ -1,12 +1,10 @@
-import type { AgentMessage } from "../../agent/protocol.ts";
+import type { UsageReport } from "../../agent/protocol.ts";
 import type { VmTraffic } from "../../core/types.ts";
 
-type Reported = NonNullable<
-  Extract<AgentMessage, { type: "usage" }>["vms"]
->[number];
+type Reported = Pick<NonNullable<UsageReport["vms"]>[number], "vm" | "cards">;
 type Known = VmTraffic & { at: number };
 
-/** Makes speeds from the bytes that the VMs of one machine have moved, which it says every 30 seconds. */
+/** Makes speeds from the bytes that the VMs of one machine have moved, which it says every few seconds. */
 export class Traffic {
   private known = new Map<string, Known>();
 
@@ -16,7 +14,7 @@ export class Traffic {
   hear(vms: Reported[]): void {
     const at = this.uptime();
     const next = new Map<string, Known>();
-    for (const { vm, cards } of vms) {
+    for (const { vm, cards = [] } of vms) {
       for (const { mac, received, sent } of cards) {
         const key = `${vm} ${mac}`;
         const before = this.known.get(key);

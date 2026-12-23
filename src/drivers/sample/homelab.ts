@@ -79,16 +79,16 @@ export type Proposal = { update: ProposedUpdate; notes?: string };
 
 const GB = 1e9;
 const TB = 1e12;
-const GiB = 2 ** 30;
+export const GiB = 2 ** 30;
 const minute = 60_000;
 const hour = 60 * minute;
 const day = 24 * hour;
 
 export const home = "home-server";
-const cloud = "cloud-server";
+export const cloud = "cloud-server";
 const workshop = "workshop-server";
-const backup = "backup-server";
-const garage = "garage-server";
+export const backup = "backup-server";
+export const garage = "garage-server";
 
 /** This one ignores every request to shut down. */
 export const stubbornVm = "Old accounting";
@@ -134,10 +134,6 @@ export function buildHomelab(kind: SampleKind): Homelab {
     if (app.name !== "Caddy") app.canRemove = true;
     if (app.name === "Navidrome" || app.name === "Audiobookshelf") {
       app.updatesItself = true;
-    }
-    if (app.state === "running") {
-      const memoryBytes = (90 + ((i * 173) % 900)) * 1024 ** 2;
-      app.usage = { memoryBytes, cores: ((i * 7) % 30) / 100 };
     }
     if (app.state === "unknown") continue;
     app.earlier = [2 * day, 16 * day].map((age, step) => ({
@@ -295,8 +291,6 @@ function machines(): Machine[] {
       online: true,
       capabilities: ["apps", "storage", "vms"],
       canChange: true,
-      cpuUse: 0.18,
-      memory: { usedBytes: 21 * GiB, totalBytes: 32 * GiB },
       startedAt: ago(41 * day),
       ups: sampleUps(),
       dns: {
@@ -309,8 +303,6 @@ function machines(): Machine[] {
       name: "Cloud server",
       online: true,
       capabilities: ["apps"],
-      cpuUse: 0.07,
-      memory: { usedBytes: 2.3 * GiB, totalBytes: 4 * GiB },
       startedAt: ago(9 * day),
     },
     {
@@ -320,8 +312,6 @@ function machines(): Machine[] {
       offlineSince: ago(26 * hour),
       canSetUpAgain: true,
       capabilities: ["apps"],
-      cpuUse: 0.03,
-      memory: { usedBytes: 1.2 * GiB, totalBytes: 8 * GiB },
       startedAt: ago(12 * day),
     },
     {
@@ -329,8 +319,6 @@ function machines(): Machine[] {
       name: "Backup server",
       online: true,
       capabilities: ["apps"],
-      cpuUse: 0.04,
-      memory: { usedBytes: 0.9 * GiB, totalBytes: 4 * GiB },
       startedAt: ago(63 * day),
     },
     {
@@ -338,8 +326,6 @@ function machines(): Machine[] {
       name: "Garage server",
       online: true,
       capabilities: ["apps"],
-      cpuUse: 0.31,
-      memory: { usedBytes: 6.1 * GiB, totalBytes: 16 * GiB },
       startedAt: ago(18 * day),
     },
   ];
@@ -941,17 +927,9 @@ function sampleNetwork({
       },
     };
   }
-  const seconds = performance.now() / 1000;
-  const wave = 1 + Math.sin(seconds / 20) / 2;
-  const traffic = {
-    receivedBytes: Math.round(18.4e9 + seconds * 42_000),
-    sentBytes: Math.round(6.2e9 + seconds * 11_000),
-    receivedPerSecond: Math.round(42_000 * wave),
-    sentPerSecond: Math.round(11_000 * wave),
-  };
   if (name !== "Home Assistant") {
     // This one has no program that says more.
-    const cards = [{ ...main, name: "lan", traffic }];
+    const cards = [{ ...main, name: "lan" }];
     return {
       ...(address && { address }),
       network: { cards, others: [], hasTools: false },
@@ -961,7 +939,7 @@ function sampleNetwork({
   return {
     address,
     network: {
-      cards: [{ ...main, addresses, traffic }],
+      cards: [{ ...main, addresses }],
       others: [
         {
           name: "tailscale0",
@@ -1046,8 +1024,9 @@ function pools(): Pool[] {
       contents: [
         { label: "Jellyfin", bytes: 7.4 * TB, appId: `${home}/jellyfin` },
         { label: "Immich", bytes: 2.1 * TB, appId: `${home}/immich` },
-        { label: "Computer backups", bytes: 0.9 * TB },
+        { label: "Computer backups", bytes: 0.7 * TB },
         { label: "Photos", bytes: 0.4 * TB, shareId: `${home}/share Photos` },
+        { label: "Snapshots", bytes: 200 * GB, kind: "snapshots" },
         { label: "Nextcloud", bytes: 640 * GB, appId: `${home}/nextcloud` },
         {
           label: "Audiobookshelf",
@@ -1073,11 +1052,13 @@ function pools(): Pool[] {
       checkedAt: ago(3 * day),
       contents: [
         {
-          label: "home-assistant",
-          bytes: 48 * GB,
+          ...{ label: "home-assistant", bytes: 48 * GB, kind: "vms" as const },
           vmId: `${home}/home-assistant`,
         },
-        { label: "windows-11", bytes: 210 * GB, vmId: `${home}/windows-11` },
+        {
+          ...{ label: "windows-11", bytes: 210 * GB, kind: "vms" as const },
+          vmId: `${home}/windows-11`,
+        },
         { label: "Immich", bytes: 190 * GB, appId: `${home}/immich` },
         { label: "Syncthing", bytes: 170 * GB, appId: `${home}/syncthing` },
         {

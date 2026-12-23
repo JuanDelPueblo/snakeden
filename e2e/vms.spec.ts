@@ -204,3 +204,36 @@ test("a VM goes back to a snapshot", async ({ page, isMobile }) => {
   await expect(states).toHaveCount(1, patience);
   await expect(card).not.toContainText("Before going back");
 });
+
+test("the network of a VM has its addresses, and says why some are missing", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const network = page.getByRole("region", { name: "Network" });
+  await logIn(page, "/vms/home-server/home-assistant");
+  await expect(network).toContainText("Connected");
+  await expect(network).toContainText("Home network, br0");
+  await expect(network.getByRole("listitem")).toHaveText([
+    ...["192.0.2.41", "2001:db8:12::41"],
+    ...["100.101.102.103", "fd7a:115c:a1e0::6601:6667"],
+  ]);
+  await expect(network.getByRole("heading", { level: 3 })).toHaveText([
+    "Tailscale",
+  ]);
+  await expect(network).toContainText(/Received18 GB, now [\d.]+ kB\/s/);
+  await network.getByRole("button", { name: "Copy 192.0.2.41" }).click();
+  await expect(page.getByText("Address copied")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "192.0.2.41",
+  );
+
+  await page.goto("/vms/home-server/old-accounting");
+  await expect(network).toContainText(
+    "Install the Incus agent in the VM to see all of its addresses.",
+  );
+  await page.goto("/vms/home-server/windows-11");
+  await expect(network).toContainText("Last address192.0.2.42");
+  await expect(network).not.toContainText("Connected");
+  await expect(network).not.toContainText("Received");
+});

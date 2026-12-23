@@ -1,16 +1,14 @@
 import { isIP } from "node:net";
 import type { Machine } from "../../config/machine.ts";
 import { Incus, type Instance } from "./incus.ts";
-import type { VmNetwork, VmTraffic } from "./types.ts";
+import type { VmNetwork } from "./types.ts";
 
 type Vm = Machine["vms"][number];
 
 /** One network card or one of the VM's own interfaces, as Incus names it. */
 type Interface = {
   addresses?: { family: string; address: string; scope: string }[] | null;
-  counters?: { bytes_received?: number; bytes_sent?: number };
   hwaddr?: string;
-  host_name?: string;
   state?: string;
 };
 export type LiveState = {
@@ -84,25 +82,12 @@ export const mainAddress = ({ cards, others }: VmNetwork) =>
     .flatMap(({ addresses }) => addresses)
     .at(0);
 
-/** The bytes since the start of the VM, by its cards. */
-export function trafficOf(
-  { name: vm, mac }: Pick<Vm, "name" | "mac">,
-  instance: Instance | undefined,
-  live: LiveState | undefined,
-): VmTraffic {
-  const found = Object.entries(live?.network ?? {});
-  return {
-    vm,
-    cards: cardsOf(instance, mac, undefined).flatMap(({ device, mac }) => {
-      const [, one] = interfaceOf(found, device, mac);
-      const { bytes_received: received, bytes_sent: sent } =
-        one?.counters ?? {};
-      return received === undefined || sent === undefined
-        ? []
-        : { mac, received, sent };
-    }),
-  };
-}
+/** The cards of a VM that runs, with the names that Linux has for their other ends on this machine. */
+export const cardsOnHost = (instance: Instance) =>
+  nicsOf(instance).flatMap(({ device, mac }) => {
+    const host = instance.config[`volatile.${device}.host_name`] ?? "";
+    return /^[\w-]{1,15}$/.test(host) ? [{ mac, host }] : [];
+  });
 
 /** Its network cards. One that Incus has lost still has the one of machine.toml. */
 function cardsOf(
@@ -110,20 +95,23 @@ function cardsOf(
   mac: string,
   homeBridge: string | undefined,
 ) {
-  const found = Object.entries(instance?.devices ?? {}).flatMap(
-    ([device, { type, parent, network, hwaddr }]) => {
-      const own = hwaddr ?? instance!.config[`volatile.${device}.hwaddr`] ?? "";
+  const found = instance ? nicsOf(instance) : [];
+  if (found.length === 0) return [{ device: "lan", mac, network: homeBridge }];
+  // The one of machine.toml comes first.
+  return found.toSorted(
+    (a, b) => Number(a.mac !== mac) - Number(b.mac !== mac),
+  );
+}
+
+const nicsOf = ({ devices, config }: Instance) =>
+  Object.entries(devices)
+    .flatMap(([device, { type, parent, network, hwaddr }]) => {
+      const own = hwaddr ?? config[`volatile.${device}.hwaddr`] ?? "";
       return type === "nic" && /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i.test(own)
         ? { device, mac: own.toLowerCase(), network: parent ?? network }
         : [];
-    },
-  );
-  if (found.length === 0) return [{ device: "lan", mac, network: homeBridge }];
-  // The one of machine.toml comes first.
-  return found
-    .toSorted((a, b) => Number(a.mac !== mac) - Number(b.mac !== mac))
+    })
     .slice(0, most);
-}
 
 function interfaceOf(
   found: [string, Interface][],

@@ -1,10 +1,12 @@
-import type { MachineSystem, Pool } from "../../core/types.ts";
+import type { MachineLoad, MachineSystem, Pool } from "../../core/types.ts";
 import type {
   AppsState,
   BackupsState,
   OwnState,
   Report,
+  UsageReport,
 } from "../../agent/protocol.ts";
+import { Traffic } from "./traffic.ts";
 
 const earliest = Date.UTC(2000, 0);
 
@@ -259,3 +261,28 @@ export const poolsOf = (
       };
     }),
   }));
+
+export function loadOf(
+  machineId: string,
+  { machine, apps, vms = [] }: UsageReport,
+  traffic = new Traffic(),
+): MachineLoad {
+  const idOf = (name: string) => `${machineId}/${name}`;
+  return {
+    machineId,
+    ...(machine && { ...machine, memory: possible(machine.memory) }),
+    apps: unique(apps, ({ app }) => app).map(({ app, ...needs }) => ({
+      ...{ id: idOf(app), ...needs },
+    })),
+    vms: unique(vms, ({ vm }) => vm).map(({ vm, cards = [], ...needs }) => {
+      const moved = cards.flatMap(({ mac }) => {
+        const found = traffic.of(vm, mac);
+        return found ? [{ mac, ...found }] : [];
+      });
+      return {
+        ...{ id: idOf(vm), ...needs },
+        ...(moved.length > 0 && { cards: moved }),
+      };
+    }),
+  };
+}

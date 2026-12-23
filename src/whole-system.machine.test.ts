@@ -114,6 +114,15 @@ test("the machine shows what it does for others", async () => {
       ...{ id: `${machineId}/dev`, machineId, name: "dev", state: "running" },
       ...{ cpus: 4, memoryBytes: 16 * 2 ** 30, startsWithMachine: true },
       ...{ actions: ["stop", "restart"], states: [], disk: "tank/vms/dev" },
+      network: {
+        cards: [
+          {
+            ...{ name: "lan", mac: "02:00:00:12:34:56", network: "br0" },
+            ...{ isHome: true, isUp: true, addresses: [] },
+          },
+        ],
+        ...{ others: [], hasTools: false },
+      },
     },
   ]);
 });

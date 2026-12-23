@@ -162,17 +162,21 @@ test("an image that is used stays, and other problems are told", async () => {
   await expect(docker.names()).rejects.toThrow("Docker doesn't answer");
 });
 
-test("counts memory as Linux needs it", async () => {
+test("finds the processes of the containers that run", async () => {
   serve({
-    "GET /containers/a1/stats": () => ({
-      memory_stats: { usage: 1000, stats: { inactive_file: 300 } },
-      cpu_stats: { cpu_usage: { total_usage: 5 } },
-    }),
+    "GET /containers/json": () => [
+      { Id: "a1", Labels: { "com.docker.compose.project": "films" } },
+    ],
+    "GET /containers/a1/json": () =>
+      inspected({ State: { Status: "running", ExitCode: 0, Pid: 42 } }),
+    "GET /containers/b2/json": () =>
+      inspected({ State: { Status: "exited", ExitCode: 0, Pid: 0 } }),
   });
-  expect(await docker.usage("a1")).toEqual({
-    ...{ memoryBytes: 700, cpuNanoseconds: 5 },
-  });
-  expect(await docker.usage("gone")).toBeUndefined();
+  expect(await docker.listRunning()).toEqual([{ id: "a1", project: "films" }]);
+  expect(asked[0]).toContain('"status":["running"]');
+  expect(await docker.pidOf("a1")).toBe(42);
+  expect(await docker.pidOf("b2")).toBeUndefined();
+  expect(await docker.pidOf("gone")).toBeUndefined();
 });
 
 test("stops an app with its automations, and says when something stays", async () => {

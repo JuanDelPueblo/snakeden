@@ -378,11 +378,16 @@ test("too many secrets at once are refused with a reason", async () => {
       "These secrets are too long to save at once. Save them one after the other.",
   });
   // The page also shows what the app needs from its machine.
-  const used = await system.until(
-    (state) => system.app("wiki")(state)?.usage?.cores !== undefined,
-    "the use of memory",
-  );
-  expect(used).toBe(true);
+  const used = await system.until((state) => {
+    const load = state.loads?.find((one) => one.machineId === machineId);
+    const wiki = load?.apps.find(({ id }) => id === `${machineId}/wiki`);
+    return wiki?.cores !== undefined && load;
+  }, "the use of memory");
+  const { cores, threads, memory, apps } = used;
+  expect(apps).toMatchObject([{ memoryBytes: 2e6 }]);
+  expect(threads).toBeGreaterThan(0);
+  expect(cores).toBeGreaterThanOrEqual(apps[0]!.cores!);
+  expect(memory!.usedBytes).toBeLessThan(memory!.totalBytes);
 }, 40_000);
 
 test("a test that waits in vain says for what, and a busy disk isn't a reason", async () => {

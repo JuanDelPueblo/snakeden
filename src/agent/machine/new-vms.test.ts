@@ -111,9 +111,6 @@ test("the network of a VM is known, and its last address while it's off", async 
     hasTools: true,
   });
   expect((await settings().state()).vms[0]?.address).toBe("192.0.2.77");
-  const [first] = await settings().traffic();
-  const [second] = await settings().traffic();
-  expect(second!.cards[0]!.received).toBeGreaterThan(first!.cards[0]!.received);
 
   await settings().controlVm("dev", "stop");
   // The agent has begun anew in between, too.
@@ -128,7 +125,6 @@ test("the network of a VM is known, and its last address while it's off", async 
     ...{ others: [], lastAddress: "192.0.2.77" },
   });
   expect(off).not.toHaveProperty("address");
-  expect(await settings().traffic()).toEqual([]);
 });
 
 test("an ISO starts while the disk is empty, and can go afterwards", async () => {

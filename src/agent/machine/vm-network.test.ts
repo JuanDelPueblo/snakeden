@@ -4,13 +4,17 @@ import {
   type LiveState,
   mainAddress,
   networkOfVm,
-  trafficOf,
+  cardsOnHost,
 } from "./vm-network.ts";
 
 const mac = "02:00:00:12:34:56";
 const vm = { name: "dev", mac };
 const instance = {
-  config: { "volatile.lab.hwaddr": "00:16:3E:AA:BB:CC" },
+  config: {
+    "volatile.lab.hwaddr": "00:16:3E:AA:BB:CC",
+    "volatile.lab.host_name": "tap12ab34cd",
+    "volatile.lan.host_name": "../../../etc",
+  },
   devices: {
     lab: { type: "nic", network: "incusbr0" },
     disk: { type: "disk", source: "/dev/zvol/tank/vms/dev" },
@@ -20,7 +24,6 @@ const instance = {
 const address = (family: string, address: string, scope = "global") => ({
   ...{ family, address, scope },
 });
-const counters = { bytes_received: 3000, bytes_sent: 1000 };
 
 /** As the agent of Incus lists it, in no special order. */
 const withTools: LiveState = {
@@ -41,7 +44,7 @@ const withTools: LiveState = {
     lo: { addresses: [address("inet", "127.0.0.1", "local")], hwaddr: "" },
     enp6s0: { hwaddr: "00:16:3e:aa:bb:cc", state: "down", addresses: [] },
     enp5s0: {
-      ...{ hwaddr: mac.toUpperCase(), state: "up", counters },
+      ...{ hwaddr: mac.toUpperCase(), state: "up" },
       addresses: [
         address("inet6", "2001:db8::45"),
         address("inet6", "fe80::ff:fe12:3456", "link"),
@@ -73,10 +76,6 @@ test("the address in the network at home comes before those of Tailscale and Doc
     hasTools: true,
   });
   expect(mainAddress(network)).toBe("192.0.2.45");
-  expect(trafficOf(vm, instance, withTools)).toEqual({
-    vm: "dev",
-    cards: [{ mac, received: 3000, sent: 1000 }],
-  });
 });
 
 test("without a program in the VM, the cards of Incus say what is known", () => {
@@ -85,7 +84,7 @@ test("without a program in the VM, the cards of Incus say what is known", () => 
     processes: -1,
     network: {
       lan: {
-        ...{ hwaddr: "", state: "up", counters },
+        ...{ hwaddr: "", state: "up" },
         addresses: [address("inet", "192.0.2.45")],
       },
     },
@@ -122,5 +121,11 @@ test("a VM that is off still says how it's connected, and strange names do no ha
   };
   expect(networkOfVm(vm, instance, odd, "br0").others).toEqual([
     { name: "x".repeat(40), addresses: ["192.0.2.9"] },
+  ]);
+});
+
+test("only names that Linux gives to network cards lead to its counters", () => {
+  expect(cardsOnHost(instance)).toEqual([
+    { mac: "00:16:3e:aa:bb:cc", host: "tap12ab34cd" },
   ]);
 });

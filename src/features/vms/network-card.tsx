@@ -1,9 +1,10 @@
 import { CableIcon, UnplugIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import type { Vm, VmNetwork } from "@/core/types.ts";
+import type { Vm, VmNetwork, VmTraffic } from "@/core/types.ts";
 import { CopyText } from "@/web/components/copy-text.tsx";
 import { Fact, Facts } from "@/web/components/facts.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
+import { useLoad } from "@/web/live.ts";
 import { networkName, networkNote, otherName, trafficWords } from "./words.ts";
 
 /** How a VM is connected, and where others reach it. */
@@ -12,13 +13,14 @@ export function NetworkCard({
   network,
   isOld,
 }: {
-  vm: Pick<Vm, "state">;
+  vm: Pick<Vm, "id" | "machineId" | "state">;
   network: VmNetwork;
   /** Nobody has heard from the machine for a while, so what moves isn't known. */
   isOld: boolean;
 }) {
   const { cards, others, lastAddress } = network;
   const note = networkNote(vm, network);
+  const moved = useLoad(vm.machineId)?.vms.find(({ id }) => id === vm.id);
   return (
     <SectionCard title="Network">
       <div className="flex flex-col gap-5">
@@ -27,7 +29,11 @@ export function NetworkCard({
             key={card.mac}
             card={card}
             isOnly={cards.length === 1}
-            isOld={isOld}
+            traffic={
+              isOld || vm.state !== "running"
+                ? undefined
+                : moved?.cards?.find(({ mac }) => mac === card.mac)
+            }
           />
         ))}
         {others.map(({ name, addresses }) => (
@@ -54,13 +60,13 @@ export function NetworkCard({
 function Card({
   card,
   isOnly,
-  isOld,
+  traffic,
 }: {
   card: VmNetwork["cards"][number];
   isOnly: boolean;
-  isOld: boolean;
+  traffic: VmTraffic | undefined;
 }) {
-  const { name, mac, isUp, addresses, traffic } = card;
+  const { name, mac, isUp, addresses } = card;
   return (
     <div className="flex flex-col gap-3">
       {(!isOnly || isUp !== undefined) && (
@@ -79,7 +85,7 @@ function Card({
         <Fact name="MAC address">
           <CopyText what="MAC address">{mac}</CopyText>
         </Fact>
-        {traffic && !isOld && (
+        {traffic && (
           <>
             <Fact name="Received">
               {trafficWords(traffic.receivedBytes, traffic.receivedPerSecond)}

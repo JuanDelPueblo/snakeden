@@ -59,7 +59,6 @@ import {
   undoVm,
   diskFolders,
   lookAtVms,
-  readTraffic,
   readVms,
   startLater,
   startWaiting,
@@ -489,7 +488,6 @@ export function createMachineSettings(
     repair: (step = quiet) => changes.run(() => repair(step)),
     tend: () => changes.run(tend),
     state,
-    traffic: () => readTraffic(agreedMachine()?.vms ?? [], paths),
 
     async watch(tell, signal) {
       let told = "";

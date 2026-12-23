@@ -475,6 +475,8 @@ const pool = object({
       volume: optional(text(500)),
       /** The dataset that is all of this, such as "tank/photos". */
       folder: optional(text(500)),
+      /** Unset for apps and files. */
+      kind: optional(oneOf("snapshots", "vms")),
     }),
     200,
   ),
@@ -901,6 +903,43 @@ export const parseOwnState = ownState;
 export type { BackupsState } from "./backup-shapes.ts";
 export const parseBackups = backupsState;
 
+const needs = {
+  /** How many threads it keeps busy, for example 0.5. Missing at the first look. */
+  cores: optional(number(0, 10_000)),
+  /** Without the files that Linux only keeps in memory for the next time. */
+  memoryBytes: bytes,
+};
+/** How busy the machine is now. The system needs what no app and no VM does. */
+const usageReport = {
+  /** Agents from before December 2026 only know what the apps need. */
+  machine: optional(
+    object({
+      /** How many threads the processor has. */
+      threads: whole(1, 10_000),
+      cores: needs.cores,
+      memory: usage,
+    }),
+  ),
+  /** Those that run. */
+  apps: list(object({ app: appName, ...needs }), 300),
+  vms: optional(
+    list(
+      object({
+        ...{ vm: vmName, ...needs },
+        /** What its network cards have moved since the VM has started, seen from the VM. */
+        cards: optional(
+          list(object({ mac: macAddress, received: bytes, sent: bytes }), 20),
+        ),
+      }),
+      100,
+    ),
+  ),
+};
+export type UsageReport = Omit<
+  Extract<AgentMessage, { type: "usage" }>,
+  "type"
+>;
+
 const agentMessages = {
   /** The machine itself, when something has changed. */
   machine: object({ type: oneOf("machine"), machine: ownState }),
@@ -940,30 +979,7 @@ const agentMessages = {
       isCut: optional(oneOfTrue),
     }),
   }),
-  /** What the apps that run need now. */
-  usage: object({
-    type: oneOf("usage"),
-    apps: list(
-      object({
-        app: appName,
-        cores: optional(number(0, 10_000)),
-        memoryBytes: bytes,
-      }),
-      300,
-    ),
-    /** What the network cards of the VMs have moved since each VM has started. */
-    vms: optional(
-      list(
-        object({
-          vm: vmName,
-          cards: list(
-            object({ mac: macAddress, received: bytes, sent: bytes }),
-            20,
-          ),
-        }),
-      ),
-    ),
-  }),
+  usage: object({ type: oneOf("usage"), ...usageReport }),
   /** The backups, when something about them has changed. */
   backups: object({ type: oneOf("backups"), backups: backupsState }),
   "listed-backups": object({

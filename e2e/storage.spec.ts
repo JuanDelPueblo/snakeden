@@ -202,3 +202,41 @@ test("a folder over NFS says how Linux opens it", async ({
   );
   await expect(mount).toContainText("use the Tailscale address of Home server");
 });
+
+test("what takes space and each disk lead to their pages, and back", async ({
+  page,
+}) => {
+  await logIn(page, "/storage");
+  const fast = page.getByRole("region", { name: "fast" });
+  await fast.getByRole("link", { name: "Windows 11" }).click();
+  await expect(title(page, "Windows 11")).toBeFocused();
+  await page.getByRole("link", { name: "fast/vms/windows-11" }).click();
+  await expect(title(page, "Storage")).toBeVisible();
+  await expect(fast).toBeInViewport();
+
+  const tank = page.getByRole("region", { name: "tank" });
+  await tank.getByRole("link", { name: "Photos" }).click();
+  await expect(title(page, "Photos settings")).toBeFocused();
+  await page.goto("/storage");
+  // Nobody has a page about these.
+  await expect(tank).toContainText("Computer backups");
+  await expect(
+    tank.getByRole("link", { name: "Computer backups" }),
+  ).toBeHidden();
+
+  // The whole row is the link, and the keyboard finds it too.
+  await tank.getByRole("link", { name: "sdc" }).press("Enter");
+  await expect(title(page, "Home server")).toBeVisible();
+  const disk = page.getByRole("button", { name: /^sdc/ });
+  await expect(disk).toBeInViewport();
+  await expect(disk).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("button", { name: /^sda/ })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await page
+    .getByRole("region", { name: "Disks" })
+    .getByRole("link", { name: "tank" })
+    .click();
+  await expect(title(page, "Storage")).toBeVisible();
+});

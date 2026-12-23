@@ -26,7 +26,10 @@ export interface Docker {
   versionsOf(image: string): Promise<string[]>;
   /** Does nothing when a container uses it, or it isn't there. */
   removeImage(reference: string): Promise<void>;
-  usage(container: string): Promise<Usage | undefined>;
+  /** The containers of all projects that run now. */
+  listRunning(): Promise<{ id: string; project: string }[]>;
+  /** The number of its first process on the machine. Undefined when it doesn't run. */
+  pidOf(container: string): Promise<number | undefined>;
   logs(container: Container, options: LogOptions): Promise<LogLine[]>;
   followLogs(
     container: Container,
@@ -171,12 +174,6 @@ export type Image = {
   volumes: string[];
   /** Who runs in it, for example "1000:1000". Root when it's empty. */
   user: string;
-};
-
-export type Usage = {
-  memoryBytes: number;
-  /** Both only grow, so two looks together say how busy it was. */
-  cpuNanoseconds: number;
 };
 
 export type LogOptions = { lines: number; since?: string };

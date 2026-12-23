@@ -71,11 +71,11 @@ export function poolContents(root: Dataset): Entry[] {
   /** `inside` is the entry that takes the dataset's own files. Unset, the dataset may choose. */
   function visit(dataset: Dataset, inside: Owner | null) {
     const old = dataset.usedbysnapshots;
-    add({ label: "Snapshots" }, old);
+    add({ label: "Snapshots", kind: "snapshots" }, old);
     if (dataset.type === "VOLUME") {
       const volume = dataset.id;
       return add(
-        { label: `Disk of ${lastPart(volume)}`, volume },
+        { label: `Disk of ${lastPart(volume)}`, kind: "vms", volume },
         dataset.used - old,
       );
     }

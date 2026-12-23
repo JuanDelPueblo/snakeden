@@ -24,7 +24,7 @@ Use `useParams` from wouter for the parts of an address. Use `appPath`, `vmPath`
 | `[]`        | There is nothing                | An `EmptyState` |
 | Entries     | The last known values           | The entries     |
 
-The den sends something every few seconds, and a homelab can have hundreds of apps, so a screen should draw only what is new. In a list of the state, an entry that didn't change stays the same object. A row that costs much to draw, such as `AppRow`, is wrapped in `memo` and gets only what it shows, not a whole `Machine`, whose statistics change all the time. `useLive("connected")` returns one fact about the connection in the same way.
+The den sends something every few seconds, and a homelab can have hundreds of apps, so a screen should draw only what is new. In a list of the state, an entry that didn't change stays the same object. A row that costs much to draw, such as `AppRow`, is wrapped in `memo` and gets only what it shows, not a whole `Machine`. How busy a machine and its apps are changes every few seconds, so it has a key of its own, `loads`. `useLoad` returns that of one machine. `useLive("connected")` returns one fact about the connection in the same way.
 
 A long list can open with its first rows and add the others in a transition, as the list of apps does. After Back it needs all of them at once, or the browser can't return to the old place. `cameWithBack()` tells.
 

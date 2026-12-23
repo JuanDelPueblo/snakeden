@@ -71,6 +71,14 @@ test("a typical pool becomes a short list in which every byte counts once", () =
     }),
     dataset("fast/unused-disk", { own: 3 * mb, type: "VOLUME" }),
   ]);
+  const kinds = poolContents(root).flatMap(({ label, kind }) =>
+    kind ? [[label, kind]] : [],
+  );
+  expect(kinds).toEqual([
+    ["Disk of windows-disk", "vms"],
+    ["Snapshots", "snapshots"],
+    ["Disk of unused-disk", "vms"],
+  ]);
   const list = contents(root);
   expect(list).toEqual({
     Media: 1500,
@@ -151,7 +159,10 @@ test("a disk of a VM, an app and a folder say which one they are", () => {
     dataset("tank/b", {}, [dataset("tank/b/music", { own: 2 * mb })]),
   ]);
   expect(poolContents(root)).toEqual([
-    { label: "Disk of dev", bytes: 30 * mb, volume: "tank/vms/dev" },
+    {
+      ...{ label: "Disk of dev", kind: "vms", volume: "tank/vms/dev" },
+      bytes: 30 * mb,
+    },
     { label: "wiki", bytes: 20 * mb, app: "wiki" },
     { label: "Photos", bytes: 10 * mb, folder: "tank/photos" },
     { label: "Music", bytes: 5 * mb },

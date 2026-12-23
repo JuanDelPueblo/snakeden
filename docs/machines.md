@@ -203,11 +203,25 @@ A value for `seal-secrets` or `seal-backup` is in no job, no log and no message 
 
 The agent sends the state of all apps when something has changed, once a second at most: what runs, what Git has that isn't installed, the earlier states, and the last changes. It asks Git every ten minutes, and when the den wants to know. A long difference between files is left out when the message would be larger than 512 KB.
 
-Every 30 seconds, it also sends how much memory and processor each app needs.
-
 Logs share the line with everything else. The agent waits when the line is full, and drops the oldest lines when more than 2 MB wait. The reader sees how many are missing.
 
 The agent runs the automations of `app.toml` itself, by the clock of the machine, so they also run while the den is away. One that can't start, because the app or the machine is just being changed, is tried again for an hour. Every 15 minutes, it also asks the repos that automations wait for.
+
+### How busy the machine is
+
+Every ten seconds, the agent sends how many threads of the processor are busy and how much memory is in use, for the machine and for each app and VM that runs. It does so only while a den is connected. `src/agent/usage.ts` reads all of it from files of Linux and starts no program:
+
+| Part    | Processor                                  | Memory                                                                                                    |
+| ------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| Machine | `/proc/stat`, without waiting for disks    | `MemTotal` minus `MemAvailable` in `/proc/meminfo`, minus the cache of ZFS above the least that ZFS keeps |
+| App     | `cpu.stat` in the cgroup of each container | `memory.current` minus files and lists that Linux can drop at once                                        |
+| VM      | `/proc/<pid>/stat` of its process          | The memory of the process, without the files of the program. A VM keeps what it has used once             |
+
+Docker lists the containers that run each time. For their cgroups, and for the process of each VM, the agent asks Docker and Incus only once, until they start again. Whatever belongs to no app and no VM of the machine is the share of the system, also a container that somebody has started by hand. The parts never add up to more than the machine.
+
+The den keeps the last values in memory and never in its database. In the live state they are in `loads`, apart from machines and apps, so an open browser gets a few kB every ten seconds and not all lists. An agent from before December 2026 only tells what each app needs.
+
+For a pool of ZFS, the report also says which entry of its contents is snapshots and which is the disks of VMs.
 
 ### Reports about the machine itself
 
@@ -255,7 +269,13 @@ A new VM gets a new ZFS volume, `<pool>/vms/<name>`. If there is no dataset `<po
 
 The systems to choose from are in `src/config/vm-images.ts`. All are the official images for clouds. The agent downloads the newest one together with the list of checksums from the project itself, and keeps it for the next VM. At the first start, [cloud-init](https://cloud-init.io) in the image makes the user with your SSH key and the right to use `sudo`. It reads that from a small second disk, which `src/agent/machine/seed.ts` makes. Nobody can sign in with a password.
 
-The page of a VM shows its address once the VM has spoken with the machine, or when the Incus agent runs in it.
+### The network of a VM
+
+The page of a VM shows each network card with its addresses, its MAC address and the bridge or network that it's connected to. The bridge of `[network]` leads into the network at home. Any other network is inside of the machine.
+
+With the [Incus agent](https://linuxcontainers.org/incus/docs/main/howto/instances_create/#install-the-incus-agent-into-virtual-machine-instances) in the VM, Incus knows all of its interfaces. `src/agent/machine/vm-network.ts` puts the addresses of the card at home first. An interface of Tailscale or a VPN comes after the cards, and those between containers in the VM are left out. Without the Incus agent, the machine only knows addresses that it has heard from. The address that a VM had last is kept for as long as its card stays the same, and the page shows it while the VM is off.
+
+What a card receives and sends comes from the counters of Linux for the other end of its cable, together with the [load of the machine](#reports-about-the-machine-itself). They begin at zero when the VM starts.
 
 The console is the text console of the VM. Systems from the list have one. An installer that only shows a picture can't be used in the app, because that needs a viewer for SPICE in the browser, which is a large program of its own. Each VM has one console at a time, and the newest takes the place of the one before. It ends when you log out, when the password changes, or when the passkey that you logged in with is removed.
 

@@ -4,16 +4,18 @@
  *
  *   machine look|apply|recover|repair|tend|state [ROUTER]
  *   machine save VM | undo VM STATE | delete VM [DISK] | console VM
- *   machine updates
+ *   machine updates | usage
  *
  * It reads machine.toml and secrets.env in /root/config.
  */
 import { readFileSync } from "node:fs";
 import { bootcUpdater } from "../../src/agent/bootc.ts";
+import { connectDocker } from "../../src/agent/docker/docker.ts";
 import { LastLook } from "../../src/agent/last-look.ts";
 import { systemPaths } from "../../src/agent/machine/files.ts";
 import { createMachineSettings } from "../../src/agent/machine/settings.ts";
 import { run } from "../../src/agent/run.ts";
+import { UsageReader } from "../../src/agent/usage.ts";
 import { VmConsoles } from "../../src/agent/vm-console.ts";
 
 const [command = "look", first = "", second = ""] = process.argv.slice(2);
@@ -51,6 +53,17 @@ const actions: Record<string, () => Promise<unknown>> = {
   delete: () => settings.deleteVm(first, second || undefined),
   console: async () => ({ text: await readConsole(first) }),
   updates: readUpdates,
+  usage: async () =>
+    new UsageReader({
+      docker: connectDocker({
+        ...{ run, socket: "/var/run/docker.sock", home: "/root", mark: "" },
+        ...{ emptyFolder: "/nowhere", builderFolder: "/nowhere" },
+      }),
+      apps: () => ["notes", "busy"],
+      vms: () => ["web"],
+      incusSocket: systemPaths.incus,
+      firstLookMs: 20_000,
+    }).read(),
 };
 
 /** What the console shows after somebody has pressed Enter. */

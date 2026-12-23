@@ -103,8 +103,6 @@ export class TestMachine {
   addresses = new Map<string, string>();
   /** Whether the agent of Incus runs in the VMs. */
   hasTools = false;
-  /** The bytes that the VMs have received. */
-  private moved = 0;
   private readonly consoles = new Set<{ close(): void }>();
   /** What the consoles have heard. */
   typed: string[] = [];
@@ -864,22 +862,24 @@ export class TestMachine {
         const address = this.addresses.get(name);
         const { lan } = this.instances.get(name)?.devices ?? {};
         const one = { family: "inet", address, scope: "global" };
-        this.moved += 1000;
-        const counters = { bytes_received: this.moved, bytes_sent: 500 };
         const own = {
-          ...{ hwaddr: lan?.hwaddr, state: "up", counters },
+          ...{ hwaddr: lan?.hwaddr, state: "up" },
           addresses: address ? [one] : [],
         };
         // Without its agent in the VM, Incus only knows the card.
         if (!this.hasTools) {
-          return sync({ processes: -1, network: { lan: own } });
+          return sync({
+            // The process of the test stands for that of the VM.
+            ...{ pid: process.pid, processes: -1 },
+            network: { lan: own },
+          });
         }
         const lo = { family: "inet", address: "127.0.0.1", scope: "local" };
         const tailscale = {
           addresses: [{ ...one, address: "100.101.102.103" }],
         };
         return sync({
-          processes: 90,
+          ...{ pid: process.pid, processes: 90 },
           network: {
             tailscale0: tailscale,
             ...{ enp5s0: own, lo: { addresses: [lo] } },

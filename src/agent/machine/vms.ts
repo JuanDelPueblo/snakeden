@@ -20,19 +20,13 @@ import {
   prepareDisk,
   workOnDisk,
 } from "./vm-disks.ts";
-import {
-  liveState,
-  mainAddress,
-  networkOfVm,
-  trafficOf,
-} from "./vm-network.ts";
+import { liveState, mainAddress, networkOfVm } from "./vm-network.ts";
 import {
   type Findings,
   MachineProblem,
   type Planned,
   type VmState,
   type VmNetwork,
-  type VmTraffic,
 } from "./types.ts";
 
 type Vm = Machine["vms"][number];
@@ -918,24 +912,6 @@ export async function readVms(
       state: status ? (states[status] ?? "unknown") : "missing",
     };
   });
-}
-
-/** The bytes that each VM has moved. Much cheaper than everything about them. */
-export async function readTraffic(
-  vms: Vm[],
-  paths: Paths,
-): Promise<VmTraffic[]> {
-  if (vms.length === 0) return [];
-  const incus = new Incus(paths.incus);
-  const instances = await incus.find<Instance[]>("/1.0/instances?recursion=1");
-  const all = await Promise.all(
-    vms.map(async (vm) => {
-      const instance = instances?.find(({ name }) => name === vm.name);
-      if (instance?.status !== "Running") return [];
-      return trafficOf(vm, instance, await liveState(incus, vm.name));
-    }),
-  );
-  return all.flat().filter(({ cards }) => cards.length > 0);
 }
 
 /** The address that each VM had last, for as long as it has the same network card. */
