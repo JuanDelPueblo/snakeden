@@ -421,7 +421,7 @@ const disk = object({
   sizeBytes: bytes,
   kind: oneOf("hdd", "ssd", "unknown"),
   condition: oneOf("healthy", "failing", "unknown"),
-  /** What is wrong with it, set when it's failing, for example "It has 12 damaged sectors." */
+  /** What is wrong with it, set when it's failing, for example "12 damaged sectors." */
   problem: optional(words),
   temperatureC: optional(number(-50, 200)),
   /** The disk says itself that more is bad for it. */

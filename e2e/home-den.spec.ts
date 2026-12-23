@@ -137,10 +137,14 @@ test("a home den that never answered, or knows an old login, can be added again"
     operations: [],
   });
   await say("/api/events", "state", at("unanswered"));
-  await expect(card(page)).toContainText("It hasn't answered yet");
+  await expect(card(page)).toContainText("The home den hasn't answered yet");
   await expect(add).toBeVisible();
   await say("/api/events", "state", at("login-changed"));
-  await expect(card(page)).toContainText("It has to be added again");
+  await expect(card(page)).toContainText("The home den has to be added again");
+  await page
+    .getByRole("link", { name: "The home den has to be added again" })
+    .click();
+  await expect(card(page)).toBeFocused();
   await add.click();
   await expect(
     page.getByRole("alertdialog", { name: "Add a home den on Home server?" }),

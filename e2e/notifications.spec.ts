@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
-import { expect, logIn, test, title } from "./app.ts";
+import type { Alert } from "../src/core/types.ts";
+import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
 // They need the service worker.
 test.use({ serviceWorkers: "allow" });
@@ -330,6 +331,44 @@ test("a page in the background doesn't mark its message as read", async ({
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await expect.poll(() => marked).toEqual(['{"ids":[1]}']);
+});
+
+test("a notification leads to the same place as the row of its problem", async ({
+  page,
+}) => {
+  const since = new Date().toISOString();
+  const machineId = "home-server";
+  const about = { source: "agent:home-server", since };
+  const alerts: Alert[] = [
+    {
+      ...{ ...about, level: "critical", id: "silent", machineId, part: "dns" },
+      ...{ title: "DNS at home is down", appId: "home-server/pi-hole" },
+    },
+    {
+      ...{ ...about, level: "warning", id: "full", machineId },
+      ...{ title: "Pool tank is almost full", isAboutStorage: true },
+      poolId: "home-server/tank",
+    },
+  ];
+  const say = await speakForDen(page);
+  let shown = alerts[0]!;
+  await page.route("**/api/notifications/one?*", (route) => {
+    const { id: alertId, appId, title, level } = shown;
+    const entry = { id: 1, source: "alerts", at: since, read: true };
+    return route.fulfill({
+      json: { ...entry, alertId, appId, machineId, title, level },
+    });
+  });
+  for (const [index, name, region] of [
+    [0, "Open Home server", "DNS at home"],
+    [1, "Open storage", "tank"],
+  ] as const) {
+    shown = alerts[index]!;
+    await logIn(page, "/notifications/1");
+    await say("/api/events", "state", { alerts });
+    await page.getByRole("link", { name }).click();
+    await expect(page.getByRole("region", { name: region })).toBeInViewport();
+  }
 });
 
 test("the switch of a source stays where it was put", async ({

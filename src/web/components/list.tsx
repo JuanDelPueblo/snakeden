@@ -87,7 +87,12 @@ export function ListRow({
                 <span className="sr-only"> (opens in a new tab)</span>
               </a>
             ) : (
-              <Link href={href} className={linkLook}>
+              // A place on the same page is no step to go back from.
+              <Link
+                href={href}
+                replace={href.startsWith(`${location.pathname}#`)}
+                className={linkLook}
+              >
                 {title}
               </Link>
             )}

@@ -20,7 +20,9 @@ export function pushMessage(
     ...(entry.attachment ? [entry.attachment] : []),
   ];
   return {
-    title: isAlertOver ? `Resolved: ${entry.title}` : entry.title,
+    title: isAlertOver
+      ? entry.endTitle || `Resolved: ${entry.title}`
+      : entry.title,
     body: entry.text || undefined,
     level: entry.level,
     at: Date.parse(entry.at),

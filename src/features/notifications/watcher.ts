@@ -150,7 +150,7 @@ export class Watcher {
     const isHomeGone = homeIsGone(state);
     const atHome = new Set(isHomeGone ? homeOf(state)!.machines : []);
     const problems = [
-      ...(isHomeGone ? [homeProblem(atHome.size)] : []),
+      ...(isHomeGone ? [homeProblem()] : []),
       ...lostHomeProblem(state),
       ...offline.filter(({ id }) => !atHome.has(id)).map(machineProblem),
       ...connections
@@ -176,7 +176,7 @@ export class Watcher {
 
   /** A driver that tries again says "connecting", which doesn't end an outage and doesn't start one. */
   private connectionProblem(
-    { id, name, state, problem }: Connection,
+    { id, name, state }: Connection,
     machines: Machine[],
   ): Problem[] {
     const key = connectionKey(id);
@@ -187,7 +187,6 @@ export class Watcher {
         source: "machines",
         level: "warning",
         title: `Couldn't load ${lowerFirst(name)}`,
-        text: problem,
         machineId: machineOf(id, machines),
         holdMs: outageMs,
       },
@@ -242,13 +241,19 @@ export class Watcher {
   }
 
   private resolve(
-    { key, at, isUntold }: Entry,
+    { key, at, isUntold, machineId }: Entry,
     state: Readonly<DenState>,
     now: number,
   ): void {
     const { machines, connections } = state;
     if (key.startsWith("alert:")) {
-      this.inbox.resolve(key, now, isUntold ? "none" : "quiet");
+      const { ups } = machines.find(({ id }) => id === machineId) ?? {};
+      // A UPS that falls silent takes the alert along, and says nothing about the power.
+      const isUnsure = key.endsWith("/ups/power") && ups?.power !== "outlet";
+      this.inbox.resolve(
+        ...([key, now, isUntold ? "none" : "quiet"] as const),
+        isUnsure ? { endTitle: "" } : undefined,
+      );
       return;
     }
     const length = duration(this.since.get(key)! - Date.parse(at));
@@ -256,18 +261,15 @@ export class Watcher {
     const connection = connections.find(({ id }) => connectionKey(id) === key);
     if (key === homeKey && homeOf(state)) {
       this.inbox.resolve(key, now, "loud", {
-        title: "Home is back online",
-        text: `It was offline for ${length}.`,
+        title: `Home is back online after ${length}`,
       });
     } else if (machine) {
       this.inbox.resolve(key, now, "loud", {
-        title: `${machine.name} is back online`,
-        text: `It was offline for ${length}.`,
+        title: `${machine.name} is back online after ${length}`,
       });
     } else if (connection) {
       this.inbox.resolve(key, now, "quiet", {
-        title: `Loading ${lowerFirst(connection.name)} works again`,
-        text: `It didn't work for ${length}.`,
+        title: `Loading ${lowerFirst(connection.name)} works again after ${length}`,
       });
     } else {
       // Someone removed it, which is no news to them.
@@ -305,7 +307,7 @@ export class Watcher {
           ...entry,
           level: "info",
           title: describeChange(operation),
-          text: `It took ${duration(tookMs)}.`,
+          text: `Took ${duration(tookMs)}`,
         },
         "loud",
       );
@@ -453,19 +455,18 @@ function lostHomeProblem(state: Readonly<DenState>): Problem[] {
       key: "home-den",
       source: "machines",
       level: "warning",
-      ...lostHome,
+      title: lostHome.title,
       machineId: home.machineId,
       holdMs: 0,
     },
   ];
 }
 
-const homeProblem = (count: number): Problem => ({
+const homeProblem = (): Problem => ({
   key: homeKey,
   source: "machines",
   level: "critical",
   title: "Home is offline",
-  text: `The home den and all ${count} machines there don't answer. Check the internet connection at home.`,
   holdMs: outageMs,
 });
 
@@ -480,14 +481,16 @@ function machineProblem({ id, name }: Machine): Problem {
   };
 }
 
+/** Its page has the text, and a notification says enough without it. */
 function alertProblem(alert: Alert): Problem {
-  const { level, title, text, machineId, appId } = alert;
+  const { id, level, title, endTitle, machineId, appId } = alert;
   return {
     key: alertKey(alert),
     source: level === "critical" ? "critical" : "alerts",
     level,
     title,
-    text,
+    ...(endTitle && { endTitle }),
+    alertId: id,
     machineId,
     appId,
     holdMs: alertMs,

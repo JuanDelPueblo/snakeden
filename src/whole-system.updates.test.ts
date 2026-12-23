@@ -125,7 +125,7 @@ test("an update without a signature is an alert", async () => {
   await check();
   await system.until(
     ({ alerts }) =>
-      alerts.some(({ title }) => title.includes("isn't signed by SnakeDen")),
+      alerts.some(({ title }) => title.includes("SnakeDen hasn't signed")),
     "the alert",
   );
 }, 20_000);
