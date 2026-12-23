@@ -115,7 +115,7 @@ test("a single file is found in a backup and restored", async ({
   await expect(title(page, "Immich")).toBeVisible();
 });
 
-test("the first place for backups needs a password that is saved", async ({
+test("the first place for backups needs a password and a sign-in that are saved", async ({
   page,
   isMobile,
   context,
@@ -128,15 +128,26 @@ test("the first place for backups needs a password that is saved", async ({
   const start = page.getByRole("button", { name: "Start backups" });
   await expect(start).toBeHidden();
 
+  // A disk that somebody plugs in needs only the password.
+  await page.getByText("USB disk", { exact: true }).click();
+  await expect(page.getByText("Save this password")).toBeVisible();
+
   await page.getByText("Google Drive", { exact: true }).click();
   await expect(start).toBeDisabled();
   await page
     .getByLabel("Sign-in from rclone")
     .fill("[drive]\ntype = drive\ntoken = {}\n");
-  await page.getByRole("button", { name: "Copy password" }).click();
+  await expect(page.getByText("Save the password and the sign-in")) //
+    .toBeVisible();
+  await page.getByRole("button", { name: "Copy both" }).click();
   const repeat = page.getByLabel("Paste it from your password manager");
   await repeat.fill("something else");
   await expect(page.getByText("That isn't the same password.")).toBeVisible();
+  await expect(start).toBeDisabled();
+  await repeat.fill(await page.locator("code.select-all").innerText());
+  await expect(
+    page.getByText("The sign-in from rclone isn't in it."),
+  ).toBeVisible();
   await expect(start).toBeDisabled();
   await repeat.fill("");
   await repeat.press("ControlOrMeta+v");
@@ -171,6 +182,14 @@ test("a mistake in the sign-in is explained, and nothing is lost", async ({
   await expect(page.getByLabel("Sign-in from rclone")).toHaveValue(
     "type = drive",
   );
+  // The password is saved already, and the sign-in isn't.
+  const signIn = "[drive]\ntype = drive\ntoken = {}\n";
+  await page.getByLabel("Sign-in from rclone").fill(signIn);
+  await expect(page.getByText("Save this sign-in")).toBeVisible();
+  const start = page.getByRole("button", { name: "Start backups" });
+  await expect(start).toBeDisabled();
+  await page.getByLabel("Paste it from your password manager").fill(signIn);
+  await expect(start).toBeEnabled();
   await page.getByRole("link", { name: "Backups" }).click();
   await expect(
     page.getByRole("alertdialog", { name: "Leave without setting this up?" }),

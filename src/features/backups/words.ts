@@ -29,3 +29,26 @@ export function newPassword(): string {
 }
 
 export const targetName = (id: string) => id.slice(id.indexOf("/") + 1);
+
+/** What somebody has to keep outside of the machine to get the backups back. */
+export type Kept = {
+  /** Missing when the machine has one from before. */
+  password?: string;
+  /** Only for an online storage: what rclone shows. */
+  signIn?: string;
+};
+
+/** One text for a note in a password manager. */
+export const noteOf = (machine: string, { password, signIn }: Kept): string =>
+  password && signIn
+    ? `Backups of ${machine}\n\nPassword: ${password}\n\nSign-in for rclone:\n${signIn.trim()}\n`
+    : (password ?? signIn?.trim() ?? "");
+
+/** Which of the two isn't in what somebody has pasted back. A password manager may change line breaks. */
+export function missingIn(pasted: string, kept: Kept): keyof Kept | undefined {
+  const plain = (text: string) => text.replace(/\s+/g, "");
+  const text = plain(pasted);
+  const isMissing = (one = "") => !text.includes(plain(one));
+  if (isMissing(kept.password)) return "password";
+  return isMissing(kept.signIn) ? "signIn" : undefined;
+}
