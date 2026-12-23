@@ -80,7 +80,8 @@ async function readContainers(
     ({ service }) => !options.service || service === options.service,
   );
   const all = await Promise.all(
-    containers.map((one) => docker.logs(one, options)),
+    // Some containers keep no log, because their Compose file says so.
+    containers.map((one) => docker.logs(one, options).catch(() => [])),
   );
   return all.flat().sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
 }

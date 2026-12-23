@@ -489,18 +489,26 @@ test("runs an automation and keeps what it said", async () => {
   await expect(engine.runJob("wiki", "clean")).rejects.toThrow("is stopped");
 });
 
-test("tells within a moment when something changes", async () => {
+test("tells within a moment when something changes, and how large the data is", async () => {
   await deploy("1");
   const ended = new AbortController();
-  const states: string[] = [];
+  const states = new Set<string>();
+  let bytes: number | undefined;
   await home.engine.watch(([app]) => {
-    states.push(app!.state);
-    if (states.length === 1) home.docker.change("wiki", { state: "exited" });
+    bytes ??= app!.data?.bytes;
+    states.add(app!.state);
+    if (bytes) home.docker.change("wiki", { state: "exited" });
     if (app!.state === "stopped") ended.abort();
   }, ended.signal);
-  expect(states).toEqual(["running", "stopped"]);
-  const usage = await home.engine.usage();
-  expect(usage).toEqual({});
+  expect([...states]).toEqual(["running", "stopped"]);
+  expect(bytes).toBeGreaterThan(0);
+});
+
+test("adds up what the containers of an app use", async () => {
+  await deploy("1");
+  expect(await home.engine.usage()).toEqual({ wiki: { memoryBytes: 1024 } });
+  const { cores } = (await home.engine.usage()).wiki!;
+  expect(cores).toBeGreaterThan(0);
 });
 
 /** Makes the first commands that match fail as on a full disk. */
