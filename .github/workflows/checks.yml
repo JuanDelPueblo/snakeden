@@ -2,7 +2,7 @@ name: Checks
 
 on:
   push:
-    branches: [main, app-installs]
+    branches: [main]
   pull_request:
 
 permissions:
