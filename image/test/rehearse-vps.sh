@@ -34,7 +34,12 @@ den_login() {
   phone --fail -c "$WORK/cookies.new" -H 'Origin: https://den.example.org' --data "@$WORK/login.json" https://den.example.org/api/login > /dev/null || return 1
   sudo mv "$WORK/cookies.new" "$WORK/cookies"
 }
-den_state() { den /api/events -N --max-time 5 2> /dev/null | sed -n '/^data: /{s///;p;q}'; }
+den_state() {
+  local events
+  # They never end, so curl has to be stopped.
+  events="$(den /api/events -N --max-time 3 2> /dev/null || true)"
+  sed -n '/^data: /{s///;p;q}' <<< "$events"
+}
 # den_shows FILTER [SECONDS]: waits until this is true for what the web app shows.
 den_shows() {
   local limit=$((SECONDS + ${2:-60}))
@@ -123,6 +128,8 @@ old_server() {
       --volume /srv/push.json:/push.json:ro --volume /srv/notes:/data ghcr.io/juandelpueblo/pretend-notes:v1.0.0 > /dev/null"
   sleep 5
   on "for text in 'first note' 'a note with ünïcödé'; do curl -fsS -H 'Authorization: Bearer $server_secret' --data \"\$text\" http://127.0.0.1:8080/api/notes; done"
+  # A real one has started more than once, and netplan only then says everything that it can say about the network.
+  vm_reboot
   on 'for i in $(seq 300); do head -c 20000 /dev/urandom > /srv/notes/uploads/file-$i; done; chown -R 1000:1000 /srv/notes/uploads; docker logs notes'
 }
 save_data() {
@@ -347,6 +354,9 @@ say "Start the pretended internet and the phone"; start_world
 write_repo
 published first
 make_rescue
+
+# What the consoles have said is worth keeping, whatever happens.
+trap 'sudo cp "$WORK"/*.log "$answers/" 2> /dev/null; sudo chown -R "$USER" "$answers"' EXIT
 
 for round in 1 2; do
   # Nobody knows beforehand which of both a rented server has.
