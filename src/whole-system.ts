@@ -402,9 +402,15 @@ function textsIn(folder: string): string[] {
   if (!existsSync(folder)) return [];
   return readdirSync(folder, { withFileTypes: true })
     .filter((entry) => entry.isFile())
-    .map(({ name }) => {
+    .flatMap(({ name }) => {
       const file = join(folder, name);
-      return `${file}: ${readFileSync(file, "utf8")}`;
+      try {
+        return `${file}: ${readFileSync(file, "utf8")}`;
+      } catch (error) {
+        // The agent writes a new file next to the old one and then renames it.
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+      }
     });
 }
 
