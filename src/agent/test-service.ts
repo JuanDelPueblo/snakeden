@@ -4,6 +4,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
+import { registriesAt } from "../core/fake-registry.ts";
 import { Access } from "./access.ts";
 import { runAgent } from "./agent-process.ts";
 import { keyFileIn, newAgeKey, readAgeKey, saveAgeKey } from "./age-key.ts";
@@ -42,6 +43,10 @@ class LastingDocker extends FakeDocker {
   override async up(project: Project): Promise<void> {
     // So that a test can end the process while the change is under way.
     while (existsSync(inFolder("wait"))) await Bun.sleep(10);
+    const file = inFolder("behaviours.json");
+    if (existsSync(file)) {
+      this.behaviours = new Map(JSON.parse(readFileSync(file, "utf8")));
+    }
     try {
       await super.up(project);
     } finally {
@@ -113,6 +118,15 @@ const runGit: Run = (command, options = {}) => {
     ...options,
     environment: Object.fromEntries(environment),
   });
+};
+
+/** Where all registries are. Without it, none of them answers. */
+const registryAt = process.env.REGISTRY_AT;
+const registries: EngineOptions["registries"] = {
+  registry: registryAt
+    ? registriesAt(registryAt)
+    : { lookup: async () => [], fetch: () => Promise.reject(new Error()) },
+  everyMs: 0,
 };
 
 const store = new TestStore(folder);
@@ -248,7 +262,8 @@ await runAgent(
       createAppEngine({
         ...(isMoved && { run: runGit }),
         ...{ machine, repo: gitAt ? repo : { url: repoUrl }, root: folder },
-        ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, ...options },
+        ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, registries },
+        ...options,
         ...(process.env.REAL_SPACE === undefined && {
           readSpace: async () => ({
             usedBytes: existsSync(inFolder("disk-is-full")) ? 99e9 : 10e9,
@@ -300,6 +315,7 @@ await runAgent(
       apps: {
         ...{ tellMs: 20, scheduleMs: 200 },
         ...(projectsAt && { watchMs: 200 }),
+        ...(registryAt && { newerMs: 300 }),
       },
       usage: {
         firstLookMs: 20,

@@ -6,7 +6,7 @@ import { denOn, missingIn, newFiles, type Wanted } from "./files.ts";
 const key = keyOf("s");
 const wanted: Wanted = {
   ...{ machine: "attic", publicKey: key, repo: "someone/config" },
-  ...{ domain: "example.com", address: "den.example.com", checks: "main" },
+  ...{ domain: "example.com", address: "den.example.com" },
   secrets: {
     ...{ cloudflareToken: "c", password: "p" },
     ...{ writeToken: "w", readToken: "r" },
@@ -33,7 +33,6 @@ test("an empty repo gets everything, and then nothing is missing", async () => {
 
 test("what is there stays as it is", async () => {
   const files = goodRepo();
-  files.set("renovate.json", "{}");
   files.set(
     "attic/traefik/compose.yaml",
     "services: { traefik: { image: 'traefik:v3.0.0' } }\n",
@@ -74,16 +73,6 @@ networks: { proxy: { external: true }, den: { external: true } }
 test("a file that setup can't change safely is explained", async () => {
   const files = new Map([[".sops.yaml", "creation_rules: []\n"]]);
   await expect(make(files)).rejects.toThrow("path_regex: ^attic/");
-});
-
-test("other names of Renovate's settings count too", async () => {
-  for (const name of [
-    ...["renovate.json5", ".renovaterc", ".renovaterc.json"],
-    ...[".github/renovate.json", ".github/renovate.json5"],
-  ]) {
-    const files = new Map([[name, "{}"]]);
-    expect(Object.keys(await make(files))).not.toContain("renovate.json");
-  }
 });
 
 test("a token for private images can come later", async () => {

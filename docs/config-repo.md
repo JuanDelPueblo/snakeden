@@ -8,7 +8,6 @@ You don't have to write an app by hand. [Installing apps](installing.md) explain
 
 ```
 .sops.yaml                      which key encrypts the secrets of which machine
-renovate.json                   how Renovate proposes new versions
 home/machine.toml               the machine "home"
 home/secrets.env                passwords that the machine itself needs, encrypted
 home/backup.env                 the password of its backups, encrypted
@@ -121,6 +120,7 @@ It is a normal Compose file, so `docker compose` can run it without SnakeDen. Th
 Keep these things in mind:
 
 - An image needs an exact version, or a digest. `latest`, `stable` and a bare `17` lead to another image tomorrow, and then nobody can go back to the one of today. With both, as in `traefik:v3.7.1@sha256:…`, the digest counts and the version is for people.
+- SnakeDen finds newer versions itself. [New versions of apps](architecture.md#new-versions-of-apps) says how it compares them. With a digest behind the version, such as `:1.4.2@sha256:…`, it also finds a version that was built again.
 - An image that begins with `local/` comes from no registry. The machine builds it, as a `[[build]]` in `app.toml` says.
 - Mount every folder that the image declares as a volume. Docker otherwise makes a volume without a name for it, and the checks can't see that. `docker image inspect` lists them under `Volumes`. For a folder that the app doesn't need, use `tmpfs`.
 - The network `proxy` is on every machine. Traefik reaches an app there by the name of its service, and apps reach each other. Leave a database out of it, so that only its own app can reach it.
@@ -175,7 +175,7 @@ A home den reaches the main den over Tailscale, so it also has a network of its 
 
 | Key              | Meaning                                                                                                                                                                                                                                                                                                                                                                       |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `updates`        | `"auto"` installs a new version as soon as its checks have passed. `"ask"` waits for you. Default `"ask"`.                                                                                                                                                                                                                                                                    |
+| `updates`        | `"auto"` installs small new versions without asking, as far as [SnakeDen can prove that they are](architecture.md#which-versions-count). `"ask"` waits for you. Default `"ask"`.                                                                                                                                                                                              |
 | `name`           | The name in SnakeDen. Without it, the label `homepage.name` counts, and then the name of the folder.                                                                                                                                                                                                                                                                          |
 | `ports`          | Ports that the firewall opens for this app, such as `["53/udp", "8000-8010/tcp"]`. Write the port in the container. The firewall then opens the port of the machine that leads there, and nothing of another app: with `"8081:80"` in the Compose file, `["80/tcp"]` opens 8081. `[]` keeps them closed on purpose: only devices in Tailscale reach the published ports then. |
 | `tailscale`      | `true` lets the app reach other devices in Tailscale, see [below](#the-way-to-tailscale). Default `false`.                                                                                                                                                                                                                                                                    |
@@ -366,7 +366,7 @@ A change here waits under "Config changes" until somebody applies it. [Machines]
 
 ## Checks
 
-Run them on your computer, or in GitHub Actions for every pull request:
+Run them on your computer, or in GitHub Actions for every commit:
 
 ```bash
 bun src/config/check.ts path/to/the/repo
@@ -401,11 +401,23 @@ Between the apps of one machine, they also refuse the same port, the same web ad
 
 Docker Compose itself judges the rest of a Compose file. Let it read each one in your workflow too, with `docker compose config --quiet`.
 
+## From Renovate to SnakeDen
+
+Earlier versions of `snakeden setup` used [Renovate](https://github.com/apps/renovate) to find new versions. SnakeDen does that itself now, and both together would propose everything twice. In a config repo from before:
+
+1. Remove the repo from the Renovate app in your [settings on GitHub](https://github.com/settings/installations), or uninstall the app.
+2. Close the open pull requests of `renovate[bot]`, and delete their branches.
+3. Delete `renovate.json`.
+4. In `.github/workflows/checks.yaml`, replace the id of the commit in the line `SNAKEDEN: …` with `main`, and delete the comment above it that begins with `renovate:`. Renovate raised this id. Without it, the checks would stay as old as they are now.
+5. If you like, take the permissions Pull requests, Commit statuses and Actions away from the token of the den. It only needs Contents, and Workflows for `snakeden setup`.
+
+`GITHUB_BOT` in the settings of the den does nothing anymore.
+
 ## Why it is built this way
 
 - **One folder for each app.** An app is updated, undone and moved as a whole. Its folder is all that a machine needs for that, and the history of the folder is the history of the app.
 - **Files that others know.** Compose, Traefik and SOPS have their own files here, unchanged. You can copy a Compose file from the docs of an app, and you can run everything without SnakeDen. Only what none of them can say is in `app.toml`.
 - **Traefik reads files instead of labels.** To read labels, it needs access to Docker, and whoever breaks into it then controls the machine. Traefik is the one program that everybody can reach.
 - **Folders instead of volumes.** The agent copies `APP_DATA` in a moment before each update, and puts it back when the update fails. It can't do that for a volume, whose place only Docker knows.
-- **Secrets next to the app.** A reinstalled machine needs its key and this repo, and nothing else. The names stay readable, so a pull request shows which secret an app got, but not its value.
-- **The checks run twice.** In the pull request, you learn of a mistake before anything happens. On the machine, they are what counts, because a commit can reach `main` without a pull request.
+- **Secrets next to the app.** A reinstalled machine needs its key and this repo, and nothing else. The names stay readable, so a commit shows which secret an app got, but not its value.
+- **The checks run twice.** On GitHub or on your computer, you learn of a mistake early. On the machine, they are what counts, because a commit can reach `main` without them.

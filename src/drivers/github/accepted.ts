@@ -1,10 +1,11 @@
 import type { Database } from "bun:sqlite";
+import { readImage } from "../../config/image.ts";
 import type { ProposedUpdate } from "../../core/drivers.ts";
 
 export type Proposal = {
   update: ProposedUpdate;
   notes?: string;
-  /** For a version that a machine has built: what people call its app. */
+  /** For a version that a machine has found: the folder of its app. */
   app?: string;
   /** For settings that were changed here: when that began. */
   savedAt?: number;
@@ -65,18 +66,36 @@ export class Accepted {
     this.database.query("DELETE FROM accepted_updates WHERE id = ?").run(id);
   }
 
-  /** The bot proposes a version again after it was taken back, and then it has another id. */
-  hasFailed(update: Version): boolean {
-    return (
-      this.database
-        .query("SELECT 1 FROM failed_updates WHERE version = ?")
-        .get(nameOf(update)) !== null
+  /** Whether one of the images went wrong before, whatever came with it. */
+  hasFailed({ files, images }: Version): boolean {
+    const names = [
+      nameOf({ files, images }),
+      ...Object.entries(images).map(([service, image]) =>
+        nameOf({ files, images: { [service]: image } }),
+      ),
+    ];
+    const find = this.database.query(
+      "SELECT 1 FROM failed_updates WHERE version = ?",
     );
+    return names.some((name) => find.get(name) !== null);
   }
 
-  rememberFailure(update: Version): void {
-    this.database
-      .query("INSERT OR REPLACE INTO failed_updates VALUES (?, ?)")
-      .run(nameOf(update), Date.now());
+  /**
+   * Nobody knows which of several images broke an app. Another version is more likely than the same one that
+   * was only built again, and that one may have to come along with the next version too.
+   */
+  rememberFailure(
+    files: string[],
+    changes: NonNullable<Proposal["images"]>,
+  ): void {
+    const others = changes.filter(
+      ({ before, image }) => readImage(before).tag !== readImage(image).tag,
+    );
+    const add = this.database.query(
+      "INSERT OR REPLACE INTO failed_updates VALUES (?, ?)",
+    );
+    for (const { service, image } of others.length > 0 ? others : changes) {
+      add.run(nameOf({ files, images: { [service]: image } }), Date.now());
+    }
   }
 }

@@ -8,6 +8,7 @@ import { readImage } from "../../config/image.ts";
 import type { About } from "../../config/plan.ts";
 import { emptyTree } from "./config-repo.ts";
 import { stateOf } from "./health.ts";
+import type { NewerImages } from "./newer-images.ts";
 import type { PrepareOptions } from "./prepare.ts";
 import { missingMount, missingWords, readPlan } from "./prepare.ts";
 import type { Snapshots } from "./snapshots.ts";
@@ -36,6 +37,7 @@ export type ReportsOptions = PrepareOptions & {
   busy: ReadonlyMap<string, NonNullable<AppReport["busy"]>>;
   isMounted: (path: string) => boolean;
   jobProblems: (app: string) => NonNullable<AppReport["jobProblems"]>;
+  newerImages: Pick<NewerImages, "ofApp" | "problemOf">;
 };
 
 /** Tells how the apps are. It never changes one. */
@@ -235,9 +237,35 @@ export class Reports {
       ...(deployed?.builds && {
         built: await this.builtOf(app, state, compared?.images ?? []),
       }),
+      ...(deployed && this.newerOf(imagesInGit(deployed, compared?.images))),
       ...(deployed && jobProblems.length > 0 && { jobProblems }),
       ...(deployed && state.jobsSince && { jobsSince: state.jobsSince }),
     };
+  }
+
+  private newerOf(images: string[]) {
+    const { newerImages } = this.options;
+    const newer = newerImages.ofApp(images);
+    const [newerProblem] = images.flatMap(
+      (image) => newerImages.problemOf(image) ?? [],
+    );
+    return {
+      ...(newer.length > 0 && { newer }),
+      ...(newerProblem && { newerProblem }),
+    };
+  }
+
+  /** The images of all apps that run here, as Git has them now, each one with its app. */
+  async images(): Promise<Map<string, string>> {
+    const all = (await this.list()).flatMap(
+      ({ id, deployed, services, changes }) =>
+        deployed
+          ? imagesInGit({ services }, changes?.images).map(
+              (image) => [image, id] as const,
+            )
+          : [],
+    );
+    return new Map(all);
   }
 
   private async builtOf(
@@ -344,6 +372,19 @@ export class Reports {
     this.comparisons.set(key, comparison);
     return comparison;
   }
+}
+
+/** Each one once. Git can name others than the app runs. */
+function imagesInGit(
+  { services }: { services: { name: string; image: string }[] },
+  changed: AppChanges["images"] = [],
+): string[] {
+  const images = new Map(services.map(({ name, image }) => [name, image]));
+  for (const { service, to } of changed) {
+    if (to) images.set(service, to);
+    else images.delete(service);
+  }
+  return [...new Set(images.values())];
 }
 
 /** Names the difference between what is deployed and a folder in Git. */

@@ -84,6 +84,16 @@ export async function signInsFor(
   return await options.registries.authsOf(wanted, secrets);
 }
 
+/** The sign-ins to all registries of the machine, by their names. */
+export async function allSignIns(
+  options: SignInOptions,
+): Promise<Map<string, string>> {
+  const commit = await options.repo.head();
+  if (!commit) return new Map();
+  const { registries, secrets } = await registriesAt(options, commit);
+  return await options.registries.knownAuths(registries, secrets);
+}
+
 async function registriesAt({ repo, machine }: SignInOptions, commit: string) {
   const text = await repo.text(commit, `${machine}/${machineFile}`);
   // Mistakes in other parts of the file don't matter here.
