@@ -115,6 +115,17 @@ test("keeps secrets for root, and gives files to those who read them", async () 
   expect(modeOf(join(home.layout.app("wiki").folder, "wiki.conf"))).toBe(0o644);
 });
 
+test("Traefik can read its folder as another user, also when nobody may by default", () => {
+  const before = process.umask(0o077);
+  const other = new TestMachine();
+  process.umask(before);
+  try {
+    expect(statSync(other.layout.traefik).mode & 0o777).toBe(0o755);
+  } finally {
+    other.remove();
+  }
+});
+
 test("a version that doesn't work is taken back, with the data", async () => {
   const { commit: first } = await deploy("1");
   const commit = home.repo.save("wiki", wiki("2-crashes"));

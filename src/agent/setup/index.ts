@@ -296,6 +296,7 @@ function ownDen(
     name,
     access,
     values,
+    beforeDen = [],
   }: {
     app: string;
     url: string;
@@ -304,6 +305,8 @@ function ownDen(
     access: ConfigAccess;
     /** What Traefik and the den must have in their secrets. */
     values: AppSecrets;
+    /** What has to be over before the den runs for the first time. It may bring its data back. */
+    beforeDen?: Step[];
   },
 ): Step[] {
   const { run, root, store, service, client, forTests = {} } = options;
@@ -311,8 +314,11 @@ function ownDen(
   const { denUser, isTrusted } = forTests;
   const names = { app, url, machine, name };
   const isCurrent = (app: string) => () => hasSecrets(root, app, values[app]);
+  const introduce = ownDenStep({
+    ...{ run, root, store, service, denUser, ...names },
+  });
   return [
-    ownDenStep({ run, root, store, service, denUser, ...names }),
+    introduce,
     accessStep(options, access, { byHand: true }),
     serviceStep(options),
     appStep(client, proxyApp, "Traefik", { isCurrent: isCurrent(proxyApp) }),
@@ -321,6 +327,10 @@ function ownDen(
       () => restartApp(client, proxyApp),
       isTrusted,
     ),
+    ...beforeDen,
+    // A den from a backup has other keys than the ones from above, and its other machines trust only those.
+    introduce,
+    serviceStep(options),
     appStep(client, app, "SnakeDen", {
       needsRestart: () => hasNote(data),
       isCurrent: isCurrent(app),
@@ -452,8 +462,45 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
   );
   // As the den writes it. Both sides compare it letter by letter.
   const url = addressOf(repoNameIn(files, repo.name));
-  const steps: Step[] = [keyStep(root, key)];
+  const others = apps.filter((app) => ![proxyApp, den?.app].includes(app));
+  const dataOf = (app: string) => layoutOf(root).app(app).data;
+  const empty = others.filter(
+    (app) => keepsData(files, machine, app) && !existsSync(dataOf(app)),
+  );
+  // It has the phones that hear of problems, and the keys that the other machines trust.
+  const newDen =
+    den && !existsSync(join(dataOf(den.app), "snakeden.sqlite"))
+      ? [den.app]
+      : [];
+  const missing = [...newDen, ...empty];
+  const targets = backupTargets(files, machine);
+  const target =
+    missing.length > 0 && targets.length > 0
+      ? await askTarget(answers, targets, missing)
+      : undefined;
+  let waiting: string[] = [];
+  if (target) waiting = empty;
+  else if (empty.length > 0) {
+    const answer = await answers.need("SNAKEDEN_START_EMPTY", {
+      suggestion: "no",
+      before: `This machine has no data for ${empty.join(", ")}. Started now, they begin anew, without what they had before.`,
+    });
+    if (answer === "no") waiting = empty;
+  }
+  const failed = new Map<string, string>();
+  const starts = others
+    .filter((app) => !waiting.includes(app))
+    .map((app) => startStep(client, app, failed));
+  // After the apps that still have their data, because what is installed already stays as it is.
+  if (target) {
+    starts.push(restoreStep(client, target, missing, () => [...failed.keys()]));
+  }
 
+  // A new installation has none, and the times of backups and automations are in it.
+  const timeZone = await answers.need("SNAKEDEN_TIME_ZONE", {
+    suggestion: timeZoneOf(),
+  });
+  const steps: Step[] = [timeZoneStep(run, timeZone), keyStep(root, key)];
   if (den) {
     const { privateKey } = key;
     const secrets = new RepoSecrets({ run, temporary, machine, privateKey });
@@ -478,62 +525,20 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
       ...ownDen(options, {
         ...{ app: den.app, url: den.address, machine, name: machine, values },
         access: { repo: { url, token: found.readToken } },
+        beforeDen: target ? starts : [],
       }),
+      ...(target ? [] : starts),
     );
   } else {
     steps.push(
       accessStep(options, { repo: { url, token: repo.token } }),
       joinStep(options, asking, machine),
       serviceStep(options),
+      ...starts,
     );
     if (readState(options.store)?.machineId !== machine) {
       await askCommand(asking, machine);
     }
-  }
-
-  const others = apps.filter((app) => ![proxyApp, den?.app].includes(app));
-  const empty = others.filter(
-    (app) =>
-      keepsData(files, machine, app) &&
-      !existsSync(layoutOf(root).app(app).data),
-  );
-  const targets = backupTargets(files, machine);
-  const target =
-    empty.length > 0 && targets.length > 0
-      ? await askTarget(answers, targets, empty)
-      : undefined;
-  let waiting: string[] = [];
-  if (target) waiting = empty;
-  else if (empty.length > 0) {
-    const answer = await answers.need("SNAKEDEN_START_EMPTY", {
-      suggestion: "no",
-      before: `This machine has no data for ${empty.join(", ")}. Started now, they begin anew, without what they had before.`,
-    });
-    if (answer === "no") waiting = empty;
-  }
-  const failed = new Map<string, string>();
-  for (const app of others.filter((one) => !waiting.includes(one))) {
-    steps.push({
-      title: `Start ${app}`,
-      needed: async () =>
-        failed.has(app) || (await readApp(client, app))?.deployed
-          ? []
-          : [`Start ${app}`],
-      async apply(tell) {
-        try {
-          await installApp(client, app, tell);
-        } catch (error) {
-          if (!(error instanceof AgentProblem)) throw error;
-          // One app that doesn't work must not keep the others away.
-          failed.set(app, error.message);
-          tell(error.message);
-        }
-      },
-    });
-  }
-  // After the apps that still have their data, because what is installed already stays as it is.
-  if (target) {
-    steps.push(restoreStep(client, target, empty, () => [...failed.keys()]));
   }
   return {
     steps,
@@ -560,6 +565,28 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
     },
   };
 }
+
+/** Starts an app. One that doesn't work must not keep the others away. */
+const startStep = (
+  client: Client,
+  app: string,
+  failed: Map<string, string>,
+): Step => ({
+  title: `Start ${app}`,
+  needed: async () =>
+    failed.has(app) || (await readApp(client, app))?.deployed
+      ? []
+      : [`Start ${app}`],
+  async apply(say) {
+    try {
+      await installApp(client, app, say);
+    } catch (error) {
+      if (!(error instanceof AgentProblem)) throw error;
+      failed.set(app, error.message);
+      say(error.message);
+    }
+  },
+});
 
 /** Looks which of the den's tokens don't work anymore, and asks for others. */
 async function replaceEnded(
