@@ -103,7 +103,7 @@ test("the machine shows what it does for others", async () => {
     {
       ...{ id: `${machineId}/export /mnt/tank/photos 192.0.2.20`, machineId },
       ...{ path: "/mnt/tank/photos", clients: ["192.0.2.20"] },
-      isWritable: true,
+      writers: ["192.0.2.20"],
     },
   ]);
   expect(snapshots).toMatchObject([

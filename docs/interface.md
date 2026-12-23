@@ -105,11 +105,13 @@ The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `s
 ## Write text
 
 - Write short, plain sentences in sentence case. Use contractions. Leave out jokes, exclamation marks, emoji and "we".
-- Never use words about infrastructure. The words that SnakeDen uses are in [Architecture](architecture.md#fewer-concepts-than-the-tools-underneath).
+- Where SnakeDen has its own word for something, use that one. They are in [Architecture](architecture.md#fewer-concepts-than-the-tools-underneath). Common technical words such as port, container, network and DNS are fine, and better than a roundabout phrase.
+- Never start a sentence, a title or a label with "It" or "What". Name the thing.
 - Name a button with a verb and an object: "Restart app". In a row of actions for one named thing the verb is enough, if the accessible name has the object.
 - Start a toast with the fact and add one useful detail: "Jellyfin restarted", "Took 12 sec."
 - Give the same thing the same name everywhere. Values "couldn't be loaded", apps have "logs", and what a person does to an app or a VM is a "change".
 - In an error, say what failed and the one thing to do. Do not list causes.
+- The main button of a long form is on the left below the last field, and others follow it. On a phone it's as wide as the page. Dialogs have it on the right.
 - Ask a question in a dialog and let the button name the action: "Stop Jellyfin?", "Stop app". Add a sentence only when the action cannot be undone or takes something else along.
 - In an empty state, say that it is empty and offer the action that fills it, if there is one.
 - Describe a setting in one sentence.

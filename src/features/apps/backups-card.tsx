@@ -26,7 +26,7 @@ export function BackupsCard({ app }: { app: App }) {
       action={
         hasCopy && (
           <Link
-            href={restorePath(app.machineId, item.id)}
+            href={restorePath(app.machineId, item.id, { from: "app" })}
             className={cn(buttonVariants({ size: "sm", variant: "outline" }))}
           >
             <ArchiveRestoreIcon />

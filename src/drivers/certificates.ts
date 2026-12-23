@@ -11,10 +11,10 @@ export function certificateProblem(
     return `The certificate of ${system} has expired. Renew it.`;
   }
   if (code === "CERT_NOT_YET_VALID") {
-    return `The certificate of ${system} isn't valid yet. Check the clock of the machine that SnakeDen runs on.`;
+    return `The certificate of ${system} isn't valid yet. Check the clock of SnakeDen's machine.`;
   }
   if (code === "ERR_TLS_CERT_ALTNAME_INVALID") {
-    return `The certificate of ${system} belongs to another address. Use the address that it was made for.`;
+    return `The certificate of ${system} is for another address. Use the one that it was made for.`;
   }
-  return `The certificate of ${system} isn't trusted. If it comes from an authority of your own, set NODE_EXTRA_CA_CERTS to a file with the certificate of that authority.`;
+  return `The certificate of ${system} isn't trusted. For an authority of your own, set NODE_EXTRA_CA_CERTS to the file with its certificate.`;
 }

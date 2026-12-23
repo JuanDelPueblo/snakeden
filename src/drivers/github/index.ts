@@ -21,6 +21,7 @@ import {
   type PullDetails,
   RequestError,
   requestProblem,
+  silence,
 } from "./api.ts";
 import { findObjection } from "./checks.ts";
 import { configFolders } from "./folders.ts";
@@ -553,7 +554,7 @@ export function githubDriver(
           if (signal.aborted) return;
           report({
             connection: {
-              ...{ state: "failed", problem: readProblem(error, repo) },
+              ...{ state: "failed", ...readProblem(error, repo) },
               ...tokens(),
             },
             alerts: tokenAlerts(),
@@ -671,14 +672,25 @@ export function githubDriver(
 }
 
 /** For the regular look at GitHub, which nobody has to repeat by hand. */
-function readProblem(error: unknown, repo: string): string {
+/** Why GitHub can't be read. The advice is for when it only doesn't answer. */
+function readProblem(
+  error: unknown,
+  repo: string,
+): { problem: string; advice?: string } {
   if (error instanceof RequestError && error.isRateLimit) {
-    return "GitHub wants fewer requests. SnakeDen asks again in a few minutes.";
+    return {
+      problem:
+        "GitHub wants fewer requests. SnakeDen asks again in a few minutes.",
+    };
   }
   try {
-    return requestProblem(error, repo).message;
+    const { message } = requestProblem(error, repo);
+    return message.startsWith(silence.problem) ? silence : { problem: message };
   } catch {
     logError("An answer from GitHub couldn't be understood", error);
-    return "GitHub gave an answer that SnakeDen doesn't understand. Check for an update of SnakeDen.";
+    return {
+      problem:
+        "Couldn't understand the answer of GitHub. Check for an update of SnakeDen.",
+    };
   }
 }

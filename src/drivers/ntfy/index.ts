@@ -25,8 +25,7 @@ export type NtfyOptions = {
 const silenceMs = 150_000;
 const longestWaitMs = 60_000;
 
-const unreachable =
-  "Couldn't reach ntfy. Check that it runs and that NTFY_URL is right.";
+const unreachable = "ntfy doesn't answer.";
 
 /** Follows all topics through one connection and catches up after every interruption. */
 export function ntfyDriver(options: NtfyOptions): Driver {
@@ -55,7 +54,14 @@ export function ntfyDriver(options: NtfyOptions): Driver {
                   (error as { code?: unknown }).code,
                 ) ??
                 unreachable);
-          report({ connection: { state: "failed", problem } });
+          report({
+            connection: {
+              ...{ state: "failed", problem },
+              ...(problem === unreachable && {
+                advice: "Check that ntfy runs and that NTFY_URL is right.",
+              }),
+            },
+          });
         }
         if (Date.now() - startedAt > longestWaitMs) failures = 0;
         const wait = Math.min(1000 * 2 ** failures, longestWaitMs);
@@ -77,8 +83,7 @@ async function follow(
 ): Promise<void> {
   const silence = new AbortController();
   const timer = setTimeout(
-    () =>
-      silence.abort(new Problem("ntfy stopped answering. Check that it runs.")),
+    () => silence.abort(new Problem(unreachable)),
     silenceMs,
   );
   try {
@@ -159,7 +164,7 @@ async function* lines(
 function refusal(status: number): Problem {
   if (status === 401 || status === 403) {
     return new Problem(
-      "ntfy refused the token. Check that NTFY_TOKEN is right and can read every topic in NTFY_TOPICS.",
+      "ntfy refuses NTFY_TOKEN, or the token can't read every topic in NTFY_TOPICS.",
     );
   }
   if (status >= 502 && status <= 504) {

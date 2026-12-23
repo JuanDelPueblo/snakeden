@@ -44,7 +44,7 @@ export function FirstStepNote({
   return (
     <ProblemNote
       level={step.isOpenUntilThen ? "warning" : "info"}
-      title="What to do first"
+      title="First step"
       className={className}
       action={
         onDone && (

@@ -397,8 +397,8 @@ export type Share = {
   path: string;
   /** Those who can open it: users, or the address of a client. */
   clients: string[];
-  /** The clients can also change what is in it. */
-  isWritable: boolean;
+  /** Those of them who can also change what is in it. */
+  writers: string[];
   /** Why nobody can use it now. */
   problem?: string;
 };
@@ -643,6 +643,8 @@ export type Connection = {
   answeredAt?: string;
   /** A sentence for people, set when the state is "failed". */
   problem?: string;
+  /** Next to `problem` when it only doesn't answer: what to do if that lasts. */
+  advice?: string;
   /** When its tokens end, for those that do. */
   tokens?: TokenEnd[];
 };

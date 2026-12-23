@@ -8,13 +8,8 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { useDen } from "@/web/live.ts";
 import { thrownOut, useMachineChange } from "./changes.ts";
+import { forgetFarewell, sayFarewell } from "./farewells.tsx";
 import { whatToStop } from "./words.ts";
-
-const leaveCommand = (
-  <code className="block rounded-lg bg-muted px-3 py-2 font-mono text-[0.8125rem] [overflow-wrap:anywhere] select-all">
-    sudo snakeden leave
-  </code>
-);
 
 export function RemoveCard({ machine }: { machine: Machine }) {
   const { id, name, online } = machine;
@@ -27,9 +22,10 @@ export function RemoveCard({ machine }: { machine: Machine }) {
   const isInUse = apps.length > 0 && !isOffline;
   const dens = useDen("dens");
   const hasHome = dens?.role === "main" && dens.home?.machineId === id;
-  const homeToo = hasHome ? " The home den on it goes too." : "";
-  // It can still have all of this, and only the person can make it worthless.
-  const changeAll = `If somebody else may have the machine, replace its tokens for GitHub, Cloudflare, backups and registries${hasHome ? ", and the password and the session key of this den" : ""}.`;
+  const describe = (apps: string) =>
+    [own.length > 0 && apps, hasHome && "The home den on it goes too."]
+      .filter(Boolean)
+      .join(" ") || undefined;
   // It also has a problem while it takes too long.
   const canThrowOut = isInUse || operation?.problem !== undefined;
 
@@ -41,6 +37,7 @@ export function RemoveCard({ machine }: { machine: Machine }) {
       thrownOut.delete(id);
       throw error;
     }
+    sayFarewell({ id, name, hasProgram: true, hasHome });
     toast.add({ type: "success", title: `${name} removed` });
   }
 
@@ -60,15 +57,18 @@ export function RemoveCard({ machine }: { machine: Machine }) {
             onClick={() =>
               confirm({
                 title: `Remove ${name}?`,
-                description: isOffline
-                  ? "Its apps, their data and SnakeDen's program stay on it. To remove the program, run this on the machine:"
-                  : own.length > 0
-                    ? `Its apps and their data stay on it, but you can't see or start them here anymore.${homeToo}${hasHome ? ` ${changeAll}` : ""}`
-                    : undefined,
-                details: isOffline && leaveCommand,
+                description: describe(
+                  "Its apps and their data stay on it, but you can't see or start them here anymore.",
+                ),
                 action: "Remove machine",
                 destructive: true,
-                run: () => send("/api/machines/remove", { id }),
+                async run() {
+                  await send("/api/machines/remove", { id });
+                  // Also when nothing is left to do, or a note from another time would come back.
+                  if (!isOffline && !hasHome) forgetFarewell(id);
+                  else
+                    sayFarewell({ id, name, hasProgram: isOffline, hasHome });
+                },
               })
             }
           >
@@ -89,8 +89,9 @@ export function RemoveCard({ machine }: { machine: Machine }) {
             onClick={() =>
               confirm({
                 title: `Remove ${name} anyway?`,
-                description: `${own.length > 0 ? "Its apps keep running, but you can't see or stop them here anymore. " : ""}SnakeDen's program stays on it.${homeToo} ${changeAll} To remove the program, run this on the machine:`,
-                details: leaveCommand,
+                description: describe(
+                  "Its apps keep running, but you can't see or stop them here anymore.",
+                ),
                 action: "Remove machine",
                 destructive: true,
                 run: throwOut,

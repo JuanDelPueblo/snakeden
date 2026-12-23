@@ -215,12 +215,12 @@ mac = "02:00:00:5d:0e:01"
       const [first] = (await vm()).states!;
       await inGuest(address!, "echo after > note; sync");
 
-      toml = toml.replace('"8GiB"', '"10GiB"');
+      toml = toml.replace('"8GiB"', '"11GB"');
       await apply("Change the VM web");
       await reached(address!);
-      expect(await largestDisk(address!)).toBe(10 * 2 ** 30);
+      expect(await largestDisk(address!)).toBeWithin(11e9, 11e9 + 2 ** 20);
       const files = await inGuest(address!, "df -B1 --output=size / | tail -1");
-      expect(Number(files)).toBeGreaterThan(9 * 2 ** 30);
+      expect(Number(files)).toBeGreaterThan(9e9);
       expect(await inGuest(address!, "cat note")).toBe("after");
 
       const started = performance.now();
