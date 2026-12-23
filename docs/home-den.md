@@ -74,12 +74,24 @@ The main den sends these to the home den at each change:
 
 If the home den was off, it gets them when it's back. A new password or session key is the exception: it closes the home den, because you may have changed it to lock somebody out. SnakeDen tells you, and "Add home den" on the page of its machine opens it again. Which notifications you have read isn't shared.
 
-With a home den, the login cookie is good for the name of the main den and for all names below it. The browser would send it to any site there. So don't give another app a name such as `photos.den.example.com`. SnakeDen doesn't add a home den while it knows of such an app.
+With a home den, the login cookie is good for the name of the main den and for all names below it. The browser would send it to any site there. So don't give another app a name such as `photos.den.example.com`. SnakeDen doesn't add a home den while it knows of such an app, and gives no app such a name while there is a home den.
 
 ## Security
 
 - **The machine at home.** Whoever controls the home den can change the machines that listen to it. With the keys for the login, they can also get into the main den. Choose a machine that you trust as much as the one with the main den.
 - **If it was stolen or somebody broke in.** Remove the home den, or remove its machine from SnakeDen, which removes the home den too. Then change `DEN_PASSWORD` and `DEN_SESSION_KEY` of the main den, which ends all logins, all keys for the command line and the key of the home den. Do both, because the thief may know what checks a login. Choose a password that you haven't used before.
+
+  The keys for notifications change by themselves when a home den loses its trust. Every device gets one last message about it and subscribes again, at the latest when somebody opens the app there.
+
+  Whoever has the disk of a machine can also have what it got from you. That goes for every machine, also one without a home den. Replace these:
+
+  - The token for the domain at Cloudflare, `CF_DNS_API_TOKEN` in the folder of Traefik. If other machines use the same one, change it there too.
+  - `GITHUB_MACHINES_TOKEN` of the main den. It can read the whole config repo.
+  - The sign-ins for backups, such as the one for Google Drive, and the ones for registries in `secrets.env` of the machine.
+  - The passwords and keys in the `secrets.env` of the apps that ran there.
+
+  Then take the key of the machine out of `.sops.yaml`. The passwords of its backups stay in the hands of the thief, so also end the access to the place where they are.
+
 - **The key in Git.** `HOME_DEN_KEY` is encrypted for that one machine, and the main den doesn't keep it. Adding the home den again makes a new key, and the old one is worth nothing from then on.
 - **An old backup of the main den.** It knows a home den again that you have removed since then. If you have changed the password or the session key in between, nobody trusts it. Otherwise remove it once more.
 - **What the machines refuse.** From a home den, a machine accepts no other den, no other access to the config repo, no update of SnakeDen's program and no request to leave.

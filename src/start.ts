@@ -24,7 +24,7 @@ import { commandPrograms } from "./features/command-line/programs.ts";
 import { configApi } from "./features/config/api.ts";
 import { homeDenApi } from "./features/home-den/api.ts";
 import { whyClosedAtHome } from "./features/home-den/closed.ts";
-import { homeUrlOf } from "./features/home-den/files.ts";
+import { homeUrlOf } from "./core/below-den.ts";
 import { HomeSide, type HomeTiming } from "./features/home-den/home-side.ts";
 import { keepHomeUpdated } from "./features/home-den/keep-up.ts";
 import { MainSide, type MainTiming } from "./features/home-den/main-side.ts";

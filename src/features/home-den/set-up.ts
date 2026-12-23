@@ -12,6 +12,7 @@ import {
   tokenOf,
   writeHomeKey,
 } from "../../core/home-key.ts";
+import { hostBelow } from "../../core/below-den.ts";
 import type { MachineCare } from "../../core/machine-care.ts";
 import type { App, Machine } from "../../core/types.ts";
 import {
@@ -20,7 +21,6 @@ import {
   homeSecret,
   imageIn,
   inOwnNetwork,
-  siteBelow,
   withImage,
 } from "./files.ts";
 import type { MainSide } from "./main-side.ts";
@@ -81,10 +81,13 @@ export function checkMachine(options: SetUpOptions, id: string): Checked {
     throw new Problem(`${name} is offline. Turn it on and try again.`, 409);
   }
   const { apps, bookmarks } = den.state.read();
-  const other = siteBelow(options.url, options.homeUrl, [
-    ...apps.flatMap(({ links }) => links.map(({ url }) => url)),
-    ...bookmarks.map(({ url }) => url),
-  ]);
+  const other = hostBelow(
+    options.url.hostname,
+    new URL(options.homeUrl).hostname,
+    [...apps.flatMap(({ links }) => links), ...bookmarks].flatMap(
+      ({ url }) => URL.parse(url)?.hostname ?? [],
+    ),
+  );
   if (other) {
     throw new Problem(
       `Both dens share a login that every name below ${options.url.hostname} gets, also ${other}. Give the main den a name of its own first.`,

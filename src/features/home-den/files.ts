@@ -3,23 +3,6 @@ export const homeApp = "home-den";
 /** The one secret in it. */
 export const homeSecret = "HOME_DEN_KEY";
 
-/** The name of the home den, below that of the main one, so that one login is good for both. */
-export function homeUrlOf(main: URL): string {
-  const url = new URL(main);
-  url.hostname = `home.${main.hostname}`;
-  return url.origin;
-}
-
-/** Another site below the name of the main den. It would get the login that both dens share. */
-export function siteBelow(main: URL, home: string, urls: string[]) {
-  return urls
-    .flatMap((url) => URL.parse(url)?.hostname ?? [])
-    .find(
-      (host) =>
-        host.endsWith(`.${main.hostname}`) && host !== new URL(home).hostname,
-    );
-}
-
 export type HomeFiles = {
   /** The image of the main den. */
   image: string;
