@@ -583,6 +583,7 @@ every = "30d"
       // Once is enough, as long as it stays there.
       expect(checks).toEqual([`fsck.exfat -n ${usb.device}`]);
       lab.pullOut(usb);
+      exfat.leaveOpen();
       lab.plugIn(usb);
       await backUp();
       expect(checks).toHaveLength(2);
