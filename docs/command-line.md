@@ -74,6 +74,7 @@ SnakeDen doesn't know about changes that you make with it. The next update or re
 | Command                         | What it does                                                                                                                            |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `snakeden status`               | Shows whether the machine is connected, how many apps run, and what is being changed                                                    |
+| `snakeden setup`                | Makes this the first machine, or brings it back after a new installation. [Setting up SnakeDen](setup.md) is the guide.                 |
 | `snakeden machine`              | Asks Git, and shows what differs from `machine.toml`. Also shows the shares, the snapshots and the UPS.                                 |
 | `snakeden apply`                | Shows the same and makes the changes. Look at `snakeden machine` first, because it doesn't ask.                                         |
 | `snakeden vms`                  | Lists the VMs                                                                                                                           |
@@ -83,7 +84,7 @@ SnakeDen doesn't know about changes that you make with it. The next update or re
 | `snakeden repo`                 | Shows the address of the config repo                                                                                                    |
 | `snakeden repo <address>`       | Uses another config repo. [Machines](machines.md#the-config-repo-of-a-machine) explains why only this command can do that.              |
 | `snakeden key`                  | Shows the public key for secrets, which belongs into `.sops.yaml`                                                                       |
-| `snakeden leave`                | Leaves the den, and deletes the program, its passwords and its keys, except the one for secrets. Apps and their data stay.              |
+| `snakeden leave`                | Leaves the den, and deletes its passwords and keys, except the one for secrets. Apps and their data stay.                               |
 | `snakeden version`              | Shows the version of the program                                                                                                        |
 
 An app and a VM can have the same name. So `snakeden start` is only for apps, and `snakeden vm start` only for VMs.

@@ -52,3 +52,16 @@ test("a den can't lead a machine to another repo", () => {
   expect(access.repo()).toEqual({ url: other });
   expect(access.update({ repo: { url: other, token: "x" } })).toBe("same");
 });
+
+test("a token from setup stays until the den says the same one", () => {
+  const tell = (token: string, byHand = false) =>
+    access.update({ repo: { url, token } }, { byHand });
+  const token = () => readFileSync(join(folder, "repo-token"), "utf8");
+  tell("old");
+  tell("new", true);
+  tell("old");
+  expect(token()).toBe("new");
+  tell("new");
+  tell("next");
+  expect(token()).toBe("next");
+});

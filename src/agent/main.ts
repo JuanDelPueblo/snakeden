@@ -66,6 +66,8 @@ import {
   waitForConnection,
   writeStatus,
 } from "./service.ts";
+import { setUp } from "./setup/index.ts";
+import { askInTerminal } from "./setup/terminal.ts";
 import { askOnTerminal } from "./terminal.ts";
 import { addressesOf, dataFolder, JobStore, Store } from "./store.ts";
 import { AgentProblem } from "./system.ts";
@@ -98,6 +100,8 @@ Backups
 
 Machine
   status                     Show how this machine is
+  setup                      Make this the first machine, or bring it back after
+                             it was installed again. --again: the second one
   machine                    Show what differs from its machine.toml, and its
                              shares, snapshots and UPS
   apply                      Make this machine what its machine.toml says
@@ -109,7 +113,7 @@ Machine
   address <address>          Use another address of the same den
   repo [address]             Show the config repo, or use another one
   key                        Show the public key for secrets
-  leave                      Leave the den and remove this program
+  leave                      Leave the den
   version                    Show the version of this program
 
 --json gives an answer for programs. "snakeden login <address>" lets this computer
@@ -247,11 +251,7 @@ async function joinHere(
   secret: string,
   asksForKey: boolean,
 ): Promise<number> {
-  if (!runsSnakeDen()) {
-    throw new AgentProblem(
-      "This machine doesn't run SnakeDen's system. Install that first.",
-    );
-  }
+  requireSnakeDen();
   const given = asksForKey ? await askForKey() : undefined;
   const code = await join(address, secret, {
     // The service needs it from its first moment on.
@@ -272,6 +272,47 @@ async function joinHere(
     },
   });
   return code;
+}
+
+async function setUpHere(given: {
+  again?: unknown;
+  answers?: unknown;
+  yes?: unknown;
+}): Promise<number> {
+  requireSnakeDen();
+  let file: string | undefined;
+  if (typeof given.answers === "string") {
+    try {
+      file = readFileSync(given.answers, "utf8");
+    } catch {
+      throw new AgentProblem(`The file ${given.answers} can't be read.`);
+    }
+  }
+  const service = {
+    ...{ stop: stopService, restart: restartService, install: installService },
+    isConnected: async () =>
+      (await serviceIsRunning()) &&
+      (await waitForConnection(3_000)) !== undefined,
+  };
+  return await setUp({
+    ...{ run, root: dataFolder, store, access, client },
+    temporary: `${runtimeFolder}-setup`,
+    service: { ...service, isRunning: serviceIsRunning },
+    async join(address, key) {
+      await join(address, key, { store, service });
+    },
+    say: terminal.out,
+    ...(process.stdin.isTTY && process.stdout.isTTY && { ask: askInTerminal }),
+    ...{ environment: process.env, file },
+    ...{ yes: given.yes === true, again: given.again === true },
+  });
+}
+
+function requireSnakeDen(): void {
+  if (runsSnakeDen()) return;
+  throw new AgentProblem(
+    "This machine doesn't run SnakeDen's system. Install that first.",
+  );
 }
 
 /** The key that this machine had before it was installed anew. */
@@ -414,10 +455,22 @@ async function showStatus(json: boolean): Promise<number> {
   return connected ? 0 : 1;
 }
 
+const flagsOf: Record<
+  string,
+  Record<string, { type: "boolean" | "string" }>
+> = {
+  join: { key: { type: "boolean" } },
+  setup: {
+    again: { type: "boolean" },
+    answers: { type: "string" },
+    yes: { type: "boolean" },
+  },
+};
+
 /** What only makes sense on the machine itself. */
 const localCommands = [
   ...["agent", "job", "trial", "join", "address", "repo", "key", "leave"],
-  ...["version", "compose", "machine"],
+  ...["setup", "version", "compose", "machine"],
 ];
 
 /** Whether a command is for a den, and not for the service on this machine. */
@@ -426,7 +479,7 @@ function isForDen(args: string[]): boolean {
   if (localCommands.includes(command)) return false;
   if (isOwnCommand(command) || args.includes("--den")) return true;
   // A computer that isn't a machine of SnakeDen has no service to ask.
-  if (!existsSync(dataFolder)) return true;
+  if (!existsSync(dataFolder) && !runsSnakeDen()) return true;
   return process.getuid?.() !== 0 && new Logins().list().length > 0;
 }
 
@@ -452,6 +505,7 @@ async function main(args: string[]): Promise<number> {
   const expected: Record<string, string[]> = {
     agent: [],
     join: ["address", "key"],
+    setup: [],
     job: ["id"],
     trial: ["version"],
     address: ["address"],
@@ -481,8 +535,7 @@ async function main(args: string[]): Promise<number> {
   if (!isKnown) {
     return await runServiceCommand(command, values, { client, terminal });
   }
-  const flags: Record<string, { type: "boolean" }> =
-    command === "join" ? { key: { type: "boolean" } } : {};
+  const flags = flagsOf[command] ?? {};
   const { names, given } = readCommand(
     ...([command, values, expected[command]!, flags] as const),
   );
@@ -493,6 +546,8 @@ async function main(args: string[]): Promise<number> {
       return await runService();
     case "join":
       return await joinHere(first, second, given.key === true);
+    case "setup":
+      return await setUpHere(given);
     case "job":
       return (await runJob(first, { jobs, machine })) ? 0 : 1;
     case "trial":

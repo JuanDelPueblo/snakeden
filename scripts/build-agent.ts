@@ -92,9 +92,18 @@ async function build(only: string | undefined): Promise<void> {
       `Built the agent for ${architecture}, version ${agentVersion}, ${megabytes} MB, ${signer ? "signed" : "not signed"}`,
     );
   }
-  for (const name of ["install.sh", "install-command.sh"]) {
-    await copyFile(join(root, "src/agent", name), join(output, name));
-  }
+  const script = await Bun.file(join(root, "src/agent/install.sh")).text();
+  // With it, the script knows when the program on a machine is the right one already.
+  const ready = script.replace(
+    /^wanted=''$/m,
+    `wanted='snakeden ${agentVersion}'`,
+  );
+  if (ready === script) fail("Couldn't find the place for the version.");
+  await Bun.write(join(output, "install.sh"), ready);
+  await copyFile(
+    join(root, "src/agent/install-command.sh"),
+    join(output, "install-command.sh"),
+  );
   await Bun.write(
     join(output, "releases.json"),
     `${JSON.stringify({ version: agentVersion, programs }, null, 2)}\n`,
@@ -106,8 +115,18 @@ async function compile(architecture: Architecture): Promise<Uint8Array> {
   const target =
     architecture === "x64" ? "bun-linux-x64-baseline" : "bun-linux-arm64";
   const outfile = join(output, `snakeden-${architecture}`);
+  // `snakeden setup` starts the den of this version. A build without them can only be told which one.
+  const { SNAKEDEN_VERSION, SNAKEDEN_COMMIT } = process.env;
   await Bun.build({
     entrypoints: [join(root, "src/agent/main.ts")],
+    define: {
+      ...(SNAKEDEN_VERSION && {
+        SNAKEDEN_VERSION: JSON.stringify(SNAKEDEN_VERSION),
+      }),
+      ...(SNAKEDEN_COMMIT && {
+        SNAKEDEN_COMMIT: JSON.stringify(SNAKEDEN_COMMIT),
+      }),
+    },
     // Not minified, because the log shows the lines around an error.
     compile: {
       target,

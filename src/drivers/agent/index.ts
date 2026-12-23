@@ -9,6 +9,7 @@ import type { KeyPair } from "../../agent/seal.ts";
 import { agentCare } from "./care.ts";
 import { machineDoor } from "./door.ts";
 import { denKeys } from "./keys.ts";
+import { admitOwnMachine } from "./own-machine.ts";
 import { type Pace, realPace } from "./pace.ts";
 import { readReleases } from "./releases.ts";
 import { MachineStore } from "./store.ts";
@@ -42,6 +43,7 @@ export function machineCare(
   const pace = { ...realPace, ...forTests.pace };
   let keys: KeyPair | undefined;
   const store = new MachineStore(database);
+  admitOwnMachine(dataFolder, store, (forTests.now ?? Date.now)());
   const { care, doorman } = agentCare({
     store,
     keys: () => (keys ??= denKeys(dataFolder, store)),

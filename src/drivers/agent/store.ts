@@ -153,6 +153,19 @@ export class MachineStore {
       .immediate();
   }
 
+  /** Stores the key of a machine without an invitation. Whoever calls this knows that it's the right one. */
+  admit(
+    { id, name, agentKey }: { id: string; name: string; agentKey: string },
+    now: number,
+  ): void {
+    this.database
+      .query(
+        `INSERT INTO machines (id, name, agent_key, joined_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET agent_key = excluded.agent_key`,
+      )
+      .run(id, name, agentKey, now);
+  }
+
   setRestarting(id: string, restarting: Restarting | null): void {
     this.database
       .query("UPDATE machines SET restarting = ? WHERE id = ?")

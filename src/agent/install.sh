@@ -9,6 +9,10 @@
 # "sudo snakeden leave" takes it away again.
 set -eu
 
+# Empty, or what the program that belongs to this script says as its version.
+# The build of the den fills it in.
+wanted=''
+shipped=/usr/lib/snakeden/snakeden
 folder=/var/lib/snakeden/bin
 program=$folder/snakeden
 
@@ -64,6 +68,16 @@ check_system() {
 }
 
 install_program() {
+  # The image of the system brings a program, which may be the right one.
+  for one in "$program" "$shipped"; do
+    [ "$wanted" ] && [ -x "$one" ] || continue
+    [ "$("$one" version </dev/null 2>/dev/null)" = "$wanted $processor" ] || continue
+    [ "$one" != "$program" ] || return 0
+    mkdir -p "$folder"
+    chmod 0700 /var/lib/snakeden "$folder"
+    cp "$one" "$folder/new.program" && chmod 0700 "$folder/new.program" &&
+      mv -f "$folder/new.program" "$program" && return 0
+  done
   echo "Downloading SnakeDen's program"
   mkdir -p "$folder"
   chmod 0700 /var/lib/snakeden "$folder"
