@@ -1,0 +1,210 @@
+import { expect, test } from "bun:test";
+import { checkRepo, readRepo } from "./check-repo.ts";
+import {
+  cloudKey,
+  encryptedValues,
+  goodRepo,
+  homeKey,
+  repoWith,
+} from "./test-repo.ts";
+
+const problemsWith = (changes: Record<string, string | undefined>) =>
+  checkRepo(repoWith(changes)).map(
+    ({ file, line, text }) => `${file}${line ? `:${line}` : ""} ${text}`,
+  );
+
+const app = (service: string) => `services:
+  web:
+    image: example/web:1.0.0
+    ${service}
+networks:
+  proxy:
+    external: true
+`;
+
+test("a good repo has no problems", () => {
+  expect(checkRepo(goodRepo())).toEqual([]);
+});
+
+test("the machines and apps are found by their files", () => {
+  const { machines, problems } = readRepo(goodRepo());
+  expect(problems).toEqual([]);
+  expect(
+    machines.map(({ id, apps }) => [id, apps.map((one) => one.id)]),
+  ).toEqual([
+    ["cloud", ["notes"]],
+    ["home", ["photos", "traefik", "watcher"]],
+  ]);
+});
+
+test("a repo without machines says what to do", () => {
+  const [problem] = checkRepo(new Map([["README.md", ""]]));
+  expect(problem?.text).toStartWith("There is no machine here.");
+});
+
+test("folders that wouldn't count are reported", () => {
+  expect(problemsWith({ "cloud/machine.toml": undefined })[0]).toStartWith(
+    "cloud This folder has apps, but no machine.toml.",
+  );
+  expect(problemsWith({ "home/new/compose.yml": app("") })).toEqual([
+    "home/new Rename compose.yml to compose.yaml. SnakeDen looks for that name only.",
+  ]);
+  expect(problemsWith({ "home/new/app.toml": "" })[0]).toContain(
+    "home/new This folder has no compose.yaml",
+  );
+  expect(problemsWith({ "home/New_App/compose.yaml": app("") })[0]).toContain(
+    '"New_App" can\'t be the name of an app',
+  );
+});
+
+test("two apps can't have the same port of a machine", () => {
+  const files = {
+    "home/other/compose.yaml": app('ports: ["8443:443"]'),
+    "home/other/app.toml": 'ports = ["443/tcp"]',
+  };
+  expect(problemsWith(files)).toEqual([]);
+  files["home/other/compose.yaml"] = app('ports: ["192.0.2.1:443:443"]');
+  expect(problemsWith(files)).toEqual([
+    "home/traefik/compose.yaml:6 The app other already uses the port 443/tcp of the machine. Give one of them another.",
+  ]);
+  expect(
+    problemsWith({
+      "home/machine.toml":
+        'ports = ["80/tcp"]\npools = ["tank"]\ndocker_socket = ["watcher"]',
+    })[0],
+  ).toContain("machine.toml lists the port 80/tcp for the machine itself");
+});
+
+test("two apps can't have the same name in the shared network", () => {
+  const two = {
+    "home/one/compose.yaml": app("networks: [proxy]"),
+    "home/two/compose.yaml": app("networks: { proxy: { aliases: [two] } }"),
+  };
+  expect(problemsWith(two)).toHaveLength(1);
+  expect(problemsWith(two)[0]).toContain(
+    'home/two/compose.yaml:2 The app one also has "web" in the network proxy',
+  );
+  const apart = { ...two, "home/two/compose.yaml": app("") };
+  expect(problemsWith(apart)).toEqual([]);
+  const named = {
+    "home/one/compose.yaml": app("container_name: x"),
+    "home/two/compose.yaml": app("container_name: x"),
+  };
+  expect(problemsWith(named)[0]).toContain("Remove container_name");
+});
+
+const route = (name: string, host: string, more = "") => `http:
+  routers:
+    ${name}:
+      rule: Host(\`${host}\`)
+      service: ${name}
+      ${more}
+  services:
+    ${name}:
+      loadBalancer: { servers: [{ url: "http://192.0.2.1" }] }
+`;
+
+test("Traefik reads the files of all apps as one", () => {
+  const withRoute = (text: string) =>
+    problemsWith({
+      "home/other/compose.yaml": app(""),
+      "home/other/traefik.yaml": text,
+    });
+  expect(withRoute(route("other", "other.example.com"))).toEqual([]);
+  expect(withRoute(route("other", "Photos.example.com"))).toEqual([
+    "home/photos/traefik.yaml:4 The app other already has the address photos.example.com. Give one of them another.",
+  ]);
+  const sameName = withRoute(route("photos", "other.example.com"));
+  expect(sameName).toHaveLength(2);
+  expect(sameName[0]).toContain('also has "photos" under http.routers');
+  expect(
+    withRoute(route("other", "o.example.com", "middlewares: [login]"))[0],
+  ).toContain("uses the middleware login, which no app on this machine has");
+  expect(
+    withRoute(
+      route("other", "o.example.com", "middlewares: [safe-headers@file]"),
+    ),
+  ).toEqual([]);
+});
+
+test("the same address on another machine is fine", () => {
+  expect(
+    problemsWith({
+      "cloud/photos/compose.yaml": app(""),
+      "cloud/photos/traefik.yaml": route("photos", "photos.example.com"),
+    }),
+  ).toEqual([]);
+});
+
+test("secrets for the wrong machine are found", () => {
+  expect(
+    problemsWith({
+      "cloud/notes/secrets.env": encryptedValues(["KEY"], homeKey),
+    }),
+  ).toEqual([
+    "cloud/notes/secrets.env This file is encrypted for other keys than .sops.yaml names for this machine. On a computer that can open it, run: sops updatekeys cloud/notes/secrets.env",
+  ]);
+});
+
+test(".sops.yaml has a key for every machine", () => {
+  const rules = (home: string, cloud: string) => ({
+    ".sops.yaml": `creation_rules:
+  - path_regex: ^home/
+    age: ${home}
+  - path_regex: ^cloud/
+    age: ${cloud}
+`,
+  });
+  expect(problemsWith(rules(homeKey, homeKey)).join()).toContain(
+    "cloud and home have the same key",
+  );
+  expect(problemsWith(rules(homeKey, "age1todo")).join()).toContain(
+    '"age1todo" isn\'t a public key of age',
+  );
+  expect(
+    problemsWith({
+      ".sops.yaml": `creation_rules:\n  - path_regex: ^home/\n    age: ${homeKey}\n`,
+    }).join(),
+  ).toContain("No rule here is for the secrets of cloud");
+  expect(problemsWith({ ".sops.yaml": undefined })).toEqual([
+    ".sops.yaml This file is missing. It says which key encrypts which secrets.",
+  ]);
+  expect(cloudKey).not.toBe(homeKey);
+});
+
+test("whoever opens a share needs a password", () => {
+  const machine = `docker_socket = ["watcher"]
+pools = ["tank"]
+[[group]]
+name = "family"
+gid = 1000
+[[user]]
+name = "sam"
+uid = 1000
+groups = ["family"]
+[[share]]
+name = "Photos"
+path = "/mnt/tank/photos"
+users = ["sam"]
+`;
+  expect(problemsWith({ "home/machine.toml": machine })[0]).toStartWith(
+    "home/secrets.env This file is missing. It needs a password for everyone who opens a share: SHARE_PASSWORD_SAM.",
+  );
+  const secrets = (names: string[]) =>
+    problemsWith({
+      "home/machine.toml": machine,
+      "home/secrets.env": encryptedValues(names),
+    });
+  expect(secrets(["SHARE_PASSWORD_SAM"])).toEqual([]);
+  expect(secrets([])[0]).toContain("SHARE_PASSWORD_SAM is missing.");
+});
+
+test("an app on the allow list has to exist", () => {
+  expect(
+    problemsWith({
+      "home/machine.toml": 'docker_socket = ["watcher", "gone"]\npools = []',
+    }),
+  ).toEqual([
+    "home/machine.toml docker_socket names gone, but there is no such app. Remove it.",
+  ]);
+});

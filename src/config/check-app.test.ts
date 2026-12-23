@@ -1,0 +1,445 @@
+import { expect, test } from "bun:test";
+import { checkApp, type Surroundings } from "./check-app.ts";
+import { digest, encryptedFile, encryptedValues, keyOf } from "./test-repo.ts";
+
+type Changes = Record<string, string>;
+
+const compose = (service: string, rest = "") =>
+  `services:\n  app:\n    image: example/app:1.2.3\n${indent(service, 4)}\n${rest}`;
+const indent = (text: string, by: number) =>
+  text.replace(/^(?=.)/gm, " ".repeat(by));
+
+/** The problems of an app with these files, each as "file:line level: text". */
+function problemsOf(files: Changes, surroundings?: Surroundings): string[] {
+  return checkApp("home/app", new Map(Object.entries(files)), surroundings).map(
+    ({ file, line, text, level }) =>
+      `${file.replace("home/app/", "")}${line ? `:${line}` : ""} ${level === "warning" ? "(warning) " : ""}${text}`,
+  );
+}
+const inCompose = (service: string, rest?: string, files: Changes = {}) =>
+  problemsOf({ "compose.yaml": compose(service, rest), ...files });
+
+test("a small app is fine", () => {
+  expect(inCompose("")).toEqual([]);
+});
+
+test("an app needs a Compose file with services", () => {
+  expect(problemsOf({})).toEqual([
+    "compose.yaml This file is missing. Every app needs one.",
+  ]);
+  expect(problemsOf({ "compose.yaml": "services:\n" })).toEqual([
+    'compose.yaml The file needs "services:" with at least one service.',
+  ]);
+  expect(problemsOf({ "compose.yaml": "services:\n  app:\n" })).toEqual([
+    "compose.yaml:2 The service app is empty. Give it an image.",
+  ]);
+  const [broken] = problemsOf({ "compose.yaml": "a: b: c" });
+  expect(broken).toStartWith("compose.yaml:1 This isn't valid YAML.");
+});
+
+test("the project has the name of the folder", () => {
+  const file = (name: string) => ({
+    "compose.yaml": `name: ${name}\n${compose("")}`,
+  });
+  expect(problemsOf(file("app"))).toEqual([]);
+  expect(problemsOf(file("other"))).toEqual([
+    'compose.yaml:1 The name in this file is "other", but the app is called "app" like its folder. Remove the line.',
+  ]);
+});
+
+test("the machine builds nothing", () => {
+  const [problem] = inCompose("build: .");
+  expect(problem).toContain("compose.yaml:4 The service app builds its image");
+});
+
+test("what the checks can't see is refused", () => {
+  expect(inCompose("extends: { file: other.yaml, service: a }")[0]).toContain(
+    '"extends"',
+  );
+  expect(inCompose("", "include: [other.yaml]")[0]).toContain('"include"');
+});
+
+test("Docker manages no volumes", () => {
+  const named = inCompose("volumes: [data:/data]", "volumes:\n  data:\n");
+  expect(named).toHaveLength(2);
+  expect(named[0]).toStartWith("compose.yaml:5 Volumes that Docker manages");
+  expect(named[1]).toStartWith(
+    "compose.yaml:4 The folder /data would be in a volume that Docker manages",
+  );
+  expect(inCompose("volumes: [/data]")).toHaveLength(1);
+  expect(
+    inCompose("volumes:\n  - { type: volume, target: /data }"),
+  ).toHaveLength(1);
+  expect(inCompose("volumes:\n  - { type: tmpfs, target: /tmp }")).toEqual([]);
+});
+
+test.each([
+  ["example/app", "has no version"],
+  ["example/app:latest", 'The version "latest"'],
+  ["example/app:release", 'The version "release"'],
+  ["example/app:3", 'The version "3"'],
+  ["example/app:17-alpine", 'The version "17-alpine"'],
+  ["localhost:5000/app", "has no version"],
+  ["example/app:${VERSION}", "has a variable in it"],
+  ["example/app:1.2.3@sha256:abc", "isn't complete"],
+])("the image %s isn't exact", (image, problem) => {
+  const [found] = problemsOf({
+    "compose.yaml": `services:\n  app:\n    image: ${image}\n`,
+  });
+  expect(found).toStartWith("compose.yaml:3 ");
+  expect(found).toContain(problem);
+});
+
+test.each([
+  "example/app:1.2",
+  "example/app:v1.2.3-alpine",
+  "example/app:2026.12.20-abc",
+  "example/app:20261220",
+  "ghcr.io/example/app:0123456789abcdef0123456789abcdef01234567",
+  `example/app@${digest}`,
+  `example/app:latest@${digest}`,
+])("the image %s is exact", (image) => {
+  expect(
+    problemsOf({ "compose.yaml": `services:\n  app:\n    image: ${image}\n` }),
+  ).toEqual([]);
+});
+
+test("Docker's socket is only for apps that machine.toml lists", () => {
+  for (const folder of [
+    "/var/run/docker.sock",
+    "/run/docker.sock",
+    "/var/run/",
+    "/run",
+    "/",
+    "/run/containerd/containerd.sock",
+  ]) {
+    const files = {
+      "compose.yaml": compose(`volumes: ["${folder}:/x:ro"]`),
+    };
+    const [problem] = problemsOf(files);
+    expect(problem).toContain('add "app" to docker_socket in machine.toml');
+  }
+  const files = {
+    "compose.yaml": compose('volumes: ["/var/run/docker.sock:/x"]'),
+  };
+  expect(problemsOf(files, { mayUseDocker: true })).toEqual([]);
+  expect(inCompose("use_api_socket: true")).toHaveLength(1);
+});
+
+test("an app gets no folder of another app or of the agent", () => {
+  for (const folder of [
+    "/var/lib/snakeden",
+    "/var/lib/snakeden/apps/other",
+    "/var/lib",
+    "/var/lib/docker/volumes/x",
+    "/run/snakeden/agent.sock",
+    "/mnt/../var/lib/snakeden",
+    "${APP_DATA}/../other",
+    "${HOME}/x",
+    "$MACHINE/x",
+    "/mnt/${TZ}",
+    "~/x",
+    "../other/x",
+  ]) {
+    const problems = inCompose(`volumes: ["${folder}:/x:ro"]`);
+    expect([folder, problems.length > 0]).toEqual([folder, true]);
+  }
+  expect(
+    inCompose(
+      'volumes: ["/var/lib/snakeden/traefik:/x:ro", "$APP_DATA/a:/a", "${APP_CACHE}:/b", "/dev/dri:/dev/dri"]',
+    ),
+  ).toEqual([]);
+  expect(inCompose('volumes: ["/var/lib/snakeden/traefik:/x"]')[0]).toContain(
+    ':ro"',
+  );
+});
+
+test("files next to the Compose file must be in Git", () => {
+  const service = "volumes: [./settings.yaml:/s, ./more:/m, ./:/all]";
+  expect(
+    inCompose(service, "", { "settings.yaml": "", "more/a.txt": "" }),
+  ).toEqual([]);
+  expect(inCompose(service, "", { "settings.yaml": "" })).toEqual([
+    "compose.yaml:4 There is no more in the folder of the app. Add it to Git, or write ${APP_DATA}/more if the app makes it.",
+  ]);
+  expect(
+    inCompose("configs: [a]", "configs:\n  a:\n    file: ./missing.txt\n"),
+  ).toHaveLength(1);
+  expect(inCompose("env_file: missing.env")).toHaveLength(1);
+});
+
+test("an app can't read an encrypted file directly", () => {
+  const files = { "secrets.env": encryptedValues([]) };
+  const [first] = inCompose("env_file: secrets.env", "", files);
+  expect(first).toContain("secrets.env is encrypted");
+  const [second] = inCompose('volumes: ["./secrets/a.json:/a"]', "", {
+    "secrets/a.json": encryptedFile(),
+  });
+  expect(second).toContain("Write ${APP_SECRETS}/a.json instead");
+  expect(inCompose('volumes: ["${APP_SECRETS}/a.json:/a"]')).toHaveLength(1);
+});
+
+test("every variable has a value", () => {
+  const service =
+    'environment: { A: "${KEY}", B: "$KEY", C: "$$KEY", D: "${KEY:-x}", E: "${TZ}", F: "${RENDER_GROUP}" }';
+  expect(inCompose(service)).toEqual([
+    "compose.yaml:4 Nothing gives the app a value for ${KEY}. Add KEY to secrets.env, or write $$ if the text has a dollar sign in it.",
+  ]);
+  const files = { "secrets.env": encryptedValues(["KEY", "OLD"]) };
+  const [unused, ...others] = inCompose(service, "", files);
+  expect(others).toEqual([]);
+  expect(unused).toStartWith("compose.yaml (warning) secrets.env has OLD");
+});
+
+test("a port of the machine is open on purpose", () => {
+  const service = 'ports: ["8053:53/udp"]';
+  expect(inCompose(service)).toEqual([
+    'compose.yaml:4 The firewall keeps the port 53/udp closed. Add ports = ["53/udp"] to app.toml, or remove the port here if only Traefik uses it.',
+  ]);
+  expect(inCompose(service, "", { "app.toml": 'ports = ["53/udp"]' })).toEqual(
+    [],
+  );
+  expect(inCompose('ports: ["127.0.0.1:8053:53/udp"]')).toEqual([]);
+  expect(inCompose("", "", { "app.toml": 'ports = ["53/udp"]' })[0]).toContain(
+    "open for nothing",
+  );
+  expect(
+    inCompose("network_mode: host", "", { "app.toml": 'ports = ["53/udp"]' }),
+  ).toEqual([]);
+});
+
+test("ports are written in full", () => {
+  const files = { "app.toml": 'ports = ["80/tcp"]' };
+  expect(inCompose('ports: ["80"]', "", files)[0]).toContain(
+    'Write both, such as "80:80"',
+  );
+  expect(inCompose('ports: ["${PORT:-8080}:80"]')[0]).toContain(
+    "This port can't be read",
+  );
+  expect(
+    inCompose(
+      'ports: ["8080:80", { target: 80, published: "8080" }]',
+      "",
+      files,
+    ),
+  ).toEqual([
+    "compose.yaml:4 Two services use the port 8080/tcp of the machine. Give one of them another.",
+  ]);
+  expect(
+    inCompose('ports: ["8000-8002:80-82"]', "", {
+      "app.toml": 'ports = ["80-82/tcp"]',
+    }),
+  ).toEqual([]);
+});
+
+test("only the shared network comes from outside", () => {
+  const networks = (text: string) =>
+    inCompose("networks: [proxy]", `networks:\n  proxy: ${text}\n`);
+  expect(networks("{ external: true }")).toEqual([]);
+  expect(networks("{ external: true, name: other }")[0]).toContain(
+    "The network other comes from somewhere else",
+  );
+  expect(networks("{ name: proxy }")[0]).toContain('Add "external: true"');
+  expect(inCompose("networks: [proxy]")).toEqual([
+    'compose.yaml:4 The file doesn\'t list the network proxy. Add "networks:" at the end, with "proxy:" and "external: true" below it.',
+  ]);
+});
+
+test("a job doesn't start with the app", () => {
+  const job = (rest: string) => ({
+    "compose.yaml": `${compose("")}  clean:\n    image: a/b:1.0\n${indent(rest, 4)}\n`,
+  });
+  const settings = {
+    "app.toml": '[[job]]\nname = "Clean"\nservice = "clean"\n',
+  };
+  expect(problemsOf({ ...job('profiles: ["job"]'), ...settings })).toEqual([]);
+  expect(problemsOf({ ...job(""), ...settings })[0]).toContain(
+    'Add profiles: ["job"]',
+  );
+  expect(problemsOf(job('profiles: ["job"]'))[0]).toContain(
+    "Nothing starts the service clean",
+  );
+  expect(problemsOf(job("profiles: [debug]"))[0]).toContain(
+    "would never start",
+  );
+  expect(
+    problemsOf({
+      ...job('profiles: ["job"]\nrestart: always'),
+      ...settings,
+    })[0],
+  ).toContain('Remove "restart"');
+  expect(problemsOf({ "compose.yaml": compose(""), ...settings })[0]).toContain(
+    "needs the service clean",
+  );
+});
+
+test("an app waits for the pools that it uses", () => {
+  const service = "volumes: [/mnt/tank/media/films:/films]";
+  expect(inCompose(service)).toEqual([
+    'app.toml The app uses files below /mnt/tank. Add needs = ["/mnt/tank"], so that it doesn\'t start without them.',
+  ]);
+  for (const need of ["/mnt/tank", "/mnt/tank/media"]) {
+    const files = { "app.toml": `needs = ["${need}"]` };
+    expect(inCompose(service, "", files)).toEqual([]);
+  }
+  expect(
+    inCompose(service, "", { "app.toml": 'needs = ["/mnt/tan"]' }),
+  ).toHaveLength(1);
+});
+
+test("app.toml has only settings that exist", () => {
+  const settings = (text: string) => inCompose("", "", { "app.toml": text });
+  expect(settings('update = "auto"')).toEqual([
+    'app.toml "update" isn\'t a setting here. Remove it, or check the spelling. The settings are updates, name, ports, needs, job, secret_files.',
+  ]);
+  expect(settings('updates = "never"')[0]).toContain('Write "ask" or "auto"');
+  expect(settings("name = 5")[0]).toContain("has to be a text in quotes");
+  expect(settings('ports = ["80"]')[0]).toContain('such as "53/udp"');
+  expect(settings("a =")[0]).toStartWith("app.toml This isn't valid TOML.");
+  expect(settings("[[job]]\nname = 'A'")).toEqual([
+    'app.toml [[job]] "A": "service" is missing.',
+  ]);
+});
+
+test.each(["never", "0 4 * *", "61 4 * * *", "0 0 31 2 *", "@daily"])(
+  "%s isn't a schedule",
+  (schedule) => {
+    const [problem] = problemsOf({
+      "compose.yaml": `${compose("")}  clean:\n    image: a/b:1.0\n    profiles: [job]\n`,
+      "app.toml": `[[job]]\nname = "Clean"\nservice = "clean"\nschedule = "${schedule}"\n`,
+    });
+    expect(problem).toContain("Write five fields");
+  },
+);
+
+const traefik = (server: string, router = "service: app") => ({
+  "traefik.yaml": `http:
+  routers:
+    app:
+      rule: Host(\`app.example.com\`)
+      ${router}
+  services:
+    app:
+      loadBalancer:
+        servers:
+          - url: ${server}
+`,
+});
+const shared = "networks:\n  proxy:\n    external: true\n";
+
+test("a router leads to a service that Traefik can reach", () => {
+  const inNetwork = "networks: { proxy: { aliases: [web] } }";
+  for (const host of ["app", "web", "192.0.2.10", "vm.example.com"]) {
+    const files = traefik(`http://${host}:8080`);
+    expect(inCompose(inNetwork, shared, files)).toEqual([]);
+  }
+  expect(inCompose(inNetwork, shared, traefik("http://other:8080"))).toEqual([
+    'traefik.yaml:10 Traefik can\'t find "other". Write the name of a service in compose.yaml.',
+  ]);
+  expect(inCompose("", "", traefik("http://app:8080"))).toEqual([
+    "traefik.yaml:10 Traefik can't reach the service app, because it isn't in the network proxy. Add it to \"networks:\" of the service, and at the end of the file.",
+  ]);
+  expect(
+    inCompose("network_mode: host", "", traefik("http://app:8080"))[0],
+  ).toContain("uses the network of the machine");
+});
+
+test("a router needs a service and a host", () => {
+  const inNetwork = "networks: [proxy]";
+  const url = "http://app:8080";
+  expect(
+    inCompose(inNetwork, shared, traefik(url, "service: other"))[0],
+  ).toContain("leads to the service other, which isn't in this file");
+  expect(
+    inCompose(inNetwork, shared, traefik(url, "priority: 5"))[0],
+  ).toContain("The router app leads nowhere");
+  expect(
+    inCompose(inNetwork, shared, traefik(url, "service: api@internal")),
+  ).toEqual([]);
+  const noHost = traefik(url)["traefik.yaml"].replace(
+    "Host(`app.example.com`)",
+    "PathPrefix(`/`)",
+  );
+  expect(inCompose(inNetwork, shared, { "traefik.yaml": noHost })[0]).toContain(
+    "has no host",
+  );
+});
+
+test("Traefik's templates are refused, also in comments", () => {
+  const [problem] = inCompose("", "", {
+    "traefik.yaml": '# a\n# {{ env "A" }}\nhttp: {}\n',
+  });
+  expect(problem).toStartWith("traefik.yaml:2 Traefik would run");
+});
+
+test("labels for Traefik do nothing", () => {
+  expect(inCompose('labels: ["traefik.enable=true"]')).toEqual([
+    "compose.yaml:4 (warning) Traefik doesn't read labels here. Move the ones of app to traefik.yaml.",
+  ]);
+});
+
+test("secrets are encrypted", () => {
+  const service = 'environment: { A: "${KEY}" }';
+  const [plain] = inCompose(service, "", { "secrets.env": "KEY=hello" });
+  expect(plain).toStartWith("secrets.env This file isn't encrypted.");
+  expect(plain).toEndWith("sops encrypt --in-place home/app/secrets.env");
+  expect(plain).not.toContain("hello");
+
+  const added = `NEW=hello\n${encryptedValues(["KEY"])}`;
+  const [one] = inCompose(service, "", { "secrets.env": added });
+  expect(one).toStartWith("secrets.env The value of NEW isn't encrypted.");
+  expect(one).not.toContain("hello");
+
+  const [file] = inCompose("", "", { "secrets/a.json": '{"key":"hello"}' });
+  expect(file).toStartWith("secrets/a.json This file isn't encrypted.");
+  const structured = '{"key":"ENC[abc]","sops":{"mac":"ENC[abc]"}}';
+  expect(inCompose("", "", { "secrets/a.json": structured })[0]).toContain(
+    "--input-type binary --output-type binary --in-place home/app/secrets/a.json",
+  );
+  expect(inCompose("", "", { ".env": "KEY=hello" })[0]).toStartWith(
+    ".env Remove this file.",
+  );
+});
+
+test("secrets are encrypted for the keys of this machine", () => {
+  const files = {
+    "compose.yaml": compose('environment: { A: "${KEY}" }'),
+    "secrets.env": encryptedValues(["KEY"], keyOf("a")),
+    "secrets/b": encryptedFile(keyOf("a")),
+  };
+  expect(problemsOf(files, { recipients: [keyOf("a")] })).toEqual([]);
+  expect(problemsOf(files)).toEqual([]);
+  for (const recipients of [[keyOf("b")], [keyOf("a"), keyOf("b")], []]) {
+    const problems = problemsOf(files, { recipients });
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toEndWith("sops updatekeys home/app/secrets.env");
+  }
+});
+
+test("secrets that are still missing can wait when somebody says so", () => {
+  const files = {
+    "compose.yaml": compose(
+      'environment: { A: "${KEY}" }\nvolumes: ["${APP_SECRETS}/a.json:/a"]',
+    ),
+    "app.toml": '[secret_files]\n"a.json" = "1000:1000"',
+    "secrets.env.example": "KEY=\n",
+  };
+  const early = problemsOf(files, { secretsCanWait: true });
+  expect(early).toHaveLength(3);
+  expect(early.every((one) => one.includes("(warning)"))).toBe(true);
+  expect(problemsOf(files).some((one) => one.includes("(warning)"))).toBe(
+    false,
+  );
+  expect(
+    inCompose("", "", { "secrets.env.example": "KEY=hello" }).join(),
+  ).toContain("Remove the value of KEY.");
+});
+
+test("the owner of a secret file is a number", () => {
+  const files = (owner: string) => ({
+    "app.toml": `[secret_files]\n"a.json" = "${owner}"`,
+    "secrets/a.json": encryptedFile(),
+  });
+  expect(inCompose("", "", files("1000:1000"))).toEqual([]);
+  expect(inCompose("", "", files("tony"))[0]).toContain('such as "1000:1000"');
+});

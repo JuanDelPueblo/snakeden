@@ -1,0 +1,581 @@
+import { posix } from "node:path";
+import {
+  type App,
+  composeFile,
+  findByName,
+  isJob,
+  readApp,
+  secretsExample,
+  secretsFile,
+  secretsFolder,
+  settingsFile,
+  traefikFile,
+} from "./app.ts";
+import {
+  type Compose,
+  type PublishedPort,
+  type Service,
+  sharedNetwork,
+  sharedNetworkKey,
+} from "./compose.ts";
+import { type Files, has, isName, nameRule } from "./files.ts";
+import { whyNotExact } from "./image.ts";
+import { overlaps, portText } from "./ports.ts";
+import { type Problem, type Report, reportTo } from "./problem.ts";
+import { type Encrypted, readEncryptedFile } from "./sops.ts";
+import { parseValues } from "../core/values.ts";
+
+/** What the machine lets this app do, and how its secrets must be encrypted. */
+export type Surroundings = {
+  /** Whether machine.toml lists it under `docker_socket`. */
+  mayUseDocker?: boolean;
+  /** The public keys that its secrets must be encrypted for. Without them, that isn't checked. */
+  recipients?: string[];
+  /** A secret that nobody has encrypted yet is only a warning. For a repo that is still being filled. */
+  secretsCanWait?: boolean;
+};
+
+/** Where the agent keeps what belongs to an app. It gives these to every Compose file. */
+const folderVariables = ["APP_DATA", "APP_CACHE", "APP_SECRETS"];
+const givenVariables = [...folderVariables, "TZ", "MACHINE", "RENDER_GROUP"];
+
+/** Everything that keeps an app from being deployed as it is. `folder` ends with the name of the app. */
+export function checkApp(
+  folder: string,
+  files: Files,
+  surroundings: Surroundings = {},
+): Problem[] {
+  const { app, problems } = readApp(folder, files);
+  problems.push(...checkReadApp(app, surroundings));
+  return problems;
+}
+
+export function checkReadApp(app: App, surroundings: Surroundings): Problem[] {
+  const problems: Problem[] = [];
+  const reportIn = (file: string) =>
+    reportTo(problems, `${app.folder}/${file}`);
+  const { compose, files } = app;
+
+  if (!isName(app.id)) {
+    reportIn(composeFile)(
+      `"${app.id}" can't be the name of an app. ${nameRule}`,
+    );
+  }
+  // Compose would read it without a word.
+  if (files.has(".env")) {
+    reportIn(".env")(
+      `Remove this file. Settings belong in ${composeFile}, and secrets in ${secretsFile}.`,
+    );
+  }
+  checkSecrets(app, surroundings, reportIn);
+  if (!compose) return problems;
+
+  const report = reportIn(composeFile);
+  checkTop(app, compose, surroundings, report);
+  for (const service of compose.services) {
+    checkService(app, compose, service, surroundings, report);
+  }
+  checkVariables(app, compose, surroundings, report);
+  checkOpenPorts(app, compose, reportIn);
+  checkJobs(app, compose, reportIn);
+  checkNeeds(app, compose, reportIn(settingsFile));
+  checkRouters(app, compose, reportIn(traefikFile));
+  return problems;
+}
+
+function checkTop(
+  app: App,
+  compose: Compose,
+  surroundings: Surroundings,
+  report: Report,
+) {
+  const at = (key: string) => ({ line: compose.lineOf(key) });
+  if (compose.name !== undefined && compose.name !== app.id) {
+    report(
+      `The name in this file is "${compose.name}", but the app is called "${app.id}" like its folder. Remove the line.`,
+      at("name"),
+    );
+  }
+  if (compose.volumes.length > 0) {
+    report(
+      `Volumes that Docker manages aren't in snapshots and backups. Remove "volumes:" at the end of the file, and mount folders in \${APP_DATA} instead.`,
+      at("volumes"),
+    );
+  }
+  if (compose.keys.includes("include")) {
+    report(
+      `The checks can't see what "include" brings. Put everything into this file.`,
+      at("include"),
+    );
+  }
+  for (const { key, name = key, isExternal, line } of compose.networks) {
+    if (name === sharedNetwork && !isExternal) {
+      report(
+        `The network ${sharedNetwork} is there already. Add "external: true" to it.`,
+        { line },
+      );
+    }
+    if (name !== sharedNetwork && isExternal) {
+      report(
+        `The network ${name} comes from somewhere else, and a machine only has "${sharedNetwork}". Use that one, or remove "external".`,
+        { line },
+      );
+    }
+  }
+  for (const { source, line } of compose.files) {
+    checkSource(app, source, surroundings, (text, place) =>
+      report(text, { line, ...place }),
+    );
+  }
+}
+
+function checkService(
+  app: App,
+  compose: Compose,
+  service: Service,
+  surroundings: Surroundings,
+  report: Report,
+) {
+  const at = (key: string) => ({ line: service.lineOf(key) });
+  const { name, keys, line } = service;
+  if (keys.includes("build")) {
+    report(
+      `The service ${name} builds its image on the machine. Build it with GitHub Actions, and write its name and version here.`,
+      at("build"),
+    );
+  } else if (keys.includes("extends")) {
+    report(
+      `The checks can't see what "extends" brings. Write the settings of ${name} here, or share them with a YAML anchor.`,
+      at("extends"),
+    );
+  } else if (service.image === undefined) {
+    report(`The service ${name} has no image.`, { line });
+  }
+  const problem = service.image && whyNotExact(service.image);
+  if (problem) report(problem, at("image"));
+
+  for (const { what, line } of service.unreadable) {
+    report(
+      what === "folder"
+        ? "This folder can't be read. Write it like /on/the/machine:/in/the/app."
+        : 'This port can\'t be read. Write it like "8080:80" or "192.0.2.10:53:53/udp", without variables.',
+      { line },
+    );
+  }
+  for (const { type, source, target, isReadOnly, line } of service.mounts) {
+    if (type === "volume" || (type === "bind" && !source)) {
+      report(
+        `The folder ${target} would be in a volume that Docker manages, outside of snapshots and backups. Write a place in \${APP_DATA} in front, such as \${APP_DATA}/${posix.basename(target)}:${target}.`,
+        { line },
+      );
+    } else if (type === "bind") {
+      checkSource(
+        app,
+        source!,
+        surroundings,
+        (text, place) => report(text, { line, ...place }),
+        isReadOnly,
+      );
+    }
+  }
+  if (keys.includes("use_api_socket") && !surroundings.mayUseDocker) {
+    report(dockerRule(app), at("use_api_socket"));
+  }
+  for (const file of service.envFiles) {
+    checkSource(app, file, surroundings, (text, place) =>
+      report(text, { ...at("env_file"), ...place }),
+    );
+  }
+  if (Object.keys(service.labels).some((key) => key.startsWith("traefik."))) {
+    report(
+      `Traefik doesn't read labels here. Move the ones of ${name} to ${traefikFile}.`,
+      { ...at("labels"), level: "warning" },
+    );
+  }
+  for (const { key } of service.networks) {
+    const isKnown =
+      key === "default" || compose.networks.some((one) => one.key === key);
+    if (!isKnown) {
+      report(
+        key === sharedNetwork
+          ? `The file doesn't list the network ${key}. Add "networks:" at the end, with "${key}:" and "external: true" below it.`
+          : `The file doesn't list the network ${key}. Add it below "networks:" at the end.`,
+        at("networks"),
+      );
+    }
+  }
+}
+
+const dockerRule = ({ id }: Pick<App, "id">) =>
+  `Whoever controls Docker controls the machine. If ${id} really needs that, add "${id}" to docker_socket in machine.toml.`;
+
+const sockets = ["/run/docker.sock", "/run/containerd/containerd.sock"];
+const ownFolders = ["/var/lib/snakeden", "/run/snakeden", "/var/lib/docker"];
+/** The agent puts the settings of every app for Traefik here. */
+const traefikFolder = "/var/lib/snakeden/traefik";
+
+/** Checks a place on the machine that the app gets to see. */
+function checkSource(
+  { id, files }: Pick<App, "id" | "files">,
+  source: string,
+  { mayUseDocker = false, secretsCanWait = false }: Surroundings,
+  report: Report,
+  isReadOnly = false,
+) {
+  if (source.split("/").includes("..")) {
+    return report(
+      `The path ${source} leads out of its folder. Write it without "..".`,
+    );
+  }
+  const variable = /^\$(?:\{(\w+)\}|(\w+))(?=\/|$)/.exec(source);
+  const name = variable?.[1] ?? variable?.[2];
+  const rest = variable ? source.slice(variable[0].length) : source;
+  if (rest.includes("$") || (name && !folderVariables.includes(name))) {
+    return report(
+      `The path ${source} depends on a variable. Only \${APP_DATA}, \${APP_CACHE} and \${APP_SECRETS} can be in a path, at its start.`,
+    );
+  }
+  if (name === "APP_SECRETS") {
+    const file = posix.normalize(rest).replace(/^\/|\/$/g, "");
+    if (!has(files, posix.join(secretsFolder, file))) {
+      report(
+        `The app reads the secret ${file || "files"}, but there is no ${posix.join(secretsFolder, file)} in its folder. Add it, encrypted.`,
+        { level: secretsCanWait ? "warning" : "error" },
+      );
+    }
+    return;
+  }
+  if (name) return;
+  if (source.startsWith("~")) {
+    return report(
+      `The path ${source} means the home folder of whoever starts the app. Write the full path.`,
+    );
+  }
+  if (!source.startsWith("/")) {
+    const path = posix.normalize(source).replace(/^\.?\/?|\/$/g, "");
+    if (path === secretsFile || path.split("/")[0] === secretsFolder) {
+      report(
+        path === secretsFile
+          ? `${source} is encrypted, so the app can't read it. Write the names of its values where the app needs them, such as \${PASSWORD}.`
+          : `${source} is encrypted, so the app can't read it. Write \${APP_SECRETS}${path.slice(secretsFolder.length)} instead.`,
+      );
+    } else if (!has(files, path)) {
+      report(
+        `There is no ${path} in the folder of the app. Add it to Git, or write \${APP_DATA}/${path} if the app makes it.`,
+      );
+    }
+    return;
+  }
+  const path = posix
+    .normalize(source)
+    .replace(/(.)\/$/, "$1")
+    .replace(/^\/var\/run(?=\/|$)/, "/run");
+  if (!mayUseDocker && sockets.some((one) => isWithin(one, path))) {
+    return report(dockerRule({ id }));
+  }
+  if (sockets.includes(path)) return;
+  if (path === traefikFolder) {
+    if (!isReadOnly) {
+      report(`The agent writes ${source}. Add ":ro" to the folder.`);
+    }
+    return;
+  }
+  if (ownFolders.some((one) => isWithin(one, path) || isWithin(path, one))) {
+    report(
+      `The folder ${source} holds what belongs to SnakeDen, Docker or other apps. Use \${APP_DATA}, \${APP_CACHE} or \${APP_SECRETS}.`,
+    );
+  }
+}
+
+/** Whether a folder has this path in it, or is the same. */
+const isWithin = (path: string, folder: string) =>
+  path === folder || path.startsWith(folder === "/" ? "/" : `${folder}/`);
+
+function checkVariables(
+  { secrets, files }: App,
+  { variables }: Compose,
+  { secretsCanWait = false }: Surroundings,
+  report: Report,
+) {
+  // One that isn't encrypted has a problem of its own already.
+  if (files.has(secretsFile) && !secrets) return;
+  const example = files.get(secretsExample);
+  const isWaiting = !secrets && secretsCanWait && example !== undefined;
+  const names = new Set(
+    isWaiting ? Object.keys(parseValues(example)) : (secrets?.names ?? []),
+  );
+  const missing = new Set<string>();
+  for (const { name, isNeeded, line } of variables) {
+    if (givenVariables.includes(name) || names.has(name)) continue;
+    if (!isNeeded || missing.has(name)) continue;
+    missing.add(name);
+    report(
+      `Nothing gives the app a value for \${${name}}. Add ${name} to ${isWaiting ? secretsExample : secretsFile}, or write $$ if the text has a dollar sign in it.`,
+      { line },
+    );
+  }
+  const used = new Set(variables.map(({ name }) => name));
+  for (const name of names) {
+    if (used.has(name)) continue;
+    report(
+      `${isWaiting ? secretsExample : secretsFile} has ${name}, but this file doesn't use it. Remove it there, or write \${${name}} where the app needs it.`,
+      { level: "warning" },
+    );
+  }
+}
+
+type ReportIn = (file: string) => Report;
+
+function checkOpenPorts(
+  { settings }: App,
+  { services }: Compose,
+  reportIn: ReportIn,
+) {
+  const all = services.flatMap(({ ports }) => ports);
+  for (const { address, published, container, line } of all) {
+    const report = reportIn(composeFile);
+    if (!published) {
+      report(
+        `Docker would choose another port of the machine each time for ${portText(container)}. Write both, such as "${container.from}:${container.from}".`,
+        { line },
+      );
+    }
+    if (isOnlyForMachine(address)) continue;
+    const isOpen = settings.ports.some(
+      (open) =>
+        open.protocol === container.protocol &&
+        open.from <= container.from &&
+        container.to <= open.to,
+    );
+    if (!isOpen) {
+      report(
+        `The firewall keeps the port ${portText(container)} closed. Add ports = ["${portText(container)}"] to ${settingsFile}, or remove the port here if only Traefik uses it.`,
+        { line },
+      );
+    }
+  }
+  for (const [i, { published, container, address, line }] of all.entries()) {
+    const other = all
+      .slice(0, i)
+      .find((one) => collide(one, { published, container, address, line }));
+    if (!other) continue;
+    reportIn(composeFile)(
+      `Two services use the port ${portText({ ...published!, protocol: container.protocol })} of the machine. Give one of them another.`,
+      { line },
+    );
+  }
+  // An app in the network of the machine has nothing to publish.
+  if (services.some(({ networkMode }) => networkMode === "host")) return;
+  for (const port of settings.ports) {
+    if (all.some(({ container }) => overlaps(container, port))) continue;
+    reportIn(settingsFile)(
+      `The port ${portText(port)} is open for nothing, because no service publishes it. Remove it, or add it to ${composeFile}.`,
+    );
+  }
+}
+
+const isOnlyForMachine = (address: string | undefined) =>
+  address !== undefined && (address.startsWith("127.") || address === "::1");
+
+/** Whether both want the same port of the machine. */
+export function collide(a: PublishedPort, b: PublishedPort): boolean {
+  if (!a.published || !b.published) return false;
+  if (a.address && b.address && a.address !== b.address) return false;
+  return overlaps(
+    { ...a.published, protocol: a.container.protocol },
+    { ...b.published, protocol: b.container.protocol },
+  );
+}
+
+function checkJobs(
+  { settings }: App,
+  { services }: Compose,
+  reportIn: ReportIn,
+) {
+  for (const { name, service } of settings.jobs) {
+    const found = services.find((one) => one.name === service);
+    if (!found) {
+      reportIn(settingsFile)(
+        `The job "${name}" needs the service ${service}, which isn't in ${composeFile}.`,
+      );
+    } else if (!isJob(found)) {
+      reportIn(composeFile)(
+        `The job "${name}" starts ${service}. Add profiles: ["job"] to it, so that it doesn't start with the app.`,
+        { line: found.line },
+      );
+    }
+  }
+  for (const service of services) {
+    if (service.profiles.length === 0) continue;
+    const { name, restart = "no", lineOf } = service;
+    if (!isJob(service)) {
+      reportIn(composeFile)(
+        `The service ${name} would never start, because SnakeDen uses no profile except "job". Remove the line.`,
+        { line: lineOf("profiles") },
+      );
+      continue;
+    }
+    if (!settings.jobs.some((job) => job.service === name)) {
+      reportIn(composeFile)(
+        `Nothing starts the service ${name}. Add a [[job]] for it to ${settingsFile}.`,
+        { line: lineOf("profiles") },
+      );
+    }
+    if (restart !== "no") {
+      reportIn(composeFile)(
+        `A job ends when it is done, but ${name} would start again. Remove "restart".`,
+        { line: lineOf("restart") },
+      );
+    }
+  }
+}
+
+/** Docker makes an empty folder where a pool is missing, and the app starts anew in it. */
+function checkNeeds({ settings }: App, { services }: Compose, report: Report) {
+  const mounts = services.flatMap(({ mounts }) => mounts);
+  const missing = new Set(
+    mounts.flatMap(({ source = "" }) => {
+      const [, pool] = /^(\/mnt\/[^/]+)(\/|$)/.exec(source) ?? [];
+      const isNeeded =
+        !pool || settings.needs.some((need) => isWithin(source, need));
+      return isNeeded ? [] : [pool];
+    }),
+  );
+  for (const pool of missing) {
+    report(
+      `The app uses files below ${pool}. Add needs = ["${pool}"], so that it doesn't start without them.`,
+    );
+  }
+}
+
+function checkRouters(app: App, compose: Compose, report: Report) {
+  const { routers = [], services = [] } = app.traefik ?? {};
+  for (const { name, protocol, service, hosts, line } of routers) {
+    if (service?.endsWith("@internal")) continue;
+    const isThere = services.some(
+      (one) => one.name === service && one.protocol === protocol,
+    );
+    if (!isThere) {
+      report(
+        service
+          ? `The router ${name} leads to the service ${service}, which isn't in this file under ${protocol}.services. Add it.`
+          : `The router ${name} leads nowhere. Add "service:" with the name of a service in this file.`,
+        { line },
+      );
+    }
+    if (protocol === "http" && hosts.length === 0) {
+      report(
+        `The rule of the router ${name} has no host, so it would take the requests of other apps. Add Host(\`app.example.com\`).`,
+        { line },
+      );
+    }
+  }
+  for (const { host, line } of services.flatMap(({ servers }) => servers)) {
+    // An address, or a name from outside of the machine.
+    if (/[.:]/.test(host)) continue;
+    if (findByName(app, host)) continue;
+    const service = compose.services.find(
+      ({ name, containerName }) => name === host || containerName === host,
+    );
+    if (!service) {
+      report(
+        `Traefik can't find "${host}". Write the name of a service in ${composeFile}.`,
+        { line },
+      );
+    } else if (service.networkMode === "host") {
+      report(
+        `The service ${host} uses the network of the machine, so it has no name there. Write the address of the machine.`,
+        { line },
+      );
+    } else {
+      const isListed = sharedNetworkKey(compose) !== undefined;
+      report(
+        `Traefik can't reach the service ${host}, because it isn't in the network ${sharedNetwork}. Add it to "networks:" of the service${isListed ? "" : ", and at the end of the file"}.`,
+        { line },
+      );
+    }
+  }
+}
+
+function checkSecrets(
+  { files, folder, secrets, settings }: App,
+  { recipients, secretsCanWait = false }: Surroundings,
+  reportIn: ReportIn,
+) {
+  const encrypt = (file: string, options = "") =>
+    `sops encrypt ${options}--in-place ${folder}/${file}`;
+  const checkOne = (file: string, found: Encrypted) => {
+    const report = reportIn(file);
+    if (found.plain.length > 0) {
+      report(
+        `The value of ${found.plain.join(", ")} isn't encrypted. Anyone who can read the repo can read it, so change it where it comes from. Then add it with: sops ${folder}/${file}`,
+      );
+    }
+    checkRecipients(found, recipients, `${folder}/${file}`, report);
+  };
+
+  if (files.has(secretsFile)) {
+    if (secrets) checkOne(secretsFile, secrets);
+    else reportIn(secretsFile)(notEncrypted(encrypt(secretsFile)));
+  } else if (files.has(secretsExample)) {
+    reportIn(secretsFile)(
+      `This file is missing. Copy ${secretsExample}, fill it in, and encrypt it with: ${encrypt(secretsFile)}`,
+      { level: secretsCanWait ? "warning" : "error" },
+    );
+  }
+  const filled = Object.entries(parseValues(files.get(secretsExample) ?? ""))
+    .filter(([, value]) => value !== "")
+    .map(([name]) => name);
+  if (filled.length > 0) {
+    reportIn(secretsExample)(
+      `This file isn't encrypted and only lists names. Remove the value of ${filled.join(", ")}.`,
+    );
+  }
+
+  const names = [...files.keys()].flatMap((path) =>
+    path.startsWith(`${secretsFolder}/`)
+      ? [path.slice(secretsFolder.length + 1)]
+      : [],
+  );
+  for (const name of names) {
+    const path = `${secretsFolder}/${name}`;
+    const found = readEncryptedFile(files.get(path)!);
+    const options = "--input-type binary --output-type binary ";
+    if (!found) reportIn(path)(notEncrypted(encrypt(path, options)));
+    else if (found === "structured") {
+      reportIn(path)(
+        `SOPS has encrypted only the values in this file. Decrypt it, and encrypt it as a whole with: ${encrypt(path, options)}`,
+      );
+    } else checkOne(path, found);
+    if (name.includes("/")) {
+      reportIn(path)(`Put the file directly into ${secretsFolder}/.`);
+    }
+  }
+  for (const name of Object.keys(settings.secretFiles)) {
+    if (names.includes(name)) continue;
+    reportIn(settingsFile)(
+      `[secret_files] names "${name}", but there is no ${secretsFolder}/${name}. Add the file, encrypted.`,
+      { level: secretsCanWait ? "warning" : "error" },
+    );
+  }
+}
+
+const notEncrypted = (command: string) =>
+  `This file isn't encrypted. If it was pushed like this, change the secrets in it where they come from. Then encrypt it with: ${command}`;
+
+/** Reports a file that the machine can't open, or that another one could. */
+export function checkRecipients(
+  { recipients }: Encrypted,
+  wanted: string[] | undefined,
+  file: string,
+  report: Report,
+) {
+  if (!wanted) return;
+  const isRight =
+    recipients.length === wanted.length &&
+    wanted.every((one) => recipients.includes(one));
+  if (isRight) return;
+  report(
+    `This file is encrypted for other keys than .sops.yaml names for this machine. On a computer that can open it, run: sops updatekeys ${file}`,
+  );
+}
