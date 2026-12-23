@@ -19,6 +19,7 @@ Open http://localhost:4400 and log in with the password `snakeden`.
 
 ## More
 
+- [Backups](docs/backups.md): where they go, how to restore, and what to do when nothing of SnakeDen works.
 - [Architecture](docs/architecture.md): how it works, and every setting.
 - [Setting up SnakeDen](docs/setup.md): from a new machine to SnakeDen in your browser.
 - [Machines](docs/machines.md): the program on each server, and how a server joins.

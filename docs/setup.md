@@ -244,7 +244,7 @@ If you have a copy of the data of your apps, put it into `/var/lib/snakeden/apps
 cp -a /mnt/copy/photos /var/lib/snakeden/apps/
 ```
 
-Setup can't restore backups yet.
+If the machine has [backups](backups.md), you need no copy. Setup restores what is missing from them.
 
 ```bash
 snakeden setup --again
@@ -255,9 +255,10 @@ It then does this:
 1. It finds the machine that the key belongs to.
 2. If SnakeDen itself ran on this machine, it starts it again. If the machine has a new address in Tailscale, setup asks before it changes the DNS record. If one of the tokens from before has ended, it asks for a new one and saves it in the config repo.
 3. If SnakeDen runs on another machine, setup asks for a command. Open SnakeDen, go to the machine, choose "Set up again", and paste the command.
-4. It starts the other apps with the versions from the config repo.
+4. It starts the other apps whose data is on the disk, with the versions from the config repo.
+5. If an app has kept data before and there is none now, it offers to restore the newest backup of each such app. Data that is on the disk is never replaced.
 
-If an app has kept data before and there is none now, setup asks whether to start it anyway. Say no if you still want to copy the data. Later, start the app like this:
+Without backups, setup asks whether to start these apps anyway. Say no if you still want to copy the data. Later, start the app like this:
 
 ```bash
 snakeden update photos
@@ -285,22 +286,23 @@ snakeden setup --yes --answers answers.env
 
 The file has one `NAME=value` on each line, without quotes. Setup never changes it, so delete it afterwards.
 
-| Name                        | Meaning                                                                                      |
-| --------------------------- | -------------------------------------------------------------------------------------------- |
-| `SNAKEDEN_REPO`             | The config repo, as `owner/name`                                                             |
-| `SNAKEDEN_REPO_TOKEN`       | The token that can write                                                                     |
-| `SNAKEDEN_READ_TOKEN`       | The token that can only read                                                                 |
-| `SNAKEDEN_IMAGES_TOKEN`     | A classic token with `read:packages`. Optional.                                              |
-| `SNAKEDEN_MACHINE`          | The name of the machine                                                                      |
-| `SNAKEDEN_TIME_ZONE`        | The time zone. Without it, the one of the machine stays.                                     |
-| `SNAKEDEN_DOMAIN`           | The domain                                                                                   |
-| `SNAKEDEN_CLOUDFLARE_TOKEN` | The Cloudflare token                                                                         |
-| `SNAKEDEN_ADDRESS`          | The address of SnakeDen. Without it, `den.` and the domain.                                  |
-| `SNAKEDEN_PASSWORD`         | The password. Without it, setup makes one, and says where it is.                             |
-| `SNAKEDEN_KEY`              | The key for secrets. Make one with `age-keygen`, and save it before you begin.               |
-| `SNAKEDEN_CHANGE_DNS`       | `yes` allows setup to change a DNS record that exists. Without it, setup stops.              |
-| `SNAKEDEN_START_EMPTY`      | With `--again`: `yes` also starts apps whose data is missing.                                |
-| `SNAKEDEN_COMMAND`          | With `--again`: the command from "Set up again", for a machine whose SnakeDen runs elsewhere |
+| Name                        | Meaning                                                                                                                                |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `SNAKEDEN_REPO`             | The config repo, as `owner/name`                                                                                                       |
+| `SNAKEDEN_REPO_TOKEN`       | The token that can write                                                                                                               |
+| `SNAKEDEN_READ_TOKEN`       | The token that can only read                                                                                                           |
+| `SNAKEDEN_IMAGES_TOKEN`     | A classic token with `read:packages`. Optional.                                                                                        |
+| `SNAKEDEN_MACHINE`          | The name of the machine                                                                                                                |
+| `SNAKEDEN_TIME_ZONE`        | The time zone. Without it, the one of the machine stays.                                                                               |
+| `SNAKEDEN_DOMAIN`           | The domain                                                                                                                             |
+| `SNAKEDEN_CLOUDFLARE_TOKEN` | The Cloudflare token                                                                                                                   |
+| `SNAKEDEN_ADDRESS`          | The address of SnakeDen. Without it, `den.` and the domain.                                                                            |
+| `SNAKEDEN_PASSWORD`         | The password. Without it, setup makes one, and says where it is.                                                                       |
+| `SNAKEDEN_KEY`              | The key for secrets. Make one with `age-keygen`, and save it before you begin.                                                         |
+| `SNAKEDEN_CHANGE_DNS`       | `yes` allows setup to change a DNS record that exists. Without it, setup stops.                                                        |
+| `SNAKEDEN_RESTORE`          | With `--again`: the name of the target to restore missing data from, or `no`. Without it, setup takes the first one in `machine.toml`. |
+| `SNAKEDEN_START_EMPTY`      | With `--again`: `yes` also starts apps whose data is missing.                                                                          |
+| `SNAKEDEN_COMMAND`          | With `--again`: the command from "Set up again", for a machine whose SnakeDen runs elsewhere                                           |
 
 With `--again`, setup needs the repo, the token that can only read, and the key. If the machine has a new address in Tailscale, it also needs `SNAKEDEN_CHANGE_DNS`. If other tokens have ended, it names what is missing.
 

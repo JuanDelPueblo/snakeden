@@ -8,6 +8,8 @@ const words: Record<string, { doing: string; done: string }> = {
   run: { doing: "Running", done: "finished" },
   apply: { doing: "Applying", done: "applied" },
   remove: { doing: "Removing", done: "removed" },
+  restore: { doing: "Restoring", done: "restored" },
+  add: { doing: "Adding", done: "added" },
 };
 const other = { doing: "Changing", done: "changed" };
 
@@ -51,6 +53,55 @@ const parts: Record<
     done: "Checked",
     what: "the apps",
     at: "on",
+  },
+  "back-up": {
+    plain: "back up",
+    doing: "Backing up",
+    done: "Backed up",
+    what: "everything",
+    at: "to",
+  },
+  "check-backups": {
+    plain: "check",
+    doing: "Checking",
+    done: "Checked",
+    what: "the backups",
+    at: "in",
+  },
+  "repair-backups": {
+    plain: "repair",
+    doing: "Repairing",
+    done: "Repaired",
+    what: "the backups",
+    at: "in",
+  },
+  "test-backups": {
+    plain: "restore",
+    doing: "Restoring",
+    done: "Restored",
+    what: "a sample",
+    at: "from",
+  },
+  "delete-backups": {
+    plain: "delete",
+    doing: "Deleting",
+    done: "Deleted",
+    what: "the backups with a wrong date",
+    at: "in",
+  },
+  "restore-files": {
+    plain: "restore",
+    doing: "Restoring",
+    done: "Restored",
+    what: "files",
+    at: "from",
+  },
+  "restore-machine": {
+    plain: "restore",
+    doing: "Restoring",
+    done: "Restored",
+    what: "all apps",
+    at: "from",
   },
   "update-agent": {
     plain: "update",

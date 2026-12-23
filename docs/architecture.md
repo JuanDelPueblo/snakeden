@@ -8,7 +8,7 @@ SnakeDen is an operating system for homelab servers. It has three parts:
 
 This page explains the den, how the pieces fit together, and why.
 
-SnakeDen isn't ready to be installed yet. The agent reports the state of a machine, updates its system and runs its apps. It can't run VMs yet. The den and the app have everything for that already, and the sample system shows it.
+SnakeDen isn't ready to be installed yet. The agent makes a machine what its `machine.toml` says, updates its system, runs its apps and VMs, and backs them up. The sample system shows all of it without a machine.
 
 ## The path of a change on screen
 
@@ -34,20 +34,22 @@ All other operations are interrupted when the den restarts, and it does not resu
 
 ## Folders
 
-| Folder                 | What it holds                                                                                      |
-| ---------------------- | -------------------------------------------------------------------------------------------------- |
-| `src/main.ts`          | Reads the settings and starts the den                                                              |
-| `src/start.ts`         | Puts the parts of the den together                                                                 |
-| `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.                                |
-| `src/drivers/<system>` | Everything that knows one system. `agent` speaks with machines, and `sample` is a pretend homelab. |
-| `src/agent`            | The program that runs on each machine. See [Machines](machines.md).                                |
-| `src/agent/apps`       | The part of it that runs apps. See [How the agent runs apps](apps.md).                             |
-| `src/agent/docker`     | All that the agent knows about Docker and Compose                                                  |
-| `src/agent/setup`      | Parts for a command that sets up the first machine. Nothing uses them yet.                         |
-| `src/config`           | Reads and checks the [config repo](config-repo.md). The agent, the den and a command use it.       |
-| `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                         |
-| `src/web`              | The app shell, the shared components, the live state and the service worker                        |
-| `e2e`                  | Tests in a real browser, run against the sample system                                             |
+| Folder                 | What it holds                                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`          | Reads the settings and starts the den                                                                                |
+| `src/start.ts`         | Puts the parts of the den together                                                                                   |
+| `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.                                                  |
+| `src/drivers/<system>` | Everything that knows one system. `agent` speaks with machines, and `sample` is a pretend homelab.                   |
+| `src/agent`            | The program that runs on each machine. See [Machines](machines.md).                                                  |
+| `src/agent/apps`       | The part of it that runs apps. See [How the agent runs apps](apps.md).                                               |
+| `src/agent/backups`    | The part that makes [backups](backups.md)                                                                            |
+| `src/agent/machine`    | The part that makes the machine what its `machine.toml` says. See [Machines](machines.md#the-settings-of-a-machine). |
+| `src/agent/docker`     | All that the agent knows about Docker and Compose                                                                    |
+| `src/agent/setup`      | Parts for a command that sets up the first machine. Nothing uses them yet.                                           |
+| `src/config`           | Reads and checks the [config repo](config-repo.md). The agent, the den and a command use it.                         |
+| `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                                           |
+| `src/web`              | The app shell, the shared components, the live state and the service worker                                          |
+| `e2e`                  | Tests in a real browser, run against the sample system                                                               |
 
 Features may import from `src/core`, `src/config` and `src/web`, never from each other or from a driver. The one exception is the activity page, which shows the inbox of the notifications. The shell imports from the notifications too, for the settings page and the service worker. Code moves to a shared folder when a second feature needs it.
 
@@ -70,6 +72,15 @@ Every path except the login and the app shell needs a session. A failed request 
 | `POST /api/apps/settings`                          | `{ id, files, secrets?, otherChanges? }`, answers with the `Operation`. Each entry in `secrets` is `{ name, value }`, and none of the answers has a value. Each entry in `files` is `{ file, seen, text }`. `seen` is the `version` of the file that the person started from. The den refuses if Git has another one by now. |
 | `GET /api/apps/logs?id=&lines=`                    | Streams `lines` events with `LogLine[]`                                                                                                                                                                                                                                                                                      |
 | `POST /api/vms/action`                             | `{ id, action }`, answers with the `Operation`                                                                                                                                                                                                                                                                               |
+| `POST /api/backups/run`                            | `{ id, action }` of a target, answers with the `Operation`. `action` is `back-up`, `check-backups`, `repair-backups` or `test-backups`.                                                                                                                                                                                      |
+| `POST /api/backups/stop`                           | `{ id }` of a target, answers 204 when nothing runs there anymore                                                                                                                                                                                                                                                            |
+| `POST /api/backups/delete-future`                  | `{ id }` of a target, deletes the backups that an alert has named because of their date. Answers with the `Operation`.                                                                                                                                                                                                       |
+| `GET /api/backups/list?machine=&item=`             | The backups of a `BackupItem` in all targets, as `{ backups, problems }`. `problems` has the targets that couldn't be asked.                                                                                                                                                                                                 |
+| `GET /api/backups/browse?target=&backup=&path=`    | What is in a folder of a backup, as `{ entries, isCut? }`                                                                                                                                                                                                                                                                    |
+| `POST /api/backups/restore-files`                  | `{ target, backup, path }`, answers with the `Operation`                                                                                                                                                                                                                                                                     |
+| `POST /api/backups/restore-app`                    | `{ item, target, backup, version, accepts? }`, answers with the `Operation`. If it fails with `asks`, nothing has changed, and the same request works with these words in `accepts`.                                                                                                                                         |
+| `POST /api/backups/restore-machine`                | `{ id }` of a target, answers with the `Operation`                                                                                                                                                                                                                                                                           |
+| `POST /api/backups/targets`                        | `{ machine, name, kind, … }` of a new target, with a `password` for the first one and `rclone` for an online storage. Answers with the `Operation`. No answer has either of them.                                                                                                                                            |
 | `POST /api/automations/run`                        | `{ id }`, answers with the `Operation`                                                                                                                                                                                                                                                                                       |
 | `POST /api/config/check`                           | `{ id }` of a config source, answers 204 when the check is done                                                                                                                                                                                                                                                              |
 | `POST /api/config/apply`                           | `{ id, commit, seen }`, answers with the `Operation`. `commit` is the id of the commit that the person saw. `seen` is the list of changes that the person agreed to, as `{ id, kind }`. The den refuses if the source holds another one by now.                                                                              |
@@ -128,7 +139,7 @@ Keep these things in mind:
 - Every request that changes something must come from the den's own origin. Other apps on the same domain count as strangers. Their pages can't open the den's streams either.
 - The page may load code only from the den. Bun's development server cannot send that rule for the page, so test anything that loads from another address with `bun run build` and `bun start`.
 - Text from logs, messages and alerts is always shown as text, never as HTML.
-- The tokens for GitHub and ntfy stay in the den. No reply to the browser contains them. Machines get only `GITHUB_MACHINES_TOKEN`, which can read and nothing else. Whoever ends the TLS connection to the den, such as a reverse proxy, can read it, and also the value of a secret while you save it.
+- The tokens for GitHub and ntfy stay in the den. No reply to the browser contains them. Machines get only `GITHUB_MACHINES_TOKEN`, which can read and nothing else. Whoever ends the TLS connection to the den, such as a reverse proxy, can read it, and also the value of a secret or the password for backups while you save it.
 
 ### Wrong passwords
 
@@ -402,6 +413,7 @@ The tools under SnakeDen split things into many categories. SnakeDen merges them
 | Commits and files in the config repo  | Config changes             |
 | Timers and scheduled jobs             | Automations                |
 | Datasets, subvolumes and folders      | The space that an app uses |
+| Snapshots                             | Earlier states             |
 
 The words on the left never appear in the interface.
 

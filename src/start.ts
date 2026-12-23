@@ -18,6 +18,7 @@ import { machinesApi } from "./features/machines/api.ts";
 import { notificationsApi } from "./features/notifications/api.ts";
 import { Notifications } from "./features/notifications/notifications.ts";
 import { profileApi } from "./features/profile/api.ts";
+import { backupsApi } from "./features/backups/api.ts";
 import { vmsApi } from "./features/vms/api.ts";
 
 const hour = 60 * 60 * 1000;
@@ -66,6 +67,7 @@ export function start(
     appsApi,
     settingsApi,
     vmsApi,
+    backupsApi,
     automationsApi,
     configApi,
     activityApi,

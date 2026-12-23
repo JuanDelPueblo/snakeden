@@ -2,7 +2,7 @@ name: Checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, setup-restore]
   pull_request:
 
 permissions:
@@ -89,6 +89,67 @@ jobs:
       - name: Set up a first machine
         if: matrix.part == 'setup'
         run: sudo env "PATH=$PATH" bun scripts/setup-test.ts
+      - name: Encrypt with SOPS, and restore a backup from a den
+        if: matrix.part == 'den'
+        run: bun test src/whole-system.backups.test.ts src/agent/seal src/agent/machine-files.test.ts
+
+  backups:
+    name: Backups on real disks (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: life
+            tests: real.test.ts docker.test.ts
+          - part: disks
+            tests: real-targets.test.ts real-oddities.test.ts
+            only: a disk|full target|one at a time|while a long|a small target
+          - part: other targets
+            tests: real-targets.test.ts
+            only: ^(?!.*(a disk|full target|one at a time|while a long))
+          - part: odd things
+            tests: real-oddities.test.ts
+            only: ^odd things
+          - part: kills between programs
+            tests: real-interruption.test.ts
+            only: before a program starts|of a restore
+          - part: kills in programs
+            tests: real-interruption.test.ts
+            only: while a program works
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - name: Get age, btrfs, rclone, restic and SOPS
+        env:
+          RCLONE: rclone/rclone:1.72.0@sha256:0eb18825ac9732c21c11d654007170572bbd495352bb6dbb624f18e4f462c496
+          RESTIC: restic/restic:0.18.0@sha256:4cf4a61ef9786f4de53e9de8c8f5c040f33830eb0a10bf3d614410ee2fcb6120
+          SOPS: ghcr.io/getsops/sops:v3.13.3-alpine@sha256:ae501277bf742f1662e0f881f43dd8fd6798b489a8058e921dbf6cda597140ea
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes age btrfs-progs
+          get() {
+            id=$(docker create "$1")
+            sudo docker cp "$id:$2" "/usr/local/bin/$(basename "$2")"
+            docker rm "$id"
+          }
+          get "$RCLONE" /usr/local/bin/rclone
+          get "$RESTIC" /usr/bin/restic
+          get "$SOPS" /usr/local/bin/sops
+      - name: Back up, break things and restore
+        env:
+          TESTS: ${{ matrix.tests }}
+          ONLY: ${{ matrix.only || '.' }}
+        run: >
+          cd src/agent/backups &&
+          sudo env "PATH=$PATH" BACKUP_TEST=1 BACKUP_DOCKER_SOCKET=/var/run/docker.sock
+          bun test $TESTS --test-name-pattern "$ONLY"
 
   private:
     name: Secrets and private details
@@ -113,7 +174,7 @@ jobs:
 
   image:
     name: Image
-    needs: [code, end-to-end, apps, private]
+    needs: [code, end-to-end, apps, backups, private]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

@@ -15,6 +15,7 @@
     "check:format": "bun fmt --no-script --check",
     "check:private": "bun scripts/check-private.ts",
     "test": "bun test",
+    "test:backups": "BACKUP_TEST=1 bun test src/agent/backups",
     "test:e2e": "playwright test"
   },
   "devDependencies": {

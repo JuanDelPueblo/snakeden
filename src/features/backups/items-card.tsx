@@ -1,0 +1,154 @@
+import { cn } from "cn";
+import {
+  FolderIcon,
+  MonitorIcon,
+  ServerCogIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import type { BackupItem } from "@/core/types.ts";
+import { AppIcon } from "@/web/components/app-icon.tsx";
+import { List, ListRow } from "@/web/components/list.tsx";
+import { EmptyState } from "@/web/components/notes.tsx";
+import { RelativeTime } from "@/web/components/relative-time.tsx";
+import { SectionCard } from "@/web/components/section-card.tsx";
+import { ShowMore } from "@/web/components/show-more.tsx";
+import { formatBytes } from "@/web/format.ts";
+import { useDen } from "@/web/live.ts";
+import { restorePath } from "@/web/paths.ts";
+import { isUnprotected } from "./words.ts";
+
+/** Everything that could be lost, and where its copies are. */
+export function ItemsCard({
+  machineId,
+  whose,
+  items,
+}: {
+  machineId: string;
+  /** The machine, when there are several. */
+  whose?: string;
+  items: BackupItem[];
+}) {
+  // What has no copy comes first, and what needs none last.
+  const rank = (item: BackupItem) =>
+    isUnprotected(item) ? 0 : item.isLeftOut ? 2 : 1;
+  const sorted = items.toSorted(
+    (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name),
+  );
+  const targets = [
+    ...new Set(items.flatMap(({ copies }) => copies.map((one) => one.target))),
+  ];
+  // More than that would leave no room for the names.
+  const hasColumns = targets.length > 0 && targets.length <= 3;
+  return (
+    <SectionCard title="What is backed up" whose={whose} padded={false}>
+      {items.length === 0 && (
+        <EmptyState title="There's nothing to back up yet" />
+      )}
+      {hasColumns && (
+        <div
+          aria-hidden
+          className="hidden items-center gap-4 border-b border-border/70 px-4 pb-2 pr-11 text-[0.8125rem] text-muted-foreground @3xl:flex"
+        >
+          <span className="grow" />
+          {targets.map((target) => (
+            <span key={target} className="w-32 truncate">
+              {target}
+            </span>
+          ))}
+          <span className="w-16 text-right">Size</span>
+        </div>
+      )}
+      <ShowMore items={sorted} limit={12} what="entries">
+        {(shown) => (
+          <List>
+            {shown.map((item) => (
+              <Row
+                key={item.id}
+                machineId={machineId}
+                item={item}
+                columns={hasColumns ? targets : []}
+              />
+            ))}
+          </List>
+        )}
+      </ShowMore>
+    </SectionCard>
+  );
+}
+
+function Row({
+  machineId,
+  item,
+  columns,
+}: {
+  machineId: string;
+  item: BackupItem;
+  /** The targets that have a column of their own, where there is room. */
+  columns: string[];
+}) {
+  const { id, kind, name, copies, isLeftOut, problem, note } = item;
+  const app = useDen("apps")?.find((one) => one.id === item.appId);
+  const made = copies.filter(({ at }) => at);
+  const size = Math.max(0, ...copies.map(({ bytes = 0 }) => bytes));
+  // A VM comes back by hand, and the files of the machine only with all of it.
+  const canRestore = (kind === "app" || kind === "folder") && copies.length > 0;
+  const Icon = { folder: FolderIcon, vm: MonitorIcon, machine: ServerCogIcon };
+  const Other = kind === "app" ? undefined : Icon[kind];
+  return (
+    <ListRow
+      href={canRestore ? restorePath(machineId, id) : undefined}
+      icon={
+        Other ? (
+          <span className="grid size-9 shrink-0 place-items-center text-muted-foreground">
+            <Other aria-hidden className="size-5" />
+          </span>
+        ) : (
+          <AppIcon name={name} src={app?.icon} />
+        )
+      }
+      title={name}
+      detail={
+        <>
+          {made.map(({ target, at }) => (
+            <span
+              key={target}
+              className={cn("block", columns.length > 0 && "@3xl:hidden")}
+            >
+              {target} <RelativeTime at={at!} />
+            </span>
+          ))}
+          {note && <span className="block">{note}</span>}
+          {problem && (
+            <span className="block font-medium text-warning">{problem}</span>
+          )}
+        </>
+      }
+      trailing={
+        <div className="flex items-center gap-4 text-muted-foreground">
+          {isLeftOut ? (
+            "Left out"
+          ) : made.length === 0 ? (
+            <span className="inline-flex items-center gap-1.5 font-medium text-warning">
+              <TriangleAlertIcon aria-hidden className="size-4 shrink-0" />
+              No backup
+            </span>
+          ) : (
+            columns.map((target) => {
+              const at = made.find((one) => one.target === target)?.at;
+              return (
+                <span key={target} className="hidden w-32 @3xl:block">
+                  {at && <RelativeTime at={at} />}
+                </span>
+              );
+            })
+          )}
+          <span className="w-16 text-right empty:hidden @3xl:empty:block">
+            {size > 0 && formatBytes(size)}
+          </span>
+          {/* The others end with an arrow. */}
+          {!canRestore && <span className="hidden w-3 @3xl:block" />}
+        </div>
+      }
+    />
+  );
+}

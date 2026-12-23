@@ -24,6 +24,7 @@ import type { DenState } from "../../core/types.ts";
 import { machineCare } from "../../drivers/agent/index.ts";
 import { start } from "../../start.ts";
 import { Access } from "../access.ts";
+import { ageKeyOf } from "../age-key.ts";
 import { Client } from "../command/client.ts";
 import { readEnv } from "../docker/env-file.ts";
 import { join } from "../join.ts";
@@ -39,6 +40,8 @@ import {
   type Rights,
   serveHosts,
 } from "./fake-hosts.ts";
+import { installApp } from "./apps.ts";
+import { encryptValues } from "./encrypt.ts";
 import { setUp } from "./index.ts";
 import type { Ask } from "./terminal.ts";
 
@@ -484,25 +487,37 @@ test.skipIf(!hasSops)(
   120_000,
 );
 
-/** Somebody adds an app that keeps something. */
-async function addNotes(world: World) {
+/** Somebody changes files in the repo. */
+async function push(world: World, files: Record<string, string>) {
   const copy = mkdtempSync(joinPath(world.folder, "copy-"));
   await $`git clone -q ${world.bare} ${copy}`.quiet();
-  mkdirSync(joinPath(copy, "home-server/notes"));
-  writeFileSync(
-    joinPath(copy, "home-server/notes/compose.yaml"),
-    `services:
-  notes:
-    image: example/notes:1.0.0
-    restart: unless-stopped
-    volumes: ["\${APP_DATA}:/data"]
-`,
-  );
-  await $`git add . && git -c user.name=Test -c user.email=test@example.com commit -qm "Add notes" && git push -q origin main`
+  for (const [path, text] of Object.entries(files)) {
+    await Bun.write(joinPath(copy, path), text);
+  }
+  await $`git add . && git -c user.name=Test -c user.email=test@example.com commit -qm "Change something" && git push -q origin main`
     .cwd(copy)
     .env({ ...process.env, MAY_CHANGE_WORKFLOWS: "1" })
     .quiet();
 }
+
+/** Somebody adds apps that keep something. */
+const addApps = (world: World, images: Record<string, string>) =>
+  push(
+    world,
+    Object.fromEntries(
+      Object.entries(images).map(([app, image]) => [
+        `home-server/${app}/compose.yaml`,
+        `services:
+  ${app}:
+    image: ${image}
+    restart: unless-stopped
+    volumes: ["\${APP_DATA}:/data"]
+`,
+      ]),
+    ),
+  );
+const addNotes = (world: World) =>
+  addApps(world, { notes: "example/notes:1.0.0" });
 
 test.skipIf(!hasSops)(
   "a machine that was installed again comes back with its data",
@@ -567,6 +582,65 @@ test.skipIf(!hasSops)(
 );
 
 test.skipIf(!hasSops)(
+  "apps whose data is gone come back from a backup, and those with data keep it",
+  async () => {
+    const world = await newWorld();
+    const first = newMachine(world);
+    const key = await newKey();
+    await first.setUp({ environment: { ...answers, SNAKEDEN_KEY: key } });
+    await addApps(world, {
+      notes: "example/notes:1.0.0",
+      films: "example/films:1.0.0",
+      newer: "example/newer:1.0.0",
+    });
+    const { publicKey } = ageKeyOf(key)!;
+    const values = { BACKUP_PASSWORD: "only for tests, and very long" };
+    const memory = joinPath(world.folder, "memory");
+    const secrets = await encryptValues(realRun, memory, publicKey, values);
+    await push(world, {
+      "home-server/machine.toml": `pools = ["tank"]
+[[backup.target]]
+name = "Vault"
+kind = "folder"
+path = "/mnt/tank/backups"
+schedule = "0 3 * * *"
+`,
+      "home-server/backup.env": secrets,
+    });
+    const client = new Client(joinPath(first.root, "run"));
+    for (const app of ["notes", "films"]) {
+      await installApp(client, app, () => {});
+      writeFileSync(joinPath(first.root, `apps/${app}/page`), "from a backup");
+    }
+    const { status } = await client.request({
+      ...{ kind: "back-up", target: "Vault" },
+    });
+    expect(status).toBe("succeeded");
+    await first.service.stop();
+    await first.den.stop();
+
+    const second = newMachine(world);
+    renameSync(joinPath(first.root, "copies"), joinPath(second.root, "copies"));
+    mkdirSync(joinPath(second.root, "apps/films"), { recursive: true });
+    writeFileSync(joinPath(second.root, "apps/films/page"), "newer");
+    const environment = {
+      SNAKEDEN_REPO: repo,
+      SNAKEDEN_READ_TOKEN: tokens.read,
+      SNAKEDEN_KEY: key,
+      SNAKEDEN_RESTORE: "Vault",
+    };
+    expect(await second.setUp({ environment, again: true })).toBe(0);
+    const pageOf = (app: string) =>
+      readFileSync(joinPath(second.root, `apps/${app}/page`), "utf8");
+    expect(pageOf("notes")).toBe("from a backup");
+    expect(pageOf("films")).toBe("newer");
+    // Nobody has ever made a backup of this one.
+    expect(second.said.join("\n")).toContain("wait for their data: newer");
+  },
+  60_000,
+);
+
+test.skipIf(!hasSops)(
   "a machine whose den runs elsewhere asks for the command",
   async () => {
     const world = await newWorld();
@@ -576,7 +650,6 @@ test.skipIf(!hasSops)(
     });
     // The second machine, as "Add machine" and a person leave it in the repo.
     const { addKey } = await import("../../config/add-key.ts");
-    const { ageKeyOf } = await import("../age-key.ts");
     const key = await newKey();
     const copy = mkdtempSync(joinPath(world.folder, "copy-"));
     await $`git clone -q ${world.bare} ${copy}`.quiet();

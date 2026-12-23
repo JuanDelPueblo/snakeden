@@ -69,6 +69,7 @@ function aboutPool(message: string): Found | undefined {
   const say = (text: string, isUrgent = false): Found => ({
     ...{ about: "pool", name, text, isUrgent },
   });
+  const good = (text: string): Found => ({ ...say(text), isGood: true });
   switch (kind) {
     case "checksum":
       return say(`Found damaged data${on}`);
@@ -82,7 +83,7 @@ function aboutPool(message: string): Found | undefined {
     case "io_failure":
       return say("Stopped, because too many disks are gone", true);
     case "statechange":
-      if (state === "ONLINE") return say(`${disk ?? "A disk"} works again`);
+      if (state === "ONLINE") return good(`${disk ?? "A disk"} works again`);
       return state && disk
         ? say(`${disk} doesn't work any more (${state.toLowerCase()})`, true)
         : undefined;
@@ -91,7 +92,7 @@ function aboutPool(message: string): Found | undefined {
     case "resilver_start":
       return say("Began to rebuild a disk");
     case "resilver_finish":
-      return say("Finished rebuilding a disk");
+      return good("Finished rebuilding a disk");
     case "scrub_start":
       return say("Began to check all data");
     case "scrub_finish":

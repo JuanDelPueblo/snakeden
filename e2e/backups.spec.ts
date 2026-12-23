@@ -1,0 +1,182 @@
+import { expect, logIn, speakForDen, test, title } from "./app.ts";
+
+const patience = { timeout: 20_000 };
+
+test("backups are found from the storage, run now, and can be stopped", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "Both sizes share one pretend homelab.");
+  await logIn(page, "/storage");
+  await page.getByRole("link", { name: "Backups" }).click();
+  await expect(title(page, "Backups")).toBeFocused();
+
+  const usb = page.getByRole("region", { name: "USB disk of Home server" });
+  await expect(usb).toContainText("Plug it in to back up again.");
+  await expect(usb.getByRole("button", { name: /^Back up/ })).toBeDisabled();
+
+  const drive = page.getByRole("region", {
+    name: "Google Drive of Home server",
+  });
+  await expect(drive).toContainText(/Backed up \d+ hr ago/);
+  await drive.getByRole("button", { name: /^Back up/ }).click();
+  await expect(drive.getByText(/^Backing up everything to/)).toBeVisible();
+  await drive.getByRole("button", { name: /^Stop/ }).click();
+  await expect(drive.getByText("Somebody has stopped this.")).toBeVisible();
+
+  await drive.getByRole("button", { name: /^Back up/ }).click();
+  await expect(drive.getByText(/^Backed up everything to/)).toBeVisible(
+    patience,
+  );
+  await drive.getByRole("button", { name: /^More for/ }).click();
+  await page.getByRole("menuitem", { name: "Restore a sample" }).click();
+  await expect(drive.getByText(/^Restored a sample from/)).toBeVisible(
+    patience,
+  );
+});
+
+test("an app gets its data back from a backup, after a question", async ({
+  page,
+  isMobile,
+}) => {
+  const [name, id] = isMobile ? ["Grafana", "grafana"] : ["Homebox", "homebox"];
+  await logIn(page, `/apps/home-server/${id}`);
+  await page.getByRole("link", { name: "Restore data" }).click();
+  await expect(title(page, `Backups of ${name}`)).toBeFocused();
+  await expect(page.getByText("Couldn't look in USB disk")).toBeVisible();
+  const list = page.getByRole("list", { name: `Backups of ${name}` });
+
+  // One that misses something asks a second time.
+  const incomplete = list
+    .getByRole("listitem")
+    .filter({ hasText: "Some files are missing in it" });
+  await incomplete.getByRole("button", { name: "Restore" }).click();
+  const question = page.getByRole("alertdialog", { name: `Restore ${name}` });
+  await expect(question).toContainText("under Earlier states");
+  await question.getByRole("button", { name: "Restore app" }).click();
+  await page
+    .getByRole("button", { name: "Restore anyway" })
+    .click({ timeout: 20_000 });
+  const again = page.getByRole("alertdialog", { name: "this backup anyway" });
+  await expect(again).toContainText("3 files couldn't be read");
+  await again.getByRole("button", { name: "Restore anyway" }).click();
+  await expect(page.getByText(`${name} restored`).first()).toBeVisible(
+    patience,
+  );
+
+  await page.goto(`/apps/home-server/${id}`);
+  await expect(
+    page.getByText("before its data came from a backup").first(),
+  ).toBeVisible();
+});
+
+test("a single file is found in a backup and restored", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "Both sizes share one pretend homelab.");
+  await logIn(
+    page,
+    "/storage/backups/restore?machine=home-server&item=app:immich",
+  );
+  await page
+    .getByRole("list", { name: "Backups of Immich" })
+    .getByRole("link")
+    .first()
+    .click();
+  await expect(title(page, "Immich")).toBeFocused();
+  await page.getByRole("link", { name: "photos" }).click();
+  await expect(title(page, "photos")).toBeFocused();
+  await page.getByRole("link", { name: "2026" }).click();
+  await page.getByRole("button", { name: "Restore IMG_2040.jpg" }).click();
+  const question = page.getByRole("alertdialog", {
+    name: "Restore IMG_2040.jpg?",
+  });
+  await expect(question).toContainText("Nothing is replaced.");
+  await question.getByRole("button", { name: "Restore file" }).click();
+  await expect(page.getByText(/^It's in IMG_2040.jpg.restored-/)).toBeVisible(
+    patience,
+  );
+  // Back goes up one folder after the other.
+  await page.goBack();
+  await expect(title(page, "photos")).toBeVisible();
+  await page.getByRole("link", { name: "Immich" }).click();
+  await expect(title(page, "Immich")).toBeVisible();
+});
+
+test("the first place for backups needs a password that is saved", async ({
+  page,
+  isMobile,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const name = isMobile ? "Garage server" : "Cloud server";
+  await logIn(page, "/storage/backups");
+  await page.getByRole("link", { name: `Set up backups of ${name}` }).click();
+  await expect(title(page, `Set up backups of ${name}`)).toBeFocused();
+  const start = page.getByRole("button", { name: "Start backups" });
+  await expect(start).toBeHidden();
+
+  await page.getByText("Google Drive", { exact: true }).click();
+  await expect(start).toBeDisabled();
+  await page
+    .getByLabel("Sign-in from rclone")
+    .fill("[drive]\ntype = drive\ntoken = {}\n");
+  await page.getByRole("button", { name: "Copy password" }).click();
+  const repeat = page.getByLabel("Paste it from your password manager");
+  await repeat.fill("something else");
+  await expect(page.getByText("That isn't the same password.")).toBeVisible();
+  await expect(start).toBeDisabled();
+  await repeat.fill("");
+  await repeat.press("ControlOrMeta+v");
+  await expect(start).toBeEnabled();
+  await start.click();
+  await expect(page.getByText("Saving it in Git")).toBeVisible();
+
+  await expect(title(page, "Backups")).toBeVisible(patience);
+  const part = page.getByRole("region", { name, exact: true });
+  await expect(
+    part.getByRole("region", { name: /^Google Drive/ }),
+  ).toBeVisible();
+});
+
+test("a mistake in the sign-in is explained, and nothing is lost", async ({
+  page,
+}) => {
+  await logIn(page, "/storage/backups/add?machine=home-server");
+  await page.getByText("Google Drive", { exact: true }).click();
+  await page.getByLabel("Sign-in from rclone").fill("type = drive");
+  await page.getByLabel("Name").fill("Second drive");
+  // The machine has a password already.
+  await expect(page.getByText("Save this password")).toBeHidden();
+  await page.getByRole("button", { name: "Start backups" }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "This isn't what rclone shows.",
+  );
+  await page.getByRole("link", { name: "Backups" }).click();
+  await expect(
+    page.getByRole("alertdialog", { name: "Leave without setting this up?" }),
+  ).toBeVisible();
+});
+
+test("without any backups, the page says so and offers them", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/storage/backups");
+  const machine = {
+    ...{ id: "attic", name: "Attic", online: true, capabilities: ["storage"] },
+  };
+  const backups = {
+    ...{ id: "attic", machineId: "attic", hasPassword: false },
+    ...{ targets: [], items: [], pools: [], disks: [] },
+  };
+  await say("/api/events", "state", {
+    machines: [machine],
+    backups: [backups],
+  });
+  await expect(page.getByText("Nothing is backed up")).toBeVisible();
+  await page.getByRole("link", { name: "Set up backups" }).click();
+  await page.getByText("USB disk", { exact: true }).click();
+  await expect(page.getByText("Plug the disk into Attic")).toBeVisible();
+});

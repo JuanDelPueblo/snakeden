@@ -41,6 +41,15 @@ test("a program that hangs is ended together with its children", async () => {
   expect(state).toMatch(/gone|\) Z /);
 });
 
+test("a program can be ended early", async () => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const long = run(["sleep", "60"], { signal });
+  setTimeout(() => controller.abort(), 20);
+  await expect(long).rejects.toThrow("sleep was stopped.");
+  await expect(run(["true"], { signal })).rejects.toThrow("was stopped");
+});
+
 test("lines arrive one by one, also those that overwrite each other", async () => {
   const lines: string[] = [];
   await run(["printf", "one\\r50%%\\r100%%\\ntwo\\n\\nthree"], {

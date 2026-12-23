@@ -19,6 +19,7 @@ import { RecentChanges } from "@/web/components/recent-changes.tsx";
 import { Card, SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
+import { TextLink } from "@/web/components/text-link.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { formatVmSize } from "@/web/format.ts";
@@ -46,6 +47,7 @@ import { RemoveCard } from "./remove-card.tsx";
 import { MachineSummary, offlineProblem } from "./summary.tsx";
 import { SystemCard } from "./system-card.tsx";
 import { UpdatesCard } from "./updates-card.tsx";
+import { UpsCard } from "./ups-card.tsx";
 
 export default function MachineScreen() {
   const { machine: id } = useParams<{ machine: string }>();
@@ -114,6 +116,16 @@ export default function MachineScreen() {
             </ProblemNote>
           ))}
           {!isOffline && <KeyNote machine={machine} />}
+          {!isOffline &&
+            machine.failedChanges?.changes.map(({ title, problem }) => (
+              <ProblemNote
+                key={title}
+                title={`"${title}" didn't work`}
+                action={<TextLink href="/config">Look at the changes</TextLink>}
+              >
+                {problem}
+              </ProblemNote>
+            ))}
           {machine.canSetUpAgain && (
             <Card>
               <List>
@@ -153,6 +165,7 @@ export default function MachineScreen() {
             </div>
             <div className="flex min-w-0 flex-col gap-4">
               <InUse machine={machine} isRestarting={isRestarting} />
+              {machine.ups && <UpsCard ups={machine.ups} seen={seen} />}
               <Apps apps={apps?.filter(isHere)} isOffline={isOffline} />
               <RecentChanges kind="machine" id={id} />
             </div>

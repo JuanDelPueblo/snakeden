@@ -4,9 +4,13 @@ import { join } from "node:path";
 import type { LogOptions } from "./apps/types.ts";
 import { followApp, LogFeed } from "./log-feed.ts";
 import type { MachineApps } from "./machine-apps.ts";
+import type { MachineBackups } from "./machine-backups.ts";
+import type { OwnMachine } from "./own-machine.ts";
 import {
   type AppsState,
+  type BackupsState,
   type Job,
+  type OwnState,
   parseRequest,
   type RequestKind,
 } from "./protocol.ts";
@@ -22,9 +26,19 @@ export const socketIn = (runtimeFolder: string) =>
 const allowed: RequestKind[] = [
   ...(["check-apps", "deploy", "app-action"] as const),
   ...(["undo-app", "remove-app", "run-job"] as const),
+  ...(["apply-machine", "control-vm"] as const),
+  ...(["back-up", "stop-backup", "check-backups"] as const),
+  ...(["test-restore", "restore-app", "restore-files"] as const),
+  "restore-machine",
 ];
 
-export type LocalState = { apps: AppsState; jobs: Job[] };
+export type LocalState = {
+  apps: AppsState;
+  machine: OwnState;
+  /** Missing until the first look. */
+  backups?: BackupsState;
+  jobs: Job[];
+};
 
 /**
  * Answers on a socket that only root can open. Whoever is root here can do all of this anyway, also
@@ -34,9 +48,13 @@ export function startLocalServer(
   runtimeFolder: string,
   {
     apps,
+    own,
+    backups,
     requests,
   }: {
     apps: MachineApps;
+    own: Pick<OwnMachine, "current">;
+    backups: Pick<MachineBackups, "current" | "list">;
     requests: Pick<Requests, "receive" | "listen" | "list">;
   },
 ): { stop(): Promise<void> } {
@@ -69,11 +87,20 @@ export function startLocalServer(
   async function answer(request: Request): Promise<Response> {
     const { pathname, searchParams } = new URL(request.url);
     if (request.method === "GET" && pathname === "/state") {
-      const state: LocalState = { apps: apps.state(), jobs: requests.list() };
+      const state: LocalState = {
+        ...{ apps: apps.state(), machine: own.current() },
+        backups: backups.current(),
+        jobs: requests.list(),
+      };
       return Response.json(state);
     }
     if (request.method === "GET" && pathname === "/usage") {
       return Response.json(await apps.requireEngine().usage());
+    }
+    if (request.method === "GET" && pathname === "/backups") {
+      const app = searchParams.get("app") ?? "";
+      const item = { kind: "app" as const, app };
+      return Response.json(await backups.list({ kind: "list-backups", item }));
     }
     if (request.method === "GET" && pathname === "/logs") {
       return await readLogs(request, searchParams);

@@ -97,12 +97,12 @@ test("a share stays off when its folder isn't what it should be", async () => {
   const off = "The share Photos is off.";
   machine.datasets.set("tank/photos", { isMounted: false });
   expect(await problems(text)).toEqual([
-    `${off} The dataset tank/photos isn't mounted.`,
+    `${off} The folder tank/photos isn't open.`,
   ]);
   const locked = { isMounted: false, isLocked: true, keyOf: "tank/photos" };
   machine.datasets.set("tank/photos", locked);
   expect((await problems(text))[1]).toBe(
-    `${off} The dataset tank/photos is locked.`,
+    `${off} The folder tank/photos is locked.`,
   );
   machine.datasets.set("tank/photos", { isMounted: true });
   const folder = join(machine.paths.mnt, "tank/photos/all");
@@ -153,7 +153,7 @@ test("a dataset that waits for a person isn't shared as an empty folder", async 
     "tank/photos": { isMounted: false, canMount: "noauto" },
   });
   expect(await problems(`${base}${share()}`)).toEqual([
-    "The share Photos is off. The dataset tank/photos isn't mounted.",
+    "The share Photos is off. The folder tank/photos isn't open.",
   ]);
   // One that only holds others has no files of its own.
   machine.addPool("tank", {
@@ -171,7 +171,7 @@ test("a share says so when a dataset in it is missing", async () => {
   });
   const found = await problems(`${base}${share()}`);
   expect(found.at(-1)).toBe(
-    "The share Photos isn't complete. The dataset tank/photos/all/raw in it is locked, so its folder /mnt/tank/photos/all/raw is empty. Save nothing there.",
+    "The share Photos isn't complete. The folder tank/photos/all/raw in it is locked, so its folder /mnt/tank/photos/all/raw is empty. Save nothing there.",
   );
   await apply(`${base}${share()}`);
   expect(machine.file("etc/samba/shares.conf")).toContain("[Photos]");

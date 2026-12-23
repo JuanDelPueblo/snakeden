@@ -123,6 +123,12 @@ const rules = {
     read: (value) => (invitationIn(value) ? value : undefined),
     mistake: "isn't the whole command. Copy it again.",
   },
+  SNAKEDEN_RESTORE: {
+    question: "Restore from",
+    help: "Type the name of the place, or no to go on without.",
+    read: (value) => (/^no?$/i.test(value) ? "no" : value),
+    mistake: "isn't the name of a place with backups.",
+  },
   SNAKEDEN_START_EMPTY: {
     question: "Start them without data?",
     help: "Say no if you want to copy the data back first. Setup starts the other apps in any case.",

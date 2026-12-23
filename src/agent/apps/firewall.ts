@@ -16,8 +16,9 @@ export interface Firewall {
 export function createFirewall(
   run: Run,
   folder = "/etc/snakeden/firewall.d",
+  /** As in `MachineSettingsOptions.firewallChanges`. */
+  changes = new Queue(),
 ): Firewall {
-  const changes = new Queue();
   return {
     open: (app, ports) =>
       changes.run(async () => {

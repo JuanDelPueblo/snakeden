@@ -89,8 +89,17 @@ export type MachineResult = {
 };
 
 export type MachineState = {
-  shares: { name: string; path: string; problem?: string }[];
-  exports: { path: string; client: string; problem?: string }[];
+  /** Those of machine.toml that aren't there or can't be opened. */
+  missingPools: string[];
+  shares: {
+    name: string;
+    path: string;
+    users: string[];
+    isWritable: boolean;
+    /** Why nobody can use it now. */
+    problem?: string;
+  }[];
+  exports: { path: string; client: string; user: string; problem?: string }[];
   snapshots: SnapshotState[];
   ups?: UpsState;
   vms: VmState[];
@@ -130,6 +139,8 @@ export type VmState = {
   cpus: number;
   /** In MiB. */
   memory: number;
+  /** Starts with the machine. */
+  autostart: boolean;
   state: "running" | "stopped" | "missing" | "failed" | "unknown";
   problem?: string;
 };
@@ -143,6 +154,8 @@ export type News = {
   /** A sentence for people. */
   text: string;
   isUrgent: boolean;
+  /** What was wrong before with the same pool is over. */
+  isGood?: true;
 };
 
 // Inside of this folder.

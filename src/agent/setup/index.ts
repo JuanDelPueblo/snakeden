@@ -58,6 +58,7 @@ import {
 } from "./secrets.ts";
 import { apply, plan, type Say, type Step } from "./steps.ts";
 import { renewTokens } from "./renew.ts";
+import { askTarget, backupTargets, restoreStep } from "./restore.ts";
 import { readTailscale, signInToTailscale } from "./tailscale.ts";
 import type { Ask } from "./terminal.ts";
 
@@ -490,15 +491,20 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
     }
   }
 
-  // Place for backups: whatever is missing on the disk can come from there, before the apps start.
   const others = apps.filter((app) => ![proxyApp, den?.app].includes(app));
   const empty = others.filter(
     (app) =>
       keepsData(files, machine, app) &&
       !existsSync(layoutOf(root).app(app).data),
   );
+  const targets = backupTargets(files, machine);
+  const target =
+    empty.length > 0 && targets.length > 0
+      ? await askTarget(answers, targets, empty)
+      : undefined;
   let waiting: string[] = [];
-  if (empty.length > 0) {
+  if (target) waiting = empty;
+  else if (empty.length > 0) {
     const answer = await answers.need("SNAKEDEN_START_EMPTY", {
       suggestion: "no",
       before: `This machine has no data for ${empty.join(", ")}. Started now, they begin anew, without what they had before.`,
@@ -525,9 +531,17 @@ async function bringBack(options: SetupOptions, asking: Asking): Promise<Work> {
       },
     });
   }
+  // After the apps that still have their data, because what is installed already stays as it is.
+  if (target) {
+    steps.push(restoreStep(client, target, empty, () => [...failed.keys()]));
+  }
   return {
     steps,
     async finish() {
+      const reports = await Promise.all(
+        waiting.map((app) => readApp(client, app)),
+      );
+      waiting = waiting.filter((_, i) => !reports[i]?.deployed);
       say(
         den
           ? `\nThis machine is back. SnakeDen is at ${den.address}`

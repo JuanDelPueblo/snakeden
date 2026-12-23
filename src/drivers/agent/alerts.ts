@@ -1,3 +1,4 @@
+import { Problem } from "../../core/drivers.ts";
 import type {
   Alert,
   Level,
@@ -5,12 +6,15 @@ import type {
   Pool,
   Usage,
 } from "../../core/types.ts";
-import type { DiskReport, Report, ReportedApp } from "../../agent/protocol.ts";
-
-type Found = Omit<Alert, "id" | "source" | "machineId" | "since"> & {
-  key: string;
-  since?: string;
-};
+import { aboutBackups } from "./backups.ts";
+import type {
+  BackupsState,
+  DiskReport,
+  OwnState,
+  Report,
+  ReportedApp,
+} from "../../agent/protocol.ts";
+import { aboutMachine, type Found } from "./own-alerts.ts";
 
 const gigabyte = 1e9;
 const restartWaitsMs = 7 * 24 * 60 * 60 * 1000;
@@ -34,6 +38,8 @@ export function alertsOf(
   pools: Pool[],
   isCopied: boolean,
   apps?: ReportedApp[],
+  own?: OwnState,
+  backups?: BackupsState,
 ) => Alert[] {
   let before = new Map<string, { level: Level; since: string }>();
   /** The alerts that the den shows, by key. */
@@ -74,7 +80,7 @@ export function alertsOf(
     ];
   }
 
-  return (report, pools, isCopied, apps = []) => {
+  return (report, pools, isCopied, apps = [], own, backups) => {
     const now = new Date();
     const levelBefore = (key: string) => before.get(key)?.level;
     const { name } = machine;
@@ -139,6 +145,15 @@ export function alertsOf(
       });
     }
     for (const pool of pools) {
+      const key = `pool-full/${pool.name}`;
+      const level = poolSpaceLevel(pool.usage, levelBefore(key));
+      if (level) {
+        found.push({
+          ...{ key, level, isAboutStorage: true, poolId: pool.id },
+          title: `Pool ${pool.name} on ${name} is almost full`,
+          text: "Delete what you don't need there.",
+        });
+      }
       if (pool.condition === "healthy") continue;
       const isUrgent =
         pool.condition === "failed" ||
@@ -154,6 +169,8 @@ export function alertsOf(
     }
 
     found.push(...aboutApps(machine, apps));
+    if (own) found.push(...aboutMachine(machine, own, report, pools, now));
+    if (backups) found.push(...aboutBackups(machine, backups));
 
     // `since` belongs to the problem, also when it gets worse.
     const known = before;
@@ -242,6 +259,18 @@ export const copiedTitle = (name: string) =>
 export const copiedProblem = (name: string) =>
   `Nothing can be changed while two copies of ${name} are running.`;
 export const copiedAdvice = "Add the copy as a new machine, with another name.";
+/** Two machines with one key answer in turns, so nobody knows which one a change would reach. */
+export function requireSingle({
+  isCopied,
+  name,
+}: {
+  isCopied: boolean;
+  name: string;
+}): void {
+  if (isCopied) {
+    throw new Problem(`${copiedProblem(name)} ${copiedAdvice}`, 409);
+  }
+}
 
 function heatLevel(
   { temperatureC, hottestC, kind }: DiskReport,
@@ -286,4 +315,16 @@ function spaceLevel(
   };
   if (isBelow(0.05, 10, before === "critical")) return "critical";
   return isBelow(0.1, 50, before !== undefined) ? "warning" : undefined;
+}
+
+/** ZFS gets slow long before a pool is full, and can't even delete anything when it is. */
+function poolSpaceLevel(
+  { usedBytes, totalBytes }: Usage,
+  before: Level | undefined,
+): Level | undefined {
+  if (totalBytes === 0) return undefined;
+  const isAbove = (part: number, wasAbove: boolean) =>
+    usedBytes > (wasAbove ? part - 0.02 : part) * totalBytes;
+  if (isAbove(0.96, before === "critical")) return "critical";
+  return isAbove(0.9, before !== undefined) ? "warning" : undefined;
 }

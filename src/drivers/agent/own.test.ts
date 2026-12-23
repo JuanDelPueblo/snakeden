@@ -1,0 +1,182 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import type { OwnState, Report } from "../../agent/protocol.ts";
+import type { Pool } from "../../core/types.ts";
+import { alertsOf } from "./alerts.ts";
+import {
+  agentOf,
+  bootA,
+  bootB,
+  joinDen,
+  reportOf,
+  testDen,
+  type TestDen,
+  until,
+  untilState,
+} from "./fake-agent.ts";
+
+const own = (change: Partial<OwnState> = {}): OwnState => ({
+  ...{ now: new Date().toISOString(), missingPools: [], shares: [] },
+  ...{ exports: [], snapshots: [], vms: [], news: [], ...change },
+});
+const vm = (change: Partial<OwnState["vms"][number]> = {}) => ({
+  ...{ name: "dev", cpus: 2, memory: 2048, autostart: true },
+  ...{ state: "running" as const, ...change },
+});
+
+let den: TestDen;
+beforeEach(() => (den = testDen()));
+afterEach(() => den.stop());
+
+test("what a machine says about itself belongs to it, whatever it names", async () => {
+  const cloud = await joinDen(den);
+  const agent = await agentOf(den, cloud);
+  const share = {
+    ...{ path: "/mnt/a", users: ["sam"], isWritable: true },
+    name: "../home-server/Photos",
+  };
+  const state = own({ shares: [share, share], vms: [vm(), vm()] });
+  agent.send({ type: "machine", machine: state });
+  await untilState(den, ({ vms }) => vms.length > 0);
+  const { shares, vms, machines } = den.den.state.read();
+  expect(shares.map(({ id, machineId }) => [id, machineId])).toEqual([
+    ["cloud-server/share ../home-server/Photos", "cloud-server"],
+  ]);
+  expect(vms).toHaveLength(1);
+  expect(machines[0]!.capabilities).toEqual(["storage", "vms"]);
+});
+
+test("a VM is changed by the machine that has it, and asks for nothing else", async () => {
+  const cloud = await joinDen(den);
+  const agent = await agentOf(den, cloud);
+  agent.send({ type: "machine", machine: own({ vms: [vm()] }) });
+  await untilState(den, ({ vms }) => vms.length > 0);
+  const { driver } = den.den.state.find("vms", "cloud-server/dev")!;
+  const steps: string[] = [];
+  const done = driver.changeVm("cloud-server/dev", "restart", {
+    step: (title) => void steps.push(title),
+  });
+  const request = await agent.request();
+  expect(request.request).toEqual({
+    ...{ kind: "control-vm", vm: "dev", action: "restart" },
+  });
+  agent.job(request, { status: "running", step: "Shutting down dev" });
+  agent.job(request, { status: "running", step: "Starting dev" });
+  agent.job(request, { status: "succeeded" });
+  await done;
+  expect(steps).toEqual(["Shutting down", "Starting"]);
+  await expect(
+    driver.changeVm("cloud-server/other", "start", { step() {} }),
+  ).rejects.toThrow("doesn't exist");
+});
+
+test("what was said before a restart counts only until the machine speaks", async () => {
+  const cloud = await joinDen(den);
+  const first = await agentOf(den, cloud);
+  first.send({ type: "machine", machine: own({ vms: [vm()] }) });
+  await untilState(den, ({ vms }) => vms[0]?.state === "running");
+  await first.leave();
+
+  const second = await agentOf(den, cloud, { bootId: bootB });
+  await untilState(den, ({ vms }) => vms[0]?.state === "unknown");
+  await second.leave();
+  // It can also say it before its first report.
+  const third = await agentOf(den, cloud, { bootId: bootB });
+  third.send({ type: "machine", machine: own({ vms: [vm()] }) });
+  await untilState(den, ({ vms }) => vms[0]?.state === "running");
+  third.tell({ bootId: bootB });
+  await until(() => den.den.state.read().vms[0]?.state === "running");
+});
+
+const pool = (change: Partial<Pool> = {}): Pool => ({
+  ...{ id: "home/tank", machineId: "home", name: "tank" },
+  ...{ condition: "healthy", toleratesFailures: 1, disks: [], contents: [] },
+  usage: { usedBytes: 50, totalBytes: 100 },
+  ...change,
+});
+
+function alertsFor(
+  state: Partial<OwnState>,
+  {
+    pools = [pool()],
+    report = {},
+  }: { pools?: Pool[]; report?: Partial<Report> } = {},
+) {
+  const find = alertsOf("agent:home", { id: "home", name: "Home server" });
+  const machine = reportOf({ bootId: bootA, ...report });
+  return find(machine, pools, false, [], own(state));
+}
+const titles = (...given: Parameters<typeof alertsFor>) =>
+  alertsFor(...given).map(({ title }) => title);
+
+test("one alert for each reason why shares are off", () => {
+  const share = (name: string, path: string, problem?: string) => ({
+    ...{ name, path, users: [], isWritable: true, problem },
+  });
+  const locked = "The folder tank/private is locked.";
+  const shares = [
+    share("A", "/mnt/tank/private/a", locked),
+    share("B", "/mnt/tank/private/b", locked),
+    share("C", "/mnt/tank/c", "The folder /mnt/tank/c doesn't exist."),
+    share("D", "/mnt/tank/d"),
+    share("E", "/mnt/usb/e", "The pool usb isn't open."),
+  ];
+  expect(titles({ shares, missingPools: ["usb"] })).toEqual([
+    "2 shares on Home server are off",
+    "Share C on Home server is off",
+  ]);
+});
+
+test("bad news counts for a day, unless it's over or known already", () => {
+  const news = (
+    name: string,
+    minutes: number,
+    more: Partial<OwnState["news"][number]> = {},
+  ) => ({
+    ...{ at: new Date(Date.now() - minutes * 60_000).toISOString(), name },
+    ...{ about: "pool" as const, text: "sdb was taken out", isUrgent: true },
+    ...more,
+  });
+  const good = {
+    text: "sdb works again",
+    isUrgent: false,
+    isGood: true,
+  } as const;
+  const text = "Failed its own test";
+  expect(alertsFor({ news: [news("tank", 5)] })).toMatchObject([
+    {
+      level: "critical",
+      poolId: "home/tank",
+      title: "Pool tank on Home server: sdb was taken out",
+    },
+  ]);
+  expect(titles({ news: [news("tank", 25 * 60)] })).toEqual([]);
+  expect(titles({ news: [news("tank", 1, good), news("tank", 5)] })).toEqual(
+    [],
+  );
+  expect(
+    titles({ news: [news("tank", 1), news("tank", 5, good)] }),
+  ).toHaveLength(1);
+  const degraded = pool({ condition: "degraded", problem: "Disk sdb is gone" });
+  expect(titles({ news: [news("tank", 5)] }, { pools: [degraded] })).toEqual([
+    "Disk sdb is gone",
+  ]);
+  expect(titles({ news: [news("sda", 5, { about: "disk", text })] })).toEqual([
+    "Disk sda in Home server failed its own test",
+  ]);
+});
+
+test("a pool says early that it gets full, and doesn't change its mind at once", () => {
+  const find = alertsOf("agent:home", { id: "home", name: "Home server" });
+  const levelAt = (usedBytes: number) =>
+    find(
+      reportOf(),
+      [pool({ usage: { usedBytes, totalBytes: 100 } })],
+      false,
+      [],
+      own(),
+    )[0]?.level;
+  expect([89, 91, 89, 97, 95, 93, 87].map(levelAt)).toEqual([
+    ...[undefined, "warning", "warning", "critical", "critical"],
+    ...["warning", undefined],
+  ] as never);
+});
