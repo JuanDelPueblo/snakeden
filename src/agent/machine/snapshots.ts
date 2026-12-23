@@ -175,7 +175,8 @@ const placeOf = (name: string) =>
 
 export function snapshotStates(
   entries: Entry[],
-  datasets: Dataset[],
+  /** Undefined when ZFS doesn't answer. */
+  datasets: Dataset[] | undefined,
   memory: Memory,
   now: Date,
 ): SnapshotState[] {
@@ -183,7 +184,7 @@ export function snapshotStates(
     const { dataset, schedule, keep } = entry;
     const last = memory.task(keyOf(entry));
     const next = nextAfter(entry, now)?.toISOString();
-    const isThere = datasets.some(({ name }) => name === dataset);
+    const isThere = datasets?.some(({ name }) => name === dataset) ?? true;
     const problem = isThere ? last?.problem : `${dataset} isn't there.`;
     return {
       dataset,

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { Machine } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
 import { networkOf } from "./addresses.ts";
-import { type Dataset, datasetOf, problemOf } from "./datasets.ts";
+import { type Dataset, datasetOf } from "./datasets.ts";
 import {
   header,
   isAsWanted,
@@ -21,10 +21,11 @@ import type { Findings } from "./types.ts";
 export function exportsFile(
   { exports, users, groups }: Pick<Machine, "exports" | "users" | "groups">,
   datasets: Dataset[],
-  paths: Pick<Paths, "mnt">,
+  /** Folders that can't be used now. */
+  broken: ReadonlyMap<string, string>,
 ): string {
   const lines = exports
-    .filter(({ path }) => !problemOf(path, datasets, paths))
+    .filter(({ path }) => !broken.has(path))
     .flatMap(({ path, client, user }) => {
       const account = users.find(({ name }) => name === user);
       const group = groups.find(({ name }) => name === account?.groups[0]);
@@ -47,6 +48,7 @@ export function exportsFile(
 export async function lookAtExports(
   machine: Machine,
   datasets: Dataset[],
+  broken: ReadonlyMap<string, string>,
   run: Run,
   memory: Memory,
   paths: Paths,
@@ -60,7 +62,7 @@ export async function lookAtExports(
     return found;
   }
   for (const { path } of exports) {
-    const problem = problemOf(path, datasets, paths);
+    const problem = broken.get(path);
     if (problem)
       found.problems.push(`The export of ${path} is off. ${problem}`);
   }
@@ -73,7 +75,7 @@ export async function lookAtExports(
 
   const service = new Service(run, ["nfs-server.service"], "NFS");
   const isWanted = exports.length > 0;
-  const content = isWanted ? exportsFile(machine, datasets, paths) : undefined;
+  const content = isWanted ? exportsFile(machine, datasets, broken) : undefined;
   const wanted = { path: file, content: content ?? "", mode: 0o644 };
   const put = (text: string | undefined) =>
     text === undefined

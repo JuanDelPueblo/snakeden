@@ -37,7 +37,7 @@ type FakeSnapshot = {
 
 /** The programs that change nothing. A kill in one of them leaves nothing behind. */
 const readers =
-  /^(getent|upsc|journalctl|testparm|ip|systemctl show|zfs (list|get)|zpool (get|status|import)|nft --check|pdbedit --list|nmcli --terse)/;
+  /^(realpath|getent|upsc|journalctl|testparm|ip|systemctl show|zfs (list|get)|zpool (get|status|import)|nft --check|pdbedit --list|nmcli --terse)/;
 
 /** A machine whose programs exist only in memory. Its files are in a folder. */
 export class TestMachine {
@@ -228,6 +228,11 @@ export class TestMachine {
         );
         return found.length > 0 ? good(`${found.join("\n")}\n`) : bad("", 2);
       }
+      case "realpath": {
+        const { exitCode, stdout, stderr } = Bun.spawnSync([program, ...rest]);
+        const [out, error] = [stdout.toString(), stderr.toString()];
+        return { code: exitCode ?? 1, out, error };
+      }
       case "groupadd":
         if (this.groups.some((row) => row.startsWith(`${last}:`))) {
           return bad(`groupadd: group '${last}' already exists`, 9);
@@ -378,6 +383,8 @@ export class TestMachine {
       );
     }
     for (const unit of units) {
+      // This one does its work and ends.
+      if (unit === "nut-driver-enumerator.service") continue;
       if (action === "enable")
         this.units.set(unit, { runs: true, starts: true });
       else if (action === "disable")

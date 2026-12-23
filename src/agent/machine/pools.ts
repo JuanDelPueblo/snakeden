@@ -20,12 +20,16 @@ export async function lookAtPools(
   datasets: Dataset[],
   run: Run,
   paths: Paths,
+  /** Also looks on all disks for pools that aren't open, which wakes them up. */
+  isThorough: boolean,
 ): Promise<Findings> {
   const found: Findings = { changes: [], problems: [] };
   if (pools.length === 0) return found;
   const properties = await readProperties(run);
-  const missing = pools.filter((pool) => !properties.has(pool));
-  if (missing.length > 0) {
+  const missing = pools.filter(
+    (pool) => !datasets.some(({ name }) => name === pool),
+  );
+  if (missing.length > 0 && isThorough) {
     // It only reads what is written on the disks about pools.
     const closed = await ask(run, ["zpool", "import"], { timeoutMs: 120_000 });
     found.problems.push(...missing.map((pool) => missingText(pool, closed)));

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TestMachine } from "./test-machine.ts";
@@ -245,6 +245,35 @@ test("a pool that is missing turns its shares off, and they come back with it", 
   expect(machine.loaded["etc/exports.d/snakeden.exports"]).toContain(
     "/mnt/tank/projects",
   );
+});
+
+test("a ZFS that doesn't answer turns nothing off", async () => {
+  using log = spyOn(console, "error").mockImplementation(() => {});
+  await applyAll();
+  const before = outcome(machine);
+  const slow = machine.settings({
+    run: async (command, options) => {
+      if (command[0] !== "zfs") return await machine.run(command, options);
+      throw new Error("zfs took longer than 30 seconds.");
+    },
+  });
+  nothingFailed(await slow.repair());
+  expect(outcome(machine)).toEqual(before);
+  const text = "ZFS doesn't answer, so nothing on its pools can change now.";
+  const { changes, problems } = await slow.look();
+  expect([changes, problems]).toEqual([[], [{ topic: "pools", text }]]);
+  expect((await slow.state()).shares[0]?.problem).toBe(text);
+  expect((await slow.recover()).failed[0]?.problem).toBe(text);
+  // The same when only one folder hangs.
+  const hanging = machine.settings({
+    run: async (command, options) => {
+      if (command[0] !== "realpath") return await machine.run(command, options);
+      throw new Error("realpath took longer than 20 seconds.");
+    },
+  });
+  nothingFailed(await hanging.repair());
+  expect(outcome(machine)).toEqual(before);
+  expect(log).toHaveBeenCalled();
 });
 
 test("after the system went back, only what was agreed to before is put back", async () => {

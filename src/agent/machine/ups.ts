@@ -19,13 +19,15 @@ import type { Findings, UpsState } from "./types.ts";
 
 /** The parts of NUT in the packages for AlmaLinux: drivers, what they say, and who acts on it. */
 const units = [
-  "nut-driver-enumerator.service",
   "nut-driver-enumerator.path",
   "nut-driver.target",
   "nut-server.service",
   "nut-monitor.service",
   "nut.target",
 ];
+
+/** Makes a service for each UPS in ups.conf. */
+const enumerator = "nut-driver-enumerator.service";
 
 export type UpsPrograms = {
   /** Finds almost every UPS with a USB cable. */
@@ -114,7 +116,8 @@ export async function lookAtUps(
     isOurs(readOptional(join(folder, name)) ?? ""),
   );
   if (!ups && !wasOurs) return found;
-  const service = new Service(run, units, "the UPS");
+  const service = new Service(run, units, "the UPS", [enumerator]);
+  const enumerate = new Service(run, [enumerator], "the UPS");
 
   if (!ups) {
     found.changes.push({
@@ -128,6 +131,8 @@ export async function lookAtUps(
           if (before === undefined) removeFile(path);
           else putFile({ path, content: before, mode: 0o640 });
         }
+        // There is none any more, so its service goes away.
+        await enumerate.restart();
       },
     });
     return found;
@@ -175,6 +180,7 @@ export async function lookAtUps(
         memory.update({ upsPassword: password });
         filesWith(password).forEach(putFile);
         await service.turnOn();
+        await enumerate.restart();
         // It takes the drivers and all others along. They read their files only at their start.
         await new Service(run, ["nut.target"], "the UPS").restart();
       }),

@@ -1,7 +1,8 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { isMissing } from "../disks.ts";
 import type { Run } from "../run.ts";
 import type { Paths } from "./files.ts";
-import { ask, lines } from "./programs.ts";
+import { lines } from "./programs.ts";
+import { MachineProblem } from "./types.ts";
 
 export type Dataset = {
   name: string;
@@ -20,9 +21,26 @@ export const datasetsCommand = [
   "name,type,mountpoint,mounted,canmount,keystatus,encryptionroot",
 ];
 
+const silent = "ZFS doesn't answer, so nothing on its pools can change now.";
+
+/**
+ * Throws when ZFS doesn't answer. To take that for a machine without pools would mean to turn off all
+ * shares because of one slow disk.
+ */
 export async function readDatasets(run: Run): Promise<Dataset[]> {
-  const out = await ask(run, datasetsCommand, { timeoutMs: 30_000 });
-  return lines(out).map((line) => {
+  const reply = await run(datasetsCommand, { timeoutMs: 30_000 }).catch(
+    (error: unknown) => {
+      if (isMissing(error)) return { code: 0, out: "", error: "" };
+      console.error("Couldn't read the datasets:", error);
+      throw new MachineProblem(silent);
+    },
+  );
+  // Without its module, there really are no pools.
+  if (reply.code !== 0 && !/modules? .*(load|insert)/i.test(reply.error)) {
+    console.error("Couldn't read the datasets:", reply.error);
+    throw new MachineProblem(silent);
+  }
+  return lines(reply.out).map((line) => {
     const [name = "", type, place = "", mounted, canMount, key, root] =
       line.split("\t");
     return {
@@ -37,36 +55,64 @@ export async function readDatasets(run: Run): Promise<Dataset[]> {
   });
 }
 
-/**
- * Why a folder of machine.toml can't be used now, or undefined when all is well. A dataset that isn't
- * mounted leaves an empty folder in its place, and whatever is written there is hidden later.
- */
-export function problemOf(
-  path: string,
+/** The folders of machine.toml that can't be used now, with the reason. */
+export async function brokenFolders(
+  folders: string[],
   datasets: Dataset[],
+  run: Run,
   paths: Pick<Paths, "mnt">,
-): string | undefined {
+): Promise<Map<string, string>> {
+  const found = await Promise.all(
+    [...new Set(folders)].map(async (path) => {
+      const problem =
+        problemOf(path, datasets) ?? (await lookInside(path, run, paths));
+      return problem ? [[path, problem] as const] : [];
+    }),
+  );
+  return new Map(found.flat());
+}
+
+/**
+ * Why a folder can't be used, as far as its dataset tells. One that isn't mounted leaves an empty folder
+ * in its place, and whatever is written there is hidden later.
+ */
+function problemOf(path: string, datasets: Dataset[]): string | undefined {
   const pool = path.split("/")[2]!;
   const home = datasetOf(path, datasets);
   if (!home || !datasets.some(({ name }) => name === pool)) {
     return `The pool ${pool} isn't open.`;
   }
-  if (!home.isMounted) {
-    return home.isLocked
-      ? `The dataset ${home.name} is locked.`
-      : `The dataset ${home.name} isn't mounted.`;
-  }
-  const place = join(path, paths);
-  if (!existsSync(place)) return `The folder ${path} doesn't exist.`;
-  if (!statSync(place).isDirectory()) return `${path} isn't a folder.`;
-  // /mnt itself can be a link.
-  if (realpathSync(place) !== realpathSync(paths.mnt) + path.slice(4)) {
-    return `The folder ${path} is a link to another one. Name the real one.`;
-  }
-  return undefined;
+  if (home.isMounted) return undefined;
+  return home.isLocked
+    ? `The dataset ${home.name} is locked.`
+    : `The dataset ${home.name} isn't mounted.`;
 }
 
-const join = (path: string, { mnt }: Pick<Paths, "mnt">) => mnt + path.slice(4);
+/** In a process of its own, because a pool without its disks can stop whoever asks for good. */
+async function lookInside(
+  path: string,
+  run: Run,
+  { mnt }: Pick<Paths, "mnt">,
+): Promise<string | undefined> {
+  const place = mnt + path.slice("/mnt".length);
+  const command = ["realpath", "--canonicalize-existing", "--"];
+  const { out, error } = await run([...command, mnt, `${place}/.`], {
+    timeoutMs: 20_000,
+  }).catch((reason: unknown) => {
+    console.error(`Couldn't look at ${path}:`, reason);
+    throw new MachineProblem(silent);
+  });
+  // /mnt itself can be a link.
+  const [base, real] = lines(out);
+  if (real === undefined) {
+    return error.includes("Not a directory")
+      ? `${path} isn't a folder.`
+      : `The folder ${path} doesn't exist.`;
+  }
+  return real === `${base}${path.slice("/mnt".length)}`
+    ? undefined
+    : `The folder ${path} is a link to another one. Name the real one.`;
+}
 
 /** The dataset that a folder belongs to. */
 export function datasetOf(

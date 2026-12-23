@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type Machine, sharePasswordName } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
 import { networkOf } from "./addresses.ts";
-import { type Dataset, datasetOf, problemOf } from "./datasets.ts";
+import { type Dataset, datasetOf } from "./datasets.ts";
 import {
   header,
   isAsWanted,
@@ -37,7 +37,8 @@ export function clientsOf(
 export function sharesFile(
   machine: Pick<Machine, "shares" | "network" | "snapshots">,
   datasets: Dataset[],
-  paths: Pick<Paths, "mnt">,
+  /** Folders that can't be used now. */
+  broken: ReadonlyMap<string, string>,
 ): string {
   const common = section("global", {
     "server min protocol": "SMB3_00",
@@ -49,7 +50,7 @@ export function sharesFile(
   });
   const shares = machine.shares
     // One without its dataset would show an empty folder, and hide what is written there.
-    .filter(({ path }) => !problemOf(path, datasets, paths))
+    .filter(({ path }) => !broken.has(path))
     .map((share) => {
       const home = datasetOf(share.path, datasets)!.name;
       const hasSnapshots = machine.snapshots.some(
@@ -101,6 +102,7 @@ export async function lookAtShares(
   machine: Machine,
   secrets: Record<string, string>,
   datasets: Dataset[],
+  broken: ReadonlyMap<string, string>,
   run: Run,
   memory: Memory,
   paths: Paths,
@@ -118,7 +120,7 @@ export async function lookAtShares(
   }
 
   for (const { name, path } of machine.shares) {
-    const problem = problemOf(path, datasets, paths);
+    const problem = broken.get(path);
     if (problem) found.problems.push(`The share ${name} is off. ${problem}`);
   }
   const main = join(paths.etc, "samba/smb.conf");
@@ -143,7 +145,7 @@ export async function lookAtShares(
   found.changes.push(...passwords.changes);
 
   const service = new Service(run, ["smb.service"], "file sharing");
-  const content = sharesFile(machine, datasets, paths);
+  const content = sharesFile(machine, datasets, broken);
   const wanted = { path: file, content, mode: 0o644 };
   const isWanted = machine.shares.length > 0;
   if (!isAsWanted(wanted) || memory.isUnfinished("shares")) {

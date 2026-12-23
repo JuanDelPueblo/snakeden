@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Machine } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
@@ -27,6 +27,9 @@ const ownDisk = "16MiB";
 /** Tells the VMs of machine.toml from those that a person has made. */
 const mark = "user.snakeden";
 
+/** The folder of a disk that is a file on a pool. */
+export const diskFolders = (vms: Vm[]) =>
+  vms.flatMap(({ disk }) => (disk.startsWith("/mnt/") ? [dirname(disk)] : []));
 const pathOf = ({ disk }: Pick<Vm, "disk">) =>
   disk.startsWith("/") ? disk : `/dev/zvol/${disk}`;
 /** Where that is on this machine, which is somewhere else in a test. */
@@ -72,6 +75,8 @@ export async function lookAtVms(
   /** VMs that somebody has agreed to before. Without any, Incus isn't woken up. */
   agreed: Vm[],
   datasets: Dataset[],
+  /** Folders that can't be used now. */
+  broken: ReadonlyMap<string, string>,
   run: Run,
   memory: Memory,
   paths: Paths,
@@ -92,7 +97,7 @@ export async function lookAtVms(
       );
       continue;
     }
-    const { clone, problem } = await lookAtDisk(vm, datasets, run, paths);
+    const { clone, problem } = await lookAtDisk(vm, datasets, broken, run);
     if (problem) {
       found.problems.push(`The VM ${vm.name} can't start. ${problem}`);
       continue;
@@ -153,13 +158,12 @@ type Clone = { from: string; to: string };
 async function lookAtDisk(
   { name, disk, from }: Vm,
   datasets: Dataset[],
+  broken: ReadonlyMap<string, string>,
   run: Run,
-  paths: Paths,
 ): Promise<{ clone?: Clone; problem?: string }> {
   if (disk.startsWith("/")) {
-    return existsSync(join(paths.mnt, disk.replace(/^\/mnt\//, "")))
-      ? {}
-      : { problem: `Its disk ${disk} doesn't exist.` };
+    const problem = broken.get(dirname(disk));
+    return problem ? { problem } : {};
   }
   const volume = datasets.find((dataset) => dataset.name === disk);
   if (volume?.isLocked) return { problem: `Its disk ${disk} is locked.` };

@@ -52,6 +52,8 @@ export class Service {
     private readonly units: string[],
     /** For people, such as "file sharing". */
     private readonly name: string,
+    /** Units that do something once and end. They start with the others, but never run for long. */
+    private readonly once: string[] = [],
   ) {}
 
   /** Everything runs, and starts with the machine. */
@@ -60,15 +62,15 @@ export class Service {
 
   async turnOn(): Promise<void> {
     if (await this.isOn()) return;
-    await this.call("start", "enable", "--now");
+    await this.call("start", ["enable", "--now"], this.all);
   }
   async turnOff(): Promise<void> {
     if (await this.isOff()) return;
-    await this.call("stop", "disable", "--now");
+    await this.call("stop", ["disable", "--now"], this.all);
   }
   /** Reads its files again, without letting go of anybody. */
-  reload = () => this.call("reload", "reload");
-  restart = () => this.call("restart", "restart");
+  reload = () => this.call("reload", ["reload"]);
+  restart = () => this.call("restart", ["restart"]);
 
   private states(): Promise<("both" | "one" | "none")[]> {
     const command = ["systemctl", "show"];
@@ -85,10 +87,18 @@ export class Service {
     );
   }
 
-  private async call(verb: string, ...command: string[]): Promise<void> {
+  private get all() {
+    return [...this.once, ...this.units];
+  }
+
+  private async call(
+    verb: string,
+    command: string[],
+    units = this.units,
+  ): Promise<void> {
     await must(
       this.run,
-      ["systemctl", ...command, ...this.units],
+      ["systemctl", ...command, ...units],
       `Couldn't ${verb} ${this.name}.`,
       { timeoutMs: 3 * 60_000 },
     );

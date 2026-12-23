@@ -10,7 +10,7 @@ import { Queue } from "../apps/queue.ts";
 import { type Run, run as runProgram } from "../run.ts";
 import type { Step } from "../system.ts";
 import { lookAtAccounts } from "./accounts.ts";
-import { problemOf, readDatasets } from "./datasets.ts";
+import { brokenFolders, readDatasets } from "./datasets.ts";
 import { lookAtExports } from "./exports.ts";
 import { type Paths, systemPaths } from "./files.ts";
 import { Memory } from "./memory.ts";
@@ -40,10 +40,19 @@ import {
   type UpsState,
 } from "./types.ts";
 import { lookAtUps, readUps } from "./ups.ts";
-import { controlVm, lookAtVms, readVms, recoverVms } from "./vms.ts";
+import {
+  controlVm,
+  diskFolders,
+  lookAtVms,
+  readVms,
+  recoverVms,
+} from "./vms.ts";
 
 const mostNews = 100;
 const roundMs = 60_000;
+/** How many rounds lie between two looks at everything. */
+const roundsToRepair = 5;
+const scrubPauseMs = 60 * 60_000;
 
 export type MachineSettingsOptions = NetworkOptions & {
   /** machine.toml as it is in Git now, and what secrets.env next to it holds. */
@@ -72,6 +81,7 @@ export function createMachineSettings(
   let onBatterySince: string | undefined;
   /** What `repair` couldn't do. It isn't tried again until something else differs. */
   let given: string | undefined;
+  let scrubsLookedAt = -Infinity;
 
   /** Undefined when nobody has agreed to anything yet. */
   function agreedMachine(): Machine | undefined {
@@ -79,9 +89,22 @@ export function createMachineSettings(
     return toml === undefined ? undefined : readMachine(toml, () => {});
   }
 
+  /** The datasets, and what machine.toml names on them that can't be used now. */
+  async function readStorage(machine: Machine) {
+    const { pools, shares, exports, vms } = machine;
+    const datasets = pools.length > 0 ? await readDatasets(run) : [];
+    const folders = [
+      ...[...shares, ...exports].map(({ path }) => path),
+      ...diskFolders(vms),
+    ];
+    const broken = await brokenFolders(folders, datasets, run, paths);
+    return { datasets, broken };
+  }
+
   async function plan(
     toml: string,
     secrets: Record<string, string>,
+    isThorough = true,
   ): Promise<Plan> {
     const mistakes: Mistake[] = [];
     const machine = readMachine(toml, reportTo(mistakes, "machine.toml"));
@@ -91,20 +114,39 @@ export function createMachineSettings(
       );
     }
     const agreed = agreedMachine();
-    const datasets = machine.pools.length > 0 ? await readDatasets(run) : [];
+    const storage = readStorage(machine);
+    // Each topic that needs it says so when it fails, and the others go on.
+    storage.catch(() => {});
     const looks: Record<Topic, () => Findings | Promise<Findings>> = {
       accounts: () => lookAtAccounts(machine, run),
-      pools: () => lookAtPools(machine, datasets, run, paths),
-      snapshots: () =>
-        lookAtSnapshots(machine.snapshots, agreed?.snapshots ?? [], datasets),
-      shares: () =>
-        lookAtShares(machine, secrets, datasets, run, memory, paths),
-      exports: () => lookAtExports(machine, datasets, run, memory, paths),
+      pools: async () => {
+        const { datasets } = await storage;
+        return await lookAtPools(machine, datasets, run, paths, isThorough);
+      },
+      snapshots: async () => {
+        const { datasets } = await storage;
+        const before = agreed?.snapshots ?? [];
+        return lookAtSnapshots(machine.snapshots, before, datasets);
+      },
+      shares: async () => {
+        const { datasets, broken } = await storage;
+        const where = [datasets, broken, run, memory, paths] as const;
+        return await lookAtShares(machine, secrets, ...where);
+      },
+      exports: async () => {
+        const { datasets, broken } = await storage;
+        return await lookAtExports(
+          ...([machine, datasets, broken, run, memory, paths] as const),
+        );
+      },
       ports: () => lookAtPorts(machine, run, memory, paths),
       ups: () => lookAtUps(machine, run, memory, paths),
       network: () => lookAtNetwork(machine, run, memory, paths, options),
-      vms: () =>
-        lookAtVms(machine, agreed?.vms ?? [], datasets, run, memory, paths),
+      vms: async () => {
+        const { datasets, broken } = await storage;
+        const where = [datasets, broken, run, memory, paths] as const;
+        return await lookAtVms(machine, agreed?.vms ?? [], ...where);
+      },
     };
     const found = await Promise.all(
       topics.map(async (topic) => {
@@ -133,9 +175,15 @@ export function createMachineSettings(
       id: createHash("sha256").update(JSON.stringify(exact)).digest("hex"),
       toml,
       steps,
-      problems: found.flatMap(({ topic, problems }) =>
-        problems.map((text) => ({ topic, text })),
-      ),
+      problems: found
+        .flatMap(({ topic, problems }) =>
+          problems.map((text) => ({ topic, text })),
+        )
+        // When ZFS doesn't answer, several topics say so.
+        .filter(
+          ({ text }, index, all) =>
+            all.findIndex((one) => one.text === text) === index,
+        ),
     };
   }
 
@@ -168,7 +216,7 @@ export function createMachineSettings(
     const toml = memory.agreed();
     if (toml === undefined) return nothing;
     // What needs a secret also needs a person, so none is asked for here.
-    const { id, steps } = await plan(toml, {});
+    const { id, steps } = await plan(toml, {}, false);
     const own = steps.filter(({ planned }) => !planned.needsPerson);
     if (own.length === 0 || id === given) return nothing;
     const result = await make(own, step);
@@ -180,7 +228,9 @@ export function createMachineSettings(
     const machine = agreedMachine();
     if (machine) {
       await takeSnapshots(machine.snapshots, run, memory, now);
-      if (machine.pools.length > 0) {
+      const time = now().getTime();
+      if (machine.pools.length > 0 && time - scrubsLookedAt >= scrubPauseMs) {
+        scrubsLookedAt = time;
         await startScrubs(machine, run, memory, now());
       }
     }
@@ -201,15 +251,19 @@ export function createMachineSettings(
   async function state(): Promise<MachineState> {
     const machine = agreedMachine();
     if (!machine) return { ...emptyState, news };
-    const datasets = machine.pools.length > 0 ? await readDatasets(run) : [];
-    const withProblem = (path: string) => {
-      const problem = problemOf(path, datasets, paths);
-      return problem ? { problem } : {};
-    };
-    const [ups, vms] = await Promise.all([
+    const [storage, ups, vms] = await Promise.all([
+      readStorage(machine).catch((error: unknown) => {
+        if (!(error instanceof MachineProblem)) throw error;
+        return error.message;
+      }),
       machine.ups && readUpsState(),
       readVms(machine.vms, paths),
     ]);
+    const withProblem = (path: string) => {
+      const problem =
+        typeof storage === "string" ? storage : storage.broken.get(path);
+      return problem ? { problem } : {};
+    };
     return {
       shares: machine.shares.map(({ name, path }) => ({
         ...{ name, path },
@@ -219,7 +273,12 @@ export function createMachineSettings(
         ...{ path, client },
         ...withProblem(path),
       })),
-      snapshots: snapshotStates(machine.snapshots, datasets, memory, now()),
+      snapshots: snapshotStates(
+        machine.snapshots,
+        typeof storage === "string" ? undefined : storage.datasets,
+        memory,
+        now(),
+      ),
       ...(ups && { ups }),
       vms,
       news,
@@ -256,12 +315,18 @@ export function createMachineSettings(
         const failed: MachineResult["failed"] = [];
         let opened: string[] = [];
         if (machine && machine.pools.length > 0) {
-          const datasets = await readDatasets(run);
-          const result = await unlockAll(machine, datasets, run, paths);
-          opened = result.opened;
-          for (const { name, problem } of result.failed) {
-            const title = `Unlock the dataset ${name}`;
-            failed.push({ topic: "pools", title, problem });
+          try {
+            const datasets = await readDatasets(run);
+            const result = await unlockAll(machine, datasets, run, paths);
+            opened = result.opened;
+            for (const { name, problem } of result.failed) {
+              const title = `Unlock the dataset ${name}`;
+              failed.push({ topic: "pools", title, problem });
+            }
+          } catch (error) {
+            if (!(error instanceof MachineProblem)) throw error;
+            const problem = error.message;
+            failed.push({ topic: "pools", title: "Unlock datasets", problem });
           }
         }
         const vms = await recoverVms(machine?.vms ?? [], opened, memory, paths);
@@ -284,10 +349,12 @@ export function createMachineSettings(
 
     async watch(tell, signal) {
       let told = "";
-      while (!signal.aborted) {
+      for (let round = 0; !signal.aborted; round++) {
         try {
           await changes.run(tend);
-          await changes.run(() => repair(quiet));
+          if (round % roundsToRepair === 0) {
+            await changes.run(() => repair(quiet));
+          }
           const found = await state();
           const text = JSON.stringify(found);
           if (text !== told && !signal.aborted) tell(found);
