@@ -10,12 +10,12 @@ import {
 } from "../../agent/protocol.ts";
 import { releaseText, verifyText } from "../../agent/seal.ts";
 
-/** Finds the program that a helper can replace itself with. */
+/** Finds the program that an agent can replace itself with. */
 export type FindRelease = (
-  helper: Pick<Report, "helperVersion" | "architecture">,
+  agent: Pick<Report, "agentVersion" | "architecture">,
 ) => SignedRelease | undefined;
 
-/** Leaves out programs without a valid signature, because a helper refuses those. */
+/** Leaves out programs without a valid signature, because an agent refuses those. */
 export function readReleases(
   folder: string,
   releaseKey: string | undefined,
@@ -35,14 +35,14 @@ export function readReleases(
       }
     } catch (error) {
       logError(
-        `The description of the helper for ${architecture} is broken`,
+        `The description of the agent for ${architecture} is broken`,
         error,
       );
     }
   }
-  return ({ helperVersion, architecture }) => {
+  return ({ agentVersion, architecture }) => {
     const found = signed.get(architecture);
-    return found && found.release.version > helperVersion ? found : undefined;
+    return found && found.release.version > agentVersion ? found : undefined;
   };
 }
 
@@ -55,7 +55,7 @@ function readPrograms(folder: string): Record<string, unknown> {
   } catch (error) {
     // The development server has no programs.
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      logError("The list of helpers is broken", error);
+      logError("The list of agents is broken", error);
     }
     return {};
   }

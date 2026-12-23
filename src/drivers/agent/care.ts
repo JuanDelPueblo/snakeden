@@ -1,33 +1,25 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import type { AppsHost } from "../../core/apps-host.ts";
 import { restartedWithout } from "../../core/change-words.ts";
 import type { Den } from "../../core/den.ts";
 import { PartlyDone, Problem, type Progress } from "../../core/drivers.ts";
 import { hideInLog, logError } from "../../core/log.ts";
+import { isUp, type MachineCare } from "../../core/machine-care.ts";
 import {
-  type Invitation,
-  isUp,
-  type MachineCare,
-} from "../../core/machine-care.ts";
-import {
-  type MachineConfig,
+  type MachineEntry,
   machineIdOf,
   type MachineList,
 } from "../../core/machine-list.ts";
-import {
-  type DenMessage,
-  type Job,
-  parseKomodoAccess,
-  type Report,
-  type Request,
-  type RequestKind,
+import type {
+  Job,
+  Report,
+  Request,
+  RequestKind,
 } from "../../agent/protocol.ts";
 import { hashOf, type KeyPair } from "../../agent/seal.ts";
 import type { Doorman } from "./door.ts";
 import { copiedAdvice } from "./alerts.ts";
-import { copiedProblem, helperDriver } from "./driver.ts";
-import { keepKomodoEqual } from "./komodo-updates.ts";
-import { type Followed, type Line, Link } from "./link.ts";
+import { copiedProblem, agentDriver } from "./driver.ts";
+import { type Followed, Link } from "./link.ts";
 import type { Pace } from "./pace.ts";
 import type { FindRelease } from "./releases.ts";
 import type { MachineStore, Refusal, Restarting } from "./store.ts";
@@ -37,7 +29,6 @@ const invitationMs = 30 * minute;
 /** The clock of the den may be corrected by this much while a command waits. */
 const correctionMs = 5 * minute;
 const longestName = 60;
-const noAppsHost = "SnakeDen isn't connected to Komodo. Set that up first.";
 
 export type CareOptions = {
   store: MachineStore;
@@ -46,8 +37,6 @@ export type CareOptions = {
   /** Where machines reach the den, without a path. */
   origin: string;
   machines: MachineList;
-  /** Missing when machines that join can't run apps. */
-  appsHost?: AppsHost;
   findRelease: FindRelease;
   /** Names this run of the machine that the den is on. */
   ownBootId?: string;
@@ -67,30 +56,29 @@ const refusals: Record<Refusal, string> = {
 /** What a job that another den began is called. Requests without an entry end soon. */
 const jobs: Partial<Record<RequestKind, { title: string; timeoutMs: number }>> =
   {
-    "install-updates": { title: "Install updates on", timeoutMs: 45 * minute },
+    "install-update": {
+      title: "Install the update on",
+      timeoutMs: 45 * minute,
+    },
     "go-back": {
       title: "Go back to the previous system on",
       timeoutMs: 15 * minute,
     },
-    "update-helper": {
+    "update-agent": {
       title: "Update SnakeDen's program on",
       timeoutMs: 10 * minute,
     },
-    "update-periphery": { title: "Update Komodo on", timeoutMs: 30 * minute },
   };
 
-export function helperCare(options: CareOptions): {
+export function agentCare(options: CareOptions): {
   care: MachineCare;
   doorman: Doorman;
-  updatesKomodo: (machineId: string) => boolean;
 } {
-  const { store, machines, appsHost, findRelease, pace, now } = options;
+  const { store, machines, findRelease, pace, now } = options;
   type Kept = { link: Link; takeOut: () => void };
   const kept = new Map<string, Kept>();
-  /** The machines that are being taken out. One that is there twice is taken out in two ways. */
-  const leaving: string[] = [];
-  /** What prepares a place for the apps of a machine now. It never rejects. */
-  const preparing = new Map<string, Promise<void>>();
+  /** The machines that are being taken out. */
+  const leaving = new Set<string>();
   /** Ends the changes on a machine when it's expelled. */
   const endings = new Map<string, PromiseWithResolvers<never>>();
   let started: { den: Den; signal: AbortSignal } | undefined;
@@ -100,48 +88,17 @@ export function helperCare(options: CareOptions): {
     return started;
   };
 
-  /** Only these can have a helper, also when an older file said something else. */
-  const eligible = (id: string) => {
-    const machine = machines.find(id);
-    return machine?.system === "debian" ? machine : undefined;
-  };
-
-  function keep({ id, name }: MachineConfig): Link {
+  function keep({ id, name }: MachineEntry): Link {
     const known = kept.get(id);
     if (known) return known.link;
     const { den, signal } = running();
     const link = new Link(id, name, pace, signal);
-    const onAnswer = (answers: boolean) => {
-      const machine = machines.find(id);
-      // Telling everybody about a change makes the drivers read again, so only real ones count.
-      if (!machine || !!machine.canGetHelper !== answers) return;
-      machines.update(id, {
-        name,
-        canGetHelper: answers ? undefined : true,
-      });
-    };
     const takeOut = den.addDriver(
-      helperDriver(link, findRelease, pace, onAnswer),
+      agentDriver(link, findRelease, pace, (answers) =>
+        machines.setCanSetUpAgain(id, !answers),
+      ),
     );
     kept.set(id, { link, takeOut });
-    let reportsWithoutApps = 0;
-    link.listen((event) => {
-      const machine = machines.find(id);
-      const { machines: shown, connections } = den.state.read();
-      // While the system that runs the apps is silent, nobody can tell.
-      const isKnown = connections.every(
-        (one) => one.id.startsWith("helper:") || one.state === "connected",
-      );
-      if (event !== "report" || !machine?.joined || !isKnown) return;
-      const hasApps = shown
-        .find((one) => one.id === id)
-        ?.capabilities.includes("apps");
-      // Right after it has joined, they take a moment.
-      reportsWithoutApps = hasApps ? 0 : reportsWithoutApps + 1;
-      const canGetApps = reportsWithoutApps > 3 ? true : undefined;
-      if (machine.canGetApps !== canGetApps)
-        machines.update(id, { canGetApps });
-    });
     // Only a den that has just started can meet a job that it doesn't know.
     const stop = link.listen((event) => {
       if (event !== "report") return;
@@ -182,54 +139,8 @@ export function helperCare(options: CareOptions): {
   function takeOver(link: Link, { id, kind }: Job): void {
     const run = (progress: Progress) =>
       link.follow(id, changing(link, progress)).done;
-    if (kind === "update-periphery") {
-      void updateKomodo(link, run);
-      return;
-    }
     const { title, timeoutMs } = jobs[kind]!;
     startOperation(link, kind, `${title} ${link.name}`, timeoutMs, run);
-  }
-
-  /** Nobody asked for this, so only an alert tells about a failure. */
-  function updateKomodo(
-    link: Link,
-    run: (progress: Progress) => Promise<void>,
-  ): Promise<"updated" | "failed" | "busy"> {
-    const kind = "update-periphery";
-    const { title, timeoutMs } = jobs[kind]!;
-    const { promise, resolve } = Promise.withResolvers<
-      "updated" | "failed" | "busy"
-    >();
-    const hasStarted = startOperation(
-      link,
-      kind,
-      `${title} ${link.name}`,
-      timeoutMs,
-      async (progress) => {
-        const before = link.report?.periphery;
-        link.isUpdating = true;
-        try {
-          await run(progress);
-          // The last report came before the end of the change.
-          if (before && link.report?.periphery === before) {
-            throw new Problem(
-              `Komodo told ${link.name} an older version than SnakeDen. Check that KOMODO_HOST in Komodo leads to the same Komodo.`,
-            );
-          }
-          link.setStuck(undefined);
-          resolve("updated");
-        } catch (error) {
-          link.setStuck(before);
-          resolve("failed");
-          throw error;
-        } finally {
-          link.isUpdating = false;
-        }
-      },
-      true,
-    );
-    if (!hasStarted) resolve("busy");
-    return promise;
   }
 
   function startOperation(
@@ -238,19 +149,16 @@ export function helperCare(options: CareOptions): {
     title: string,
     timeoutMs: number,
     run: (progress: Progress) => Promise<void>,
-    automatic?: true,
-  ): boolean {
+  ): void {
     const target = { kind: "machine" as const, id, name };
     try {
       running().den.operations.start(
-        { title, action, target, timeoutMs, automatic },
+        { title, action, target, timeoutMs },
         (progress) => unlessExpelled(id, run(progress)),
       );
-      return true;
     } catch (error) {
       // Another change on this machine is already shown.
       if (!(error instanceof Problem)) throw error;
-      return false;
     }
   }
 
@@ -271,16 +179,10 @@ export function helperCare(options: CareOptions): {
 
   /** The machine as it answers now. */
   function reach(id: string): { link: Link; report: Report } {
-    const machine = machines.find(id);
-    if (!machine) {
-      throw new Problem("This machine doesn't exist anymore.", 404);
-    }
+    const { name } = known(id);
     const link = kept.get(id)?.link;
     if (!link) {
-      throw new Problem(
-        `${machine.name} isn't set up for this yet. Set it up first.`,
-        409,
-      );
+      throw new Problem(`${name} has to be set up again first.`, 409);
     }
     if (!link.isReady || !link.report) throw link.silent();
     return { link, report: link.report };
@@ -314,7 +216,7 @@ export function helperCare(options: CareOptions): {
 
   function join(
     keyHash: string,
-    helperKey: string,
+    agentKey: string,
   ): { machineId: string } | { problem: string } {
     const invited = store.invitation(keyHash);
     if (invited) {
@@ -323,75 +225,18 @@ export function helperCare(options: CareOptions): {
       if (expiresAt - now() > invitationMs + correctionMs) {
         return { problem: refusals.expired };
       }
-      const listed = machines.find(machineId);
-      if (leaving.includes(machineId)) {
-        return { problem: beingRemoved(listed?.name ?? machineId).message };
-      }
-      if (listed ? !eligible(machineId) : name === null) {
-        return { problem: refusals.unknown };
+      if (leaving.has(machineId)) {
+        return { problem: beingRemoved(name).message };
       }
     }
-    const result = store.join(keyHash, helperKey, now());
+    const result = store.join(keyHash, agentKey, now());
     if ("refusal" in result) return { problem: refusals[result.refusal] };
     const { machineId } = result;
-    const machine = machines.find(machineId);
-    if (!machine) machines.add(joinedMachine(machineId, invited!.name!));
+    if (!machines.find(machineId)) {
+      machines.add({ id: machineId, name: invited!.name });
+    }
     keep(machines.find(machineId)!).renew();
     return { machineId };
-  }
-
-  /** One after the other, so that whoever takes the machine out can wait for the last. */
-  function welcomeNext(...args: Parameters<typeof welcome>): void {
-    const [{ id, name }] = args;
-    const work = (preparing.get(id) ?? Promise.resolve())
-      .then(() => welcome(...args))
-      .catch((error) => logError(`Couldn't welcome ${name}`, error))
-      .then(() => {
-        if (preparing.get(id) === work) preparing.delete(id);
-      });
-    preparing.set(id, work);
-  }
-
-  /** Tells a machine that has just joined what it needs for apps. */
-  async function welcome(
-    machine: MachineConfig,
-    line: Line,
-    peripheryKey: string | undefined,
-  ): Promise<void> {
-    const { id, name, joined } = machine;
-    const message: Extract<DenMessage, { type: "joined" }> = {
-      type: "joined",
-      name,
-    };
-    // It may have been taken out while it waited.
-    if (machines.find(id) !== machine) return;
-    // One from the machine list runs its apps already.
-    if (joined && !peripheryKey) {
-      // Komodo would wait for it, and then call it offline.
-      message.problem = "The machine said that it can't run apps.";
-    } else if (joined && peripheryKey) {
-      try {
-        if (!appsHost) throw new Problem(noAppsHost);
-        message.access = parseKomodoAccess(
-          await appsHost.prepare(id, peripheryKey),
-        );
-        // The drivers can find its apps from now on.
-        if (machines.find(id) === machine) {
-          const { canGetHelper } = machine;
-          machines.update(id, { name, canGetHelper });
-        }
-      } catch (error) {
-        if (!(error instanceof Problem)) {
-          logError(`Couldn't prepare ${name} for apps`, error);
-        }
-        message.problem = (
-          error instanceof Problem
-            ? error.message
-            : "Something unexpected went wrong. The log of SnakeDen has the details."
-        ).slice(0, 500);
-      }
-    }
-    line.send(message);
   }
 
   const doorman: Doorman = {
@@ -399,12 +244,10 @@ export function helperCare(options: CareOptions): {
     keys: options.keys,
     url: options.origin,
     join,
-    keyOf: (id) => (eligible(id) ? store.keyOf(id) : undefined),
-    arrived(id, line, how) {
-      const machine = machines.find(id)!;
-      const link = keep(machine);
-      link.attach(line, "run" in how ? how.run : undefined);
-      if (!("run" in how)) welcomeNext(machine, line, how.peripheryKey);
+    keyOf: (id) => (machines.find(id) ? store.keyOf(id) : undefined),
+    arrived(id, line, run) {
+      const link = keep(machines.find(id)!);
+      link.attach(line, run);
       return {
         hear: (message) => link.hear(line, message),
         left: () => link.detach(line),
@@ -561,84 +404,33 @@ export function helperCare(options: CareOptions): {
         }
       }
       const rows = store.machines();
-      for (const { id, name } of rows) {
-        // A name in the file wins, and a machine that was taken out of the file stays out.
-        if (!machines.find(id) && name !== null) {
-          machines.add(joinedMachine(id, name));
-        }
-      }
-      const withHelper = new Set(
-        rows.filter(({ helperKey }) => helperKey).map(({ id }) => id),
-      );
-      for (const { id, name, system } of [...machines.entries]) {
-        if (system === "debian" && (isLost || !withHelper.has(id))) {
-          machines.update(id, { name, canGetHelper: true });
-        }
-      }
-      for (const { id, restarting } of rows) {
-        const machine = eligible(id);
-        if (!machine || !withHelper.has(id)) continue;
-        const link = keep(machine);
+      for (const { id, name, agentKey, restarting } of rows) {
+        machines.add({ id, name });
+        if (isLost || !agentKey) machines.setCanSetUpAgain(id, true);
+        if (!agentKey) continue;
+        const link = keep({ id, name });
         if (restarting) resumeRestart(link, restarting);
       }
-      if (!appsHost) return;
-      void keepKomodoEqual(
-        {
-          den,
-          appsHost,
-          links: () => [...kept.values()].map(({ link }) => link),
-          isFree: ({ id }) =>
-            !leaving.includes(id) &&
-            !preparing.has(id) &&
-            machines.find(id)?.joined === true,
-          update: (link) =>
-            updateKomodo(
-              link,
-              (progress) =>
-                link.request(
-                  { kind: "update-periphery" },
-                  {
-                    ...changing(
-                      link,
-                      progress,
-                      "Asking Komodo for its version",
-                    ),
-                    // Others wait for the end of this.
-                    limitMs: pace.updateMs,
-                    awayMs: pace.updateAwayMs,
-                  },
-                ).done,
-            ),
-          pace,
-        },
-        signal,
-      );
     },
 
-    async invite(wanted) {
+    invite(wanted) {
       running();
-      const { machineId, name, isNew } =
+      const { machineId, name } =
         "id" in wanted ? listed(wanted.id) : checkName(wanted.name);
-      if (leaving.includes(machineId)) throw beingRemoved(name);
+      if (leaving.has(machineId)) throw beingRemoved(name);
       const { publicKey } = options.keys();
       const key = oneTimeKey();
       hideInLog([key]);
       const expiresAt = now() + invitationMs;
-      store.invite(
-        hashOf(key),
-        { machineId, name: isNew ? name : null, expiresAt },
-        now(),
-      );
+      store.invite(hashOf(key), { machineId, name, expiresAt }, now());
       const { origin } = options;
-      const script = `${origin}/helper/install.sh`;
-      const invitation: Invitation = {
+      const script = `${origin}/agent/install.sh`;
+      return {
         machineId,
         name,
         command: `(curl -fsSL ${script} || wget -qO- ${script}) | sh -s -- ${origin} ${key}.${publicKey}`,
         expiresAt: new Date(expiresAt).toISOString(),
       };
-      const appsProblem = isNew ? await findAppsProblem() : undefined;
-      return appsProblem ? { ...invitation, appsProblem } : invitation;
     },
 
     async findUpdates(id) {
@@ -651,16 +443,16 @@ export function helperCare(options: CareOptions): {
       ).done;
     },
 
-    installUpdates: change(async (id, seen: string, progress: Progress) => {
+    installUpdate: change(async (id, seen: string, progress: Progress) => {
       const { link, report } = open(id);
-      if (report.updates?.id !== seen) {
+      if (report.updates?.available?.id !== seen) {
         throw new Problem(
-          "There are other updates by now. Look at them and try again.",
+          "There is another update by now. Look at it and try again.",
           409,
         );
       }
       await send(link, progress, "Looking for updates", {
-        kind: "install-updates",
+        kind: "install-update",
         seen,
       });
     }),
@@ -765,7 +557,7 @@ export function helperCare(options: CareOptions): {
       });
     }),
 
-    updateHelper: change(async (id, progress: Progress) => {
+    updateAgent: change(async (id, progress: Progress) => {
       const { link, report } = open(id);
       const program = findRelease(report);
       if (!program) {
@@ -775,15 +567,14 @@ export function helperCare(options: CareOptions): {
         );
       }
       await send(link, progress, "Downloading the new version", {
-        kind: "update-helper",
+        kind: "update-agent",
         program,
       });
     }),
 
     remove: change(async (id, progress: Progress) => {
-      const machine = joinedOne(id);
-      const { name } = machine;
-      leaving.push(id);
+      const machine = known(id);
+      leaving.add(id);
       try {
         const link = kept.get(id)?.link;
         // One without a link was locked out, and nobody knows what is left on it.
@@ -793,75 +584,26 @@ export function helperCare(options: CareOptions): {
             ? "Taking it off the list"
             : "Taking it off the list. SnakeDen's program stays on it",
         );
-        const left = await takeOut(machine).catch((error: Problem) => {
-          throw new Problem(`${name} is still in the list. ${error.message}`);
-        });
-        if (left) progress.step(left);
         forget(machine);
       } finally {
-        leaving.splice(leaving.indexOf(id), 1);
+        leaving.delete(id);
       }
     }),
 
-    async expel(id) {
-      const machine = joinedOne(id);
-      const { name } = machine;
-      // Nothing that can fail or take long may come before this.
-      store.revoke(id);
-      cutOff(id);
-      endings.get(id)?.reject(new Problem(`${name} was removed.`, 409));
+    expel(id) {
+      const machine = known(id);
+      endings.get(id)?.reject(new Problem(`${machine.name} was removed.`, 409));
       endings.delete(id);
-      leaving.push(id);
-      try {
-        const left = await takeOut(machine);
-        forget(machine);
-        return left;
-      } catch (error) {
-        if (!(error instanceof Problem)) throw error;
-        if (machines.find(id) === machine) {
-          machines.update(id, { name, canGetHelper: true });
-        }
-        throw new Problem(
-          `${name} is locked out, but still in the list. ${error.message} Remove it again afterwards.`,
-        );
-      } finally {
-        leaving.splice(leaving.indexOf(id), 1);
-      }
+      forget(machine);
     },
   };
 
-  function joinedOne(id: string): MachineConfig {
+  function known(id: string): MachineEntry {
     const machine = machines.find(id);
     if (!machine) {
       throw new Problem("This machine doesn't exist anymore.", 404);
     }
-    if (!machine.joined) {
-      throw new Problem(
-        `${machine.name} is in the machine list file. Take it out there and restart SnakeDen.`,
-        409,
-      );
-    }
     return machine;
-  }
-
-  /** Takes the machine out of the system that runs the apps. The answer says what stays there. */
-  async function takeOut({
-    id,
-    name,
-    komodoServer,
-  }: MachineConfig): Promise<string | undefined> {
-    // Otherwise a machine that has just joined would get its place after this.
-    await preparing.get(id);
-    try {
-      const left = await appsHost?.remove(komodoServer);
-      return left === "stays"
-        ? `${name} stays in Komodo, because SnakeDen didn't add it there. Remove it there too.`
-        : undefined;
-    } catch (error) {
-      if (error instanceof Problem) throw error;
-      logError(`Couldn't take out ${name}`, error);
-      throw new Problem("Look at the server log.");
-    }
   }
 
   function cutOff(id: string): void {
@@ -871,7 +613,7 @@ export function helperCare(options: CareOptions): {
     last?.link.end();
   }
 
-  function forget(machine: MachineConfig): void {
+  function forget(machine: MachineEntry): void {
     const { id } = machine;
     // Someone else was faster, and another machine may have the name by now.
     if (machines.find(id) !== machine) return;
@@ -907,17 +649,7 @@ export function helperCare(options: CareOptions): {
   ) => link.request(request, changing(link, progress, step)).done;
 
   function listed(id: string) {
-    const machine = eligible(id);
-    if (!machine) {
-      throw machines.find(id)
-        ? new Problem(`${machines.find(id)!.name} can't be set up here.`, 409)
-        : new Problem("This machine doesn't exist anymore.", 404);
-    }
-    return {
-      machineId: id,
-      name: machine.name,
-      isNew: machine.joined === true,
-    };
+    return { machineId: id, name: known(id).name };
   }
 
   function checkName(text: string) {
@@ -938,9 +670,7 @@ export function helperCare(options: CareOptions): {
     }
     const isTaken = machines.entries.some(
       (one) =>
-        one.id === machineId ||
-        one.name.toLowerCase() === name.toLowerCase() ||
-        machineIdOf(one.komodoServer) === machineId,
+        one.id === machineId || one.name.toLowerCase() === name.toLowerCase(),
     );
     if (isTaken) {
       throw new Problem(
@@ -948,44 +678,14 @@ export function helperCare(options: CareOptions): {
         409,
       );
     }
-    return { machineId, name, isNew: true };
+    return { machineId, name };
   }
 
-  async function findAppsProblem(): Promise<string | undefined> {
-    if (!appsHost) return noAppsHost;
-    try {
-      return await appsHost.problem();
-    } catch (error) {
-      if (error instanceof Problem) return error.message;
-      logError("Couldn't check whether a new machine can run apps", error);
-      return "Something unexpected went wrong. The server log has the details.";
-    }
-  }
-
-  return {
-    care,
-    doorman,
-    updatesKomodo(id) {
-      const link = kept.get(id)?.link;
-      return (
-        machines.find(id)?.joined === true &&
-        link?.isReady === true &&
-        link.report?.periphery !== undefined
-      );
-    },
-  };
+  return { care, doorman };
 }
 
 const beingRemoved = (name: string) =>
   new Problem(`${name} is being removed. Try again when that's done.`, 409);
-
-const joinedMachine = (id: string, name: string): MachineConfig => ({
-  id,
-  name,
-  system: "debian",
-  komodoServer: id,
-  joined: true,
-});
 
 /** A program could take one that starts with a dash for an option. */
 function oneTimeKey(): string {

@@ -621,7 +621,7 @@ export function createDisks(options: DisksOptions) {
         await ask(block, everything).catch((error: unknown) => {
           if (isMissing(error)) {
             throw new AgentProblem(
-              "Install the package smartmontools on this machine first.",
+              "This machine has no program that tests disks.",
             );
           }
           throw error;

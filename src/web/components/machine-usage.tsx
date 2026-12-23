@@ -5,9 +5,9 @@ import { share } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
 
 /**
- * How busy a machine is and how full its storage is, as many next to each other as fit. Its pools take
- * the place of its disks, because they are the same space. Where the pools have a place of their own, the
- * file systems that the machine itself reports are here. Nothing when nobody knows any of it.
+ * How busy a machine is and how full its storage is, as many next to each other as fit. Its pools say more
+ * than its file systems. Where the pools have a place of their own, the file systems are here. Nothing
+ * when nobody knows any of it.
  */
 export function MachineUsage({
   machine,
@@ -19,25 +19,24 @@ export function MachineUsage({
   withPools?: boolean;
   className?: string;
 }) {
-  const { id, online, cpuUse, memory, disks = [], system } = machine;
+  const { id, online, cpuUse, memory, system } = machine;
   const pools = useDen("pools")?.filter((pool) => pool.machineId === id) ?? [];
   const isBusyKnown = online !== false;
   // A pool that could not be opened since the den started has no size.
   const sized = pools.filter(({ usage }) => usage.totalBytes > 0);
-  const own = system?.fileSystems.map(({ path, level = null, ...rest }) => ({
-    ...rest,
-    level,
-    name: path === "/" ? "System" : path,
-  }));
+  const own = (system?.fileSystems ?? []).map(
+    ({ path, level = null, ...rest }) => ({
+      ...rest,
+      level,
+      name: path === "/" ? "System" : path,
+    }),
+  );
   const storage: {
     name: string;
     usage: Usage;
     readOnly?: boolean;
     level?: Level | null;
-  }[] =
-    withPools && pools.length > 0
-      ? sized
-      : (own ?? (pools.length > 0 ? [] : disks));
+  }[] = withPools && pools.length > 0 ? sized : own;
   if (
     storage.length === 0 &&
     !(isBusyKnown && (cpuUse !== undefined || memory))

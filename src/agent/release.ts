@@ -18,7 +18,7 @@ import { releaseText, verifyText } from "./seal.ts";
 import { syncFolder } from "./store.ts";
 import { AgentProblem, type Step } from "./system.ts";
 
-export const programPath = "/var/lib/snakeden/bin/snakeden-helper";
+export const programPath = "/var/lib/snakeden/bin/snakeden";
 /** Where the program before the last update stays. */
 export const programBefore = (path: string) => `${path}.before`;
 
@@ -116,7 +116,7 @@ export async function updateProgram(
 
 /** What the command `version` prints. An older program reads it before an update, so it must stay like this. */
 export const versionLine = (version: number, architecture: string) =>
-  `snakeden-helper ${version} ${architecture}`;
+  `snakeden ${version} ${architecture}`;
 
 async function versionOf(program: string): Promise<string | undefined> {
   try {
@@ -138,7 +138,7 @@ async function download(
   for (const address of addresses) {
     try {
       const response = await fetch(
-        `${address}/helper/program/${architecture}.gz`,
+        `${address}/agent/program/${architecture}.gz`,
         { redirect: "error", signal: AbortSignal.timeout(20 * 60_000) },
       );
       if (!response.ok || !response.body) {
@@ -228,7 +228,7 @@ export async function watchTrial(options: {
   }
   const before = programBefore(path);
   if (existsSync(before)) {
-    const draft = join(dirname(path), "snakeden-helper.back");
+    const draft = join(dirname(path), "snakeden.back");
     rmSync(draft, { force: true });
     // The one before stays as well, because the trial itself runs from it.
     linkSync(before, draft);

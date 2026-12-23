@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { LastLook } from "./last-look.ts";
-import type { UpdatesReport } from "./protocol.ts";
 import { run as runProgram, type Run } from "./run.ts";
 import { flag, object, oneOf, optional, text } from "./shape.ts";
 import { shorten } from "./store.ts";
@@ -39,23 +38,15 @@ const parseHost = object({
     rollbackQueued: optional(flag),
   }),
 });
-export type Host = ReturnType<typeof parseHost>;
+type Host = ReturnType<typeof parseHost>;
 
-/** What `bootc status` says. Without `booted`, the running system isn't an image. */
-export async function readHost(run: Run): Promise<Host> {
+/** What `bootc status` says. */
+async function readHost(run: Run): Promise<Host> {
   const command = ["bootc", "status", "--json", "--format-version=1"];
   const { code, out, error } = await run(command, { timeoutMs: quickMs });
   if (code !== 0) throw new Error(`bootc status failed: ${error}`);
   return parseHost(JSON.parse(out));
 }
-
-/** An image doesn't say what in it is for security. */
-const nothing: UpdatesReport = {
-  id: "none",
-  count: 0,
-  securityCount: 0,
-  items: [],
-};
 
 type Offered = { image: string; digest: string; version?: string };
 
@@ -66,7 +57,7 @@ export type BootcOptions = {
   root?: string;
 };
 
-/** A system that is one image, with `bootc`. Docker and all other programs of the system are part of it. */
+/** The system is one image, and `bootc` updates it. Docker and all other programs are part of it. */
 export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
   const { run = runProgram, look = new LastLook(), root = "/" } = options;
 
@@ -128,8 +119,6 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
   }
 
   return {
-    kind: "image",
-
     async findUpdates(wanted) {
       let host: Host;
       try {
@@ -138,7 +127,6 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
       } catch (error) {
         console.error(error);
         return {
-          ...nothing,
           checkedAt: look.read().checkedAt,
           problem:
             'This machine couldn\'t say what its system is. Run "sudo bootc status" on it to see why.',
@@ -147,18 +135,13 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
       const { checkedAt, problem } = look.read();
       const offered = waiting(host);
       return {
-        ...nothing,
         checkedAt,
         problem: host.spec.image ? problem : withoutSource(host),
         ...(offered && {
-          id: idOf(offered.digest),
-          count: 1,
-          items: [
-            {
-              name: shorten(offered.image, 200),
-              ...change(host.status.booted?.image, offered),
-            },
-          ],
+          available: {
+            id: idOf(offered.digest),
+            ...change(host.status.booted?.image, offered),
+          },
         }),
       };
     },
@@ -168,14 +151,16 @@ export function bootcUpdater(options: BootcOptions = {}): SystemUpdater {
       const problem = await refresh();
       if (problem) throw new AgentProblem(problem);
       const offered = waiting(await readHost(run));
-      if ((offered ? idOf(offered.digest) : nothing.id) !== seen) {
+      if (!offered) {
+        throw new AgentProblem("This update isn't waiting anymore.");
+      }
+      if (idOf(offered.digest) !== seen) {
         throw new AgentProblem(
-          "There are other updates by now. Look at them and try again.",
+          "There is another update by now. Look at it and try again.",
         );
       }
-      if (!offered) return;
 
-      step("Downloading 1 update");
+      step("Downloading the new version");
       const { code, error } = await run(["bootc", "upgrade", "--quiet"], {
         timeoutMs: longestDownloadMs,
       });

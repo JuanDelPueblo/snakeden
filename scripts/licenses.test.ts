@@ -8,13 +8,13 @@ test("every package in a build is named once, with its licence", async () => {
     "node_modules/yaml/dist/parse/cst.js",
     "node_modules/@fontsource-variable/geist/index.css",
     // This one comes without a file for its licence.
-    "node_modules/komodo_client/dist/lib.js",
+    "node_modules/wouter/esm/index.js",
   ]);
   expect(text.match(/^yaml \d.*, ISC$/gm)).toHaveLength(1);
   expect(text).toContain("Copyright Eemeli Aro");
   expect(text).toContain("SIL OPEN FONT LICENSE Version 1.1");
-  expect(text).toMatch(/^komodo_client \d.*, GPL-3.0-or-later$/m);
-  expect(text).toContain("https://www.npmjs.com/package/komodo_client/v/");
+  expect(text).toMatch(/^wouter \d.*, Unlicense$/m);
+  expect(text).toContain("https://www.npmjs.com/package/wouter/v/");
 });
 
 test("what the scripts of a build don't name is there too", async () => {

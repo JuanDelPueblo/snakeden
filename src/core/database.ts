@@ -74,9 +74,8 @@ const migrations = [
 
   `CREATE TABLE machines (
     id TEXT PRIMARY KEY,
-    -- Null for a machine from the machine list, which is here only because of its helper.
-    name TEXT,
-    helper_key TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    agent_key TEXT NOT NULL UNIQUE,
     joined_at INTEGER NOT NULL,
     -- What runs again after a restart that has begun, as JSON.
     restarting TEXT
@@ -84,8 +83,7 @@ const migrations = [
   CREATE TABLE invitations (
     key_hash TEXT PRIMARY KEY,
     machine_id TEXT NOT NULL UNIQUE,
-    -- Null as above.
-    name TEXT,
+    name TEXT NOT NULL,
     expires_at INTEGER NOT NULL,
     -- The public key that used it.
     used_by TEXT

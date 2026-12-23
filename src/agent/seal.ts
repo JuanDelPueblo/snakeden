@@ -84,24 +84,24 @@ export function transcript(
   parts: {
     kind: "join" | "connect";
     denNonce: string;
-    helperNonce: string;
-    helperKey: string;
-    /** The helper knows it from the pasted command, or from joining. */
+    agentNonce: string;
+    agentKey: string;
+    /** The agent knows it from the pasted command, or from joining. */
     denKey: string;
-    /** The machine. In "join", the hash of the one-time key, a space and the key of Periphery, if any. */
+    /** The machine, or in "join" the hash of the one-time key. */
     subject: string;
     /** The `run` of "connect", or empty in "join". */
     run: string;
   },
-  signer: "helper" | "den",
+  signer: "agent" | "den",
 ): string {
   return [
-    `snakeden-helper ${protocolVersion}`,
+    `snakeden machine ${protocolVersion}`,
     signer,
     parts.kind,
     parts.denNonce,
-    parts.helperNonce,
-    parts.helperKey,
+    parts.agentNonce,
+    parts.agentKey,
     parts.denKey,
     parts.subject,
     parts.run,
@@ -110,7 +110,7 @@ export function transcript(
 
 /** What the release key signs. */
 export const releaseText = ({ version, architecture, sha256 }: Release) =>
-  `snakeden-helper release\n${version}\n${architecture}\n${sha256}`;
+  `snakeden release\n${version}\n${architecture}\n${sha256}`;
 
 /** What the den signs: the transcript, and what it tells in its answer. */
 export function welcomeText(
@@ -120,7 +120,7 @@ export function welcomeText(
   return `${transcript(parts, "den")}\n${machineId}\n${url}`;
 }
 
-type Side = "helper" | "den";
+type Side = "agent" | "den";
 
 /**
  * Signs and checks every message after the greeting, so that whoever ends the TLS connection on the
@@ -170,7 +170,7 @@ export class Seal {
       throw new Error("The message isn't sealed.");
     }
     const [count, body, signature] = parts as [unknown, unknown, unknown];
-    const other = this.side === "den" ? "helper" : "den";
+    const other = this.side === "den" ? "agent" : "den";
     if (
       count !== this.received + 1 ||
       typeof body !== "string" ||

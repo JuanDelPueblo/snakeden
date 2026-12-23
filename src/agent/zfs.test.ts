@@ -119,7 +119,6 @@ test.each(states)(
     expect(found.toleratesFailures).toBe(tolerates);
     expect(found.problem).toBe(problem);
     expect(found.advice === undefined).toBe(problem === undefined);
-    expect(JSON.stringify(found)).not.toContain("TrueNAS");
   },
 );
 

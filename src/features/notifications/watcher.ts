@@ -155,19 +155,8 @@ export class Watcher {
         .flatMap((connection) => this.connectionProblem(connection, machines)),
       ...alerts
         .filter(
-          ({ machineId, appId, offline }) =>
-            !this.isSettling(machineId, now) &&
-            !this.isSettling(appId, now) &&
-            // What starts apps there is being replaced.
-            !(
-              offline &&
-              operations.some(
-                ({ status, action, target }) =>
-                  status === "running" &&
-                  action === "update-periphery" &&
-                  target.id === machineId,
-              )
-            ),
+          ({ machineId, appId }) =>
+            !this.isSettling(machineId, now) && !this.isSettling(appId, now),
         )
         .map((alert) => ({
           ...alertProblem(alert),
@@ -214,7 +203,7 @@ export class Watcher {
   /** Whether a problem that the state no longer has is really over, and not just out of sight. */
   private canTell(
     { key, machineId, appId }: Entry,
-    { machines, connections, alerts }: Readonly<DenState>,
+    { machines, connections }: Readonly<DenState>,
     now: number,
   ): boolean {
     const [kind] = key.split(":", 1);
@@ -228,11 +217,6 @@ export class Watcher {
     if (kind === "connection") {
       const connection = connections.find(({ id }) => id === rest);
       return !connection || connection.state === "connected";
-    }
-    if (
-      alerts.some((one) => one.hidesOthers && rest.startsWith(`${one.source} `))
-    ) {
-      return false;
     }
     const source = connections.find(({ id }) => rest.startsWith(`${id} `));
     return !source || source.state === "connected";
@@ -261,7 +245,7 @@ export class Watcher {
         text: `It didn't work for ${length}.`,
       });
     } else {
-      // Someone took it out of the machine list, which is no news to them.
+      // Someone removed it, which is no news to them.
       this.inbox.resolve(key, now, "none");
     }
   }
@@ -284,7 +268,6 @@ export class Watcher {
     if (status === "succeeded" && tookMs < longOperationMs) return;
     const key = operationKey(id);
     const told = this.inbox.find(key);
-    if (operation.automatic && !told) return;
     // Whoever heard that it is stuck also hears how it ended, however old it is.
     if (told ? !told.isOngoing : age > newsMs) return;
 
@@ -404,7 +387,7 @@ const connectionKey = (id: string) => `connection:${id}`;
 /** The connection comes first, because a silent system can't say that its alert is over. */
 const alertKey = ({ source, id }: Alert) => `alert:${source} ${id}`;
 
-/** "truenas:home-server" is a connection to that machine. */
+/** "agent:home-server" is a connection to that machine. */
 function machineOf(
   connectionId: string,
   machines: Machine[],
@@ -424,7 +407,7 @@ function machineProblem({ id, name }: Machine): Problem {
 }
 
 function alertProblem(alert: Alert): Problem {
-  const { level, title, text, machineId, appId, offline } = alert;
+  const { level, title, text, machineId, appId } = alert;
   return {
     key: alertKey(alert),
     source: level === "critical" ? "critical" : "alerts",
@@ -433,8 +416,7 @@ function alertProblem(alert: Alert): Problem {
     text,
     machineId,
     appId,
-    // Another system reaches the machine, or this wouldn't count at all.
-    holdMs: offline ? outageMs : alertMs,
+    holdMs: alertMs,
   };
 }
 

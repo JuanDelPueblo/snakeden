@@ -1,18 +1,16 @@
 import type { Database } from "bun:sqlite";
 
-/** A machine that has a helper. `name` is null for one from the machine list. */
 export type MachineRow = {
   id: string;
-  name: string | null;
-  /** Null when it was locked out, or the den has a new key. */
-  helperKey: string | null;
+  name: string;
+  /** Null when the den has a new key. */
+  agentKey: string | null;
   restarting: Restarting | null;
 };
 
 export type Invited = {
   machineId: string;
-  /** Null as above. */
-  name: string | null;
+  name: string;
   /** In milliseconds */
   expiresAt: number;
   /** The public key that used it. */
@@ -23,7 +21,7 @@ export type Invited = {
 export type Restarting = {
   /** The run of the machine that ends. */
   bootId: string;
-  /** The request at the helper. */
+  /** The request at the agent. */
   job: string;
   apps: { id: string; name: string }[];
 };
@@ -37,64 +35,48 @@ export type Refusal = "unknown" | "expired" | "used" | "key-taken";
 const invitationColumns =
   "machine_id AS machineId, name, expires_at AS expiresAt, used_by AS usedBy";
 
-/** Stands in the place of a key that doesn't count anymore. No key can look like this. */
-const noKey = "'none ' || id";
-
-/** The keys of helpers and the invitations. It has only public keys and hashes. */
+/** The keys of agents and the invitations. It has only public keys and hashes. */
 export class MachineStore {
   constructor(private readonly database: Database) {}
 
   machines(): MachineRow[] {
     return this.database
       .query<RawMachine, []>(
-        "SELECT id, name, helper_key AS helperKey, restarting FROM machines ORDER BY joined_at, id",
+        "SELECT id, name, agent_key AS agentKey, restarting FROM machines ORDER BY joined_at, id",
       )
       .all()
       .map((row) => ({
         ...row,
-        helperKey: row.helperKey && isKey(row.helperKey) ? row.helperKey : null,
+        agentKey: row.agentKey && isKey(row.agentKey) ? row.agentKey : null,
         restarting: row.restarting && JSON.parse(row.restarting),
       }));
   }
 
   hasKeys(): boolean {
-    return this.machines().some(({ helperKey }) => helperKey !== null);
+    return this.machines().some(({ agentKey }) => agentKey !== null);
   }
 
   /** No machine can connect anymore, and each has to be set up again. */
   dropKeys(): void {
     this.database.transaction(() => {
       this.database.run(
-        `UPDATE machines SET helper_key = ${noKey}, restarting = NULL`,
+        // No key can look like this.
+        "UPDATE machines SET agent_key = 'none ' || id, restarting = NULL",
       );
       this.database.run("DELETE FROM invitations");
     })();
   }
 
-  /** Neither the key of the machine nor a command for it works anymore, but it stays in the list. */
-  revoke(id: string): void {
-    this.database.transaction(() => {
-      this.database
-        .query(
-          `UPDATE machines SET helper_key = ${noKey}, restarting = NULL WHERE id = ?`,
-        )
-        .run(id);
-      this.database
-        .query("DELETE FROM invitations WHERE machine_id = ?")
-        .run(id);
-    })();
-  }
-
   keyOf(id: string): string | undefined {
     const key = this.database
-      .query<{ helperKey: string }, [string]>(
-        "SELECT helper_key AS helperKey FROM machines WHERE id = ?",
+      .query<{ agentKey: string }, [string]>(
+        "SELECT agent_key AS agentKey FROM machines WHERE id = ?",
       )
-      .get(id)?.helperKey;
+      .get(id)?.agentKey;
     return key && isKey(key) ? key : undefined;
   }
 
-  /** Whether anybody has ever begun to use helpers here. */
+  /** Whether anybody has ever begun to use agents here. */
   isInUse(now: number): boolean {
     return (
       this.database
@@ -141,7 +123,7 @@ export class MachineStore {
   /** Uses up the invitation and stores the machine. Both happen, or neither does. */
   join(
     keyHash: string,
-    helperKey: string,
+    agentKey: string,
     now: number,
   ): { machineId: string } | { refusal: Refusal } {
     return this.database
@@ -150,22 +132,22 @@ export class MachineStore {
         if (!invited) return { refusal: "unknown" as const };
         const { machineId, name, expiresAt, usedBy } = invited;
         if (now >= expiresAt) return { refusal: "expired" as const };
-        if (usedBy !== null && usedBy !== helperKey) {
+        if (usedBy !== null && usedBy !== agentKey) {
           return { refusal: "used" as const };
         }
         const other = this.database
-          .query("SELECT 1 FROM machines WHERE helper_key = ? AND id <> ?")
-          .get(helperKey, machineId);
+          .query("SELECT 1 FROM machines WHERE agent_key = ? AND id <> ?")
+          .get(agentKey, machineId);
         if (other) return { refusal: "key-taken" as const };
         this.database
           .query("UPDATE invitations SET used_by = ? WHERE key_hash = ?")
-          .run(helperKey, keyHash);
+          .run(agentKey, keyHash);
         this.database
           .query(
-            `INSERT INTO machines (id, name, helper_key, joined_at) VALUES (?, ?, ?, ?)
-            ON CONFLICT (id) DO UPDATE SET name = excluded.name, helper_key = excluded.helper_key`,
+            `INSERT INTO machines (id, name, agent_key, joined_at) VALUES (?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET name = excluded.name, agent_key = excluded.agent_key`,
           )
-          .run(machineId, name, helperKey, now);
+          .run(machineId, name, agentKey, now);
         return { machineId };
       })
       .immediate();

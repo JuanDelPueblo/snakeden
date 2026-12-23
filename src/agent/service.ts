@@ -2,12 +2,11 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
-  lstatSync,
   mkdirSync,
+  readdirSync,
   renameSync,
   rmSync,
   statSync,
-  symlinkSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { sleep } from "./connection.ts";
@@ -25,49 +24,18 @@ import { readJson, type Store, writeSafely } from "./store.ts";
 import { AgentProblem } from "./system.ts";
 
 const unitFolder = "/etc/systemd/system";
-const service = "snakeden-helper.service";
-/** An image of a whole system can bring the unit itself. That one stays, and does nothing without the program. */
-const isInSystem = () =>
-  ["/usr/lib/systemd/system", "/lib/systemd/system"].some((folder) =>
-    existsSync(join(folder, service)),
-  );
-const trialService = "snakeden-helper-trial.service";
-const link = "/usr/local/bin/snakeden-helper";
+/** Part of SnakeDen's system. It does nothing until the program is there. */
+const service = "snakeden-agent.service";
+const trialService = "snakeden-agent-trial.service";
 const statusPath = "/run/snakeden/status.json";
 /** The service ends with it when starting it again can't help. */
 export const cannotRun = 78;
 
-/**
- * The service runs as root and may start other units, so no sandbox could hold an attacker. What is taken
- * away here only limits mistakes. Options that mount folders anew, such as ProtectSystem, are left out on
- * purpose: the service would then report read-only disks that nobody else sees. The same goes for
- * PrivateDevices and ProtectClock, which would hide the disks from smartctl.
- */
-const serviceUnit = `[Unit]
-Description=SnakeDen on this machine
-Documentation=https://github.com/JuanDelPueblo/snakeden
-Wants=network-online.target
-After=network-online.target
-StartLimitIntervalSec=0
-
-[Service]
-ExecStart=${programPath} run
-Restart=always
-RestartSec=5
-RestartPreventExitStatus=${cannotRun}
-RuntimeDirectory=snakeden
-RuntimeDirectoryMode=0700
-UMask=0077
-LockPersonality=yes
-RestrictRealtime=yes
-RestrictSUIDSGID=yes
-SystemCallArchitectures=native
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
-CapabilityBoundingSet=~CAP_SYS_MODULE CAP_SYS_BOOT CAP_SYS_TIME CAP_NET_RAW CAP_MKNOD
-
-[Install]
-WantedBy=multi-user.target
-`;
+/** The system is an image, and that image is the one of SnakeDen. */
+export const runsSnakeDen = () =>
+  ["/run/ostree-booted", "/usr/share/snakeden/release"].every((path) =>
+    existsSync(path),
+  );
 
 /** It's enabled too, so that a restart of the machine doesn't end the trial. */
 const trialUnit = (version: number) => `[Unit]
@@ -102,7 +70,6 @@ async function isRunning(unit: string): Promise<boolean> {
   return state !== "inactive" && state !== "failed";
 }
 
-export const hasSystemd = () => existsSync("/run/systemd/system");
 export const restartMachine = async () => void (await systemctl("reboot"));
 export async function restartService(): Promise<void> {
   // What it says is about the process before.
@@ -131,8 +98,8 @@ export const jobRunner: JobRunner = {
   isRunning: (id) => isRunning(jobUnit(id)),
 };
 
-/** Puts the program where the service expects it. False when it can't be called by its name. */
-export function placeProgram(): boolean {
+/** Puts the program where the service expects it. */
+function placeProgram(): void {
   mkdirSync(dirname(programPath), { recursive: true });
   chmodSync(dirname(programPath), 0o700);
   // Otherwise this is Bun itself, which runs the source code.
@@ -142,16 +109,6 @@ export function placeProgram(): boolean {
     chmodSync(draft, 0o700);
     renameSync(draft, programPath);
   }
-  try {
-    const old = lstatSync(link, { throwIfNoEntry: false });
-    if (old && !old.isSymbolicLink()) return false;
-    rmSync(link, { force: true });
-    symlinkSync(programPath, link);
-    return true;
-  } catch {
-    // On a system that is one image, /usr can't be changed.
-    return false;
-  }
 }
 
 /** Someone puts another program here by hand, so the one before must not come back. */
@@ -159,20 +116,17 @@ async function endTrial(): Promise<void> {
   if (!existsSync(join(unitFolder, trialService))) return;
   await systemctl("disable", "--now", "--quiet", trialService);
   rmSync(join(unitFolder, trialService), { force: true });
+  await systemctl("daemon-reload");
 }
 
-/** Starts the service, now and after every start of the machine. */
+/** Starts this program as the service, now and after every start of the machine. */
 export async function installService(): Promise<void> {
+  placeProgram();
   await endTrial();
-  if (!isInSystem()) {
-    writeSafely(join(unitFolder, service), serviceUnit, 0o644);
-    await systemctl("daemon-reload");
-    await systemctl("enable", "--quiet", service);
-  }
   await restartService();
 }
 
-/** Removes the service, the program and the keys. Goes on when a part fails, and says whether all went well. */
+/** Ends the service, and deletes the program and the keys. Goes on when a part fails, and says whether all went well. */
 export async function leave(store: Store): Promise<boolean> {
   let complete = true;
   const attempt = async (what: string, action: () => unknown) => {
@@ -183,27 +137,12 @@ export async function leave(store: Store): Promise<boolean> {
       console.error(`Couldn't ${what}:`, error);
     }
   };
-  for (const unit of [service, trialService]) {
-    if (existsSync(join(unitFolder, unit))) {
-      await attempt(`stop ${unit}`, () =>
-        systemctl("disable", "--now", "--quiet", unit),
-      );
-    }
-  }
-  if (isInSystem()) {
-    await attempt(`stop ${service}`, () => systemctl("stop", service));
-  }
-  for (const unit of [service, trialService]) {
-    await attempt(`delete ${unit}`, () =>
-      rmSync(join(unitFolder, unit), { force: true }),
-    );
-  }
-  await attempt("reload systemd", () => systemctl("daemon-reload"));
+  await attempt(`stop ${service}`, () => systemctl("stop", service));
+  await attempt("end the trial", endTrial);
   await attempt("delete the program", () => {
-    if (lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) {
-      rmSync(link);
-    }
-    rmSync(dirname(programPath), { recursive: true, force: true });
+    // The folder belongs to the system, which has marked it as a place for programs.
+    const folder = dirname(programPath);
+    for (const name of readdirSync(folder)) rmSync(join(folder, name));
   });
   await attempt("delete the keys", () => store.forget());
   return complete;

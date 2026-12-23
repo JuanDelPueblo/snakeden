@@ -1,13 +1,13 @@
 import {
   type DenMessage,
-  type HelperMessage,
+  type AgentMessage,
   type Job,
   largestMessage,
   longestDelayMs,
   parseAnswer,
   parseDenMessage,
   parseHello,
-  parseHelperMessage,
+  parseAgentMessage,
   protocolVersion,
   type Report,
   type Request,
@@ -48,7 +48,7 @@ export class LineProblem extends AgentProblem {
 }
 
 export type Greeting = { keys: KeyPair; denKey: string } & (
-  | { kind: "join"; key: string; peripheryKey?: string }
+  | { kind: "join"; key: string }
   | { kind: "connect"; machineId: string; run: string }
 );
 
@@ -57,7 +57,7 @@ export type Line = {
   machineId: string;
   /** Where the den says that it can be reached. */
   url: string;
-  send(message: HelperMessage): void;
+  send(message: AgentMessage): void;
   /** Whether a request that names `after` can't have been held back for long. */
   isFresh(after: number): boolean;
   close(why: string): void;
@@ -73,7 +73,7 @@ export function openLine(options: {
 }): Promise<Line> {
   const { address, greeting, receive } = options;
   const { keys, denKey } = greeting;
-  const helperNonce = newNonce();
+  const agentNonce = newNonce();
   const { promise, resolve, reject } = Promise.withResolvers<Line>();
   const closed = Promise.withResolvers<string>();
   let signed: Parameters<typeof transcript>[0] | undefined;
@@ -81,7 +81,7 @@ export function openLine(options: {
   let over = false;
 
   const socket = new WebSocket(
-    `${address.replace(/^http/, "ws")}/helper/connect`,
+    `${address.replace(/^http/, "ws")}/agent/connect`,
   );
   const end = (problem: LineProblem) => {
     if (over) return;
@@ -106,21 +106,19 @@ export function openLine(options: {
     signed = {
       kind: greeting.kind,
       denNonce,
-      helperNonce,
-      helperKey: keys.publicKey,
+      agentNonce,
+      agentKey: keys.publicKey,
       denKey,
       subject:
-        greeting.kind === "join"
-          ? `${hashOf(greeting.key)} ${greeting.peripheryKey ?? ""}`
-          : greeting.machineId,
+        greeting.kind === "join" ? hashOf(greeting.key) : greeting.machineId,
       run: greeting.kind === "join" ? "" : greeting.run,
     };
     const signature = signText(
       keys.privateKey,
       keys.publicKey,
-      transcript(signed, "helper"),
+      transcript(signed, "agent"),
     );
-    const shared = { protocol: protocolVersion, nonce: helperNonce, signature };
+    const shared = { protocol: protocolVersion, nonce: agentNonce, signature };
     socket.send(
       JSON.stringify(
         greeting.kind === "join"
@@ -128,7 +126,6 @@ export function openLine(options: {
               type: "join",
               key: greeting.key,
               publicKey: keys.publicKey,
-              peripheryKey: greeting.peripheryKey,
               ...shared,
             }
           : {
@@ -159,7 +156,7 @@ export function openLine(options: {
     }
     clearTimeout(timer);
     const seal = new Seal({
-      side: "helper",
+      side: "agent",
       own: keys,
       other: denKey,
       welcome: text,
@@ -251,7 +248,7 @@ function explain(address: string, message: string): LineProblem {
   }
   if (/certificate|TLS|SSL/i.test(message)) {
     return new LineProblem(
-      `This machine doesn't trust the certificate of ${address} (${message}). If it's from an authority of your own, put its certificate into /usr/local/share/ca-certificates and run "update-ca-certificates".`,
+      `This machine doesn't trust the certificate of ${address} (${message}). If it's from an authority of your own, put its certificate into /etc/pki/ca-trust/source/anchors and run "update-ca-trust".`,
     );
   }
   return new LineProblem(
@@ -319,7 +316,7 @@ export class Connection {
     if (findUpdates) this.looks++;
     const { line } = this;
     if (!line) return;
-    line.send(parseHelperMessage({ type: "report", report }));
+    line.send(parseAgentMessage({ type: "report", report }));
     // The den answers each report. While one is being read, silence means nothing.
     this.silence ??= setTimeout(
       () => line.close("The den doesn't answer anymore."),
@@ -450,7 +447,7 @@ function refuseUnreadable(value: unknown, line: Line): void {
   const { type, id, request } = (value ?? {}) as Record<string, unknown>;
   if (type !== "request") return;
   const answer = (kind: unknown) =>
-    parseHelperMessage({
+    parseAgentMessage({
       type: "job",
       job: {
         id,

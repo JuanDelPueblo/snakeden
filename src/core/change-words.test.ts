@@ -57,7 +57,7 @@ test("a change to a machine reads naturally however it ends", () => {
   const all = (["running", "succeeded", "failed", "interrupted"] as const).map(
     (status) =>
       [
-        "Install updates on",
+        "Install the update on",
         "Go back to the previous system on",
         "Update SnakeDen's program on",
         "Restart",
@@ -65,9 +65,9 @@ test("a change to a machine reads naturally however it ends", () => {
       ].map((title, index) => ({
         ...operation(`${title} Home server`, "Home server", status),
         action: [
-          "install-updates",
+          "install-update",
           "go-back",
-          "update-helper",
+          "update-agent",
           "restart",
           "remove",
         ][index]!,
@@ -75,28 +75,28 @@ test("a change to a machine reads naturally however it ends", () => {
   );
   expect(all.map((some) => some.map(describeChange))).toEqual([
     [
-      "Installing updates on Home server",
+      "Installing the update on Home server",
       "Going back to the previous system on Home server",
       "Updating SnakeDen's program on Home server",
       "Restarting Home server",
       "Removing Home server",
     ],
     [
-      "Installed updates on Home server",
+      "Installed the update on Home server",
       "Went back to the previous system on Home server",
       "Updated SnakeDen's program on Home server",
       "Home server restarted",
       "Home server removed",
     ],
     [
-      "Couldn't install updates on Home server",
+      "Couldn't install the update on Home server",
       "Couldn't go back to the previous system on Home server",
       "Couldn't update SnakeDen's program on Home server",
       "Couldn't restart Home server",
       "Couldn't remove Home server",
     ],
     [
-      "Installing updates on Home server didn't finish",
+      "Installing the update on Home server didn't finish",
       "Going back to the previous system on Home server didn't finish",
       "Updating SnakeDen's program on Home server didn't finish",
       "Restarting Home server didn't finish",
@@ -104,10 +104,10 @@ test("a change to a machine reads naturally however it ends", () => {
     ],
   ]);
   expect(all.map((some) => describeChangeHere(some[0]!))).toEqual([
-    "Installing updates",
-    "Installed updates",
-    "Couldn't install updates",
-    "Installing updates didn't finish",
+    "Installing the update",
+    "Installed the update",
+    "Couldn't install the update",
+    "Installing the update didn't finish",
   ]);
 });
 

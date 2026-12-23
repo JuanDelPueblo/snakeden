@@ -46,11 +46,11 @@ export function findProblems({
   const offline = new Map(
     machines
       .filter(({ online }) => online === false)
-      .map(({ id }) => [id, offlineAlert(alerts, id)]),
+      .map(({ id, offlineSince }) => [id, offlineSince]),
   );
   /** Nobody can fix a disk in a machine that is off, but it stays true that the disk has failed. */
   const isOlder = ({ machineId = "", level, since, isAboutStorage }: Alert) => {
-    const wentOffline = offline.get(machineId)?.since;
+    const wentOffline = offline.get(machineId);
     return (
       isAboutStorage &&
       level === "critical" &&
@@ -72,21 +72,13 @@ export function findProblems({
       )
       .map(({ target }) => target.id),
   );
-  /** The program that starts apps there is just being updated, and the apps go on. */
-  const isReplaced = (machineId?: string) =>
-    operations.some(
-      ({ status, action, target }) =>
-        status === "running" &&
-        action === "update-periphery" &&
-        target.id === machineId,
-    );
   for (const { id, name } of machines) {
     if (!offline.has(id) || restarting.has(id)) continue;
     found.push({
       id: `offline ${id}`,
       level: "critical",
       title: `${name} is offline`,
-      since: offline.get(id)?.since,
+      since: offline.get(id),
       machineId: id,
       href: machinePath(id),
     });
@@ -107,9 +99,6 @@ export function findProblems({
     });
   }
 
-  /** Such a machine shows its disks and file systems on its own page. */
-  const hasOwnDisks = (machineId?: string) =>
-    machines.some(({ id, system }) => id === machineId && system);
   if (notifications?.diskIsFull) {
     found.push({
       id: "full disk",
@@ -125,16 +114,7 @@ export function findProblems({
   for (const alert of bySeriousness(alerts)) {
     const { id, machineId, level, title, text, since } = alert;
     if (level === "info") continue;
-    if (machineId && offline.has(machineId)) {
-      if (alert.offline || !isOlder(alert)) continue;
-    }
-    // The system with its apps needs a moment to notice that it's back.
-    if (
-      alert.offline &&
-      (restarting.has(machineId ?? "") || isReplaced(machineId))
-    ) {
-      continue;
-    }
+    if (machineId && offline.has(machineId) && !isOlder(alert)) continue;
     const app = apps.find((one) => one.id === alert.appId);
     const pool = pools.find((one) => one.id === alert.poolId);
     const subject = app?.id ?? pool?.id;
@@ -153,11 +133,9 @@ export function findProblems({
         ? appPath(app.id)
         : pool
           ? poolPath(pool.id)
-          : alert.isAboutStorage && !hasOwnDisks(machineId)
-            ? "/storage"
-            : machineId && machines.some((one) => one.id === machineId)
-              ? machinePath(machineId)
-              : "/activity",
+          : machineId && machines.some((one) => one.id === machineId)
+            ? machinePath(machineId)
+            : "/activity",
     });
   }
   for (const app of apps) {
@@ -279,12 +257,13 @@ export type Outdated = {
 /** Set when the storage and VMs of a machine are shown as they were, because nothing reads them now. */
 export function findOutdated(
   machineId: string,
-  { alerts = [], connections = [], machines = [] }: Partial<DenState>,
+  { connections = [], machines = [] }: Partial<DenState>,
 ): Outdated | undefined {
   const connection = connections.find((one) => machineOf(one) === machineId);
   const failed = connection?.state === "failed" ? connection : undefined;
-  if (machines.find(({ id }) => id === machineId)?.online === false) {
-    const seenAt = failed?.answeredAt ?? offlineAlert(alerts, machineId)?.since;
+  const machine = machines.find(({ id }) => id === machineId);
+  if (machine?.online === false) {
+    const seenAt = failed?.answeredAt ?? machine.offlineSince;
     return { reason: "offline", seenAt };
   }
   return (
@@ -296,15 +275,15 @@ export function findOutdated(
   );
 }
 
-/** The apps, the automations and the config all come from one of these. */
-const appsSystems = ["komodo", "sample-apps"];
+/** The apps, the automations and the config come from here. No other system has any yet. */
+const appsSystem = "sample-apps";
 
 /** Set when the apps, the automations and the config are shown as they were, for the same reason. */
 export function findAppsOutdated(
   connections: Connection[] = [],
 ): Outdated | undefined {
   const failed = connections.find(
-    ({ id, state }) => appsSystems.includes(id) && state === "failed",
+    ({ id, state }) => id === appsSystem && state === "failed",
   );
   return (
     failed && {
@@ -315,13 +294,9 @@ export function findAppsOutdated(
   );
 }
 
-/** Storage drivers have ids such as "truenas:home-server". */
+/** What reads a machine has an id such as "agent:home-server". */
 function machineOf({ id }: Connection): string | undefined {
   return id.split(":")[1];
-}
-
-function offlineAlert(alerts: Alert[], machineId: string) {
-  return alerts.find((one) => one.offline && one.machineId === machineId);
 }
 
 const order: Record<Level, number> = { critical: 0, warning: 1, info: 2 };
@@ -384,8 +359,7 @@ export function useAreAppsOutdated(): boolean {
 }
 
 export function useOutdated(machineId: string): Outdated | undefined {
-  const alerts = useDen("alerts");
   const connections = useDen("connections");
   const machines = useDen("machines");
-  return findOutdated(machineId, { alerts, connections, machines });
+  return findOutdated(machineId, { connections, machines });
 }

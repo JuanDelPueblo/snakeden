@@ -4,14 +4,13 @@ import {
   datasetProperties,
   poolContents,
   poolUsage,
-} from "../zfs/contents.ts";
+} from "./pool-contents.ts";
 import {
-  type DiskReply,
-  type PoolAdvice,
-  type PoolReply,
-  translatePool,
+  describePool,
+  type KnownDisks,
+  type PoolLayout,
   type Vdev,
-} from "../zfs/pools.ts";
+} from "./pool-state.ts";
 import { type Block, isMissing } from "./disks.ts";
 import type { DiskReport, PoolReport } from "./protocol.ts";
 import type { Run } from "./run.ts";
@@ -77,14 +76,6 @@ export const datasetsCommand = (pool: string) => [
   pool,
 ];
 
-const advice: PoolAdvice = {
-  look: 'Run "zpool status" on the machine to see more.',
-  damagedFiles:
-    'Run "zpool status -v" on the machine to find them, and restore them from a backup.',
-  turnedOff:
-    'Turn it on again with "zpool online" on the machine, or replace it.',
-};
-
 /**
  * What ZFS says about a pool in which nothing is wrong: it could have newer features, has another block
  * size than its disks, or checks itself after a rebuild. These have no `msgid` to tell them by.
@@ -115,11 +106,16 @@ export function createPools({ run, resolve = realpath }: PoolsOptions) {
     blocks: Block[],
     disks: DiskReport[],
   ): Promise<PoolReport> {
-    const { reply, known } = await toReply(pool, blocks, disks, resolve);
-    const temperatures = Object.fromEntries(
-      blocks.flatMap(({ id, name, parts }) => {
-        const found = disks.find((disk) => disk.id === id)?.temperatureC;
-        return [name, ...parts].map((one) => [one, found ?? null]);
+    const known: KnownDisks = new Map(
+      blocks.flatMap(({ id, name, parts, ...block }) => {
+        const disk = disks.find((one) => one.id === id);
+        const about = {
+          model: disk?.model ?? block.model,
+          sizeBytes: block.sizeBytes,
+          kind: disk?.kind ?? block.kind,
+          temperatureC: disk?.temperatureC,
+        };
+        return [name, ...parts].map((one) => [one, about] as const);
       }),
     );
     const before = last.find(({ name }) => name === pool.name);
@@ -128,22 +124,16 @@ export function createPools({ run, resolve = realpath }: PoolsOptions) {
       console.error(`Couldn't read what is in the pool ${pool.name}:`, error);
       return undefined;
     });
-    const translated = translatePool(reply, known, temperatures, advice);
+    const state = describePool(await layoutOf(pool, blocks, resolve), known);
     return {
-      ...translated,
+      ...state,
       // ZFS only knows the newest check or rebuild, and while one runs, not the one before.
       checkedAt:
-        translated.checkedAt === undefined
-          ? before?.checkedAt
-          : translated.checkedAt,
+        state.checkedAt === undefined ? before?.checkedAt : state.checkedAt,
       usage: root
         ? poolUsage(root)
         : (before?.usage ?? { usedBytes: 0, totalBytes: 0 }),
-      contents: root
-        ? poolContents(root, "", { vmDisks: new Map(), copies: new Map() }).map(
-            ({ label, bytes }) => ({ label, bytes }),
-          )
-        : (before?.contents ?? []),
+      contents: root ? poolContents(root) : (before?.contents ?? []),
     };
   }
 
@@ -184,42 +174,30 @@ export function createPools({ run, resolve = realpath }: PoolsOptions) {
 
 export type Pools = ReturnType<typeof createPools>;
 
-/** Says it the way TrueNAS does, so that the same rules decide about both. */
-async function toReply(
+async function layoutOf(
   pool: ZfsPool,
   blocks: Block[],
-  disks: DiskReport[],
   resolve: (path: string) => Promise<string>,
-): Promise<{ reply: PoolReply; known: Map<string, DiskReply> }> {
-  const known = new Map<string, DiskReply>();
-  const diskOf = new Map<string, string>();
-  for (const block of blocks) {
-    const disk = disks.find(({ id }) => id === block.id);
-    const kind = disk?.kind ?? block.kind;
-    for (const name of [block.name, ...block.parts]) {
-      diskOf.set(name, block.name);
-      known.set(name, {
-        name,
-        model: disk?.model ?? block.model ?? null,
-        size: block.sizeBytes,
-        type: kind === "unknown" ? null : kind.toUpperCase(),
-      });
-    }
-  }
-
+): Promise<PoolLayout> {
+  /** The disk that a disk or partition belongs to. */
+  const diskOf = new Map(
+    blocks.flatMap(({ name, parts }) =>
+      [name, ...parts].map((one) => [one, name] as const),
+    ),
+  );
   const named = new Map<string, string>();
   /** The name of the disk, or that of the partition for a disk that is in the pool more than once. */
   async function nameOf(node: ZfsNode, guid: string, status: string) {
     const { path } = node;
-    if (!path) return null;
+    if (!path) return undefined;
     const gone = status === "UNAVAIL" || status === "REMOVED";
     // The name may belong to another disk now. The links in /dev/disk always mean the same one.
-    if (gone && /^\/dev\/[^/]+$/.test(path)) return null;
+    if (gone && /^\/dev\/[^/]+$/.test(path)) return undefined;
     const real = await resolve(path).catch(() => undefined);
     const part = real?.slice(real.lastIndexOf("/") + 1);
     const disk = part && diskOf.get(part);
     // A pool can also be made of files.
-    if (!disk) return gone ? null : path.slice(path.lastIndexOf("/") + 1);
+    if (!disk) return gone ? undefined : path.slice(path.lastIndexOf("/") + 1);
     for (const name of [disk, part]) {
       if ((named.get(name) ?? guid) !== guid) continue;
       named.set(name, guid);
@@ -250,14 +228,14 @@ async function toReply(
           (kind || "disk")
         ).toUpperCase(),
         status,
-        stats: {
-          size: node.phys_space ?? node.rep_dev_size,
-          read_errors: node.read_errors,
-          write_errors: node.write_errors,
-          checksum_errors: node.checksum_errors,
-          draid_parity: parity,
-        },
-        disk: children.length > 0 ? null : await nameOf(node, guid, status),
+        sizeBytes: node.phys_space ?? node.rep_dev_size,
+        errors:
+          (node.read_errors ?? 0) +
+          (node.write_errors ?? 0) +
+          (node.checksum_errors ?? 0),
+        parity,
+        disk:
+          children.length > 0 ? undefined : await nameOf(node, guid, status),
         children,
       });
     }
@@ -266,24 +244,20 @@ async function toReply(
 
   // The whole pool is the one entry on top.
   const root = Object.values(pool.vdevs ?? {})[0];
-  const topology = {
-    data: await toVdevs(root?.vdevs),
-    special: await toVdevs(pool.special),
-    dedup: await toVdevs(pool.dedup),
-    log: await toVdevs(pool.logs),
-    cache: await toVdevs(pool.l2cache),
-    spare: await toVdevs(pool.spares),
-  };
   const damaged = pool.msgid === "ZFS-8000-8A" || (pool.error_count ?? 0) > 0;
   return {
-    known,
-    reply: {
-      name: pool.name,
-      status: stateOf(pool.state),
-      healthy: !damaged && (!pool.status || harmless.test(pool.status)),
-      status_code: damaged ? "CORRUPT_DATA" : null,
-      scan: scanOf(pool.scan_stats),
-      topology,
+    name: pool.name,
+    status: stateOf(pool.state),
+    healthy: !damaged && (!pool.status || harmless.test(pool.status)),
+    hasDamagedFiles: damaged,
+    scan: scanOf(pool.scan_stats),
+    groups: {
+      data: await toVdevs(root?.vdevs),
+      special: await toVdevs(pool.special),
+      dedup: await toVdevs(pool.dedup),
+      log: await toVdevs(pool.logs),
+      cache: await toVdevs(pool.l2cache),
+      spare: await toVdevs(pool.spares),
     },
   };
 }
@@ -292,7 +266,7 @@ async function toReply(
 const stateOf = (state = "UNKNOWN") =>
   state === "CANT_OPEN" || state === "CLOSED" ? "UNAVAIL" : state;
 
-function scanOf(scan: ZfsPool["scan_stats"]): PoolReply["scan"] {
+function scanOf(scan: ZfsPool["scan_stats"]): PoolLayout["scan"] {
   if (!scan) return null;
   const percent = (done = 0, all = 0) =>
     all > 0 ? Math.min(99, Math.max(0, (done / all) * 100)) : 0;
@@ -303,16 +277,15 @@ function scanOf(scan: ZfsPool["scan_stats"]): PoolReply["scan"] {
     return {
       function: "RESILVER",
       state: "SCANNING",
-      end_time: null,
       percentage: Math.min(
         ...rebuilds.map(({ issued, to_scan }) => percent(issued, to_scan)),
       ),
     };
   }
   return {
-    function: scan.function ?? null,
-    state: scan.state ?? null,
-    end_time: scan.end_time ? { $date: scan.end_time * 1000 } : null,
+    function: scan.function ?? "",
+    state: scan.state ?? "",
+    ...(scan.end_time && { endedAt: scan.end_time * 1000 }),
     percentage: percent(
       scan.issued,
       (scan.to_examine ?? 0) - (scan.skipped ?? 0),
@@ -328,7 +301,7 @@ function datasetTree(reply: unknown, pool: string): Dataset | undefined {
     if (dockerLayer.test(id)) continue;
     const size = (name: string) => {
       const value = properties?.[name]?.value;
-      return { parsed: Number.isSafeInteger(value) ? (value as number) : null };
+      return Number.isSafeInteger(value) ? (value as number) : 0;
     };
     found.set(id, {
       id,

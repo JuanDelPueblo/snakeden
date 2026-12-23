@@ -8,13 +8,13 @@ import { clientOf } from "../../core/login-limit.ts";
 import type { MachineDoor } from "../../core/server.ts";
 import { securityHeaders } from "../../core/web-files.ts";
 import {
-  type HelperMessage,
+  type AgentMessage,
   type Join,
   type Connect,
   largestGreeting,
   largestMessage,
   parseGreeting,
-  parseHelperMessage,
+  parseAgentMessage,
   protocolVersion,
 } from "../../agent/protocol.ts";
 import {
@@ -40,21 +40,16 @@ export type Doorman = {
   /** Uses up a one-time key for this public key, or says why that isn't possible. */
   join: (
     keyHash: string,
-    helperKey: string,
+    agentKey: string,
   ) => { machineId: string } | { problem: string };
   /** The public key of a machine that may connect. */
   keyOf: (machineId: string) => string | undefined;
-  /** Someone has proved to be this machine. */
-  arrived: (machineId: string, line: Line, how: Arrival) => Guest;
+  /** Someone has proved to be this machine. `run` names the process, and is missing while it joins. */
+  arrived: (machineId: string, line: Line, run?: string) => Guest;
 };
-/**
- * The process that connects, or what a machine that joins has for the program that runs apps. Without a
- * key, it can't run any.
- */
-export type Arrival = { run: string } | { peripheryKey?: string };
 export type Guest = {
   /** Throws when the message makes no sense. */
-  hear: (message: HelperMessage) => void;
+  hear: (message: AgentMessage) => void;
   left: () => void;
 };
 
@@ -80,7 +75,7 @@ const unknownMachine =
 
 export function machineDoor(
   doorman: Doorman,
-  helperFolder: string,
+  agentFolder: string,
   pace: Pace,
 ): MachineDoor {
   const waiting = new Set<Visitor>();
@@ -135,24 +130,20 @@ export function machineDoor(
 
     const { publicKey: denKey, privateKey } = doorman.keys();
     const isJoin = greeting.type === "join";
-    const helperKey = isJoin
+    const agentKey = isJoin
       ? greeting.publicKey
       : doorman.keyOf(greeting.machineId);
-    if (!helperKey) return refuse(socket, unknownMachine);
+    if (!agentKey) return refuse(socket, unknownMachine);
     const parts: Parameters<typeof transcript>[0] = {
       kind: greeting.type,
       denNonce: data.nonce,
-      helperNonce: greeting.nonce,
-      helperKey,
+      agentNonce: greeting.nonce,
+      agentKey,
       denKey,
-      subject: isJoin
-        ? `${hashOf(greeting.key)} ${greeting.peripheryKey ?? ""}`
-        : greeting.machineId,
+      subject: isJoin ? hashOf(greeting.key) : greeting.machineId,
       run: isJoin ? "" : greeting.run,
     };
-    if (
-      !verifyText(helperKey, transcript(parts, "helper"), greeting.signature)
-    ) {
+    if (!verifyText(agentKey, transcript(parts, "agent"), greeting.signature)) {
       return refuse(
         socket,
         isJoin
@@ -161,7 +152,7 @@ export function machineDoor(
       );
     }
     const joined = isJoin
-      ? doorman.join(hashOf(greeting.key), helperKey)
+      ? doorman.join(hashOf(greeting.key), agentKey)
       : { machineId: greeting.machineId };
     if ("problem" in joined) return refuse(socket, joined.problem);
 
@@ -178,7 +169,7 @@ export function machineDoor(
         signature: signText(privateKey, denKey, welcome),
       }),
     );
-    const seal = new Seal({ side: "den", own, other: helperKey, welcome });
+    const seal = new Seal({ side: "den", own, other: agentKey, welcome });
     const line: Line = {
       send: (message) => {
         if (socket.readyState === WebSocket.OPEN) {
@@ -195,9 +186,7 @@ export function machineDoor(
       guest: doorman.arrived(
         machineId,
         line,
-        isJoin
-          ? { peripheryKey: greeting.peripheryKey }
-          : { run: greeting.run },
+        isJoin ? undefined : greeting.run,
       ),
     };
   }
@@ -224,7 +213,7 @@ export function machineDoor(
     const { seal, guest, machineId } = socket.data.open!;
     try {
       if (saysTooMuch(machineId)) throw new Error("It says too much.");
-      const message = parseHelperMessage(seal.open(text));
+      const message = parseAgentMessage(seal.open(text));
       listenFor(socket);
       guest.hear(message);
     } catch (error) {
@@ -234,18 +223,18 @@ export function machineDoor(
   }
 
   const loggedAt = new Map<string, number>();
-  /** The helper connects again and may say the same. */
+  /** The agent connects again and may say the same. */
   function logRarely(machineId: string, error: unknown): void {
     const now = performance.now();
     if (now - (loggedAt.get(machineId) ?? -Infinity) < 60 * 60_000) return;
     loggedAt.set(machineId, now);
-    logError(`The helper of ${machineId} broke the rules`, error);
+    logError(`The agent of ${machineId} broke the rules`, error);
   }
 
   const file =
     (name: string, type: string): Handler =>
     async () => {
-      const found = Bun.file(join(helperFolder, name));
+      const found = Bun.file(join(agentFolder, name));
       return (await found.exists())
         ? new Response(found, { headers: { "Content-Type": type } })
         : nothing();
@@ -309,17 +298,17 @@ export function machineDoor(
     };
 
   const program = (architecture: string) =>
-    guarded(file(`snakeden-helper-${architecture}.gz`, "application/gzip"));
+    guarded(file(`snakeden-${architecture}.gz`, "application/gzip"));
   return {
     routes: {
-      "/helper/connect": guarded(connect),
-      "/helper/install.sh": guarded(
+      "/agent/connect": guarded(connect),
+      "/agent/install.sh": guarded(
         file("install.sh", "text/x-shellscript; charset=utf-8"),
       ),
-      "/helper/program/x64.gz": program("x64"),
-      "/helper/program/arm64.gz": program("arm64"),
+      "/agent/program/x64.gz": program("x64"),
+      "/agent/program/arm64.gz": program("arm64"),
       // Otherwise the page of the web app would be the answer.
-      "/helper/*": guarded(() => nothing()),
+      "/agent/*": guarded(() => nothing()),
     },
     websocket: websocket as unknown as MachineDoor["websocket"],
   };

@@ -54,7 +54,7 @@ export function start(
   } = connect(database, (event) => notifications.receive(event));
   const den = startDen({ ...systems, database }, stopping.signal);
   notifications.start(den, topics, stopping.signal);
-  care?.start(den, stopping.signal);
+  care.start(den, stopping.signal);
   const features = [
     appsApi,
     settingsApi,
@@ -63,7 +63,7 @@ export function start(
     configApi,
     activityApi,
     profileApi(database),
-    ...(care ? [machinesApi(care)] : []),
+    machinesApi(care),
   ];
   const server = serveDen(
     den,

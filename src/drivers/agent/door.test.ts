@@ -2,22 +2,21 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { newKeyPair, newNonce } from "../../agent/seal.ts";
+import { Problem } from "../../core/drivers.ts";
 import {
   bootB,
   dial,
   greet,
   greetingFor,
-  helperOf,
+  agentOf,
   joinDen,
-  listedMachine,
-  peripheryKey,
   readCommand,
   reportOf,
   type TestDen,
   testDen,
   until,
   untilState,
-} from "./fake-helper.ts";
+} from "./fake-agent.ts";
 
 const dens: TestDen[] = [];
 const start = (...options: Parameters<typeof testDen>) => {
@@ -42,165 +41,57 @@ const refusal = (attempt: Promise<unknown>) =>
 
 test("nothing answers until the first machine is invited", async () => {
   const den = start();
-  mkdirSync(join(den.folder, "helper"));
-  await Bun.write(join(den.folder, "helper/install.sh"), "echo hello");
-  await Bun.write(join(den.folder, "helper/releases.json"), "{}");
+  mkdirSync(join(den.folder, "agent"));
+  await Bun.write(join(den.folder, "agent/install.sh"), "echo hello");
+  await Bun.write(join(den.folder, "agent/releases.json"), "{}");
   const get = (path: string) => fetch(den.url + path);
 
-  expect((await get("/helper/install.sh")).status).toBe(404);
-  expect(readdirSync(den.folder)).not.toContain("helper-key.json");
+  expect((await get("/agent/install.sh")).status).toBe(404);
+  expect(readdirSync(den.folder)).not.toContain("den-key.json");
 
   const { command, denKey, key } = await invited(den);
   expect(command).toBe(
-    `(curl -fsSL https://den.example.com/helper/install.sh || wget -qO- https://den.example.com/helper/install.sh) | sh -s -- https://den.example.com ${key}.${denKey}`,
+    `(curl -fsSL https://den.example.com/agent/install.sh || wget -qO- https://den.example.com/agent/install.sh) | sh -s -- https://den.example.com ${key}.${denKey}`,
   );
-  expect(statSync(join(den.folder, "helper-key.json")).mode & 0o777).toBe(
-    0o600,
-  );
-  const script = await get("/helper/install.sh");
+  expect(statSync(join(den.folder, "den-key.json")).mode & 0o777).toBe(0o600);
+  const script = await get("/agent/install.sh");
   expect(await script.text()).toBe("echo hello");
   expect(script.headers.get("cache-control")).toBe("no-store");
   expect(script.headers.get("x-content-type-options")).toBe("nosniff");
   for (const path of [
-    "/helper/releases.json",
-    "/helper/program/x64.gz",
-    "/helper/program/..%2f..%2fhelper-key.json",
-    "/helper/connect",
+    "/agent/releases.json",
+    "/agent/program/x64.gz",
+    "/agent/program/..%2f..%2fden-key.json",
+    "/agent/connect",
   ]) {
     expect((await get(path)).status).toBe(404);
   }
 });
 
 test("a machine joins, connects and shows its state", async () => {
-  const prepared: string[][] = [];
-  const den = start({
-    appsHost: {
-      version: async () => "2.4.0",
-      problem: async () => undefined,
-      prepare: async (server, publicKey) => {
-        prepared.push([server, publicKey]);
-        return {
-          coreUrl: "https://komodo.example.com",
-          version: "2.4.0",
-          server,
-          corePublicKey: "Y29yZQ==",
-        };
-      },
-      remove: async () => "gone",
-    },
-  });
+  const den = start();
   const identity = await joinDen(den);
 
   expect(identity.machineId).toBe("cloud-server");
-  expect(prepared).toEqual([["cloud-server", peripheryKey]]);
-  expect(identity.joined).toEqual({
-    type: "joined",
-    name: "Cloud server",
-    access: {
-      coreUrl: "https://komodo.example.com",
-      version: "2.4.0",
-      server: "cloud-server",
-      corePublicKey: "Y29yZQ==",
-    },
-  });
   expect(den.connection("cloud-server")?.state).toBe("connecting");
-  await helperOf(den, identity);
+  await agentOf(den, identity);
   expect(den.machine("cloud-server")).toMatchObject({
     name: "Cloud server",
     online: true,
-    joined: true,
-    system: { name: "Debian GNU/Linux 13 (trixie)" },
+    system: { name: "AlmaLinux 10.3" },
   });
   expect(den.connection("cloud-server")?.name).toBe(
     "Disks and updates on Cloud server",
   );
 });
 
-test("a machine that can't run apps gets no place for them until it can", async () => {
-  const prepared: string[] = [];
-  const den = start({
-    appsHost: {
-      version: async () => "2.4.0",
-      problem: async () => undefined,
-      prepare: async (server, publicKey) => {
-        prepared.push(publicKey);
-        return {
-          coreUrl: "https://komodo.example.com",
-          version: "2.4.0",
-          server,
-          corePublicKey: "Y29yZQ==",
-        };
-      },
-      remove: async () => "gone",
-    },
-  });
-  const identity = await joinDen(den, { name: "Cloud server" }, false);
-  expect(identity.joined).not.toHaveProperty("access");
-  expect(prepared).toEqual([]);
-  await helperOf(den, identity);
-  expect(den.machine("cloud-server")).toMatchObject({
-    online: true,
-    capabilities: [],
-  });
-
-  // Docker is there now.
-  const { joined } = await joinDen(den, { id: "cloud-server" });
-  expect(joined).toHaveProperty("access");
-  expect(prepared).toEqual([peripheryKey]);
-});
-
-test("a machine still joins when nothing can run its apps", async () => {
-  const den = start({
-    appsHost: {
-      version: async () => "2.4.0",
-      problem: async () => "Komodo is too old.",
-      prepare: async () => {
-        throw new Error("secret details");
-      },
-      remove: async () => "gone",
-    },
-  });
-  const log = spyOn(console, "error").mockImplementation(() => {});
-  expect((await invited(den)).appsProblem).toBe("Komodo is too old.");
-  const { joined } = await joinDen(den);
-  log.mockRestore();
-  expect(joined).toEqual({
-    type: "joined",
-    name: "Cloud server",
-    problem:
-      "Something unexpected went wrong. The log of SnakeDen has the details.",
-  });
-});
-
-test("a machine from the list gets a helper and nothing for apps", async () => {
-  const den = start({ listed: [listedMachine("Home server", "home-server")] });
-  expect(den.machine("home-server")?.canGetHelper).toBe(true);
-  const identity = await joinDen(den, { id: "home-server" });
-  const { joined, machineId } = identity;
-  expect(joined).toEqual({ type: "joined", name: "Home server" });
-  expect(machineId).toBe("home-server");
-  await helperOf(den, identity);
-  expect(den.machine("home-server")?.canGetHelper).toBeUndefined();
-  expect(den.machine("home-server")?.joined).toBeUndefined();
-});
-
 test("names that can't be used are refused", async () => {
-  const den = start({
-    listed: [
-      { ...listedMachine("Home server", "home-server"), komodoServer: "nas" },
-    ],
-  });
-  for (const name of [
-    "",
-    "é",
-    "x".repeat(61),
-    "home  SERVER",
-    "NAS",
-    "a\u001b[2Jb",
-  ]) {
-    expect(await refusal(den.care.invite({ name }))).not.toBe("accepted");
+  const den = start();
+  await joinDen(den, { name: "Home server" });
+  for (const name of ["", "é", "x".repeat(61), "home  SERVER", "a\u001b[2Jb"]) {
+    expect(() => den.care.invite({ name })).toThrow(Problem);
   }
-  expect(await refusal(den.care.invite({ id: "other" }))).toBe(
+  expect(() => den.care.invite({ id: "other" })).toThrow(
     "This machine doesn't exist anymore.",
   );
 });
@@ -216,7 +107,7 @@ test("the same machine can use a command again, and no other", async () => {
     await refusal(greet(den.url, { ...wanted, keys: newKeyPair() })),
   ).toStartWith("Another machine has used this command.");
   // The first one still counts.
-  await helperOf(den, {
+  await agentOf(den, {
     keys,
     denKey,
     machineId: "cloud-server",
@@ -288,7 +179,7 @@ test("only an invitation for the same machine replaces its key", async () => {
   ).toStartWith("This machine is in SnakeDen under another name.");
 
   const after = await joinDen(den, { id: "cloud-server" });
-  await helperOf(den, after);
+  await agentOf(den, after);
   expect(await refusal(greet(den.url, { kind: "connect", ...before }))).toBe(
     "SnakeDen doesn't know this machine. Add it again in SnakeDen.",
   );
@@ -355,13 +246,6 @@ test("someone in the middle can't swap a key", async () => {
     JSON.stringify({ ...message, publicKey: newKeyPair().publicKey }),
   );
   expect((await socket.json()).type).toBe("refused");
-  const again = await dial(den.url);
-  const { nonce: other } = await again.json();
-  const greeting = greetingFor(other, { kind: "join", key, keys, denKey });
-  again.send(
-    JSON.stringify({ ...greeting.message, peripheryKey: "c3dhcHBlZA==" }),
-  );
-  expect((await again.json()).type).toBe("refused");
   expect(den.machines.entries).toEqual([]);
 
   // The other way round, whoever answers has only keys of its own.
@@ -377,7 +261,7 @@ test("a sealed message that isn't the next one ends the connection", async () =>
   const den = start();
   const identity = await joinDen(den);
   const alive = { type: "alive" } as const;
-  type Line = Awaited<ReturnType<typeof helperOf>>;
+  type Line = Awaited<ReturnType<typeof agentOf>>;
   const attacks: Record<string, (line: Line) => string[]> = {
     changed: ({ seal }) => [seal.close(alive).replace("alive", "abide")],
     repeated: ({ seal }) => Array(2).fill(seal.close(alive)),
@@ -397,17 +281,19 @@ test("a sealed message that isn't the next one ends the connection", async () =>
       seal.close({ type: "report", report: reportOf({ bootId: bootB }) }),
     ],
   };
-  const before = await helperOf(den, identity);
+  const before = await agentOf(den, identity);
   const stolen = before.seal.close(alive);
   for (const [what, attack] of Object.entries(attacks)) {
-    const line = await helperOf(den, identity);
+    const line = await agentOf(den, identity);
     for (const text of attack(line)) line.socket.send(text);
     await until(line.socket.isClosed, `the end after a message ${what}`);
   }
-  const good = await helperOf(den, identity);
+  const good = await agentOf(den, identity);
   good.send(alive);
-  good.tell({ system: "Debian 14" });
-  await until(() => den.machine("cloud-server")?.system?.name === "Debian 14");
+  good.tell({ system: "AlmaLinux 11" });
+  await until(
+    () => den.machine("cloud-server")?.system?.name === "AlmaLinux 11",
+  );
   log.mockRestore();
 });
 
@@ -457,7 +343,7 @@ test("when all places are full, a machine still gets in", async () => {
     await one.next();
     all.push(one);
   }
-  await helperOf(den, identity);
+  await agentOf(den, identity);
   await all[0]!.closed;
   await Bun.sleep(20);
   expect(all.filter((one) => one.isClosed())).toHaveLength(1);
@@ -467,7 +353,7 @@ test("when all places are full, a machine still gets in", async () => {
 test("a line that says nothing sealed is closed, and one with signs of life isn't", async () => {
   const den = start({ pace: { silentMs: 150 } });
   const identity = await joinDen(den);
-  const line = await helperOf(den, identity);
+  const line = await agentOf(den, identity);
   for (let i = 0; i < 6; i++) {
     await Bun.sleep(50);
     line.send({ type: "alive" });
@@ -477,7 +363,7 @@ test("a line that says nothing sealed is closed, and one with signs of life isn'
   await untilState(
     den,
     ({ connections }) =>
-      connections.find(({ id }) => id === "helper:cloud-server")?.state ===
+      connections.find(({ id }) => id === "agent:cloud-server")?.state ===
       "failed",
   );
   expect(den.connection("cloud-server")?.problem).toBe(
@@ -515,7 +401,7 @@ test("neither the database nor the log has a key that opens something", async ()
   await socket.closed;
 
   const { privateKey } = JSON.parse(
-    readFileSync(join(den.folder, "helper-key.json"), "utf8"),
+    readFileSync(join(den.folder, "den-key.json"), "utf8"),
   );
   den.database.run("PRAGMA wal_checkpoint(TRUNCATE)");
   const files = readdirSync(den.folder).filter((one) =>

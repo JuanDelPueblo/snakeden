@@ -14,7 +14,7 @@ import { JobStore, type State, Store } from "./store.ts";
 
 let folder: string;
 beforeEach(() => {
-  folder = join(mkdtempSync(join(tmpdir(), "helper-store-")), "snakeden");
+  folder = join(mkdtempSync(join(tmpdir(), "agent-store-")), "snakeden");
 });
 afterEach(() => rmSync(join(folder, ".."), { recursive: true }));
 

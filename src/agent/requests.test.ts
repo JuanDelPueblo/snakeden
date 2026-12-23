@@ -9,7 +9,7 @@ import { AgentProblem, type SystemUpdater } from "./system.ts";
 import { until } from "./test-den.ts";
 
 const bootId = "11111111-1111-4111-8111-111111111111";
-const updates: Request = { kind: "install-updates", seen: "list-1" };
+const update: Request = { kind: "install-update", seen: "next" };
 const fresh = { fresh: true };
 
 let folder: string;
@@ -20,32 +20,26 @@ let machine: Machine;
 const stops: (() => Promise<void>)[] = [];
 
 beforeEach(() => {
-  folder = mkdtempSync(join(tmpdir(), "helper-jobs-"));
+  folder = mkdtempSync(join(tmpdir(), "agent-jobs-"));
   jobs = new JobStore(folder);
   done = [];
   updater = {
-    kind: "packages",
-    findUpdates: async () => ({
-      id: "none",
-      count: 0,
-      securityCount: 0,
-      items: [],
-    }),
+    findUpdates: async () => ({}),
     async install(seen, step) {
-      step("Installing 12 updates");
+      step("Downloading the new version");
       done.push(`install ${seen}`);
     },
     restartNeededSince: async () => undefined,
+    previous: async () => undefined,
+    goBack: async (seen) => void done.push(`go back ${seen}`),
   };
   machine = {
     bootId,
-    updater: async () => updater,
+    updater,
     report: async (findUpdates) => void done.push(`report ${findUpdates}`),
     testDisk: async (disk, length) => void done.push(`test ${disk} ${length}`),
     restart: async () => void done.push("restart"),
     replaceProgram: async () => void done.push("replace"),
-    updatePeriphery: async () => void done.push("update Periphery"),
-    removePeriphery: async () => void done.push("remove Periphery"),
     leave: async () => void done.push("leave"),
   };
 });
@@ -84,7 +78,7 @@ function service(
 
 test("a job outlives the service that started it", async () => {
   const first = service();
-  await first.requests.receive("one", updates, fresh);
+  await first.requests.receive("one", update, fresh);
   await until(() => first.last("one")?.status === "running");
   expect(first.running.has("one")).toBe(true);
   await first.stop();
@@ -93,7 +87,7 @@ test("a job outlives the service that started it", async () => {
   await runJob("one", { jobs, machine });
   second.running.delete("one");
   await until(() => second.last("one")?.status === "succeeded");
-  expect(done).toEqual(["install list-1"]);
+  expect(done).toEqual(["install next"]);
   expect(second.requests.list().map(({ id }) => id)).toEqual(["one"]);
 });
 
@@ -103,7 +97,7 @@ test("the end of a job comes after the report that shows its effect, unless that
     await Bun.sleep(10);
     seen.push(told.at(-1)?.status);
   });
-  await quick.requests.receive("one", updates, fresh);
+  await quick.requests.receive("one", update, fresh);
   await until(() => quick.last("one")?.status === "running");
   await runJob("one", { jobs, machine });
   await until(() => quick.last("one")?.status === "succeeded");
@@ -111,17 +105,17 @@ test("the end of a job comes after the report that shows its effect, unless that
   await quick.stop();
 
   const stuck = service(new Set(), () => new Promise(() => {}));
-  await stuck.requests.receive("two", updates, fresh);
+  await stuck.requests.receive("two", update, fresh);
   await runJob("two", { jobs, machine });
   await until(() => stuck.last("two")?.status === "succeeded");
 });
 
 test("does nothing twice", async () => {
   const { requests, told } = service();
-  await requests.receive("one", updates, fresh);
+  await requests.receive("one", update, fresh);
   await runJob("one", { jobs, machine });
   expect(await runJob("one", { jobs, machine })).toBe(false);
-  await requests.receive("one", updates, fresh);
+  await requests.receive("one", update, fresh);
   await requests.receive("one", { kind: "leave" }, fresh);
   await requests.receive(
     "disk",
@@ -135,7 +129,7 @@ test("does nothing twice", async () => {
   );
   await requests.receive("look", { kind: "report", findUpdates: true }, fresh);
   await requests.receive("look", { kind: "report", findUpdates: true }, fresh);
-  expect(done).toEqual(["install list-1", "test a short", "report true"]);
+  expect(done).toEqual(["install next", "test a short", "report true"]);
   expect(told.at(-1)).toEqual({
     id: "look",
     kind: "report",
@@ -145,7 +139,7 @@ test("does nothing twice", async () => {
 
 test("changes one thing at a time, and still reports meanwhile", async () => {
   const { requests, last } = service();
-  await requests.receive("one", updates, fresh);
+  await requests.receive("one", update, fresh);
   await requests.receive("two", { kind: "restart", bootId }, fresh);
   expect(last("two")).toMatchObject({ status: "failed", kind: "restart" });
   expect(last("two")!.problem).toContain("busy");
@@ -153,13 +147,13 @@ test("changes one thing at a time, and still reports meanwhile", async () => {
   expect(last("look")?.status).toBe("succeeded");
   await runJob("one", { jobs, machine });
   await requests.receive("three", { kind: "restart", bootId }, fresh);
-  expect(done).toEqual(["report false", "install list-1", "restart"]);
+  expect(done).toEqual(["report false", "install next", "restart"]);
 });
 
 test("refuses a request that was held back", async () => {
   const { requests, last } = service();
   await requests.receive("late", { kind: "restart", bootId }, { fresh: false });
-  await requests.receive("late-job", updates, { fresh: false });
+  await requests.receive("late-job", update, { fresh: false });
   expect(last("late")).toEqual({
     id: "late",
     kind: "restart",
@@ -176,7 +170,7 @@ test("tells the den before it restarts, and only restarts the start that was see
   await until(() => last("one")?.status === "succeeded");
   expect(done).toEqual([]);
   // Nothing may begin in the last moment.
-  await requests.receive("two", updates, fresh);
+  await requests.receive("two", update, fresh);
   expect(last("two")?.status).toBe("failed");
   await ending;
   expect(done).toEqual(["restart"]);
@@ -191,31 +185,19 @@ test("tells the den before it restarts, and only restarts the start that was see
   expect(done).toEqual(["restart"]);
 });
 
-test("confirms that it leaves when Periphery is gone, and before the rest", async () => {
+test("confirms that it leaves before it does", async () => {
   const { requests, last } = service();
   await requests.receive("bye", { kind: "leave" }, fresh);
   const running = runJob("bye", { jobs, machine, farewellMs: 50 });
   await until(() => last("bye")?.status === "succeeded");
-  expect(done).toEqual(["remove Periphery"]);
-  await running;
-  expect(done).toEqual(["remove Periphery", "leave"]);
-});
-
-test("stays when Periphery can't be removed, and says why", async () => {
-  machine.removePeriphery = async () => {
-    throw new AgentProblem("Couldn't stop Periphery.");
-  };
-  const { requests, last } = service();
-  await requests.receive("bye", { kind: "leave" }, fresh);
-  expect(await runJob("bye", { jobs, machine, farewellMs: 1 })).toBe(false);
-  await until(() => last("bye")?.status === "failed");
-  expect(last("bye")!.problem).toBe("Couldn't stop Periphery.");
   expect(done).toEqual([]);
+  await running;
+  expect(done).toEqual(["leave"]);
 });
 
 test("a job whose process is gone has failed", async () => {
   const { requests, last, running } = service();
-  await requests.receive("one", updates, fresh);
+  await requests.receive("one", update, fresh);
   await until(() => last("one"));
   running.clear();
   const failed = await until(
@@ -223,7 +205,7 @@ test("a job whose process is gone has failed", async () => {
   );
   expect(failed.problem).toContain("stopped before it was done");
   // Afterwards the next one can start.
-  await requests.receive("two", updates, fresh);
+  await requests.receive("two", update, fresh);
   expect(running.has("two")).toBe(true);
 });
 
@@ -232,17 +214,14 @@ test("passes on why it failed, but no details of a surprise", async () => {
   updater.install = async () => {
     throw new AgentProblem("The disk is full.");
   };
-  jobs.add("one", updates, false);
+  jobs.add("one", update, false);
   expect(await runJob("one", { jobs, machine })).toBe(false);
   expect(jobs.read("one")?.problem).toBe("The disk is full.");
   updater.install = async () => {
     throw new Error("ENOENT /secret");
   };
-  jobs.add("two", updates, false);
+  jobs.add("two", update, false);
   await runJob("two", { jobs, machine });
   expect(jobs.read("two")?.problem).toContain("unexpected");
-  jobs.add("three", { kind: "go-back", seen: "x" }, false);
-  await runJob("three", { jobs, machine });
-  expect(jobs.read("three")?.problem).toContain("can't go back");
   error.mockRestore();
 });

@@ -11,7 +11,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AppsHost } from "../../core/apps-host.ts";
 import { Problem, type Progress } from "../../core/drivers.ts";
 import type { Operation } from "../../core/types.ts";
 import { Inbox } from "../../features/notifications/inbox.ts";
@@ -28,17 +27,16 @@ import {
   bootA,
   bootB,
   greet,
-  helperOf,
+  agentOf,
   type Identity,
   joinDen,
-  listedMachine,
   readCommand,
   reportOf,
   type TestDen,
   testDen,
   until,
   untilState,
-} from "./fake-helper.ts";
+} from "./fake-agent.ts";
 import { Link } from "./link.ts";
 import { realPace } from "./pace.ts";
 import { MachineStore } from "./store.ts";
@@ -88,10 +86,7 @@ const problemOf = (attempt: Promise<unknown>) =>
   );
 const nobody: Progress = { step: () => {} };
 const waiting: Report["updates"] = {
-  id: "list-1",
-  count: 2,
-  securityCount: 0,
-  items: [{ name: "curl" }],
+  available: { id: "next", from: "1", to: "2" },
 };
 
 const tellApps = (den: TestDen, ...apps: ReturnType<typeof appOn>[]): void =>
@@ -100,25 +95,25 @@ const tellApps = (den: TestDen, ...apps: ReturnType<typeof appOn>[]): void =>
 test("a change shows each step once and goes on over a broken line", async () => {
   const den = start();
   const identity = await joinDen(den);
-  const first = await helperOf(den, identity, { updates: waiting });
+  const first = await agentOf(den, identity, { updates: waiting });
   const operation = change(den, "install", (progress) =>
-    den.care.installUpdates(id, "list-1", progress),
+    den.care.installUpdate(id, "next", progress),
   );
   const request = await first.request();
-  expect(request.request).toEqual({ kind: "install-updates", seen: "list-1" });
+  expect(request.request).toEqual({ kind: "install-update", seen: "next" });
   first.job(request, { status: "running", step: "Downloading" });
   first.job(request, { status: "running", step: "Downloading" });
   await until(() => titles(operation.current()).includes("Downloading"));
   await first.leave();
 
-  const second = await helperOf(den, identity, {
+  const second = await agentOf(den, identity, {
     updates: waiting,
     jobs: [
       {
         id: request.id,
-        kind: "install-updates",
+        kind: "install-update",
         status: "running",
-        step: "Installing 2 updates",
+        step: "Preparing the new version",
       },
     ],
   });
@@ -128,7 +123,7 @@ test("a change shows each step once and goes on over a broken line", async () =>
   expect(titles(end)).toEqual([
     "Looking for updates",
     "Downloading",
-    "Installing 2 updates",
+    "Preparing the new version",
   ]);
   // The den never sends it again.
   expect(second.requests).toEqual([]);
@@ -137,14 +132,13 @@ test("a change shows each step once and goes on over a broken line", async () =>
 test("a change fails when its request got lost, failed, or the machine stays away", async () => {
   const den = start({ pace: { awayMs: 100 } });
   const identity = await joinDen(den);
-  const install = () =>
-    problemOf(den.care.installUpdates(id, "list-1", nobody));
+  const install = () => problemOf(den.care.installUpdate(id, "next", nobody));
 
-  let line = await helperOf(den, identity, { updates: waiting });
+  let line = await agentOf(den, identity, { updates: waiting });
   let ended = install();
   await line.request();
   await line.leave();
-  line = await helperOf(den, identity, { updates: waiting });
+  line = await agentOf(den, identity, { updates: waiting });
   expect(await ended).toBe("Cloud server didn't get the request. Try again.");
 
   ended = install();
@@ -162,16 +156,16 @@ test("a change fails when its request got lost, failed, or the machine stays awa
 
 test("each request names the last message that has arrived", async () => {
   const den = start();
-  const line = await helperOf(den, await joinDen(den), { updates: waiting });
+  const line = await agentOf(den, await joinDen(den), { updates: waiting });
   line.send({ type: "alive" });
   line.send({ type: "alive" });
-  line.tell({ updates: waiting, system: "Debian 14" });
-  await until(() => den.machine(id)?.system?.name === "Debian 14");
-  const ended = problemOf(den.care.installUpdates(id, "list-1", nobody));
+  line.tell({ updates: waiting, system: "AlmaLinux 11" });
+  await until(() => den.machine(id)?.system?.name === "AlmaLinux 11");
+  const ended = problemOf(den.care.installUpdate(id, "next", nobody));
   const request = await line.request();
   expect(request.after).toBe(line.sent());
 
-  // Held back on the way, the helper sees that this is old. The den must not send it again.
+  // Held back on the way, the agent sees that this is old. The den must not send it again.
   line.job(request, { status: "failed", problem: "It took too long." });
   expect(await ended).toBe("It took too long.");
   await Bun.sleep(20);
@@ -180,9 +174,9 @@ test("each request names the last message that has arrived", async () => {
 
 test("nothing is sent when the person saw something else", async () => {
   const den = start();
-  const line = await helperOf(den, await joinDen(den), {
+  const line = await agentOf(den, await joinDen(den), {
     updates: waiting,
-    previous: { id: "old-1", name: "Debian 12" },
+    previous: { id: "old-1", name: "1" },
     disks: [
       {
         id: "disk-1",
@@ -197,14 +191,14 @@ test("nothing is sent when the person saw something else", async () => {
   const wiki = `${id}/wiki`;
   const { care } = den;
   const refused = {
-    updates: care.installUpdates(id, "list-0", nobody),
+    updates: care.installUpdate(id, "other", nobody),
     "a restart since then": care.restart(id, bootB, [wiki], nobody),
     "one app more": care.restart(id, bootA, [], nobody),
     "one app fewer": care.restart(id, bootA, [wiki, `${id}/old`], nobody),
     "another system": care.goBack(id, "old-0", nobody),
     "no such disk": care.testDisk(id, "disk-2", "short"),
     "a disk that can't": care.testDisk(id, "disk-1", "short"),
-    "no new program": care.updateHelper(id, nobody),
+    "no new program": care.updateAgent(id, nobody),
     "no such machine": care.findUpdates("nothing"),
   };
   for (const [what, attempt] of Object.entries(refused)) {
@@ -229,18 +223,18 @@ test("nothing is sent when the person saw something else", async () => {
   );
   line.tell({
     updates: waiting,
-    jobs: [{ id: "x", kind: "install-updates", status: "running" }],
+    jobs: [{ id: "x", kind: "install-update", status: "running" }],
   });
   await Bun.sleep(20);
-  expect(
-    await problemOf(care.installUpdates(id, "list-1", nobody)),
-  ).toStartWith("Cloud server is still busy");
+  expect(await problemOf(care.installUpdate(id, "next", nobody))).toStartWith(
+    "Cloud server is still busy",
+  );
   expect(line.requests).toEqual([]);
 });
 
 test("looking for updates and testing a disk end with the answer", async () => {
   const den = start();
-  const line = await helperOf(den, await joinDen(den), {
+  const line = await agentOf(den, await joinDen(den), {
     disks: [
       {
         id: "disk-1",
@@ -264,7 +258,7 @@ test("looking for updates and testing a disk end with the answer", async () => {
 
 async function restarting(den: TestDen, ...apps: ReturnType<typeof appOn>[]) {
   const identity = await joinDen(den);
-  const line = await helperOf(den, identity);
+  const line = await agentOf(den, identity);
   tellApps(den, ...apps);
   const operation = change(den, "restart", (progress) =>
     den.care.restart(
@@ -288,7 +282,7 @@ test("a restart ends when the apps run again, not when old news says so", async 
     appOn(id, "Photos"),
   );
   await line.leave();
-  await helperOf(den, { ...identity, run: newNonce() }, { bootId: bootB });
+  await agentOf(den, { ...identity, run: newNonce() }, { bootId: bootB });
   await until(
     () =>
       titles(operation.current()).at(-1) === "Waiting until the apps run again",
@@ -320,7 +314,7 @@ test("a restart names the apps that don't come back", async () => {
   tellApps(den, appOn(id, "Wiki", "unknown"), appOn(id, "Photos", "unknown"));
   // Long enough for the den to look.
   await Bun.sleep(40);
-  await helperOf(den, { ...identity, run: newNonce() }, { bootId: bootB });
+  await agentOf(den, { ...identity, run: newNonce() }, { bootId: bootB });
   tellApps(den, appOn(id, "Wiki"), appOn(id, "Photos", "partial"));
   const end = await operation.end();
   expect(end.status).toBe("failed");
@@ -336,7 +330,7 @@ test("a restart fails when the machine stays away or refuses", async () => {
     "Cloud server hasn't come back after the restart.",
   );
 
-  const again = await helperOf(den, await joinDen(den, { id }));
+  const again = await agentOf(den, await joinDen(den, { id }));
   const ended = problemOf(den.care.restart(id, bootA, [], nobody));
   again.job(await again.request(), { status: "failed", problem: "Not now." });
   expect(await ended).toBe("Not now.");
@@ -359,7 +353,7 @@ test("a den on the machine that restarts goes on with the apps afterwards", asyn
     target: { kind: "machine", id },
   });
   tellApps(next, appOn(id, "Wiki", "stopped"));
-  await helperOf(next, { ...identity, run: newNonce() }, { bootId: bootB });
+  await agentOf(next, { ...identity, run: newNonce() }, { bootId: bootB });
   await Bun.sleep(30);
   tellApps(next, appOn(id, "Wiki"));
   await untilState(next, ({ operations }) =>
@@ -375,7 +369,7 @@ test("the next den says so when the restart never happened", async () => {
   const { identity } = await restarting(den, appOn(id, "Wiki"));
   await den.stop({ keepFolder: true });
   const next = start({ folder: den.folder, ownBootId: bootA });
-  await helperOf(next, identity);
+  await agentOf(next, identity);
   await untilState(next, ({ operations }) =>
     operations.some(
       ({ action, status }) => action === "check" && status === "failed",
@@ -386,21 +380,21 @@ test("the next den says so when the restart never happened", async () => {
 test("a den that starts in the middle of an update shows how it ends", async () => {
   const den = testDen();
   const identity = await joinDen(den);
-  const before = await helperOf(den, identity, { updates: waiting });
-  change(den, "install-updates", (progress) =>
-    den.care.installUpdates(id, "list-1", progress),
+  const before = await agentOf(den, identity, { updates: waiting });
+  change(den, "install-update", (progress) =>
+    den.care.installUpdate(id, "next", progress),
   );
   const { id: jobId } = await before.request();
   await den.stop({ keepFolder: true });
   const next = start({ folder: den.folder });
-  const job = { id: jobId, kind: "install-updates" } as const;
-  const line = await helperOf(next, identity, {
-    jobs: [{ ...job, status: "running", step: "Installing 2 updates" }],
+  const job = { id: jobId, kind: "install-update" } as const;
+  const line = await agentOf(next, identity, {
+    jobs: [{ ...job, status: "running", step: "Preparing the new version" }],
   });
   const [found] = next.den.state.read().operations;
   expect(found).toMatchObject({
-    title: "Install updates on Cloud server",
-    action: "install-updates",
+    title: "Install the update on Cloud server",
+    action: "install-update",
     status: "running",
   });
   line.send({ type: "job", job: { ...job, status: "succeeded" } });
@@ -414,26 +408,26 @@ test("a copied machine is found by its processes, and nothing changes meanwhile"
   const den = start({ pace: { copiedMs: 300 } });
   const original = await joinDen(den);
   const copy = { ...original, run: newNonce() };
-  await helperOf(den, original, { updates: waiting });
+  await agentOf(den, original, { updates: waiting });
   // This could still be a restart.
-  await helperOf(den, copy, { updates: waiting, bootId: bootB });
+  await agentOf(den, copy, { updates: waiting, bootId: bootB });
   expect(den.machine(id)?.system?.problem).toBeUndefined();
   // The same process with a new connection isn't news.
-  await helperOf(den, copy, { updates: waiting, bootId: bootB });
+  await agentOf(den, copy, { updates: waiting, bootId: bootB });
   expect(den.machine(id)?.system?.problem).toBeUndefined();
 
-  const line = await helperOf(den, original, { updates: waiting });
+  const line = await agentOf(den, original, { updates: waiting });
   expect(den.machine(id)?.system?.problem).toBe(
     "Nothing can be changed while two copies of Cloud server are running.",
   );
   expect(den.den.state.read().alerts).toMatchObject([
     {
-      id: "helper:cloud-server/copied",
+      id: "agent:cloud-server/copied",
       title: "Two copies of Cloud server are running",
       machineId: id,
     },
   ]);
-  expect(await problemOf(den.care.installUpdates(id, "list-1", nobody))).toBe(
+  expect(await problemOf(den.care.installUpdate(id, "next", nobody))).toBe(
     "Nothing can be changed while two copies of Cloud server are running. Add the copy as a new machine, with another name.",
   );
   expect(line.requests).toEqual([]);
@@ -455,7 +449,7 @@ test("a wrong clock and impossible values do no harm", async () => {
     kind: "hdd",
     condition: "healthy",
   } as const;
-  await helperOf(den, await joinDen(den), {
+  await agentOf(den, await joinDen(den), {
     now: at(0),
     startedAt: at(-60_000),
     restartNeededSince: "9999-01-01T00:00:00Z",
@@ -497,15 +491,15 @@ test("a wrong clock and impossible values do no harm", async () => {
 
 test("fast reports are thinned out, and the last one counts", async () => {
   const den = start({ pace: { reportEveryMs: 100 } });
-  const line = await helperOf(den, await joinDen(den));
+  const line = await agentOf(den, await joinDen(den));
   let shown = 0;
   const { report } = den.den.state;
   const spy = spyOn(den.den.state, "report").mockImplementation((...update) => {
     shown++;
     report.apply(den.den.state, update);
   });
-  for (let i = 0; i < 40; i++) line.tell({ system: `Debian ${i}` });
-  await until(() => den.machine(id)?.system?.name === "Debian 39");
+  for (let i = 0; i < 40; i++) line.tell({ system: `System ${i}` });
+  await until(() => den.machine(id)?.system?.name === "System 39");
   expect(shown).toBeLessThan(4);
   spy.mockRestore();
 });
@@ -513,11 +507,11 @@ test("fast reports are thinned out, and the last one counts", async () => {
 test("a short break of the line is no outage", async () => {
   const den = start({ pace: { graceMs: 150 } });
   const identity = await joinDen(den);
-  const line = await helperOf(den, identity);
+  const line = await agentOf(den, identity);
   await line.leave();
   await Bun.sleep(50);
   expect(den.connection(id)?.state).toBe("connected");
-  await helperOf(den, identity);
+  await agentOf(den, identity);
   await Bun.sleep(170);
   expect(den.connection(id)?.state).toBe("connected");
 });
@@ -525,43 +519,17 @@ test("a short break of the line is no outage", async () => {
 test("a new line takes the place of the old one", async () => {
   const den = start();
   const identity = await joinDen(den);
-  const first = await helperOf(den, identity);
-  const second = await helperOf(den, identity);
+  const first = await agentOf(den, identity);
+  const second = await agentOf(den, identity);
   await first.socket.closed;
-  second.tell({ system: "Debian 14" });
-  await until(() => den.machine(id)?.system?.name === "Debian 14");
+  second.tell({ system: "AlmaLinux 11" });
+  await until(() => den.machine(id)?.system?.name === "AlmaLinux 11");
 });
 
-function host(
-  remove: (server: string) => Promise<"gone" | "stays">,
-  prepare: (server: string) => Promise<unknown> = async () => {},
-): AppsHost {
-  return {
-    problem: async () => undefined,
-    version: async () => "2.4.0",
-    prepare: async (server) => {
-      await prepare(server);
-      return {
-        coreUrl: "https://komodo.example.com",
-        version: "2.4.0",
-        server,
-        corePublicKey: "Y29yZQ==",
-      };
-    },
-    remove,
-  };
-}
-
 test("a machine that confirms is removed as a whole", async () => {
-  const removed: string[] = [];
-  const den = start({
-    appsHost: host(async () => {
-      removed.push("apps");
-      return "gone";
-    }),
-  });
+  const den = start();
   const identity = await joinDen(den);
-  const line = await helperOf(den, identity);
+  const line = await agentOf(den, identity);
   const operation = change(den, "remove", (progress) =>
     den.care.remove(id, progress),
   );
@@ -569,7 +537,6 @@ test("a machine that confirms is removed as a whole", async () => {
   expect(request.request).toEqual({ kind: "leave" });
   await Bun.sleep(20);
   // Until it has confirmed, everything stays.
-  expect(removed).toEqual([]);
   expect(den.machine(id)).toBeDefined();
   line.job(request, { status: "succeeded" });
   await line.leave();
@@ -579,7 +546,6 @@ test("a machine that confirms is removed as a whole", async () => {
     "Asking Cloud server to remove SnakeDen's program",
     "Taking it off the list",
   ]);
-  expect(removed).toEqual(["apps"]);
   expect(den.machine(id)).toBeUndefined();
   expect(den.connection(id)).toBeUndefined();
   expect(new MachineStore(den.database).machines()).toEqual([]);
@@ -593,7 +559,7 @@ test("a machine that is off or doesn't confirm is removed, and the change says w
   for (const answer of ["off", "silent", "refuses", "hangs up"]) {
     const den = start({ pace: { leaveMs: 60, graceMs: 60 } });
     const identity = await joinDen(den);
-    const line = await helperOf(den, identity);
+    const line = await agentOf(den, identity);
     if (answer === "off") {
       await line.leave();
       await Bun.sleep(20);
@@ -623,70 +589,18 @@ test("a machine that is off or doesn't confirm is removed, and the change says w
   }
 });
 
-test("a machine stays when its apps can't be taken out, and trying again goes on", async () => {
-  let works = false;
-  const den = start({
-    appsHost: host(async () => {
-      if (!works) throw new Problem("Komodo doesn't answer.");
-      return "gone";
-    }),
-  });
-  const identity = await joinDen(den);
-  const line = await helperOf(den, identity);
-  const first = change(den, "remove", (progress) =>
-    den.care.remove(id, progress),
-  );
-  line.job(await line.request(), { status: "succeeded" });
-  await line.leave();
-  expect((await first.end()).problem).toBe(
-    "Cloud server is still in the list. Komodo doesn't answer.",
-  );
-  expect(den.machine(id)?.joined).toBe(true);
-  expect(new MachineStore(den.database).keyOf(id)).toBeDefined();
-
-  works = true;
-  const second = await change(den, "remove", (progress) =>
-    den.care.remove(id, progress),
-  ).end();
-  expect(titles(second)).toEqual(["Taking it off the list"]);
-  expect(den.machine(id)).toBeUndefined();
-});
-
-test("a machine from the list can't be removed", async () => {
-  const den = start({ listed: [listedMachine("Home server", "home-server")] });
-  await joinDen(den, { id: "home-server" });
-  expect(await problemOf(den.care.remove("home-server", nobody))).toStartWith(
-    "Home server is in the machine list file.",
-  );
-});
-
-test("the next den knows the machines, and the list in the file wins", async () => {
-  const den = testDen({
-    listed: [listedMachine("Home server", "home-server")],
-  });
+test("the next den knows the machines and their keys", async () => {
+  const den = testDen();
   const cloud = await joinDen(den);
-  const home = await joinDen(den, { id: "home-server" });
+  await joinDen(den, { name: "Home server" });
   await den.stop({ keepFolder: true });
 
-  const next = start({
-    folder: den.folder,
-    listed: [
-      { ...listedMachine("Cloud Server", id), komodoServer: "cloud" },
-      listedMachine("Third server", "third-server"),
-    ],
-  });
+  const next = start({ folder: den.folder });
   expect(next.machines.entries).toEqual([
-    {
-      ...listedMachine("Cloud Server", id),
-      komodoServer: "cloud",
-    },
-    { ...listedMachine("Third server", "third-server"), canGetHelper: true },
+    { id, name: "Cloud server" },
+    { id: "home-server", name: "Home server" },
   ]);
-  await helperOf(next, cloud);
-  // It was taken out of the file.
-  await expect(greet(next.url, { kind: "connect", ...home })).rejects.toThrow(
-    "SnakeDen doesn't know this machine.",
-  );
+  await agentOf(next, cloud);
   await untilState(next, () => next.connection(id)?.state === "connected");
 });
 
@@ -698,7 +612,7 @@ test("a machine that never connects counts as an outage after a while", async ()
 });
 
 test("a new program is offered only with a signature that fits", async () => {
-  const folder = mkdtempSync(join(tmpdir(), "snakeden-helper-"));
+  const folder = mkdtempSync(join(tmpdir(), "snakeden-agent-"));
   const own = newKeyPair();
   const thief = newKeyPair();
   const release = {
@@ -719,27 +633,27 @@ test("a new program is offered only with a signature that fits", async () => {
     { x64: { ...good, release: { ...release, version: 3 } }, offered: false },
     { arm64: good, offered: false },
   ];
-  mkdirSync(join(folder, "helper"));
+  mkdirSync(join(folder, "agent"));
   let identity: Awaited<ReturnType<typeof joinDen>> | undefined;
   for (const { offered, ...programs } of cases) {
     writeFileSync(
-      join(folder, "helper/releases.json"),
+      join(folder, "agent/releases.json"),
       JSON.stringify({ version: 2, programs }),
     );
     const den = testDen({ folder, releaseKey: own.publicKey });
     identity ??= await joinDen(den);
-    const line = await helperOf(den, identity);
-    expect(den.machine(id)?.system?.helperUpdate).toBe(
+    const line = await agentOf(den, identity);
+    expect(den.machine(id)?.system?.agentUpdate).toBe(
       offered ? true : undefined,
     );
     if (offered) {
-      const ended = den.care.updateHelper(id, nobody);
+      const ended = den.care.updateAgent(id, nobody);
       const request = await line.request();
-      expect(request.request).toEqual({ kind: "update-helper", program: good });
+      expect(request.request).toEqual({ kind: "update-agent", program: good });
       line.job(request, { status: "succeeded" });
       await ended;
-      line.tell({ helperVersion: 2 });
-      await until(() => !den.machine(id)?.system?.helperUpdate);
+      line.tell({ agentVersion: 2 });
+      await until(() => !den.machine(id)?.system?.agentUpdate);
     }
     await den.stop({ keepFolder: true });
   }
@@ -748,17 +662,17 @@ test("a new program is offered only with a signature that fits", async () => {
 
 const running = {
   id: "made-up",
-  kind: "install-updates",
+  kind: "install-update",
   status: "running",
 } as const;
 
 test("a machine can't make up a change", async () => {
   const den = testDen();
   const identity = await joinDen(den);
-  await helperOf(den, identity, { jobs: [running] });
+  await agentOf(den, identity, { jobs: [running] });
   await den.stop({ keepFolder: true });
   const next = start({ folder: den.folder });
-  await helperOf(next, identity, { jobs: [running] });
+  await agentOf(next, identity, { jobs: [running] });
   expect(next.den.state.read().operations).toEqual([]);
 });
 
@@ -767,186 +681,71 @@ const refusesToConnect = (den: TestDen, identity: Identity) =>
     "SnakeDen doesn't know this machine.",
   );
 
-test("an expelled machine is locked out first, whatever runs there", async () => {
-  const order: string[] = [];
-  const den = start({
-    appsHost: host(async () => {
-      order.push(`key: ${new MachineStore(den.database).keyOf(id)}`);
-      return "gone";
-    }),
-  });
+test("an expelled machine is gone at once, whatever runs there", async () => {
+  const den = start();
   const identity = await joinDen(den);
-  const line = await helperOf(den, identity, { updates: waiting });
+  const line = await agentOf(den, identity, { updates: waiting });
   tellApps(den, appOn(id, "Evil"));
-  const operation = change(den, "install-updates", (progress) =>
-    den.care.installUpdates(id, "list-1", progress),
+  const operation = change(den, "install-update", (progress) =>
+    den.care.installUpdate(id, "next", progress),
   );
   await line.request();
-  expect(await den.care.expel(id)).toBeUndefined();
+  den.care.expel(id);
+  expect(den.machine(id)).toBeUndefined();
   expect(await operation.end()).toMatchObject({
     status: "failed",
     problem: "Cloud server was removed.",
   });
   await line.socket.closed;
-  expect(order).toEqual(["key: undefined"]);
-  expect(den.machine(id)).toBeUndefined();
   await joinDen(den, { name: "Other server" });
   await refusesToConnect(den, identity);
 });
 
-test("an expelled machine stays locked out when Komodo fails, also in the next den", async () => {
-  const appsHost = host(async () => {
-    throw new Problem("Komodo doesn't answer.");
-  });
-  const den = testDen({ appsHost });
-  const identity = await joinDen(den);
-  await helperOf(den, identity);
-  expect(await problemOf(den.care.expel(id))).toBe(
-    "Cloud server is locked out, but still in the list. Komodo doesn't answer. Remove it again afterwards.",
+test("a removal that hangs doesn't keep a machine from being expelled", async () => {
+  const den = start();
+  const line = await agentOf(den, await joinDen(den));
+  const operation = change(den, "remove", (progress) =>
+    den.care.remove(id, progress),
   );
-  expect(den.machine(id)).toMatchObject({ joined: true, canGetHelper: true });
-  await refusesToConnect(den, identity);
-  await den.stop({ keepFolder: true });
-
-  const next = start({
-    folder: den.folder,
-    appsHost: host(async () => "stays"),
-  });
-  expect(next.machine(id)).toMatchObject({ joined: true, canGetHelper: true });
-  await refusesToConnect(next, identity);
-  expect(await next.care.expel(id)).toBe(
-    "Cloud server stays in Komodo, because SnakeDen didn't add it there. Remove it there too.",
-  );
-  expect(next.machine(id)).toBeUndefined();
-});
-
-test("a removal that hangs or waits for apps doesn't keep a machine from being expelled", async () => {
-  const hanging = Promise.withResolvers<"gone">();
-  let calls = 0;
-  const den = start({
-    appsHost: host(async () => (calls++ === 0 ? hanging.promise : "gone")),
-  });
-  const operation = await joinDen(den).then(() =>
-    change(den, "remove", (progress) => den.care.remove(id, progress)),
-  );
-  await until(() => calls === 1);
-  await den.care.expel(id);
+  const leave = await line.request();
+  // Trying the command again can't bring it back meanwhile.
+  expect(() => den.care.invite({ id })).toThrow("is being removed");
+  den.care.expel(id);
   expect((await operation.end()).problem).toBe("Cloud server was removed.");
-  hanging.resolve("gone");
-  await Bun.sleep(10);
   // The old removal must not touch the one that has the name now.
   await joinDen(den);
-  await Bun.sleep(10);
+  line.job(leave, { status: "succeeded" });
+  await Bun.sleep(20);
   expect(den.machine(id)).toBeDefined();
-
-  const line = await helperOf(den, await joinDen(den, { id }));
-  tellApps(den, appOn(id, "Wiki"));
-  const restart = change(den, "restart", (progress) =>
-    den.care.restart(id, bootA, [`${id}/wiki`], progress),
-  );
-  await line.request();
-  await den.care.expel(id);
-  expect((await restart.end()).problem).toBe("Cloud server was removed.");
-});
-
-test("a server that isn't ours is named when a machine is removed", async () => {
-  const den = start({ appsHost: host(async () => "stays") });
-  await joinDen(den);
-  const end = await change(den, "remove", (progress) =>
-    den.care.remove(id, progress),
-  ).end();
-  expect(end.status).toBe("succeeded");
-  expect(titles(end).at(-1)).toBe(
-    "Cloud server stays in Komodo, because SnakeDen didn't add it there. Remove it there too.",
-  );
-});
-
-test("a machine that is removed while it joins leaves nothing behind", async () => {
-  for (const way of ["remove", "expel"] as const) {
-    const servers = new Set<string>();
-    const go = Promise.withResolvers<void>();
-    let begun = false;
-    const den = start({
-      appsHost: host(
-        async (server) => {
-          servers.delete(server);
-          return "gone";
-        },
-        async (server) => {
-          begun = true;
-          await go.promise;
-          servers.add(server);
-        },
-      ),
-    });
-    const { command } = await den.care.invite({ name: "Cloud server" });
-    const wanted = {
-      kind: "join",
-      keys: newKeyPair(),
-      ...readCommand(command),
-    } as const;
-    await greet(den.url, wanted);
-    await until(() => begun);
-    const removed = den.care[way](id, nobody);
-    await Bun.sleep(20);
-    // Trying the command again can't bring it back.
-    await expect(greet(den.url, wanted)).rejects.toThrow();
-    go.resolve();
-    await removed;
-    await Bun.sleep(20);
-    expect([way, ...servers]).toEqual([way]);
-    expect(den.machine(id)).toBeUndefined();
-  }
 });
 
 test("a machine whose program is gone can be set up again, and its old key works until then", async () => {
-  const prepared: string[] = [];
-  const den = start({
-    listed: [listedMachine("Home server", "home-server")],
-    pace: { graceMs: 40 },
-    appsHost: host(
-      async () => "gone",
-      async (server) => prepared.push(server),
-    ),
-  });
-  for (const [machineId, wanted] of [
-    ["home-server", { id: "home-server" }],
-    [id, { name: "Cloud server" }],
-  ] as const) {
-    const old = await joinDen(den, wanted);
-    let line = await helperOf(den, old);
-    expect(den.machine(machineId)?.canGetHelper).toBeUndefined();
-    await line.leave();
-    await until(() => den.machine(machineId)?.canGetHelper);
-    line = await helperOf(den, old);
-    expect(den.machine(machineId)?.canGetHelper).toBeUndefined();
-    await line.leave();
-    await until(() => den.machine(machineId)?.canGetHelper);
+  const den = start({ pace: { graceMs: 40 } });
+  const old = await joinDen(den);
+  let line = await agentOf(den, old);
+  expect(den.machine(id)?.canSetUpAgain).toBeUndefined();
+  await line.leave();
+  await until(() => den.machine(id)?.canSetUpAgain);
+  line = await agentOf(den, old);
+  expect(den.machine(id)?.canSetUpAgain).toBeUndefined();
+  await line.leave();
+  await until(() => den.machine(id)?.canSetUpAgain);
 
-    const { command } = await den.care.invite({ id: machineId });
-    line = await helperOf(den, old);
-    const keys = newKeyPair();
-    const { denKey, ...rest } = readCommand(command);
-    const joining = await greet(den.url, {
-      kind: "join",
-      keys,
-      denKey,
-      ...rest,
-    });
-    await line.socket.closed;
-    await refusesToConnect(den, old);
-    const { machineId: joinedAs } = joining;
-    await helperOf(den, { keys, denKey, machineId: joinedAs, run: newNonce() });
-    expect(den.machine(machineId)?.canGetHelper).toBeUndefined();
-  }
-  expect(prepared).toEqual([id, id]);
+  const { command } = den.care.invite({ id });
+  line = await agentOf(den, old);
+  const again = { keys: newKeyPair(), ...readCommand(command) };
+  const { machineId } = await greet(den.url, { kind: "join", ...again });
+  await line.socket.closed;
+  await refusesToConnect(den, old);
+  await agentOf(den, { ...again, machineId, run: newNonce() });
+  expect(den.machine(id)?.canSetUpAgain).toBeUndefined();
 });
 
 test("steps and jobs of a machine have a limit", async () => {
   const den = start();
-  const line = await helperOf(den, await joinDen(den), { updates: waiting });
-  const operation = change(den, "install-updates", (progress) =>
-    den.care.installUpdates(id, "list-1", progress),
+  const line = await agentOf(den, await joinDen(den), { updates: waiting });
+  const operation = change(den, "install-update", (progress) =>
+    den.care.installUpdate(id, "next", progress),
   );
   const request = await line.request();
   for (let i = 0; i < 80; i++) {
@@ -970,10 +769,9 @@ test("steps and jobs of a machine have a limit", async () => {
   link.end();
 });
 
-test("a silent machine is offline unless the system with its apps sees it", async () => {
+test("a silent machine is offline, and what it said last stays", async () => {
   const den = start({ pace: { graceMs: 30 } });
-  tellApps(den);
-  const line = await helperOf(den, await joinDen(den), {
+  const line = await agentOf(den, await joinDen(den), {
     pools: [
       {
         name: "tank",
@@ -988,51 +786,16 @@ test("a silent machine is offline unless the system with its apps sees it", asyn
   const known = structuredClone(den.machine(id)!);
   await line.leave();
   await until(() => den.machine(id)?.online === false);
-  // What it said last stays.
-  expect(den.machine(id)).toEqual({
-    ...known,
-    online: false,
-    canGetHelper: true,
-  });
+  const { offlineSince, ...rest } = den.machine(id)!;
+  expect(Date.now() - Date.parse(offlineSince!)).toBeWithin(0, 3000);
+  expect(rest).toEqual({ ...known, online: false, canSetUpAgain: true });
   expect(den.den.state.read().pools).toHaveLength(1);
-
-  den.tellApps({ machines: [{ id, online: true, cpuUse: 0.5 }] });
-  expect(den.machine(id)).toMatchObject({
-    online: true,
-    cpuUse: 0.5,
-    system: { bootId: bootA },
-    capabilities: ["storage"],
-  });
-  den.tellApps({ machines: [{ id, online: false }] });
-  expect(den.machine(id)?.online).toBe(false);
-});
-
-test("a machine that joined without apps can get them, once it's clear that they aren't on their way", async () => {
-  const den = start({ pace: { reportEveryMs: 1 } });
-  den.tellApps({ connection: { state: "failed" } });
-  const line = await helperOf(den, await joinDen(den));
-  const report = async (count: number) => {
-    for (let i = 0; i < count; i++) {
-      line.tell({ system: `Debian ${i}` });
-      await until(() => den.machine(id)?.system?.name === `Debian ${i}`);
-    }
-  };
-  await report(6);
-  expect(den.machine(id)?.canGetApps).toBeUndefined();
-  den.tellApps({ connection: { state: "connected" } });
-  await report(2);
-  expect(den.machine(id)?.canGetApps).toBeUndefined();
-  await report(3);
-  expect(den.machine(id)?.canGetApps).toBe(true);
-  den.tellApps({ machines: [{ id, online: true, capabilities: ["apps"] }] });
-  await report(1);
-  expect(den.machine(id)?.canGetApps).toBeUndefined();
 });
 
 test("an outage of a machine is told once, and so is its end", async () => {
   const den = start({ pace: { graceMs: 20 } });
   const identity = await joinDen(den);
-  const line = await helperOf(den, identity);
+  const line = await agentOf(den, identity);
   const heard: string[] = [];
   const inbox = new Inbox(den.database, {
     changed: () => {},
@@ -1051,7 +814,7 @@ test("an outage of a machine is told once, and so is its end", async () => {
   await until(() => den.machine(id)?.online === false);
   watch(10);
   expect(heard).toEqual(["Cloud server is offline"]);
-  await helperOf(den, identity);
+  await agentOf(den, identity);
   watch(10);
   expect(heard).toHaveLength(2);
   expect(heard[1]).toContain("Cloud server is back online");
@@ -1059,184 +822,45 @@ test("an outage of a machine is told once, and so is its end", async () => {
 
 test("without its key the den starts, says what to do, and can start over", async () => {
   const log = spyOn(console, "error").mockImplementation(() => {});
-  const folder = mkdtempSync(join(tmpdir(), "snakeden-helper-"));
-  const path = join(folder, "helper-key.json");
-  const listed = [listedMachine("Home server", "home-server")];
-  let den = testDen({ folder, listed });
+  const folder = mkdtempSync(join(tmpdir(), "snakeden-agent-"));
+  const path = join(folder, "den-key.json");
+  let den = testDen({ folder });
   const cloud = await joinDen(den);
-  await joinDen(den, { id: "home-server" });
+  await joinDen(den, { name: "Home server" });
   await den.stop({ keepFolder: true });
   const good = readFileSync(path, "utf8");
 
   for (const damage of [undefined, "", good.slice(0, 40)]) {
     if (damage === undefined) rmSync(path);
     else writeFileSync(path, damage);
-    den = testDen({ folder, listed });
+    den = testDen({ folder });
     const what = damage === undefined ? "missing" : "damaged";
-    const problem = `SnakeDen's file helper-key.json is ${what}. Restore it from a backup. If there is none, write the word "new" into it and set up every machine again.`;
-    expect(await problemOf(den.care.invite({ name: "Third" }))).toBe(problem);
+    const problem = `SnakeDen's file den-key.json is ${what}. Restore it from a backup. If there is none, write the word "new" into it and set up every machine again.`;
+    expect(() => den.care.invite({ name: "Third" })).toThrow(problem);
     await expect(greet(den.url, { kind: "connect", ...cloud })).rejects.toThrow(
       problem,
     );
     expect(existsSync(path)).toBe(damage !== undefined);
     // Otherwise nobody could ask for a command and read this.
-    expect(den.machine(id)?.canGetHelper).toBe(true);
+    expect(den.machine(id)?.canSetUpAgain).toBe(true);
     // Restoring it needs no restart.
     writeFileSync(path, good);
-    await helperOf(den, cloud);
+    await agentOf(den, cloud);
     await den.stop({ keepFolder: true });
   }
 
   writeFileSync(path, "new\n");
-  den = testDen({ folder, listed });
+  den = testDen({ folder });
   expect(readFileSync(path, "utf8")).not.toBe(good);
   expect(statSync(path).mode & 0o777).toBe(0o600);
   expect(readdirSync(folder).filter((one) => one.endsWith(".tmp"))).toEqual([]);
-  expect(den.machine(id)?.canGetHelper).toBe(true);
-  expect(den.machine("home-server")?.canGetHelper).toBe(true);
+  expect(den.machine(id)?.canSetUpAgain).toBe(true);
+  expect(den.machine("home-server")?.canSetUpAgain).toBe(true);
   const again = await joinDen(den, { id });
   expect(again.denKey).not.toBe(cloud.denKey);
-  await helperOf(den, again);
+  await agentOf(den, again);
   await joinDen(den, { id: "home-server" });
   await refusesToConnect(den, { ...cloud, denKey: again.denKey });
   await den.stop();
   log.mockRestore();
-});
-
-/** A den whose Komodo has this version, and a machine with an older one. */
-async function outdated(version: () => Promise<string>) {
-  const den = start({
-    appsHost: { ...host(async () => "gone"), version },
-  });
-  const line = await helperOf(den, await joinDen(den), {
-    periphery: "2.3.4",
-  });
-  return { den, line };
-}
-const newest = async () => "2.4.0";
-const automatic = (den: TestDen) =>
-  den.den.state
-    .read()
-    .operations.filter(({ action }) => action === "update-periphery");
-
-test("a machine follows the version of Komodo, and only an alert tells about a failure", async () => {
-  const { den, line } = await outdated(newest);
-  const first = await line.request();
-  // The den can't choose anything.
-  expect(first.request).toEqual({ kind: "update-periphery" });
-  expect(automatic(den)).toMatchObject([
-    { title: "Update Komodo on Cloud server", automatic: true },
-  ]);
-  // Nothing that needs it can begin meanwhile.
-  const begin = (kind: "app" | "config", target: string) =>
-    den.den.operations.start(
-      {
-        title: "Restart",
-        action: "restart",
-        target: { kind, id: target, name: "x" },
-        timeoutMs: 1000,
-      },
-      async () => {},
-    );
-  expect(() => begin("app", `${id}/wiki`)).toThrow("Update Komodo on Cloud");
-  expect(() => begin("config", "sync")).toThrow("Update Komodo on Cloud");
-  begin("app", "home-server/wiki");
-
-  line.job(first, { status: "failed", problem: "Couldn't download it." });
-  line.tell({ periphery: "2.3.4" });
-  const alerts = () =>
-    den.den.state.read().alerts.filter(({ id }) => id.endsWith("/komodo"));
-  await until(() => alerts().length === 1);
-  expect(alerts()[0]).toMatchObject({
-    level: "warning",
-    title: "Couldn't update Komodo on Cloud server",
-  });
-  const inbox = new Inbox(den.database, { changed() {}, push() {} });
-  new Watcher(inbox, () => []).look(den.den.state.read(), Date.now() + 1000);
-  expect(inbox.page({}).notifications).toEqual([]);
-
-  // It tries again after a while. The version changes for a moment, which doesn't end the alert.
-  const second = await line.request();
-  line.tell({ periphery: "2.4.0" });
-  await Bun.sleep(40);
-  expect(alerts()).toHaveLength(1);
-  line.tell({ periphery: "2.3.4" });
-  await Bun.sleep(20);
-  // The machine found nothing newer, so this didn't help either.
-  line.job(second, { status: "succeeded" });
-  await until(() => automatic(den)[0]?.status === "failed");
-  expect(automatic(den)[0]?.problem).toContain("KOMODO_HOST");
-
-  const third = await line.request();
-  line.tell({ periphery: "2.4.0" });
-  line.job(third, { status: "succeeded" });
-  await until(() => alerts().length === 0);
-  await Bun.sleep(120);
-  expect(line.requests).toEqual([]);
-  expect(automatic(den)).toHaveLength(3);
-});
-
-test("the alert ends when Komodo goes back to the version of the machine", async () => {
-  let version = "2.4.0";
-  const { den, line } = await outdated(async () => version);
-  line.job(await line.request(), { status: "failed", problem: "No." });
-  const isStuck = () =>
-    den.den.state.read().alerts.some(({ id }) => id.endsWith("/komodo"));
-  await until(isStuck);
-  version = "2.3.4";
-  await until(() => !isStuck());
-});
-
-test("Komodo on a machine is left alone unless it's plainly older and nothing else happens", async () => {
-  let version = "2.3.4";
-  const { den, line } = await outdated(async () => {
-    if (version === "") throw new Problem("Komodo doesn't answer.");
-    return version;
-  });
-  const isQuiet = async () => {
-    await Bun.sleep(60);
-    return line.requests.length === 0 && automatic(den).length === 0;
-  };
-  expect(await isQuiet()).toBe(true);
-  for (const other of ["2.3.3", "2.4.0-dev-3", "latest", ""]) {
-    version = other;
-    expect(await isQuiet()).toBe(true);
-  }
-  // One that somebody else set up isn't in the report.
-  line.tell({ periphery: undefined });
-  await Bun.sleep(20);
-  version = "2.4.0";
-  expect(await isQuiet()).toBe(true);
-
-  const { promise, resolve } = Promise.withResolvers<void>();
-  den.den.operations.start(
-    {
-      title: "Update Wiki",
-      action: "update",
-      target: { kind: "app", id: `${id}/wiki`, name: "Wiki" },
-      timeoutMs: 10_000,
-    },
-    () => promise,
-  );
-  line.tell({ periphery: "2.3.4" });
-  expect(await isQuiet()).toBe(true);
-  resolve();
-  expect((await line.request()).request.kind).toBe("update-periphery");
-});
-
-test("one machine after the other gets the new version, and a failure stops the rest for now", async () => {
-  const den = start({
-    appsHost: { ...host(async () => "gone"), version: newest },
-    pace: { versionsMs: 100, retryMs: 10_000 },
-  });
-  const old = { periphery: "2.3.4" };
-  const one = await helperOf(den, await joinDen(den), old);
-  const two = await helperOf(den, await joinDen(den, { name: "Attic" }), old);
-  const first = await one.request();
-  await Bun.sleep(150);
-  expect(two.requests).toEqual([]);
-  one.job(first, { status: "failed", problem: "No." });
-  await Bun.sleep(40);
-  expect(two.requests).toEqual([]);
-  expect((await two.request()).request.kind).toBe("update-periphery");
 });

@@ -1,2 +1,0 @@
-E: Could not get lock /var/cache/apt/archives/lock. It is held by process 3083 (python3)
-E: Unable to lock directory /var/cache/apt/archives/

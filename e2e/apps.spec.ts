@@ -370,11 +370,11 @@ test("long names and many apps don't make the pages scroll sideways", async ({
 });
 
 const down: Connection = {
-  id: "komodo",
+  id: "sample-apps",
   name: "Apps",
   state: "failed",
   answeredAt: "2026-01-01T00:00:00Z",
-  problem: "Komodo doesn't answer. Check that it's running.",
+  problem: "SnakeDen's program doesn't answer. Check that it's running.",
 };
 
 test("nothing claims to be empty when it couldn't be loaded", async ({
@@ -417,7 +417,7 @@ test("the last known state of apps isn't passed off as new", async ({
   await expect(page.getByRole("link", { name: "Grafana" })).toBeVisible();
   await say("/api/events", "state", { connections: [down] });
   await expect(
-    page.getByText(/^Komodo doesn't answer.+Last seen/),
+    page.getByText(/^SnakeDen's program doesn't answer.+Last seen/),
   ).toBeVisible();
   const row = page.getByRole("listitem").filter({ hasText: "Grafana" });
   await expect(
@@ -427,7 +427,7 @@ test("the last known state of apps isn't passed off as new", async ({
   await page.getByRole("link", { name: "Grafana" }).click();
   await expect(page.getByText("Was running").first()).toBeVisible();
   await expect(
-    page.getByText(/^Komodo doesn't answer.+Last seen/),
+    page.getByText(/^SnakeDen's program doesn't answer.+Last seen/),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Restart app" }),
@@ -596,7 +596,7 @@ test("only the rows with news are drawn again", async ({ page }) => {
     actions: ["restart", "stop"],
   }));
   const connection: Connection = {
-    id: "komodo",
+    id: "sample-apps",
     name: "Apps",
     state: "connected",
     answeredAt: "2026-01-01T00:00:00Z",
