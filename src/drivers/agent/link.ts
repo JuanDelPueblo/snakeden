@@ -105,6 +105,7 @@ export class Link {
   /** What the machine has said on this line already. The rest is from before it. */
   private readonly fresh = new Set<"apps" | "own">();
   private boot: string | undefined;
+  /** How far the clock of the machine is behind that of the den. */
   private clockMs = 0;
   private held: Report | undefined;
   private pause: Timer | undefined;
@@ -433,6 +434,10 @@ export class Link {
     this.listeners.clear();
     this.line = undefined;
     this.isReady = false;
+  }
+
+  get clockOffMs(): number {
+    return this.clockMs;
   }
 
   /** To the clock of the den. */

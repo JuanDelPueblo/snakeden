@@ -120,8 +120,13 @@ test("the last test that came to an end decides, not one that was cancelled", ()
   const { table } = reply.ata_smart_self_test_log!.standard!;
   table!.unshift({ type: { value: 1 }, status: { value: 25 } });
   expect(translateSmart(reply).problem).toBe(problem);
+  // The one that has failed was a long one, and a short one looks at much less.
   table!.unshift({ type: { value: 1 }, status: { value: 0 } });
+  expect(translateSmart(reply).problem).toBe(problem);
+  table!.unshift({ type: { value: 2 }, status: { value: 0 } });
   expect(translateSmart(reply).condition).toBe("healthy");
+  table!.unshift({ type: { value: 1 }, status: { value: 112 } });
+  expect(translateSmart(reply).problem).toBe(problem);
 });
 
 test("temperatures and limits are taken only when they can be true", () => {
