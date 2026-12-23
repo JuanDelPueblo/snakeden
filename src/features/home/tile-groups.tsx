@@ -10,6 +10,7 @@ import {
 } from "react";
 import { Link } from "wouter";
 import { TileMenu } from "./tile-menu.tsx";
+import { doing } from "@/core/change-words.ts";
 import type { App, Machine } from "@/core/types.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
 import {
@@ -18,7 +19,7 @@ import {
   stateWord,
 } from "@/web/components/state-badge.tsx";
 import { Skeleton } from "@/web/components/ui/skeleton.tsx";
-import { useDen } from "@/web/live.ts";
+import { useDen, useRunningOperation } from "@/web/live.ts";
 import { useLongPress } from "@/web/long-press.ts";
 import { appPath } from "@/web/paths.ts";
 import { useAreAppsOutdated } from "@/web/problems.ts";
@@ -141,8 +142,9 @@ function GroupName({ id, children }: { id: string; children: ReactNode }) {
 function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
   const { name, url, description, icon, app, state } = tile;
   const isOld = useAreAppsOutdated();
+  const operation = useRunningOperation(app?.id ?? "");
   /** Most tiles have nothing to say, because their app simply runs. */
-  const isShown = state && (isOffline || state !== "running");
+  const isShown = state && (isOffline || operation || state !== "running");
   const isDead = isOff(state, isOffline);
   const [isPressed, setPressed] = useState(false);
   const item = useRef<HTMLLIElement>(null);
@@ -170,7 +172,8 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
         />
         {isShown && (
           <StateMark
-            state={state}
+            // An app that is being changed stops for a moment, and nobody wanted that.
+            state={operation ? "starting" : state}
             isOffline={isOffline}
             isOld={isOld}
             className="absolute -right-1.5 -bottom-1.5"
@@ -204,7 +207,9 @@ function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
         {isShown ? (
           // Where there is no room for the word, the sign on the picture has to do.
           <span className="sr-only text-[0.8125rem] leading-5 text-muted-foreground @2xl:not-sr-only @2xl:block @2xl:truncate">
-            {stateWord(state, isOffline, isOld)}
+            {operation && !isOffline
+              ? doing(operation)
+              : stateWord(state, isOffline, isOld)}
           </span>
         ) : (
           description && (

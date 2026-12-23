@@ -29,6 +29,7 @@ export default function BackupsScreen() {
   const started = parts.filter(({ own }) => own.targets.length > 0);
   const rest = parts.filter(({ own }) => own.targets.length === 0);
 
+  // The browser looks for the place in the address before it is on the page.
   usePlace(known);
 
   return (

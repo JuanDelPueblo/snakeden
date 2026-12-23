@@ -4,6 +4,7 @@ import type {
   App,
   DenState,
   MachineLoad,
+  Operation,
   Pool,
 } from "../src/core/types.ts";
 import {
@@ -144,8 +145,9 @@ test("a long press opens a menu, and neither the app nor the browser's own menu"
   await up();
   await page.waitForTimeout(300);
   await expect(menu).toBeVisible();
-  // The browser would give the focus to whatever is where the finger was.
-  await expect(menu.locator(":focus")).toHaveCount(1);
+  // The browser would give the focus to whatever is where the finger was, and an entry would get a ring.
+  await expect(menu).toBeFocused();
+  await expect(menu).toHaveCSS("outline-style", "none");
   expect(context.pages()).toHaveLength(1);
   await expect(page.locator("html")).toHaveAttribute(
     "data-ticks",
@@ -215,6 +217,30 @@ test("the menu for one part of an app says which app it changes", async ({
   await second.up();
   await menu.getByRole("link", { name: "App details" }).tap();
   await expect(title(page, "Media")).toBeVisible();
+});
+
+test("a tile says that its app is being changed, and not that it has stopped", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page);
+  const app: App = {
+    ...{ id: "home-server/wiki", machineId: "home-server", name: "Wiki" },
+    ...{ state: "stopped", services: [], updateAvailable: false, actions: [] },
+    links: [{ label: "Open", url: "https://wiki.example.com" }],
+  };
+  const operation: Operation = {
+    ...{ id: "1", title: "Update Wiki", action: "update", steps: [] },
+    ...{ status: "running", startedAt: new Date().toISOString() },
+    target: { kind: "app", id: app.id, name: app.name },
+  };
+  await say("/api/events", "state", { apps: [app], operations: [operation] });
+  const tile = tileOf(page, "Wiki");
+  await expect(tile).toContainText("Updating");
+  await expect(tile).not.toContainText("Stopped");
+  const over = { ...operation, status: "succeeded" as const };
+  await say("/api/events", "state", { apps: [app], operations: [over] });
+  await expect(tile).toContainText("Stopped");
 });
 
 test("a finger that scrolls opens nothing", async ({

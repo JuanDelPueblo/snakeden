@@ -32,6 +32,7 @@ export default function StorageScreen() {
     (a, b) => Number(!poolLevel(a)) - Number(!poolLevel(b)),
   );
 
+  // The browser looks for the pool in the address before it is on the page.
   usePlace(known);
 
   return (
