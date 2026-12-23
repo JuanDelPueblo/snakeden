@@ -1,6 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import type { Owner } from "../../config/app-settings.ts";
 import { composeFile, traefikFile } from "../../config/app.ts";
 import { sharedNetwork, sharedNetworkRange } from "../../config/compose.ts";
 import { type Docker, DockerError, type Project } from "../docker/types.ts";
@@ -15,7 +16,12 @@ import {
 } from "./health.ts";
 import { envFile, type Layout } from "./layout.ts";
 import type { KeptLogs } from "./logs.ts";
-import { missingMount, missingWords, projectOf } from "./prepare.ts";
+import {
+  missingMount,
+  missingWords,
+  projectOf,
+  requireSpace,
+} from "./prepare.ts";
 import { hideSecrets } from "./secrets.ts";
 import type { Version } from "./state.ts";
 import { AppProblem } from "./types.ts";
@@ -32,6 +38,7 @@ export type RunnerOptions = {
   /** What every Compose file can use, besides the folders of the app. */
   variables: Record<string, string>;
   isMounted: (path: string) => boolean;
+  leastFreeBytes: number;
   /** Called between the parts of a change. */
   atPoint: (name: string) => Promise<void>;
 };
@@ -79,9 +86,38 @@ export class Runner {
     const { data, cache } = layout.app(app);
     const { owner } = version;
     // Docker would make what is missing for root, and then an app that runs as somebody else can't write.
-    for (const volume of [data, cache]) await volumes.create(volume, owner);
-    for (const { in: place, path } of version.folders) {
-      await volumes.createIn(place === "APP_DATA" ? data : cache, path, owner);
+    const isNew = {
+      APP_DATA: await volumes.create(data, owner),
+      APP_CACHE: await volumes.create(cache, owner),
+    };
+    for (const folder of version.folders) {
+      const { in: place, path } = folder;
+      const volume = place === "APP_DATA" ? data : cache;
+      const fill = (at: string) => this.fill(at, folder, owner);
+      if (path === "" && isNew[place]) await fill(volume);
+      await volumes.createIn(volume, path, owner, fill);
+    }
+  }
+
+  /** Does for a new folder what Docker does for a new volume, so that a file made for volumes works. */
+  private async fill(
+    folder: string,
+    { uses = [] }: Version["folders"][number],
+    owner: Owner | undefined,
+  ): Promise<void> {
+    const { docker, volumes, layout, leastFreeBytes } = this.options;
+    const isEmpty = () => readdirSync(folder).length === 0;
+    for (const { image, target } of uses) {
+      if (!isEmpty()) break;
+      requireSpace(layout.root, leastFreeBytes);
+      await docker.copyFromImage(image, target, folder);
+    }
+    // Who runs in the container as somebody else than its image expects has to own what is there.
+    const wanted = owner ?? uses.find(({ user }) => user)?.user;
+    if (wanted) return await volumes.giveTo(folder, wanted);
+    const usual = uses.find(({ imageUser }) => imageUser)?.imageUser;
+    if (usual && isEmpty() && statSync(folder).uid === 0) {
+      await volumes.giveTo(folder, usual);
     }
   }
 

@@ -93,6 +93,45 @@ class RealDocker implements Docker {
     );
   }
 
+  async copyFromImage(
+    image: string,
+    place: string,
+    folder: string,
+  ): Promise<void> {
+    const hash = new Bun.CryptoHasher("sha256").update(folder).digest("hex");
+    const name = `snakeden-copy-${hash.slice(0, 16)}`;
+    const cleanUp = async () => {
+      // With `v`, volumes without a name go too. This one has a name, and only stands for the folder.
+      const query = { force: true, v: true };
+      await this.api.change("DELETE", `/containers/${name}`, { query });
+      await this.api.change("DELETE", `/volumes/${name}`);
+    };
+    // A kill may have left something.
+    await cleanUp();
+    try {
+      const DriverOpts = { type: "none", o: "bind", device: folder };
+      await this.api.change("POST", "/volumes/create", {
+        body: { Name: name, Driver: "local", DriverOpts },
+      });
+      // Docker copies while it makes the container, which never starts.
+      const isMade = await this.api.change("POST", "/containers/create", {
+        query: { name },
+        body: {
+          ...{ Image: image, Entrypoint: ["-"], Cmd: [] },
+          NetworkDisabled: true,
+          HostConfig: {
+            NetworkMode: "none",
+            Mounts: [{ Type: "volume", Source: name, Target: place }],
+          },
+        },
+        timeoutMs: 30 * 60_000,
+      });
+      if (!isMade) throw new DockerError(`The image ${image} isn't here.`);
+    } finally {
+      await cleanUp();
+    }
+  }
+
   async removeImage(reference: string): Promise<void> {
     try {
       await this.api.change("DELETE", `/images/${reference}`);

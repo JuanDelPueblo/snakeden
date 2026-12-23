@@ -23,9 +23,9 @@ export class Volumes {
     this.run = run;
   }
 
-  /** Makes an empty one for its owner, unless something is there. */
-  async create(path: string, owner?: Owner): Promise<void> {
-    if (existsSync(path)) return;
+  /** Makes an empty one for its owner. False when something is there. */
+  async create(path: string, owner?: Owner): Promise<boolean> {
+    if (existsSync(path)) return false;
     const parent = dirname(path);
     await mkdir(parent, { recursive: true, mode: 0o700 });
     if (isBtrfs(parent)) {
@@ -34,13 +34,20 @@ export class Volumes {
       await mkdir(path);
     }
     if (owner) await chown(path, owner.user, owner.group);
+    return true;
   }
 
   /**
    * Makes a folder and those above it inside a volume. What is there already stays as it is. Refuses a
    * link on the way: the app may have put it there, and Docker would follow it as root to anywhere.
+   * `fill` gets the new folder before it's at its place, so after a kill nobody takes half of it for all.
    */
-  async createIn(volume: string, path: string, owner?: Owner): Promise<void> {
+  async createIn(
+    volume: string,
+    path: string,
+    owner: Owner | undefined,
+    fill: (folder: string) => Promise<void>,
+  ): Promise<void> {
     let folder = volume;
     const names = path.split("/").filter(Boolean);
     for (const [i, name] of names.entries()) {
@@ -53,9 +60,21 @@ export class Volumes {
           `${folder} is a link, or something else that no folder can be mounted from. The app may have been broken into. Look at it, and remove it.`,
         );
       }
-      await mkdir(folder);
-      if (owner) await chown(folder, owner.user, owner.group);
+      const isLast = i === names.length - 1;
+      const next = isLast ? join(dirname(folder), `.${name}.new`) : folder;
+      if (isLast) await rm(next, { recursive: true, force: true });
+      await mkdir(next);
+      if (owner) await chown(next, owner.user, owner.group);
+      if (!isLast) continue;
+      await fill(next);
+      await rename(next, folder);
     }
+  }
+
+  /** Gives a new folder and everything in it to somebody. Links themselves, and never what they lead to. */
+  async giveTo(path: string, { user, group }: Owner): Promise<void> {
+    const command = ["chown", "--recursive", "--no-dereference", "-P"];
+    await this.must([...command, `${user}:${group}`, "--", path]);
   }
 
   /**

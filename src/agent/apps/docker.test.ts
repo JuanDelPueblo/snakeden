@@ -1,9 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -171,7 +174,7 @@ const ask = (path: string) =>
   });
 
 const stopApps = () => {
-  for (const project of [app, traefik, silent, moved]) {
+  for (const project of [app, traefik, silent, moved, "dentest-site"]) {
     const label = `label=com.docker.compose.project=${project}`;
     const ids = docker("ps", "--all", "--quiet", "--filter", label);
     if (ids) docker("rm", "--force", ...ids.split("\n"));
@@ -750,6 +753,68 @@ networks: { proxy: { external: true } }
         await expectWhole([number]);
       },
       300_000,
+    );
+
+    testIn("btrfs", "copies")(
+      "a new folder is what a volume would be, with its owners",
+      async () => {
+        const image = "dentest-site:1.0";
+        const source = join(folder, `site-${kind}`);
+        mkdirSync(source);
+        writeFileSync(
+          join(source, "Dockerfile"),
+          `FROM ${images[0]}
+RUN mkdir -p /site/pages /empty /named && echo hello > /site/pages/one && ln -s /etc /site/etc && chown -R 33:44 /site && chmod 750 /site && chown 55:66 /empty && chown 77:88 /named
+VOLUME /site
+`,
+        );
+        docker("build", "--quiet", "--tag", image, source);
+        const service = (more: string) => `
+    image: ${image}
+    command: sleep 100000
+    init: true
+    ${more}`;
+        const files = (id: string, more = "") => ({
+          "compose.yaml": `services:
+  reader:${service(`volumes: ["\${APP_DATA}/site:/site:ro"]`)}
+  writer:${service(`volumes: ["\${APP_DATA}/site:/site", "\${APP_DATA}/empty:/empty", "\${APP_DATA}/new:/new"]${more}`)}
+  other:${service(`user: "1234:1234"
+    volumes: ["\${APP_DATA}/named:/named", "\${APP_DATA}/own/deep:/site", "\${APP_CACHE}/c:/c"]`)}
+`,
+          note: id,
+        });
+        const site = "dentest-site";
+        await engine.deploy(site, repo.save(site, files("1")));
+        const { data, cache } = layoutOf(root).app(site);
+        const about = (path: string) => {
+          const { uid, gid, mode } = lstatSync(path);
+          return `${uid}:${gid} ${(mode & 0o777).toString(8)}`;
+        };
+        expect(about(join(data, "site"))).toBe("33:44 750");
+        expect(read(join(data, "site/pages/one"))).toBe("hello\n");
+        expect(readlinkSync(join(data, "site/etc"))).toBe("/etc");
+        // Nothing on the machine got another owner through the link.
+        expect(statSync("/etc").uid).toBe(0);
+        expect(about(join(data, "empty"))).toStartWith("55:66");
+        expect(about(join(data, "new"))).toStartWith("0:0");
+        // Whoever the Compose file names has to be able to write.
+        expect(about(join(data, "named"))).toStartWith("1234:1234");
+        expect(about(join(data, "own/deep/pages/one"))).toStartWith("1234:");
+        expect(about(join(cache, "c"))).toStartWith("1234:1234");
+
+        // A second version leaves everything as the app has it now.
+        rmSync(join(data, "site/pages/one"));
+        await engine.deploy(site, repo.save(site, files("2")));
+        // `allIn` would go through the link.
+        expect(readdirSync(join(data, "site/pages"))).toEqual([]);
+        await engine.remove(site, { keepData: false });
+        expect(docker("volume", "ls", "--quiet")).not.toContain(
+          "snakeden-copy",
+        );
+        const names = docker("ps", "--all", "--format", "{{.Names}}");
+        expect(names).not.toContain("snakeden-copy");
+      },
+      120_000,
     );
 
     testIn("btrfs", "copies")(
