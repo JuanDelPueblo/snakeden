@@ -1,0 +1,357 @@
+import type { Run } from "../run.ts";
+import { Compose } from "./compose.ts";
+import { EngineApi } from "./engine-api.ts";
+import { LogReader } from "./log-stream.ts";
+import {
+  type Container,
+  type ContainerName,
+  type Docker,
+  DockerError,
+  type Image,
+  type LogLine,
+  type LogOptions,
+  type Network,
+  type Project,
+  type ResolvedProject,
+  type Usage,
+} from "./types.ts";
+
+const projectLabel = "com.docker.compose.project";
+
+/** Reads from the Engine API, and changes apps with Compose. */
+export function connectDocker(options: {
+  run: Run;
+  socket: string;
+  emptyFolder: string;
+  mark: string;
+  home: string;
+  path?: string;
+}): Docker {
+  const { path = process.env.PATH ?? "/usr/bin:/usr/sbin" } = options;
+  return new RealDocker(
+    new EngineApi(options.socket),
+    new Compose({ ...options, path }),
+  );
+}
+
+class RealDocker implements Docker {
+  private readonly api: EngineApi;
+  private readonly compose: Compose;
+
+  constructor(api: EngineApi, compose: Compose) {
+    this.api = api;
+    this.compose = compose;
+  }
+
+  async containers(project?: string): Promise<Container[]> {
+    const label = project ? `${projectLabel}=${project}` : projectLabel;
+    const found = await this.list({ label: [label] });
+    const all = await Promise.all(
+      found.map(({ Id }) => this.api.get(`/containers/${Id}/json`)),
+    );
+    // One that is gone by now has no answer.
+    return all.flatMap((one) =>
+      one ? [readContainer(one as ApiContainer)] : [],
+    );
+  }
+
+  async names(): Promise<ContainerName[]> {
+    return (await this.list()).map(({ Names, Labels, Ports }) => {
+      const project = Labels?.[projectLabel];
+      return {
+        name: Names?.[0]?.replace(/^\//, "") ?? "",
+        ...(project && { project }),
+        ports: (Ports ?? []).flatMap(({ IP, PublicPort, Type }) =>
+          PublicPort
+            ? [
+                {
+                  ...(IP && !/^(0\.0\.0\.0|::)$/.test(IP) && { address: IP }),
+                  port: PublicPort,
+                  protocol: Type,
+                },
+              ]
+            : [],
+        ),
+      };
+    });
+  }
+
+  private async list(filters: object = {}): Promise<ApiListed[]> {
+    const query = { all: true, filters: JSON.stringify(filters) };
+    return (await this.api.get("/containers/json", query)) as ApiListed[];
+  }
+
+  async image(reference: string): Promise<Image | undefined> {
+    const image = (await this.api.get(`/images/${reference}/json`)) as
+      | { Config?: { Volumes?: object | null; User?: string } | null }
+      | undefined;
+    return (
+      image && {
+        volumes: Object.keys(image.Config?.Volumes ?? {}),
+        user: image.Config?.User ?? "",
+      }
+    );
+  }
+
+  async removeImage(reference: string): Promise<void> {
+    try {
+      await this.api.change("DELETE", `/images/${reference}`);
+    } catch (error) {
+      // 409: a container uses it.
+      if (!(error instanceof DockerError) || error.status !== 409) throw error;
+    }
+  }
+
+  async usage(container: string): Promise<Usage | undefined> {
+    const stats = (await this.api.get(`/containers/${container}/stats`, {
+      stream: false,
+      "one-shot": true,
+    })) as ApiStats | undefined;
+    const { usage, stats: parts = {} } = stats?.memory_stats ?? {};
+    if (!stats || usage === undefined) return undefined;
+    // Files that Linux only keeps in memory for the next time don't count. The names are of both cgroups.
+    const cache = parts.total_inactive_file ?? parts.inactive_file ?? 0;
+    return {
+      memoryBytes: Math.max(0, usage - cache),
+      cpuNanoseconds: stats.cpu_stats?.cpu_usage?.total_usage ?? 0,
+    };
+  }
+
+  async logs(
+    container: Container,
+    { lines, since }: LogOptions,
+  ): Promise<LogLine[]> {
+    const found: LogLine[] = [];
+    const signal = AbortSignal.timeout(30_000);
+    const query = { tail: lines, since: since && Date.parse(since) / 1000 };
+    await this.readLogs(
+      container,
+      query,
+      (some) => found.push(...some),
+      signal,
+    );
+    return found;
+  }
+
+  async followLogs(
+    container: Container,
+    since: string,
+    tell: (lines: LogLine[]) => void,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const query = { follow: true, since: Date.parse(since) / 1000 };
+    await this.readLogs(container, query, tell, signal);
+  }
+
+  private async readLogs(
+    { id, service }: Container,
+    query: Record<string, string | number | boolean | undefined>,
+    tell: (lines: LogLine[]) => void,
+    signal: AbortSignal,
+  ) {
+    const all = { stdout: true, stderr: true, timestamps: true, ...query };
+    const response = await this.api.open(`/containers/${id}/logs`, all, signal);
+    if (!response?.body) return;
+    const type = response.headers.get("content-type") ?? "";
+    const reader = new LogReader(service, type.includes("raw-stream"));
+    for await (const bytes of response.body) {
+      const lines = reader.read(bytes);
+      if (lines.length > 0) tell(lines);
+    }
+    const rest = reader.end();
+    if (rest.length > 0) tell(rest);
+  }
+
+  async events(
+    tell: (project: string | undefined) => void,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const filters = JSON.stringify({ type: ["container"] });
+    const response = await this.api.open("/events", { filters }, signal);
+    if (!response?.body) return;
+    // What came before this line was open.
+    tell(undefined);
+    const decoder = new TextDecoder();
+    let rest = "";
+    for await (const bytes of response.body) {
+      const lines = (rest + decoder.decode(bytes, { stream: true })).split(
+        "\n",
+      );
+      rest = lines.pop()!;
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const { Action = "", Actor } = JSON.parse(line) as ApiEvent;
+        // Health checks run a command in the container, which changes nothing.
+        if (/^(exec_|top|attach|resize|copy|export)/.test(Action)) continue;
+        const project = Actor?.Attributes?.[projectLabel];
+        if (project) tell(project);
+      }
+    }
+  }
+
+  async ensureNetwork(network: Network): Promise<boolean> {
+    const { name, subnet, gateway, range } = network;
+    const config = { Subnet: subnet, Gateway: gateway, IPRange: range };
+    const found = (await this.api.get(`/networks/${name}`)) as
+      { IPAM?: { Config?: Partial<typeof config>[] | null } } | undefined;
+    if (found) {
+      const [now, ...others] = found.IPAM?.Config ?? [];
+      const isRight =
+        others.length === 0 &&
+        now?.Subnet === subnet &&
+        now.Gateway === gateway &&
+        now.IPRange === range;
+      if (isRight) return true;
+      // A container that is stopped would never start again without its network.
+      if ((await this.list({ network: [name] })).length > 0) return false;
+      await this.api.change("DELETE", `/networks/${name}`);
+    }
+    try {
+      const IPAM = { Driver: "default", Config: [config] };
+      const body = { Name: name, Driver: "bridge", IPAM };
+      await this.api.change("POST", "/networks/create", { body });
+    } catch (error) {
+      // 409: another app has made it in this moment.
+      if (!(error instanceof DockerError) || error.status !== 409) throw error;
+    }
+    return true;
+  }
+
+  resolve(project: Project): Promise<ResolvedProject> {
+    return this.compose.resolve(project);
+  }
+
+  pull(project: Project): Promise<void> {
+    return this.compose.pull(project);
+  }
+
+  up(project: Project): Promise<void> {
+    return this.compose.up(project);
+  }
+
+  async endRuns(project: string): Promise<void> {
+    for (const { id, isOneOff } of await this.containers(project)) {
+      if (isOneOff) await this.removeContainer(id);
+    }
+  }
+
+  async down(name: string, project?: Project): Promise<void> {
+    // Compose leaves these alone, and then can't remove their network either.
+    await this.endRuns(name);
+    try {
+      await this.compose.down(project ?? name);
+    } catch (error) {
+      // Nothing in the files may keep an app from being stopped.
+      if (!project) throw error;
+      await this.compose.down(name);
+    }
+    const [left] = await this.containers(name);
+    if (left) throw new DockerError(`${left.name} doesn't stop.`);
+  }
+
+  async runOnce(
+    project: Project,
+    service: string,
+    onLine: (line: string) => void,
+    timeoutMs: number,
+  ): Promise<number> {
+    try {
+      return await this.compose.runOnce(project, service, onLine, timeoutMs);
+    } finally {
+      // When it took too long, its container is still there.
+      for (const one of await this.containers(project.name)) {
+        if (one.isOneOff && one.service === service) {
+          await this.removeContainer(one.id);
+        }
+      }
+    }
+  }
+
+  private async removeContainer(id: string): Promise<void> {
+    await this.api.change("POST", `/containers/${id}/stop`, {
+      timeoutMs: 10 * 60_000,
+    });
+    try {
+      await this.api.change("DELETE", `/containers/${id}`, {
+        query: { force: true },
+      });
+    } catch (error) {
+      // 409: it's being removed already, because it was made to go away by itself.
+      if (!(error instanceof DockerError) || error.status !== 409) throw error;
+    }
+  }
+}
+
+type Labels = Record<string, string>;
+type ApiListed = {
+  Id: string;
+  Names?: string[];
+  Labels?: Labels | null;
+  Ports?: { IP?: string; PublicPort?: number; Type: string }[] | null;
+};
+type ApiContainer = {
+  Id: string;
+  Name: string;
+  RestartCount?: number;
+  State: {
+    Status: Container["state"];
+    ExitCode: number;
+    Error?: string;
+    StartedAt?: string;
+    Health?: { Status: string };
+  };
+  Config: { Image: string; Labels?: Labels | null };
+  HostConfig: { RestartPolicy?: { Name: string } };
+  NetworkSettings?: {
+    Networks?: Record<
+      string,
+      { DNSNames?: string[] | null; IPAddress?: string }
+    >;
+  };
+};
+type ApiStats = {
+  memory_stats?: { usage?: number; stats?: Record<string, number> };
+  cpu_stats?: { cpu_usage?: { total_usage?: number } };
+};
+type ApiEvent = {
+  Action?: string;
+  Actor?: { Attributes?: Labels };
+};
+
+function readContainer(one: ApiContainer): Container {
+  const labels = one.Config.Labels ?? {};
+  const project = labels[projectLabel];
+  const version = labels["org.opencontainers.image.version"];
+  const health = one.State.Health?.Status;
+  const startedAt = one.State.StartedAt;
+  return {
+    id: one.Id,
+    name: one.Name.replace(/^\//, ""),
+    ...(project && { project }),
+    service: labels["com.docker.compose.service"] ?? "",
+    isOneOff: labels["com.docker.compose.oneoff"]?.toLowerCase() === "true",
+    image: one.Config.Image,
+    ...(version && { version }),
+    state: one.State.Status,
+    ...((health === "starting" ||
+      health === "healthy" ||
+      health === "unhealthy") && { health }),
+    exitCode: one.State.ExitCode,
+    hasFailed: !!one.State.Error,
+    restarts: one.RestartCount ?? 0,
+    comesBack: /^(always|unless-stopped)$/.test(
+      one.HostConfig.RestartPolicy?.Name ?? "",
+    ),
+    // One that has never started has the year 1.
+    ...(startedAt &&
+      Date.parse(startedAt) > 0 && {
+        startedAt: new Date(startedAt).toISOString(),
+      }),
+    networks: Object.entries(one.NetworkSettings?.Networks ?? {}).flatMap(
+      ([network, { DNSNames, IPAddress }]) =>
+        IPAddress
+          ? [{ network, names: DNSNames ?? [], address: IPAddress }]
+          : [],
+    ),
+  };
+}

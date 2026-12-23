@@ -9,14 +9,21 @@ import type { Job, Owner } from "./app-settings.ts";
 import { checkReadApp } from "./check-app.ts";
 import type { Files } from "./files.ts";
 import { type Identity, identify } from "./identity.ts";
-import { readMachine } from "./machine.ts";
+import { readMachine, rightsOf } from "./machine.ts";
 import type { OpenPort } from "./ports.ts";
 import { type Problem, reportTo } from "./problem.ts";
 import { readSopsRules, recipientsFor } from "./sops.ts";
 
+/** What the files say about an app for people and for the den. */
+export type About = Identity & {
+  /** Whether a new version waits for a person. */
+  updates: "ask" | "auto";
+  jobs: Job[];
+};
+
 /** What a machine needs to know about an app before it deploys it. */
 export type Plan = {
-  about: Identity & { updates: "ask" | "auto"; jobs: Job[] };
+  about: About;
   /** Why it must not be deployed, in sentences for people. */
   problems: string[];
   /** Mount points without which it must not start. */
@@ -29,6 +36,7 @@ export type Plan = {
   secretOwners: Record<string, Owner>;
   /** Folders in its data and cache that have to exist before it starts, and who owns new ones. */
   folders: ReturnType<typeof foldersOf>;
+  /** Root, when it's missing. */
   owner?: Owner;
 };
 
@@ -50,13 +58,13 @@ export function planApp({
 }): Plan {
   const { app, problems } = readApp(`${machine}/${name}`, files);
   // Mistakes elsewhere in the file are about the machine, so they don't stop the app.
-  const { dockerSocket } = readMachine(
+  const settings = readMachine(
     machineToml,
     reportTo([], `${machine}/machine.toml`),
   );
   problems.push(
     ...checkReadApp(app, {
-      mayUseDocker: dockerSocket.includes(name),
+      ...rightsOf(settings, name),
       recipients: recipientsIn(sopsYaml, app),
     }),
   );

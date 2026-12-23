@@ -1,0 +1,250 @@
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { YAML } from "bun";
+import { readProject } from "./compose.ts";
+import { readEnv } from "./env-file.ts";
+import {
+  type Container,
+  type ContainerName,
+  type Docker,
+  DockerError,
+  type Image,
+  type LogLine,
+  type Network,
+  type Project,
+  type ResolvedProject,
+} from "./types.ts";
+
+/**
+ * Plays Docker in memory. The tag of an image says how its container behaves:
+ * a number runs, and writes the number into its data, as a program does that changes its database. It
+ * can't read what a higher number has written, and ends again and again.
+ * "…-crashes", "…-sick" and "…-refuses" don't work, "…-missing" can't be downloaded, and "…-done" ends
+ * by itself.
+ */
+export class FakeDocker implements Docker {
+  running = new Map<string, Container[]>();
+  readonly images = new Set<string>();
+  readonly networks = new Set<string>();
+  readonly calls: string[] = [];
+  readonly others: ContainerName[] = [];
+  /** By image. */
+  readonly facts = new Map<string, Image>();
+  /** The exit codes of automations, by service. */
+  readonly codes = new Map<string, number>();
+  /** Projects whose containers look as if they ran, but Docker has already told them to end. */
+  readonly stopping = new Set<string>();
+  /** Automations that only end when somebody ends them. */
+  readonly endless = new Set<string>();
+  private readonly ends = new Map<string, () => void>();
+  private number = 0;
+  private tell: ((project: string | undefined) => void) | undefined;
+
+  async containers(project?: string): Promise<Container[]> {
+    return structuredClone(
+      project
+        ? (this.running.get(project) ?? [])
+        : [...this.running.values()].flat(),
+    );
+  }
+
+  async names(): Promise<ContainerName[]> {
+    return this.others;
+  }
+
+  async image(reference: string): Promise<Image | undefined> {
+    if (!this.images.has(reference)) return undefined;
+    return this.facts.get(reference) ?? { volumes: [], user: "" };
+  }
+
+  async removeImage(reference: string): Promise<void> {
+    this.calls.push(`remove ${reference}`);
+    this.images.delete(reference);
+  }
+
+  async usage() {
+    this.number += 5e8;
+    return { memoryBytes: 1024, cpuNanoseconds: this.number };
+  }
+
+  async logs(container: Container): Promise<LogLine[]> {
+    const text = `${container.image} says hello`;
+    const at = "2026-01-01T00:00:00.000Z";
+    return [{ at, service: container.service, stream: "stdout", text }];
+  }
+
+  async followLogs(
+    container: Container,
+    _: string,
+    tell: (lines: LogLine[]) => void,
+  ): Promise<void> {
+    tell(await this.logs(container));
+  }
+
+  async events(
+    tell: (project: string | undefined) => void,
+    signal: AbortSignal,
+  ): Promise<void> {
+    this.tell = tell;
+    await new Promise<void>((resolve) =>
+      signal.addEventListener("abort", () => resolve(), { once: true }),
+    );
+  }
+
+  /** Changes containers behind the back of the agent. */
+  change(project: string, change: Partial<Container>): void {
+    for (const one of this.running.get(project) ?? [])
+      Object.assign(one, change);
+    this.tell?.(project);
+  }
+
+  async ensureNetwork({ name }: Network): Promise<boolean> {
+    this.networks.add(name);
+    return true;
+  }
+
+  async resolve(project: Project): Promise<ResolvedProject> {
+    const values: Record<string, string> = {
+      ...readEnv(readFileSync(project.envFile, "utf8")),
+      ...project.variables,
+    };
+    const text = readFileSync(project.file, "utf8").replace(
+      /\$\{(\w+)\}/g,
+      (_, name: string) => values[name] ?? "",
+    );
+    const { services, ...rest } = YAML.parse(text) as {
+      services: Record<string, { volumes?: string[]; ports?: string[] }>;
+    };
+    const long = Object.entries(services).map(([name, service]) => [
+      name,
+      {
+        ...service,
+        volumes: service.volumes?.map((volume) => {
+          const [from = "", target, mode] = volume.split(":");
+          const source = from.startsWith("./")
+            ? join(project.folder, from)
+            : from;
+          const type = source.startsWith("/") ? "bind" : "volume";
+          return { type, source, target, read_only: mode === "ro" };
+        }),
+        ports: service.ports?.map((port) => {
+          const [published, target = ""] = port.split(":");
+          const [number, protocol = "tcp"] = target.split("/");
+          return { published, target: number, protocol };
+        }),
+      },
+    ]);
+    return readProject({
+      ...rest,
+      name: project.name,
+      services: Object.fromEntries(long),
+    });
+  }
+
+  async pull(project: Project): Promise<void> {
+    this.calls.push(`pull ${project.name}`);
+    for (const { image = "" } of (await this.resolve(project)).services) {
+      if (this.images.has(image)) continue;
+      if (image.endsWith("-missing")) {
+        throw new DockerError(`manifest for ${image} not found`);
+      }
+      this.images.add(image);
+    }
+  }
+
+  async up(project: Project): Promise<void> {
+    this.calls.push(`up ${project.name}`);
+    const { services } = await this.resolve(project);
+    const before = this.running.get(project.name) ?? [];
+    const now: Container[] = [];
+    this.running.set(project.name, now);
+    for (const { name, image = "", profiles, mounts, restart } of services) {
+      if (profiles.length > 0) continue;
+      if (!this.images.has(image)) await this.pull(project);
+      const same = before.find(
+        (one) => one.service === name && one.image === image,
+      );
+      if (same?.state === "running") {
+        const end = { state: "exited", exitCode: 143 } as const;
+        now.push(this.stopping.has(project.name) ? { ...same, ...end } : same);
+        continue;
+      }
+      if (image.endsWith("-refuses")) {
+        throw new DockerError(
+          "driver failed programming external connectivity",
+        );
+      }
+      const data = mounts.find(({ target }) => target === "/data")?.source;
+      const behaviour = data ? this.useData(data, image) : image;
+      now.push({
+        ...{ id: `${++this.number}`, name: `${project.name}-${name}-1` },
+        ...{ project: project.name, service: name, isOneOff: false, image },
+        ...behaviourOf(behaviour),
+        hasFailed: false,
+        comesBack: restart !== "no",
+        startedAt: new Date(0).toISOString(),
+        networks: [],
+      });
+    }
+  }
+
+  /** What the program in a container does with its data. */
+  private useData(folder: string, image: string): string {
+    if (!existsSync(folder)) mkdirSync(folder, { recursive: true });
+    const file = join(folder, "written-by");
+    const own = Number.parseInt(image.split(":")[1] ?? "", 10) || 0;
+    const written = existsSync(file) ? readFileSync(file, "utf8") : "";
+    const newest = Math.max(0, ...written.split("\n").map(Number));
+    if (newest > own) return "-crashes";
+    if (newest < own) appendFileSync(file, `${own}\n`);
+    return image;
+  }
+
+  async endRuns(project: string): Promise<void> {
+    this.ends.get(project)?.();
+  }
+
+  /** Called while containers are being stopped. */
+  whileStopping = async () => {};
+
+  async down(project: string): Promise<void> {
+    this.calls.push(`down ${project}`);
+    this.stopping.add(project);
+    await this.whileStopping();
+    this.stopping.delete(project);
+    this.running.delete(project);
+  }
+
+  async runOnce(
+    project: Project,
+    service: string,
+    onLine: (line: string) => void,
+  ): Promise<number> {
+    this.calls.push(`run ${project.name} ${service}`);
+    onLine(`${service} did something`);
+    if (this.endless.has(service)) {
+      await new Promise<void>((resolve) =>
+        this.ends.set(project.name, resolve),
+      );
+      return 137;
+    }
+    return this.codes.get(service) ?? 0;
+  }
+}
+
+function behaviourOf(
+  image: string,
+): Pick<Container, "state" | "health" | "exitCode" | "restarts"> {
+  if (image.endsWith("-crashes")) {
+    return { state: "restarting", exitCode: 1, restarts: 9 };
+  }
+  if (image.endsWith("-sick")) {
+    return {
+      ...{ state: "running", health: "unhealthy", exitCode: 0, restarts: 0 },
+    };
+  }
+  if (image.endsWith("-done")) {
+    return { state: "exited", exitCode: 0, restarts: 0 };
+  }
+  return { state: "running", exitCode: 0, restarts: 0 };
+}
