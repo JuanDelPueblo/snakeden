@@ -796,7 +796,10 @@ test("the den says two weeks before a token ends", async () => {
     expect(den.state.alerts).toMatchObject([
       {
         ...{ id: "github/token/GITHUB_TOKEN", source: "github" },
-        ...{ level: "warning", title: "GITHUB_TOKEN ends soon" },
+        ...{
+          level: "warning",
+          title: expect.stringMatching(/^GITHUB_TOKEN ends on /),
+        },
       },
     ]);
     await den.end();

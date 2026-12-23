@@ -210,6 +210,39 @@ test("something wrong with a connection that works is in the list too", async ({
   ).toBeVisible();
 });
 
+test("the page of a service also says what else is wrong there", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/settings");
+  await say("/api/events", "state", {
+    operations: [],
+    connections: [
+      {
+        ...{ id: "ntfy", name: "ntfy", purpose: "Messages from your apps" },
+        state: "connected",
+      },
+    ],
+    alerts: [
+      {
+        ...{ id: "ntfy:backups", source: "ntfy", level: "warning" },
+        title: "SnakeDen can't read the topic backups in ntfy",
+        text: "Let the user of NTFY_TOKEN read this topic, or remove it in Settings.",
+        since: new Date().toISOString(),
+      },
+    ],
+  });
+  const row = card(page, "Connections").getByRole("listitem").filter({
+    hasText: "ntfy",
+  });
+  await expect(row).toContainText("Needs attention");
+  await row.getByRole("link").click();
+  await expect(card(page, "State")).toContainText(
+    "can't read the topic backups",
+  );
+  await expect(card(page, "State")).toContainText("or remove it in Settings");
+});
+
 test("a token that ends soon counts as something to do", async ({ page }) => {
   const say = await speakForDen(page);
   await logIn(page, "/settings");

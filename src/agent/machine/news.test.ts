@@ -66,7 +66,7 @@ test.each([
   ],
   [
     "Device: /dev/sda [SAT], FAILED SMART self-check. BACK UP DATA NOW!",
-    "Says that it's about to fail. Copy its data",
+    "Is about to fail",
   ],
   [
     "Device: /dev/sda [SAT], Self-Test Log error count increased from 0 to 1",

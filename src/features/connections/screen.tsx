@@ -148,6 +148,11 @@ function Page({ connection }: { connection: ListedConnection }) {
                   />
                 }
               />
+              {connection.alerts?.map(({ id, title, text }) => (
+                <ProblemNote key={id} title={title}>
+                  {text}
+                </ProblemNote>
+              ))}
               {page ? (
                 <>
                   <DayStrip day={page.day} />

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { endingToken, listConnections, lostTitle } from "./connection-list.ts";
-import type { DenState, Machine } from "./types.ts";
+import type { Alert, DenState, Machine } from "./types.ts";
 
 const machine = (id: string, online: boolean | null): Machine => ({
   ...{ id, name: id === "home" ? "Home" : "Attic", online, capabilities: [] },
@@ -93,4 +93,25 @@ test("a service is named as it is, and a part of the state as what is missing", 
   expect(lostTitle({ name: "Storage on Home" })).toBe(
     "Couldn't load storage on Home",
   );
+});
+
+test("what else is wrong with a service is told once, on its own page", () => {
+  const alert = (id: string, more = {}): Alert => ({
+    ...{ id, source: "github", level: "warning", title: id, text: id },
+    since: "2026-03-10T00:00:00Z",
+    ...more,
+  });
+  const alerts = [
+    alert("another"),
+    // The line of the token and the problem of the connection say these.
+    alert("github/token/GITHUB_TOKEN"),
+    alert("github/machines", { text: "GitHub refuses it." }),
+    alert("ntfy", { source: "ntfy" }),
+  ];
+  const [github] = listConnections({
+    alerts,
+    connections: [{ ...state.connections![0]!, problem: "GitHub refuses it." }],
+  });
+  expect(github!.alerts?.map(({ id }) => id)).toEqual(["another"]);
+  expect(listConnections(state)[0]!.alerts).toBeUndefined();
 });

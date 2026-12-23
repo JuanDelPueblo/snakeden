@@ -12,6 +12,7 @@ import { ConnectionIcon, ConnectionState, needsAttention } from "./parts.tsx";
 
 /** Everything that the den depends on, as the live state has it. */
 export function useConnections() {
+  const alerts = useDen("alerts");
   const apps = useDen("apps");
   const backups = useDen("backups");
   const connections = useDen("connections");
@@ -22,8 +23,10 @@ export function useConnections() {
     () =>
       connections &&
       machines &&
-      listConnections({ apps, backups, connections, dens, machines, vms }),
-    [apps, backups, connections, dens, machines, vms],
+      listConnections({
+        ...{ alerts, apps, backups, connections, dens, machines, vms },
+      }),
+    [alerts, apps, backups, connections, dens, machines, vms],
   );
 }
 

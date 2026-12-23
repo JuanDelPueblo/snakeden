@@ -1,4 +1,4 @@
-import type { Operation } from "@/core/types.ts";
+import type { MachinePart, Operation } from "@/core/types.ts";
 
 /** Addresses inside the app. Ids look like "home-server/jellyfin". */
 const encode = (id: string) => id.split("/").map(encodeURIComponent).join("/");
@@ -42,6 +42,12 @@ export const restorePath = (
 ) =>
   `${backupsPath}/restore?${new URLSearchParams({ machine: machineId, item, ...inside })}`;
 export const machinePath = (id: string) => `/machines/${encode(id)}`;
+/** One card on the page of a machine, or one of its disks. */
+export const machinePartPath = (id: string, part: MachinePart) =>
+  `${machinePath(id)}#${part}`;
+export const diskPath = (id: string, disk: string) =>
+  `${machinePath(id)}#${encodeURIComponent(diskAnchor(disk))}`;
+export const diskAnchor = (disk: string) => `disk ${disk}`;
 export const addMachinePath = "/machines/add";
 /** Where a machine from the list learns to say more about itself. */
 export const machineSetupPath = (id: string) =>

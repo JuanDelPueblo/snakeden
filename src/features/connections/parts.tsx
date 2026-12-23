@@ -50,6 +50,7 @@ export function ConnectionIcon({
 export const needsAttention = (one: ListedConnection, now: number) =>
   one.state === "failed" ||
   one.problem !== undefined ||
+  one.alerts !== undefined ||
   endingToken(one, now) !== undefined;
 
 /** The state in two or three words, the same in the list and on the page. */
@@ -59,7 +60,7 @@ export function ConnectionState({
   connection: ListedConnection;
 }) {
   const now = useNow();
-  const { state, kind, problem } = connection;
+  const { state, kind, problem, alerts } = connection;
   const token = endingToken(connection, now);
   const look = "inline-flex shrink-0 items-center gap-1.5";
   if (state === "connecting") {
@@ -69,7 +70,7 @@ export function ConnectionState({
       </span>
     );
   }
-  if (state === "failed" || problem) {
+  if (state === "failed" || problem || alerts) {
     const isLost = state === "failed" && kind !== "backups";
     return (
       <span className={cn(look, "font-medium text-warning")}>

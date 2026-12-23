@@ -1,6 +1,6 @@
 import type { TokenEnd } from "../config/token-end.ts";
 import { lowerFirst } from "./change-words.ts";
-import type { Connection, DenState, Machine } from "./types.ts";
+import type { Alert, Connection, DenState, Machine } from "./types.ts";
 
 /** Something that the den depends on and doesn't run itself. Each has a page of its own. */
 export type ListedConnection = {
@@ -16,6 +16,8 @@ export type ListedConnection = {
   advice?: string;
   /** When it last answered, as an ISO date. */
   answeredAt?: string;
+  /** What else is wrong there, with what to do about it. */
+  alerts?: Alert[];
   machineId?: string;
   tokens: TokenEnd[];
   /** The driver that knows more about it. */
@@ -24,6 +26,7 @@ export type ListedConnection = {
 
 /** All connections, in a fixed order. The browser and the den count the same ones. */
 export function listConnections({
+  alerts = [],
   apps = [],
   backups = [],
   connections = [],
@@ -42,6 +45,7 @@ export function listConnections({
               ...pick(one),
               ...{ id: one.id, kind: "service", name: one.name },
               ...{ purpose: one.purpose, source: one.id },
+              ...aboutService(one, alerts),
             },
           ],
     ),
@@ -90,6 +94,22 @@ export function listConnections({
     ),
     ...otherDen(dens),
   ];
+}
+
+/** The page shows the end of a token next to it, and the problem of the connection above all. */
+function aboutService(
+  { id, tokens = [], problem }: Connection,
+  alerts: Alert[],
+): Pick<ListedConnection, "alerts"> {
+  const own = alerts.filter(
+    (one) =>
+      one.source === id &&
+      one.level !== "info" &&
+      !one.machineId &&
+      one.text !== problem &&
+      !tokens.some(({ name }) => one.id.endsWith(`/${name}`)),
+  );
+  return own.length > 0 ? { alerts: own } : {};
 }
 
 const pick = ({
