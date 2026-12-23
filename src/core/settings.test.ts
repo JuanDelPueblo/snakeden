@@ -86,9 +86,19 @@ test("every mistake is listed at once, with the name of its variable", () => {
     "DEN_PASSWORD",
     "DEN_SESSION_KEY",
     "NTFY_TOKEN",
-    "NTFY_TOPICS",
     "GITHUB_REPO",
     "GITHUB_TOKEN",
+  ]);
+});
+
+test("ntfy needs no topics in the settings, because the app has them too", () => {
+  const ntfy = { NTFY_URL: "https://ntfy.example.com", NTFY_TOKEN: "tk_1" };
+  const topicsIn = (more: Record<string, string>) =>
+    readSettings({ ...complete, ...ntfy, ...more }).ntfy?.topics;
+  expect(topicsIn({})).toEqual([]);
+  expect(topicsIn({ NTFY_TOPICS: "alerts, backups," })).toEqual([
+    "alerts",
+    "backups",
   ]);
 });
 

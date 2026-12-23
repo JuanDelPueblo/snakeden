@@ -24,6 +24,7 @@ export type Settings = {
   home?: { mainUrl: string; key: HomeKey };
   /** When set, everything below it is empty. */
   sample?: SampleKind;
+  /** `topics` is only the start. The den keeps its own list. */
   ntfy?: { url: string; token: string; topics: string[] };
   /** The repository that holds the config of all apps, where new versions are written. */
   github?: {
@@ -152,10 +153,7 @@ export function readSettings(
       settings.ntfy = {
         url: needUrl("NTFY_URL", "https://ntfy.example.com"),
         token: need("NTFY_TOKEN", "Create a read-only token in ntfy."),
-        topics: need(
-          "NTFY_TOPICS",
-          "List the topics to follow, separated by commas.",
-        )
+        topics: (read("NTFY_TOPICS") ?? "")
           .split(",")
           .map((topic) => topic.trim())
           .filter(Boolean),
@@ -292,6 +290,8 @@ export function secretsOf(settings: Settings): string[] {
     settings.home?.key.privateKey,
     settings.home && tokenOf(settings.home.key),
     settings.ntfy?.token,
+    // Nobody needs one there, but it works.
+    (settings.ntfy && new URL(settings.ntfy.url).password) || undefined,
     settings.github?.token,
     settings.github?.machinesToken,
   ].filter((value) => value !== undefined);

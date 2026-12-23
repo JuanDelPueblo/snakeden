@@ -10,6 +10,7 @@ export function notificationsApi({
   inbox,
   push,
   sources,
+  topics,
   keys,
 }: Notifications): Api {
   function knownSource(id: string): string {
@@ -68,6 +69,25 @@ export function notificationsApi({
         const id = knownSource(textField(body, "id"));
         sources.setPush(id, switchField(body));
         return Response.json(sources.list());
+      },
+    },
+    "/api/notifications/topics": {
+      GET: () => Response.json(topics.read()),
+      async POST(request) {
+        await topics.add(textField(await readBody(request), "name").trim());
+        return Response.json(topics.read());
+      },
+    },
+    "/api/notifications/topics/remove": {
+      async POST(request) {
+        topics.remove(textField(await readBody(request), "name"));
+        return Response.json(topics.read());
+      },
+    },
+    "/api/notifications/topics/test": {
+      async POST(request) {
+        const name = textField(await readBody(request), "name");
+        return Response.json({ isSent: await topics.sendTest(name) });
       },
     },
     "/api/notifications/key": {
