@@ -2,7 +2,7 @@
 
 SnakeDen is an operating system for homelab servers. You use it through one web app, on desktop and mobile: apps, virtual machines, storage, updates and notifications of every server in one place.
 
-SnakeDen isn't ready to be installed yet. You can try the app with a pretend homelab. [Setting up SnakeDen](docs/setup.md) shows how the first machine will be set up.
+SnakeDen isn't ready to be installed yet. You can try the app with a pretend homelab, also [as a page without a server](docs/interface.md#the-demo). [Setting up SnakeDen](docs/setup.md) shows how the first machine will be set up.
 
 ## Quick start for development
 

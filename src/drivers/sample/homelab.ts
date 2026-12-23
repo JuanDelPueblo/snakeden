@@ -69,6 +69,8 @@ export type Homelab = {
   machineFiles: Map<string, string>;
   /** How often each app was started from its files. That stands for the commit that it runs. */
   starts: Map<string, number>;
+  /** Whether the next new version of an app that runs doesn't work. */
+  nextUpdateFails?: boolean;
 };
 export type SampleSystem = {
   system: MachineSystem;
@@ -76,7 +78,12 @@ export type SampleSystem = {
   /** The version of the system that runs. */
   version: { id: string; name: string };
 };
-export type Proposal = { update: ProposedUpdate; notes?: string };
+export type Proposal = {
+  update: ProposedUpdate;
+  notes?: string;
+  /** What Git had before it was accepted, by the name of the file. */
+  before?: Map<string, string>;
+};
 
 const GB = 1e9;
 const TB = 1e12;
@@ -89,7 +96,7 @@ export const home = "home-server";
 const cloud = "cloud-server";
 const workshop = "workshop-server";
 const backup = "backup-server";
-const garage = "garage-server";
+export const garage = "garage-server";
 
 /** This one ignores every request to shut down. */
 export const stubbornVm = "Old accounting";
@@ -265,6 +272,11 @@ export function setAppState(app: App, state: RunState): void {
   // One broken service is enough to make the whole app unhealthy.
   if (state !== "unhealthy") return;
   for (const service of app.services.slice(1)) service.state = "running";
+}
+
+/** The app works again. */
+export function forgetTrouble(homelab: Homelab, { id }: App): void {
+  homelab.alerts = homelab.alerts.filter(({ appId }) => appId !== id);
 }
 
 /** What an app offers depends on its state, and on whether SnakeDen itself needs it. */
