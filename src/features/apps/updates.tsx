@@ -184,7 +184,7 @@ function UpdateItem({
 }) {
   const { change, disabled } = useAppChange(app);
   const [open, setOpen] = useState(false);
-  const { changes, major, accepted, problem, waiting, hasNotes, url } = update;
+  const { changes, major, accepted, problem, hasNotes, url } = update;
   const to = changes.map((one) => one.to).join(", ");
   return (
     <li className="flex flex-col gap-3 px-4 py-3">
@@ -194,9 +194,7 @@ function UpdateItem({
           Git has this version, but {app.name} doesn't run it yet.
         </ProblemNote>
       ) : problem ? (
-        <ProblemNote level={waiting ? "info" : "warning"}>
-          {problem}
-        </ProblemNote>
+        <ProblemNote>{problem}</ProblemNote>
       ) : (
         (update.failedBefore || major) && (
           <p className="text-muted-foreground">

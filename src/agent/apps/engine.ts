@@ -22,6 +22,7 @@ import type { Step } from "../system.ts";
 import { Builds, type SourceVersion } from "./builds.ts";
 import { Changes, type Outcome } from "./changes.ts";
 import { ConfigRepo } from "./config-repo.ts";
+import { NewerImages, type NewerImagesOptions } from "./newer-images.ts";
 import { createFirewall, type Firewall } from "./firewall.ts";
 import {
   defaultTiming,
@@ -42,6 +43,7 @@ import {
   type PrepareOptions,
   projectOf,
   requireSpace,
+  allSignIns,
   signIn,
   signInsFor,
 } from "./prepare.ts";
@@ -79,6 +81,8 @@ export type EngineOptions = {
   keepSnapshots?: { count: number; days: number };
   /** With less than this on the disk, nothing new is installed. */
   leastFreeBytes?: number;
+  /** How to reach registries. Only tests change it. */
+  registries?: Pick<NewerImagesOptions, "registry" | "everyMs">;
   /** How full the disk with the apps is. Only tests change it. */
   readSpace?: () => Promise<Usage | undefined>;
   // The rest is for tests.
@@ -129,6 +133,7 @@ class Engine implements AppEngine {
   /** Old ones that Docker keeps, because some other container uses them. */
   private readonly usedImages = new Set<string>();
   private readonly readSpace: () => Promise<Usage | undefined>;
+  private readonly newerImages: NewerImages;
   private readonly endingMs = 200;
   private lastRetry = 0;
   private isMeasuring = false;
@@ -203,8 +208,13 @@ class Engine implements AppEngine {
       ...{ runner: this.runner, builds },
       keep: options.keepSnapshots ?? { count: 5, days: 14 },
     });
+    this.newerImages = new NewerImages({
+      ...{ folder: root, ...options.registries },
+      signIns: () => allSignIns(this.preparing),
+    });
     this.reports = new Reports({
       ...this.preparing,
+      newerImages: this.newerImages,
       ...{ states, snapshots, busy: this.busy, isMounted },
       jobProblems: (app) =>
         [...this.lookProblems].flatMap(([key, text]) => {
@@ -717,6 +727,10 @@ class Engine implements AppEngine {
       }
     }
     return due;
+  }
+
+  async findNewer(options: { again?: boolean } = {}): Promise<boolean> {
+    return await this.newerImages.look(await this.reports.images(), options);
   }
 
   private lookAt(

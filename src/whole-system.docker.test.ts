@@ -56,7 +56,7 @@ const wiki = (version: string): Files => ({
     volumes: ["\${APP_DATA}/db:/data"]
     healthcheck: { test: "test -s /data/versions", interval: 1s, start_period: 5s }
   clean:
-    image: ${image("1.0.0")}
+    image: ${image(version)}
     entrypoint: [sh, -c, "echo cleaned up"]
     profiles: ["job"]
 `,
@@ -141,7 +141,7 @@ describe.skipIf(!isWanted)("the whole system with a real Docker", () => {
   }, 120_000);
 
   test("updates, follows the logs, and runs an automation", async () => {
-    await system.github.propose(1, { files: wiki("1.1.0") });
+    system.publish(image("1.1.0"));
     const ready = await system.until(
       (state) =>
         system
@@ -167,7 +167,7 @@ describe.skipIf(!isWanted)("the whole system with a real Docker", () => {
   }, 120_000);
 
   test("takes a version back that ends again and again", async () => {
-    await system.github.propose(2, { files: wiki("1.1.9") });
+    system.publish(image("1.1.9"));
     const ready = await system.until(
       (state) =>
         system

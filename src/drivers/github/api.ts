@@ -2,32 +2,6 @@ import { readTokenEnd } from "../../config/token-end.ts";
 import { Problem } from "../../core/drivers.ts";
 import { certificateProblem } from "../certificates.ts";
 
-export type Pull = {
-  number: number;
-  html_url: string;
-  state: "open" | "closed";
-  draft?: boolean;
-  body: string | null;
-  user: { login: string } | null;
-  head: { sha: string; repo: { full_name: string } | null };
-  base: { ref: string; repo: { full_name: string } };
-};
-
-/** Only the answer about a single pull request has these. */
-export type PullDetails = Pull & {
-  merged: boolean;
-  /** Null while GitHub is still working it out. */
-  mergeable: boolean | null;
-  /** The REST documentation doesn't list the values. GraphQL has them as `MergeStateStatus`. */
-  mergeable_state: string;
-};
-
-export type Comparison = {
-  merge_base_commit: { sha: string };
-  commits: { sha: string; commit: { committer: { date?: string } | null } }[];
-  files?: { filename: string; status: string }[];
-};
-
 /** One file, in the answer that isn't only its text. */
 export type Content = {
   type: string;
@@ -38,11 +12,19 @@ export type Content = {
   sha: string;
 };
 
+export type Release = {
+  tag_name: string;
+  name: string | null;
+  html_url: string;
+  body: string | null;
+  draft: boolean;
+  prerelease: boolean;
+};
+
 export type Client = ReturnType<typeof connect>;
 
 const requestTimeout = 30_000;
-const rights =
-  "It needs Contents (read and write), Pull requests, Commit statuses and Actions (read) for this repository.";
+const rights = "Give it Contents (read and write) for this repository.";
 
 /** A request that GitHub refused, or that never got an answer. */
 export class RequestError extends Error {
@@ -74,11 +56,15 @@ export function connect(api: string, repo: string, token: string) {
   let endsAt: string | undefined;
   async function request(
     path: string,
-    { accept = "application/vnd.github+json", ...options }: Options = {},
+    {
+      accept = "application/vnd.github+json",
+      of = repo,
+      ...options
+    }: Options = {},
   ): Promise<Response> {
     let response: Response;
     try {
-      response = await fetch(`${api}/repos/${repo}${path}`, {
+      response = await fetch(`${api}/repos/${of}${path}`, {
         ...options,
         headers: {
           Accept: accept,
@@ -109,7 +95,13 @@ export function connect(api: string, repo: string, token: string) {
             /rate limit/i.test(reply?.message ?? ""))),
     );
   }
-  type Options = { accept?: string; method?: string; body?: string };
+  type Options = {
+    accept?: string;
+    method?: string;
+    body?: string;
+    /** Another repository, as "owner/name". */
+    of?: string;
+  };
   function contents(path: string): string {
     const parts = path.split("/");
     // `fetch` would follow these to another file, or out of the repository.
@@ -124,6 +116,13 @@ export function connect(api: string, repo: string, token: string) {
     tokenEnd: () => endsAt,
     get: async <T>(path: string) =>
       (await whole((await request(path)).json())) as T,
+    /** The newest releases of any repository that the token may read, which are all public ones. */
+    releases: async (of: string) => {
+      // `fetch` would follow a dot to another address.
+      if (!/^[\w-]+\/(?!\.+$)[\w.-]+$/.test(of)) return [];
+      const path = "/releases?per_page=50";
+      return (await whole((await request(path, { of })).json())) as Release[];
+    },
     file: async (path: string, ref: string) => {
       const response = await request(
         `${contents(path)}?${new URLSearchParams({ ref })}`,
@@ -198,12 +197,6 @@ export function connect(api: string, repo: string, token: string) {
         ...{ method: "PATCH", body: JSON.stringify({ sha, force: false }) },
       });
     },
-    put: async <T>(path: string, body: unknown) =>
-      (await whole(
-        (
-          await request(path, { method: "PUT", body: JSON.stringify(body) })
-        ).json(),
-      )) as T,
   };
 }
 

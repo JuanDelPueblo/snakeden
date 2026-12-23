@@ -249,8 +249,7 @@ jobs:
       # the program for the machines, so every machine can tell which one is newer.
       - run: >
           docker build --tag "$IMAGE"
-          --build-arg "SNAKEDEN_VERSION=0.1.${{ github.run_number }}"
-          --build-arg "SNAKEDEN_COMMIT=${{ github.sha }}" .
+          --build-arg "SNAKEDEN_VERSION=0.1.${{ github.run_number }}" .
       - name: Check that it has the licences
         run: |
           docker run --rm --entrypoint grep "$IMAGE" -q "GNU GENERAL PUBLIC LICENSE" LICENSE
@@ -277,6 +276,6 @@ jobs:
         run: |
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE"
-          # Goes up with every build, so that Renovate and people can tell which one is newer.
+          # Goes up with every build, so that SnakeDen and people can tell which one is newer.
           docker tag "$IMAGE" "$VERSION"
           docker push "$VERSION"

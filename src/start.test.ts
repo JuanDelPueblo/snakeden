@@ -460,7 +460,7 @@ test("an update accepts exactly the version that the person saw", async () => {
   });
   expect(refused.status).toBe(409);
   expect(await refused.json()).toEqual({
-    problem: expect.stringContaining("One of its checks failed."),
+    problem: expect.stringContaining("also changes other apps"),
   });
 
   const response = await post("/api/apps/action", {

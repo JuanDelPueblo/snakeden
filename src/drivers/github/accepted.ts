@@ -4,7 +4,7 @@ import type { ProposedUpdate } from "../../core/drivers.ts";
 export type Proposal = {
   update: ProposedUpdate;
   notes?: string;
-  /** For a version that a machine has built: what people call its app. */
+  /** For a version that a machine has found: the folder of its app. */
   app?: string;
   /** For settings that were changed here: when that began. */
   savedAt?: number;
@@ -65,7 +65,6 @@ export class Accepted {
     this.database.query("DELETE FROM accepted_updates WHERE id = ?").run(id);
   }
 
-  /** The bot proposes a version again after it was taken back, and then it has another id. */
   hasFailed(update: Version): boolean {
     return (
       this.database

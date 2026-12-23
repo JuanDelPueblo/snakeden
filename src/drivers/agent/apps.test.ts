@@ -135,3 +135,74 @@ test.each([
 ])("%s is %s", (schedule, words) => {
   expect(describeSchedule(schedule)).toBe(words);
 });
+
+test("what a registry has is offered as one version, and major ones as another", () => {
+  const services = [
+    ["web", "ghcr.io/team/wiki:1.0.0"],
+    ["worker", "ghcr.io/team/wiki:1.0.0"],
+    ["database", "postgres:18.1-alpine"],
+  ].map(([name, image]) => ({
+    ...app().services[0]!,
+    ...{ name: name!, image: image! },
+  }));
+  const source = "https://github.com/team/wiki";
+  const [files] = describe(
+    app({
+      services,
+      newer: [
+        { image: services[0]!.image, to: "ghcr.io/team/wiki:1.1.0", source },
+        { image: services[2]!.image, to: "postgres:18.2-alpine" },
+        {
+          ...{ image: services[2]!.image, to: "postgres:19.0-alpine" },
+          isMajor: true,
+        },
+      ],
+    }),
+  ).appFiles!;
+  const file = "sam/config@main:home/wiki/compose.yaml";
+  expect(files!.found).toEqual([
+    {
+      ...{ app: "wiki", file, url: source, major: false },
+      images: [
+        ...["web", "worker"].map((service) => ({
+          ...{ service, source },
+          before: "ghcr.io/team/wiki:1.0.0",
+          image: "ghcr.io/team/wiki:1.1.0",
+        })),
+        {
+          ...{ service: "database", before: "postgres:18.1-alpine" },
+          image: "postgres:18.2-alpine",
+        },
+      ],
+    },
+    {
+      ...{ app: "wiki", file, major: true },
+      url: "https://hub.docker.com/_/postgres",
+      images: [
+        {
+          ...{ service: "database", before: "postgres:18.1-alpine" },
+          image: "postgres:19.0-alpine",
+        },
+      ],
+    },
+  ]);
+});
+
+test("a version belongs to the image that Git has now, and is nothing but a version", () => {
+  const offer = (to: string, image = "wiki:1.0.0", more = {}) =>
+    describe(app({ newer: [{ image, to }], ...more })).appFiles![0]!.found;
+  expect(offer("wiki:1.1.0")).toHaveLength(1);
+  for (const to of [
+    "evil/wiki:1.1.0",
+    "wiki",
+    "wiki:1.1.0\n    privileged: true",
+    "wiki:1.1.0 # x",
+    "wiki:1.1.0@sha256:short",
+  ]) {
+    expect(offer(to)).toBeUndefined();
+  }
+  // Git has moved on, and this was found for the one before.
+  const later = { changes: changes("") };
+  expect(offer("wiki:1.2.0", "wiki:1.0.0", later)).toBeUndefined();
+  expect(offer("wiki:1.2.0", "wiki:1.1.0", later)).toHaveLength(1);
+});

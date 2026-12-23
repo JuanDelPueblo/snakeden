@@ -20,7 +20,7 @@ import { lastLogOf } from "../docker/by-hand.ts";
 import { certificateStep, type IsTrusted } from "./certificate.ts";
 import { checkDisk, checkDocker, checkInternet, checkPorts } from "./checks.ts";
 import { Cloudflare } from "./cloudflare.ts";
-import { checksCommit, denImage } from "./build.ts";
+import { denImage } from "./build.ts";
 import { encryptValues } from "./encrypt.ts";
 import {
   denApp,
@@ -224,7 +224,7 @@ async function firstMachine(
   const url = `https://${denAddress}`;
   const wanted: Wanted = {
     ...{ machine, publicKey: key.publicKey, repo: repo.name, domain },
-    ...{ address: denAddress, checks: checksCommit },
+    ...{ address: denAddress },
     secrets: {
       ...{ cloudflareToken, writeToken: repo.token, readToken },
       ...(password && { password }),
@@ -447,7 +447,6 @@ SnakeDen runs. Open it on a device in your Tailscale network:
   );
   say(`What to do next:
 - Open the address on your phone too, and add it to the home screen.
-- Turn on Renovate for the config repo, so that SnakeDen hears of new versions: https://github.com/apps/renovate
 - Add your other machines: "Add machine" in SnakeDen shows the command for each.`);
   return 0;
 }

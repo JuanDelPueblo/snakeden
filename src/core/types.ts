@@ -219,10 +219,12 @@ export type App = {
   /** Whether there is something that "update" can install. */
   updateAvailable: boolean;
   /**
-   * New versions that were proposed in Git, the next one to accept first. "update" accepts one without a
+   * New versions that Git doesn't have yet or the app doesn't run yet, the next one to accept first. "update" accepts one without a
    * problem. When all of them have one, it does what it always does for an app without any.
    */
   updates?: AppUpdate[];
+  /** Why nobody knows whether there are others, in words for people. */
+  versionsProblem?: string;
   /** Only next to `updates`: what else Git has for this app. Every update installs it too. */
   otherChanges?: OtherChanges;
   /**
@@ -296,7 +298,7 @@ export type AppUpdate = {
   id: string;
   /** The commit that was looked at. Another one could hold something else. */
   commit: string;
-  /** Where to look at it on the site that proposed it. */
+  /** Where to read about it. */
   url: string;
   /** Usually one. Images that belong together can move together. */
   changes: { service: string; from: string; to: string }[];
@@ -311,8 +313,6 @@ export type AppUpdate = {
   failedBefore?: true;
   /** Why it can't be accepted now, in words for people. */
   problem?: string;
-  /** Set when the problem is only that something hasn't finished. */
-  waiting?: true;
 };
 
 /** Changes in the files of an app that Git has and the app doesn't run. */

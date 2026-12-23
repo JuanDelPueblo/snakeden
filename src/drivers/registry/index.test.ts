@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { describeImages, isInside, placeOf } from "./index.ts";
+import { isInside, placeOf } from "../../core/registry.ts";
+import { describeImages } from "./index.ts";
 
 const digestOf = (text: string) =>
   `sha256:${new Bun.CryptoHasher("sha256").update(text).digest("hex")}`;
@@ -91,7 +92,7 @@ test("a version that only the environment names counts when it's the same image"
 test("an image that isn't there says so", async () => {
   const { describe } = registry({}, []);
   await expect(describe("registry.example.com/team/app:1.0")).rejects.toThrow(
-    "There's no such version of the image",
+    "The registry doesn't have",
   );
   await expect(describe("registry.example.com/Team App")).rejects.toThrow(
     "isn't the name of an image",

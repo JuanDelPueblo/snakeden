@@ -7,16 +7,13 @@ import { join } from "node:path";
 export type Rights = {
   login?: string;
   contents?: "read" | "write";
-  pulls?: boolean;
-  statuses?: boolean;
-  actions?: boolean;
   workflows?: boolean;
   /** Only classic tokens have them, for example "read:packages". */
   scopes?: string;
 };
 export const allRights: Rights = {
   contents: "write",
-  ...{ pulls: true, statuses: true, actions: true, workflows: true },
+  workflows: true,
 };
 
 type Handler = (request: Request, path: string) => Promise<Response>;
@@ -50,19 +47,6 @@ export function pretendGithub(options: {
     }
     const git = async (...command: string[]) =>
       (await $`git -C ${place(name)} ${command}`.quiet().nothrow()).text();
-    if (rest === "/pulls") {
-      return rights.pulls ? Response.json([]) : refuse(403, "No");
-    }
-    if (rest === "/actions/runs") {
-      return rights.actions
-        ? Response.json({ total_count: 0, workflow_runs: [] })
-        : refuse(403, "No");
-    }
-    if (/^\/commits\/[^/]+\/status$/.test(rest)) {
-      return rights.statuses
-        ? Response.json({ state: "pending", statuses: [] })
-        : refuse(403, "No");
-    }
     if (rest === "/commits") {
       const ids = await git("log", "--format=%H", "-n", "20", "main");
       const all = ids.split("\n").filter(Boolean);

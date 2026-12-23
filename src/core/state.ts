@@ -163,7 +163,7 @@ export class LiveState {
     }
     if (entries.appFiles) {
       this.sortFiles();
-      this.offerBuilt();
+      this.offerVersions();
     }
     // The connection also decides whose word counts on whether a machine is online.
     if (connection || entries.machines) {
@@ -423,13 +423,13 @@ export class LiveState {
     return joined as DenState[K];
   }
 
-  private offerBuilt(): void {
+  private offerVersions(): void {
     const all = [...this.sources.values()];
-    const built = all.flatMap(({ known }) =>
-      (known.appFiles ?? []).flatMap((one) => one.built ?? []),
+    const found = all.flatMap(({ known }) =>
+      (known.appFiles ?? []).flatMap((one) => one.found ?? []),
     );
     for (const { driver } of all) {
-      (driver as Partial<UpdatesDriver>).offerBuilt?.(built);
+      (driver as Partial<UpdatesDriver>).offerVersions?.(found);
     }
   }
 
@@ -538,12 +538,12 @@ export class LiveState {
         return isDone ? [] : [update];
       }
       const problem = owned.some((apps) => apps.size > 1 || !apps.has(app.id))
-        ? "It changes more than this app, so it can't be accepted here."
+        ? "This version also changes other apps, so it can't be accepted here."
         : this.isHomeDen(app)
           ? "The home den gets each version from the main den, once that works."
           : update.problem;
       if (problem === update.problem) return [update];
-      return [{ ...update, problem, waiting: undefined }];
+      return [{ ...update, problem }];
     });
   }
 

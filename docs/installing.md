@@ -4,7 +4,7 @@ SnakeDen installs an app from its catalog, or from a Compose file that you paste
 
 ## Prerequisites
 
-- A repository on GitHub for the config, connected as in [New versions from Git](architecture.md#new-versions-from-git). Its token needs Contents (read and write).
+- A repository on GitHub for the config, connected as in [New versions of apps](architecture.md#new-versions-of-apps). Its token needs Contents (read and write).
 - A machine that has [joined](machines.md) and is online. The repository needs a folder for it with a `machine.toml`, which may be empty.
 - The key of the machine in Git, if the app has a password. The page of the machine shows "Save key in Git" while it's missing. That also adds the folder with `machine.toml`.
 - Traefik on the machine, if people open the app with a browser. An address leads nowhere without it.
@@ -88,7 +88,7 @@ If `docker_socket` or `system_access` in `machine.toml` names the app, remove it
 3. The den adds all files with one commit to `main`, named "Install" and the app. It writes only into the new folder of the app.
 4. The machine gets the commit, downloads the images, starts the app and waits until it works. [How the agent runs apps](apps.md) has the details.
 
-From then on, Renovate proposes new versions for it by its usual rules, and nothing has to be added to `renovate.json`.
+From then on, SnakeDen looks for new versions of it, and shows them at the app.
 
 If step 4 fails, the machine takes the app away again, and the den removes the folder with another commit. The message says what went wrong, and that nothing is left. Choose "Change answers" to try again.
 
@@ -112,7 +112,7 @@ Open the page of the machine and choose "Save key in Git".
 
 The app wants to control Docker. If you trust it with that, add its name to `docker_socket` in `machine.toml` on GitHub, and install it then. The same goes for `system_access`.
 
-**"There's no such version of the image, or it's private"**
+**"The registry doesn't have an image, or it's private"**
 
 SnakeDen can't ask private registries for a version. Write an exact version into the Compose file, and list the registry in [`machine.toml`](config-repo.md#machinetoml), so that the machine can sign in.
 

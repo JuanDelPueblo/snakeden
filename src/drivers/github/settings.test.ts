@@ -30,10 +30,7 @@ afterEach(async () => {
 
 /** Starts a den's driver. A second one with the same database is the den after a restart. */
 function startDriver() {
-  const driver = githubDriver(
-    { repo, token, bot: "renovate[bot]", database, api: github.api },
-    5,
-  );
+  const driver = githubDriver({ repo, token, database, api: github.api }, 5);
   const state: DriverUpdate = {};
   const stop = new AbortController();
   const done = driver.run((update) => {

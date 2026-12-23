@@ -16,6 +16,7 @@ import { readSettings } from "./core/settings.ts";
 import type { App, DenState, LogLine, Operation } from "./core/types.ts";
 import { machineCare } from "./drivers/agent/index.ts";
 import { FakeBootc, type FakeVersion } from "./agent/fake-bootc.ts";
+import { FakeRegistry } from "./core/fake-registry.ts";
 import { fakeGithub, token } from "./drivers/github/fake-github.ts";
 import { githubDriver } from "./drivers/github/index.ts";
 import { start } from "./start.ts";
@@ -46,6 +47,9 @@ export async function wholeSystem(
   const github = await fakeGithub(repo, files, async (path) => {
     repoFolder = path;
   });
+  const registry = new FakeRegistry();
+  const registries = registry.serve();
+  const behaviours = new Map<string, string>();
   const free = Bun.serve({ port: 0, fetch: () => new Response() });
   const { port } = free;
   await free.stop(true);
@@ -87,7 +91,7 @@ export async function wholeSystem(
         drivers: [
           githubDriver(
             {
-              ...{ repo, token, bot: "renovate[bot]" },
+              ...{ repo, token },
               ...{ database, api: github.api },
             },
             ...([5, 500] as const),
@@ -197,7 +201,10 @@ export async function wholeSystem(
       {
         stdout: "pipe",
         stderr: "pipe",
-        env: { ...process.env, ...environment },
+        env: {
+          ...{ ...process.env, REGISTRY_AT: registries.url },
+          ...environment,
+        },
       },
     );
     for (const stream of [child.stdout, child.stderr]) {
@@ -230,6 +237,16 @@ export async function wholeSystem(
   const system = {
     origin,
     github,
+    registry,
+    /** Puts a new version into its registry. "crashes", for example, is what `FakeDocker` then does with it. */
+    publish(image: string, behaviour?: "crashes" | "sick"): string {
+      if (behaviour) {
+        behaviours.set(image, `-${behaviour}`);
+        const file = join(agentFolder, "behaviours.json");
+        writeFileSync(file, JSON.stringify([...behaviours]));
+      }
+      return registry.publish(image);
+    },
     folder,
     agentFolder,
     /** Where the config repo is, for another machine. */
@@ -325,7 +342,7 @@ export async function wholeSystem(
             !problem && changes.some(({ to }) => to === version),
         );
         return next && { one: one!, next };
-      }, `the proposal of ${version}`);
+      }, `version ${version}`);
       const { id, commit } = found.next;
       return {
         ...{ id: found.one.id, action: "update", update: { id, commit } },
@@ -355,6 +372,7 @@ export async function wholeSystem(
       agent?.kill("SIGKILL");
       await den.stop();
       await github.stop();
+      await registries.stop();
       rmSync(folder, { recursive: true, force: true });
     },
   };

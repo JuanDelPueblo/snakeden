@@ -112,7 +112,7 @@ test("the den needs https, except on the computer that it runs on", () => {
   }
 });
 
-test("the bot on GitHub is Renovate unless the settings name another", () => {
+test("the config repo needs its name and a token", () => {
   const environment = {
     ...complete,
     GITHUB_REPO: "example/homelab",
@@ -120,11 +120,10 @@ test("the bot on GitHub is Renovate unless the settings name another", () => {
   };
   expect(readSettings(environment).github).toEqual({
     repo: "example/homelab",
-    bot: "renovate[bot]",
     token: "token",
   });
-  const { github } = readSettings({ ...environment, GITHUB_BOT: "robot" });
-  expect(github?.bot).toBe("robot");
+  const { GITHUB_TOKEN: _, ...without } = environment;
+  expect(() => readSettings(without)).toThrow("GITHUB_TOKEN");
 });
 
 test("only development gets the sample system and its simple password by itself", () => {

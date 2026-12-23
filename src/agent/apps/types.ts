@@ -103,6 +103,11 @@ export interface AppEngine {
   stopJob(app: string, job: string): Promise<void>;
   /** Asks the repos that automations wait for, and answers with those that have something new for one. */
   findDue(): Promise<{ app: string; job: string }[]>;
+  /**
+   * Asks the registries for newer versions of the images in Git. Without `again`, only about those that
+   * nobody has asked about for some hours. Answers whether that has changed the reports.
+   */
+  findNewer(options?: { again?: boolean }): Promise<boolean>;
 
   logs(app: string, options?: LogOptions): Promise<AppLogLine[]>;
   /** Sends new lines as they come, until `signal` ends it. */
@@ -204,8 +209,23 @@ export type AppReport = {
     at: string;
     isOld?: boolean;
   }[];
+  /** Versions that come after those that Git names. */
+  newer?: NewerImage[];
+  /** Why nobody has been able to look for them for a day. */
+  newerProblem?: string;
   /** Why the repo that an automation waits for couldn't be asked. */
   jobProblems?: { job: string; text: string }[];
+};
+
+export type NewerImage = {
+  /** The full image, as Git has it. */
+  image: string;
+  /** What to write in its place. */
+  to: string;
+  /** The first number of the version is another one. */
+  isMajor?: boolean;
+  /** The address of the repo that the image comes from, as it says itself. */
+  source?: string;
 };
 
 export type ServiceReport = {

@@ -813,7 +813,7 @@ function proposals(): Proposal[] {
       update: {
         id: `example/homelab#${number}`,
         commit: `${number}`.repeat(20),
-        url: `https://github.com/example/homelab/pull/${number}`,
+        url: `https://github.com/example/${appId.split("/")[1]}/releases/tag/${to}`,
         changes: Object.keys(images).map((service) => ({ service, from, to })),
         major: false,
         hasNotes: notes !== undefined,
@@ -860,7 +860,10 @@ Turn off apps that don't support version 33 yet. The first start converts the da
       `${cloud}/miniflux`,
       { miniflux: "miniflux/miniflux:2.2.16" },
       ["2.2.15", "2.2.16"],
-      { problem: "One of its checks failed. Look at it before you go on." },
+      {
+        problem:
+          "This version also changes other apps, so it can't be accepted here.",
+      },
     ),
   ];
 }

@@ -1,6 +1,6 @@
 import {
   type AppFiles,
-  type BuiltVersion,
+  type FoundVersion,
   type DriverUpdate,
   gitFile,
   type Undeployed,
@@ -21,6 +21,8 @@ import type {
 } from "../../agent/protocol.ts";
 import { isImageOf, readImage } from "../../config/image.ts";
 import { isDateTag, newestTag } from "../../config/source.ts";
+import { isTag } from "../../config/newer-tags.ts";
+import { isDigest, placeOf } from "../../core/registry.ts";
 import { ownChanges } from "./own.ts";
 import { describeSchedule } from "../../config/schedule-words.ts";
 
@@ -130,6 +132,7 @@ function describeApp(
         : [],
     ...(data && { dataBytes: data.bytes }),
     ...(about.updates === "auto" && { updatesItself: true }),
+    ...(app.newerProblem && { versionsProblem: app.newerProblem }),
     ...(deployed && { installed: deployed.folder }),
     ...(snapshots.length > 0 && {
       earlier: snapshots.map(({ id, at, before, images }) => ({
@@ -171,12 +174,12 @@ function describeFiles(place: Place, app: ReportedApp): AppFiles | undefined {
   const { files = [], deployed, services } = app;
   if (files.length === 0) return undefined;
   const undeployed = undeployedOf(place, app);
-  const built = builtOf(place, app);
+  const found = [...builtOf(place, app), ...newerOf(place, app)];
   return {
     appId: appIdOf(place, app),
     files: files.map(({ path }) => fileOf(place, app, path)),
     ...(undeployed && { undeployed }),
-    ...(built.length > 0 && { built }),
+    ...(found.length > 0 && { found }),
     ...(deployed && {
       runs: deployed.commit,
       images: Object.fromEntries(
@@ -187,14 +190,9 @@ function describeFiles(place: Place, app: ReportedApp): AppFiles | undefined {
 }
 
 /** The newest versions that were built and that Git doesn't name yet. */
-function builtOf(place: Place, app: ReportedApp): BuiltVersion[] {
-  const { about, built = [], changes, services } = app;
-  // What Git has now, which can be more than what is installed.
-  const inGit = new Map(services.map(({ name, image }) => [name, image]));
-  for (const { service, to } of changes?.images ?? []) {
-    if (to) inGit.set(service, to);
-    else inGit.delete(service);
-  }
+function builtOf(place: Place, app: ReportedApp): FoundVersion[] {
+  const { about, built = [] } = app;
+  const inGit = imagesInGit(app);
   return built.flatMap(({ image: name, tag, commit, isOld }) => {
     if (isOld) return [];
     const image = `${name}:${tag}`;
@@ -218,6 +216,66 @@ function builtOf(place: Place, app: ReportedApp): BuiltVersion[] {
       },
     ];
   });
+}
+
+/** The image of each service as Git has it now, which can be more than what is installed. */
+function imagesInGit({ services, changes }: ReportedApp): Map<string, string> {
+  const images = new Map(services.map(({ name, image }) => [name, image]));
+  for (const { service, to } of changes?.images ?? []) {
+    if (to) images.set(service, to);
+    else images.delete(service);
+  }
+  return images;
+}
+
+/**
+ * What the registries have for an app. All of it is one version, because images of one app often belong
+ * together. Those with another first number are a second one, so that nobody has to take them for the rest.
+ */
+function newerOf(place: Place, app: ReportedApp): FoundVersion[] {
+  const { newer = [] } = app;
+  const inGit = [...imagesInGit(app)];
+  return [false, true].flatMap((major) => {
+    const images = newer.flatMap(({ image, to, isMajor = false, source }) =>
+      isMajor === major && isVersionOf(image, to)
+        ? inGit
+            .filter(([, before]) => before === image)
+            .map(([service, before]) => ({
+              ...{ service, before, image: to },
+              ...(source && { source }),
+            }))
+        : [],
+    );
+    const [first] = images;
+    if (!first) return [];
+    return [
+      {
+        ...{ app: app.id, file: fileOf(place, app, "compose.yaml") },
+        ...{ url: pageOfImage(first), major, images },
+      },
+    ];
+  });
+}
+
+/** What a machine says ends up in Git, so nothing but another version of the same image gets there. */
+function isVersionOf(image: string, to: string): boolean {
+  const { name, tag, digest } = readImage(to);
+  return (
+    name === readImage(image).name &&
+    isTag(tag) &&
+    (digest === undefined || isDigest(digest))
+  );
+}
+
+/** Where a person finds out more about an image. */
+function pageOfImage({ image, source }: { image: string; source?: string }) {
+  if (source) return source;
+  const { host, path } = placeOf(readImage(image).name);
+  if (host !== placeOf("x").host) return `https://${host}/${path}`;
+  const [, official] = /^library\/(.*)$/.exec(path) ?? [];
+  return official
+    ? `https://hub.docker.com/_/${official}`
+    : `https://hub.docker.com/r/${path}`;
 }
 
 /** Only for GitHub, nobody has to guess where a version is. */

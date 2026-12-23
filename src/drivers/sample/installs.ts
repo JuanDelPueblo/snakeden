@@ -174,7 +174,7 @@ export const describeSampleImage: DescribeImage = async (image) => {
   const { name, tag = "latest" } = readImage(image);
   if (name.endsWith("/missing")) {
     throw new Problem(
-      `There's no such version of the image ${name}, or it's private. Check its name and its version.`,
+      `The registry doesn't have ${name}, or it's private. Check its name and its version.`,
       422,
     );
   }

@@ -70,19 +70,47 @@ test("two apps update one after the other without waiting", async ({
   }
 });
 
+test("somebody asks for new versions and hears how many there are", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/apps");
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  await expect(page.getByText(/^\d+ apps have updates$/)).toBeVisible();
+
+  await page.route("**/api/apps/check-updates", (route) =>
+    route.fulfill({ json: { count: 0 } }),
+  );
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  await expect(page.getByText("Every app is up to date")).toBeVisible();
+
+  const problem = "The registry doesn't have wiki, or it's private.";
+  const wiki: App = {
+    ...{ id: "home-server/wiki", machineId: "home-server", name: "Wiki" },
+    ...{ state: "running", services: [], links: [], actions: ["restart"] },
+    ...{ updateAvailable: false, versionsProblem: problem },
+  };
+  await say("/api/events", "state", { apps: [wiki] });
+  await page.getByRole("link", { name: "Wiki" }).click();
+  await expect(page.getByText("Couldn't check for new versions")).toBeVisible();
+  await expect(page.getByText(problem)).toBeVisible();
+});
+
 test("a new version shows its number, its notes and what keeps it out", async ({
   page,
 }) => {
   await logIn(page, "/apps?show=updates");
   const row = page.getByRole("listitem").filter({ hasText: "Miniflux" });
   await expect(row).toContainText("2.2.16");
-  await expect(row).toContainText("One of its checks failed.");
+  await expect(row).toContainText("This version also changes other apps");
   await expect(row).toContainText("Update on hold");
   await row.getByRole("link", { name: "Miniflux" }).click();
-  await expect(page.getByText("One of its checks failed.")).toBeVisible();
+  await expect(
+    page.getByText("This version also changes other apps"),
+  ).toBeVisible();
   await expect(
     page.getByRole("link", { name: /^Open on github.com/ }),
-  ).toHaveAttribute("href", /\/pull\/43$/);
+  ).toHaveAttribute("href", /\/miniflux\/releases\/tag\/2\.2\.16$/);
 
   // The app's own update still works, and says that it's the other one.
   await page.getByRole("button", { name: "Update app" }).click();
@@ -133,7 +161,7 @@ test("release notes are text, and a try that got stuck says where it stands", as
     page.getByText("New <img src=x onerror=alert(1)>"),
   ).toBeVisible();
 
-  // The bot renews its proposal while the notes are open.
+  // A newer version takes its place while the notes are open.
   notes = "New in 2.1";
   update.commit = "def";
   update.changes[0]!.to = "2.1";

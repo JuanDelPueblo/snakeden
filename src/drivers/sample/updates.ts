@@ -62,7 +62,10 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
     async acceptUpdate({ id, commit }, progress) {
       const proposal = find(id);
       if (proposal?.update.commit !== commit) {
-        throw new Problem("This version isn't proposed anymore.", 409);
+        throw new Problem(
+          "This version has changed since you looked at it. Look at it and update again.",
+          409,
+        );
       }
       if (proposal.update.accepted) return;
       progress.step("Checking the new version");

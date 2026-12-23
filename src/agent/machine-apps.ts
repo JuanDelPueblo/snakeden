@@ -31,6 +31,8 @@ const defaultTiming = {
   scheduleMs: 10_000,
   /** How often to ask the repos that automations wait for. */
   watchMs: 15 * 60_000,
+  /** How often to look whether it's time to ask the registries about an image. */
+  newerMs: 5 * 60_000,
 };
 /** What the den gets of a log, so that it fits into one message. */
 const longestLog = 200 * 1024;
@@ -116,11 +118,19 @@ export class MachineApps {
       this.timing.watchMs * (1 + Math.random() / 10),
     );
     void this.lookAtRepos();
+    const newer = setInterval(
+      () =>
+        this.findNewer({ again: false }).catch((error) =>
+          console.error("Couldn't look for newer versions:", error),
+        ),
+      this.timing.newerMs * (1 + Math.random() / 10),
+    );
     signal.addEventListener(
       "abort",
       () => {
         clearInterval(clock);
         clearInterval(watch);
+        clearInterval(newer);
         clearInterval(schedule);
         clearTimeout(this.telling);
       },
@@ -158,6 +168,14 @@ export class MachineApps {
       this.tell();
       await this.options.checked?.();
     }
+  }
+
+  /** Asks the registries for newer versions. Without `again`, only when it's time for that. */
+  async findNewer({ again = true } = {}): Promise<void> {
+    if (!this.engine) return;
+    if (!(await this.engine.findNewer({ again }))) return;
+    await this.refresh();
+    this.tell();
   }
 
   canMakeSpace = async (): Promise<boolean> =>

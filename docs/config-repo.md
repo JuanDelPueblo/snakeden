@@ -8,7 +8,6 @@ You don't have to write an app by hand. [Installing apps](installing.md) explain
 
 ```
 .sops.yaml                      which key encrypts the secrets of which machine
-renovate.json                   how Renovate proposes new versions
 home/machine.toml               the machine "home"
 home/secrets.env                passwords that the machine itself needs, encrypted
 home/backup.env                 the password of its backups, encrypted
@@ -121,6 +120,7 @@ It is a normal Compose file, so `docker compose` can run it without SnakeDen. Th
 Keep these things in mind:
 
 - An image needs an exact version, or a digest. `latest`, `stable` and a bare `17` lead to another image tomorrow, and then nobody can go back to the one of today. With both, as in `traefik:v3.7.1@sha256:…`, the digest counts and the version is for people.
+- SnakeDen finds newer versions itself. [New versions of apps](architecture.md#new-versions-of-apps) says how it compares them. With a digest behind the version, such as `:1.4.2@sha256:…`, it also finds a version that was built again.
 - An image that begins with `local/` comes from no registry. The machine builds it, as a `[[build]]` in `app.toml` says.
 - Mount every folder that the image declares as a volume. Docker otherwise makes a volume without a name for it, and the checks can't see that. `docker image inspect` lists them under `Volumes`. For a folder that the app doesn't need, use `tmpfs`.
 - The network `proxy` is on every machine. Traefik reaches an app there by the name of its service, and apps reach each other. Leave a database out of it, so that only its own app can reach it.
@@ -370,7 +370,7 @@ A change here waits under "Config changes" until somebody applies it. [Machines]
 
 ## Checks
 
-Run them on your computer, or in GitHub Actions for every pull request:
+Run them on your computer, or in GitHub Actions for every commit:
 
 ```bash
 bun src/config/check.ts path/to/the/repo
@@ -411,5 +411,5 @@ Docker Compose itself judges the rest of a Compose file. Let it read each one in
 - **Files that others know.** Compose, Traefik and SOPS have their own files here, unchanged. You can copy a Compose file from the docs of an app, and you can run everything without SnakeDen. Only what none of them can say is in `app.toml`.
 - **Traefik reads files instead of labels.** To read labels, it needs access to Docker, and whoever breaks into it then controls the machine. Traefik is the one program that everybody can reach.
 - **Folders instead of volumes.** The agent copies `APP_DATA` in a moment before each update, and puts it back when the update fails. It can't do that for a volume, whose place only Docker knows.
-- **Secrets next to the app.** A reinstalled machine needs its key and this repo, and nothing else. The names stay readable, so a pull request shows which secret an app got, but not its value.
-- **The checks run twice.** In the pull request, you learn of a mistake before anything happens. On the machine, they are what counts, because a commit can reach `main` without a pull request.
+- **Secrets next to the app.** A reinstalled machine needs its key and this repo, and nothing else. The names stay readable, so a commit shows which secret an app got, but not its value.
+- **The checks run twice.** On GitHub or on your computer, you learn of a mistake early. On the machine, they are what counts, because a commit can reach `main` without them.

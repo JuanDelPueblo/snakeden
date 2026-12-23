@@ -436,6 +436,19 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
       return lines;
     },
 
+    async findVersions() {
+      await link.request(
+        { kind: "find-newer" },
+        {
+          ...quick(
+            `${machine} is still looking for new versions. They show up when it's done.`,
+          ),
+          // Many images can take longer, and the browser of whoever asked doesn't wait that long.
+          limitMs: Math.min(pace.quickMs, 30_000),
+        },
+      ).done;
+    },
+
     checkConfig: () => check(),
 
     async applyConfig(sourceId, commit, progress) {
