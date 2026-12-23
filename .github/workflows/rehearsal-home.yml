@@ -84,14 +84,18 @@ jobs:
 
   day:
     name: The day (${{ matrix.number }})
-    if: false
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        number: [3]
+        include:
+          # Everything twice in a row. Two of them show what goes wrong only sometimes.
+          - { number: 1, part: day 2 }
+          - { number: 2, part: day 2 }
+          # Once, and a disk of the mirror dies after the move.
+          - { number: 3, part: disk }
     permissions:
       contents: read
       # To show how far it is.
@@ -117,9 +121,9 @@ jobs:
           docker rm "$id"
       - env:
           GH_TOKEN: ${{ github.token }}
-          ROUNDS: "2"
           NUMBER: ${{ matrix.number }}
-        run: image/test/rehearse-home.sh disk
+          PART: ${{ matrix.part }}
+        run: image/test/rehearse-home.sh $PART
       - if: failure()
         run: sudo tail -n 100 /home/runner/snakeden-os/*.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -129,14 +133,3 @@ jobs:
           path: /home/runner/snakeden-os/answers
           if-no-files-found: ignore
           retention-days: 14
-
-  hang:
-    name: Find why TrueNAS hangs
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: sudo apt-get update -q && sudo apt-get install -q -y --no-install-recommends qemu-system-x86 qemu-utils ovmf cloud-image-utils unzip python3-pip
-      - run: image/test/rehearse-home.sh hang
