@@ -16,11 +16,8 @@ import { type Files, foldersIn } from "../../config/files.ts";
 import { registrySecretOf } from "../../config/machine.ts";
 import { Answers, invitationIn } from "./answers.ts";
 import { appStep, installApp, readApp, restartApp } from "./apps.ts";
-import {
-  certificateStep,
-  type IsTrusted,
-  readTraefikLog,
-} from "./certificate.ts";
+import { lastLogOf } from "../docker/by-hand.ts";
+import { certificateStep, type IsTrusted } from "./certificate.ts";
 import { checkDisk, checkDocker, checkInternet, checkPorts } from "./checks.ts";
 import { Cloudflare } from "./cloudflare.ts";
 import { checksCommit, denImage } from "./build.ts";
@@ -328,7 +325,7 @@ function ownDen(
     appStep(client, proxyApp, "Traefik", { isCurrent: isCurrent(proxyApp) }),
     certificateStep(new URL(url).hostname, {
       askAgain: () => restartApp(client, proxyApp),
-      readLog: () => readTraefikLog(run, proxyApp),
+      readLog: () => lastLogOf(run, proxyApp),
       isTrusted,
     }),
     ...beforeDen,

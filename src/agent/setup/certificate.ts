@@ -1,5 +1,4 @@
 import { connect } from "node:tls";
-import type { Run } from "../run.ts";
 import { AgentProblem } from "../system.ts";
 import type { Step } from "./steps.ts";
 
@@ -35,22 +34,6 @@ export function hasTrustedCertificate(
     });
     socket.on("error", () => resolve(false));
   });
-}
-
-/** What Traefik has said since it was started. Nothing when it can't be read. */
-export async function readTraefikLog(run: Run, app: string): Promise<string> {
-  try {
-    const label = `label=com.docker.compose.project=${app}`;
-    const found = await run(["docker", "ps", "--quiet", "--filter", label]);
-    const [id] = found.out.trim().split("\n");
-    if (found.code !== 0 || !id || !/^[0-9a-f]+$/.test(id)) return "";
-    const { out, error } = await run([
-      ...["docker", "logs", "--timestamps", "--tail", "500", id],
-    ]);
-    return `${out}\n${error}`;
-  } catch {
-    return "";
-  }
 }
 
 export type Failure = {

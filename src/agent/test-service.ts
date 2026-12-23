@@ -140,7 +140,12 @@ const options: Partial<EngineOptions> =
     : {
         socket: process.env.REAL_DOCKER,
         firewall: { open: async () => {} },
-        timing: { crashingMs: 3000 },
+        timing: {
+          crashingMs: 3000,
+          ...(process.env.LIMIT_MS && {
+            limitMs: Number(process.env.LIMIT_MS),
+          }),
+        },
       };
 
 if (command === "join") {
