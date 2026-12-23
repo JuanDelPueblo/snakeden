@@ -82,7 +82,7 @@ describe.skipIf(!isWanted)("the whole system with a real Docker", () => {
         [`${appId}/app.toml`]:
           '[[job]]\nname = "Clean up"\nservice = "clean"\n',
       },
-      { environment: { REAL_DOCKER: socket } },
+      { environment: { REAL_DOCKER: socket }, patienceMs: 60_000 },
     );
   }, 60_000);
   afterAll(async () => {

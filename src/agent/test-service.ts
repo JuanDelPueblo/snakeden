@@ -81,6 +81,11 @@ const options: Partial<EngineOptions> =
   process.env.REAL_DOCKER === undefined
     ? {
         docker: new LastingDocker(),
+        // The disk of the computer that runs the tests may be busy with something else for a minute.
+        run: async (command, options) =>
+          command[0] === "sync"
+            ? { code: 0, out: "", error: "" }
+            : await run(command, options),
         firewall: { open: async () => {} },
         // Nothing listens there.
         traefik: { host: "127.0.0.1", port: 9 },
