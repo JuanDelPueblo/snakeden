@@ -13,33 +13,51 @@ podman run --detach --name registry --publish 127.0.0.1:5000:5000 --volume "$PWD
 start=$SECONDS
 options=()
 if [ -n "${MODULE_KEY:-}" ]; then
-  options=(--build-arg MODULE_KEY=lasting --secret id=module_key,env=MODULE_KEY --secret id=module_cert,env=MODULE_CERT)
+  keys="$(mktemp --directory)"
+  trap 'rm --recursive --force "$keys"' EXIT
+  printf '%s\n' "$MODULE_KEY" > "$keys/key"; printf '%s\n' "$MODULE_CERT" > "$keys/cert"
+  options=(--build-arg MODULE_KEY=lasting --secret "id=module_key,src=$keys/key" --secret "id=module_cert,src=$keys/cert")
 fi
-podman build --file image/Containerfile --build-arg "BASE=$base" "${options[@]}" \
-  --build-arg "VERSION=${NUMBER:-dev}" --build-arg "SOURCE=$(git rev-parse HEAD:image)" --tag "$name:$version" .
+sudo podman build --file image/Containerfile --build-arg "BASE=$base" "${options[@]}" \
+  --build-arg "VERSION=${NUMBER:-dev}" --build-arg "SOURCE=$(git rev-parse HEAD:image)" --tag localhost/built .
 echo "- $version: built in $((SECONDS - start)) seconds" >> "$summary"
-podman push --quiet --tls-verify=false "$name:$version"
+
+# The layers of the build are new every time. This packs the same files anew, with
+# the packages that change together in one layer, so that a machine downloads only
+# what is different.
+start=$SECONDS
+labels=()
+for label in org.opencontainers.image.{title,description,source,version}; do
+  labels+=(--label "$label=$(sudo podman inspect --format "{{index .Config.Labels \"$label\"}}" localhost/built)")
+done
+sudo podman run --rm --privileged --volume /var/lib/containers:/var/lib/containers \
+  --mount type=image,source=localhost/built,destination=/target,rw=true localhost/built \
+  rpm-ostree compose build-chunked-oci --bootc --format-version=2 --max-layers=90 "${labels[@]}" \
+  --rootfs=/target --output "containers-storage:$name:$version"
+sudo podman rmi --force localhost/built > /dev/null
+echo "- $version: packed in $((SECONDS - start)) seconds" >> "$summary"
+sudo podman push --quiet --tls-verify=false "$name:$version"
 
 if [ "$version" = second ]; then
   # An update that starts, but without ZFS.
   printf 'FROM %s\nRUN rm /usr/lib/modules/*/extra/zfs.ko.xz && depmod "$(ls /usr/lib/modules)"\n' "$name:$version" |
-    podman build --tag "$name:broken-zfs" -
+    sudo podman build --tag "$name:broken-zfs" -
   # An update that does not even start.
   printf 'FROM %s\nRUN for f in /usr/lib/modules/*/initramfs.img; do echo broken > "$f"; done\n' "$name:$version" |
-    podman build --tag "$name:broken-start" -
+    sudo podman build --tag "$name:broken-start" -
   # An update that starts, but that nobody can log in to.
-  printf 'FROM %s\nRUN systemctl mask sshd.service\n' "$name:$version" | podman build --tag "$name:broken-ssh" -
+  printf 'FROM %s\nRUN systemctl mask sshd.service\n' "$name:$version" | sudo podman build --tag "$name:broken-ssh" -
   # An update that starts and then waits forever. The timer is shorter here.
   printf 'FROM %s\nRUN mkdir -p /usr/lib/systemd/system/snakeden-give-up.timer.d && printf "[Timer]\\nOnBootSec=\\nOnBootSec=2min\\n" > /usr/lib/systemd/system/snakeden-give-up.timer.d/test.conf && printf "[Unit]\\nDefaultDependencies=no\\nBefore=sysinit.target\\n[Service]\\nType=oneshot\\nExecStart=/usr/bin/sleep infinity\\nTimeoutStartSec=infinity\\n[Install]\\nWantedBy=sysinit.target\\n" > /usr/lib/systemd/system/hang.service && systemctl enable hang.service\n' "$name:$version" |
-    podman build --tag "$name:broken-hang" -
-  podman push --quiet --tls-verify=false "$name:broken-hang"
-  podman push --quiet --tls-verify=false "$name:broken-ssh"
-  podman push --quiet --tls-verify=false "$name:broken-zfs"
-  podman push --quiet --tls-verify=false "$name:broken-start"
+    sudo podman build --tag "$name:broken-hang" -
+  sudo podman push --quiet --tls-verify=false "$name:broken-hang"
+  sudo podman push --quiet --tls-verify=false "$name:broken-ssh"
+  sudo podman push --quiet --tls-verify=false "$name:broken-zfs"
+  sudo podman push --quiet --tls-verify=false "$name:broken-start"
 fi
 
 skopeo inspect --tls-verify=false "docker://$name:$version" |
   jq -r --arg v "$version" '"- \($v): \([.LayersData[].Size] | add / 1000000 | floor) MB compressed in \(.LayersData | length) layers"' >> "$summary"
-podman images --format '{{.Tag}} {{.Size}}' "$name" | sed 's/^/- on disk: /' >> "$summary"
+sudo podman images --format '{{.Tag}} {{.Size}}' "$name" | sed 's/^/- on disk: /' >> "$summary"
 podman stop registry
 sudo tar --create --file registry.tar registry

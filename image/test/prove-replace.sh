@@ -42,7 +42,7 @@ for firmware in uefi bios; do
   on 'apt-get update -q; DEBIAN_FRONTEND=noninteractive apt-get install -q -y podman' > /dev/null
   printf "$insecure" | on 'mkdir -p /etc/containers/registries.conf.d; cat > /etc/containers/registries.conf.d/50-test.conf'
   before="$(boot_id)"
-  on podman run --rm --privileged --pid=host --network=host --volume /:/host --volume /run:/host/run "$image:stable" \
+  on podman run --rm --privileged --pid=host --network=host "$image:stable" \
     /usr/libexec/snakeden/replace-linux --disk /dev/disk/by-id/virtio-system --from "$image:stable" \
     --karg console=tty0 --karg console=ttyS0,115200n8 2>&1 | tee "$answers/replace-$firmware.txt"
   # On the way, the small system in memory answers with the same kernel.

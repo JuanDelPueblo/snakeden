@@ -15,6 +15,7 @@ trap 'rm --recursive --force "$work"' EXIT
 public=image/root/usr/share/snakeden/image-signing.pub
 [ -s "$public" ] || { echo "There is no public key in $public" >&2; exit 1; }
 (umask 077; printf '%s\n' "$SIGNING_KEY" > "$work/key"; printf '%s\n' "$SIGNING_PASSWORD" > "$work/password")
+sudo mkdir -p /etc/containers/registries.d
 printf 'docker:\n  %s:\n    use-sigstore-attachments: true\n' "$to" | sudo tee /etc/containers/registries.d/snakeden.yaml > /dev/null
 skopeo login --username "$REGISTRY_USER" --password-stdin ghcr.io <<< "$REGISTRY_TOKEN"
 

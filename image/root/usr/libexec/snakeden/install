@@ -77,23 +77,27 @@ if [ -n "$keep" ]; then
   mount --options subvolid=5 "$(part snakeden-system)" "$top"
   [ -d "$top/snakeden" ] || fail "There is no data of SnakeDen on $disk"
 
-  # What makes this machine itself. It is saved first, so that this can start again
-  # if it is interrupted.
+  # What makes this machine itself. It is saved first and deleted last, so that
+  # this can start again when it was interrupted.
   saved="$top/saved"
   origin="$(find "$top"/system/ostree/deploy/default/deploy -maxdepth 1 -name '*.origin' -printf '%T@ %p\n' 2> /dev/null | sort --numeric-sort | tail -1 | cut -d' ' -f2-)"
-  if [ -n "$origin" ]; then
+  if [ -n "$origin" ] && [ ! -d "$saved" ]; then
     etc="${origin%.origin}/etc"; var="$top/system/ostree/deploy/default/var"
     rm --recursive --force "$saved.new"; mkdir --parents "$saved.new/etc/ssh" "$saved.new/var/lib"
-    for file in hostname hostid machine-id fstab snakeden NetworkManager/system-connections; do
+    for file in hostname hostid machine-id snakeden NetworkManager/system-connections; do
       if [ -e "$etc/$file" ]; then mkdir --parents "$saved.new/etc/$(dirname "$file")"; cp --archive "$etc/$file" "$saved.new/etc/$file"; fi
     done
+    if [ -e "$etc/fstab" ]; then cp "$etc/fstab" "$saved.new/fstab"; fi
     find "$etc/ssh" -maxdepth 1 -name 'ssh_host_*' -exec cp --archive {} "$saved.new/etc/ssh/" \;
     if [ -d "$var/lib/tailscale" ]; then cp --archive "$var/lib/tailscale" "$saved.new/var/lib/"; fi
     cat "$var/roothome/.ssh/authorized_keys" > "$saved.new/keys" 2> /dev/null || true
     sync --file-system "$top"
-    rm --recursive --force "$saved"; mv "$saved.new" "$saved"
+    mv "$saved.new" "$saved"
   fi
-  [ -d "$saved" ] || fail "The system on $disk is too broken to keep anything of it. Its data is in the part \"snakeden\"."
+  if [ ! -d "$saved" ]; then
+    [ -n "$key" ] || fail "The system on $disk is too broken to know who this machine is. Name a key with --key and a name with --name. The data of the apps then still stays."
+    mkdir --parents "$saved/etc"
+  fi
   if [ -z "$key" ]; then
     [ -s "$saved/keys" ] || fail "The old system knows no key. Name one with --key"
     key="$saved/keys"
@@ -135,12 +139,16 @@ bootc install to-filesystem --generic-image --skip-finalize --skip-fetch-check "
 
 etc="$(echo "$root"/ostree/deploy/default/deploy/*.0/etc)"; var="$root/ostree/deploy/default/var"
 uuid="$(blkid --match-tag UUID --output value "$(part snakeden-system)")"
-line="UUID=$uuid /var/lib/snakeden btrfs subvol=snakeden,noatime,compress=zstd:1 0 0"
+line="UUID=$uuid /var/lib/snakeden btrfs subvol=snakeden,noatime 0 0"
 if [ -n "$keep" ]; then
+  # Other disks stay in the list. The lines for this one are new.
+  if [ -e "$saved/fstab" ]; then
+    awk '$1 !~ /^#/ && NF && $2 !~ /^(\/|\/boot(\/efi)?|\/var\/lib\/snakeden)$/' "$saved/fstab" >> "$etc/fstab"
+  fi
   cp --archive "$saved/etc/." "$etc/"
   if [ -d "$saved/var/lib/tailscale" ]; then cp --archive "$saved/var/lib/tailscale" "$var/lib/"; fi
 fi
-if ! grep --quiet --fixed-strings " /var/lib/snakeden " "$etc/fstab" 2> /dev/null; then echo "$line" >> "$etc/fstab"; fi
+echo "$line" >> "$etc/fstab"
 mkdir --parents "$var/lib/snakeden"
 if [ -n "$name" ]; then echo "$name" > "$etc/hostname"; fi
 if [ -n "$network" ]; then install --mode 600 "$network" "$etc/NetworkManager/system-connections/"; fi
@@ -149,6 +157,7 @@ if [ -n "$network" ]; then install --mode 600 "$network" "$etc/NetworkManager/sy
 labels="$etc/selinux/targeted/contexts/files/file_contexts"
 deployment="$(realpath "$etc/..")"
 setfiles -F -r "$deployment" "$labels" "$etc"
+setfiles -F -r "$(realpath "$root")" "$labels" "$root/boot"
 if [ -d "$var/lib/tailscale" ]; then setfiles -F -r "$(realpath "$var/..")" "$labels" "$var/lib/tailscale"; fi
 setfattr --name security.selinux --value system_u:object_r:var_lib_t:s0 "$top/snakeden" "$var/lib/snakeden"
 

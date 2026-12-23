@@ -24,6 +24,7 @@ with_key second signed-wrong
 with_key second signed-right
 # The signature names the image as the machine calls it.
 sudo ip address add 10.0.2.2/32 dev lo
+sudo mkdir -p /etc/containers/registries.d
 printf 'docker:\n  %s:\n    use-sigstore-attachments: true\n' "$name" | sudo tee /etc/containers/registries.d/test.yaml
 sign() {
   skopeo copy --quiet --src-tls-verify=false --dest-tls-verify=false --preserve-digests \

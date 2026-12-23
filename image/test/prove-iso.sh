@@ -20,7 +20,7 @@ screen() {
 # read_screen NAME TEXT SECONDS: waits until the screen shows this text.
 read_screen() {
   local limit=$((SECONDS + $3))
-  until screen "$1"; pnmscale 2 < "$WORK/$1.ppm" 2> /dev/null | pnmtopng 2> /dev/null | tesseract - - --psm 6 2> /dev/null | tee "$answers/$1.txt" | grep -qi "$2"; do
+  until screen "$1"; sudo cat "$WORK/$1.ppm" | pnmscale 2 2> /dev/null | pnmtopng 2> /dev/null | tesseract - - --psm 6 2> /dev/null | tee "$answers/$1.txt" | grep -qi "$2"; do
     [ "$SECONDS" -lt "$limit" ] || { cat "$answers/$1.txt"; fail "The screen does not show: $2"; }
     sleep 3
   done

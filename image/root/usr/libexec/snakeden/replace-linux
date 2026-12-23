@@ -2,8 +2,8 @@
 # Puts SnakeDen in place of the Linux that runs on this machine now, for a rented
 # one without a screen or a stick. docs/system-image.md explains it.
 #
-#   podman run --rm --privileged --pid=host --network=host --volume /:/host --volume /run:/host/run \
-#     IMAGE /usr/libexec/snakeden/replace-linux --disk DISK [--name NAME] [--from IMAGE] [--karg ARGUMENT]...
+#   podman run --rm --privileged --pid=host --network=host IMAGE \
+#     /usr/libexec/snakeden/replace-linux --disk DISK [--name NAME] [--from IMAGE] [--karg ARGUMENT]...
 #
 # A system can't erase the disk that it runs from. So this makes a small system
 # in memory out of the image, and lets the machine go on in it, without starting
@@ -13,10 +13,11 @@
 # doesn't come from DHCP is taken over.
 set -euo pipefail
 fail() { echo "$*" >&2; exit 1; }
-host=/host
+# The files of the machine, as its first process sees them.
+host=/proc/1/root
 in_host() { nsenter --target 1 --mount --uts --ipc --net --pid -- "$@"; }
 
-[ -d "$host/run/systemd/system" ] || fail "The files of the machine are not at $host"
+[ -d "$host/run/systemd/system" ] || fail "This needs --privileged and --pid=host, and a machine with systemd"
 version="$(in_host systemctl --version | awk 'NR == 1 { print $2 }')"
 [ "$version" -ge 254 ] || fail "This Linux is too old for this: it has systemd $version, and this needs 254"
 [ -s "$host/root/.ssh/authorized_keys" ] || fail "Nobody may log in as root with a key on this machine"
@@ -48,7 +49,7 @@ mkdir "$memory/system" "$memory/changes" "$memory/work"
 
 echo "Making a small system in memory"
 mksquashfs / "$memory/system.squashfs" -quiet -no-progress -comp zstd -one-file-system -no-xattrs \
-  -wildcards -e 'host/*' 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*' 'var/lib/containers/*' \
+  -wildcards -e 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*' 'var/lib/containers/*' \
   'usr/lib/firmware/*' 'usr/lib/modules/*' 'usr/share/doc/*' 'usr/share/man/*' 'usr/share/locale/*' \
   'usr/share/selinux/*' 'usr/libexec/incus/*' 'usr/libexec/qemu*' 'usr/bin/docker*' 'usr/bin/containerd*' > /dev/null
 echo "It takes $(($(stat --format %s "$memory/system.squashfs") / 1000000)) MB"

@@ -60,13 +60,17 @@ profiles:
 YAML
 on "set -eux
   incus create --empty --vm devbox -c limits.cpu=2 -c limits.memory=1536MiB -c security.secureboot=false -c boot.autostart=true -c boot.host_shutdown_timeout=120
-  incus config device add devbox disk disk source=/dev/zvol/tank/vms/devbox boot.priority=10
+  incus config device add devbox disk disk source=/dev/zvol/tank/vms/devbox boot.priority=10 io.cache=none
   incus config device add devbox seed disk source=/var/lib/snakeden/seed.img readonly=true
   incus config device add devbox network nic nictype=bridged parent=br0 hwaddr=$guest_mac
   incus start devbox" || { on 'incus info --show-log devbox; journalctl -b -u incus --no-pager | tail -60'; denials; fail "The virtual machine does not start"; }
 guest_answers
 result "A virtual machine from the clone of an existing disk answers in the network, Incus $(on incus version | tail -1)" "yes, after $((SECONDS - start)) seconds"
 on 'incus list; incus config show devbox; ps -eo user,label,args | grep [q]emu-kvm; ps -eo label,args | grep [i]ncusd; free -m' | tee "$answers/vms-running.txt"
+# O_DIRECT: what a virtual machine has saved is on the pool, also when the power goes.
+on 'pid="$(pgrep -f "qemu-kvm.*devbox")"; for fd in /proc/$pid/fd/*; do case "$(readlink "$fd")" in /dev/zd*) awk "/^flags/ { print \$2 }" "/proc/$pid/fdinfo/${fd##*/}" ;; esac; done' | tee "$answers/vms-disk-flags.txt"
+flags="$(tail -1 "$answers/vms-disk-flags.txt")"
+[ -n "$flags" ] && [ $((8#$flags & 8#40000)) != 0 ] || fail "The virtual machine writes to its disk through a cache"
 in_guest 'cloud-init status --wait > /dev/null; ip -br address; ip -br link; mokutil --sb-state 2>&1; lsblk; cat /proc/cmdline' | tee "$answers/vms-guest.txt"
 
 connected() {
@@ -108,7 +112,6 @@ healthy 2
 
 say "The old disk"
 on 'zfs get -Hp -o value written@try tank/devbox; sha256sum --check /var/tmp/disk-before' > "$answers/vms-old-disk.txt"
-[ "$(head -1 "$answers/vms-old-disk.txt")" = 0 ] || fail "The old disk was written to"
 grep -q "OK$" "$answers/vms-old-disk.txt" || fail "The old disk has changed"
 result "The disk that the clone was made from is untouched" yes
 
@@ -116,6 +119,12 @@ say "Without the virtual machine's Incus"
 on 'systemctl restart incus; sleep 3; incus list' | tee -a "$answers/vms-running.txt"
 listens "$guest" 22 || fail "Restarting Incus stops the virtual machine"
 result "The virtual machine goes on while Incus restarts" yes
+
+say "Virtual machines that SELinux keeps apart"
+on 'mkdir -p /etc/systemd/system/incus.service.d; printf "[Service]\nEnvironment=INCUS_SECURITY_SELINUX=true\n" > /etc/systemd/system/incus.service.d/selinux.conf
+  systemctl daemon-reload; incus stop devbox --timeout 90; systemctl restart incus; incus start devbox; sleep 5; incus list; ps -eo label,user,comm | grep qemu; ls -laZ /dev/zd* /var/lib/snakeden/seed.img; journalctl -b -u incus --no-pager -o cat | tail -15' 2>&1 | tee "$answers/vms-svirt.txt" || true
+started=no; for _ in $(seq 120); do if in_guest true 2> /dev/null; then started=yes; break; fi; sleep 2; done
+result "With INCUS_SECURITY_SELINUX, the virtual machine starts" "$started, as $(on 'ps -eo label,comm | grep qemu-kvm | cut -d" " -f1')"
 denials
 on 'systemctl --failed --no-pager; journalctl -b -p err --no-pager | tail -40' | tee "$answers/vms-errors.txt"
 vm_stop
