@@ -47,7 +47,7 @@ function start({
   asked = [];
   Object.assign(used, { all: 100, app: 10, vm: 20 });
   files = {
-    "/proc/meminfo": `MemTotal:       ${kib(32 * GiB)} kB\nMemFree:  1 kB\nMemAvailable:   ${kib(10 * GiB)} kB\n`,
+    "/proc/meminfo": `MemTotal:       ${kib(32 * GiB)} kB\nMemFree:  1 kB\nMemAvailable:   ${kib(10 * GiB)} kB\nSReclaimable: ${kib(3 * GiB)} kB\n`,
     ...(arc && {
       "/proc/spl/kstat/zfs/arcstats": `9 1 0x01 147\nname                            type data\nc_min                           4    ${GiB}\nsize                            4    ${13 * GiB}\nmfu_size                        4    5\n`,
       "/proc/spl/kstat/zfs/abdstats": `7 1 0x01 21\nname                            type data\nlinear_data_size                4    7\nscatter_data_size               4    ${13 * GiB}\n`,
@@ -122,15 +122,22 @@ test("tells how busy the machine is, and how much of that each app and VM is", a
 test("what Linux counts as free already isn't taken off twice", async () => {
   const reader = start();
   const buffers = "/proc/spl/kstat/zfs/abdstats";
-  // Most of this cache is what ZFS knows about many small files.
-  files[buffers] = `scatter_data_size 4 ${5 * GiB}\n`;
-  expect((await reader.read()).machine!.memory.usedBytes).toBe(
-    megabytes(18 * GiB),
-  );
-  // Rather too much than too little when nobody can tell.
+  const usedWith = async (large: number, inLists: number) => {
+    files[buffers] = `scatter_data_size 4 ${large * GiB}\n`;
+    files["/proc/meminfo"] = files["/proc/meminfo"]!.replace(
+      /SReclaimable: .*/,
+      `SReclaimable: ${kib(inLists * GiB)} kB`,
+    );
+    return (await reader.read()).machine!.memory.usedBytes;
+  };
+  // 8 of the 13 GB are what ZFS knows about many small files. Linux can count them as free, or not.
+  expect(await usedWith(5, 9)).toBe(megabytes(18 * GiB));
+  expect(await usedWith(5, 0)).toBe(megabytes(10 * GiB));
+  expect(await usedWith(5, 2)).toBe(megabytes(12 * GiB));
+  // Rather too much than too little when nobody can tell how much is small.
   delete files[buffers];
   expect((await reader.read()).machine!.memory.usedBytes).toBe(
-    megabytes(22 * GiB),
+    megabytes(12 * GiB),
   );
 });
 
