@@ -42,10 +42,10 @@ test("problems are printed, and errors end with 1", async () => {
   files.delete("home/photos/secrets.env");
   const strict = await run(files);
   expect(strict.code).toBe(1);
-  expect(strict.output).toContain(
-    "home/photos/compose.yaml:8\n  Nothing gives",
+  expect(strict.output).toStartWith(
+    "home/photos/secrets.env\n  This file is missing.",
   );
-  expect(strict.output).toEndWith("\n2 errors, 0 warnings.\n");
+  expect(strict.output).toEndWith("\n1 error, 0 warnings.\n");
   const early = await run(files, "--secrets-can-wait");
   expect(early.code).toBe(0);
   expect(early.output).toEndWith("\n0 errors, 1 warning.\n");

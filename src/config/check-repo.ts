@@ -8,7 +8,7 @@ import {
 import { checkReadApp, checkRecipients, collide } from "./check-app.ts";
 import { sharedNamesOf, sharedNetwork } from "./compose.ts";
 import { type Files, filesIn, foldersIn, isName, nameRule } from "./files.ts";
-import { type Machine, readMachine } from "./machine.ts";
+import { type Machine, readMachine, secretsOf } from "./machine.ts";
 import { overlaps, portText } from "./ports.ts";
 import { type Problem, reportTo } from "./problem.ts";
 import {
@@ -93,7 +93,7 @@ export function checkRepo(
         `docker_socket names ${name}, but there is no such app. Remove it.`,
       );
     }
-    checkSharePasswords(
+    checkMachineSecrets(
       files,
       { id, machine, apps },
       keys,
@@ -190,8 +190,8 @@ function checkRules(
   return rules;
 }
 
-/** The passwords for SMB are secrets of the machine, in a file next to machine.toml. */
-function checkSharePasswords(
+/** What the machine itself needs is in a file next to machine.toml. */
+function checkMachineSecrets(
   files: Files,
   { id, machine }: MachineFolder,
   keys: (file: string) => string[] | undefined,
@@ -200,13 +200,13 @@ function checkSharePasswords(
 ) {
   const file = `${id}/${secretsFile}`;
   const text = files.get(file);
-  const users = new Set(machine.shares.flatMap(({ users }) => users));
-  const names = [...users].map(sharePasswordName);
+  const wanted = secretsOf(machine);
   const report = reportIn(file);
   if (text === undefined) {
-    if (names.length === 0) return;
+    if (wanted.length === 0) return;
+    const list = wanted.map(({ name, about }) => `${name} (${about})`);
     report(
-      `This file is missing. It needs a password for everyone who opens a share: ${names.join(", ")}. Encrypt it with: sops encrypt --in-place ${file}`,
+      `This file is missing. ${machineFile} needs these in it: ${list.join(", ")}. Encrypt it with: sops encrypt --in-place ${file}`,
       { level: secretsCanWait ? "warning" : "error" },
     );
     return;
@@ -219,16 +219,11 @@ function checkSharePasswords(
     return;
   }
   checkRecipients(secrets, keys(file), file, report);
-  for (const name of names) {
-    const isThere = secrets.names.includes(name);
-    if (isThere && !secrets.empty.includes(name)) continue;
-    report(`${name} is missing. Add it with: sops ${file}`);
+  for (const { name, about } of wanted) {
+    if (secrets.names.includes(name) && !secrets.empty.includes(name)) continue;
+    report(`${name} is missing, ${about}. Add it with: sops ${file}`);
   }
 }
-
-/** The name in the secrets of the machine for the password that a user opens shares with. */
-export const sharePasswordName = (user: string) =>
-  `SHARE_PASSWORD_${user.toUpperCase().replaceAll("-", "_")}`;
 
 function checkPortsTogether(machine: Machine, apps: App[], reportIn: ReportIn) {
   const seen: { app: App; port: Parameters<typeof collide>[0] }[] = [];

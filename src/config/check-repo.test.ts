@@ -172,7 +172,7 @@ test(".sops.yaml has a key for every machine", () => {
   expect(cloudKey).not.toBe(homeKey);
 });
 
-test("whoever opens a share needs a password", () => {
+test("the machine has its own secrets", () => {
   const machine = `docker_socket = ["watcher"]
 pools = ["tank"]
 [[group]]
@@ -182,21 +182,28 @@ gid = 1000
 name = "sam"
 uid = 1000
 groups = ["family"]
+[[registry]]
+host = "ghcr.io"
+user = "octocat"
 [[share]]
 name = "Photos"
 path = "/mnt/tank/photos"
 users = ["sam"]
 `;
   expect(problemsWith({ "home/machine.toml": machine })[0]).toStartWith(
-    "home/secrets.env This file is missing. It needs a password for everyone who opens a share: SHARE_PASSWORD_SAM.",
+    "home/secrets.env This file is missing. machine.toml needs these in it: REGISTRY_PASSWORD_GHCR_IO (the password or token of octocat for ghcr.io), SHARE_PASSWORD_SAM (the password that sam opens shares with).",
   );
   const secrets = (names: string[]) =>
     problemsWith({
       "home/machine.toml": machine,
       "home/secrets.env": encryptedValues(names),
     });
-  expect(secrets(["SHARE_PASSWORD_SAM"])).toEqual([]);
-  expect(secrets([])[0]).toContain("SHARE_PASSWORD_SAM is missing.");
+  expect(secrets(["SHARE_PASSWORD_SAM", "REGISTRY_PASSWORD_GHCR_IO"])).toEqual(
+    [],
+  );
+  expect(secrets(["REGISTRY_PASSWORD_GHCR_IO"])).toEqual([
+    "home/secrets.env SHARE_PASSWORD_SAM is missing, the password that sam opens shares with. Add it with: sops home/secrets.env",
+  ]);
 });
 
 test("an app on the allow list has to exist", () => {

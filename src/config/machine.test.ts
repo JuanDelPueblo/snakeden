@@ -22,6 +22,10 @@ bridge = "br0"
 [ups]
 shutdown_after = 300
 
+[[registry]]
+host = "ghcr.io"
+user = "octocat"
+
 [[group]]
 name = "family"
 gid = 1000
@@ -68,6 +72,7 @@ test("reads everything about a machine", () => {
         bridge: "br0",
       },
       ups: { shutdownAfter: 300 },
+      registries: [{ host: "ghcr.io", user: "octocat" }],
       groups: [{ name: "family", gid: 1000 }],
       users: [{ name: "sam", uid: 1000, groups: ["family"] }],
       snapshots: [{ dataset: "tank/photos", schedule: "0 3 * * *", keep: 28 }],

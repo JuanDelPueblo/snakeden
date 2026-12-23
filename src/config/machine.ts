@@ -22,6 +22,8 @@ export type Machine = {
     bridge?: string;
   };
   ups?: { shutdownAfter: number };
+  /** Places with images that need a sign-in, such as private ones on ghcr.io. */
+  registries: { host: string; user: string }[];
   groups: { name: string; gid: number }[];
   users: {
     name: string;
@@ -62,6 +64,7 @@ const emptyMachine = (): Machine => ({
   dockerSocket: [],
   ports: [],
   pools: [],
+  registries: [],
   groups: [],
   users: [],
   snapshots: [],
@@ -147,6 +150,17 @@ export function readMachine(text: string, report: Report): Machine {
     if (shutdownAfter) machine.ups = { shutdownAfter };
   }
 
+  readAll(file, "registry", "host", machine.registries, (table) => {
+    const host = table.need(
+      "host",
+      table.text("host", {
+        is: (value) => /^[a-z0-9.-]+(:\d+)?$/.test(value),
+        hint: "Write the host only, such as ghcr.io.",
+      }),
+    );
+    const user = table.need("user", table.text("user"));
+    return host && user ? { host, user } : undefined;
+  });
   readAll(file, "group", "name", machine.groups, (table) => {
     const name = table.need("name", table.text("name", accounts));
     const gid = table.need("gid", table.number("gid", ids));
@@ -257,10 +271,25 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
   };
 }
 
+/** The names of the values in secrets.env next to machine.toml, and what each is for. */
+export function secretsOf({ registries, shares }: Machine) {
+  const users = new Set(shares.flatMap(({ users }) => users));
+  return [
+    ...registries.map(({ host, user }) => ({
+      name: `REGISTRY_PASSWORD_${host.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`,
+      about: `the password or token of ${user} for ${host}`,
+    })),
+    ...[...users].map((user) => ({
+      name: `SHARE_PASSWORD_${user.toUpperCase().replaceAll("-", "_")}`,
+      about: `the password that ${user} opens shares with`,
+    })),
+  ];
+}
+
 /** What only shows when the parts are compared with each other. */
 function checkTogether(machine: Machine, report: Report) {
-  const { pools, network, groups, users, snapshots, shares, exports, vms } =
-    machine;
+  const { pools, network, registries, groups, users } = machine;
+  const { snapshots, shares, exports, vms } = machine;
   const repeated = <T>(
     what: string,
     entries: T[],
@@ -269,6 +298,7 @@ function checkTogether(machine: Machine, report: Report) {
     findRepeated(entries, valueOf, (value) =>
       report(`${what} "${value}" twice. Change or remove one.`),
     );
+  repeated("There is the registry", registries, ({ host }) => host);
   repeated("There is the group", groups, ({ name }) => name);
   repeated("Two groups have the number", groups, ({ gid }) => gid);
   repeated("There is the user", users, ({ name }) => name);

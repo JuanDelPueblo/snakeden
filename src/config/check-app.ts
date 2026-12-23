@@ -75,7 +75,7 @@ export function checkReadApp(app: App, surroundings: Surroundings): Problem[] {
   for (const service of compose.services) {
     checkService(app, compose, service, surroundings, report);
   }
-  checkVariables(app, compose, surroundings, report);
+  checkVariables(app, compose, report);
   checkOpenPorts(app, compose, reportIn);
   checkJobs(app, compose, reportIn);
   checkNeeds(app, compose, reportIn(settingsFile));
@@ -294,15 +294,15 @@ const isWithin = (path: string, folder: string) =>
 function checkVariables(
   { secrets, files }: App,
   { variables }: Compose,
-  { secretsCanWait = false }: Surroundings,
   report: Report,
 ) {
   // One that isn't encrypted has a problem of its own already.
   if (files.has(secretsFile) && !secrets) return;
-  const example = files.get(secretsExample);
-  const isWaiting = !secrets && secretsCanWait && example !== undefined;
+  // A missing file has one too, so its example can speak for it.
+  const example = secrets ? undefined : files.get(secretsExample);
+  const file = example === undefined ? secretsFile : secretsExample;
   const names = new Set(
-    isWaiting ? Object.keys(parseValues(example)) : (secrets?.names ?? []),
+    secrets?.names ?? Object.keys(parseValues(example ?? "")),
   );
   const missing = new Set<string>();
   for (const { name, isNeeded, line } of variables) {
@@ -310,7 +310,7 @@ function checkVariables(
     if (!isNeeded || missing.has(name)) continue;
     missing.add(name);
     report(
-      `Nothing gives the app a value for \${${name}}. Add ${name} to ${isWaiting ? secretsExample : secretsFile}, or write $$ if the text has a dollar sign in it.`,
+      `Nothing gives the app a value for \${${name}}. Add ${name} to ${file}, or write $$ if the text has a dollar sign in it.`,
       { line },
     );
   }
@@ -318,12 +318,12 @@ function checkVariables(
   for (const name of names) {
     if (givenVariables.includes(name)) {
       report(
-        `SnakeDen gives \${${name}} a value itself, so ${isWaiting ? secretsExample : secretsFile} can't have it. Choose another name.`,
+        `SnakeDen gives \${${name}} a value itself, so ${file} can't have it. Choose another name.`,
       );
     }
     if (used.has(name)) continue;
     report(
-      `${isWaiting ? secretsExample : secretsFile} has ${name}, but this file doesn't use it. Remove it there, or write \${${name}} where the app needs it.`,
+      `${file} has ${name}, but this file doesn't use it. Remove it there, or write \${${name}} where the app needs it.`,
       { level: "warning" },
     );
   }
