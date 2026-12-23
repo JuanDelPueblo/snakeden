@@ -132,6 +132,11 @@ export type AppReport = {
   changes?: AppChanges;
   /** Git doesn't have it any more. It runs until somebody removes it. */
   goneFromGit?: true;
+  /**
+   * The paths of the files in its folder in Git, or in the deployed folder when Git doesn't have it any
+   * more. Sorted, and 200 at the most.
+   */
+  files: string[];
   /** Newest first. */
   snapshots: SnapshotReport[];
   /** How much space its data takes. It can be a day old. */

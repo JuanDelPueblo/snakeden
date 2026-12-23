@@ -1,49 +1,33 @@
 import { randomBytes } from "node:crypto";
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-} from "node:fs";
-import { chown, mkdir, rename, rm } from "node:fs/promises";
+import { chmodSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { connectDocker } from "../docker/docker.ts";
-import { type Docker, DockerError, type Project } from "../docker/types.ts";
+import type { Docker } from "../docker/types.ts";
 import { run as runProgram, type Run } from "../run.ts";
-import { shorten, writeSafely } from "../store.ts";
+import { shorten } from "../store.ts";
 import type { Step } from "../system.ts";
+import { Changes, type Outcome } from "./changes.ts";
 import { ConfigRepo } from "./config-repo.ts";
 import { createFirewall, type Firewall } from "./firewall.ts";
-import {
-  defaultTiming,
-  type HealthTiming,
-  isStoppedByHand,
-  judge,
-  type Traefik,
-  waitUntilHealthy,
-} from "./health.ts";
-import { type AppPaths, isName, type Layout, layoutOf } from "./layout.ts";
+import { defaultTiming, type HealthTiming, type Traefik } from "./health.ts";
+import { isName, type Layout, layoutOf } from "./layout.ts";
 import { endLeftovers, markOf, withMark } from "./leftovers.ts";
 import { KeptLogs, readLogs } from "./logs.ts";
+import { isMountPoint, renderGroupOf, timeZoneOf } from "./machine.ts";
 import {
   clearPrepared,
-  missingMount,
-  missingWords,
   prepare,
   type PrepareOptions,
   projectOf,
   requireSpace,
 } from "./prepare.ts";
 import { changeIdOf, Reports } from "./reports.ts";
-import { hideSecrets, Secrets } from "./secrets.ts";
+import { Runner } from "./runner.ts";
+import { Secrets } from "./secrets.ts";
 import { Snapshots } from "./snapshots.ts";
-import {
-  type AppState,
-  AppStates,
-  type Change,
-  type Version,
-} from "./state.ts";
+import { AppStates, type Version } from "./state.ts";
 import {
   type AppAction,
   type AppEngine,
@@ -55,7 +39,6 @@ import {
   type ReadApp,
 } from "./types.ts";
 import { Volumes } from "./volumes.ts";
-import { isMountPoint, renderGroupOf, timeZoneOf } from "./machine.ts";
 
 export type EngineOptions = {
   /** The name of the folder of this machine in the config repo. */
@@ -88,16 +71,6 @@ export type EngineOptions = {
 export const createAppEngine = (options: EngineOptions): AppEngine =>
   new Engine(options);
 
-/** What a change has done, and what to remember about the app in the same moment. */
-type Outcome = {
-  state?: Partial<AppState>;
-  /** Set when it failed. */
-  problem?: string;
-  /** What was being done when it failed. The last step, unless something else is said. */
-  step?: string;
-  message?: string;
-  snapshot?: string;
-};
 type Busy = NonNullable<AppReport["busy"]>;
 type Begun = Pick<AppResult, "id" | "startedAt" | "commit" | "job">;
 
@@ -111,14 +84,11 @@ class Engine implements AppEngine {
   private readonly states: AppStates;
   private readonly volumes: Volumes;
   private readonly snapshots: Snapshots;
-  private readonly firewall: Firewall;
   private readonly keptLogs: KeptLogs;
   private readonly reports: Reports;
   private readonly preparing: PrepareOptions;
-  private readonly traefik: Traefik;
-  private readonly timing: HealthTiming;
-  private readonly keep: { count: number; days: number };
-  private readonly isMounted: (path: string) => boolean;
+  private readonly runner: Runner;
+  private readonly changes: Changes;
   private readonly atPoint: (name: string) => Promise<void>;
 
   private readonly busy = new Map<string, Busy>();
@@ -127,6 +97,8 @@ class Engine implements AppEngine {
   private readonly waiting = new Set<() => void>();
   private lastRetry = 0;
   private isMeasuring = false;
+  /** Apps that `recover` couldn't look at, for example because Docker didn't answer. */
+  private readonly unsettled = new Set<string>();
 
   constructor(options: EngineOptions) {
     const {
@@ -150,12 +122,8 @@ class Engine implements AppEngine {
     this.states = new AppStates(this.layout);
     this.volumes = new Volumes(run);
     this.snapshots = new Snapshots(this.layout, this.volumes);
-    this.firewall = options.firewall ?? createFirewall(run);
     this.keptLogs = new KeptLogs(this.layout);
-    this.traefik = traefik;
-    this.timing = { ...defaultTiming, ...options.timing };
-    this.keep = options.keep?.snapshots ?? { count: 5, days: 14 };
-    this.isMounted = options.isMounted ?? isMountPoint;
+    const isMounted = options.isMounted ?? isMountPoint;
     this.atPoint = options.atPoint ?? (async () => {});
     const renderGroup = renderGroupOf();
     this.preparing = {
@@ -169,12 +137,25 @@ class Engine implements AppEngine {
       },
       leastFreeBytes: options.leastFreeBytes ?? 1024 ** 3,
     };
+    const { layout, docker, repo, states, volumes, snapshots } = this;
+    const { keptLogs, atPoint } = this;
+    this.runner = new Runner({
+      ...{ layout, docker, keptLogs, traefik, isMounted, atPoint },
+      firewall: options.firewall ?? createFirewall(run),
+      timing: { ...defaultTiming, ...options.timing },
+      variables: this.preparing.variables,
+    });
+    this.changes = new Changes({
+      ...{ layout, docker, repo, states, volumes, snapshots, atPoint },
+      runner: this.runner,
+      keep: options.keep?.snapshots ?? { count: 5, days: 14 },
+    });
     this.reports = new Reports({
       ...this.preparing,
-      ...{ states: this.states, snapshots: this.snapshots, busy: this.busy },
-      isMounted: this.isMounted,
+      ...{ states, snapshots, busy: this.busy, isMounted },
     });
     mkdirSync(this.layout.empty, { recursive: true, mode: 0o700 });
+    chmodSync(root, 0o700);
     // Traefik may run as somebody else.
     mkdirSync(this.layout.traefik, { recursive: true, mode: 0o755 });
   }
@@ -189,6 +170,7 @@ class Engine implements AppEngine {
         } catch (error) {
           // One damaged app must not keep the others from starting.
           console.error(`Couldn't look after ${app}:`, error);
+          this.unsettled.add(app);
           return undefined;
         }
       }),
@@ -250,6 +232,11 @@ class Engine implements AppEngine {
           );
         }
         step("Checking the new version");
+        if (!deployed && (await this.docker.containers(app)).length > 0) {
+          throw new AppProblem(
+            `This machine already runs containers of a project called ${app}, and they aren't from here. Remove them first.`,
+          );
+        }
         const version = await prepare(
           this.preparing,
           app,
@@ -257,11 +244,15 @@ class Engine implements AppEngine {
           folder,
           step,
         );
-        this.requireMounts(version);
-        return await this.replace(app, step, {
-          ...{ id: begun.id, startedAt: begun.startedAt, action: "deploy" },
-          ...{ phase: "untouched", snapshot: begun.id, version },
-        });
+        this.runner.requireMounts(version);
+        return await this.changes.replace(
+          app,
+          {
+            ...{ id: begun.id, startedAt: begun.startedAt, action: "deploy" },
+            ...{ phase: "untouched", snapshot: begun.id, version },
+          },
+          step,
+        );
       },
     );
   }
@@ -274,24 +265,35 @@ class Engine implements AppEngine {
         throw new AppProblem("This app wasn't there yet at that time.");
       }
       begun.commit = version.commit;
-      this.requireMounts(version);
+      this.runner.requireMounts(version);
       requireSpace(this.layout.root, this.preparing.leastFreeBytes);
       step("Downloading images");
       const { folder, secrets } = this.snapshots.contents(app, snapshot);
       await this.docker.pull(projectOf(this.preparing, app, folder, secrets));
-      return await this.replace(app, step, {
-        ...{ id: begun.id, startedAt: begun.startedAt, action: "undo" },
-        ...{ phase: "untouched", snapshot: begun.id, version, from: snapshot },
-      });
+      return await this.changes.replace(
+        app,
+        {
+          ...{ id: begun.id, startedAt: begun.startedAt, action: "undo" },
+          ...{
+            phase: "untouched",
+            snapshot: begun.id,
+            version,
+            from: snapshot,
+          },
+        },
+        step,
+      );
     });
   }
 
   async start(app: string, step?: Step): Promise<AppResult> {
     return await this.change(app, "start", {}, step, async (step) => {
       const version = this.requireDeployed(app);
-      this.requireMounts(version);
-      this.states.update(app, { stopped: undefined, waitsFor: undefined });
-      await this.bringUp(app, version, step);
+      this.runner.requireMounts(version);
+      this.states.update(app, {
+        ...{ stopped: undefined, restarts: undefined, waitsFor: undefined },
+      });
+      await this.runner.bringUp(app, version, step);
       return {};
     });
   }
@@ -299,8 +301,11 @@ class Engine implements AppEngine {
   async stop(app: string, step?: Step): Promise<AppResult> {
     return await this.change(app, "stop", {}, step, async (step) => {
       this.requireDeployed(app);
-      this.states.update(app, { stopped: true, waitsFor: undefined });
-      await this.takeDown(app, "last", step);
+      this.states.update(app, {
+        ...{ stopped: true, restarts: undefined, waitsFor: undefined },
+      });
+      step("Stopping the app");
+      await this.runner.takeDown(app);
       return {};
     });
   }
@@ -308,11 +313,8 @@ class Engine implements AppEngine {
   async restart(app: string, step?: Step): Promise<AppResult> {
     return await this.change(app, "restart", {}, step, async (step) => {
       const version = this.requireDeployed(app);
-      this.requireMounts(version);
-      this.states.update(app, { stopped: undefined, waitsFor: undefined });
-      await this.takeDown(app, "last", step);
-      await this.atPoint("restart: down");
-      await this.bringUp(app, version, step);
+      this.runner.requireMounts(version);
+      await this.startAnew(app, version, step);
       return {};
     });
   }
@@ -335,7 +337,7 @@ class Engine implements AppEngine {
         },
       });
       await this.atPoint("remove: begun");
-      return await this.finishRemoval(app, step);
+      return await this.changes.remove(app, step);
     });
   }
 
@@ -351,16 +353,14 @@ class Engine implements AppEngine {
       }
       step("Running");
       const lines: AppLogLine[] = [];
-      const project = this.project(app);
       const onLine = (text: string) => {
         const at = new Date().toISOString();
         lines.push({ at, service, stream: "stdout", text });
         if (lines.length > 2_000) lines.shift();
       };
       try {
-        await this.docker.ensureNetwork(sharedNetwork);
-        const code = await this.docker.runOnce(
-          ...([project, service, onLine, jobLimitMs] as const),
+        const code = await this.runner.runJob(
+          ...([app, service, onLine, jobLimitMs] as const),
         );
         if (code === 0) return {};
         throw new AppProblem(
@@ -384,19 +384,25 @@ class Engine implements AppEngine {
     signal: AbortSignal,
   ): Promise<void> {
     requireName(app);
-    const since = new Date().toISOString();
-    const containers = await this.docker.containers(app);
-    await Promise.all(
-      containers
-        .filter((one) => !service || one.service === service)
-        .map(async (container) => {
-          try {
-            await this.docker.followLogs(container, since, tell, signal);
-          } catch (error) {
-            if (!signal.aborted) throw error;
-          }
-        }),
-    );
+    const start = new Date().toISOString();
+    /** When the line to each container has ended. It's undefined while it's open. */
+    const ends = new Map<string, string | undefined>();
+    // Containers come and go, for example with an update.
+    while (!signal.aborted) {
+      for (const container of await this.docker.containers(app)) {
+        const { id, state } = container;
+        const isKnown = ends.has(id);
+        const end = ends.get(id);
+        if (service && container.service !== service) continue;
+        if (isKnown && (!end || state !== "running")) continue;
+        ends.set(id, undefined);
+        void this.docker
+          .followLogs(container, end ?? start, tell, signal)
+          .catch(() => {})
+          .finally(() => ends.set(id, new Date().toISOString()));
+      }
+      await sleep(1_000, undefined, { signal }).catch(() => {});
+    }
   }
 
   async hold(): Promise<() => void> {
@@ -429,7 +435,7 @@ class Engine implements AppEngine {
       async (step) => {
         // An earlier change that got stuck comes first, or this one would build on something half done.
         if (this.states.read(app).change) {
-          const earlier = await this.settle(app, step);
+          const earlier = await this.changes.settle(app, step);
           this.states.update(app, earlier.state ?? {});
         }
         return await work(step, begun);
@@ -465,7 +471,7 @@ class Engine implements AppEngine {
       if (outcome.problem) failedAt = outcome.step || now.step;
     } catch (error) {
       failedAt = now.step;
-      outcome = { problem: this.explain(app, error) };
+      outcome = { problem: this.runner.explain(app, error) };
     }
     try {
       const { problem, message = problem, snapshot } = outcome;
@@ -501,204 +507,6 @@ class Engine implements AppEngine {
     }
   }
 
-  /** Puts another version in the place of the one that runs. Everything it needs is there already. */
-  private async replace(
-    app: string,
-    step: Step,
-    change: Change,
-  ): Promise<Outcome> {
-    const { states } = this;
-    const { deployed, images, stopped } = states.read(app);
-    const isStopped =
-      stopped ||
-      (deployed && isStoppedByHand(await this.docker.containers(app)));
-    states.update(app, {
-      change,
-      stopped: isStopped || undefined,
-      images: [...images, ...imagesOf(change.version)],
-    });
-    await this.atPoint("begun");
-    // For a new app, these are over before anybody could read them.
-    const stepBefore: Step = deployed ? step : () => {};
-    try {
-      await this.takeDown(app, "last", stepBefore);
-      await this.atPoint("stopped");
-      stepBefore("Saving its data");
-      await this.snapshots.take(app, {
-        ...{ id: change.id, at: change.startedAt },
-        before: change.action === "undo" ? "undo" : "deploy",
-        ...(deployed && { version: deployed }),
-      });
-      await this.atPoint("saved");
-      states.update(app, { change: { ...change, phase: "switching" } });
-      await this.atPoint("switching");
-      step("Installing the new version");
-      await this.install(app, change);
-      await this.atPoint("installed");
-      if (!isStopped) await this.bringUp(app, change.version!, step);
-      await this.atPoint("healthy");
-      states.update(app, { change: { ...change, phase: "proven" } });
-      await this.atPoint("proven");
-    } catch (error) {
-      return await this.goBack(app, step, this.explain(app, error));
-    }
-    return await this.finish(app);
-  }
-
-  private async install(app: string, change: Change): Promise<void> {
-    const paths = this.layout.app(app);
-    if (change.from) {
-      await this.snapshots.restore(app, change.from);
-    } else {
-      await this.volumes.create(paths.data);
-      for (const [now, next] of [
-        [paths.folder, paths.nextFolder],
-        [paths.secrets, paths.nextSecrets],
-      ] as const) {
-        await rm(now, { recursive: true, force: true });
-        await this.atPoint("removed the old files");
-        await rename(next, now);
-      }
-      await this.volumes.sync(this.layout.root);
-    }
-    await this.atPoint("files are there");
-    await this.connect(app, change.version);
-  }
-
-  /** The new version has worked, so nothing here may take it back. */
-  private async finish(app: string): Promise<Outcome> {
-    const { change, deployed, failed } = this.states.read(app);
-    const { version, action, snapshot } = change!;
-    const isUndo = action === "undo";
-    // There is nothing to go back to when this is its first version.
-    if (snapshot && !deployed) await this.snapshots.remove(app, snapshot);
-    await this.tidy(app, version);
-    await this.atPoint("tidy");
-    return {
-      state: {
-        change: undefined,
-        deployed: { ...version!, at: new Date().toISOString() },
-        failed:
-          isUndo && deployed
-            ? [
-                failureOf(
-                  deployed,
-                  "Somebody went back from this version to an earlier one.",
-                ),
-                ...failed,
-              ]
-            : failed.filter(({ folder }) => folder !== version!.folder),
-      },
-      ...(snapshot && deployed && { snapshot }),
-    };
-  }
-
-  /** Puts everything back as it was before the change, and starts it when it ran before. */
-  private async goBack(app: string, step: Step, why: string): Promise<Outcome> {
-    const { states } = this;
-    const { deployed, stopped, ...state } = states.read(app);
-    let { change } = state;
-    const failedAt = this.busy.get(app)?.step;
-    if (!change?.version || !change.snapshot) throw new Error("Nothing to do.");
-    step(deployed ? "Going back to the version before" : "Removing it again");
-    if (change.phase === "switching") {
-      await this.takeDown(app, "failed", () => {});
-      await this.atPoint("back: stopped");
-      await this.snapshots.restore(app, change.snapshot);
-      await this.atPoint("back: restored");
-      await this.connect(app, deployed);
-      // From here on it's all as before, so this is never done twice.
-      change = { ...change, phase: "untouched", why };
-      const failure = failureOf(change.version!, why);
-      states.update(app, { change, failed: [failure, ...state.failed] });
-      await this.atPoint("back: written down");
-    }
-    let now = "It isn't on this machine any more.";
-    let isAsBefore = true;
-    let waitsFor: string | undefined;
-    if (deployed && stopped) {
-      now = "The version before is back, and it stays stopped.";
-    } else if (deployed) {
-      try {
-        this.requireMounts(deployed);
-        await this.bringUp(app, deployed, () => {});
-        now = "The version before runs again, with its data from before.";
-      } catch (error) {
-        isAsBefore = false;
-        waitsFor = missingMount(deployed, this.isMounted);
-        now = `The version before is back, but it doesn't work now either. ${this.explain(app, error)}`;
-      }
-    } else {
-      await this.volumes.remove(this.layout.app(app).cache);
-    }
-    if (isAsBefore) await this.snapshots.remove(app, change.snapshot!);
-    await this.tidy(app, deployed);
-    return {
-      state: { change: undefined, waitsFor },
-      problem: `${why} ${now}`,
-      ...(failedAt && { step: failedAt }),
-      ...(!isAsBefore && { snapshot: change.snapshot }),
-    };
-  }
-
-  private async finishRemoval(app: string, step: Step): Promise<Outcome> {
-    const { keepDataIn } = this.states.read(app).change!;
-    const paths = this.layout.app(app);
-    await this.takeDown(app, "last", step);
-    await this.atPoint("remove: stopped");
-    step("Removing it");
-    await this.connect(app, undefined);
-    if (keepDataIn && existsSync(paths.data)) {
-      await mkdir(this.layout.removed, { recursive: true, mode: 0o700 });
-      await rename(paths.data, keepDataIn);
-    }
-    await this.atPoint("remove: data");
-    await this.volumes.remove(paths.data);
-    await this.volumes.remove(paths.cache);
-    await this.snapshots.removeAll(app);
-    await this.atPoint("remove: snapshots");
-    for (const path of [paths.folder, paths.secrets, paths.logs]) {
-      await rm(path, { recursive: true, force: true });
-    }
-    await this.volumes.sync(this.layout.root);
-    await this.tidy(app, undefined);
-    return {
-      state: {
-        ...{ change: undefined, deployed: undefined, stopped: undefined },
-        ...{ waitsFor: undefined, data: undefined },
-      },
-      ...(keepDataIn && { message: `Its data is in ${keepDataIn} now.` }),
-    };
-  }
-
-  /** Ends a change that was interrupted. */
-  private async settle(app: string, step: Step): Promise<Outcome> {
-    const { change, stopped } = this.states.read(app);
-    if (change?.phase === "removing")
-      return await this.finishRemoval(app, step);
-    if (change?.phase !== "proven") {
-      const why = change?.why ?? "This stopped before it was done.";
-      return await this.goBack(app, step, why);
-    }
-    const missing = missingMount(change.version!, this.isMounted);
-    if (stopped) return await this.finish(app);
-    if (missing) {
-      await this.takeDown(app, "last", step);
-      const { state, ...outcome } = await this.finish(app);
-      return { ...outcome, state: { ...state, waitsFor: missing } };
-    }
-    try {
-      step("Starting the app");
-      await this.docker.ensureNetwork(sharedNetwork);
-      await this.docker.up(this.project(app));
-      return await this.finish(app);
-    } catch (error) {
-      // It has worked before, so this isn't about the version.
-      const message = `The new version is installed, but it doesn't run. ${this.explain(app, error)}`;
-      return { ...(await this.finish(app)), message };
-    }
-  }
-
   /** What was being prepared, secrets among it, and files that were half written. */
   private async clearHalfDone(): Promise<void> {
     const { nextFolder, nextSecrets } = this.layout.app("any");
@@ -717,7 +525,7 @@ class Engine implements AppEngine {
   }
 
   private async recoverApp(app: string): Promise<AppResult | undefined> {
-    const { change, deployed, stopped } = this.states.read(app);
+    const { change, deployed, stopped, restarts } = this.states.read(app);
     if (change) {
       const { id, action, startedAt, version } = change;
       const begun = {
@@ -725,38 +533,52 @@ class Engine implements AppEngine {
         ...(version && { commit: version.commit }),
       };
       return await this.carryOut(app, action, begun, undefined, (step) =>
-        this.settle(app, step),
+        this.changes.settle(app, step),
       );
     }
     if (!deployed) return undefined;
     const containers = await this.docker.containers(app);
-    const missing = missingMount(deployed, this.isMounted);
+    const missing = this.runner.missingMount(deployed);
     if (stopped || missing) {
       // Docker starts what ran before on its own, also with an empty folder in the place of a disk.
-      if (containers.length > 0) await this.takeDown(app, "last", () => {});
+      if (containers.length > 0) await this.runner.takeDown(app);
       this.states.update(app, { waitsFor: stopped ? undefined : missing });
       return undefined;
     }
+    // What Docker doesn't start again after a restart of the machine is missing too.
     const isWhole = deployed.services.every(
       ({ name, role }) =>
-        role === "job" || containers.some(({ service }) => service === name),
+        role === "job" ||
+        containers.some(
+          ({ service, comesBack, state }) =>
+            service === name &&
+            (role === "once" || comesBack || state === "running"),
+        ),
     );
-    if (isWhole) return undefined;
-    return await this.startByItself(app, deployed);
+    if (isWhole && !restarts) return undefined;
+    return await this.carryOut(
+      ...([app, "start", newBegun(), undefined] as const),
+      async (step) => {
+        await this.startAnew(app, deployed, step);
+        return {};
+      },
+    );
   }
 
   /** What the clock brings: disks that are back, changes that got stuck, and data that has grown. */
   private async lookAfter(): Promise<void> {
-    if (this.isHeld) return;
     const isTimeToRetry = Date.now() - this.lastRetry > retryMs;
     if (isTimeToRetry) this.lastRetry = Date.now();
     for (const app of this.states.names()) {
       if (this.busy.has(app)) continue;
+      if (this.isHeld) return;
       try {
         const { change, deployed, waitsFor } = this.states.read(app);
-        if (change ? isTimeToRetry : waitsFor && deployed) {
-          if (!change && missingMount(deployed!, this.isMounted)) continue;
+        const isBack =
+          waitsFor && deployed && !this.runner.missingMount(deployed);
+        if (change ? isTimeToRetry : isBack || this.unsettled.has(app)) {
           await this.recoverApp(app);
+          this.unsettled.delete(app);
         }
       } catch (error) {
         console.error(`Couldn't look after ${app}:`, error);
@@ -765,18 +587,18 @@ class Engine implements AppEngine {
     if (!this.isMeasuring) void this.measure();
   }
 
-  private async startByItself(app: string, version: Version) {
-    return await this.carryOut(
-      app,
-      "start",
-      newBegun(),
-      undefined,
-      async (step) => {
-        this.states.update(app, { waitsFor: undefined });
-        await this.bringUp(app, version, step);
-        return {};
-      },
-    );
+  /**
+   * Stops and starts it. After a kill in between, `recover` does it again, because Docker may still be
+   * stopping what looks as if it ran.
+   */
+  private async startAnew(app: string, version: Version, step: Step) {
+    const change = { stopped: undefined, waitsFor: undefined };
+    this.states.update(app, { ...change, restarts: true });
+    step("Stopping the app");
+    await this.runner.takeDown(app);
+    await this.atPoint("restart: down");
+    this.states.update(app, { restarts: undefined });
+    await this.runner.bringUp(app, version, step);
   }
 
   /** Looks once a day how large the data of each app is, one after the other. */
@@ -802,114 +624,13 @@ class Engine implements AppEngine {
     }
   }
 
-  private async bringUp(
-    app: string,
-    version: Version,
-    step: Step,
-  ): Promise<void> {
-    step("Starting the app");
-    await this.docker.ensureNetwork(sharedNetwork);
-    for (const { path, user, group } of version.folders) {
-      await makeFolder(this.layout.app(app), path, user, group);
-    }
-    await this.atPoint("starting");
-    try {
-      await this.docker.up(this.project(app));
-    } catch (error) {
-      // Compose only says that something didn't start. The containers say why.
-      const containers = await this.docker.containers(app).catch(() => []);
-      const late = this.timing.crashingMs + 1;
-      const verdict = judge(version.services, containers, late, this.timing);
-      if (verdict.is === "bad") throw new AppProblem(verdict.why);
-      throw error;
-    }
-    await this.atPoint("up");
-    step("Waiting until it works");
-    const { docker, traefik, timing } = this;
-    await waitUntilHealthy(docker, app, version, traefik, timing);
-  }
-
-  /** Removes the containers, so that Docker can't start any of them again by itself. */
-  private async takeDown(
-    app: string,
-    logs: "last" | "failed",
-    step: Step,
-  ): Promise<void> {
-    step("Stopping the app");
-    await this.keptLogs.saveFrom(this.docker, app, logs);
-    await this.docker.down(app);
-  }
-
-  /** Makes the app reachable: the file for Traefik, and the ports in the firewall. */
-  private async connect(
-    app: string,
-    version: Version | undefined,
-  ): Promise<void> {
-    const paths = this.layout.app(app);
-    const source = join(paths.folder, "traefik.yaml");
-    if (version && existsSync(source)) {
-      writeSafely(paths.traefik, readFileSync(source, "utf8"), 0o644);
-    } else {
-      await rm(paths.traefik, { force: true });
-    }
-    await this.firewall.open(app, version?.ports ?? []);
-  }
-
-  /** Removes what nobody needs any more. When that fails, the change has still worked. */
-  private async tidy(app: string, version: Version | undefined): Promise<void> {
-    try {
-      if (existsSync(this.layout.repo)) {
-        await this.repo.keep(app, version?.commit);
-      }
-      await this.snapshots.prune(app, this.keep);
-      const [before] = this.snapshots.list(app);
-      const own = [version, before?.version].flatMap(imagesOf);
-      const others = this.states
-        .names()
-        .filter((name) => name !== app)
-        .flatMap((name) => this.states.read(name).images);
-      const { images } = this.states.read(app);
-      const needed = new Set([...own, ...others]);
-      for (const image of images) {
-        if (!needed.has(image)) await this.docker.removeImage(image);
-      }
-      this.states.update(app, { images: own });
-    } catch (error) {
-      console.error(`Couldn't tidy up after ${app}:`, error);
-    }
-  }
-
-  private project(app: string): Project {
-    const { folder, secrets } = this.layout.app(app);
-    return projectOf(this.preparing, app, folder, secrets);
-  }
-
   private requireDeployed(app: string): Version {
     const { deployed } = this.states.read(app);
     if (!deployed) throw new AppProblem("This app isn't on this machine.");
     return deployed;
   }
-
-  private requireMounts(version: Version): void {
-    const missing = missingMount(version, this.isMounted);
-    if (missing) throw new AppProblem(missingWords(missing));
-  }
-
-  /** The words for a person, without any secret of the app. */
-  private explain(app: string, error: unknown): string {
-    const { secrets, nextSecrets } = this.layout.app(app);
-    if (!(error instanceof AppProblem) && !(error instanceof DockerError)) {
-      console.error(`${app}:`, error);
-      return "Something unexpected went wrong. The log of the machine has the details.";
-    }
-    const text =
-      error instanceof DockerError ? wordsFor(error.message) : error.message;
-    return shorten(hideSecrets(text, [secrets, nextSecrets]), 700);
-  }
 }
 
-/** The network on which Traefik reaches the apps. */
-const sharedNetwork = "proxy";
 const busyMachine =
   "This machine is busy with its own system. Try again when that is done.";
 
@@ -919,49 +640,6 @@ const newBegun = (): Begun => ({
   startedAt: new Date().toISOString(),
 });
 
-const imagesOf = (version: Version | undefined): string[] =>
-  version?.services.map(({ image }) => image) ?? [];
-
-const failureOf = ({ folder }: Version, message: string) => ({
-  folder,
-  at: new Date().toISOString(),
-  message,
-});
-
 function requireName(app: string): void {
   if (!isName(app)) throw new AppProblem("That isn't the name of an app.");
-}
-
-/** Makes a missing folder inside the data or the cache of an app, for the user who writes to it. */
-async function makeFolder(
-  { data, cache }: AppPaths,
-  path: string,
-  user: number,
-  group: number,
-): Promise<void> {
-  const top = path.startsWith(`${data}/`) ? data : cache;
-  await mkdir(top, { recursive: true });
-  let folder = top;
-  for (const name of path.slice(top.length + 1).split("/")) {
-    folder = join(folder, name);
-    const stat = lstatSync(folder, { throwIfNoEntry: false });
-    // What is there is the app's own. A link could lead anywhere, so root doesn't follow it.
-    if (stat && !stat.isDirectory()) return;
-    if (stat) continue;
-    await mkdir(folder);
-    if (user || group) await chown(folder, user, group);
-  }
-}
-
-function wordsFor(message: string): string {
-  if (/toomanyrequests|rate limit/i.test(message)) {
-    return "The registry doesn't let this machine download more images for now. Try again in a few hours.";
-  }
-  if (/no space left/i.test(message)) {
-    return "The disk of this machine is full. Free some space, and try again.";
-  }
-  if (/manifest unknown|not found/i.test(message)) {
-    return `Docker can't find something: ${message}`;
-  }
-  return `Docker says: ${message}`;
 }

@@ -235,7 +235,10 @@ export function isStoppedByHand(containers: Container[]): boolean {
   const lasting = containers.filter(
     ({ comesBack, isOneOff }) => comesBack && !isOneOff,
   );
-  return lasting.length > 0 && lasting.every(({ state }) => state === "exited");
+  return (
+    lasting.length > 0 &&
+    lasting.every(({ state, hasFailed }) => state === "exited" && !hasFailed)
+  );
 }
 
 /** How a service is now, for the report. */

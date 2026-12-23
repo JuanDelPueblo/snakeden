@@ -268,6 +268,7 @@ type ApiContainer = {
   State: {
     Status: Container["state"];
     ExitCode: number;
+    Error?: string;
     StartedAt?: string;
     Health?: { Status: string };
   };
@@ -308,6 +309,7 @@ function readContainer(one: ApiContainer): Container {
       health === "healthy" ||
       health === "unhealthy") && { health }),
     exitCode: one.State.ExitCode,
+    hasFailed: !!one.State.Error,
     restarts: one.RestartCount ?? 0,
     comesBack: /^(always|unless-stopped)$/.test(
       one.HostConfig.RestartPolicy?.Name ?? "",
