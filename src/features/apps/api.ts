@@ -3,6 +3,7 @@ import { alsoInstalled, moreChanges, Problem } from "../../core/drivers.ts";
 import { type Api, eventStream, readBody, textField } from "../../core/http.ts";
 import { logError } from "../../core/log.ts";
 import type { App, AppAction } from "../../core/types.ts";
+import { startRemoval } from "./remove-app.ts";
 import { startUpdate, updateTimeoutMs } from "./update-app.ts";
 
 const minute = 60_000;
@@ -121,26 +122,22 @@ export function appsApi(den: Den): Api {
       async POST(request) {
         const body = await readBody(request);
         const { entry: app, driver } = findApp(textField(body, "id"));
-        const installed = textField(body, "installed");
-        const { keepData } = body;
-        if (typeof keepData !== "boolean") {
+        const { keepData, fromGit, installed } = body;
+        if (typeof keepData !== "boolean" || typeof fromGit !== "boolean") {
           throw new Problem("The request isn't valid. Reload the page.", 400);
         }
-        if (!driver.removeApp || !app.canRemove) {
+        const isOnMachine = app.installed !== undefined;
+        // One that isn't installed can only go out of Git.
+        const canGo = isOnMachine
+          ? driver.removeApp && app.canRemove
+          : fromGit && !app.isBusy;
+        const isInGit = state.findFiles(app) !== undefined;
+        if (!canGo || (fromGit && !isInGit)) {
           throw new Problem(`${app.name} can't be removed here.`, 409);
         }
         if (app.installed !== installed) throw otherVersion(app.name);
-        const operation = operations.start(
-          {
-            title: `Remove ${app.name}`,
-            action: "remove",
-            target: { kind: "app", id: app.id, name: app.name },
-            timeoutMs: 10 * minute,
-          },
-          (progress) =>
-            driver.removeApp!(app.id, { keepData, installed }, progress),
-        );
-        return Response.json(operation);
+        const git = fromGit ? state.updatesDriver() : undefined;
+        return Response.json(startRemoval(den, app, driver, { keepData, git }));
       },
     },
 

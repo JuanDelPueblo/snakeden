@@ -22,7 +22,13 @@ import {
 import { useDen } from "@/web/live.ts";
 import { match } from "@/web/match.ts";
 import { open as openAddress, useCloseOnBack } from "@/web/navigation.ts";
-import { addMachinePath, appPath, machinePath, vmPath } from "@/web/paths.ts";
+import {
+  addMachinePath,
+  appPath,
+  installPath,
+  machinePath,
+  vmPath,
+} from "@/web/paths.ts";
 import { findAppsOutdated, findOutdated } from "@/web/problems.ts";
 import { isOff, type Tile, tilesOf } from "@/web/tiles.ts";
 import {
@@ -313,6 +319,7 @@ function listEntries({
         ...(backups.length > 0 ? [backupsSection] : []),
         ...(configSources.length > 0 ? [configSection] : []),
         settingsSection,
+        { href: installPath(), label: "Install app", icon: PlusIcon },
         commandLineSection,
         { href: addMachinePath, label: "Add machine", icon: PlusIcon },
       ].map(({ href, label, icon: Icon }) => ({

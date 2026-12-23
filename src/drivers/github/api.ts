@@ -154,7 +154,8 @@ export function connect(api: string, repo: string, token: string) {
      */
     commit: async (
       onto: string,
-      files: { path: string; text: string }[],
+      /** Without a text, the file goes away. */
+      files: { path: string; text: string | null }[],
       message: string,
     ) => {
       const post = async <T>(path: string, body: unknown) =>
@@ -169,7 +170,8 @@ export function connect(api: string, repo: string, token: string) {
       const tree = await post<{ sha: string }>("/git/trees", {
         base_tree: before.tree.sha,
         tree: files.map(({ path, text }) => ({
-          ...{ path, mode: "100644", type: "blob", content: text },
+          ...{ path, mode: "100644", type: "blob" },
+          ...(text === null ? { sha: null } : { content: text }),
         })),
       });
       const { sha } = await post<{ sha: string }>("/git/commits", {

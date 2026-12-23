@@ -6,6 +6,12 @@ export interface Docker {
   names(): Promise<ContainerName[]>;
   /** Undefined when it isn't on this machine. */
   image(reference: string): Promise<Image | undefined>;
+  /**
+   * Puts what an image has at a place into an empty folder, with its owners and rights. Docker does that
+   * itself for a new volume, but not for a folder. Nothing in the image runs. When the image has nothing
+   * there, the folder stays as it is.
+   */
+  copyFromImage(image: string, place: string, folder: string): Promise<void>;
   /** Does nothing when a container uses it, or it isn't there. */
   removeImage(reference: string): Promise<void>;
   usage(container: string): Promise<Usage | undefined>;

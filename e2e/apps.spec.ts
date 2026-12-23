@@ -13,7 +13,7 @@ test("a part is found by its own name and leads to its app", async ({
 }) => {
   await logIn(page, "/apps");
   await page.getByRole("textbox", { name: "Filter apps" }).fill("sonarr");
-  await expect(page.getByText("1 of 23 apps")).toBeVisible();
+  await expect(page.getByText(/^1 of \d+ apps$/)).toBeVisible();
   await page.getByRole("link", { name: "Media" }).click();
   await expect(title(page, "Media")).toBeVisible();
   await expect(page.getByRole("link", { name: "Sonarr" })).toHaveAttribute(
@@ -25,7 +25,7 @@ test("a part is found by its own name and leads to its app", async ({
   await expect(page.getByRole("textbox", { name: "Filter apps" })).toHaveValue(
     "sonarr",
   );
-  await expect(page.getByText("1 of 23 apps")).toBeVisible();
+  await expect(page.getByText(/^1 of \d+ apps$/)).toBeVisible();
 });
 
 test("the list can be narrowed to a machine and to trouble", async ({

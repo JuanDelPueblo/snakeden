@@ -38,6 +38,7 @@ import {
 import { BackupsCard } from "./backups-card.tsx";
 import { EarlierCard } from "./earlier-card.tsx";
 import { readImage, serviceRows, updateLabel } from "./describe.ts";
+import { FirstStep } from "./install/first-step.tsx";
 import { LogPanel } from "./log-panel.tsx";
 import { RemoveCard } from "./remove-card.tsx";
 import { UnfinishedSettings, UpdatesCard } from "./updates.tsx";
@@ -150,6 +151,7 @@ function AppPage({ app }: { app: App }) {
           }
         />
         <AppsOutdatedNote className="mb-4" />
+        <FirstStep appId={app.id} />
         <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
           <div className="grid min-w-0 gap-4">
             <AppState
