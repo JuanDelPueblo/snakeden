@@ -1,0 +1,299 @@
+# The config repo
+
+One private repository on GitHub says what runs on which machine. SnakeDen installs what is on its branch `main`, and nothing else. This page describes the folders and files in it, every setting, and what the checks refuse. `src/config` reads and checks them.
+
+## Folders
+
+```
+.sops.yaml                      which key encrypts the secrets of which machine
+renovate.json                   how Renovate proposes new versions
+home/machine.toml               the machine "home"
+home/secrets.env                passwords that the machine itself needs, encrypted
+home/photos/compose.yaml        the app "photos" on it, a normal Compose file
+home/photos/app.toml            what SnakeDen has to know beyond Compose
+home/photos/traefik.yaml        the web addresses of the app
+home/photos/secrets.env         passwords and keys, encrypted
+home/photos/secrets/push.json   a secret that the app reads as a file, encrypted
+home/photos/settings.yaml       any other file that the Compose file mounts
+```
+
+A folder at the top is a machine when it has a `machine.toml`, which may be empty. A folder in it is an app when it has a `compose.yaml`. All other files of an app are optional. SnakeDen ignores other folders and files at the top, so there is room for notes and workflows.
+
+The name of the folder is the name of the machine or the app everywhere. It has lower case letters, digits and single dashes, and 40 characters at most. The Compose project has the name of the app. Leave `name:` out of the Compose file, or write the same name.
+
+## A small example
+
+A machine with a pool named `tank`, and one app with a database and a web address:
+
+`.sops.yaml`
+
+```yaml
+creation_rules:
+  - path_regex: ^home/([^/]+/)?secrets(\.env|/[^/]+)$
+    age: age1... # the public key of the machine
+```
+
+`home/machine.toml`
+
+```toml
+pools = ["tank"]
+```
+
+`home/photos/compose.yaml`
+
+```yaml
+services:
+  photos:
+    image: ghcr.io/example/photos:2.4.1
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      DATABASE: postgres://photos:${DB_PASSWORD}@database/photos
+    volumes:
+      - ${APP_CACHE}:/cache
+      - /mnt/tank/photos:/originals
+    networks: [default, proxy]
+    labels:
+      homepage.name: Photos
+      homepage.group: Media
+      homepage.icon: immich.png
+
+  database:
+    image: postgres:18.2
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: photos
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - ${APP_DATA}/database:/var/lib/postgresql
+
+networks:
+  proxy:
+    external: true
+```
+
+`home/photos/app.toml`
+
+```toml
+updates = "auto"
+needs = ["/mnt/tank"]
+```
+
+`home/photos/traefik.yaml`
+
+```yaml
+http:
+  routers:
+    photos:
+      rule: Host(`photos.example.com`)
+      service: photos
+  services:
+    photos:
+      loadBalancer:
+        servers:
+          - url: http://photos:3000
+```
+
+`home/photos/secrets.env`, before you encrypt it
+
+```
+DB_PASSWORD=your-long-random-password
+```
+
+## compose.yaml
+
+It is a normal Compose file, so `docker compose` can run it without SnakeDen. The agent gives it these variables:
+
+| Variable                   | Value                                                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `APP_DATA`                 | The folder for data that must not get lost. An update copies it first, and backups include it.                           |
+| `APP_CACHE`                | The folder for data that the app can make again. It is in no copy and no backup.                                         |
+| `APP_SECRETS`              | The folder with the decrypted files from `secrets/`. Mount single files from it, for example `${APP_SECRETS}/push.json`. |
+| `TZ`                       | The time zone of the machine                                                                                             |
+| `MACHINE`                  | The name of the machine                                                                                                  |
+| `RENDER_GROUP`             | The number of the group `render`, for apps that use the graphics card. It is missing on a machine without one.           |
+| The names in `secrets.env` | Their values                                                                                                             |
+
+Keep these things in mind:
+
+- An image needs an exact version, or a digest. `latest`, `stable` and a bare `17` lead to another image tomorrow, and then nobody can go back to the one of today. With both, as in `traefik:v3.7.1@sha256:…`, the digest counts and the version is for people.
+- Mount every folder that the image declares as a volume. Docker otherwise makes a volume without a name for it, and the checks can't see that. `docker image inspect` lists them under `Volumes`. For a folder that the app doesn't need, use `tmpfs`.
+- The network `proxy` is on every machine. Traefik reaches an app there by the name of its service, and apps reach each other. Leave a database out of it, so that only its own app can reach it.
+- `proxy` is `172.30.255.0/24`. Traefik can have the fixed address `172.30.255.2` for apps that trust only their proxy. All other addresses come from `172.30.255.128/25`.
+- The agent makes the folders that you mount from `APP_DATA` and `APP_CACHE`. They belong to root, or to the `owner` in `app.toml`.
+- The labels `homepage.name`, `homepage.group`, `homepage.icon`, `homepage.description` and `homepage.href` say how the app appears in SnakeDen. They are the ones of the start page [Homepage](https://gethomepage.dev/), and icons have the same short names.
+
+## app.toml
+
+| Key              | Meaning                                                                                                                                                              |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `updates`        | `"auto"` installs a new version as soon as its checks have passed. `"ask"` waits for you. Default `"ask"`.                                                           |
+| `name`           | The name in SnakeDen. Without it, the label `homepage.name` counts, and then the name of the folder.                                                                 |
+| `ports`          | Ports that the firewall opens for this app, such as `["53/udp", "8000-8010/tcp"]`. Write the port in the container, not the one of the machine.                      |
+| `needs`          | Mount points that must be there before the app starts, such as `["/mnt/tank"]`. Without them, Docker would make an empty folder, and the app would start anew in it. |
+| `owner`          | Who owns new folders in `APP_DATA` and `APP_CACHE`, as numbers of the user and the group, such as `"1000:1000"`. Default root. An app with its own `user` needs it.  |
+| `[[job]]`        | Something that the app does once and then ends, see below                                                                                                            |
+| `[secret_files]` | Who owns a file from `secrets/`, such as `"push.json" = "1000:1000"`. Default root, and only the owner can read it.                                                  |
+
+A job is a service in the Compose file that doesn't start with the app:
+
+```yaml
+clean:
+  image: ghcr.io/example/photos:2.4.1
+  command: clean-up
+  profiles: ["job"]
+```
+
+```toml
+[[job]]
+name = "Clean up"
+service = "clean"
+schedule = "0 4 * * *"
+```
+
+`schedule` has the five fields of cron, in the time zone of the machine: minute, hour, day, month, weekday. Without it, the job runs only when somebody presses its button.
+
+## traefik.yaml
+
+It is a normal file for the [file provider](https://doc.traefik.io/traefik/providers/file/) of Traefik, with the routers, services and middlewares of one app. The agent copies it to `/var/lib/snakeden/traefik/<app>.yaml`, and Traefik watches that folder.
+
+- Traefik reads the files of all apps as one. So names of routers, services and middlewares must differ between apps, and an app can use the middleware of another one by its name. Put what many apps share into the folder of Traefik itself.
+- After each update, the agent asks Traefik for every address that leads to a service of the app. An address that leads elsewhere, for example to a VM, doesn't count for the health of the app.
+- Leave out the templates of Traefik, such as `{{ env "NAME" }}`. The checks can't read them.
+- Leave out `sniStrict`. With it, no address answers until there is a certificate, and every new app looks broken until then.
+
+Traefik is an app too. It mounts `/var/lib/snakeden/traefik` read-only, which is the only folder of SnakeDen that an app may mount by its path.
+
+## Secrets
+
+Values are in `secrets.env`, one `NAME=value` on each line. Write each value exactly as it is, without quotes. The agent makes sure that Compose gets it unchanged, also with spaces or `$` in it. Encrypt the file with [SOPS](https://github.com/getsops/sops):
+
+```bash
+sops encrypt --in-place home/photos/secrets.env
+```
+
+SOPS leaves the names readable, so the checks can tell when one is missing. It also encrypts comments.
+
+A secret that an app reads from a file goes into `secrets/`. Encrypt it as a whole, whatever format it has:
+
+```bash
+sops encrypt --input-type binary --output-type binary --in-place home/photos/secrets/push.json
+```
+
+`.sops.yaml` names the public key of age for each machine. Each machine has a key of its own and can open only its own secrets.
+
+`secrets.env.example` may list the names with empty values, for whoever fills them in. It isn't encrypted, so a value in it is an error.
+
+## machine.toml
+
+Everything is optional. What is missing stays as the system has it.
+
+| Key             | Meaning                                                                                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pools`         | ZFS pools that have to be open before apps start, such as `["tank"]`. Each one is at `/mnt/<name>`.                                                                             |
+| `docker_socket` | Apps that may control Docker. Whoever controls Docker controls the machine.                                                                                                     |
+| `ports`         | Ports of the machine itself that the firewall opens, such as `["22/tcp"]`. SnakeDen opens those for apps and shares by itself.                                                  |
+| `[network]`     | A fixed address: `address` with the size of the network, such as `"192.0.2.10/24"`, `gateway` and `dns`. `bridge` is the name of a bridge that holds the address. VMs need it.  |
+| `[ups]`         | `shutdown_after`: how many seconds on battery before the machine shuts down                                                                                                     |
+| `[[registry]]`  | A registry with private images: `host` and `user`                                                                                                                               |
+| `[[group]]`     | `name` and `gid`                                                                                                                                                                |
+| `[[user]]`      | `name`, `uid` and `groups`. The first group owns what the user makes.                                                                                                           |
+| `[[snapshots]]` | `dataset`, `schedule` as for a job, and `keep`, the number of snapshots that stay                                                                                               |
+| `[[share]]`     | A folder for computers over SMB: `name`, `path`, `users`, and `writable`, which is `false` by default                                                                           |
+| `[[export]]`    | A folder over NFS: `path`, `client`, which is an address or a network, and `user`. Everything that the client does counts as done by that user.                                 |
+| `[[vm]]`        | `name`, `cpus`, `memory` such as `"16GiB"`, `disk`, `mac`, and `autostart`, which is `true` by default. `disk` is a ZFS volume such as `"tank/vms/dev"`, or the path of a file. |
+
+An example with all of them:
+
+```toml
+docker_socket = ["watcher"]
+ports = ["22/tcp"]
+pools = ["tank"]
+
+[network]
+address = "192.0.2.10/24"
+gateway = "192.0.2.1"
+dns = ["1.1.1.1"]
+bridge = "br0"
+
+[ups]
+shutdown_after = 300
+
+[[registry]]
+host = "ghcr.io"
+user = "octocat"
+
+[[group]]
+name = "family"
+gid = 1000
+
+[[user]]
+name = "sam"
+uid = 1000
+groups = ["family"]
+
+[[snapshots]]
+dataset = "tank/photos"
+schedule = "0 3 * * *"
+keep = 28
+
+[[share]]
+name = "Photos"
+path = "/mnt/tank/photos"
+users = ["sam"]
+writable = true
+
+[[export]]
+path = "/mnt/tank/projects"
+client = "192.0.2.20"
+user = "sam"
+
+[[vm]]
+name = "dev"
+cpus = 4
+memory = "16GiB"
+disk = "tank/vms/dev"
+mac = "02:00:00:12:34:56"
+```
+
+The passwords for it are in `secrets.env` next to `machine.toml`. `REGISTRY_PASSWORD_GHCR_IO` belongs to the registry `ghcr.io`, and `SHARE_PASSWORD_SAM` to the shares of `sam`.
+
+`src/config` reads and checks this file. Nothing applies it to a machine yet, except `docker_socket`.
+
+## Checks
+
+Run them on your computer, or in GitHub Actions for every pull request:
+
+```bash
+bun src/config/check.ts path/to/the/repo
+```
+
+The command prints every problem with its file, its line and what to do. It ends with 1 if there is an error. A warning doesn't stop anything. With `--secrets-can-wait`, a secret that nobody has added yet is only a warning. Use that while you fill a new repo.
+
+The agent runs the same checks again before it changes an app, and refuses one with an error. The checks refuse:
+
+- a build on the machine, because then no two machines are sure to have the same image. Build in GitHub Actions
+- volumes that Docker manages, because they are in no snapshot and no backup, and a reinstall deletes them
+- an image without an exact version or a digest
+- Docker's socket, or a folder with it, for an app that isn't in `docker_socket`
+- folders of SnakeDen, Docker or other apps, and paths with `..`
+- a published port that isn't in `ports`, and one in `ports` that no service publishes
+- a file, a secret or a variable that the app uses and that isn't there
+- secrets that aren't encrypted, or that are encrypted for another machine
+- `include`, `extends`, profiles other than `job`, and networks from elsewhere, because the checks can't see behind them
+- a router without a service, or a service that Traefik can't reach
+- a folder below `/mnt` that isn't covered by `needs`
+- settings that don't exist in `app.toml` and `machine.toml`
+
+Between the apps of one machine, they also refuse the same port, the same web address, the same name in the network `proxy`, and the same name for Traefik.
+
+Docker Compose itself judges the rest of a Compose file. Let it read each one in your workflow too, with `docker compose config --quiet`.
+
+## Why it is built this way
+
+- **One folder for each app.** An app is updated, undone and moved as a whole. Its folder is all that a machine needs for that, and the history of the folder is the history of the app.
+- **Files that others know.** Compose, Traefik and SOPS have their own files here, unchanged. You can copy a Compose file from the docs of an app, and you can run everything without SnakeDen. Only what none of them can say is in `app.toml`.
+- **Traefik reads files instead of labels.** To read labels, it needs access to Docker, and whoever breaks into it then controls the machine. Traefik is the one program that everybody can reach.
+- **Folders instead of volumes.** The agent copies `APP_DATA` in a moment before each update, and puts it back when the update fails. It can't do that for a volume, whose place only Docker knows.
+- **Secrets next to the app.** A reinstalled machine needs its key and this repo, and nothing else. The names stay readable, so a pull request shows which secret an app got, but not its value.
+- **The checks run twice.** In the pull request, you learn of a mistake before anything happens. On the machine, they are what counts, because a commit can reach `main` without a pull request.

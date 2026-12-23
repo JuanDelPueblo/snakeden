@@ -455,7 +455,7 @@ function checkNeeds({ settings }: App, { services }: Compose, report: Report) {
 
 function checkRouters(app: App, compose: Compose, report: Report) {
   const { routers = [], services = [] } = app.traefik ?? {};
-  for (const { name, protocol, service, hosts, line } of routers) {
+  for (const { name, protocol, service, isForAnyHost, line } of routers) {
     if (service?.endsWith("@internal")) continue;
     const isThere = services.some(
       (one) => one.name === service && one.protocol === protocol,
@@ -468,7 +468,7 @@ function checkRouters(app: App, compose: Compose, report: Report) {
         { line },
       );
     }
-    if (protocol === "http" && hosts.length === 0) {
+    if (protocol === "http" && isForAnyHost) {
       report(
         `The rule of the router ${name} has no host, so it would take the requests of other apps. Add Host(\`app.example.com\`).`,
         { line },
@@ -533,14 +533,7 @@ function checkSecrets(
       { level: secretsCanWait ? "warning" : "error" },
     );
   }
-  const filled = Object.entries(parseValues(files.get(secretsExample) ?? ""))
-    .filter(([, value]) => value !== "")
-    .map(([name]) => name);
-  if (filled.length > 0) {
-    reportIn(secretsExample)(
-      `This file isn't encrypted and only lists names. Remove the value of ${filled.join(", ")}.`,
-    );
-  }
+  checkExample(files.get(secretsExample), reportIn(secretsExample));
 
   const names = [...files.keys()].flatMap((path) =>
     path.startsWith(`${secretsFolder}/`)
@@ -568,6 +561,17 @@ function checkSecrets(
       { level: secretsCanWait ? "warning" : "error" },
     );
   }
+}
+
+/** The example is readable for everybody who can read the repo. */
+export function checkExample(text = "", report: Report) {
+  const filled = Object.entries(parseValues(text))
+    .filter(([, value]) => value !== "")
+    .map(([name]) => name);
+  if (filled.length === 0) return;
+  report(
+    `This file isn't encrypted and only lists names. Remove the value of ${filled.join(", ")}.`,
+  );
 }
 
 const notEncrypted = (command: string) =>

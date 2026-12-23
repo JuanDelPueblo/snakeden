@@ -159,6 +159,6 @@ uid = 1000
 groups = ["family"]
 `;
   expect(read(twice).problems).toEqual([
-    'Two users have the number "1000" twice. Change or remove one.',
+    "Two users have the number 1000. Change or remove one.",
   ]);
 });
