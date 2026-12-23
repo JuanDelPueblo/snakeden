@@ -46,7 +46,11 @@ function Busy({ load }: { load: MachineLoad }) {
       {processor !== undefined && (
         <div className="min-w-0">
           <UsageHead label="Processor" value={processor} />
-          <UsageChart past={past?.processor ?? []} now={processor} />
+          <UsageChart
+            past={past?.processor ?? []}
+            highest={past?.highest.processor ?? 0}
+            now={processor}
+          />
           <PartsBar
             value={processor}
             parts={processorParts(load)}
@@ -57,7 +61,11 @@ function Busy({ load }: { load: MachineLoad }) {
       {memory && (
         <div className="min-w-0">
           <UsageHead label="Memory" memory={memory} />
-          <UsageChart past={past?.memory ?? []} now={share(memory)} />
+          <UsageChart
+            past={past?.memory ?? []}
+            highest={past?.highest.memory ?? 0}
+            now={share(memory)}
+          />
           <PartsBar memory={memory} parts={memoryParts(load)} withAmounts />
         </div>
       )}

@@ -2,31 +2,42 @@ import { formatPercent } from "@/web/format.ts";
 
 /**
  * How something was in the last hour, up to now. `past` has one share from 0 to 1 for each minute, oldest
- * first, and null where nobody knows. Nothing without a past.
+ * first, and null where nobody knows. Without a past it has only the value of now, and as much room.
  */
 export function UsageChart({
   past,
+  highest,
   now,
 }: {
   past: (number | null)[];
+  /** The highest moment, which can be over in less than a minute. */
+  highest: number;
   now: number;
 }) {
-  const known = [...past.filter((one) => one !== null), now];
-  if (known.length < 2) return null;
+  const known = past.filter((one) => one !== null);
   const minutes = past.length;
-  const x = (at: number) => (at / minutes) * 100;
+  const x = (at: number) => (at / Math.max(1, minutes)) * 100;
   const y = (value: number) => 100 - value * 100;
   const lines = connected([...past, now]);
-  const [least, most] = [Math.min(...known), Math.max(...known)];
+  const [least, most] = [Math.min(...known, now), Math.max(highest, now)];
   const span =
     minutes >= 60
       ? "hour"
       : `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  // Short enough to stay in one line next to the others, or the page would move.
+  const since =
+    minutes >= 60
+      ? "1 hour ago"
+      : minutes === 0
+        ? "Less than 1 min ago"
+        : `${minutes} min ago`;
   return (
     <div className="mt-2">
-      <p className="sr-only">
-        {`In the last ${span}: between ${formatPercent(least)} and ${formatPercent(most)}`}
-      </p>
+      {minutes > 0 && (
+        <p className="sr-only">
+          {`In the last ${span}: between ${formatPercent(least)} and ${formatPercent(most)}`}
+        </p>
+      )}
       <div
         aria-hidden
         className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 text-muted-foreground"
@@ -83,9 +94,9 @@ export function UsageChart({
           <span>50%</span>
           <span>0%</span>
         </span>
-        <p className="col-span-2 mt-1.5 flex flex-wrap justify-between gap-x-3 text-[0.8125rem]">
-          <span>{minutes >= 60 ? "1 hour" : span} ago</span>
-          <span>Highest {formatPercent(most)}</span>
+        <p className="col-span-2 mt-1.5 flex justify-between gap-x-2 whitespace-nowrap text-[0.8125rem]">
+          <span>{since}</span>
+          {minutes > 0 && <span>Highest {formatPercent(most)}</span>}
           <span>Now</span>
         </p>
       </div>

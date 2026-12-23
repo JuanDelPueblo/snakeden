@@ -15,7 +15,10 @@ export function MachineList() {
   const machines = useDen("machines");
   return (
     <SectionCard title="Machines" padded={false}>
-      <MachineUsageLegend machines={machines ?? []} className="px-4 pb-2" />
+      <MachineUsageLegend
+        machines={(machines ?? []).filter(({ online }) => online !== false)}
+        className="px-4 pb-2"
+      />
       {!machines && <ListSkeleton rows={2} />}
       {machines?.length === 0 && (
         <EmptyState icon={<ServerIcon />} title="No machines" />

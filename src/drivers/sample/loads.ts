@@ -1,4 +1,4 @@
-import { MinuteAverages, minuteMs } from "../../agent/past-usage.ts";
+import { inLists, MinuteAverages, minuteMs } from "../../agent/past-usage.ts";
 import type { MachineLoad, Needs, PastLoad } from "../../core/types.ts";
 import { backup, cloud, garage, GiB, type Homelab, home } from "./homelab.ts";
 
@@ -88,7 +88,9 @@ export class SampleHour {
       this.machines.set(machineId, averages);
       const processor = Math.min(1, cores! / threads! + more);
       const share = memory!.usedBytes / memory!.totalBytes;
-      averages.add({ processor, memory: share }, at);
+      const busy = { processor, memory: share };
+      averages.add(busy, at);
+      averages.past.note(busy, at);
     }
   }
 
@@ -96,8 +98,8 @@ export class SampleHour {
     return [...this.machines].flatMap(([machineId, { past }]) => {
       const found = past.read();
       if (!found) return [];
-      const { processor, memory } = found;
-      return [{ machineId, processor, memory }];
+      const { averages, highest } = found;
+      return [{ machineId, ...inLists(averages), highest }];
     });
   }
 }

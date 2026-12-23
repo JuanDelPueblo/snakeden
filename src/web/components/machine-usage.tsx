@@ -70,7 +70,7 @@ export function StorageBar({
   );
 }
 
-/** What the colours in the `MachineUsage` of all these machines mean. */
+/** What the colours in the `MachineUsage` of all these machines mean. Name only those that are shown. */
 export function MachineUsageLegend({
   machines,
   className,
@@ -81,15 +81,16 @@ export function MachineUsageLegend({
   const loads = useDen("loads") ?? [];
   const pools = useDen("pools") ?? [];
   const kinds = new Set<PartKind>(
-    machines
-      .filter(({ online }) => online !== false)
-      .flatMap((machine) => {
-        const load = loads.find(({ machineId }) => machineId === machine.id);
-        return [
-          ...(load ? [...processorParts(load), ...memoryParts(load)] : []),
-          ...storageOf(machine, pools, true).flatMap(({ parts = [] }) => parts),
-        ].map(({ kind }) => kind);
-      }),
+    machines.flatMap((machine) => {
+      const load =
+        machine.online === false
+          ? undefined
+          : loads.find(({ machineId }) => machineId === machine.id);
+      return [
+        ...(load ? [...processorParts(load), ...memoryParts(load)] : []),
+        ...storageOf(machine, pools, true).flatMap(({ parts = [] }) => parts),
+      ].map(({ kind }) => kind);
+    }),
   );
   return <UsageLegend kinds={kinds} className={className} />;
 }

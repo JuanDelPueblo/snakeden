@@ -126,6 +126,7 @@ export default function DevComponentsScreen() {
             <div>
               <UsageHead label="Of the last 12 minutes" value={0.3} />
               <UsageChart
+                highest={1}
                 past={[
                   0.1,
                   0.8,

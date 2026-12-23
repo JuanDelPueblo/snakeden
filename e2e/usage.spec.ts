@@ -36,6 +36,7 @@ const state: Partial<DenState> = {
       machineId: "shed",
       processor: [0.1, 0.9, null, null, 0.2],
       memory: [0.3, 0.3, null, null, 0.3],
+      highest: { processor: 0.95, memory: 0.4 },
     },
   ],
 };
@@ -52,14 +53,14 @@ test("a machine says what takes its processor, memory and disks", async ({
   await expect(card.getByRole("listitem")).toHaveText([
     ...["Apps 25%", "VMs 20%", "System 5%"],
     ...["Apps 3 GB", "VMs 2 GB", "System 1 GB"],
-    ...["Apps 30 GB", "System 10 GB"],
+    ...["Apps 30 GB", "System 10 GB", "Files 97 GB"],
   ]);
   await expect(card.getByText("97% full")).toBeVisible();
   // The last hour, as far as it is known, with the time when nobody measured.
-  await expect(card.getByText("5 minutes ago", { exact: true })).toHaveCount(2);
-  await expect(card.getByText("Highest 90%")).toBeVisible();
+  await expect(card.getByText("5 min ago", { exact: true })).toHaveCount(2);
+  await expect(card.getByText("Highest 95%")).toBeVisible();
   await expect(
-    card.getByText("In the last 5 minutes: between 10% and 90%"),
+    card.getByText("In the last 5 minutes: between 10% and 95%"),
   ).toBeAttached();
   await expect(card.locator("svg").first().locator("polyline")).toHaveCount(2);
 
@@ -87,4 +88,66 @@ test("the overview says what the colours mean, and only those that are there", a
   // Without anybody who measures, the disks are still there.
   await say("/api/events", "state", { loads: [], pastLoads: [] });
   await expect(card.getByText("/srv/films")).toBeVisible();
+});
+
+test("a card doesn't move while a machine is calm, busy or new", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/machines");
+  const load = (cores: number, memoryBytes: number) => [
+    {
+      ...{ machineId: "shed", threads: 4, cores: cores * 2, vms: [] },
+      memory: { usedBytes: memoryBytes * 2, totalBytes: 16 * 2 ** 30 },
+      apps: [{ id: "shed/wiki", cores, memoryBytes }],
+    },
+  ];
+  await say("/api/events", "state", {
+    ...{ ...state, loads: load(0.5, 2 ** 30), pastLoads: [] },
+  });
+  await page.getByRole("link", { name: "Shed" }).click();
+  const card = page.getByRole("region", { name: "In use" });
+  const height = async () => (await card.boundingBox())!.height;
+  await expect(card.getByText("Less than 1 min ago")).toHaveCount(2);
+  const before = await height();
+  const shares = Array.from({ length: 59 }, () => 1);
+  const pastLoads = [
+    {
+      ...{ machineId: "shed", processor: shares, memory: shares },
+      highest: { processor: 1, memory: 1 },
+    },
+  ];
+  for (const more of [
+    { pastLoads },
+    { loads: load(0, 1007 * 2 ** 20) },
+    { loads: load(2, 7.9 * 2 ** 30) },
+  ]) {
+    await say("/api/events", "state", more);
+    await expect(card.getByText("59 min ago")).toHaveCount(2);
+    expect(await height()).toBe(before);
+  }
+  // Only the one that changed comes, and the rest stays.
+  const [busy] = load(1, 2 ** 30);
+  await say("/api/events", "state", { changed: { loads: [busy] } });
+  await expect(card.getByText("50%")).toBeVisible();
+  expect(await height()).toBe(before);
+});
+
+test("machines that are offline keep the legend of what is on their disks", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/machines");
+  await say("/api/events", "state", {
+    ...{ ...state, machines: [{ ...machine, online: false }] },
+  });
+  const legend = page.getByRole("main").locator("ul[aria-hidden]").first();
+  await expect(legend.locator("li")).toHaveText(["Apps", "Files", "System"]);
+  await page.goto("/");
+  await say("/api/events", "state", {
+    ...{ ...state, machines: [{ ...machine, online: false }] },
+  });
+  const card = page.getByRole("region", { name: "Machines" });
+  await expect(card.getByText("Offline")).toBeVisible();
+  await expect(card.locator("ul[aria-hidden]")).toHaveCount(0);
 });

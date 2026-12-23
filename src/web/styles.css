@@ -59,12 +59,12 @@
   --ring: oklch(0.55 0.14 152);
   --radius: 0.75rem;
   --chart: #4472e3;
-  /* What takes the space, see `partKinds`. All pairs differ for people who can't tell red from green. */
-  --part-apps: #2249b7;
-  --part-vms: #9670ec;
-  --part-files: #12a195;
-  --part-snapshots: #93126b;
-  --part-system: oklch(0.62 0.01 160);
+  /* What takes the space, see `partKinds`. usage-colors.test.ts checks them for people who see fewer colours. */
+  --part-apps: #1b2eae;
+  --part-vms: #7e4fe9;
+  --part-files: #219291;
+  --part-snapshots: #740060;
+  --part-system: #59625c;
 }
 
 .dark {
@@ -89,11 +89,11 @@
   --input: oklch(0.42 0.012 160);
   --ring: oklch(0.72 0.15 151);
   --chart: #5888fc;
-  --part-apps: #545ed5;
-  --part-vms: #b67bf5;
-  --part-files: #35b4a7;
-  --part-snapshots: #9b527d;
-  --part-system: oklch(0.6 0.01 160);
+  --part-apps: #2b84fe;
+  --part-vms: #cfa1fd;
+  --part-files: #79e9d1;
+  --part-snapshots: #a1628e;
+  --part-system: #9aa49f;
 }
 
 @theme inline {
@@ -208,4 +208,13 @@
     outline: 3px solid CanvasText;
     outline-offset: 0;
   }
+}
+
+/* Space that nothing uses yet, but nothing else can have. */
+@utility bg-part-reserved {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--part-system) 0 1.5px,
+    transparent 1.5px 4px
+  );
 }

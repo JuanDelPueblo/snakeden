@@ -71,7 +71,9 @@ const burstMs = 100;
 /** Each machine says every ten seconds how busy it is, at a moment of its own. A phone hears of them together. */
 const loadsMs = 5_000;
 const byMachine = new Set<keyof DenState>([
-  "loads" satisfies keyof NonNullable<StateMessage["changed"]>,
+  ...(["loads", "pastLoads"] satisfies (keyof NonNullable<
+    StateMessage["changed"]
+  >)[]),
 ]);
 const stillConnecting =
   "SnakeDen has just started and is still connecting. Try again in a moment.";

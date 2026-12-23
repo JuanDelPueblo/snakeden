@@ -28,7 +28,7 @@ import { readMachineFiles } from "./machine-files.ts";
 import { busyPools } from "./machine/pools.ts";
 import type { MachineSettings } from "./machine/types.ts";
 import { OwnMachine, type OwnMachineOptions } from "./own-machine.ts";
-import { MinuteAverages, minuteMs } from "./past-usage.ts";
+import { inLists, MinuteAverages, minuteMs } from "./past-usage.ts";
 import { densToReach, MainLine, placeOf, reachDen } from "./reach.ts";
 import {
   type AgentMessage,
@@ -492,10 +492,14 @@ export async function runAgent(
   function tellPast() {
     const past = averages.past.read(now());
     if (!past) return;
-    const { newest, ...minutes } = past;
-    const endedAt = new Date(newest * minuteMs).toISOString();
-    const time = new Date(now()).toISOString();
-    tell({ type: "past-usage", now: time, endedAt, ...minutes });
+    const { newest, averages: minutes, peaks } = past;
+    tell({
+      type: "past-usage",
+      now: new Date(now()).toISOString(),
+      endedAt: new Date(newest * minuteMs).toISOString(),
+      ...inLists(minutes),
+      peaks: inLists(peaks),
+    });
   }
   try {
     const watching = requests.watch(signal);

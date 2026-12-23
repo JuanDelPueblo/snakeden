@@ -7,7 +7,12 @@ import {
   formatPercent,
   share,
 } from "@/web/format.ts";
-import { type Part, type PartKind, partKinds } from "@/web/usage-parts.ts";
+import {
+  type Part,
+  type PartKind,
+  partKinds,
+  visibleParts,
+} from "@/web/usage-parts.ts";
 
 type Amount =
   /**
@@ -94,7 +99,8 @@ export function PartsBar({
   ...amount
 }: Pick<UsageBarProps, "parts" | "withAmounts"> & Amount) {
   const level = levelOf(amount);
-  const total = parts.reduce((sum, { amount }) => sum + amount, 0);
+  const drawn = visibleParts(parts, valueOf(amount));
+  const total = drawn.reduce((sum, one) => sum + one.amount, 0) || 1;
   const format = amount.usage
     ? formatBytes
     : amount.memory
@@ -113,13 +119,16 @@ export function PartsBar({
         )}
       >
         <div
-          className="flex h-full gap-0.5 overflow-hidden rounded-full transition-[width] duration-500"
+          className={cn(
+            "flex h-full gap-0.5 overflow-hidden rounded-full transition-[width] duration-500",
+            valueOf(amount) > 0 && "min-w-0.75",
+          )}
           style={{ width: `${valueOf(amount) * 100}%` }}
         >
           {parts.length === 0 && (
             <span className="grow bg-foreground/55 forced-colors:bg-[CanvasText]!" />
           )}
-          {parts.map(({ kind, amount }) => (
+          {drawn.map(({ kind, amount }) => (
             <span
               key={kind}
               className={cn(
@@ -127,15 +136,18 @@ export function PartsBar({
                 partKinds[kind].color,
               )}
               // Together at least 1, or they leave some of the room free.
-              style={{ flexGrow: (amount / total) * 100 }}
+              style={{ flexGrow: (amount / total) * 100 || 1 }}
             />
           ))}
         </div>
       </div>
-      {(withAmounts ? parts.length > 1 : parts.length > 0) && (
+      {parts.length > 0 && (
         <ul
           className={
-            withAmounts ? "mt-2 flex flex-wrap gap-x-4 gap-y-1" : "sr-only"
+            // Columns of a fixed width, or a longer number would move the page.
+            withAmounts
+              ? "mt-2 grid grid-cols-[repeat(auto-fill,8.75rem)] gap-x-4 gap-y-1"
+              : "sr-only"
           }
         >
           {parts.map(({ kind, amount }) => (
@@ -173,6 +185,8 @@ export function UsageLegend({
 }) {
   // One colour says nothing that the label of the bar doesn't.
   if (kinds.size < 2) return null;
+  // Both have the same colour.
+  const isMixed = kinds.has("system") && kinds.has("other");
   return (
     <ul
       // Each bar says it to screen readers by itself.
@@ -183,11 +197,13 @@ export function UsageLegend({
       )}
     >
       {(Object.keys(partKinds) as PartKind[])
-        .filter((kind) => kinds.has(kind))
+        .filter((kind) => kinds.has(kind) && !(isMixed && kind === "other"))
         .map((kind) => (
           <li key={kind} className="inline-flex items-center gap-1.5">
             <Swatch kind={kind} />
-            {partKinds[kind].name}
+            {isMixed && kind === "system"
+              ? "System and other"
+              : partKinds[kind].name}
           </li>
         ))}
     </ul>

@@ -951,6 +951,11 @@ const agentMessages = {
     /** Shares from 0 to 1, one for each minute, oldest first. Null when nobody has measured. */
     processor: list(nullable(number(0, 1)), 60),
     memory: list(nullable(number(0, 1)), 60),
+    /** The highest moment of each minute. */
+    peaks: object({
+      processor: list(nullable(number(0, 1)), 60),
+      memory: list(nullable(number(0, 1)), 60),
+    }),
   }),
   /** The backups, when something about them has changed. */
   backups: object({ type: oneOf("backups"), backups: backupsState }),

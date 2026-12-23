@@ -99,6 +99,8 @@ export type MachineSystem = {
     /** What apps and VMs take of it. Missing when nobody has counted yet. */
     appBytes?: number;
     vmBytes?: number;
+    /** Set while an app hasn't been counted, so that nobody can say what the rest is. */
+    isUncounted?: true;
   }[];
   /** Missing until the agent has looked for the first time. */
   updates?: SystemUpdates;
@@ -412,6 +414,8 @@ export type PastLoad = {
   /** Shares from 0 to 1, one for each minute, oldest first. Null when nobody has measured. */
   processor: (number | null)[];
   memory: (number | null)[];
+  /** The highest moments, which the averages of the minutes don't show. */
+  highest: { processor: number; memory: number };
 };
 export type Needs = { id: string; cores?: number; memoryBytes: number };
 
@@ -706,7 +710,7 @@ export type StateMessage = Partial<DenState> & {
    * Only the machines whose entries have changed, for lists that change every few seconds. It never comes
    * together with the whole list.
    */
-  changed?: Partial<Pick<DenState, "loads">>;
+  changed?: Partial<Pick<DenState, "loads" | "pastLoads">>;
 };
 
 /** Which den this is, and what it knows about the other one. */

@@ -24,6 +24,7 @@ import type {
 import type { Pace } from "./pace.ts";
 import {
   hearPast,
+  noteNow,
   past,
   tidy,
   tidyApps,
@@ -240,6 +241,7 @@ export class Link {
     if (message.type === "usage") {
       const { type: _, ...usage } = message;
       this.usage = usage;
+      noteNow(this.past, usage);
       this.tell("usage");
       return;
     }

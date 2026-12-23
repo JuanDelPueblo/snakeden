@@ -156,8 +156,12 @@ export function wholeLists(
 ): Partial<DenState> {
   const whole = { ...change };
   for (const key of Object.keys(changed) as (keyof typeof changed)[]) {
-    const next = new Map(changed[key]!.map((one) => [one.machineId, one]));
-    whole[key] = before[key]?.map((one) => next.get(one.machineId) ?? one);
+    const list: { machineId: string }[] = before[key] ?? [];
+    const next = new Map<string, { machineId: string }>(
+      changed[key]!.map((one) => [one.machineId, one]),
+    );
+    const now = list.map((one) => next.get(one.machineId) ?? one);
+    Object.assign(whole, { [key]: now });
   }
   return whole;
 }
