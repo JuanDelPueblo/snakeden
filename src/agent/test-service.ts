@@ -59,6 +59,8 @@ class LastingDocker extends FakeDocker {
   override async down(project: string): Promise<void> {
     await super.down(project);
     this.save();
+    // Docker waits until the program has ended, and only then may somebody copy its data.
+    while (existsSync(inFolder(`${project}-runs`))) await Bun.sleep(5);
   }
 
   private save() {
