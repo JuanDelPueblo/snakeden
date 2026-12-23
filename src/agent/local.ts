@@ -15,7 +15,7 @@ import {
   parseRequest,
   type RequestKind,
 } from "./protocol.ts";
-import type { Requests } from "./requests.ts";
+import { isHandled, type Requests } from "./requests.ts";
 import { ShapeError } from "./shape.ts";
 import { AgentProblem } from "./system.ts";
 
@@ -26,7 +26,7 @@ export const socketIn = (runtimeFolder: string) =>
 /** What the command line may ask for. It gets the same checks and the same turn as the den. */
 const allowed: RequestKind[] = [
   ...(["check-apps", "deploy", "app-action"] as const),
-  ...(["undo-app", "remove-app", "run-job"] as const),
+  ...(["undo-app", "remove-app", "run-job", "stop-job"] as const),
   ...(["apply-machine", "control-vm"] as const),
   ...(["back-up", "stop-backup", "check-backups"] as const),
   ...(["test-restore", "restore-app", "restore-files"] as const),
@@ -120,7 +120,7 @@ export function startLocalServer(
   /** Answers with the state of the job in one line of JSON each time that it changes. */
   function begin(value: unknown): Response {
     const request = parseRequest(value);
-    if (!allowed.includes(request.kind) || request.kind === "follow-logs") {
+    if (!allowed.includes(request.kind) || !isHandled(request)) {
       throw new AgentProblem(
         "The service doesn't do this for the command line.",
       );

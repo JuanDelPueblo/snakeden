@@ -20,8 +20,9 @@ import {
   sharedNetworkKey,
 } from "./compose.ts";
 import { type Files, has, isName, nameRule } from "./files.ts";
-import { whyNotExact } from "./image.ts";
+import { readImage, whyNotExact } from "./image.ts";
 import { overlaps, portText } from "./ports.ts";
+import { isLocalImage } from "./source.ts";
 import { type Problem, type Report, reportTo } from "./problem.ts";
 import {
   isHarmlessDevice,
@@ -37,6 +38,8 @@ export type Surroundings = {
   mayUseDocker?: boolean;
   /** Whether machine.toml lists it under `system_access`, or lets it control Docker. */
   mayUseSystem?: boolean;
+  /** The registries with a sign-in. Without them, nobody checks which ones a build names. */
+  registries?: string[];
   /** The public keys that its secrets must be encrypted for. Without them, that isn't checked. */
   recipients?: string[];
   /** A secret that nobody has encrypted yet is only a warning. For a repo that is still being filled. */
@@ -87,9 +90,24 @@ export function checkReadApp(app: App, surroundings: Surroundings): Problem[] {
   checkVariables(app, compose, report);
   checkOpenPorts(app, compose, reportIn);
   checkJobs(app, compose, reportIn);
+  checkBuilds(app, compose, reportIn, surroundings);
   checkNeeds(app, compose, reportIn(settingsFile));
   checkRouters(app, compose, reportIn(traefikFile));
+  checkProvided(app, reportIn(settingsFile));
   return problems;
+}
+
+/** A login that isn't there would leave the other apps without an address. */
+function checkProvided({ settings, traefik }: App, report: Report) {
+  const { provides } = settings;
+  if (provides?.kind !== "login") return;
+  const { middleware } = provides;
+  const found = traefik?.middlewares.find(({ name }) => name === middleware);
+  if (!found) {
+    report(
+      `middleware names ${middleware}, but ${traefikFile} of this app has none with that name. Add it under http.middlewares.`,
+    );
+  }
 }
 
 function checkTop(
@@ -155,7 +173,7 @@ function checkService(
   const { name, keys, line } = service;
   if (keys.includes("build")) {
     report(
-      `The service ${name} builds its image on the machine. Build it with GitHub Actions, and write its name and version here.`,
+      `The service ${name} builds its image on the machine. Add a [[build]] for it to ${settingsFile}, or build it with GitHub Actions. Then write its name and version here.`,
       at("build"),
     );
   } else if (keys.includes("extends")) {
@@ -393,7 +411,7 @@ const isWithin = (path: string, folder: string) =>
   path === folder || path.startsWith(folder === "/" ? "/" : `${folder}/`);
 
 function checkVariables(
-  { secrets, files }: App,
+  { secrets, files, settings }: App,
   { variables }: Compose,
   report: Report,
 ) {
@@ -415,7 +433,13 @@ function checkVariables(
       { line },
     );
   }
-  const used = new Set(variables.map(({ name }) => name));
+  const used = new Set([
+    ...variables.map(({ name }) => name),
+    ...settings.builds.flatMap(({ token = "", secrets }) => [
+      token,
+      ...secrets,
+    ]),
+  ]);
   for (const name of names) {
     if (givenVariables.includes(name)) {
       report(
@@ -538,6 +562,58 @@ function checkJobs(
         { line: lineOf("restart") },
       );
     }
+  }
+}
+
+/** An image from the machine itself needs a build, and nobody but its app may use it. */
+function checkBuilds(
+  app: App,
+  { services }: Compose,
+  reportIn: ReportIn,
+  { registries: known }: Surroundings,
+) {
+  const { id, settings, secrets, files } = app;
+  const report = reportIn(settingsFile);
+  const names = secrets?.names ?? [];
+  for (const build of settings.builds) {
+    const { name, image, token, registries, secrets: wanted } = build;
+    if (image.split("/")[1] !== id) {
+      report(
+        `The image of the build "${name}" has to begin with local/${id}, so that no other app gets it.`,
+      );
+      continue;
+    }
+    const isUsed = services.some(
+      (one) => one.image && readImage(one.image).name === image,
+    );
+    if (!isUsed) {
+      report(
+        `No service uses the image ${image} of the build "${name}". Write it into ${composeFile}, with the version to begin with.`,
+      );
+    }
+    for (const host of registries) {
+      if (!known || known.includes(host)) continue;
+      report(
+        `The build "${name}" names the registry ${host}, but machine.toml has no [[registry]] for it.`,
+      );
+    }
+    // One that isn't encrypted has a problem of its own already.
+    if (files.has(secretsFile) && !secrets) continue;
+    for (const one of [...(token ? [token] : []), ...wanted]) {
+      if (names.includes(one)) continue;
+      report(
+        `The build "${name}" needs ${one}, which isn't in ${secretsFile}. Add it there, encrypted.`,
+      );
+    }
+  }
+  for (const { image, name, lineOf } of services) {
+    if (!image || !isLocalImage(image)) continue;
+    const own = readImage(image).name;
+    if (settings.builds.some((build) => build.image === own)) continue;
+    reportIn(composeFile)(
+      `The image of ${name} is built on the machine, but ${settingsFile} has no [[build]] for ${own}.`,
+      { line: lineOf("image") },
+    );
   }
 }
 

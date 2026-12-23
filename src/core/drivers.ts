@@ -56,6 +56,22 @@ export type AppFiles = {
   runs?: string;
   /** The image of each service as it is installed, also of those that `App.services` leaves out. */
   images?: Record<string, string>;
+  /** What its machine has built, and Git doesn't name yet. */
+  built?: BuiltVersion[];
+};
+
+/** A version whose image is on the machine of the app already. */
+export type BuiltVersion = {
+  /** The folder of the app, for the history of Git. */
+  app: string;
+  /** The Compose file, as `gitFile` writes it. */
+  file: string;
+  /** Where to look at its code. */
+  url: string;
+  commit: string;
+  major: boolean;
+  /** Full images. */
+  images: { service: string; before: string; image: string }[];
 };
 
 /**
@@ -174,6 +190,8 @@ export interface AppsDriver extends Driver {
     contents: Record<string, string>,
     progress: Progress,
   ): Promise<void>;
+  /** Lets the DNS server of a machine answer everything for five minutes, or ends that. */
+  pauseBlocking?(machineId: string, isPaused: boolean): Promise<void>;
   /** Asks the machine whether anything of this app is installed. Throws when it doesn't answer. */
   hasApp?(appId: string): Promise<boolean>;
   /** Takes the app off its machine. Git still has it. */
@@ -202,6 +220,10 @@ export interface AppsDriver extends Driver {
     service?: string,
   ): AsyncIterable<LogLine[]>;
   runAutomation(automationId: string, progress: Progress): Promise<void>;
+  /** Ends a run early, and resolves when it's over. */
+  stopAutomation?(automationId: string): Promise<void>;
+  /** What the run of now has said until here, or else the last one. */
+  automationLog?(automationId: string): Promise<LogLine[]>;
   /** Asks Git for news. The result arrives through `Report`. */
   checkConfig(sourceId: string): Promise<void>;
   /**
@@ -275,6 +297,11 @@ export interface UpdatesDriver extends Driver {
    * wrong. It changes only what the update has changed. `message` is for the history of Git.
    */
   takeBackUpdate(id: string, message: string): Promise<void>;
+  /**
+   * Takes over all versions that machines have built. From then on, they wait like those that somebody
+   * has proposed in Git, and accepting one writes it there.
+   */
+  offerBuilt?(versions: BuiltVersion[]): void;
   /** Plain text. */
   updateNotes(id: string): string | undefined;
   /** In the same order. */
@@ -340,6 +367,87 @@ export type DescribeImage = (image: string) => Promise<ImageFacts>;
 export interface VmsDriver extends Driver {
   changeVm(vmId: string, action: VmAction, progress: Progress): Promise<void>;
 }
+
+/**
+ * Changes what a machine is, through its settings in Git. Its answers are about the machine with this id,
+ * and `Machine.canChange` says whether there is one.
+ */
+export interface MachinesDriver extends Driver {
+  hasMachine(machineId: string): boolean;
+  /** Where the settings of the machine are in Git. */
+  machineFile(machineId: string): string;
+  /** What there is on the pools of the machine, for whoever chooses a place for something new. */
+  findPlaces(machineId: string): Promise<Places>;
+  /**
+   * Encrypts secrets of the machine itself. The answer is the whole file with them, by its name as
+   * `gitFile` writes it. `seen` is the `contentId` of the file that they were put into, or empty when Git
+   * had none.
+   */
+  sealMachineSecrets(
+    machineId: string,
+    values: { name: string; value: string }[],
+  ): Promise<{ file: string; seen: string; text: string }>;
+  /**
+   * Refuses when something else waits for this machine, because nobody has looked at that. `save` then
+   * puts the new settings into Git, and answers with the whole text of the file. It gets the `contentId` of
+   * the file that the machine has, and must refuse when Git has another one by now. Resolves when the
+   * machine is as the new settings say. With `isTakenBack`, what waits is what has just failed here, and
+   * goes away with it.
+   */
+  changeMachine(
+    machineId: string,
+    save: (seen: string) => Promise<string>,
+    progress: Progress,
+    isTakenBack?: true,
+  ): Promise<void>;
+  /** Saves how the disk of a VM is now. */
+  saveVm(vmId: string, progress: Progress): Promise<void>;
+  /** Saves it too, and then makes it one of `Vm.states`. */
+  undoVm(vmId: string, state: string, progress: Progress): Promise<void>;
+  deleteVmState(vmId: string, state: string, progress: Progress): Promise<void>;
+  /**
+   * Deletes what is left of a VM that isn't in Git anymore. Its disk goes only when it's named here, and
+   * the machine refuses any other than the last one of this VM.
+   */
+  deleteVm(
+    vmId: string,
+    disk: string | undefined,
+    progress: Progress,
+  ): Promise<void>;
+  /** The text console of a VM. Only one person can have it at a time. */
+  openConsole(
+    vmId: string,
+    size: ConsoleSize,
+    reader: ConsoleReader,
+  ): OpenConsole;
+}
+
+export type Places = {
+  pools: { name: string; freeBytes: number }[];
+  /** Folders on them, such as "/mnt/tank/photos". */
+  folders: string[];
+  /** Files to install a system from. */
+  isos: { path: string; bytes: number }[];
+  /** The names of the disks of VMs, such as "tank/vms/dev". */
+  disks: string[];
+  /** The numbers of the users and groups that own something there. */
+  owners: number[];
+  /** There are more folders. */
+  isCut?: boolean;
+};
+
+export type ConsoleSize = { columns: number; rows: number };
+/** What somebody with the console of a VM hears. */
+export type ConsoleReader = {
+  tell: (bytes: Buffer) => void;
+  /** Called once, at the end. */
+  end: (problem?: Problem) => void;
+};
+export type OpenConsole = {
+  input(bytes: Buffer): void;
+  resize(size: ConsoleSize): void;
+  close(): void;
+};
 
 /** Where a new copy of a machine goes. Its name and place are in Git, and the rest encrypted next to it. */
 export type NewBackupSecrets = {

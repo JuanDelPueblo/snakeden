@@ -8,6 +8,7 @@ import { PageHeader } from "@/web/components/page-header.tsx";
 import { Card } from "@/web/components/section-card.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { buttonVariants } from "@/web/components/ui/button.tsx";
+import { useIsHome } from "@/web/dens.ts";
 import { useDen } from "@/web/live.ts";
 import { addMachinePath, machinePath } from "@/web/paths.ts";
 import { countProblems, useProblems } from "@/web/problems.ts";
@@ -15,15 +16,18 @@ import { MachineSummary, offlineProblem } from "./summary.tsx";
 
 export default function MachinesScreen() {
   const machines = useDen("machines");
+  const isHome = useIsHome();
   return (
     <>
       <PageHeader
         title="Machines"
         actions={
-          <Link href={addMachinePath} className={buttonVariants()}>
-            <PlusIcon />
-            Add machine
-          </Link>
+          !isHome && (
+            <Link href={addMachinePath} className={buttonVariants()}>
+              <PlusIcon />
+              Add machine
+            </Link>
+          )
         }
       />
       {!machines && <CardSkeleton />}

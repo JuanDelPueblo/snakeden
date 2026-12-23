@@ -160,3 +160,15 @@ test("a full or missing pool is explained", async () => {
   zfs.datasets.delete(vm.disk);
   await expect(copy()).rejects.toThrow("Check that its pool is open.");
 });
+
+test("a disk that is only half of what it was isn't copied", async () => {
+  await copy();
+  const { properties } = zfs.datasets.get(vm.disk)!;
+  properties["snakeden:half"] = "yes";
+  setSystemTime(new Date("2026-01-06T03:00:00Z"));
+  const before = zfs.marksOf(vm.disk);
+  await expect(copy()).rejects.toThrow("so its disk is incomplete");
+  expect(zfs.marksOf(vm.disk)).toEqual(before);
+  delete properties["snakeden:half"];
+  await copy();
+});

@@ -74,7 +74,13 @@ export async function wholeSystem(
             agentFolder: join(folder, "programs"),
             access: { repo: { url: `https://github.com/${repo}.git` } },
           },
-          { pace: { lookMs: 20, askMs: 300, reportEveryMs: 1, staleMs: 300 } },
+          {
+            pace: {
+              ...{ lookMs: 20, askMs: 300, reportEveryMs: 1, staleMs: 300 },
+              // Everything here happens much more often.
+              mostMessages: 2000,
+            },
+          },
         ),
         drivers: [
           githubDriver(
@@ -257,6 +263,11 @@ export async function wholeSystem(
         (response) => response.json() as Promise<T>,
       );
     },
+    /** A line that stays open, as a page has one. `from` is the address of that page. */
+    connect: (path: string, from = origin) =>
+      new WebSocket(origin.replace("http", "ws") + path, {
+        headers: { cookie, origin: from },
+      } as unknown as string[]),
     /** The same for changes of the machine itself and its VMs. */
     holdMachine: () => system.hold("machine-waits"),
     /** The same for automations. */

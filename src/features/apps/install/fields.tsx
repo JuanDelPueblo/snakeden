@@ -1,11 +1,6 @@
-import { cn } from "cn";
-import {
-  ChevronDownIcon,
-  EyeIcon,
-  EyeOffIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
+import { EyeIcon, EyeOffIcon, TriangleAlertIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, useId, useState } from "react";
+import { Select } from "@/web/components/form.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { Input } from "@/web/components/ui/input.tsx";
 import { Textarea } from "@/web/components/ui/textarea.tsx";
@@ -160,7 +155,6 @@ export function PasswordField({ value, onChange, ...about }: Control) {
   );
 }
 
-/** The browser's own list, because a phone shows a long one better than a page can. */
 export function SelectField({
   value,
   onChange,
@@ -170,27 +164,13 @@ export function SelectField({
   return (
     <Field {...about}>
       {(props) => (
-        <div className="relative">
-          <select
-            {...props}
-            value={value}
-            onChange={({ target }) => onChange(target.value)}
-            className={cn(
-              "h-8 w-full min-w-0 appearance-none truncate rounded-lg border border-input bg-card py-1 pr-8 pl-2.5 text-base outline-none pointer-coarse:h-11 md:text-sm",
-              "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 aria-invalid:border-destructive",
-            )}
-          >
-            {options.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-          <ChevronDownIcon
-            aria-hidden
-            className="pointer-events-none absolute inset-y-0 right-2.5 my-auto size-4 text-muted-foreground"
-          />
-        </div>
+        <Select {...props} value={value} onChange={onChange}>
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </Select>
       )}
     </Field>
   );

@@ -13,9 +13,11 @@ import {
   type Connect,
   largestGreeting,
   largestMessage,
+  isNewKind,
   parseGreeting,
   parseAgentMessage,
   protocolVersion,
+  sharedProtocol,
 } from "../../agent/protocol.ts";
 import {
   hashOf,
@@ -67,8 +69,6 @@ type Socket = ServerWebSocket<Visitor>;
 const mostWaiting = 256;
 const mostWaitingOfOne = 4;
 const countMs = 10_000;
-/** Reports, steps, logs and signs of life together stay far below this. */
-const mostMessages = 200;
 
 const unknownMachine =
   "SnakeDen doesn't know this machine. Add it again in SnakeDen.";
@@ -142,6 +142,7 @@ export function machineDoor(
       denKey,
       subject: isJoin ? hashOf(greeting.key) : greeting.machineId,
       run: isJoin ? "" : greeting.run,
+      protocol: greeting.protocol,
     };
     if (!verifyText(agentKey, transcript(parts, "agent"), greeting.signature)) {
       return refuse(
@@ -206,15 +207,18 @@ export function machineDoor(
     const isCurrent = last !== undefined && now - last.from <= countMs;
     const { count, from } = isCurrent ? last : { count: 0, from: now };
     counts.set(machineId, { count: count + 1, from });
-    return count >= mostMessages;
+    return count >= pace.mostMessages;
   }
 
   function hear(socket: Socket, text: string): void {
     const { seal, guest, machineId } = socket.data.open!;
     try {
       if (saysTooMuch(machineId)) throw new Error("It says too much.");
-      const message = parseAgentMessage(seal.open(text));
+      const opened = seal.open(text);
       listenFor(socket);
+      // A home den can be one version behind the agents, and nothing depends on what it doesn't know.
+      if (isNewKind(opened)) return;
+      const message = parseAgentMessage(opened);
       guest.hear(message);
     } catch (error) {
       socket.close();
@@ -320,7 +324,8 @@ function readGreeting(
 ): Join | Connect | "malformed" | "other version" {
   try {
     const value: unknown = JSON.parse(text);
-    if (Object(value).protocol !== protocolVersion) return "other version";
+    const { protocol } = Object(value);
+    if (sharedProtocol(Number(protocol)) !== protocol) return "other version";
     return parseGreeting(value);
   } catch {
     return "malformed";

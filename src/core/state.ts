@@ -1,4 +1,5 @@
 import {
+  type MachinesDriver,
   type AppFiles,
   type AppsDriver,
   type BackupsDriver,
@@ -12,6 +13,7 @@ import {
 import type {
   App,
   Connection,
+  Dens,
   DenState,
   Machine,
   NotificationCount,
@@ -101,6 +103,7 @@ export class LiveState {
       operations: [],
       notifications: { unread: 0, revision: 0 },
       profile: {},
+      dens: { role: "main" },
     };
     for (const key of Object.keys(this.current) as (keyof DenState)[]) {
       this.sent.set(key, JSON.stringify(this.current[key]));
@@ -158,7 +161,10 @@ export class LiveState {
     for (const [key, value] of Object.entries(entries)) {
       if (value !== undefined) Object.assign(source.known, { [key]: value });
     }
-    if (entries.appFiles) this.sortFiles();
+    if (entries.appFiles) {
+      this.sortFiles();
+      this.offerBuilt();
+    }
     // The connection also decides whose word counts on whether a machine is online.
     if (connection || entries.machines) {
       this.set("machines", this.joinMachines());
@@ -182,6 +188,10 @@ export class LiveState {
 
   setNotifications(notifications: NotificationCount): void {
     this.set("notifications", notifications);
+  }
+
+  setDens(dens: Dens): void {
+    this.set("dens", dens);
   }
 
   setProfile(profile: Profile): void {
@@ -245,6 +255,15 @@ export class LiveState {
     return [...this.sources.values()].flatMap(({ driver }) =>
       "changeApp" in driver ? [driver as AppsDriver] : [],
     );
+  }
+
+  machinesDriver(machineId: string): MachinesDriver | undefined {
+    return this.sources
+      .values()
+      .flatMap(({ driver }) =>
+        "changeMachine" in driver ? [driver as MachinesDriver] : [],
+      )
+      .find((driver) => driver.hasMachine(machineId));
   }
 
   updatesDriver(): UpdatesDriver | undefined {
@@ -404,6 +423,16 @@ export class LiveState {
     return joined as DenState[K];
   }
 
+  private offerBuilt(): void {
+    const all = [...this.sources.values()];
+    const built = all.flatMap(({ known }) =>
+      (known.appFiles ?? []).flatMap((one) => one.built ?? []),
+    );
+    for (const { driver } of all) {
+      (driver as Partial<UpdatesDriver>).offerBuilt?.(built);
+    }
+  }
+
   /** Runs once per report, because every app and every new version looks something up here. */
   private sortFiles(): void {
     this.appFiles = new Map();
@@ -484,6 +513,11 @@ export class LiveState {
     return isKnown || isSaved ? undefined : changes;
   }
 
+  isHomeDen({ id }: Pick<App, "id">): boolean {
+    const { dens } = this.current;
+    return dens.role === "main" && dens.home?.appId === id;
+  }
+
   /**
    * The versions that change a file of this app. What one says about itself doesn't count: it belongs to
    * an app only because of its files, and it can be accepted only if it changes nothing else.
@@ -505,7 +539,9 @@ export class LiveState {
       }
       const problem = owned.some((apps) => apps.size > 1 || !apps.has(app.id))
         ? "It changes more than this app, so it can't be accepted here."
-        : update.problem;
+        : this.isHomeDen(app)
+          ? "The home den gets each version from the main den, once that works."
+          : update.problem;
       if (problem === update.problem) return [update];
       return [{ ...update, problem, waiting: undefined }];
     });

@@ -36,6 +36,11 @@ import {
   sampleSnapshots,
   sampleUps,
 } from "./folders.ts";
+import {
+  machineFile,
+  samplePasswords,
+  sampleSettings,
+} from "./machine-settings.ts";
 
 /** Everything that the pretend homelab holds. The drivers change it in place. */
 export type Homelab = {
@@ -59,6 +64,8 @@ export type Homelab = {
   undeployed: Map<string, Undeployed>;
   /** What Git has, by the id of the app and then by the name of the file. */
   files: Map<string, Map<string, string>>;
+  /** The settings and secrets of the machines themselves in Git, by the name of the file. */
+  machineFiles: Map<string, string>;
   /** How often each app was started from its files. That stands for the commit that it runs. */
   starts: Map<string, number>;
 };
@@ -93,7 +100,8 @@ export function buildHomelab(kind: SampleKind): Homelab {
     return {
       machines: machines()
         .filter(({ id }) => id === home)
-        .map(({ ups: _, ...machine }) => machine),
+        // Without GitHub, nothing about it can change.
+        .map(({ ups: _, dns: __, canChange: ___, ...machine }) => machine),
       systems: new Map([[home, homeSystem()]]),
       apps: [],
       bookmarks: [],
@@ -111,6 +119,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
       proposals: [],
       undeployed: new Map(),
       files: new Map(),
+      machineFiles: new Map(),
       starts: new Map(),
     };
   }
@@ -181,6 +190,10 @@ export function buildHomelab(kind: SampleKind): Homelab {
     proposals: proposals(),
     undeployed: new Map([[nextcloud, memoryChange(files)]]),
     files,
+    machineFiles: new Map([
+      [machineFile(home), sampleSettings],
+      samplePasswords(home),
+    ]),
     starts: new Map(),
   };
   return kind === "calm" ? calm(homelab) : homelab;
@@ -281,10 +294,15 @@ function machines(): Machine[] {
       name: "Home server",
       online: true,
       capabilities: ["apps", "storage", "vms"],
+      canChange: true,
       cpuUse: 0.18,
       memory: { usedBytes: 21 * GiB, totalBytes: 32 * GiB },
       startedAt: ago(41 * day),
       ups: sampleUps(),
+      dns: {
+        ...{ appId: `${home}/pi-hole`, name: "Pi-hole", answers: true },
+        ...{ names: 14, missing: [], blocks: true },
+      },
     },
     {
       id: cloud,
@@ -679,6 +697,12 @@ function apps(): App[] {
     app(home, "Stirling PDF", "Files", "Splits, joins and signs documents", {
       "stirling-pdf": "stirlingtools/stirling-pdf:2.1.4",
     }),
+    app(home, "Pi-hole", "Network", "Blocks ads, and knows your apps", {
+      pihole: "pihole/pihole:2026.12.0",
+    }),
+    app(home, "Authelia", "Network", "One login in front of other apps", {
+      authelia: "authelia/authelia:4.39.28",
+    }),
     app(
       cloud,
       "Vaultwarden",
@@ -739,6 +763,15 @@ function apps(): App[] {
     app(garage, "Duplicati", "Files", "Backs up every computer", {
       duplicati: "duplicati/duplicati:2.2.0.1",
     }),
+    app(
+      home,
+      "Home den",
+      "System",
+      "Works at home while the main den is away",
+      {
+        "home-den": "ghcr.io/example/snakeden:1.0.0",
+      },
+    ),
   ];
 }
 
@@ -866,6 +899,11 @@ function mediaApp(): App {
   };
 }
 
+const sampleStates = (): Vm["states"] =>
+  [ago(3 * day), ago(20 * day)].map((at) => ({
+    ...{ id: at.replace(/[-:]|\.\d+/g, ""), at },
+  }));
+
 function vms(): Vm[] {
   const vm = (
     name: string,
@@ -882,6 +920,8 @@ function vms(): Vm[] {
     memoryBytes: memory * GiB,
     startsWithMachine,
     actions: [],
+    states: name === "Home Assistant" ? sampleStates() : [],
+    disk: `fast/vms/${name.toLowerCase().replaceAll(" ", "-")}`,
   });
   return [
     vm("Home Assistant", "running", 2, 4, true),
@@ -1011,6 +1051,31 @@ function storageAlerts(): Alert[] {
 
 export const cleanUpProblem = "Workshop server is offline.";
 
+const linkding = {
+  repo: "https://github.com/example/linkding",
+  ref: "newest tag",
+};
+
+/** What the last run of an automation has said. */
+export const sampleLog = (id: string): string[] =>
+  id.endsWith("/build")
+    ? [
+        "#1 [internal] load build definition from Dockerfile",
+        "#2 [1/4] FROM docker.io/library/python:3.13-slim",
+        "#3 [2/4] COPY requirements.txt .",
+        "#4 [3/4] RUN pip install -r requirements.txt",
+        "#4 12.40 Successfully installed django-5.2.8 waitress-3.0.2",
+        "#5 [4/4] COPY . .",
+        "#6 exporting to image",
+        "#6 naming to local/linkding:v1.44.2 done",
+      ]
+    : [
+        "Starting scan for user 1 out of 2 (sam)",
+        "Starting scan for user 2 out of 2 (kim)",
+        "| Folders | Files | Errors | Elapsed time |",
+        "| 412     | 18204 | 0      | 00:00:47     |",
+      ];
+
 function automations(): Automation[] {
   const nextAt = (hours: number) => {
     const next = new Date();
@@ -1049,6 +1114,31 @@ function automations(): Automation[] {
       schedule: "Every day at 04:00",
       nextRunAt: nextAt(4),
       lastRun: { at: ago(7 * hour), succeeded: false, problem: cleanUpProblem },
+    },
+    {
+      ...{ id: `${cloud}/linkding/build`, appId: `${cloud}/linkding` },
+      ...{ name: "Build Linkding in Linkding", shortName: "Build Linkding" },
+      running: false,
+      ...{ canStop: true, hasLog: true },
+      waitsFor: linkding,
+      builds: { ...linkding, newest: "v1.44.2" },
+      lastRun: {
+        ...{ startedAt: ago(2 * day + 4 * minute), at: ago(2 * day) },
+        succeeded: true,
+      },
+    },
+    {
+      ...{ id: `${home}/nextcloud/scan`, appId: `${home}/nextcloud` },
+      name: "Look for new files in Nextcloud",
+      shortName: "Look for new files",
+      running: false,
+      ...{ canStop: true, hasLog: true },
+      schedule: "Every day at 02:00",
+      nextRunAt: nextAt(2),
+      lastRun: {
+        ...{ startedAt: ago(9 * hour + 50_000), at: ago(9 * hour) },
+        succeeded: true,
+      },
     },
     {
       id: "test-restore",

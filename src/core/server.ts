@@ -6,23 +6,37 @@ import { Problem } from "./drivers.ts";
 import {
   accessEnds,
   type Api,
+  BrowserLine,
+  closeLinesOf,
+  logins,
   type Handler,
   eventStream,
   problemResponse,
   readBody,
   sessionEnds,
   textField,
+  withCookies,
 } from "./http.ts";
 import { type CommandKey, isOpenTo, keyIn, type Keys } from "./keys.ts";
+import { loginSecret } from "./login-secret.ts";
 import { logError } from "./log.ts";
 import { clientOf, LoginLimit } from "./login-limit.ts";
+import type { Passkeys } from "./passkeys.ts";
+import { type Attempt, passkeysApi } from "./passkeys-api.ts";
 import { Sessions } from "./session.ts";
 import type { Settings } from "./settings.ts";
 import { type appFromSource, securityHeaders } from "./web-files.ts";
 
-const publicPaths = new Set(["/api/health", "/api/session", "/api/login"]);
+const publicPaths = new Set([
+  ...["/api/health", "/api/session", "/api/login"],
+  ...["/api/login/passkey/begin", "/api/login/passkey"],
+]);
 /** What a computer asks before it has a key. A session opens nothing here. */
-const keyPaths = new Set(["/api/keys/ask", "/api/keys/own", "/api/keys/end"]);
+const keyPaths = new Set([
+  ...["/api/keys/ask", "/api/keys/own", "/api/keys/end"],
+  // The home den proves by itself who it is.
+  ...["/api/home-den/shared", "/api/home-den/alive"],
+]);
 
 /** The routes of the web app itself. */
 export type App = Awaited<ReturnType<typeof appFromSource>>;
@@ -42,11 +56,50 @@ export function serveDen(
   features: Api[],
   app: App,
   door?: MachineDoor,
-  /** For the command line. Without them, only browsers get in. */
-  keys?: Keys,
+  {
+    keys,
+    passkeys,
+    sessions = new Sessions(settings.url, () => loginSecret(settings)),
+    whyClosed = () => undefined,
+  }: {
+    /** For the command line. Without them, only browsers get in. */
+    keys?: Keys;
+    passkeys?: Passkeys;
+    sessions?: Sessions;
+    /** Says why this den doesn't do something, for whoever is logged in. */
+    whyClosed?: (method: string, path: string) => string | undefined;
+  } = {},
 ): Server<undefined> {
-  const sessions = new Sessions(settings);
   const limit = new LoginLimit();
+
+  const attempt: Attempt = (request, server, work) => {
+    if (!sessions.isReady) {
+      throw new Problem(
+        "This home den hasn't heard from the main den yet. Try again when the main den answers.",
+        503,
+      );
+    }
+    const client = clientOf(
+      server.requestIP(request)?.address,
+      request.headers.get("x-forwarded-for"),
+    );
+    const wait = Math.ceil(limit.waitMs(client) / 1000);
+    if (wait > 0) {
+      return problemResponse(
+        `Too many wrong tries. Try again in ${wait} ${wait === 1 ? "second" : "seconds"}.`,
+        429,
+        { "Retry-After": String(wait) },
+      );
+    }
+    try {
+      work();
+    } catch (error) {
+      if (error instanceof Problem) limit.failed(client);
+      throw error;
+    }
+    limit.succeeded(client);
+    return undefined;
+  };
 
   const core: Api = {
     "/api/health": { GET: () => Response.json({ ok: true }) },
@@ -55,36 +108,26 @@ export function serveDen(
     },
     "/api/login": {
       async POST(request, server) {
-        const client = clientOf(
-          server.requestIP(request)?.address,
-          request.headers.get("x-forwarded-for"),
-        );
         const password = textField(await readBody(request), "password");
-        const wait = Math.ceil(limit.waitMs(client) / 1000);
-        if (wait > 0) {
-          return problemResponse(
-            `Too many wrong passwords. Try again in ${wait} ${wait === 1 ? "second" : "seconds"}.`,
-            429,
-            { "Retry-After": String(wait) },
-          );
-        }
-        if (!sessions.passwordIsRight(password)) {
-          limit.failed(client);
+        const refused = attempt(request, server, () => {
+          if (sessions.passwordIsRight(password)) return;
           throw new Problem("That password isn't right. Try again.", 401);
-        }
-        limit.succeeded(client);
-        return Response.json(
-          { loggedIn: true },
-          { headers: { "Set-Cookie": sessions.create() } },
+        });
+        if (refused) return refused;
+        return withCookies(
+          Response.json({ loggedIn: true }),
+          sessions.create(),
         );
       },
     },
     "/api/logout": {
-      POST: () =>
-        Response.json(
-          { loggedIn: false },
-          { headers: { "Set-Cookie": sessions.clear() } },
-        ),
+      POST(request) {
+        closeLinesOf(request);
+        return withCookies(
+          Response.json({ loggedIn: false }),
+          sessions.clear(),
+        );
+      },
     },
     "/api/events": {
       GET: (request) =>
@@ -93,7 +136,8 @@ export function serveDen(
         ),
     },
   };
-  const apis: Api = Object.assign({}, core, ...features);
+  const login = passkeys && passkeysApi(passkeys, sessions, attempt);
+  const apis: Api = Object.assign({}, core, login, ...features);
 
   async function answer(
     request: Request,
@@ -137,8 +181,11 @@ export function serveDen(
     }
 
     const session = sessions.read(request);
-    if (session) sessionEnds.set(request, session.expiresAt);
-    else if (!publicPaths.has(pathname) && !keyPaths.has(pathname)) {
+    if (session) {
+      sessionEnds.set(request, session.expiresAt);
+      logins.set(request, session.loggedInAt);
+      accessEnds.set(request, sessions.endOf(session));
+    } else if (!publicPaths.has(pathname) && !keyPaths.has(pathname)) {
       return problemResponse("Log in to continue.", 401);
     }
 
@@ -146,11 +193,13 @@ export function serveDen(
     // Every open page has this stream, and it answers at once. A slow answer could arrive after a
     // log-out and bring the cookie back.
     if (session?.renewal && pathname === "/api/events") {
-      response.headers.append("Set-Cookie", session.renewal);
+      withCookies(response, session.renewal);
     }
     return response;
 
     async function reply(): Promise<Response> {
+      const problem = whyClosed(method, pathname!);
+      if (problem) return problemResponse(problem, 409);
       const handler = Object.hasOwn(apis, pathname!)
         ? apis[pathname as keyof Api]?.[method]
         : undefined;
@@ -186,6 +235,8 @@ export function serveDen(
             );
           }
         }
+        // Such as a line that stays open.
+        if (!response) return response;
         response.headers.set("Cache-Control", "no-store");
         for (const [name, value] of Object.entries(securityHeaders)) {
           response.headers.set(name, value);
@@ -195,8 +246,35 @@ export function serveDen(
       ...door?.routes,
       ...app,
     },
-    websocket: door?.websocket ?? { message: (socket) => socket.close() },
+    websocket: forBoth(door?.websocket),
   });
+}
+
+/** The server has one handler for all lines: those of machines, and those of browsers. */
+function forBoth(
+  door: Partial<MachineDoor["websocket"]> = {},
+): MachineDoor["websocket"] {
+  const lineOf = ({ data }: { data: unknown }) =>
+    data instanceof BrowserLine ? data : undefined;
+  return {
+    ...door,
+    open(socket) {
+      const line = lineOf(socket);
+      if (line) line.open(socket);
+      else door.open?.(socket);
+    },
+    message(socket, message) {
+      const line = lineOf(socket);
+      if (line) line.message(message);
+      else if (door.message) door.message(socket, message);
+      else socket.close();
+    },
+    close(socket, code, reason) {
+      const line = lineOf(socket);
+      if (line) line.closed();
+      else door.close?.(socket, code, reason);
+    },
+  };
 }
 
 function notOpen({ rights }: CommandKey, method: string, path: string) {

@@ -1,7 +1,10 @@
 import { existsSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
+import { readImage } from "../../config/image.ts";
+import { isLocalImage } from "../../config/source.ts";
 import type { Docker } from "../docker/types.ts";
 import type { Step } from "../system.ts";
+import type { Builds } from "./builds.ts";
 import type { ConfigRepo } from "./config-repo.ts";
 import { isRunning, isStoppedByHand } from "./health.ts";
 import type { Layout } from "./layout.ts";
@@ -19,6 +22,8 @@ export type Outcome = {
   step?: string;
   message?: string;
   snapshot?: string;
+  /** Somebody has ended it early. */
+  stopped?: true;
 };
 
 export type ChangesOptions = {
@@ -29,6 +34,7 @@ export type ChangesOptions = {
   volumes: Volumes;
   snapshots: Snapshots;
   runner: Runner;
+  builds: Builds;
   keep: { count: number; days: number };
   /** Called between the parts of a change. */
   atPoint: (name: string) => Promise<void>;
@@ -129,10 +135,12 @@ export class Changes {
     }
     await volumes.sync(layout.root);
     await this.tidy(app, undefined);
+    await this.forgetBuilds(app);
     return {
       state: {
         ...{ change: undefined, deployed: undefined, stopped: undefined },
         ...{ down: undefined, data: undefined },
+        ...{ built: undefined, seen: undefined, failedBuilds: undefined },
       },
       ...(keepDataIn && { message: `Its data is in ${keepDataIn} now.` }),
     };
@@ -295,19 +303,71 @@ export class Changes {
     };
   }
 
+  /** Keeps the last two of each build, and what the app runs or can go back to. */
+  async pruneBuilds(app: string): Promise<void> {
+    const { docker, states, snapshots } = this.options;
+    try {
+      const { deployed, built = [], images } = states.read(app);
+      const versions = [
+        ...(deployed ? [deployed] : []),
+        ...snapshots.list(app).flatMap(({ version }) => version ?? []),
+      ];
+      const needed = new Set([
+        ...built.map(({ image, tag }) => `${image}:${tag}`),
+        ...[...images, ...versions.flatMap(imagesOf)],
+      ]);
+      const names = [
+        ...built.map(({ image }) => image),
+        ...versions.flatMap(({ builds = [] }) => builds.map((b) => b.image)),
+        ...images.filter(isLocalImage).map((one) => readImage(one).name),
+      ];
+      for (const name of new Set(names)) {
+        for (const tag of await docker.versionsOf(name)) {
+          const image = `${name}:${tag}`;
+          if (!needed.has(image)) await docker.removeImage(image);
+        }
+      }
+    } catch (error) {
+      console.error(`Couldn't remove old builds of ${app}:`, error);
+    }
+  }
+
+  private async forgetBuilds(app: string): Promise<void> {
+    const { docker, states, builds } = this.options;
+    try {
+      const { deployed, built = [] } = states.read(app);
+      const names = [...built, ...(deployed?.builds ?? [])];
+      for (const image of new Set(names.map((one) => one.image))) {
+        for (const tag of await docker.versionsOf(image)) {
+          await docker.removeImage(`${image}:${tag}`);
+        }
+      }
+      await builds.forget(app);
+    } catch (error) {
+      console.error(`Couldn't remove what was built for ${app}:`, error);
+    }
+  }
+
   /** Removes what nobody needs any more. When that fails, the change has still worked. */
   private async tidy(app: string, version: Version | undefined): Promise<void> {
     const { docker, repo, states, snapshots, keep } = this.options;
     try {
       // First what frees space.
       await snapshots.prune(app, keep);
-      const [before] = snapshots.list(app);
-      const own = [version, before?.version].flatMap(imagesOf);
+      const earlier = snapshots.list(app).map((one) => one.version);
+      // A registry still has the ones of older snapshots. What was built here is only here.
+      const own = [
+        ...[version, earlier[0]].flatMap(imagesOf),
+        ...earlier.flatMap(imagesOf).filter(isLocalImage),
+      ];
       const others = states
         .names()
         .filter((name) => name !== app)
         .flatMap((name) => states.read(name).images);
-      const needed = new Set([...own, ...others]);
+      const built = (states.read(app).built ?? []).map(
+        ({ image, tag }) => `${image}:${tag}`,
+      );
+      const needed = new Set([...own, ...others, ...(version ? built : [])]);
       for (const image of states.read(app).images) {
         if (!needed.has(image)) await docker.removeImage(image);
       }

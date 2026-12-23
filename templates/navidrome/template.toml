@@ -1,6 +1,7 @@
 website = "https://www.navidrome.org"
 service = "navidrome"
 port = 4533
+login_hint = "Music apps on phones can't get past another login."
 first_step = "Open Navidrome and create your account. The first one becomes the administrator."
 open_until_then = true
 

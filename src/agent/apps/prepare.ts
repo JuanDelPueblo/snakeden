@@ -14,6 +14,7 @@ import type {
 } from "../docker/types.ts";
 import type { Step } from "../system.ts";
 import { checkConflicts, checkProject } from "./check-project.ts";
+import type { Builds } from "./builds.ts";
 import type { ConfigRepo } from "./config-repo.ts";
 import { type AppPaths, envFile, type Layout } from "./layout.ts";
 import type { Traefik } from "./health.ts";
@@ -33,6 +34,7 @@ export type PrepareOptions = {
   /** What every Compose file can use, besides the folders of the app. */
   variables: Record<string, string>;
   leastFreeBytes: number;
+  builds: Builds;
 };
 
 /** Reads what the files of an app say, at a commit. */
@@ -49,21 +51,44 @@ export async function readPlan(
   });
 }
 
+type SignInOptions = Pick<PrepareOptions, "repo" | "machine" | "registries">;
+
 /** Signs in to the registries of some images, with the passwords that Git has at a commit. */
 export async function signIn(
-  {
-    repo,
-    machine,
-    registries,
-  }: Pick<PrepareOptions, "repo" | "machine" | "registries">,
+  options: SignInOptions,
   images: string[],
   commit: string,
 ): Promise<void> {
+  const { registries, secrets } = await registriesAt(options, commit);
+  await options.registries.signIn(images, registries, secrets);
+}
+
+/** The sign-ins that a build may use, and no others. */
+export async function signInsFor(
+  options: SignInOptions,
+  hosts: string[],
+): Promise<Record<string, { auth: string }>> {
+  if (hosts.length === 0) return {};
+  const commit = await options.repo.head();
+  const { registries, secrets } = commit
+    ? await registriesAt(options, commit)
+    : { registries: [], secrets: undefined };
+  const wanted = hosts.map((host) => {
+    const found = registries.find((one) => one.host === host);
+    if (found) return found;
+    throw new AppProblem(
+      `The build needs the registry ${host}, but machine.toml has no [[registry]] for it.`,
+    );
+  });
+  return await options.registries.authsOf(wanted, secrets);
+}
+
+async function registriesAt({ repo, machine }: SignInOptions, commit: string) {
   const text = await repo.text(commit, `${machine}/${machineFile}`);
   // Mistakes in other parts of the file don't matter here.
-  const settings = readMachine(text ?? "", () => {});
+  const { registries } = readMachine(text ?? "", () => {});
   const secrets = await repo.text(commit, `${machine}/${secretsFile}`);
-  await registries.signIn(images, settings.registries, secrets);
+  return { registries, secrets };
 }
 
 /**
@@ -95,8 +120,11 @@ export async function prepare(
   const resolved = await docker.resolve(project);
   checkProject(resolved, layout, paths, plan.folders);
   checkConflicts(resolved, await docker.names());
-  step("Downloading images");
   const references = resolved.services.flatMap(({ image }) => image ?? []);
+  await options.builds.ensure(app, plan.builds, references, {
+    ...{ secrets: paths.nextSecrets, step },
+  });
+  step("Downloading images");
   await signIn(options, references, commit);
   await docker.pull(project);
   const images = await imagesOf(docker, resolved);
@@ -115,6 +143,7 @@ export async function prepare(
       uses: usesOf(folder, paths, resolved, images),
     })),
     ...(plan.owner && { owner: plan.owner }),
+    ...(plan.builds.length > 0 && { builds: plan.builds }),
     isTraefik: resolved.services.some(({ ports }) =>
       ports.some(({ port }) => port === options.traefik.port),
     ),

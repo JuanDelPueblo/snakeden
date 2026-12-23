@@ -30,7 +30,7 @@ export function messagesDriver(
 const backup = (night: number) =>
   message("backups", `night-${night}`, night * 24 - 19, {
     title: "✅ Photos are backed up",
-    text: `${(night * 7) % 40} new files, 1.${night % 10} GB.`,
+    text: `${3 + ((night * 7) % 40)} new files, 1.${night % 10} GB.`,
     silent: true,
     links: [{ label: "Open report", url: "https://example.com/report" }],
   });

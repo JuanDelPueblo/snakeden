@@ -66,6 +66,7 @@ export function BrowsePage({
   ) {
     confirm({
       title: `Restore ${name}?`,
+      description: "It goes next to where it was, under another name.",
       action: kind === "folder" ? "Restore folder" : "Restore file",
       run: () => send("/api/backups/restore-files", { target, backup, path }),
     });

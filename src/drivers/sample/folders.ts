@@ -105,7 +105,7 @@ export const machineChanges = (): ConfigChange[] => [
       kind: "machine",
       title: "Keep earlier states of fast/home",
     },
-    details: ["Every day at 03:00. The newest 14 stay."],
+    details: ["Every day at 03:00. The last 14 stay."],
   },
   {
     ...{ id: "look 2", kind: "machine", title: "Change the VM linux-test" },

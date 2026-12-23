@@ -22,6 +22,11 @@ const paths = [
   "/storage/backups/restore?machine=home-server&item=app:immich",
   "/storage/backups/restore?machine=home-server&item=app:immich&target=home-server%2FGoogle+Drive&backup=12a0c0ffee",
   "/vms",
+  "/vms/add",
+  "/vms/home-server/home-assistant/settings",
+  "/vms/home-server/home-assistant/console",
+  "/storage/shares/add?machine=home-server",
+  "/storage/shares/change?share=home-server%2Fshare+Photos",
   "/vms/home-server/home-assistant",
   "/machines",
   "/machines/home-server",
@@ -103,6 +108,9 @@ for (const theme of ["light", "dark"] as const) {
       await check(page, "logs");
 
       await page.goto("/install/immich");
+      await page
+        .getByRole("combobox", { name: "Who can open it" })
+        .selectOption("Everyone");
       await page.getByRole("button", { name: "Review install" }).click();
       const file = page.getByRole("button", { name: "compose.yaml" });
       await file.click();

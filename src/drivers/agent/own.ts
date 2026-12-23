@@ -28,7 +28,7 @@ export function describeOwn(
       })),
       ...exports.map((one) => ({
         ...{ id: idOf(`export ${exportId(one)}`), machineId, path: one.path },
-        ...{ clients: [one.client], isWritable: true },
+        ...{ clients: [one.client], isWritable: !one.isReadOnly },
         ...(one.problem && { problem: one.problem }),
       })),
     ],
@@ -61,7 +61,17 @@ export const vmIdOf = (machineId: string, { name }: Pick<ReportedVm, "name">) =>
   `${machineId}/${name}`;
 
 function describeVm(machineId: string, vm: ReportedVm): Vm {
-  const { name, state, cpus, memory, autostart, problem } = vm;
+  const {
+    name,
+    state,
+    cpus,
+    memory,
+    autostart,
+    problem,
+    address,
+    states,
+    disk,
+  } = vm;
   const why =
     problem ??
     (state === "missing"
@@ -74,17 +84,24 @@ function describeVm(machineId: string, vm: ReportedVm): Vm {
     state: vmStates[state],
     memoryBytes: memory * 2 ** 20,
     startsWithMachine: autostart,
+    ...(address && { address }),
+    ...{ ...(states && { states }), ...(disk && { disk }) },
     actions: vmActions[state],
     ...(why && { problem: why }),
   };
 }
 
 /** What only the page of the machine shows. */
-export function describeSelf({
-  ups,
-  failed,
-}: OwnState): Pick<Machine, "ups" | "failedChanges"> {
-  return { ups, failedChanges: failed };
+export function describeSelf(
+  machineId: string,
+  { ups, failed, dns }: OwnState,
+): Pick<Machine, "ups" | "failedChanges" | "dns"> {
+  if (!dns) return { ups, failedChanges: failed, dns };
+  const { app, ...rest } = dns;
+  return {
+    ...{ ups, failedChanges: failed },
+    dns: { ...rest, appId: `${machineId}/${app}` },
+  };
 }
 
 /** Pools that machine.toml names and the machine doesn't have. Nothing else would show that they're gone. */

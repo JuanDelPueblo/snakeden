@@ -61,6 +61,7 @@ class LastingDocker extends FakeDocker {
   }
 
   override async down(project: string): Promise<void> {
+    while (existsSync(inFolder("down-waits"))) await Bun.sleep(10);
     await super.down(project);
     this.save();
     // Docker waits until the program has ended, and only then may somebody copy its data.
@@ -89,11 +90,17 @@ class TestStore extends Store {
 
 /** Finds GitHub elsewhere, for the repo that the den or setup has named. */
 const gitAt = process.env.GIT_AT;
+/** The same for the projects whose images are built here. Each one is a folder. */
+const projectsAt = process.env.PROJECTS_AT;
+const isMoved = gitAt !== undefined || projectsAt !== undefined;
 const runGit: Run = (command, options = {}) => {
-  const move = (text: string) => text.replaceAll("https://github.com", gitAt!);
+  const move = (text: string) =>
+    text
+      .replaceAll("https://github.com", gitAt ?? "https://github.com")
+      .replaceAll("https://git.example.com", projectsAt ?? "/nowhere");
   const environment = Object.entries({
     ...options.environment,
-    GIT_ALLOW_PROTOCOL: "http",
+    GIT_ALLOW_PROTOCOL: "http:file",
   }).map(([name, value]) => [name, move(value)]);
   return run(command[0] === "git" ? command.map(move) : command, {
     ...options,
@@ -124,7 +131,7 @@ const options: Partial<EngineOptions> =
         run: async (command, options) =>
           command[0] === "sync"
             ? { code: 0, out: "", error: "" }
-            : await (gitAt ? runGit : run)(command, options),
+            : await (isMoved ? runGit : run)(command, options),
         firewall: { open: async () => {} },
         // Nothing listens there.
         traefik: { host: "127.0.0.1", port: 9 },
@@ -176,7 +183,8 @@ const bootIdPath = "/proc/sys/kernel/random/boot_id";
 const { starts } = system.state;
 const bootId =
   starts === 1
-    ? readFileSync(bootIdPath, "utf8").trim()
+    ? // Several machines can be on one computer in a test.
+      (process.env.BOOT_ID ?? readFileSync(bootIdPath, "utf8").trim())
     : `aaaaaaaa-0000-4000-8000-${String(starts).padStart(12, "0")}`;
 const jobsHere = new Set<string>();
 /** What a job of the system needs. */
@@ -200,6 +208,7 @@ await runAgent(
       replaceProgram: async () => {},
       leave: async () => {},
     },
+    docker: options.docker ?? { containers: async () => [] },
     runner: {
       // The real one starts a process of its own.
       async start(id) {
@@ -219,7 +228,7 @@ await runAgent(
     architecture: "x64",
     makeEngine: (machine) => (repo) =>
       createAppEngine({
-        ...(gitAt && { run: runGit }),
+        ...(isMoved && { run: runGit }),
         ...{ machine, repo: gitAt ? repo : { url: repoUrl }, root: folder },
         ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, ...options },
       }),
@@ -231,6 +240,12 @@ await runAgent(
     makeSettings: (readConfig) => {
       const settings = home.settings({
         ...{ readConfig, roundMs: 200, now: () => new Date() },
+        // The real one is a whole system from the internet.
+        async getImage({ name }, _, step) {
+          step(`Downloading ${name}`);
+          writeFileSync(inFolder("image.qcow2"), name);
+          return inFolder("image.qcow2");
+        },
       });
       const held = async () => {
         while (existsSync(inFolder("machine-waits"))) await Bun.sleep(10);
@@ -248,12 +263,33 @@ await runAgent(
       };
     },
     ...{ run, folder, runtimeFolder: inFolder("run") },
+    incusSocket: home.paths.incus,
     changed: (address) =>
       writeFileSync(inFolder("connected"), address === undefined ? "" : "yes"),
     timing: {
-      connection: { firstWaitMs: 50, longestWaitMs: 100 },
-      apps: { tellMs: 20 },
+      connection: { firstWaitMs: 50, longestWaitMs: 100, refusedMs: 300 },
+      apps: { tellMs: 20, ...(projectsAt && { watchMs: 200 }) },
       ...{ usageMs: 200, disksMs: 50, holdMs: 100 },
+      dns: {
+        ...{
+          everyMs: 100,
+          patienceMs: 300,
+          settleMs: 0,
+          nameServers: () => [],
+        },
+        // Pi-hole that knows only what the agent has written for it.
+        async resolve(_, name) {
+          const file = inFolder("apps/pihole/hosts/snakeden.list");
+          if (existsSync(inFolder("dns-is-silent"))) return undefined;
+          if (!existsSync(file)) return [];
+          return readFileSync(file, "utf8")
+            .split("\n")
+            .flatMap((line) => {
+              const [address = "", one] = line.split(" ");
+              return one === name ? [address] : [];
+            });
+        },
+      },
     },
   },
   stopping.signal,

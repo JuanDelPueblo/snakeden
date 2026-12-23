@@ -25,7 +25,7 @@ test("the newer of a run from here and any other run counts", () => {
   const worked = { ...backup, lastRun: { at: at(3), succeeded: true } };
   // The other system couldn't be reached, so it doesn't know about this run.
   expect(lastResult(worked, [run("failed", at(4), "No answer.")])).toEqual({
-    at: at(4),
+    ...{ at: at(4), startedAt: at(1) },
     succeeded: false,
     problem: "No answer.",
   });
@@ -34,4 +34,6 @@ test("the newer of a run from here and any other run counts", () => {
   );
   expect(lastResult(worked, [run("interrupted")])).toEqual(worked.lastRun);
   expect(lastResult(backup, [])).toBeUndefined();
+  // Nobody needs to look at what somebody has ended on purpose.
+  expect(lastResult(backup, [run("stopped", at(4))])?.stopped).toBeTrue();
 });

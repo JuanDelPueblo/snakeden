@@ -34,7 +34,7 @@ test("an app goes back to an earlier state, and that can be undone too", async (
   await expect(goBack).toHaveCount(3, { timeout: 15_000 });
   await expect(page.getByText("before going back")).toBeVisible();
   await expect(
-    page.getByText("Took back the last changes").first(),
+    page.getByText("Went back to an earlier state").first(),
   ).toBeVisible();
 });
 

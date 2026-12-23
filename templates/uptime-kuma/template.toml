@@ -1,5 +1,6 @@
 website = "https://uptimekuma.org"
 service = "uptime-kuma"
 port = 3001
+login_hint = "Status pages for others and monitors that report to Uptime Kuma can't get past another login."
 first_step = "Open Uptime Kuma and create your account."
 open_until_then = true

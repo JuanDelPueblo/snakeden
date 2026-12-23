@@ -48,7 +48,28 @@ export interface MachineCare {
    * change on it ends.
    */
   expel(id: string): void;
+
+  /** The machine that this den runs on, once that has said so. */
+  ownMachine(): string | undefined;
+  /** What the home den needs to know these machines too. */
+  trusted(): TrustedMachine[];
+  /** Tells every machine whom else it may trust, or nobody. `uses` leaves machines out. */
+  trustHome(
+    den: { url: string; denKey: string } | undefined,
+    uses: (id: string) => boolean,
+  ): void;
+  /** Calls back for each machine that is taken off the list, however that happens. */
+  whenRemoved(listener: (id: string) => void): void;
+  /** For a home den: from now on, its machines are these. */
+  follow(machines: TrustedMachine[]): void;
 }
+
+export type TrustedMachine = {
+  id: string;
+  name: string;
+  /** The public half of the key of its agent. */
+  agentKey: string;
+};
 
 /** Whether a restart of its machine stops this app. The question before it and the den count the same. */
 export const isUp = ({ state }: Pick<App, "state">) =>

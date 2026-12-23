@@ -13,7 +13,6 @@ export function fitOwnState(state: OwnState): OwnState {
     shares: sound("shares", state.shares.map(withShortProblem), 200),
     exports: sound("exports", state.exports.map(withShortProblem), 200),
     snapshots: sound("snapshots", state.snapshots.map(withShortProblem), 200),
-    vms: sound("vms", state.vms.map(withShortProblem), 100),
     news: sound("news", state.news, 100),
   };
   for (const count of detailCounts) {
@@ -30,6 +29,14 @@ export function fitOwnState(state: OwnState): OwnState {
         },
       }),
       ...lists,
+      vms: sound(
+        "vms",
+        state.vms.map((vm) => ({
+          ...withShortProblem(vm),
+          ...(vm.states && { states: vm.states.slice(0, Math.max(count, 5)) }),
+        })),
+        100,
+      ),
       ups: fitUps(state.ups),
     });
     if (count === 0 || sizeOf(fitting) <= largestState) return fitting;

@@ -40,7 +40,7 @@ An app is called like its folder in the [config repo](config-repo.md).
 | `snakeden logs <app> --failed`     | Shows what the last version said that was taken back                                     |
 | `snakeden logs <app> --job <job>`  | Shows what an automation said the last time                                              |
 | `snakeden jobs`                    | Lists the automations, with their last and their next run                                |
-| `snakeden run <app> <job>`         | Runs an automation now, and waits for its end                                            |
+| `snakeden run <app> <job>`         | Runs an automation now, and waits for its end. With `--stop`, it ends the run of now.    |
 | `snakeden compose <app> <command>` | Runs Docker Compose with the files, secrets and variables of an app                      |
 
 A change shows its steps. `Ctrl+C` leaves the command, but the change goes on. `snakeden status` shows whether it still runs.
@@ -82,6 +82,7 @@ SnakeDen doesn't know about changes that you make with it. The next update or re
 | `snakeden vm start <vm>`        | Starts a VM. `stop` shuts it down, and `restart` does both.                                                                             |
 | `snakeden join <address> <key>` | Joins a den, with the key from "Add machine". `--key` asks for the [key for secrets](#the-key-for-secrets) that the machine had before. |
 | `snakeden address <address>`    | Uses another address of the same den                                                                                                    |
+| `snakeden dens`                 | Lists the dens that the machine trusts, and whether each is connected                                                                   |
 | `snakeden repo`                 | Shows the address of the config repo                                                                                                    |
 | `snakeden repo <address>`       | Uses another config repo. [Machines](machines.md#the-config-repo-of-a-machine) explains why only this command can do that.              |
 | `snakeden key`                  | Shows the public key for secrets, which belongs into `.sops.yaml`                                                                       |
@@ -149,6 +150,8 @@ The key is in `~/.config/snakeden/logins.json`, which only your user can read. `
 
 To get another right, log in again. The new key takes the place of the old one. A computer can be logged in to several dens. The last one counts, and `--den den.example.com` chooses another.
 
+If you have a [home den](home-den.md), the program learns its address from the main den. When the main den doesn't answer within five seconds, the program asks the home den and says so. The same key works there.
+
 A code works for 10 minutes. `--name` gives the computer another name than its own.
 
 ### Commands
@@ -161,7 +164,7 @@ An app is called `<machine>/<app>`, like in the address of its page. When only o
 | `snakeden machines`                  | Lists the machines                                                                                                |
 | `snakeden apps [machine]`            | Lists the apps                                                                                                    |
 | `snakeden logs <app> [part]`         | Shows the last 200 lines. `-n 1000` shows more, and `-f` waits for new ones.                                      |
-| `snakeden jobs`                      | Lists the automations                                                                                             |
+| `snakeden jobs [automation]`         | Lists the automations, or shows the log of the last run of one                                                    |
 | `snakeden vms [machine]`             | Lists the VMs                                                                                                     |
 | `snakeden backups [machine]`         | Shows how the backups are, and what has none                                                                      |
 | `snakeden backups <app>`             | Lists the backups of an app                                                                                       |
@@ -171,7 +174,7 @@ An app is called `<machine>/<app>`, like in the address of its page. When only o
 | `snakeden update <app>`              | Installs the new version of an app                                                                                |
 | `snakeden undo <app>`                | Lists the earlier states of an app                                                                                |
 | `snakeden undo <app> <id>`           | Goes back to one of them. Asks first.                                                                             |
-| `snakeden run <automation>`          | Runs an automation now, and waits for its end                                                                     |
+| `snakeden run <automation>`          | Runs an automation now, and waits for its end. With `--stop`, it ends the run of now.                             |
 | `snakeden vm start <vm>`             | Starts a VM. `stop` shuts it down, and `restart` does both.                                                       |
 | `snakeden backup <machine>`          | Backs up a machine now. With several places, name one, for example `"home-server/Google Drive"`.                  |
 | `snakeden restore <app> <id>`        | Gives an app the data of a backup. Asks first. `--then` and `--anyway` are the same as on a machine.              |
@@ -214,7 +217,7 @@ snakeden activity --failed --json | jq -r '.[] | "\(.title): \(.problem)"'
 | `machines`                                                                                                    | A list of `{ id, name, state, offlineSince?, startedAt?, system?, apps, updateAvailable, restartNeeded, cpuUse?, memory? }`. `state` is `online`, `offline` or `unknown`, `cpuUse` goes from 0 to 1, and `memory` is `{ usedBytes, totalBytes }`.                                                                  |
 | `apps`                                                                                                        | A list of `{ id, name, machine, state, busy, services, updateAvailable, updates, updatesItself, memoryBytes?, dataBytes?, problem? }`. `state` is `running`, `starting`, `stopped`, `partial`, `unhealthy` or `unknown`. Each service is `{ name, image, state }`, and each update `{ changes, major, problem? }`. |
 | `logs`                                                                                                        | Lines of `{ at?, service, stream, text }`                                                                                                                                                                                                                                                                          |
-| `jobs`                                                                                                        | A list of `{ id, name, running, schedule?, nextRunAt?, lastRun? }`. `lastRun` is `{ at, succeeded, problem? }`.                                                                                                                                                                                                    |
+| `jobs`                                                                                                        | A list of `{ id, name, app?, running, schedule?, nextRunAt?, waitsFor?, built?, lastRun? }`. `waitsFor` is `{ repo, ref }`, `built` the version that a build has made last, and `lastRun` is `{ at, startedAt?, succeeded, stopped?, problem? }`. With an automation, it is a list of the lines of its log.        |
 | `vms`                                                                                                         | A list of `{ id, name, machine, state, cpus, memoryBytes, startsWithMachine, problem? }`                                                                                                                                                                                                                           |
 | `backups`                                                                                                     | A list of `{ machine, targets, without }`. Each target is `{ id, name, kind, busy, goodAt?, nextAt?, bytes?, problems }`, and `without` names what has no backup.                                                                                                                                                  |
 | `backups <app>`, `restore <app>`                                                                              | A list of `{ id, target, at, bytes?, incomplete }`                                                                                                                                                                                                                                                                 |

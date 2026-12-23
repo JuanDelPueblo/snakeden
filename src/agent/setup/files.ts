@@ -304,6 +304,12 @@ const renovate = `${JSON.stringify(
         allowedVersions: "/^0\\.1\\.\\d+$/",
       },
       {
+        description:
+          "Images that a machine builds itself. SnakeDen proposes their new versions.",
+        matchPackageNames: ["local/**"],
+        enabled: false,
+      },
+      {
         description: "Actions and the checks, together.",
         matchManagers: ["github-actions", "custom.regex"],
         groupName: "workflows",

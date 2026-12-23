@@ -117,7 +117,7 @@ function GroupName({ id, children }: { id: string; children: ReactNode }) {
   return (
     <h2
       id={id}
-      className="truncate px-1.5 pt-1 pb-1.5 text-sm font-semibold [grid-column:1/-1] @2xl:px-2.5"
+      className="truncate pt-1 pb-1.5 pl-1.5 text-sm font-semibold [grid-column:1/-1] @2xl:px-2.5"
     >
       {children}
     </h2>

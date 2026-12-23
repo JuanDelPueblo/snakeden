@@ -11,7 +11,7 @@ import type { Unfinished } from "../../../core/operations.ts";
 import type { Operation } from "../../../core/types.ts";
 import { checkFinished, type Planned, type Surroundings } from "./plan.ts";
 import type { AnswerMistake } from "./shared.ts";
-import type { Template } from "./template.ts";
+import type { Secret, Template } from "./template.ts";
 
 /** Large images on a slow connection take a while. */
 const timeoutMs = 60 * 60_000;
@@ -48,6 +48,16 @@ export function makePassword(length: number): string {
     }
   }
   return text;
+}
+
+/** What gets encrypted for the machine. */
+export async function finalValue({
+  value,
+  length,
+  hash,
+}: Secret): Promise<string> {
+  const plain = value ?? makePassword(length);
+  return hash ? await Bun.password.hash(plain, { algorithm: hash }) : plain;
 }
 
 /** The plan that somebody has agreed to, as it would be with what Git and the machine say now. */
@@ -107,9 +117,11 @@ export function startInstall(
       progress.step("Encrypting the passwords");
       const { text } = await driver.sealSecrets!(
         appId,
-        secrets.map(({ name: secret, value, length }) => ({
-          ...{ name: secret, value: value ?? makePassword(length) },
-        })),
+        await Promise.all(
+          secrets.map(async (secret) => ({
+            ...{ name: secret.name, value: await finalValue(secret) },
+          })),
+        ),
       );
       texts.set(secretsFile, text);
     }

@@ -45,37 +45,39 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 
 ## Choose a component
 
-| For                                          | Use                                              |
-| -------------------------------------------- | ------------------------------------------------ |
-| A group with a heading                       | `SectionCard`                                    |
-| One list or an empty page without a heading  | `Card`                                           |
-| Things of the same kind                      | `List` with `ListRow`, in a card without padding |
-| When something in a row happened             | `RowTime` in `trailing`                          |
-| A row that opens to show more below it       | `ExpandableRow`                                  |
-| A list that can get long                     | `ShowMore`                                       |
-| Typing to narrow or search a list            | `SearchField`                                    |
-| Narrowing a list to one of several things    | `Choice`                                         |
-| Narrowing a list with a single button        | `FilterButton`                                   |
-| A list with nothing in it                    | `EmptyState`                                     |
-| The state of an app, a service or a VM       | `StateBadge`                                     |
-| The first card on the page of an app or a VM | `StateCard` with `Fact` entries                  |
-| The same for the system of a machine         | `StateCard` with a `title`                       |
-| What was last done to an app, VM or machine  | `RecentChanges`                                  |
-| A change in a list of changes                | `OperationRow`                                   |
-| Space, memory or processor use               | `UsageBar` with `usage`, `memory` or `value`     |
-| Everything that is in use on a machine       | `MachineUsage`                                   |
-| A moment                                     | `RelativeTime`                                   |
-| The picture of an app or bookmark            | `AppIcon`                                        |
-| A link in text to a page of the app          | `TextLink`                                       |
-| What changes in a file, line by line         | `DiffView` with `parseDiff`                      |
-| Something wrong, next to what it is about    | `ProblemNote`                                    |
-| Everything that is wrong now                 | `ProblemList` with `useProblems()`               |
-| Values that nothing reads anymore            | `OutdatedNote` with `useOutdated(machineId)`     |
-| The same for apps, automations and config    | `AppsOutdatedNote`                               |
-| An `EmptyState` for one of those             | `NoneLoaded` around it, which knows if it's true |
-| The result of something the person did       | `toast.add`                                      |
-| An address whose app or machine is gone      | `NotFoundScreen`                                 |
-| Sizes, dates and durations in a sentence     | The functions in `src/web/format.ts`             |
+| For                                          | Use                                                               |
+| -------------------------------------------- | ----------------------------------------------------------------- |
+| A group with a heading                       | `SectionCard`                                                     |
+| One list or an empty page without a heading  | `Card`                                                            |
+| Things of the same kind                      | `List` with `ListRow`, in a card without padding                  |
+| When something in a row happened             | `RowTime` in `trailing`                                           |
+| A row that opens to show more below it       | `ExpandableRow`                                                   |
+| A list that can get long                     | `ShowMore`                                                        |
+| Typing to narrow or search a list            | `SearchField`                                                     |
+| Narrowing a list to one of several things    | `Choice`                                                          |
+| Narrowing a list with a single button        | `FilterButton`                                                    |
+| A list with nothing in it                    | `EmptyState`                                                      |
+| The state of an app, a service or a VM       | `StateBadge`                                                      |
+| The first card on the page of an app or a VM | `StateCard` with `Fact` entries                                   |
+| The same for the system of a machine         | `StateCard` with a `title`                                        |
+| What was last done to an app, VM or machine  | `RecentChanges`                                                   |
+| A change in a list of changes                | `OperationRow`                                                    |
+| Space, memory or processor use               | `UsageBar` with `usage`, `memory` or `value`                      |
+| Everything that is in use on a machine       | `MachineUsage`                                                    |
+| A moment                                     | `RelativeTime`                                                    |
+| The picture of an app or bookmark            | `AppIcon`                                                         |
+| A link in text to a page of the app          | `TextLink`                                                        |
+| What changes in a file, line by line         | `DiffView` with `parseDiff`                                       |
+| Something wrong, next to what it is about    | `ProblemNote`                                                     |
+| Everything that is wrong now                 | `ProblemList` with `useProblems()`                                |
+| A field of a form, with its label and hint   | `Field`, `Select`, `SwitchField` and `OptionCard` from `form.tsx` |
+| A page with a form that starts a change      | `useChangeForm`, which also asks before somebody leaves           |
+| Values that nothing reads anymore            | `OutdatedNote` with `useOutdated(machineId)`                      |
+| The same for apps, automations and config    | `AppsOutdatedNote`                                                |
+| An `EmptyState` for one of those             | `NoneLoaded` around it, which knows if it's true                  |
+| The result of something the person did       | `toast.add`                                                       |
+| An address whose app or machine is gone      | `NotFoundScreen`                                                  |
+| Sizes, dates and durations in a sentence     | The functions in `src/web/format.ts`                              |
 
 `src/web/components/ui` holds components from [shadcn/ui](https://ui.shadcn.com) in the `base-nova` style, which builds on Base UI. Add one with `bunx shadcn add <name>`. Some have local changes, such as larger buttons for fingers, so do not overwrite them.
 

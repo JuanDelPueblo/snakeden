@@ -7,7 +7,7 @@ import type {
   Level,
   Pool,
 } from "@/core/types.ts";
-import { fullDisk } from "@/features/notifications/shared.ts";
+import { fullDisk, lostHome } from "@/features/notifications/shared.ts";
 import { serviceLabel } from "@/web/apps.ts";
 import { lastResult } from "@/web/last-result.ts";
 import {
@@ -43,6 +43,7 @@ export function findProblems({
   automations = [],
   configSources = [],
   connections = [],
+  dens,
   machines = [],
   operations = [],
   pools = [],
@@ -102,6 +103,15 @@ export function findProblems({
       since: answeredAt,
       machineId,
       href: machineId ? machinePath(machineId) : "/settings",
+    });
+  }
+
+  const home = dens?.role === "main" ? dens.home : undefined;
+  if (home?.addAgain === "login-changed") {
+    found.push({
+      ...{ id: "home den", level: "warning", ...lostHome },
+      machineId: home.machineId,
+      href: machinePath(home.machineId),
     });
   }
 
@@ -181,7 +191,7 @@ export function findProblems({
   for (const automation of automations) {
     const { id, name, running } = automation;
     const result = lastResult(automation, operations);
-    if (running || !result || result.succeeded) continue;
+    if (running || !result || result.succeeded || result.stopped) continue;
     others.push({
       id: `automation ${id}`,
       level: "warning",

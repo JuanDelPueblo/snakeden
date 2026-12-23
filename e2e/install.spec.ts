@@ -9,6 +9,11 @@ const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 const field = (page: Page, name: string) =>
   page.getByRole("textbox", { name, exact: true });
+/** Of an app that couldn't work behind the login, so nothing is chosen yet. */
+const openToEveryone = (page: Page) =>
+  page
+    .getByRole("combobox", { name: "Who can open it" })
+    .selectOption("Everyone");
 const slow = { timeout: 20_000 };
 
 test("an app from the catalog is installed, and says what to do first", async ({
@@ -29,6 +34,7 @@ test("an app from the catalog is installed, and says what to do first", async ({
   await field(page, "Name").fill(name);
   const host = `${name.toLowerCase().replace(" ", "-")}.example.com`;
   await expect(field(page, "Address")).toHaveValue(host);
+  await openToEveryone(page);
   await field(page, "Where are your films and series?").fill("/srv/films");
   await button(page, "Review install").click();
   await expect(
@@ -77,6 +83,7 @@ test("a password is typed or made up, and never comes back", async ({
 }) => {
   await logIn(page, "/install/miniflux");
   await field(page, "Name").fill(nameFor("News", isMobile));
+  await openToEveryone(page);
   await button(page, "Review install").click();
   await expect(page.getByText("This can't be empty.")).toBeVisible();
   const password = page.getByLabel("Your password", { exact: true });
@@ -182,6 +189,7 @@ test("an install that doesn't work can be tried again with other answers", async
   const name = nameFor("Broken", isMobile);
   await logIn(page, "/install/uptime-kuma");
   await field(page, "Name").fill(name);
+  await openToEveryone(page);
   await button(page, "Review install").click();
   await button(page, `Install ${name}`).click();
   await expect(page.getByRole("group", { name: "Install" })).toBeFocused();
@@ -245,9 +253,7 @@ test("a machine that can't be used says why, and without one there is a way to a
   await expect(button(page, "Review install")).toBeHidden();
 
   await say("/api/events", "state", { machines: [], apps: [] });
-  await expect(
-    page.getByText("There is no machine for apps yet"),
-  ).toBeVisible();
+  await expect(page.getByText("There's no machine for apps yet")).toBeVisible();
   await expect(page.getByRole("link", { name: "Add machine" })).toBeVisible();
 });
 

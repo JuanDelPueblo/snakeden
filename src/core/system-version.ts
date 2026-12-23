@@ -1,6 +1,6 @@
 /**
- * What a version of SnakeDen's system is called, for example "12 December 2026" for "20261212", and
- * "12 December 2026 (2)" for the second one of that day. Any other stays as it is.
+ * What a version of SnakeDen's system is called, for example "December 12, 2026" for "20261212", and
+ * "December 12, 2026 (2)" for the second one of that day. Any other stays as it is.
  */
 export function describeVersion(version: string): string {
   const [, year, month, day, next] =
@@ -9,7 +9,7 @@ export function describeVersion(version: string): string {
   const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
   // For example the 31st of a short month.
   if (date.getUTCDate() !== Number(day)) return version;
-  const text = new Intl.DateTimeFormat("en-GB", {
+  const text = new Intl.DateTimeFormat("en-US", {
     ...{ day: "numeric", month: "long", year: "numeric", timeZone: "UTC" },
   }).format(date);
   return next && next !== "0" ? `${text} (${Number(next) + 1})` : text;

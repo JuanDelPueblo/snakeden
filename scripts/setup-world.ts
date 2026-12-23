@@ -6,6 +6,7 @@
 //
 // The folder has the binary of Pebble, and gets ca.pem and the repositories.
 import { $ } from "bun";
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -106,8 +107,24 @@ function answerTo(
   ]);
 }
 
-async function serveNames(domain: string, records: PretendRecord[]) {
-  const answer = (query: Buffer) => answerTo(query, domain, records);
+/** While this file is in the folder, no name server finds Let's Encrypt. */
+export const lostFile = "lets-encrypt-is-lost";
+
+async function serveNames(
+  folder: string,
+  domain: string,
+  records: PretendRecord[],
+) {
+  const answer = (query: Buffer) => {
+    const reply = answerTo(query, domain, records);
+    if (query.includes("letsencrypt") && existsSync(join(folder, lostFile))) {
+      // "Something went wrong here", without an answer
+      reply.writeUInt16BE(0x8182, 2);
+      reply.writeUInt16BE(0, 6);
+      return reply.subarray(0, query.length);
+    }
+    return reply;
+  };
   for (const hostname of ["127.0.0.1", world.address, ...world.resolvers]) {
     Bun.listen<{ received: Buffer }>({
       ...{ hostname, port: 53 },
@@ -171,7 +188,7 @@ async function serve(folder: string, domain: string) {
   await mkdir(join(folder, "git"), { recursive: true });
   await emptyRepository(join(folder, `git/${world.repo}.git`));
   await makeCertificate(folder);
-  await serveNames(domain, records);
+  await serveNames(folder, domain, records);
   await Bun.write(
     join(folder, "pebble.json"),
     JSON.stringify({

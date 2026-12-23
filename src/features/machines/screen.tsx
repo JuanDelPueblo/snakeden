@@ -2,10 +2,11 @@ import {
   BoxesIcon,
   HardDriveIcon,
   MonitorIcon,
+  PlusIcon,
   ServerCogIcon,
 } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
-import { useParams } from "wouter";
+import { Link, useParams } from "wouter";
 import type { App, Machine, Pool, Vm } from "@/core/types.ts";
 import { describeApp } from "@/web/apps.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
@@ -21,13 +22,16 @@ import { ShowMore } from "@/web/components/show-more.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
+import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
+import { useIsHome } from "@/web/dens.ts";
 import { formatVmSize } from "@/web/format.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { leaveTo } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import {
   appPath,
+  installPath,
   machinePath,
   machineSetupPath,
   poolPath,
@@ -43,6 +47,8 @@ import {
 import { thrownOut } from "./changes.ts";
 import { ChangedFilesCard } from "./changed-files-card.tsx";
 import { DisksCard } from "./disks-card.tsx";
+import { DnsCard } from "./dns-card.tsx";
+import { HomeDenCard } from "./home-den-card.tsx";
 import { KeyNote } from "./key-note.tsx";
 import { RemoveCard } from "./remove-card.tsx";
 import { MachineSummary, offlineProblem } from "./summary.tsx";
@@ -66,6 +72,7 @@ export default function MachineScreen() {
       target.kind === "machine" && target.id === id && action === "remove",
   );
 
+  const isHome = useIsHome();
   const machine = machines?.find((one) => one.id === id);
   const isGone = machines !== undefined && !machine;
   const wasRemoved =
@@ -116,7 +123,7 @@ export default function MachineScreen() {
               {one.text}
             </ProblemNote>
           ))}
-          {!isOffline && <KeyNote machine={machine} />}
+          {!isOffline && !isHome && <KeyNote machine={machine} />}
           {!isOffline &&
             machine.failedChanges?.changes.map(({ title, problem }) => (
               <ProblemNote
@@ -127,7 +134,7 @@ export default function MachineScreen() {
                 {problem}
               </ProblemNote>
             ))}
-          {machine.canSetUpAgain && (
+          {machine.canSetUpAgain && !isHome && (
             <Card>
               <List>
                 <ListRow
@@ -166,8 +173,17 @@ export default function MachineScreen() {
             </div>
             <div className="flex min-w-0 flex-col gap-4">
               <InUse machine={machine} isRestarting={isRestarting} />
+              {machine.dns && (
+                <DnsCard machine={machine} dns={machine.dns} seen={seen} />
+              )}
               {machine.ups && <UpsCard ups={machine.ups} seen={seen} />}
-              <Apps apps={apps?.filter(isHere)} isOffline={isOffline} />
+              <Apps
+                apps={apps?.filter(isHere)}
+                isOffline={isOffline}
+                canInstall={
+                  !isHome && !isOffline && machine.capabilities.includes("apps")
+                }
+              />
               <ChangedFilesCard
                 machine={machine}
                 changed={system?.changedFiles}
@@ -176,7 +192,8 @@ export default function MachineScreen() {
               <RecentChanges kind="machine" id={id} />
             </div>
           </div>
-          <RemoveCard machine={machine} />
+          <HomeDenCard machine={machine} />
+          {!isHome && <RemoveCard machine={machine} />}
         </div>
       )}
     </>
@@ -291,9 +308,11 @@ function Vms({
 function Apps({
   apps,
   isOffline,
+  canInstall,
 }: {
   apps: App[] | undefined;
   isOffline: boolean;
+  canInstall: boolean;
 }) {
   const outdated = useAppsOutdated();
   if (!apps) return <CardSkeleton cards={1} />;
@@ -309,7 +328,18 @@ function Apps({
       {apps.length === 0 && (
         <div className="px-4 pb-4">
           <NoneLoaded what="apps">
-            <EmptyState icon={<BoxesIcon />} title="No apps on this machine" />
+            <EmptyState
+              icon={<BoxesIcon />}
+              title="No apps on this machine"
+              action={
+                canInstall && (
+                  <Link href={installPath()} className={buttonVariants()}>
+                    <PlusIcon />
+                    Install app
+                  </Link>
+                )
+              }
+            />
           </NoneLoaded>
         </div>
       )}

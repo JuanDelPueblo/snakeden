@@ -17,6 +17,10 @@ export type NewOperation = Pick<
 > & {
   /** After this long, the operation tells people that something may be wrong. It still goes on. */
   timeoutMs: number;
+  /** Set for one that another den has begun on a machine, which tells about it again after a restart. */
+  elsewhere?: Pick<Operation, "id" | "startedAt">;
+  /** Who has asked for it, when that isn't known from the request. */
+  from?: string;
   /** What another den has to know to go on with it, besides what the driver tells it. */
   context?: Record<string, string>;
   restores?: Operation["restores"];
@@ -31,6 +35,8 @@ export type Unfinished = Pick<Operation, "id" | "action" | "target"> & {
   context: Record<string, string>;
 };
 type Kept = Operation & {
+  /** Neither its end nor its interruption is up to this den. */
+  isElsewhere?: true;
   continuation?: Pick<Unfinished, "job" | "isPart" | "context">;
 };
 
@@ -95,6 +101,8 @@ export class Operations {
       firstStep,
       restores,
       context = {},
+      elsewhere,
+      from = automatic ? undefined : asker.getStore(),
     }: NewOperation,
     run: (progress: Progress) => Promise<void>,
   ): Operation {
@@ -107,16 +115,16 @@ export class Operations {
       );
     }
 
-    const from = automatic ? undefined : asker.getStore();
     const operation: Kept = {
       // These ids sort by time, which is how the history is ordered.
-      id: Bun.randomUUIDv7(),
+      id: elsewhere?.id ?? Bun.randomUUIDv7(),
       action,
       title,
       target,
       status: "running",
       steps: [],
-      startedAt: new Date().toISOString(),
+      startedAt: elsewhere?.startedAt ?? new Date().toISOString(),
+      ...(elsewhere && { isElsewhere: true }),
       ...(automatic && { automatic }),
       ...(firstStep && { firstStep }),
       ...(from && { from }),
@@ -125,6 +133,33 @@ export class Operations {
     this.save(operation);
     this.carryOut(operation, run, timeoutMs, context);
     return withoutNote(structuredClone(operation));
+  }
+
+  /** The id of one that has begun elsewhere, by its last part. */
+  findId(ending: string): string | undefined {
+    return this.database
+      .query<{ id: string }, [string]>(
+        "SELECT id FROM operations WHERE id LIKE '%' || ?",
+      )
+      .get(ending)?.id;
+  }
+
+  /** Adds one that has ended elsewhere, unless the history knows its end already. */
+  record(ended: Omit<Operation, "steps">): void {
+    const { id } = ended;
+    if (this.running.values().some((one) => one.id === id)) return;
+    const known = this.database
+      .query<{ status: string }, [string]>(
+        "SELECT status FROM operations WHERE id = ?",
+      )
+      .get(id);
+    if (known && !["running", "interrupted"].includes(known.status)) return;
+    const operation: Operation = { ...ended, steps: [] };
+    this.save(operation);
+    this.recent = [operation, ...this.recent.filter((one) => one.id !== id)]
+      .sort((a, b) => (a.id < b.id ? 1 : -1))
+      .slice(0, recentCount);
+    this.publish();
   }
 
   /** What the den before this one couldn't see the end of. */
@@ -274,17 +309,23 @@ export class Operations {
     clearTimeout(timer);
     operation.finishedAt = new Date().toISOString();
     delete (operation as Kept).continuation;
+    delete (operation as Kept).isElsewhere;
     this.save(operation);
   }
 
   /** Returns those that the end of the last den has ended. */
   private markInterrupted(): Operation[] {
-    const rows = this.database
+    const all = this.database
       .query<Row, []>(
         "SELECT operation FROM operations WHERE status = 'running'",
       )
       .all()
       .map(parse);
+    // These go on without this den, and the machine tells about them again.
+    for (const { id } of all.filter(({ isElsewhere }) => isElsewhere)) {
+      this.database.query("DELETE FROM operations WHERE id = ?").run(id);
+    }
+    const rows = all.filter(({ isElsewhere }) => !isElsewhere);
     this.unfinished = rows.filter(({ continuation }) => continuation);
     for (const operation of this.unfinished) {
       // Nobody else may change the same thing until it's known how this ended.
@@ -360,7 +401,11 @@ const lockOf = ({ target }: Pick<Operation, "target">) =>
   `${target.kind} ${target.id}`;
 
 /** What is only for the next den isn't for browsers. */
-function withoutNote({ continuation: _, ...operation }: Kept): Operation {
+function withoutNote({
+  continuation: _,
+  isElsewhere: __,
+  ...operation
+}: Kept): Operation {
   return operation;
 }
 
