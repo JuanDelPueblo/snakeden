@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
 import { join } from "node:path";
 import type { BackupTarget } from "../../config/backup.ts";
-import type { Disks } from "./disks.ts";
+import type { Close, Disks } from "./disks.ts";
 import type { BackupLayout } from "./layout.ts";
 import { type Access, fullWords, TargetProblem } from "./restic.ts";
 import {
@@ -17,7 +17,7 @@ export type Way = {
   /** The folder on this machine, when it's one. */
   folder?: string;
   /** Has to be called afterwards, however it went. */
-  close: () => Promise<void>;
+  close: Close;
 };
 
 /** What somebody wants there. */
@@ -96,7 +96,7 @@ export async function openWay(
     try {
       if (!isReadOnly) mkdirSync(folder, { recursive: true, mode: 0o700 });
     } catch (error) {
-      await disk.close();
+      await disk.close(false);
       const { code, message } = error as NodeJS.ErrnoException;
       throw code === "ENOSPC"
         ? new TargetProblem("full", fullWords(name))

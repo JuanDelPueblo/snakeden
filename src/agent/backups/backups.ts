@@ -589,10 +589,13 @@ class Service implements Backups {
           ...{ signal, ...telling(step) },
         },
       );
+      let isSure = false;
       try {
-        return await work(opened);
+        const result = await work(opened);
+        isSure = true;
+        return result;
       } finally {
-        await opened.close();
+        await opened.close(isSure);
       }
     });
   }

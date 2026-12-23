@@ -435,7 +435,7 @@ every = "30d"
           ]);
           lab.plugIn(usb);
           await expect(lab.backups.backUp("USB disk")).rejects.toThrow(
-            /can't be opened|that backups can't be written to/,
+            /can't be read|can't be opened|can't be written to/,
           );
           const { disk } = await targetOf();
           expect(disk).toMatchObject({ isThere: true, mayBeRemoved: false });
@@ -482,7 +482,7 @@ every = "30d"
     const errors =
       'The disk "USB disk" has errors. Copy your own files from it, then repair it on a Windows PC or Mac.';
     /** Nothing at all changes on the disk, whatever somebody tries. */
-    const expectRefused = async (words = errors) => {
+    const expectRefused = async (words: string | RegExp = errors) => {
       const before = hashOf(usb.device);
       for (let i = 0; i < 2; i++) {
         await expect(backUp()).rejects.toThrow(words);
@@ -622,7 +622,8 @@ every = "30d"
           const broken = realpathSync(`/dev/mapper/${name}`);
           symlinkSync(broken, join(lab.links, usb.uuid));
           expect(() => sh(["dd", `if=${broken}`, "of=/dev/null"])).toThrow();
-          await expectRefused();
+          // Without the table, nobody can even tell that it's exFAT.
+          await expectRefused(/has errors|can't be read/);
         } finally {
           lab.start();
           sh(["dmsetup", "remove", "--retry", name]);
@@ -634,7 +635,8 @@ every = "30d"
       add();
       lab.plugIn(usb);
       await backUp();
-      const words = 'The disk "USB disk" is in use. Eject it, then try again.';
+      const words =
+        'The disk "USB disk" is mounted somewhere else on this machine. Unmount it there, then try again.';
       change(() => {});
       usb.mount(look());
       const before = hashOf(usb.device);

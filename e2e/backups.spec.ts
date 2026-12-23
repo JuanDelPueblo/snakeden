@@ -136,7 +136,7 @@ test("the first place for backups needs a password and a sign-in that are saved"
   await page.getByText("USB disk", { exact: true }).click();
   await expect(page.getByText("Save this password")).toBeVisible();
   await expect(
-    page.getByText("Keep another copy of your own files on this disk"),
+    page.getByText("Keep a copy of your own files somewhere else"),
   ).toBeVisible();
 
   await page.getByText("Google Drive", { exact: true }).click();

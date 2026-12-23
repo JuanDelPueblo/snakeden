@@ -271,7 +271,7 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
                   label="Disk"
                   hint={
                     isExfat(uuid) &&
-                    "Keep another copy of your own files on this disk, because exFAT can lose files when the disk is unplugged too early."
+                    "exFAT can lose files when the disk is unplugged too early. Keep a copy of your own files somewhere else."
                   }
                 >
                   {(props) => (

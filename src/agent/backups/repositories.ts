@@ -55,7 +55,7 @@ export class Repositories {
       await this.identify(target, restic, mayCreate, onlyReads);
       return { restic, close, ...(folder && { folder }) };
     } catch (error) {
-      await close();
+      await close(false);
       throw error;
     }
   }
