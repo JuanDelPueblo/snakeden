@@ -112,9 +112,12 @@ function Existing({ home, machine }: { home: HomeDenState; machine: Machine }) {
         <p aria-hidden className="mb-2 font-medium">
           Machines that listen to it
         </p>
-        <ul className="flex flex-col gap-3">
+        <ul className="flex flex-col">
           {machines.map(({ id, name }) => (
-            <li key={id} className="flex items-center justify-between gap-4">
+            <li
+              key={id}
+              className="flex min-h-9 items-center justify-between gap-4 pointer-coarse:min-h-11"
+            >
               <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
               <Switch
                 aria-label={name}

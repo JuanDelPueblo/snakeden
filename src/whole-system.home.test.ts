@@ -25,8 +25,9 @@ async function calm({ deliveries }: TwoDens["pushes"]): Promise<number> {
   }
 }
 
-// Only this encrypts the key of the home den.
-describe.skipIf(!Bun.which("sops"))("a main den and a home den", () => {
+// The home den gets its data as a user of its own, which only root can arrange, and a key that SOPS encrypts.
+const canRun = process.getuid?.() === 0 && Bun.which("sops") !== null;
+describe.skipIf(!canRun)("a main den and a home den", () => {
   let world: TwoDens;
   beforeAll(async () => {
     world = await twoDens({
