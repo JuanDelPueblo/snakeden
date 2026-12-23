@@ -16,13 +16,14 @@ export async function askOnTerminal(question: string): Promise<string> {
     throw new AgentProblem("This needs a terminal to ask you for the key.");
   }
   const input = new ReadStream(handle);
-  process.stdout.write(`${question} `);
   const lines = createInterface({
     input,
     output: new Writable({ write: (_chunk, _encoding, done) => done() }),
     terminal: true,
     historySize: 0,
   });
+  // Only now does the terminal show nothing any more. Whoever has the key in the clipboard is quick.
+  process.stdout.write(`${question} `);
   try {
     return await new Promise<string>((resolve, reject) => {
       lines.once("line", resolve);
