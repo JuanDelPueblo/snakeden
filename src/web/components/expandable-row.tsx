@@ -11,6 +11,7 @@ export function ExpandableRow({
   trailing,
   className,
   startsOpen = false,
+  anchor,
   onOpen,
   children,
 }: {
@@ -24,13 +25,15 @@ export function ExpandableRow({
   trailing?: ReactNode;
   className?: string;
   startsOpen?: boolean;
+  /** What an address ends with to lead here. */
+  anchor?: string;
   onOpen?: () => void;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(startsOpen);
   const id = useId();
   return (
-    <li className={className}>
+    <li id={anchor} className={cn(anchor && "scroll-mt-20", className)}>
       <button
         type="button"
         aria-expanded={open}

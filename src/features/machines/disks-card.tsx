@@ -1,7 +1,7 @@
 import { cn } from "cn";
 import { HardDriveIcon } from "lucide-react";
-import type { ReactNode } from "react";
-import type { Alert, Machine, SystemDisk } from "@/core/types.ts";
+import { type ReactNode, useEffect, useState } from "react";
+import type { Alert, Machine, Pool, SystemDisk } from "@/core/types.ts";
 import { useAction } from "@/web/api.ts";
 import { ExpandableRow } from "@/web/components/expandable-row.tsx";
 import { Fact, Facts } from "@/web/components/facts.tsx";
@@ -10,10 +10,12 @@ import { EmptyState, LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
+import { TextLink } from "@/web/components/text-link.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { formatBytes } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
+import { poolPath } from "@/web/paths.ts";
 import { useMachineChange } from "./changes.ts";
 import { describeTest, formatHoursOn, testNames } from "./words.ts";
 
@@ -49,12 +51,23 @@ export function DisksCard({
     disk.condition === "failing" ? 2 : heatOf(disk) ? 1 : 0;
   // The ones that need a hand must not hide behind "Show all".
   const sorted = disks.toSorted((a, b) => urgency(b) - urgency(a));
+  const pools = (useDen("pools") ?? []).filter(
+    (one) => one.machineId === machine.id,
+  );
+  // The browser looks for the disk in the address before it is on the page.
+  const [meant] = useState(() => decodeURIComponent(location.hash.slice(1)));
+  useEffect(() => {
+    if (meant.startsWith("disk ")) {
+      document.getElementById(meant)?.scrollIntoView();
+    }
+  }, [meant]);
+  const meantAt = sorted.findIndex((disk) => anchorOf(disk) === meant);
   return (
     <SectionCard title="Disks" description={seen} padded={false}>
       {disks.length === 0 && (
         <EmptyState icon={<HardDriveIcon />} title="No disks found" />
       )}
-      <ShowMore items={sorted} limit={8} what="disks">
+      <ShowMore items={sorted} limit={8} what="disks" startsOpen={meantAt >= 8}>
         {(shown) => (
           <List>
             {shown.map((disk) => (
@@ -63,6 +76,10 @@ export function DisksCard({
                 machine={machine}
                 disk={disk}
                 heat={heatOf(disk)}
+                pool={pools.find((one) =>
+                  one.disks.some(({ name }) => name === disk.name),
+                )}
+                isMeant={anchorOf(disk) === meant}
               />
             ))}
           </List>
@@ -72,14 +89,21 @@ export function DisksCard({
   );
 }
 
+const anchorOf = ({ name }: SystemDisk) => `disk ${name}`;
+
 function DiskRow({
   machine,
   disk,
   heat,
+  pool,
+  isMeant,
 }: {
   machine: Machine;
   disk: SystemDisk;
   heat?: Alert;
+  pool?: Pool;
+  /** The address leads to this one. */
+  isMeant: boolean;
 }) {
   const { name, model, sizeBytes, kind, condition, problem } = disk;
   const { temperatureC, hoursOn, serial, selfTest } = disk;
@@ -91,6 +115,8 @@ function DiskRow({
   const facts = [model, kinds[kind], size];
   return (
     <ExpandableRow
+      anchor={anchorOf(disk)}
+      startsOpen={isMeant}
       icon={
         level ? (
           <LevelIcon level={level} className="size-5" />
@@ -126,6 +152,11 @@ function DiskRow({
         <Facts>
           {/* The row says that already. */}
           {!isFailing && <Fact name="Condition">{conditions[condition]}</Fact>}
+          {pool && (
+            <Fact name="Pool">
+              <TextLink href={poolPath(pool.id)}>{pool.name}</TextLink>
+            </Fact>
+          )}
           {hoursOn !== undefined && (
             <Fact name="Running time">{formatHoursOn(hoursOn)}</Fact>
           )}

@@ -20,6 +20,7 @@ import type {
   Request,
 } from "../../agent/protocol.ts";
 import type { Pace } from "./pace.ts";
+import { Traffic } from "./traffic.ts";
 import { past, tidy, tidyApps, tidyBackups, tidyOwn } from "./report.ts";
 
 /** One open connection to an agent that has proved who it is. */
@@ -96,6 +97,8 @@ export class Link {
   /** What each app that runs needed a moment ago. */
   usage: ReadonlyMap<string, { cores?: number; memoryBytes: number }> =
     new Map();
+  /** What its VMs receive and send. */
+  readonly traffic = new Traffic();
   /** Whether there is a line on which a report has arrived. */
   isReady = false;
   /** Aborted when the machine was removed. */
@@ -228,6 +231,7 @@ export class Link {
     }
     if (message.type === "usage") {
       this.usage = new Map(message.apps.map((one) => [one.app, one]));
+      this.traffic.hear(message.vms ?? []);
       this.tell("apps");
       return;
     }

@@ -21,10 +21,18 @@ import {
   workOnDisk,
 } from "./vm-disks.ts";
 import {
+  liveState,
+  mainAddress,
+  networkOfVm,
+  trafficOf,
+} from "./vm-network.ts";
+import {
   type Findings,
   MachineProblem,
   type Planned,
   type VmState,
+  type VmNetwork,
+  type VmTraffic,
 } from "./types.ts";
 
 type Vm = Machine["vms"][number];
@@ -847,6 +855,8 @@ export async function readVms(
   run: Run,
   memory: Memory,
   paths: Paths,
+  /** The bridge into the network at home. */
+  bridge?: string,
 ): Promise<VmState[]> {
   if (vms.length === 0) return [];
   let instances: Instance[] | undefined;
@@ -860,28 +870,32 @@ export async function readVms(
     }
     problem = "Incus, which runs the VMs, doesn't answer.";
   }
-  const running = new Set(
-    instances
-      ?.filter(({ status }) => status === "Running")
-      .map(({ name }) => name),
-  );
-  const addresses = new Map(
+  const incus = new Incus(paths.incus);
+  const networks = new Map(
     await Promise.all(
-      vms.map(async ({ name, mac }) => {
-        const found = running.has(name) && (await addressOf(name, mac, paths));
-        return [name, found || undefined] as const;
+      vms.map(async (vm) => {
+        const instance = instances?.find(({ name }) => name === vm.name);
+        const live =
+          instance?.status === "Running"
+            ? await liveState(incus, vm.name)
+            : undefined;
+        return [vm.name, networkOfVm(vm, instance, live, bridge)] as const;
       }),
     ),
   );
+  const lasts = rememberAddresses(vms, networks, memory);
   const saved = await readStates(
     vms.flatMap(({ disk }) => (disk.startsWith("/") ? [] : [disk])),
     run,
   );
   return vms.map(({ name, cpus, memory: size, autostart, disk }) => {
-    const address = addresses.get(name);
+    const network = networks.get(name)!;
+    const address = mainAddress(network);
+    const lastAddress = address ? undefined : lasts.get(name);
     const base = {
       ...{ name, cpus, memory: size, autostart },
       ...(address && { address }),
+      network: { ...network, ...(lastAddress && { lastAddress }) },
       ...{ states: saved.get(disk), disk },
     };
     if (isGoingBack(name, memory)) {
@@ -904,6 +918,40 @@ export async function readVms(
       state: status ? (states[status] ?? "unknown") : "missing",
     };
   });
+}
+
+/** The bytes that each VM has moved. Much cheaper than everything about them. */
+export async function readTraffic(
+  vms: Vm[],
+  paths: Paths,
+): Promise<VmTraffic[]> {
+  if (vms.length === 0) return [];
+  const incus = new Incus(paths.incus);
+  const instances = await incus.find<Instance[]>("/1.0/instances?recursion=1");
+  const all = await Promise.all(
+    vms.map(async (vm) => {
+      const instance = instances?.find(({ name }) => name === vm.name);
+      if (instance?.status !== "Running") return [];
+      return trafficOf(vm, instance, await liveState(incus, vm.name));
+    }),
+  );
+  return all.flat().filter(({ cards }) => cards.length > 0);
+}
+
+/** The address that each VM had last, for as long as it has the same network card. */
+function rememberAddresses(
+  vms: Vm[],
+  networks: ReadonlyMap<string, VmNetwork>,
+  memory: Memory,
+): Map<string, string> {
+  const before = memory.read().vmAddresses ?? [];
+  const now = vms.flatMap(({ name, mac }) => {
+    const address = mainAddress(networks.get(name)!);
+    if (address) return { vm: name, mac, address };
+    return before.find((one) => one.vm === name && one.mac === mac) ?? [];
+  });
+  if (!Bun.deepEquals(before, now)) memory.update({ vmAddresses: now });
+  return new Map(now.map(({ vm, address }) => [vm, address]));
 }
 
 /** Only for a VM that SnakeDen has made, and only while it runs. */
@@ -929,32 +977,4 @@ export async function openConsole(
       force: true,
     }),
   );
-}
-
-type NetworkState = {
-  hwaddr?: string;
-  addresses?: { family: string; address: string; scope: string }[];
-};
-
-/** Incus knows it from a program in the VM, or because the VM has spoken with this machine. */
-async function addressOf(
-  name: string,
-  mac: string,
-  paths: Paths,
-): Promise<string | undefined> {
-  try {
-    const state = await new Incus(paths.incus).find<{
-      network?: Record<string, NetworkState> | null;
-    }>(`${instancePath(name)}/state`, 10_000);
-    const own = Object.values(state?.network ?? {})
-      .filter(({ hwaddr }) => !hwaddr || hwaddr.toLowerCase() === mac)
-      .flatMap(({ addresses = [] }) => addresses)
-      .filter(({ scope }) => scope === "global");
-    const found =
-      own.find(({ family }) => family === "inet") ?? own.find(() => true);
-    return found?.address;
-  } catch {
-    // It's only for people, and the rest is known without.
-    return undefined;
-  }
 }

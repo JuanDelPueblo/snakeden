@@ -13,6 +13,7 @@ import { lastResult } from "@/web/last-result.ts";
 import {
   appPath,
   backupsPath,
+  diskPath,
   machinePath,
   poolPath,
   targetPath,
@@ -124,6 +125,10 @@ export function findProblems({
     });
   }
 
+  const diskOf = ({ machineId, diskId }: Alert) =>
+    machines
+      .find((one) => one.id === machineId)
+      ?.system?.disks.find((one) => one.id === diskId)?.name;
   const others: FoundProblem[] = [];
   /** The apps and pools that already have an entry. */
   const covered = new Set<string>();
@@ -157,7 +162,9 @@ export function findProblems({
               : alert.isAboutStorage && !alert.diskId
                 ? "/storage"
                 : machineId && machines.some((one) => one.id === machineId)
-                  ? machinePath(machineId)
+                  ? diskOf(alert)
+                    ? diskPath(machineId, diskOf(alert)!)
+                    : machinePath(machineId)
                   : "/activity",
     });
   }

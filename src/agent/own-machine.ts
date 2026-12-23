@@ -130,6 +130,7 @@ export class OwnMachine {
   }
 
   findPlaces = () => this.settings.findPlaces();
+  traffic = () => this.settings.traffic();
   openConsole: MachineSettings["openConsole"] = (name, size) =>
     this.settings.openConsole(name, size);
 

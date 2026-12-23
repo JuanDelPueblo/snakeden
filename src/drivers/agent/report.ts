@@ -234,9 +234,28 @@ export function systemOf(
   };
 }
 
-export const poolsOf = (machineId: string, { pools }: Report): Pool[] =>
+export const poolsOf = (
+  machineId: string,
+  { pools }: Report,
+  own?: Pick<OwnState, "vms" | "shares" | "exports">,
+): Pool[] =>
   pools.map((pool) => ({
     ...pool,
     id: `${machineId}/${pool.name}`,
     machineId,
+    contents: pool.contents.map(({ app, volume, folder, ...entry }) => {
+      const vm = volume && own?.vms.find(({ disk }) => disk === volume);
+      if (vm)
+        return { ...entry, label: vm.name, vmId: `${machineId}/${vm.name}` };
+      const path = folder && `/mnt/${folder}`;
+      const share = path && own?.shares.find((one) => one.path === path);
+      const nfs = path && own?.exports.find((one) => one.path === path);
+      return {
+        ...entry,
+        ...(app && { appId: `${machineId}/${app}` }),
+        ...(share && { shareId: `${machineId}/share ${share.name}` }),
+        ...(!share &&
+          nfs && { shareId: `${machineId}/export ${exportId(nfs)}` }),
+      };
+    }),
   }));

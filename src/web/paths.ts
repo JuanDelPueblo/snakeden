@@ -32,6 +32,9 @@ export const restorePath = (
 ) =>
   `${backupsPath}/restore?${new URLSearchParams({ machine: machineId, item, ...inside })}`;
 export const machinePath = (id: string) => `/machines/${encode(id)}`;
+/** One disk on the page of its machine. */
+export const diskPath = (machineId: string, disk: string) =>
+  `${machinePath(machineId)}#${encodeURIComponent(`disk ${disk}`)}`;
 export const addMachinePath = "/machines/add";
 /** Where a machine from the list learns to say more about itself. */
 export const machineSetupPath = (id: string) =>

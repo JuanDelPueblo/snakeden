@@ -462,8 +462,16 @@ export async function runAgent(
     isAsking = false;
   }, options.timing?.usageMs ?? 30_000);
   async function tellUsage() {
-    const usage = await apps.usage();
-    if (usage.length > 0) tell({ type: "usage", apps: usage });
+    const [usage, traffic] = await Promise.all([
+      apps.usage(),
+      own.traffic().catch((error: unknown) => {
+        report("see what the VMs send")(error);
+        return [];
+      }),
+    ]);
+    if (usage.length > 0 || traffic.length > 0) {
+      tell({ type: "usage", apps: usage, vms: traffic });
+    }
   }
   try {
     const watching = requests.watch(signal);

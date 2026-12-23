@@ -1,0 +1,126 @@
+import { expect, test } from "bun:test";
+import type { Instance } from "./incus.ts";
+import {
+  type LiveState,
+  mainAddress,
+  networkOfVm,
+  trafficOf,
+} from "./vm-network.ts";
+
+const mac = "02:00:00:12:34:56";
+const vm = { name: "dev", mac };
+const instance = {
+  config: { "volatile.lab.hwaddr": "00:16:3E:AA:BB:CC" },
+  devices: {
+    lab: { type: "nic", network: "incusbr0" },
+    disk: { type: "disk", source: "/dev/zvol/tank/vms/dev" },
+    lan: { type: "nic", nictype: "bridged", parent: "br0", hwaddr: mac },
+  },
+} as unknown as Instance;
+const address = (family: string, address: string, scope = "global") => ({
+  ...{ family, address, scope },
+});
+const counters = { bytes_received: 3000, bytes_sent: 1000 };
+
+/** As the agent of Incus lists it, in no special order. */
+const withTools: LiveState = {
+  processes: 120,
+  network: {
+    tailscale0: {
+      ...{ hwaddr: "", state: "up" },
+      addresses: [
+        address("inet6", "fe80::1", "link"),
+        address("inet", "100.101.102.103"),
+        address("inet6", "fd7a:115c:a1e0::1"),
+      ],
+    },
+    docker0: {
+      ...{ hwaddr: "02:42:ac:11:00:02", state: "up" },
+      addresses: [address("inet", "172.17.0.1")],
+    },
+    lo: { addresses: [address("inet", "127.0.0.1", "local")], hwaddr: "" },
+    enp6s0: { hwaddr: "00:16:3e:aa:bb:cc", state: "down", addresses: [] },
+    enp5s0: {
+      ...{ hwaddr: mac.toUpperCase(), state: "up", counters },
+      addresses: [
+        address("inet6", "2001:db8::45"),
+        address("inet6", "fe80::ff:fe12:3456", "link"),
+        address("inet", "192.0.2.45"),
+      ],
+    },
+  },
+};
+
+test("the address in the network at home comes before those of Tailscale and Docker", () => {
+  const network = networkOfVm(vm, instance, withTools, "br0");
+  expect(network).toEqual({
+    cards: [
+      {
+        ...{ name: "enp5s0", mac, network: "br0", isHome: true, isUp: true },
+        addresses: ["192.0.2.45", "2001:db8::45"],
+      },
+      {
+        ...{ name: "enp6s0", mac: "00:16:3e:aa:bb:cc", network: "incusbr0" },
+        ...{ isUp: false, addresses: [] },
+      },
+    ],
+    others: [
+      {
+        name: "tailscale0",
+        addresses: ["100.101.102.103", "fd7a:115c:a1e0::1"],
+      },
+    ],
+    hasTools: true,
+  });
+  expect(mainAddress(network)).toBe("192.0.2.45");
+  expect(trafficOf(vm, instance, withTools)).toEqual({
+    vm: "dev",
+    cards: [{ mac, received: 3000, sent: 1000 }],
+  });
+});
+
+test("without a program in the VM, the cards of Incus say what is known", () => {
+  // Incus lists the devices then, some versions without the address of the card.
+  const live: LiveState = {
+    processes: -1,
+    network: {
+      lan: {
+        ...{ hwaddr: "", state: "up", counters },
+        addresses: [address("inet", "192.0.2.45")],
+      },
+    },
+  };
+  const network = networkOfVm(vm, instance, live, "br0");
+  expect(network.cards[0]).toMatchObject({
+    ...{ name: "lan", addresses: ["192.0.2.45"], isUp: true },
+  });
+  expect(network.others).toEqual([]);
+  expect(network.hasTools).toBe(false);
+});
+
+test("a VM that is off still says how it's connected, and strange names do no harm", () => {
+  expect(networkOfVm(vm, instance, undefined, "br0")).toEqual({
+    cards: [
+      { name: "lan", mac, network: "br0", isHome: true, addresses: [] },
+      {
+        ...{ name: "lab", mac: "00:16:3e:aa:bb:cc", network: "incusbr0" },
+        addresses: [],
+      },
+    ],
+    others: [],
+  });
+  expect(networkOfVm(vm, undefined, undefined, "br0").cards).toEqual([
+    { name: "lan", mac, network: "br0", isHome: true, addresses: [] },
+  ]);
+  const long = "x\u0007".repeat(60);
+  const odd: LiveState = {
+    processes: 1,
+    network: {
+      [long]: { addresses: [address("inet", "192.0.2.9")] },
+      bad: { addresses: [address("inet", "$(reboot)")] },
+    },
+  };
+  expect(networkOfVm(vm, instance, odd, "br0").others).toEqual([
+    { name: "x".repeat(40), addresses: ["192.0.2.9"] },
+  ]);
+});

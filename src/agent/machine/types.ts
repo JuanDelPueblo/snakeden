@@ -50,6 +50,8 @@ export interface MachineSettings {
   tend(): Promise<void>;
   /** What the machine does now. */
   state(): Promise<MachineState>;
+  /** What the network cards of the VMs have moved. */
+  traffic(): Promise<VmTraffic[]>;
   /**
    * Calls `tend` and `repair` for as long as `signal` lets it, and tells the state whenever it's
    * different.
@@ -178,11 +180,40 @@ export type VmState = {
   state: "running" | "stopped" | "missing" | "failed" | "unknown";
   /** Where it can be reached, as far as this machine has heard from it. */
   address?: string;
+  network?: VmNetwork;
   /** The snapshots of its disk, newest first. Undefined when its disk can't have any. */
   states?: VmSavedState[];
   /** The path of a file, or the name of a volume. */
   disk?: string;
   problem?: string;
+};
+
+export type VmNetwork = {
+  cards: {
+    /** The name in the VM, or the one in Incus when nobody knows that. */
+    name: string;
+    mac: string;
+    /** The bridge or network that it's connected to, such as "br0". */
+    network?: string;
+    /** That is the network at home, and not one inside of the machine. */
+    isHome?: true;
+    /** Missing while the VM is off. */
+    isUp?: boolean;
+    /** The one that is best to use comes first. */
+    addresses: string[];
+  }[];
+  /** What else the VM is connected with, such as Tailscale. */
+  others: { name: string; addresses: string[] }[];
+  /** Whether the agent of Incus answers in the VM. Missing while the VM is off. */
+  hasTools?: boolean;
+  /** Only when it has none now. */
+  lastAddress?: string;
+};
+
+/** The bytes since the VM has started, seen from the VM. */
+export type VmTraffic = {
+  vm: string;
+  cards: { mac: string; received: number; sent: number }[];
 };
 
 export type VmSavedState = {

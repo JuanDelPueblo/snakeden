@@ -14,7 +14,7 @@ import { SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
 import { formatBytes } from "@/web/format.ts";
 import { useDen } from "@/web/live.ts";
-import { restorePath } from "@/web/paths.ts";
+import { restorePath, vmPath } from "@/web/paths.ts";
 import { isUnprotected } from "./words.ts";
 
 /** Everything that could be lost, and where its copies are. */
@@ -92,11 +92,15 @@ function Row({
   const size = Math.max(0, ...copies.map(({ bytes = 0 }) => bytes));
   // A VM comes back by hand, and the files of the machine only with all of it.
   const canRestore = (kind === "app" || kind === "folder") && copies.length > 0;
+  const vm = useDen("vms")?.find(
+    (one) => kind === "vm" && one.id === `${machineId}/${name}`,
+  );
+  const href = canRestore ? restorePath(machineId, id) : vm && vmPath(vm.id);
   const Icon = { folder: FolderIcon, vm: MonitorIcon, machine: ServerCogIcon };
   const Other = kind === "app" ? undefined : Icon[kind];
   return (
     <ListRow
-      href={canRestore ? restorePath(machineId, id) : undefined}
+      href={href}
       icon={
         Other ? (
           <span className="grid size-9 shrink-0 place-items-center text-muted-foreground">
@@ -146,7 +150,7 @@ function Row({
             {size > 0 && formatBytes(size)}
           </span>
           {/* The others end with an arrow. */}
-          {!canRestore && <span className="hidden w-3 @3xl:block" />}
+          {!href && <span className="hidden w-3 @3xl:block" />}
         </div>
       }
     />

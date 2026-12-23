@@ -49,14 +49,14 @@ export function agentDriver(
     if (!report) return;
     heardAt = new Date().toISOString();
     place.hasDen = report.bootId === config.ownBootId;
-    const known = poolsOf(machineId, report);
+    const known = poolsOf(machineId, report, own);
     const pools = own
       ? [...missingPools(machineId, own, known), ...known]
       : known;
     const alerts = findAlerts(
       ...([report, pools, isCopied, link.apps?.apps, own, backups] as const),
     );
-    const parts = own && describeOwn(machineId, own);
+    const parts = own && describeOwn(machineId, own, link.traffic);
     // The way to the backups is there, so a machine that can make some has it too.
     const hasStorage =
       backups ||

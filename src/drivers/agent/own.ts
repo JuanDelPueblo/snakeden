@@ -10,6 +10,7 @@ import type {
 } from "../../core/types.ts";
 import { exportId, snapshotId } from "./report.ts";
 import { describeSchedule } from "../../config/schedule-words.ts";
+import { Traffic } from "./traffic.ts";
 
 type ReportedVm = OwnState["vms"][number];
 
@@ -17,10 +18,11 @@ type ReportedVm = OwnState["vms"][number];
 export function describeOwn(
   machineId: string,
   { shares, exports, snapshots, vms }: OwnState,
+  traffic = new Traffic(),
 ): Required<Pick<DriverUpdate, "vms" | "shares" | "snapshots">> {
   const idOf = (name: string) => `${machineId}/${name}`;
   return {
-    vms: vms.map((vm) => describeVm(machineId, vm)),
+    vms: vms.map((vm) => describeVm(machineId, vm, traffic)),
     shares: [
       ...shares.map(({ name, path, users, writers, isWritable, problem }) => ({
         ...{ id: idOf(`share ${name}`), machineId, name, path },
@@ -66,7 +68,7 @@ const vmActions: Record<ReportedVm["state"], VmAction[]> = {
 export const vmIdOf = (machineId: string, { name }: Pick<ReportedVm, "name">) =>
   `${machineId}/${name}`;
 
-function describeVm(machineId: string, vm: ReportedVm): Vm {
+function describeVm(machineId: string, vm: ReportedVm, traffic: Traffic): Vm {
   const {
     name,
     state,
@@ -77,6 +79,7 @@ function describeVm(machineId: string, vm: ReportedVm): Vm {
     address,
     states,
     disk,
+    network,
   } = vm;
   const why =
     problem ??
@@ -91,6 +94,15 @@ function describeVm(machineId: string, vm: ReportedVm): Vm {
     memoryBytes: memory * 2 ** 20,
     startsWithMachine: autostart,
     ...(address && { address }),
+    ...(network && {
+      network: {
+        ...network,
+        cards: network.cards.map((card) => {
+          const moved = state === "running" && traffic.of(name, card.mac);
+          return { ...card, ...(moved && { traffic: moved }) };
+        }),
+      },
+    }),
     ...{ ...(states && { states }), ...(disk && { disk }) },
     actions: vmActions[state],
     ...(why && { problem: why }),

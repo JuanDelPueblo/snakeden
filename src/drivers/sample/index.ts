@@ -467,6 +467,7 @@ function storageDriver(
         }
         const { pools, shares, snapshots } = homelab;
         report({ pools, shares, snapshots });
+        reportVms();
         await wait(15_000);
       }
     },

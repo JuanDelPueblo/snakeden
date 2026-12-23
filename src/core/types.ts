@@ -346,6 +346,8 @@ export type Vm = {
   startsWithMachine: boolean;
   /** Where it can be reached, as far as its machine has heard from it. */
   address?: string;
+  /** Missing from an older agent. */
+  network?: VmNetwork;
   /** The snapshots of its disk, newest first. Undefined when it can't have any. */
   states?: VmSavedState[];
   /** The path of a file, or the name of a volume such as "tank/vms/dev". */
@@ -353,6 +355,36 @@ export type Vm = {
   actions: VmAction[];
   /** Why it doesn't run or can't be changed, where the machine knows. */
   problem?: string;
+};
+export type VmNetwork = {
+  /** Each network card, the one into the network at home first. */
+  cards: {
+    name: string;
+    mac: string;
+    /** The bridge or network that it's connected to, such as "br0". */
+    network?: string;
+    /** That is the network at home, and not one inside of the machine. */
+    isHome?: true;
+    /** Missing while the VM is off. */
+    isUp?: boolean;
+    /** The one that is best to use comes first. */
+    addresses: string[];
+    traffic?: VmTraffic;
+  }[];
+  /** What else the VM is connected with, such as Tailscale. */
+  others: { name: string; addresses: string[] }[];
+  /** Whether a program in the VM says all of this. Missing while the VM is off. */
+  hasTools?: boolean;
+  /** Where the VM was reached before. Only when it has no address now. */
+  lastAddress?: string;
+};
+/** Seen from the VM, since its start. */
+export type VmTraffic = {
+  receivedBytes: number;
+  sentBytes: number;
+  /** Over the last half minute. Missing right after the start. */
+  receivedPerSecond?: number;
+  sentPerSecond?: number;
 };
 export type VmSavedState = {
   id: string;
@@ -384,7 +416,15 @@ export type Pool = {
    * exist, so it makes `appId` from the machine and the folder name. The den removes an `appId` that no
    * app has, and uses the others for the app's `dataBytes`.
    */
-  contents: { label: string; bytes: number; appId?: string }[];
+  contents: {
+    label: string;
+    bytes: number;
+    appId?: string;
+    /** For the disk of a VM. */
+    vmId?: string;
+    /** For a folder that is shared. */
+    shareId?: string;
+  }[];
 };
 
 /** A folder that a machine shares with others. */

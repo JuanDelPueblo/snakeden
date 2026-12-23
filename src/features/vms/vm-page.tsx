@@ -23,8 +23,14 @@ import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { formatMemory } from "@/web/format.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
-import { machinePath, vmConsolePath, vmSettingsPath } from "@/web/paths.ts";
+import {
+  machinePath,
+  poolPath,
+  vmConsolePath,
+  vmSettingsPath,
+} from "@/web/paths.ts";
 import { useOutdated } from "@/web/problems.ts";
+import { NetworkCard } from "./network-card.tsx";
 import { StatesCard } from "./states-card.tsx";
 import { RemoveCard } from "./remove-card.tsx";
 
@@ -92,6 +98,13 @@ export function VmPage({ id }: { id: string }) {
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,4fr)]">
           <div className="flex flex-col gap-4">
             <VmState vm={vm} />
+            {vm.network && (
+              <NetworkCard
+                vm={vm}
+                network={vm.network}
+                isOld={outdated !== undefined}
+              />
+            )}
             {canChange && !outdated && vm.states && (
               <StatesCard
                 vm={vm}
@@ -162,7 +175,8 @@ function VmState({ vm }: { vm: Vm }) {
               machineId
             )}
           </Fact>
-          {vm.address && (
+          {/* The card of the network says that too. */}
+          {vm.address && !vm.network && (
             <Fact name="Address">
               <span className="[overflow-wrap:anywhere] select-all">
                 {vm.address}
@@ -171,12 +185,24 @@ function VmState({ vm }: { vm: Vm }) {
           )}
           <Fact name="Threads">{cpus}</Fact>
           <Fact name="Memory">{formatMemory(memoryBytes)}</Fact>
+          {vm.disk && <DiskFact machineId={machineId} disk={vm.disk} />}
           <Fact name="Starts with the machine">
             {vm.startsWithMachine ? "Yes" : "No"}
           </Fact>
         </>
       }
     />
+  );
+}
+
+/** The disk, with a link to the pool that it's on. */
+function DiskFact({ machineId, disk }: { machineId: string; disk: string }) {
+  const name = disk.replace(/^\/mnt\//, "").split("/")[0]!;
+  const pool = useDen("pools")?.find(({ id }) => id === `${machineId}/${name}`);
+  return (
+    <Fact name="Disk">
+      {pool ? <TextLink href={poolPath(pool.id)}>{disk}</TextLink> : disk}
+    </Fact>
   );
 }
 
