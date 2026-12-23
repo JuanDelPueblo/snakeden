@@ -211,13 +211,13 @@ The agent runs the automations of `app.toml` itself, by the clock of the machine
 
 Every ten seconds, the agent sends how many threads of the processor are busy and how much memory is in use, for the machine and for each app and VM that runs. `src/agent/usage.ts` reads all of it from files of Linux and starts no program:
 
-| Part    | Processor                                  | Memory                                                                                                                          |
-| ------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| Machine | `/proc/stat`, without waiting for disks    | `MemTotal` minus `MemAvailable` in `/proc/meminfo`, minus the large buffers in the cache of ZFS, above the least that ZFS keeps |
-| App     | `cpu.stat` in the cgroup of each container | `memory.current` minus files and lists that Linux can drop at once                                                              |
-| VM      | `/proc/<pid>/stat` of its process          | The memory of the process, without the files of the program. A VM keeps what it has used once                                   |
+| Part    | Processor                                  | Memory                                                                                                    |
+| ------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| Machine | `/proc/stat`, without waiting for disks    | `MemTotal` minus `MemAvailable` in `/proc/meminfo`, minus the cache of ZFS above the least that ZFS keeps |
+| App     | `cpu.stat` in the cgroup of each container | `memory.current` minus files and lists that Linux can drop at once                                        |
+| VM      | `/proc/<pid>/stat` of its process          | The memory of the process, without the files of the program. A VM keeps what it has used once             |
 
-The rest of that cache, such as what ZFS knows about files, is in lists that `MemAvailable` counts as free already. Where in doubt, the agent says a little too much and not too little.
+A part of that cache, such as what ZFS knows about files, is in lists of Linux, and `MemAvailable` may count it as free already. Linux doesn't say how much of these lists belongs to ZFS. So the agent takes off only what surely isn't counted yet, and says too much rather than too little.
 
 Docker lists the containers that run each time. For their cgroups, and for the process of each VM, the agent asks Docker and Incus only once, until they start again. Whatever belongs to no app and no VM of the machine is the share of the system, also a container that somebody has started by hand. The parts never add up to more than the machine.
 

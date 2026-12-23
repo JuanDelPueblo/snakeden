@@ -172,13 +172,16 @@ export class UsageReader {
     const [user, nice, system, , , irq, softirq] = numbersAfter(stat, "cpu ");
     const kib = (name: string) => numbersAfter(memory, `${name}:`)[0]! * 1024;
     const totalBytes = kib("MemTotal");
-    // Linux doesn't know that ZFS gives the large buffers of its cache back. It counts the small ones and
-    // what ZFS knows about files as free already, because they are in lists that it can shorten. ZFS keeps
-    // a least size of all together. Without the numbers of its buffers, nothing counts as free.
+    // Linux doesn't know that ZFS gives its cache back, all but the least that it keeps. The large buffers
+    // are pages of their own. What is small, such as all about a file, is in lists of Linux, and those that
+    // can be shortened count as free already. Nobody says which these are, so as much as could be there
+    // stays: rather too much is in use than too little.
     const [, size = 0] = numbersAfter(arc, "size ");
     const [, least = 0] = numbersAfter(arc, "c_min ");
     const [, large = 0] = numbersAfter(buffers, "scatter_data_size ");
-    const freeable = Math.max(0, Math.min(size, large) - least);
+    const small = Math.max(0, size - large);
+    const counted = Math.min(small, kib("SReclaimable"));
+    const freeable = Math.max(0, size - least - counted);
     return {
       cpuSeconds: (user! + nice! + system! + irq! + softirq!) / ticksPerSecond,
       memoryBytes: Math.max(0, totalBytes - kib("MemAvailable") - freeable),

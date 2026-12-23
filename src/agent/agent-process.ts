@@ -261,6 +261,7 @@ export async function runAgent(
         { fresh: true },
       ),
     timing: options.timing?.apps,
+    now: options.now,
   });
   const ownFiles = () =>
     readMachineFiles({
@@ -586,6 +587,8 @@ export type AgentOptions = {
   changed?: ConnectionOptions["changed"];
   /** The same for the den at home. */
   homeChanged?: ConnectionOptions["changed"];
+  /** The clock of the automations. Only tests change it. */
+  now?: () => number;
   timing?: {
     reportMs?: number;
     connection?: ConnectionOptions["timing"];

@@ -16,8 +16,7 @@ import { machineCare } from "./agent/index.ts";
 import { githubDriver } from "./github/index.ts";
 import { ntfyDriver } from "./ntfy/index.ts";
 import { describeImages } from "./registry/index.ts";
-import { writeDevices, writeHistory, writeName } from "./sample/history.ts";
-import { sampleHomelab } from "./sample/index.ts";
+import { connectSample } from "./sample/connect.ts";
 
 export type Systems = {
   machines: MachineList;
@@ -45,12 +44,7 @@ export function connectSystems(
   homeRepo: () => string | undefined = () => undefined,
 ): Systems {
   if (settings.sample) {
-    if (settings.sample !== "empty") {
-      writeHistory(database, settings.sample);
-      writeDevices(database);
-      writeName(database);
-    }
-    return sampleHomelab(settings.sample, 1, receive);
+    return connectSample(settings.sample, database, receive);
   }
 
   const { ntfy, github, home } = settings;

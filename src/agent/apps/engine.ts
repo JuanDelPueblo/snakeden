@@ -1,8 +1,16 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { composeFile, settingsFile } from "../../config/app.ts";
+import { differOnlyInAutomations } from "../../config/only-automations.ts";
 import { isName } from "../../config/files.ts";
 import { readImage } from "../../config/image.ts";
 import type { Build } from "../../config/app-settings.ts";
@@ -200,7 +208,7 @@ class Engine implements AppEngine {
     });
     this.changes = new Changes({
       ...{ layout, docker, repo, states, volumes, snapshots, atPoint },
-      ...{ runner: this.runner, builds },
+      ...{ runner: this.runner, builds, keptLogs },
       keep: options.keepSnapshots ?? { count: 5, days: 14 },
     });
     this.reports = new Reports({
@@ -300,6 +308,10 @@ class Engine implements AppEngine {
           );
         }
         const version = await this.prepare(app, commit, folder, step);
+        if (deployed && (await this.isOnlyAboutJobs(app, deployed, folder))) {
+          step("Changing the automations");
+          return await this.changes.takeOver(app, version);
+        }
         return await this.changes.replace(
           app,
           {
@@ -326,6 +338,31 @@ class Engine implements AppEngine {
       throw new AppProblem("Git doesn't have this app for this machine.");
     }
     return folder;
+  }
+
+  /** Whether the app can go on while a version takes the place of the one that is deployed. */
+  private async isOnlyAboutJobs(
+    app: string,
+    { folder: before }: Version,
+    after: string,
+  ): Promise<boolean> {
+    // After the copy of the repo was made anew, nobody can tell.
+    if (!(await this.repo.has(before))) return false;
+    const changed = await this.repo.compare(before, after);
+    const isKnown = ({ path }: { path: string }) =>
+      path === composeFile || path === settingsFile;
+    if (!changed.every(isKnown)) return false;
+    const { folder, nextFolder } = this.layout.app(app);
+    const read = (place: string) => {
+      const [settings = "", compose = ""] = [settingsFile, composeFile].map(
+        (name) => {
+          const path = join(place, name);
+          return existsSync(path) ? readFileSync(path, "utf8") : "";
+        },
+      );
+      return { settings, compose };
+    };
+    return differOnlyInAutomations(read(folder), read(nextFolder));
   }
 
   private async prepare(
@@ -492,13 +529,11 @@ class Engine implements AppEngine {
     step?: Step,
   ): Promise<AppResult> {
     const extra = { job: id };
-    return await this.change(app, "job", extra, step, async (step) => {
+    return await this.change(app, "job", extra, step, async (step, begun) => {
       const version = this.requireDeployed(app);
       const isThere = isBuildId(id)
         ? version.builds?.some(({ image }) => buildIdOf(image) === id)
-        : version.services.some(
-            ({ name, role }) => name === id && role === "job",
-          );
+        : version.about.jobs.some(({ service }) => service === id);
       if (!isThere) {
         throw new AppProblem("This app doesn't have this automation.");
       }
@@ -507,7 +542,8 @@ class Engine implements AppEngine {
       }
       const lines = new LastLines(id);
       const stopping = new AbortController();
-      const job: RunningJob = { id, lines, stopping, byItself };
+      const run = begun.id;
+      const job: RunningJob = { id, run, lines, stopping, byItself };
       this.jobs.set(app, job);
       try {
         return isBuildId(id)
@@ -535,17 +571,60 @@ class Engine implements AppEngine {
   private async runService(
     app: string,
     version: Version,
-    { id, lines }: RunningJob,
+    { id, run, lines }: RunningJob,
     step: Step,
   ): Promise<Outcome> {
     this.runner.requireMounts(version);
     this.markSeen(app, id, this.news.get(`${app} ${id}`));
     step("Running");
-    const code = await this.runner.runJob(
-      ...([app, version, id, lines.add, jobLimitMs] as const),
-    );
+    const { runs } = version.about.jobs.find((one) => one.service === id) ?? {};
+    const start = async () => {
+      if (!runs) {
+        const { runner } = this;
+        return await runner.runJob(app, version, id, lines.add, jobLimitMs);
+      }
+      // Another agent may have to end it.
+      this.states.update(app, { run });
+      const found = [app, runs, run, lines.add, jobLimitMs] as const;
+      return await this.runner.runCommand(...found);
+    };
+    let code: number;
+    try {
+      code = await start();
+    } catch (error) {
+      await this.endRun(app);
+      if (!/took longer than/.test(`${error}`)) throw error;
+      throw new AppProblem(
+        "Stopped, because no run may take more than 6 hours.",
+      );
+    }
+    // What it has left running belongs to the app from now on.
+    this.states.update(app, { run: undefined });
     if (code === 0) return {};
-    throw new AppProblem(`It ended with exit code ${code}. Its log says more.`);
+    throw new AppProblem(`Exit code ${code}. The log says more.`);
+  }
+
+  /**
+   * Ends a command in the app that hasn't ended by itself, with all that it has started. A part that waits in
+   * Linux has got its signal, and can do nothing more once the wait is over. So that one is forgotten too.
+   */
+  private async endRun(app: string): Promise<void> {
+    const { run } = this.states.read(app);
+    if (run === undefined) return;
+    await this.docker.endExec(run);
+    // Another one may have begun meanwhile.
+    if (this.states.read(app).run === run) {
+      this.states.update(app, { run: undefined });
+    }
+  }
+
+  /** Ends the automation that an agent before this one has left. Nobody hears it any more. */
+  private async endLostRun(app: string): Promise<void> {
+    try {
+      await Promise.all([this.docker.endRuns(app), this.endRun(app)]);
+    } catch (error) {
+      console.error(`Couldn't end an automation of ${app}:`, error);
+    }
   }
 
   /** Builds the newest version of a project, unless that is here already. */
@@ -687,8 +766,8 @@ class Engine implements AppEngine {
     for (const app of this.states.names()) {
       const { deployed, stopped } = this.states.read(app);
       if (!deployed || stopped) continue;
-      for (const { service: job, source } of deployed.about.jobs) {
-        if (!source) continue;
+      for (const { service: job, source, isOff } of deployed.about.jobs) {
+        if (!source || isOff) continue;
         const key = `${app} ${job}`;
         try {
           const now = await this.lookAt(app, deployed, job, source, answers);
@@ -748,6 +827,11 @@ class Engine implements AppEngine {
     // Its container may only just be made, so one time isn't always enough.
     while (this.jobs.get(app) === job) {
       await this.docker.endRuns(app);
+      if (!(await this.docker.endExec(job.run))) {
+        throw new AppProblem(
+          "The command can't end yet, because it waits for something that doesn't answer, such as a network folder. As soon as that is back, the command ends.",
+        );
+      }
       await sleep(this.endingMs);
     }
     // The next one may have begun already.
@@ -940,6 +1024,8 @@ class Engine implements AppEngine {
 
   private async recoverApp(app: string): Promise<AppResult | undefined> {
     const { change, deployed, stopped, restarts } = this.states.read(app);
+    // Neither this app nor the others wait for it, because its end can take long.
+    if (deployed) void this.endLostRun(app);
     if (change) {
       const { id, action, startedAt, version } = change;
       const begun = {
@@ -1161,8 +1247,10 @@ class Engine implements AppEngine {
 }
 
 type RunningJob = {
-  /** The Compose service, or the id of a build. */
+  /** The Compose service, or the id of a command or a build. */
   id: string;
+  /** Names this one run. */
+  run: string;
   lines: LastLines;
   stopping: AbortController;
   /** Nobody has asked for it now. */
