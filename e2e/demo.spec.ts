@@ -86,8 +86,12 @@ for (const frame of ["/framed", "/framed-same-origin"]) {
     await expect(
       place.getByRole("listitem").filter({ hasText: "Grafana" }),
     ).toContainText("Stopped");
+    // Without the right to send forms, a browser would do nothing here.
     await goTo(place, "Settings");
-    await expect(region(place, "Notifications")).toContainText("Kitchen");
+    await place.getByLabel("Your name").fill("Sam");
+    await button(place, "Save name").click();
+    await goTo(place, "Home");
+    await expect(place.getByText("Welcome, Sam")).toBeVisible();
   });
 }
 
@@ -238,7 +242,7 @@ test("a VM is made, stopped and started, and its console says what it is", async
   await expect(page.getByText("sandbox started in")).toBeVisible(slow);
   await page.getByRole("link", { name: "Open console" }).click();
   await expect(page.getByRole("group", { name: "sandbox console" })) //
-    .toContainText("This VM is made up");
+    .toContainText("sandbox is a made-up VM");
 });
 
 test("a folder is shared and changed", async ({ page }) => {
@@ -323,6 +327,33 @@ test("starting over brings everything back", async ({ page }) => {
   await expect(title(page, "Home")).toBeVisible();
   await openApp(page, "Homebox");
   await expect(button(page, "Stop app")).toBeEnabled();
+  await page.goBack();
+  await expect(title(page, "Apps")).toBeVisible();
+});
+
+test("two pages with the demo leave each other alone", async ({
+  page,
+  context,
+}) => {
+  await open(page, "Settings");
+  // The app keeps what it knows after five seconds.
+  await page.waitForTimeout(6000);
+  const other = await open(await context.newPage(), "Settings");
+  await button(other, "Log out").click();
+  await expect(title(other, "Log in to SnakeDen")).toBeVisible();
+  await expect(title(page, "Settings")).toBeVisible();
+});
+
+test("the logs next to an app are below the line above it", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "They cover the page on a phone.");
+  await open(page);
+  await openApp(page, "Grafana");
+  await button(page, "Show logs").click();
+  await button(page, "Close logs").click();
+  await expect(button(page, "Close logs")).toBeHidden();
 });
 
 test("a link of the made-up homelab says why it opens nothing", async ({
@@ -330,7 +361,7 @@ test("a link of the made-up homelab says why it opens nothing", async ({
 }) => {
   await open(page);
   await page.getByRole("link", { name: /^Grafana \(opens/ }).click();
-  await expect(page.getByText("This address is made up.")).toBeVisible();
+  await expect(page.getByText("grafana.example.com is made up.")).toBeVisible();
 });
 
 test("the line above the app covers nothing of it", async ({ page }) => {

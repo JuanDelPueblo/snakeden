@@ -11,7 +11,7 @@ import { endSession, readDen, startLive, subscribe } from "@/web/live.ts";
 import { applyTheme } from "@/web/theme.ts";
 import { DemoBar } from "./bar.tsx";
 import { startDemoDen } from "./den.ts";
-import { keepLinksInside } from "./links.ts";
+import { keepInside } from "./links.ts";
 
 declare const startDemo: () => void;
 
@@ -32,7 +32,7 @@ const untilReady = () =>
 
 async function run() {
   applyTheme();
-  const leaveLinks = keepLinksInside();
+  const leaveLinks = keepInside();
   const app = createRoot(document.getElementById("root")!);
   const bar = createRoot(document.getElementById("demo")!);
   const { trouble, stop } = await startDemoDen();

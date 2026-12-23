@@ -15,6 +15,10 @@ html {
   .sticky.top-0 {
     top: var(--demo-bar);
   }
+  /* The logs next to an app. */
+  .fixed.inset-y-0 {
+    top: var(--demo-bar);
+  }
 }
 
 /* Tailwind doesn't look for classes in this folder, so that no other build has them. */

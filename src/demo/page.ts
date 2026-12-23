@@ -183,7 +183,11 @@ class DenLine {
 /** A step of the history remembers its address, so Back works as anywhere. */
 type Step = { address?: string } | null;
 const readAddress = () => (history.state as Step)?.address;
-let address = readAddress() ?? "/";
+declare global {
+  /** The address of the app. "Start over" leaves it and what follows it in place. */
+  var demoPlace: { address: string } | undefined;
+}
+const place = (globalThis.demoPlace ??= keepAddress());
 
 /** `scripts/build-demo.ts` lets the whole demo use this as `location`. */
 const denLocation = {
@@ -192,16 +196,16 @@ const denLocation = {
   hostname: new URL(origin).hostname,
   protocol: "https:",
   get href() {
-    return new URL(address, origin).href;
+    return new URL(place.address, origin).href;
   },
   get pathname() {
-    return new URL(address, origin).pathname;
+    return new URL(place.address, origin).pathname;
   },
   get search() {
-    return new URL(address, origin).search;
+    return new URL(place.address, origin).search;
   },
   get hash() {
-    return new URL(address, origin).hash;
+    return new URL(place.address, origin).hash;
   },
   reload: () => dispatchEvent(new Event(startOver)),
 };
@@ -209,14 +213,15 @@ const denLocation = {
 export const startOver = "start-over";
 
 function keepAddress() {
+  const place = { address: readAddress() ?? "/" };
   for (const name of ["pushState", "replaceState"] as const) {
     const change = history[name].bind(history);
     history[name] = (state, unused, url) => {
       if (url) {
         const next = new URL(url, denLocation.href);
-        address = next.pathname + next.search + next.hash;
+        place.address = next.pathname + next.search + next.hash;
       }
-      change({ ...(state as object), address }, unused);
+      change({ ...(state as object), address: place.address }, unused);
     };
   }
   // The first to hear of it, because everybody else asks for the address then.
@@ -224,10 +229,27 @@ function keepAddress() {
     const next = readAddress();
     // A link to a place on the page itself makes a step without one.
     if (next === undefined) history.replaceState(null, "");
-    else address = next;
+    else place.address = next;
   });
-  if (readAddress() === undefined) history.replaceState(null, "");
+  history.replaceState(history.state, "");
+  return place;
 }
+
+/**
+ * `localStorage` for the whole demo, by the same way as the location. The app would keep what the den says for
+ * its next visit and for its other tabs, and here each page has a den of its own.
+ */
+const ownKey = "den";
+const denStorage = {
+  getItem: (key: string) =>
+    key === ownKey ? null : window.localStorage.getItem(key),
+  setItem(key: string, value: string) {
+    if (key !== ownKey) window.localStorage.setItem(key, value);
+  },
+  removeItem(key: string) {
+    if (key !== ownKey) window.localStorage.removeItem(key);
+  },
+};
 
 const canNotNotify = "The demo can't send notifications.";
 
@@ -262,15 +284,8 @@ export function whyNotInDemo(path: string): string | undefined {
   return path === "/api/notifications/devices/test" ? canNotNotify : undefined;
 }
 
-/** Nothing of an earlier den is true anymore. */
-try {
-  localStorage.removeItem("den");
-} catch {
-  // Not every page may keep something.
-}
 Object.assign(globalThis, {
-  ...{ denLocation, fetch: askDen, Response: DenResponse },
+  ...{ denLocation, denStorage, fetch: askDen, Response: DenResponse },
   ...{ EventSource: DenEvents, WebSocket: DenLine },
 });
-keepAddress();
 replaceDevice();

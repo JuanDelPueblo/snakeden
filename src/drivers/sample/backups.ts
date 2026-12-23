@@ -15,7 +15,8 @@ import type {
   BackupTarget,
   MachineBackups,
 } from "../../core/types.ts";
-import { type Homelab, setAppState } from "./homelab.ts";
+import { forgetTrouble, type Homelab, setAppState } from "./homelab.ts";
+import { requireOnline, waitOn } from "./trouble.ts";
 import { machineFile } from "./machine-settings.ts";
 import type { Wait } from "./index.ts";
 
@@ -315,8 +316,10 @@ export function backupsDriver(
 
     async restoreApp({ name }, { target: id, backup, accepts }, progress) {
       const { own } = find(id);
+      requireOnline(homelab, own.machineId);
+      const patience = waitOn(homelab, own.machineId, wait);
       progress.step("Looking at the backup");
-      await wait(1000);
+      await patience(1000);
       // The one that the list calls incomplete.
       if (backup.includes("a3c") && !accepts) {
         const asks = "3 files couldn't be read when this backup was made.";
@@ -328,17 +331,24 @@ export function backupsDriver(
       const app = homelab.apps.find(
         (one) => one.id === `${own.machineId}/${name}`,
       );
+      // Whoever has stopped it doesn't want it to start now.
+      const isStopped = app?.state === "stopped";
       for (const step of [
-        ...["Downloading the data", "Stopping the app"],
-        ...["Putting the data in its place", "Starting the app"],
+        "Downloading the data",
+        ...(isStopped ? [] : ["Stopping the app"]),
+        "Putting the data in its place",
+        ...(isStopped ? [] : ["Starting the app"]),
       ]) {
         progress.step(step);
         if (app && step === "Stopping the app") setAppState(app, "stopped");
         if (app && step === "Starting the app") setAppState(app, "starting");
         publishApps();
-        await wait(1500);
+        await patience(1500);
       }
-      if (app) setAppState(app, "running");
+      if (app && !isStopped) {
+        setAppState(app, "running");
+        forgetTrouble(homelab, app);
+      }
       publishApps();
       if (app?.earlier) {
         const at = new Date().toISOString();

@@ -239,6 +239,7 @@ export function sampleCare(
       await wait(4000);
 
       machine.online = true;
+      delete machine.offlineSince;
       machine.startedAt = now();
       system.bootId = crypto.randomUUID();
       delete system.restartNeededSince;

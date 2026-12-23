@@ -267,6 +267,11 @@ export function setAppState(app: App, state: RunState): void {
   for (const service of app.services.slice(1)) service.state = "running";
 }
 
+/** The app works again. */
+export function forgetTrouble(homelab: Homelab, { id }: App): void {
+  homelab.alerts = homelab.alerts.filter(({ appId }) => appId !== id);
+}
+
 /** What an app offers depends on its state, and on whether SnakeDen itself needs it. */
 export function withActions(app: App, proposals: Proposal[]): App {
   const isNeeded = app.name === "Caddy";

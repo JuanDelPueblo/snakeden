@@ -80,6 +80,13 @@ test("a machine that goes off takes its apps along, and they come back with it",
 
   trouble.bringBack();
   await Bun.sleep(50);
+  const restart = driver.changeApp(app, "restart", { step() {} });
+  trouble.takeOffline();
+  await expect(restart).rejects.toThrow("doesn't answer");
+  expect(find(app).state).toBe("unknown");
+
+  trouble.bringBack();
+  await Bun.sleep(50);
   expect(machine()).toMatchObject({ online: true });
   expect(machine().offlineSince).toBeUndefined();
   expect(connection().state).toBe("connected");

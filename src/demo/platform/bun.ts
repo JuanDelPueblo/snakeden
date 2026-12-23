@@ -105,6 +105,35 @@ function serve({
   };
 }
 
+const randomBytes = (length: number) =>
+  Buffer.from(crypto.getRandomValues(new Uint8Array(length)));
+
+/** Browsers have it only at an address with https, and the demo works at any. */
+crypto.randomUUID ??= () => {
+  const bytes = randomBytes(16);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  return bytes
+    .toString("hex")
+    .replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, "$1-$2-$3-$4-$5") as ReturnType<
+    Crypto["randomUUID"]
+  >;
+};
+
+/** The den asks the entries of a map without making a list first. Not every browser can do that yet. */
+const iterators = Object.getPrototypeOf(
+  Object.getPrototypeOf([].values()),
+) as Record<string, unknown>;
+for (const name of ["find", "flatMap", "some"] as const) {
+  iterators[name] ??= function (
+    this: Iterable<unknown>,
+    work: (one: unknown) => unknown,
+  ) {
+    // One of three, and all of them take the same.
+    return [...this][name as "some"](work);
+  };
+}
+
 Object.assign(globalThis, {
   Buffer,
   Bun: {

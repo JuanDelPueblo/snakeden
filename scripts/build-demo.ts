@@ -52,7 +52,9 @@ const shared = {
   target: "browser" as const,
   define: {
     "process.env.NODE_ENV": '"production"',
+    // A page can't replace these two by itself.
     location: "denLocation",
+    localStorage: "denStorage",
   },
 };
 const [script, styles] = await Promise.all([

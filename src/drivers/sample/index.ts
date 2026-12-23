@@ -24,6 +24,7 @@ import { seal, secretsOf } from "./files.ts";
 import {
   buildHomelab,
   cleanUpProblem,
+  forgetTrouble,
   home,
   type Homelab,
   setAppState,
@@ -38,7 +39,12 @@ import { logLine, newestLine, untilLine } from "./logs.ts";
 import { sampleMachine } from "./machine-settings.ts";
 import { sampleCare } from "./machines.ts";
 import { messagesDriver, sampleTopics } from "./messages.ts";
-import { sampleTrouble, type Trouble } from "./trouble.ts";
+import {
+  requireOnline,
+  sampleTrouble,
+  type Trouble,
+  waitOn,
+} from "./trouble.ts";
 import { updatesDriver } from "./updates.ts";
 
 /**
@@ -134,15 +140,10 @@ function appsDriver(
 
   function findReachable(id: string) {
     const app = findApp(id);
-    const machine = homelab.machines.find(({ id }) => id === app.machineId);
-    if (machine?.online === false) {
-      throw new Problem(
-        `${machine.name} doesn't answer. Make sure that it's on, and try again.`,
-        503,
-      );
-    }
+    requireOnline(homelab, app.machineId);
     return app;
   }
+  const waitWith = ({ machineId }: App) => waitOn(homelab, machineId, wait);
 
   /** The way back from a new version that doesn't work. */
   async function goBack(
@@ -150,6 +151,7 @@ function appsDriver(
     version: NewVersion | undefined,
     progress: Progress,
   ): Promise<never> {
+    const wait = waitWith(app);
     const before = app.services.map(({ image }) => image);
     progress.step("Stopping the app");
     await wait(1500);
@@ -188,6 +190,7 @@ function appsDriver(
     publish() {
       reportMachines();
       reportApps();
+      report({ alerts: homelab.alerts });
     },
 
     async run(send, signal) {
@@ -220,6 +223,7 @@ function appsDriver(
 
     async changeApp(appId, action, progress, version) {
       const app = findReachable(appId);
+      const wait = waitWith(app);
       const stop = async () => {
         progress.step("Stopping the app");
         await wait(1500);
@@ -246,9 +250,7 @@ function appsDriver(
           app.installed = `installed-${Date.now()}`;
           app.canRemove = true;
         }
-        homelab.alerts = homelab.alerts.filter(
-          ({ id }) => !id.endsWith(`/unhealthy/${appId.split("/")[1]}`),
-        );
+        forgetTrouble(homelab, app);
         reportApps();
         report({ alerts: homelab.alerts });
       };
@@ -330,6 +332,7 @@ function appsDriver(
 
     async undoApp(appId, earlier, installed, progress) {
       const app = findReachable(appId);
+      const wait = waitWith(app);
       const state = app.earlier?.find(({ id }) => id === earlier);
       if (!state || app.installed !== installed) {
         throw new Problem("Another version of this app runs by now.", 409);
@@ -363,6 +366,7 @@ function appsDriver(
 
     async removeApp(appId, { keepData }, progress) {
       const app = findReachable(appId);
+      const wait = waitWith(app);
       progress.step("Stopping the app");
       await wait(1000);
       setAppState(app, "stopped");

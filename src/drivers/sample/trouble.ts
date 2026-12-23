@@ -1,3 +1,4 @@
+import { Problem } from "../../core/drivers.ts";
 import type { Homelab } from "./homelab.ts";
 import { garage, setAppState } from "./homelab.ts";
 import type { Wait } from "./index.ts";
@@ -11,6 +12,24 @@ export type Trouble = {
   /** The next new version of an app that runs doesn't work, and the one before comes back. */
   failNextUpdate(): void;
 };
+
+/** Refuses what a machine that is off can't do. */
+export function requireOnline({ machines }: Homelab, machineId: string): void {
+  const machine = machines.find(({ id }) => id === machineId);
+  if (machine?.online !== false) return;
+  throw new Problem(
+    `${machine.name} doesn't answer. Make sure that it's on, and try again.`,
+    503,
+  );
+}
+
+/** For a change on a machine, which ends when that goes off in the middle of it. */
+export function waitOn(homelab: Homelab, machineId: string, wait: Wait): Wait {
+  return async (ms) => {
+    await wait(ms);
+    requireOnline(homelab, machineId);
+  };
+}
 
 export function sampleTrouble(
   homelab: Homelab,

@@ -62,9 +62,8 @@ export class Database {
     };
   }
 
-  close(): void {
-    this.sql.close();
-  }
+  /** Changes that still run save their end after this. All of it goes away with the last of them. */
+  close(): void {}
 
   private result() {
     const changes = this.sql.getRowsModified();
