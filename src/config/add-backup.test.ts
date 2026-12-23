@@ -18,6 +18,18 @@ pools = ["tank", "vault"]
 shutdown_after = 300 # seconds
 `;
 
+test("a disk of Windows keeps the capital letters of its UUID", () => {
+  const disk = { kind: "disk", uuid: "1234-ABCD", everyDays: 30 } as const;
+  const next = added(text, { ...disk, name: "Films" });
+  expect(next).toContain('uuid = "1234-ABCD"');
+  expect(readMachine(next, () => {}).backup?.targets).toMatchObject([
+    { name: "Films", kind: "disk", uuid: "1234-ABCD" },
+  ]);
+  expect(
+    addBackupTarget(next, { ...disk, name: "Same", uuid: "1234-abcd" }),
+  ).toEqual({ mistake: expect.stringContaining('"1234-abcd" twice') });
+});
+
 test("a place for backups goes to the end, and nothing else changes", () => {
   const first = added(text, vault);
   expect(first).toBe(`${text}

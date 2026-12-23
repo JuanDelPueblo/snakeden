@@ -2,7 +2,10 @@
 import { $ } from "bun";
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fakeRepository } from "../../drivers/github/fake-repository.ts";
+import {
+  fakeRepository,
+  gitOverHttp,
+} from "../../drivers/github/fake-repository.ts";
 
 /** What a token may do with every repository. */
 export type Rights = {
@@ -91,36 +94,10 @@ export function pretendGithub(options: {
     if (isPush && contents !== "write") {
       return new Response("Permission denied\n", { status: 403 });
     }
-    const body = await request.arrayBuffer();
-    const run = Bun.spawn(["git", "http-backend"], {
-      stdin: new Uint8Array(body),
-      stdout: "pipe",
-      stderr: "ignore",
-      env: {
-        PATH: process.env.PATH,
-        GIT_PROJECT_ROOT: folder,
-        GIT_HTTP_EXPORT_ALL: "1",
-        GIT_PROTOCOL: request.headers.get("git-protocol") ?? "",
-        REQUEST_METHOD: request.method,
-        PATH_INFO: `/${name}.git${rest}`,
-        QUERY_STRING: url.search.slice(1),
-        CONTENT_TYPE: request.headers.get("content-type") ?? "",
-        CONTENT_LENGTH: `${body.byteLength}`,
-        HTTP_CONTENT_ENCODING: request.headers.get("content-encoding") ?? "",
-        REMOTE_USER: "setup",
-        MAY_CHANGE_WORKFLOWS: workflows ? "yes" : "",
-      },
+    return await gitOverHttp(request, folder, `/${name}.git${rest}`, {
+      REMOTE_USER: "setup",
+      MAY_CHANGE_WORKFLOWS: workflows ? "yes" : "",
     });
-    const output = Buffer.from(await new Response(run.stdout).arrayBuffer());
-    const end = output.indexOf("\r\n\r\n");
-    const headers = new Headers();
-    for (const line of output.toString("latin1", 0, end).split("\r\n")) {
-      const [name, ...value] = line.split(": ");
-      if (name) headers.set(name, value.join(": "));
-    }
-    const status = Number.parseInt(headers.get("status") ?? "200", 10);
-    headers.delete("status");
-    return new Response(output.subarray(end + 4), { status, headers });
   }
   return { git, api };
 }

@@ -120,6 +120,34 @@ automation() {
   [ "$(tidied)" = 2 ] || fail "The automation did not run by hand"
   den "/api/automations/log?id=$id" | jq -e 'any(.lines[]; .text | contains("Everything is tidy"))' > /dev/null || fail "The run has no log"
 }
+# den_posts PATH BODY: what the den answers, also when it refuses.
+den_posts() { phone -b "$WORK/cookies" -H 'Origin: https://den.example.org' "https://den.example.org$1" --data "$2"; }
+both_tokens_end() {
+  say "Both tokens of GitHub have ended, and the owner replaces them on the page of the connection"
+  local github='.connections[] | select(.id == "github")' seen before
+  before="$(git --git-dir "$in_git" show main:cloud/snakeden/secrets.env)"
+  printf 'pretend-write-token\npretend-read-token\n' | sudo tee "$world/ended-tokens" > /dev/null
+  den_shows "$github | .state == \"failed\"" 180
+  den_posts /api/connections/test '{"id":"github"}' | jq -e .problem > /dev/null || fail "The test of the connection passes"
+  local limit=$((SECONDS + 90))
+  until den '/api/connections/one?id=github' | jq -e '[.tokens[] | select(.isRefused)] | length == 2' > /dev/null; do
+    [ "$SECONDS" -lt "$limit" ] || { den '/api/connections/one?id=github'; fail "The page does not name both tokens"; }
+    sleep 3
+  done
+  # One for another repo never takes the place of a good one.
+  seen="$(den_posts /api/connections/replace-token \
+    '{"id":"github","tokens":[{"name":"GITHUB_TOKEN","value":"pretend-code-token"},{"name":"GITHUB_MACHINES_TOKEN","value":"pretend-next-read-token"}]}')"
+  jq -e .problem <<< "$seen" > /dev/null || fail "The den takes any token: $seen"
+  timed "New tokens" den_does /api/connections/replace-token \
+    '{"id":"github","tokens":[{"name":"GITHUB_TOKEN","value":"pretend-next-write-token"},{"name":"GITHUB_MACHINES_TOKEN","value":"pretend-next-read-token"}]}'
+  read_token=pretend-next-read-token
+  [ "$(git --git-dir "$in_git" show main:cloud/snakeden/secrets.env)" != "$before" ] || fail "Git still has the old tokens"
+  if git --git-dir "$in_git" show main:cloud/snakeden/secrets.env | grep pretend-next; then fail "Git has a token that everybody can read"; fi
+  den_shows "$github | .state == \"connected\" and .problem == null" 180
+  # The machine reads Git with the new one, and the den writes with the other.
+  den_shows '[.apps[] | select(.state == "running")] | length == 5' 180
+  look_for_versions
+}
 only_what_the_token_may() {
   # The den never asks GitHub for anything that needs another permission.
   if grep -E 'api\.github\.com/repos/[^ ]+/(pulls|actions|statuses|check-runs|check-suites)' "$WORK/world.log"; then fail "The den asks for more than its token may do"; fi
@@ -130,6 +158,7 @@ weeks() {
   timed "Updates of the den" den_updates_itself
   timed "A topic" topic
   timed "An automation" automation
+  timed "New tokens of GitHub" both_tokens_end
   only_what_the_token_may
 }
 # weeks_are_back: what has to be there on a new disk, after a restore.

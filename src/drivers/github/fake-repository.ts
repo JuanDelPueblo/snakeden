@@ -33,6 +33,40 @@ export const refuse = (status: number, message: string): Response =>
     { status },
   );
 
+/** Git's own server for the repositories in a folder. `path` begins there. */
+export async function gitOverHttp(
+  request: Request,
+  folder: string,
+  path: string,
+  more: Record<string, string> = {},
+): Promise<Response> {
+  const { headers, method } = request;
+  const body = new Uint8Array(await request.arrayBuffer());
+  const run = Bun.spawn(["git", "http-backend"], {
+    ...{ stdin: body, stdout: "pipe", stderr: "ignore" },
+    env: {
+      ...{ PATH: process.env.PATH, ...more },
+      ...{ GIT_PROJECT_ROOT: folder, GIT_HTTP_EXPORT_ALL: "1" },
+      GIT_PROTOCOL: headers.get("git-protocol") ?? "",
+      ...{ REQUEST_METHOD: method, PATH_INFO: path },
+      QUERY_STRING: new URL(request.url).search.slice(1),
+      CONTENT_TYPE: headers.get("content-type") ?? "",
+      CONTENT_LENGTH: `${body.byteLength}`,
+      HTTP_CONTENT_ENCODING: headers.get("content-encoding") ?? "",
+    },
+  });
+  const output = Buffer.from(await new Response(run.stdout).arrayBuffer());
+  const end = output.indexOf("\r\n\r\n");
+  const given = new Headers();
+  for (const line of output.toString("latin1", 0, end).split("\r\n")) {
+    const [name, ...value] = line.split(": ");
+    if (name) given.set(name, value.join(": "));
+  }
+  const status = Number.parseInt(given.get("status") ?? "200", 10);
+  given.delete("status");
+  return new Response(output.subarray(end + 4), { status, headers: given });
+}
+
 /** What a new tree gets: the text of a file, or nothing in its place. */
 type TreeEntry = {
   path: string;

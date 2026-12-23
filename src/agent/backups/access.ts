@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
 import { join } from "node:path";
 import type { BackupTarget } from "../../config/backup.ts";
-import type { Disks } from "./disks.ts";
+import type { Close, Disks } from "./disks.ts";
 import type { BackupLayout } from "./layout.ts";
-import { type Access, TargetProblem } from "./restic.ts";
+import { type Access, fullWords, TargetProblem } from "./restic.ts";
 import {
   type BackupSecrets,
   hider,
@@ -17,7 +17,18 @@ export type Way = {
   /** The folder on this machine, when it's one. */
   folder?: string;
   /** Has to be called afterwards, however it went. */
-  close: () => Promise<void>;
+  close: Close;
+};
+
+/** What somebody wants there. */
+export type Purpose = {
+  /** Then a disk is opened in a way that nobody can write to it. */
+  onlyReads?: boolean;
+  signal?: AbortSignal;
+  /** Called when a disk has to be checked first. */
+  onCheck?: () => void;
+  /** Called when something else has to end first. */
+  onWait?: () => void;
 };
 
 /** Google allows about this many requests per second before it slows a program down. */
@@ -32,7 +43,7 @@ export async function openWay(
     machine: string;
     disks: Disks;
     isMounted: (path: string) => boolean;
-  },
+  } & Purpose,
 ): Promise<Way> {
   const { layout, machine, disks, isMounted } = options;
   mkdirSync(layout.temporary, { recursive: true, mode: 0o700 });
@@ -72,20 +83,31 @@ export async function openWay(
   }
 
   if (target.kind === "disk") {
-    const disk = await disks.open(target.uuid, name);
+    const { onlyReads = false, signal, onCheck, onWait } = options;
+    const disk = await disks.open(target.uuid, {
+      ...{ name, mayWrite: !onlyReads },
+      ...(signal && { signal }),
+      ...(onCheck && { onCheck }),
+      ...(onWait && { onWait }),
+    });
     // Another machine can use the same disk.
     const folder = join(disk.folder, target.path ?? `snakeden/${machine}`);
+    const { isReadOnly } = disk;
     try {
-      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      if (!isReadOnly) mkdirSync(folder, { recursive: true, mode: 0o700 });
     } catch (error) {
-      await disk.close();
-      throw new TargetProblem(
-        "other",
-        `Nothing can be written to the disk "${name}". Linux says: ${error instanceof Error ? error.message : error}`,
-      );
+      await disk.close(false);
+      const { code, message } = error as NodeJS.ErrnoException;
+      throw code === "ENOSPC"
+        ? new TargetProblem("full", fullWords(name))
+        : new TargetProblem(
+            "other",
+            `Nothing can be written to the disk "${name}". Linux says: ${message}`,
+          );
     }
     const { close } = disk;
-    return { access: { ...access, repository: folder }, folder, close };
+    const own = { ...access, repository: folder, isReadOnly };
+    return { access: own, folder, close };
   }
 
   if (target.kind === "rest") {
