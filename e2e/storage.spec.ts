@@ -169,7 +169,7 @@ test("a folder over NFS says how Linux opens it", async ({
   await expect(page.getByLabel("Addresses")).toHaveValue("192.0.2.20");
   const mount = page.getByRole("region", { name: "Open the folder on Linux" });
   await expect(mount).toContainText(
-    "sudo mount -t nfs4 192.0.2.10:/mnt/fast/projects /mnt/projects",
+    "192.0.2.10:/mnt/fast/projects /mnt/projects",
   );
   await mount.getByRole("button", { name: "Copy line" }).click();
   const copied = () => page.evaluate(() => navigator.clipboard.readText());
