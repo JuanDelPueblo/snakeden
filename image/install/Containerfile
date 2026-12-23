@@ -4,7 +4,7 @@
 #
 # Nothing here belongs to one machine, and nothing here chooses a disk: without
 # the answers of a person it only asks.
-FROM quay.io/almalinuxorg/almalinux-bootc@sha256:3b15423d220f156b292151470c0c3da16fdd4779bd0698d406ea67f0bfa55a9f
+FROM quay.io/almalinuxorg/almalinux-bootc:10.3-20261222-amd64_v2@sha256:3b15423d220f156b292151470c0c3da16fdd4779bd0698d406ea67f0bfa55a9f
 
 # The base keeps /boot empty, but the ISO needs the bootloader there: installing
 # shim and GRUB again puts it back. The part of Anaconda for dracut finds the

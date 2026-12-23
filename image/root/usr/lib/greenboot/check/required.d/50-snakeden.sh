@@ -19,9 +19,9 @@ for service in sshd snakeden-firewall docker; do
 done
 docker version --format '{{.Server.Version}}'
 
-# Every pool that this machine had when it shut down has to be there again. One
-# whose first dataset is encrypted is there, but not mounted.
+# Every pool that this machine had when it shut down has to be there again. Its
+# first dataset can be encrypted, or not meant to be mounted.
 /usr/libexec/snakeden/pools | while read -r pool; do
   zpool list -H -o name,health "$pool"
-  [ "$(zfs get -H -o value keystatus "$pool")" = unavailable ] || mountpoint "/var/mnt/$pool"
+  [ "$(zfs get -H -o value keystatus "$pool")" = unavailable ] || ! /usr/libexec/snakeden/is-mountable "$pool" || mountpoint "/var/mnt/$pool"
 done
