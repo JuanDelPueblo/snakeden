@@ -181,6 +181,8 @@ test("a folder over NFS says how Linux opens it", async ({
   // Both sizes share one den.
   if (isMobile) return;
 
+  // A machine does one thing at a time, and other tests change the same one.
+  test.setTimeout(60_000);
   await page.goto("/storage/shares/add?machine=home-server");
   await page.getByText("NFS", { exact: true }).click();
   await page.getByLabel("Folder").fill("/mnt/tank/desk");
