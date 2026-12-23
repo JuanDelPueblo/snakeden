@@ -99,6 +99,10 @@ jobs:
         if: github.event_name == 'push'
         env:
           TOKEN: ${{ github.token }}
+          VERSION: ghcr.io/juandelpueblo/snakeden:0.1.${{ github.run_number }}
         run: |
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE"
+          # Goes up with every build, so that Renovate and people can tell which one is newer.
+          docker tag "$IMAGE" "$VERSION"
+          docker push "$VERSION"

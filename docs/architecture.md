@@ -38,6 +38,7 @@ If the den restarts during an operation, it marks the operation as interrupted a
 | `src/start.ts`         | Puts the parts of the den together                                                                 |
 | `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.                                |
 | `src/drivers/<system>` | Everything that knows one system. `agent` speaks with machines, and `sample` is a pretend homelab. |
+| `src/config`           | Reads and checks the config repo. See [The config repo](config-repo.md).                           |
 | `src/agent`            | The program that runs on each machine. See [Machines](machines.md).                                |
 | `src/agent/setup`      | Parts for a command that sets up the first machine. Nothing uses them yet.                         |
 | `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                         |
