@@ -1,74 +1,27 @@
 name: System image
-
-# It publishes nothing. By hand, or every Monday.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "23 4 * * 1"
-
 permissions:
   contents: read
-
-concurrency:
-  group: image
-
-env:
-  # AlmaLinux 10.3 of 2026-12-15 (kernel 264.25.1) and 2026-12-22 (264.28.1).
-  FIRST: quay.io/almalinuxorg/almalinux-bootc@sha256:4e2f007b123c0ab3e2e4552aa29a95de9b9eece1be85d6300682be0ec6895f81
-  SECOND: quay.io/almalinuxorg/almalinux-bootc@sha256:3b15423d220f156b292151470c0c3da16fdd4779bd0698d406ea67f0bfa55a9f
-
 jobs:
-  build:
-    name: Build (${{ matrix.version }})
+  probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      matrix:
-        version: [first, second]
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - id: cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: registry.tar
-          key: image-${{ matrix.version == 'first' && env.FIRST || env.SECOND }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/test/build.sh') }}
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: image/test/build.sh "${{ matrix.version }}" "${{ matrix.version == 'first' && env.FIRST || env.SECOND }}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: registry-${{ matrix.version }}
-          path: registry.tar
-          compression-level: 0
-          retention-days: 3
-
-  prove:
-    name: Prove (${{ matrix.proof }})
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        proof: [life, broken, truenas, iso, takeover, secureboot, debian]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: artifacts
-      - run: image/test/prepare.sh
-      - env:
-          PROOF: ${{ matrix.proof }}
-        run: image/test/prove-$PROOF.sh
-      - if: failure()
-        run: sudo tail -n 300 /home/runner/snakeden-os/*.log
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: answers-${{ matrix.proof }}
-          path: /home/runner/snakeden-os/answers
-          if-no-files-found: ignore
-          retention-days: 14
+      - run: |
+          set -x
+          lscpu | head -40; free -m; df -h; cat /sys/module/kvm_*/parameters/nested
+          sudo apt-get update -q; sudo apt-get install -q -y --no-install-recommends qemu-system-x86 qemu-utils ovmf cloud-image-utils > /dev/null
+          curl -fsSLo d.qcow2 https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2
+          qemu-img resize d.qcow2 12G
+          ssh-keygen -q -t ed25519 -N '' -f k
+          printf '#cloud-config\ndisable_root: false\nssh_authorized_keys:\n  - %s\n' "$(cat k.pub)" > u
+          cloud-localds seed.img u
+          sudo qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp 4 -m 6144 -netdev user,id=n,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=n \
+            -drive if=virtio,file=d.qcow2 -drive if=virtio,format=raw,file=seed.img -display none -serial file:l1.log -daemonize
+          on() { ssh -i k -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 root@127.0.0.1 "$@"; }
+          for i in $(seq 90); do on true 2>/dev/null && break; sleep 2; done
+          on 'cloud-init status --wait >/dev/null; ls -l /dev/kvm; lscpu | grep -iE "virt|model name|hyper"; apt-get update -q >/dev/null; apt-get install -q -y --no-install-recommends qemu-system-x86 ovmf >/dev/null; dmesg | grep -i kvm'
+          scp -q -P 2222 -i k -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null seed.img root@127.0.0.1:
+          on 'curl -fsSLo d.qcow2 https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2; qemu-system-x86_64 -machine q35,accel=kvm -cpu host -smp 2 -m 1024 -netdev user,id=n,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=n -drive if=virtio,file=d.qcow2 -drive if=virtio,format=raw,file=seed.img -display none -serial file:l2.log -daemonize; date; for i in $(seq 120); do timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/2222; head -c 3 <&3" && break; sleep 2; done; date; tail -c 1500 l2.log'
+          sudo tail -c 1000 l1.log
