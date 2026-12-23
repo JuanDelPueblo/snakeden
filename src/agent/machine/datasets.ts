@@ -56,6 +56,9 @@ export async function readDatasets(run: Run): Promise<Dataset[]> {
   });
 }
 
+export const missingFolder = (path: string) =>
+  `The folder ${path} doesn't exist.`;
+
 /** The folders of machine.toml that can't be used now, with the reason. */
 export async function brokenFolders(
   folders: string[],
@@ -108,7 +111,7 @@ async function lookInside(
   if (real === undefined) {
     return error.includes("Not a directory")
       ? `${path} isn't a folder.`
-      : `The folder ${path} doesn't exist.`;
+      : missingFolder(path);
   }
   return real === `${base}${path.slice("/mnt".length)}`
     ? undefined

@@ -5,6 +5,7 @@ import type { Run } from "../run.ts";
 import type { Step } from "../system.ts";
 import type { Dataset } from "./datasets.ts";
 import { writeSafely } from "../store.ts";
+import type { Opened } from "../vm-console.ts";
 import type { Paths } from "./files.ts";
 import { Incus, IncusError, type Instance } from "./incus.ts";
 import type { Memory } from "./memory.ts";
@@ -553,9 +554,12 @@ const start = (name: string, incus: Incus) =>
 const stop = (name: string, incus: Incus) =>
   setState(name, "stop", shutdownSeconds * 1000, incus);
 
-async function attempt(sentence: string, work: () => Promise<void>) {
+async function attempt<T>(
+  sentence: string,
+  work: () => Promise<T>,
+): Promise<T> {
   try {
-    await work();
+    return await work();
   } catch (error) {
     if (!(error instanceof IncusError)) throw error;
     throw new MachineProblem(
@@ -678,6 +682,29 @@ export async function readVms(vms: Vm[], paths: Paths): Promise<VmState[]> {
       state: status ? (states[status] ?? "unknown") : "missing",
     };
   });
+}
+
+/** Only for a VM that SnakeDen has made, and only while it runs. */
+export async function openConsole(
+  name: string,
+  { columns, rows }: { columns: number; rows: number },
+  paths: Paths,
+): Promise<Opened> {
+  const incus = new Incus(paths.incus);
+  const now = await attempt(`Couldn't look at the VM ${name}.`, () =>
+    incus.find<Instance>(instancePath(name)),
+  );
+  if (now?.config[mark] !== "yes") {
+    throw new MachineProblem(`This machine has no VM named ${name}.`);
+  }
+  if (now.status !== "Running") {
+    throw new MachineProblem(`${name} isn't running. Start it first.`);
+  }
+  return await attempt(`Couldn't open the console of ${name}.`, () =>
+    incus.open<Opened>(`${instancePath(name)}/console`, {
+      ...{ type: "console", width: columns, height: rows },
+    }),
+  );
 }
 
 type NetworkState = {

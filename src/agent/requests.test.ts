@@ -82,6 +82,7 @@ beforeEach(() => {
     tellFileChange: (id, diff) => void done.push(`changed ${id} ${diff}`),
     tellListed: (id) => void done.push(`listed ${id}`),
     tellEntries: (id) => void done.push(`entries ${id}`),
+    tellPlaces: (id) => void done.push(`places ${id}`),
     tellSealedBackup: (id) => void done.push(`sealed backup ${id}`),
     backups: {
       async work({ kind, target }, step) {
@@ -107,6 +108,7 @@ beforeEach(() => {
         done.push(`change ${what}`);
         await changing[what]?.promise;
       },
+      findPlaces: async () => ({ pools: [], folders: [], isos: [] }),
       changesNetwork: (seen) => seen === "network",
       endingOf: async ({ kind }) =>
         kind === "apply-machine"

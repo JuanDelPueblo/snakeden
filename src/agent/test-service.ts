@@ -248,6 +248,7 @@ await runAgent(
       };
     },
     ...{ run, folder, runtimeFolder: inFolder("run") },
+    incusSocket: home.paths.incus,
     changed: (address) =>
       writeFileSync(inFolder("connected"), address === undefined ? "" : "yes"),
     timing: {

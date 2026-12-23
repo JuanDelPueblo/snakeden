@@ -32,6 +32,7 @@ import {
   runServiceCommand,
 } from "./command/index.ts";
 import { denAddress } from "./address.ts";
+import { systemPaths } from "./machine/files.ts";
 import { createMachineSettings } from "./machine/settings.ts";
 import { join, Usage } from "./join.ts";
 import {
@@ -148,6 +149,7 @@ const machine: Machine = {
   tellEntries: onlyInService,
   tellSealedBackup: onlyInService,
   tellFileChange: onlyInService,
+  tellPlaces: onlyInService,
   showFile: onlyInService,
   downloads: { run: onlyInService, hold: onlyInService },
   backups: {
@@ -160,7 +162,7 @@ const machine: Machine = {
   },
   own: {
     ...{ change: onlyInService, changesNetwork: onlyInService },
-    endingOf: onlyInService,
+    ...{ endingOf: onlyInService, findPlaces: onlyInService },
   },
   restart: restartMachine,
   async replaceProgram(program, step) {
@@ -202,6 +204,7 @@ async function runService(): Promise<number> {
       {
         ...{ store, jobs, access, machine, run, runner: jobRunner },
         ...{ architecture: architecture!, folder: dataFolder, runtimeFolder },
+        incusSocket: systemPaths.incus,
         reporter: createReporter(updater),
         makeChangedFiles: (options) => new ChangedFiles(options),
         ageKey: () => readAgeKey(dataFolder),

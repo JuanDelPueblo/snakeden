@@ -10,7 +10,7 @@ import { Queue } from "../apps/queue.ts";
 import { type Run, run as runProgram } from "../run.ts";
 import type { Step } from "../system.ts";
 import { lookAtAccounts } from "./accounts.ts";
-import { brokenFolders, readDatasets } from "./datasets.ts";
+import { brokenFolders, missingFolder, readDatasets } from "./datasets.ts";
 import { lookAtExports } from "./exports.ts";
 import { type Paths, systemPaths } from "./files.ts";
 import { Memory } from "./memory.ts";
@@ -41,10 +41,14 @@ import {
   type UpsState,
 } from "./types.ts";
 import { lookAtUps, readUps } from "./ups.ts";
+import { contentId } from "../../core/content-id.ts";
+import { lookAtFolders } from "./folders.ts";
+import { findPlaces } from "./places.ts";
 import type { DiskTools } from "./vm-disks.ts";
 import {
   controlVm,
   deleteVm,
+  openConsole,
   diskFolders,
   lookAtVms,
   readVms,
@@ -130,6 +134,14 @@ export function createMachineSettings(
     }
     const agreed = agreedMachine();
     const storage = readStorage(machine);
+    /** For the shares, a folder that is made before them counts as there. */
+    const withNewFolders = async () => {
+      const { datasets, broken } = await storage;
+      const rest = [...broken].filter(
+        ([path, problem]) => !isThorough || problem !== missingFolder(path),
+      );
+      return { datasets, broken: new Map(rest) };
+    };
     // Each topic that needs it says so when it fails, and the others go on.
     storage.catch(() => {});
     const looks: Record<Topic, () => Findings | Promise<Findings>> = {
@@ -143,13 +155,17 @@ export function createMachineSettings(
         const before = agreed?.snapshots ?? [];
         return lookAtSnapshots(machine.snapshots, before, datasets);
       },
+      folders: async () => {
+        const { broken } = await storage;
+        return lookAtFolders(machine, broken, run, paths);
+      },
       shares: async () => {
-        const { datasets, broken } = await storage;
+        const { datasets, broken } = await withNewFolders();
         const where = [datasets, broken, run, memory, paths] as const;
         return await lookAtShares(machine, secrets, ...where);
       },
       exports: async () => {
-        const { datasets, broken } = await storage;
+        const { datasets, broken } = await withNewFolders();
         return await lookAtExports(
           ...([machine, datasets, broken, run, memory, paths] as const),
         );
@@ -333,8 +349,8 @@ export function createMachineSettings(
         ...{ name, path, users, isWritable },
         ...withProblem(path),
       })),
-      exports: machine.exports.map(({ path, client, user }) => ({
-        ...{ path, client, user },
+      exports: machine.exports.map(({ path, client, user, isReadOnly }) => ({
+        ...{ path, client, user, ...(isReadOnly && { isReadOnly }) },
         ...withProblem(path),
       })),
       snapshots: snapshotStates(
@@ -354,7 +370,8 @@ export function createMachineSettings(
     async look(): Promise<MachineLook> {
       const { toml, secrets } = await readConfig();
       const { id, steps, problems } = await plan(toml, secrets);
-      return { id, changes: steps.map(toChange), problems };
+      const file = contentId(toml);
+      return { id, file, changes: steps.map(toChange), problems };
     },
 
     apply: (seen, step = quiet) =>
@@ -439,6 +456,8 @@ export function createMachineSettings(
 
     controlVm: (name, action, step = quiet) =>
       changes.run(() => controlVm(name, action, step, memory, paths)),
+    findPlaces: () => findPlaces(run, paths),
+    openConsole: (name, size) => openConsole(name, size, paths),
     deleteVm: (name, withDisk) =>
       changes.run(() => deleteVm(name, withDisk, run, memory, paths)),
   };

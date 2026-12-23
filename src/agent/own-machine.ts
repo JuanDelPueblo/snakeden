@@ -14,7 +14,10 @@ import { date, list, object, type Shape, text } from "./shape.ts";
 import { readJson, shorten, writeSafely } from "./store.ts";
 import { AgentProblem, type Step } from "./system.ts";
 
-type OwnRequest = Extract<Request, { kind: "apply-machine" | "control-vm" }>;
+type OwnRequest = Extract<
+  Request,
+  { kind: "apply-machine" | "control-vm" | "delete-vm" }
+>;
 
 /** What the last change of the machine couldn't do. It's still true after a restart. */
 const parseFailed = object({
@@ -97,9 +100,9 @@ export class OwnMachine {
   async look(): Promise<void> {
     this.lookedAt = performance.now();
     try {
-      const { id, changes, problems } = await this.settings.look();
+      const { id, file, changes, problems } = await this.settings.look();
       const at = new Date().toISOString();
-      this.found = { id, changes, problems, at };
+      this.found = { id, file, changes, problems, at };
       this.problem = undefined;
     } catch (error) {
       if (!(error instanceof AgentProblem)) throw error;
@@ -117,6 +120,10 @@ export class OwnMachine {
     this.tell();
   }
 
+  findPlaces = () => this.settings.findPlaces();
+  openConsole: MachineSettings["openConsole"] = (name, size) =>
+    this.settings.openConsole(name, size);
+
   /** Whether the network changes, which takes the connection away for a moment. */
   changesNetwork(seen: string): boolean {
     const { found } = this;
@@ -129,6 +136,10 @@ export class OwnMachine {
   async change(request: OwnRequest, step: Step): Promise<void> {
     if (request.kind === "control-vm") {
       return await this.settings.controlVm(request.vm, request.action, step);
+    }
+    if (request.kind === "delete-vm") {
+      step(`Deleting ${request.vm}`);
+      return await this.settings.deleteVm(request.vm, request.withDisk);
     }
     let result: MachineResult;
     try {
@@ -152,6 +163,13 @@ export class OwnMachine {
   async endingOf(
     request: OwnRequest,
   ): Promise<{ status: "succeeded" } | { status: "failed"; problem: string }> {
+    if (request.kind === "delete-vm") {
+      return {
+        status: "failed",
+        problem:
+          "SnakeDen's program on the machine was restarted before this was done. Some of the VM may still be there.",
+      };
+    }
     const isDone =
       request.kind === "apply-machine"
         ? await this.isAsWanted()
@@ -180,6 +198,7 @@ export class OwnMachine {
       ...(found && {
         look: {
           id: found.id,
+          file: found.file,
           at: found.at,
           changes: found.changes,
           problems: [
@@ -219,7 +238,7 @@ export class OwnMachine {
     // Before that, it would look like a machine that has nothing.
     if (!this.state) return;
     const { now: _, look, ...rest } = this.current();
-    const said = JSON.stringify([rest, look?.id, look?.problems]);
+    const said = JSON.stringify([rest, look?.id, look?.file, look?.problems]);
     if (said === this.told) return;
     this.told = said;
     this.options.tell(this.current());

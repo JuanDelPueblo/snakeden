@@ -6,10 +6,14 @@ export class MachineProblem extends AgentProblem {
 }
 
 /** What a setting is about, in the order in which they are applied. */
+import type { Opened } from "../vm-console.ts";
+import type { Places } from "./places.ts";
+
 export const topics = [
   "accounts",
   "pools",
   "snapshots",
+  "folders",
   "shares",
   "exports",
   "ports",
@@ -62,11 +66,20 @@ export interface MachineSettings {
   ): Promise<void>;
   /** Deletes a VM that machine.toml doesn't have any more. */
   deleteVm(name: string, withDisk: boolean): Promise<void>;
+  /** What somebody can choose from for something new. */
+  findPlaces(): Promise<Places>;
+  /** Opens the text console of a VM of machine.toml. Incus answers where it is. */
+  openConsole(
+    name: string,
+    size: { columns: number; rows: number },
+  ): Promise<Opened>;
 }
 
 export type MachineLook = {
   /** Names exactly these changes, so that nobody agrees to others. */
   id: string;
+  /** What Git calls the content of the machine.toml that this is about. */
+  file: string;
   /** Empty when the machine is as it should be. */
   changes: Change[];
   /** What a person has to do. The rest works without it. */
@@ -101,7 +114,13 @@ export type MachineState = {
     /** Why nobody can use it now. */
     problem?: string;
   }[];
-  exports: { path: string; client: string; user: string; problem?: string }[];
+  exports: {
+    path: string;
+    client: string;
+    user: string;
+    isReadOnly?: true;
+    problem?: string;
+  }[];
   snapshots: SnapshotState[];
   ups?: UpsState;
   vms: VmState[];

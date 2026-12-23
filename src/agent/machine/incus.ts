@@ -54,6 +54,11 @@ export class Incus {
     await this.ask(method, path, body, timeoutMs);
   }
 
+  /** Begins something that goes on until somebody ends it, and answers with what it takes to join in. */
+  async open<T>(path: string, body: unknown): Promise<T> {
+    return (await this.send("POST", path, body, 20_000)).metadata as T;
+  }
+
   private async ask(
     method: string,
     path: string,

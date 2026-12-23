@@ -60,6 +60,7 @@ export type Machine = {
     client: string;
     /** Everything that the client does counts as done by this user. */
     user: string;
+    isReadOnly?: true;
   }[];
   vms: {
     name: string;
@@ -272,7 +273,11 @@ export function readMachine(text: string, report: Report): Machine {
     const path = table.need("path", table.text("path", folders));
     const client = table.need("client", table.text("client", clients));
     const user = table.need("user", table.text("user", accounts));
-    return path && client && user ? { path, client, user } : undefined;
+    // Most of those that want NFS are programs with a place for their files.
+    const isWritable = table.boolean("writable") ?? true;
+    return path && client && user
+      ? { path, client, user, ...(!isWritable && { isReadOnly: true }) }
+      : undefined;
   });
   readAll(file, "vm", "name", machine.vms, readVm);
   const backup = file.table("backup");

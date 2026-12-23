@@ -7,6 +7,7 @@ import {
 } from "./machine-backups.ts";
 import type { BackupEntries, ListedBackups } from "./backup-shapes.ts";
 import type { SealedBackup } from "./seal-backup.ts";
+import type { Places } from "./machine/places.ts";
 import type { OwnMachine } from "./own-machine.ts";
 import type { Downloads } from "./system-care.ts";
 import type {
@@ -34,7 +35,10 @@ export type Machine = {
   /** Removes the rest of what `join` has set up: the service, the program and the keys. */
   leave(): Promise<void>;
   apps: Pick<MachineApps, "check" | "change" | "hold" | "seal" | "endingOf">;
-  own: Pick<OwnMachine, "change" | "changesNetwork" | "endingOf">;
+  own: Pick<
+    OwnMachine,
+    "change" | "changesNetwork" | "endingOf" | "findPlaces"
+  >;
   backups: Pick<
     MachineBackups,
     "work" | "stop" | "list" | "browse" | "seal" | "hold"
@@ -47,6 +51,8 @@ export type Machine = {
   tellFileChange(id: string, diff: string): void;
   /** Only a file that this machine has reported itself. */
   showFile(file: string): Promise<string>;
+  /** Sends the den what somebody can choose from. */
+  tellPlaces(id: string, places: Places): void;
   /** Sends the den an encrypted file. */
   tellSealed(id: string, text: string): void;
 };
@@ -54,9 +60,10 @@ export type Machine = {
 /** Carried out after the den has heard that the request succeeded, because nothing can be told later. */
 type Farewell = () => Promise<void>;
 
-/** Those with a result. Whoever reads logs gets lines instead. */
-type Handled = Exclude<RequestKind, "follow-logs">;
-type HandledRequest = Exclude<Request, { kind: "follow-logs" }>;
+/** Those with a result. Whoever reads logs or opens a console gets what is there, bit by bit. */
+type Followed = "follow-logs" | "open-console";
+type Handled = Exclude<RequestKind, Followed>;
+export type HandledRequest = Exclude<Request, { kind: Followed }>;
 
 type Handler<K extends Handled> = {
   /**
@@ -166,6 +173,15 @@ const handlers: { [K in Handled]: Handler<K> } = {
     how: "own",
     run: (request, { own }, step) => own.change(request, step),
   },
+  "delete-vm": {
+    how: "own",
+    run: (request, { own }, step) => own.change(request, step),
+  },
+  "find-places": {
+    how: "read",
+    run: async (_, machine, __, id) =>
+      machine.tellPlaces(id, await machine.own.findPlaces()),
+  },
   "restore-app": changesApp(),
   "back-up": worksOnBackups("backup"),
   "check-backups": worksOnBackups("backup"),
@@ -214,27 +230,32 @@ function changesApp<K extends AppRequest["kind"]>(): Handler<K> {
   };
 }
 
+/** The others are answered by whoever follows them. */
+export const isHandled = (request: Request): request is HandledRequest =>
+  request.kind !== "follow-logs" && request.kind !== "open-console";
 const handlerOf = (request: HandledRequest) =>
   handlers[request.kind] as Handler<Handled>;
 const changesAnApp = (request: Request | undefined): request is AppRequest =>
   request !== undefined &&
-  request.kind !== "follow-logs" &&
+  isHandled(request) &&
   handlers[request.kind].how === "app";
 type OwnRequest = Extract<
   Request,
   {
-    kind: "apply-machine" | "control-vm" | "restore-files" | "restore-machine";
+    kind:
+      | ("apply-machine" | "control-vm" | "delete-vm")
+      | ("restore-files" | "restore-machine");
   }
 >;
 const isOwn = (request: Request | undefined): request is OwnRequest =>
   request !== undefined &&
-  request.kind !== "follow-logs" &&
+  isHandled(request) &&
   handlers[request.kind].how === "own";
 const isBackup = (
   request: Request | undefined,
 ): request is BackupWork | Extract<Request, { kind: "download-update" }> =>
   request !== undefined &&
-  request.kind !== "follow-logs" &&
+  isHandled(request) &&
   handlers[request.kind].how === "backup";
 /** It ends together with the service, and nothing is half done. */
 const wasStopped =
@@ -423,8 +444,8 @@ export class Requests {
       return "Changes are already being applied to this machine. Try again when that's done.";
     }
     if (
-      request.kind === "control-vm" &&
-      own.some((one) => one.kind === "control-vm" && one.vm === request.vm)
+      "vm" in request &&
+      own.some((one) => "vm" in one && one.vm === request.vm)
     ) {
       return "This VM is still busy with another change. Try again when it's done.";
     }

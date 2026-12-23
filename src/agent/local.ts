@@ -15,7 +15,7 @@ import {
   parseRequest,
   type RequestKind,
 } from "./protocol.ts";
-import type { Requests } from "./requests.ts";
+import { isHandled, type Requests } from "./requests.ts";
 import { ShapeError } from "./shape.ts";
 import { AgentProblem } from "./system.ts";
 
@@ -120,7 +120,7 @@ export function startLocalServer(
   /** Answers with the state of the job in one line of JSON each time that it changes. */
   function begin(value: unknown): Response {
     const request = parseRequest(value);
-    if (!allowed.includes(request.kind) || request.kind === "follow-logs") {
+    if (!allowed.includes(request.kind) || !isHandled(request)) {
       throw new AgentProblem(
         "The service doesn't do this for the command line.",
       );

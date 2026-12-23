@@ -31,7 +31,12 @@ import {
 } from "./protocol.ts";
 import { readMain } from "./read-main.ts";
 import type { createReporter } from "./report.ts";
-import { type JobRunner, type Machine, Requests } from "./requests.ts";
+import {
+  isHandled,
+  type JobRunner,
+  type Machine,
+  Requests,
+} from "./requests.ts";
 import type { Run } from "./run.ts";
 import {
   careForSystem,
@@ -40,6 +45,7 @@ import {
 } from "./system-care.ts";
 import { addressesOf, type JobStore, type Store } from "./store.ts";
 import { AgentProblem } from "./system.ts";
+import { VmConsoles } from "./vm-console.ts";
 
 /** The service: keeps the line to the den, looks after the apps, and answers the command line. */
 export async function runAgent(
@@ -73,13 +79,20 @@ export async function runAgent(
       });
     },
     receive(id, request, arrival) {
-      if (request.kind !== "follow-logs") {
+      if (isHandled(request)) {
         void requests.receive(id, request, arrival);
         return;
       }
+      const isConsole = request.kind === "open-console";
       if (!arrival.fresh) {
         const problem = "This request took too long to arrive. Try again.";
-        return connection.send({ type: "log-end", id, problem });
+        const type = isConsole ? "console-end" : "log-end";
+        return connection.send({ type, id, problem });
+      }
+      if (isConsole) {
+        const { vm, columns, rows } = request;
+        void consoles.start(id, vm, { columns, rows });
+        return;
       }
       logs.start(id, async (feed, signal) =>
         followApp(apps.requireEngine(), request, feed, signal),
@@ -87,6 +100,13 @@ export async function runAgent(
     },
     hear(message) {
       if (message.type === "stop-logs") return logs.stop(message.id);
+      if (message.type === "close-console") return consoles.stop(message.id);
+      if (message.type === "console-input") {
+        return consoles.input(message.id, message.data);
+      }
+      if (message.type === "console-size") {
+        return consoles.resize(message.id, message);
+      }
       const { type: _, ...given } = message;
       // Before the end of `start`, two engines could look after the same apps.
       void ready
@@ -103,7 +123,10 @@ export async function runAgent(
       ]);
     },
     changed(address) {
-      if (address === undefined) logs.stopAll();
+      if (address === undefined) {
+        logs.stopAll();
+        consoles.stopAll();
+      }
       options.changed?.(address);
     },
   });
@@ -112,6 +135,12 @@ export async function runAgent(
     waitingBytes: () => connection.waitingBytes(),
     messageBytes: 200 * 1024,
     everyMs: 200,
+  });
+  const consoles = new VmConsoles({
+    socket: options.incusSocket,
+    open: (vm, size) => own.openConsole(vm, size),
+    send: (message) => connection.send(message),
+    waitingBytes: () => connection.waitingBytes(),
   });
   const seal = () => ({
     ...{ run, root: folder, machine: state.machineId },
@@ -207,6 +236,8 @@ export async function runAgent(
       showFile: (file) => changedFiles.show(file),
       tellFileChange: (id, diff) =>
         connection.send({ type: "file-change", id, diff }),
+      tellPlaces: (id, places) =>
+        connection.send({ type: "places", id, places }),
       tellSealed: (id, text) => connection.send({ type: "sealed", id, text }),
       tellListed: (id, listed) =>
         connection.send({ type: "listed-backups", id, listed }),
@@ -221,7 +252,7 @@ export async function runAgent(
       if (job.app) {
         return await apps.tellNow().catch(report("tell about the apps"));
       }
-      if (job.kind === "control-vm") return await tellMachine();
+      if (/-vm$/.test(job.kind)) return await tellMachine();
       if (job.kind === "apply-machine") await tellMachine();
       // Pools and disks can be others by now.
       await connection.sendReport(false).catch(report("report"));
@@ -282,6 +313,7 @@ export async function runAgent(
   } finally {
     clearInterval(clock);
     logs.stopAll();
+    consoles.stopAll();
     // Programs that still copy something would go on without anybody.
     const held = isSettled ? backups.hold().catch(() => {}) : undefined;
     await Promise.race([held, sleep(options.timing?.holdMs ?? 20_000)]);
@@ -303,7 +335,13 @@ export type AgentOptions = {
     Machine,
     | ("report" | "testDisk" | "apps" | "own" | "backups")
     | ("downloads" | "showFile" | "tellFileChange")
-    | ("tellSealed" | "tellListed" | "tellEntries" | "tellSealedBackup")
+    | (
+        | "tellPlaces"
+        | "tellSealed"
+        | "tellListed"
+        | "tellEntries"
+        | "tellSealedBackup"
+      )
   >;
   runner: JobRunner;
   reporter: ReturnType<typeof createReporter>;
@@ -324,6 +362,8 @@ export type AgentOptions = {
     reachDen: () => Promise<boolean>,
   ) => MachineSettings;
   run: Run;
+  /** Where Incus answers. */
+  incusSocket: string;
   /** Where everything is kept. */
   folder: string;
   /** For what is gone after a restart of the machine. */

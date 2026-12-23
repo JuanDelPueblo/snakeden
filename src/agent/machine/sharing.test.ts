@@ -107,7 +107,15 @@ test("a share stays off when its folder isn't what it should be", async () => {
   machine.datasets.set("tank/photos", { isMounted: true });
   const folder = join(machine.paths.mnt, "tank/photos/all");
   rmdirSync(folder);
-  expect((await problems(text))[0]).toContain("doesn't exist.");
+  // Somebody has to agree to a new one, because the old one held something.
+  expect(await problems(text)).toEqual([]);
+  expect((await machine.settings().look()).changes).toContainEqual(
+    expect.objectContaining({
+      title: "Make the folder /mnt/tank/photos/all",
+    }),
+  );
+  await machine.settings().repair();
+  expect(machine.file("etc/samba/shares.conf")).not.toContain("photos/all");
   symlinkSync("/", folder);
   expect((await problems(text))[0]).toContain("is a link to another one.");
 });
@@ -175,4 +183,39 @@ test("a share says so when a dataset in it is missing", async () => {
   );
   await apply(`${base}${share()}`);
   expect(machine.file("etc/samba/shares.conf")).toContain("[Photos]");
+});
+
+test("a new share can have a new folder, but none where a pool is missing", async () => {
+  const toml = `${base}${network}${share("writable = true").replace("photos/all", "photos/new")}`;
+  machine.toml = toml;
+  const settings = machine.settings();
+  const { changes, problems: left } = await settings.look();
+  expect(left).toEqual([]);
+  const title = "Make the folder /mnt/tank/photos/new";
+  expect(changes.find((one) => one.title === title)?.details).toEqual([
+    "It belongs to sam.",
+  ]);
+  await apply(toml);
+  expect(machine.calls.find((one) => one.startsWith("install"))).toBe(
+    "install --directory --mode=2775 --owner=1001 --group=1000 -- /mnt/tank/photos/new",
+  );
+  expect(machine.file("etc/samba/shares.conf")).toContain("photos/new");
+  expect((await machine.settings().look()).changes).toEqual([]);
+
+  // Later, a folder that is gone isn't made anew by itself.
+  rmdirSync(join(machine.paths.mnt, "tank/photos/new"));
+  await machine.settings().repair();
+  expect(machine.file("etc/samba/shares.conf")).not.toContain("photos/new");
+  machine.datasets.get("tank/photos")!.isMounted = false;
+  const after = await machine.settings().look();
+  expect(after.changes.map((one) => one.title)).not.toContain(title);
+});
+
+test("a folder for NFS can be read only", async () => {
+  await apply(
+    `${base}\n[[export]]\npath = "/mnt/tank/photos/all"\nclient = "192.0.2.20"\nuser = "sam"\nwritable = false\n`,
+  );
+  expect(machine.file("etc/exports.d/snakeden.exports")).toContain(
+    "192.0.2.20(ro,sync,",
+  );
 });
