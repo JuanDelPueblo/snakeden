@@ -57,7 +57,7 @@ make_cloud() {
 }
 start_cloud() {
   at_cloud
-  cp --sparse=always "$WORK/cloud-new.raw" "$WORK/cloud.raw"; sync
+  cp --sparse=always "$WORK/cloud-new.raw" "$WORK/cloud.raw"
   # shellcheck disable=SC2046
   vm_start cloud -smp 2 $(disk "$WORK/cloud.raw" system)
   vm_wait
@@ -76,7 +76,7 @@ install_snakeden() {
   mcopy -i "$WORK/answers.img" "$WORK/answers.txt" ::answers.txt
   # shellcheck disable=SC2086
   vm_start installer $boot $pools -device qemu-xhci \
-    -drive "if=none,id=iso,format=raw,readonly=on,cache=none,file=$iso" -device usb-storage,drive=iso,removable=on,bootindex=0 \
+    -drive "if=none,id=iso,format=raw,readonly=on,file=$iso" -device usb-storage,drive=iso,removable=on,bootindex=0 \
     -drive "if=none,id=answers,format=raw,file=$WORK/answers.img" -device usb-storage,drive=answers
   pid="$(sudo cat "$WORK/pid$VM_SLOT")"
   for _ in $(seq 300); do sudo kill -0 "$pid" 2> /dev/null || break; sleep 2; done

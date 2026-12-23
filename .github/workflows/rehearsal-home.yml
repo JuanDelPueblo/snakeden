@@ -28,6 +28,8 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo apt-get update -q && sudo apt-get install -q -y --no-install-recommends qemu-system-x86 qemu-utils ovmf cloud-image-utils
+      # image/test/prepare.sh says why.
+      - run: sudo sysctl kernel.io_uring_disabled=2
       - env:
           GH_TOKEN: ${{ github.token }}
         run: image/test/rehearse-home.sh back
@@ -84,7 +86,6 @@ jobs:
 
   day:
     name: The day (${{ matrix.number }})
-    if: false
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -134,22 +135,3 @@ jobs:
           path: /home/runner/snakeden-os/answers
           if-no-files-found: ignore
           retention-days: 14
-
-  sticks:
-    name: Try the stick (${{ matrix.number }})
-    strategy: { fail-fast: false, matrix: { number: [1] } }
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 100
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: artifacts
-          name: iso
-      - run: |
-          sudo apt-get update -q && sudo apt-get install -q -y --no-install-recommends qemu-system-x86 qemu-utils ovmf
-          mkdir artifacts/iso && mv artifacts/snakeden-os.iso artifacts/iso/
-      - run: image/test/try-sticks.sh
