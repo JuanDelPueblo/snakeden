@@ -208,7 +208,8 @@ await runAgent(
       // The test starts it again.
       async restart() {
         system.restart();
-        process.exit(0);
+        // As systemd does it before the machine goes off.
+        stopping.abort();
       },
       replaceProgram: async () => {},
       leave: async () => {},
@@ -275,6 +276,7 @@ await runAgent(
       connection: { firstWaitMs: 50, longestWaitMs: 100, refusedMs: 300 },
       apps: { tellMs: 20, ...(projectsAt && { watchMs: 200 }) },
       ...{ usageMs: 200, disksMs: 50, holdMs: 100 },
+      comeback: { everyMs: 50, patienceMs: 5_000 },
       dns: {
         ...{
           everyMs: 100,

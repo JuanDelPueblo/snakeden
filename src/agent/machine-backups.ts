@@ -105,6 +105,12 @@ export class MachineBackups {
     return fitBackups(report, { hasPassword, disks });
   }
 
+  /** Whether a backup or a copy of a VM runs now. */
+  isBusy(): boolean {
+    const { targets = [], vms = [] } = this.report ?? {};
+    return [...targets, ...vms].some(({ busy }) => busy);
+  }
+
   /** The answer is what else there is to know about a success. */
   async work(request: BackupWork, step: Step): Promise<string | undefined> {
     const { backups } = this;

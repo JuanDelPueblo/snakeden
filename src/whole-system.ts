@@ -259,6 +259,14 @@ export async function wholeSystem(
       agent?.kill("SIGKILL");
       await agent?.exited;
     },
+    /** The same for all of it. It starts again with `startAgent`. */
+    async cutPower() {
+      await system.killAgent();
+      const file = join(agentFolder, "system.json");
+      const state = JSON.parse(readFileSync(file, "utf8"));
+      const starts = state.starts + 1;
+      writeFileSync(file, JSON.stringify({ ...state, starts }));
+    },
     /** Lets no container start until the answer is called. */
     holdDocker: () => system.hold("wait"),
     /** The same for backups, which copy everything in a moment otherwise. */
