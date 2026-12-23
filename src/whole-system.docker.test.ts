@@ -209,7 +209,7 @@ describe.skipIf(!isWanted)("the whole system with a real Docker", () => {
 
     // Its environment is empty, its parents are gone, and it doesn't listen.
     const stubborn = `env -i sh -c 'trap "" TERM; sleep 9872; sleep 9872'`;
-    seen = await save(
+    await save(
       `(${stubborn} >/dev/null 2>&1 &); env -i sleep 9873 & echo waits; sleep 9874`,
       seen,
     );
