@@ -41,17 +41,15 @@ export function aboutMachine(
     ),
     ...aboutDns(id, name, own.dns),
     ...(own.tokens ?? []).flatMap((one) => {
-      const found = aboutTokenEnd(one, registryTodo(id), now);
-      if (!found) return [];
-      const title = `${found.title} on ${name}`;
-      return { ...found, title, key: `token/${one.name}` };
+      const found = aboutTokenEnd(one, registryTodo(id), now, name);
+      return found ? { ...found, key: `token/${one.name}` } : [];
     }),
     ...(own.untestedDisks ?? []).map(({ id: diskId, name: disk, problem }) => ({
       key: `untested/${diskId}`,
       level: "warning" as const,
       ...{ isAboutStorage: true, diskId },
-      title: `Disk ${disk} in ${name} hasn't tested itself for long`,
-      text: problem ?? "Start a test on the page of the machine.",
+      title: `Disk ${disk} in ${name} hasn't been tested for long`,
+      text: problem,
     })),
     ...aboutVms(id, name, own.vms),
     ...aboutNews(id, name, own.news, report, pools, now),
@@ -61,38 +59,32 @@ export function aboutMachine(
 function aboutUps(machine: string, ups: OwnState["ups"]): Found[] {
   if (!ups) return [];
   const { power, isLow, needsNewBattery, since, runtimeSeconds } = ups;
+  const shared = { level: "warning" as const, part: "ups" as const };
   const found: Found[] = [];
   if (ups.problem) {
     found.push({
-      key: "ups/silent",
-      level: "warning",
+      ...{ key: "ups/silent", ...shared },
       title: `The UPS of ${machine} doesn't answer`,
-      text: "Check its USB cable.",
     });
   }
   if (power === "battery") {
     const minutes = Math.round((runtimeSeconds ?? 0) / 60);
-    const lasts = `It lasts about ${minutes} more ${minutes === 1 ? "minute" : "minutes"}.`;
     found.push({
-      key: "ups/power",
+      ...{ key: "ups/power", ...shared },
       level: isLow ? "critical" : "warning",
       title: isLow
-        ? `The battery of ${machine} is almost empty`
-        : `${machine} runs on battery`,
-      text: isLow
-        ? "It shuts down in a moment."
+        ? `${machine} is about to shut down on low battery`
         : minutes > 0
-          ? lasts
-          : undefined,
+          ? `${machine} has ${minutes} ${minutes === 1 ? "minute" : "minutes"} left on battery`
+          : `${machine} is running on battery`,
+      endTitle: `${machine} is back on mains power`,
       since,
     });
   }
   if (needsNewBattery) {
     found.push({
-      key: "ups/battery",
-      level: "warning",
+      ...{ key: "ups/battery", ...shared },
       title: `The UPS of ${machine} needs a new battery`,
-      text: "Without one, it can't keep the machine running.",
     });
   }
   return found;
@@ -107,18 +99,25 @@ function aboutComeback(
   const { at, cause, apps, vms, missingApps, missingVms } = comeback;
   const why =
     cause === "battery"
-      ? "It had shut down because its UPS was almost empty."
-      : "It had gone off without shutting down, for example because of a power cut.";
+      ? "The machine had shut down because its UPS was almost empty."
+      : "The machine had gone off without shutting down, for example because of a power cut.";
   const missing = [...missingApps, ...missingVms.map((vm) => `the VM ${vm}`)];
   const count = (number: number, one: string) =>
     number === 0 ? [] : `${number} ${number === 1 ? one : `${one}s`}`;
   const running = [count(apps, "app"), count(vms, "VM")].flat().join(" and ");
   if (missing.length > 0) {
+    const names = upperFirst(together.format(missing));
+    const areFew = missing.length <= 2;
+    const what = [
+      count(missingApps.length, "app"),
+      count(missingVms.length, "VM"),
+    ];
+    const subject = areFew ? names : what.flat().join(" and ");
     return [
       {
         ...{ key: `comeback/${at}`, level: "warning", since: at },
-        title: `Not everything on ${machine} came back after an outage`,
-        text: `${why} ${upperFirst(together.format(missing))} ${missing.length === 1 ? "doesn't" : "don't"} run.`,
+        title: `${subject} on ${machine} didn't come back after an outage`,
+        text: areFew ? why : `${why} ${names} didn't come back.`,
       },
     ];
   }
@@ -169,9 +168,9 @@ function aboutDns(
   if (!dns || dns.answers) return [];
   return [
     {
-      ...{ key: "dns", level: "critical", appId: `${machineId}/${dns.app}` },
-      title: `${dns.name} on ${machine} doesn't answer`,
-      text: "Until it does, devices at home can't find websites or your apps. Look at the app, or restart it.",
+      ...{ key: "dns", level: "critical", part: "dns" },
+      appId: `${machineId}/${dns.app}`,
+      title: `DNS at home is down, because ${dns.name} on ${machine} doesn't answer`,
     },
   ];
 }
@@ -194,20 +193,16 @@ function aboutVms(
       },
     ];
   }
-  const words = {
-    failed: { is: "has failed", text: "Stop it and start it again." },
-    missing: { is: "is gone", text: "Its disk is still there." },
-  };
+  const words = { failed: "has failed", missing: "is gone" };
   return vms.flatMap((vm) => {
     const { name, state, problem } = vm;
     if (state !== "failed" && state !== "missing") return [];
-    const { is, text } = words[state];
     return {
       key: `vm/${name}`,
       level: "warning",
       vmId: vmIdOf(machineId, vm),
-      title: `VM ${name} on ${machine} ${is}`,
-      text: problem ?? text,
+      title: `VM ${name} on ${machine} ${words[state]}`,
+      text: problem,
     };
   });
 }

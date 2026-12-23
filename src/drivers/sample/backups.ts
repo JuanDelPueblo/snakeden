@@ -74,7 +74,7 @@ export function sampleBackups(
             : [
                 {
                   kind: "away",
-                  text: "It was last here 44 days ago. Plug it in to back up again.",
+                  text: "Last plugged in 44 days ago.",
                 },
               ],
         },
@@ -136,7 +136,10 @@ export function backupAlerts(all: MachineBackups[]): Alert[] {
       problems.map(({ kind, text }) => ({
         ...{ id: `${source}/${machineId}/${kind}/${name}`, machineId, source },
         ...{ level: "warning" as const, isAboutBackups: true as const },
-        ...{ isAboutStorage: true, title: `${name} has to be plugged in` },
+        ...{
+          isAboutStorage: true,
+          title: `Plug ${name} into Home server for a backup`,
+        },
         ...{ text, since: ago(14 * day) },
       })),
     ),

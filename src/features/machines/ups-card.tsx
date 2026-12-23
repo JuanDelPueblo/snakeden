@@ -13,7 +13,7 @@ export function UpsCard({ ups, seen }: { ups: Ups; seen: ReactNode }) {
   const { name, problem, charge, runtimeSeconds, load } = ups;
   const hasFacts = runtimeSeconds !== undefined || load !== undefined;
   return (
-    <SectionCard title="UPS" description={seen || name}>
+    <SectionCard id="ups" title="UPS" description={seen || name}>
       <div className="flex flex-col gap-4">
         {problem ? <ProblemNote>{problem}</ProblemNote> : <Power ups={ups} />}
         {charge !== undefined && (
@@ -71,7 +71,7 @@ function Power({
           )}
         </span>
       </p>
-      {needsNewBattery && <ProblemNote>It needs a new battery.</ProblemNote>}
+      {needsNewBattery && <ProblemNote>Needs a new battery</ProblemNote>}
     </div>
   );
 }

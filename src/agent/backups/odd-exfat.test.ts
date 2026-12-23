@@ -98,7 +98,6 @@ const leftBehind: Record<string, (disk: Exfat) => void> = {
     disk.changeRecord(long, hasSize(10)),
   "a folder counts as a file": (disk) =>
     disk.changeRecord(folder, (record) => void record.writeUInt16LE(0x20, 4)),
-  "a folder ends in its middle": (disk) => disk.endFolderAt(other),
 };
 
 const harmless: Oddity[] = [
@@ -175,6 +174,10 @@ describe.skipIf(!canRun)("exFAT of others", () => {
       });
       test.each(Object.keys(damages))("an error: %s", async (name) => {
         expect(await damage(damages[name]!)).toBe("errors");
+      });
+      test("no danger, but newer programs find it: a folder ends in its middle", async () => {
+        const found = await damage((disk) => disk.endFolderAt(other));
+        expect(["good", "errors"]).toContain(found);
       });
       test.each(Object.keys(leftBehind))("no danger: %s", async (name) => {
         expect(await damage(leftBehind[name]!)).toBe("good");

@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import type { NotificationSource } from "../src/features/notifications/shared.ts";
-import { expect, logIn, test } from "./app.ts";
+import { expect, finger, logIn, test, tileOf } from "./app.ts";
 
 /** A test for each group, so that they run next to each other and one that fails says where. */
 const pages: Record<string, string[]> = {
@@ -170,6 +170,23 @@ for (const theme of ["light", "dark"] as const) {
       }
     });
 
+    test("everyone can read the menu of a tile", async ({ page, isMobile }) => {
+      await logIn(page);
+      const name = "Paperless-ngx";
+      await page.getByRole("button", { name: `Actions for ${name}` }).focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("menu")).toBeVisible();
+      // Axe allows the guards of the focus around an open menu only when it notices that one is open.
+      await check(page, "with a button", ["region", "aria-hidden-focus"]);
+      if (!isMobile) return;
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      const { up } = await finger(page, tileOf(page, name));
+      await expect(page.getByRole("dialog", { name })).toBeVisible();
+      await up();
+      await check(page, "with a finger");
+    });
+
     test("everyone can read settings that somebody changes", async ({
       page,
     }) => {
@@ -244,6 +261,8 @@ for (const [name, paths] of Object.entries(pages)) {
         )) {
           // A finger can't do anything with a button that is turned off.
           if (one.ariaDisabled === "true") continue;
+          // Some wait for a mouse or the keyboard, and let a finger through.
+          if (getComputedStyle(one).pointerEvents === "none") continue;
           const box = one.getBoundingClientRect();
           if (one.closest("[aria-hidden=true]") || box.width < 2) continue;
           if (one.textContent === "Skip to content") continue;

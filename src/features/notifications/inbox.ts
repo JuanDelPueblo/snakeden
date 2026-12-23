@@ -7,6 +7,8 @@ export type Content = Omit<
   Notification,
   "id" | "source" | "at" | "read" | "resolvedAt"
 > & {
+  /** What a device shows when it's over. Without one, that is the title behind "Resolved". */
+  endTitle?: string;
   /** Its sender doesn't want a sound. */
   silent?: boolean;
   /** It is about a change that still runs, whose end is news of its own. */
@@ -24,7 +26,7 @@ export type NewEntry = Content & {
 };
 
 export type Entry = Notification &
-  Pick<NewEntry, "key" | "silent" | "isOngoing" | "isUntold">;
+  Pick<NewEntry, "key" | "endTitle" | "silent" | "isOngoing" | "isUntold">;
 
 /** Whether the devices hear about a change, and with a sound or without one. */
 export type Push = "loud" | "quiet" | "none";
@@ -294,7 +296,7 @@ function toEntry(row: Row): Entry {
 }
 
 function toNotification(entry: Entry): Notification {
-  const { key: _, silent: __, isOngoing: ___, isUntold: ____, ...rest } = entry;
+  const { key, endTitle, silent, isOngoing, isUntold, ...rest } = entry;
   return rest;
 }
 
