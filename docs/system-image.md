@@ -480,6 +480,8 @@ Measured in virtual machines with four processors and 6 GB of memory on GitHub's
 | `iso`          | Installation from the ISO, by answering the questions on the screen and with a second stick, installing again with the data kept, and sticks that nobody took out, with UEFI and BIOS                                                                                                              |
 | `replace`      | A running Debian replaced, with UEFI and an address from DHCP, and with BIOS and a fixed address. What it refuses before anything changes                                                                                                                                                          |
 
+Once a week, `.github/workflows/rehearsal.yml` also moves a whole server: a Debian with Docker and data becomes a machine with SnakeDen, with a config repo, Traefik with certificates, Tailscale, updates, a backup, and a disk that is lost. GitHub, Cloudflare, Let's Encrypt and the server of Tailscale are played by programs next to it. Run it by hand under Actions before you change something in setup, in the installation or in the firewall.
+
 Not tested:
 
 - Real computers, disks with real errors, and a real UPS.

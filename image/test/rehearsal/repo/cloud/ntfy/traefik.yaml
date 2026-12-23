@@ -1,0 +1,10 @@
+http:
+  routers:
+    ntfy:
+      rule: Host(`ntfy.example.org`)
+      service: ntfy
+  services:
+    ntfy:
+      loadBalancer:
+        servers:
+          - url: http://ntfy:80
