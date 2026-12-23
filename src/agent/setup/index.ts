@@ -16,7 +16,11 @@ import { type Files, foldersIn } from "../../config/files.ts";
 import { registrySecretOf } from "../../config/machine.ts";
 import { Answers, invitationIn } from "./answers.ts";
 import { appStep, installApp, readApp, restartApp } from "./apps.ts";
-import { certificateStep, type IsTrusted } from "./certificate.ts";
+import {
+  certificateStep,
+  type IsTrusted,
+  readTraefikLog,
+} from "./certificate.ts";
 import { checkDisk, checkDocker, checkInternet, checkPorts } from "./checks.ts";
 import { Cloudflare } from "./cloudflare.ts";
 import { checksCommit, denImage } from "./build.ts";
@@ -322,11 +326,11 @@ function ownDen(
     accessStep(options, access, { byHand: true }),
     serviceStep(options),
     appStep(client, proxyApp, "Traefik", { isCurrent: isCurrent(proxyApp) }),
-    certificateStep(
-      new URL(url).hostname,
-      () => restartApp(client, proxyApp),
+    certificateStep(new URL(url).hostname, {
+      askAgain: () => restartApp(client, proxyApp),
+      readLog: () => readTraefikLog(run, proxyApp),
       isTrusted,
-    ),
+    }),
     ...beforeDen,
     // A den from a backup has other keys than the ones from above, and its other machines trust only those.
     introduce,
