@@ -35,7 +35,7 @@ prepare_vm() {
 }
 in_vm() { VM_USER=root VM_HOST="$vm" on "$@"; }
 vm_answers() {
-  local limit=$((SECONDS + 600))
+  local limit=$((SECONDS + 400))
   until in_vm true 2> /dev/null; do [ "$SECONDS" -lt "$limit" ] || return 1; sleep 2; done
 }
 
@@ -136,7 +136,7 @@ PY
     api vm.device.create '{\"vm\": '\$id', \"order\": 1002, \"attributes\": {\"dtype\": \"NIC\", \"type\": \"VIRTIO\", \"nic_attach\": \"br0\", \"mac\": \"$vm_mac\"}}' > /dev/null
     api vm.start \$id > /dev/null; api vm.query | show name status
   " 2>&1 | tee "$answers/truenas-vm.txt"
-  vm_answers || { tnw 'api vm.query | show name status; journalctl -b --no-pager | tail -30; ls /var/log/libvirt/qemu && tail -n 20 /var/log/libvirt/qemu/*.log'; fail "The virtual machine in TrueNAS does not answer"; }
+  vm_answers || { tnw 'api vm.query | show name status; journalctl -b --no-pager | tail -30; ls /var/log/libvirt/qemu && { tail -n 20 /var/log/libvirt/qemu/*.log || true; }'; fail "The virtual machine in TrueNAS does not answer"; }
   in_vm 'ip -br link; ip -br address; ls /home/sam/Projects; echo "from the VM" > /home/sam/Projects/den/vm.txt; echo "before the move" > /root/file; sync; ls -lan /home/sam/Projects/den' | tee "$answers/vm-in-truenas.txt"
   truenas_works "At the beginning"
 }
@@ -148,7 +148,14 @@ truenas_works() {
   until pc Media 'ls films/*' 2> /dev/null | grep -q film.mkv; do [ "$SECONDS" -lt "$limit" ] || { pc Media ls || true; fail "$1: the share Media does not answer"; }; sleep 3; done
   pc Home 'get letter.txt -' 2> /dev/null | grep -q 'a letter' || fail "$1: the share Home does not work"
   echo "$1" > "$WORK/pc/now.txt"; pc Projects "cd den; put $WORK/pc/now.txt now.txt" || fail "$1: nobody can write into the share Projects"
-  vm_answers || { tnw 'api vm.query | show name status; journalctl -b --no-pager | tail -30'; fail "$1: the virtual machine does not answer"; }
+  # A virtual machine in a virtual machine doesn't always start on the computers of GitHub. That says nothing
+  # about the move, so it gets a second start here, in TrueNAS. In SnakeDen, it doesn't.
+  vm_answers || {
+    echo "The virtual machine in TrueNAS gets a second start"
+    tnw 'api vm.query | show name status; { tail -n 20 /var/log/libvirt/qemu/*.log || true; }; id="$(api vm.query "[]" "{\"get\": true}" | field id)"
+      job vm.stop "$id" "{\"force\": true}" || true; api vm.start "$id"'
+    vm_answers || { tnw 'api vm.query | show name status; { tail -n 20 /var/log/libvirt/qemu/*.log || true; }'; fail "$1: the virtual machine does not answer"; }
+  }
   [ "$(in_vm cat /root/file)" = 'before the move' ] || fail "$1: the virtual machine has another file"
   [ "$(in_vm cat /home/sam/Projects/den/now.txt)" = "$1" ] || { in_vm 'mount; journalctl -b --no-pager | grep -i nfs | tail'; fail "$1: the virtual machine does not see its folder"; }
   in_vm "su sam -s /bin/sh -c 'echo vm > /home/sam/Projects/den/vm-now.txt'" || fail "$1: the virtual machine cannot write into its folder"
