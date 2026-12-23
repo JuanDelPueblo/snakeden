@@ -2,7 +2,7 @@
   "name": "snakeden",
   "version": "0.0.0",
   "private": true,
-  "description": "One web app for running every machine in your homelab.",
+  "description": "An operating system for homelab servers, with a web app to run them.",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "packageManager": "bun@1.5.0",
@@ -14,10 +14,8 @@
     "check:lint": "bun lint --no-script --max-warnings=0",
     "check:format": "bun fmt --no-script --check",
     "check:private": "bun scripts/check-private.ts",
-    "deploy": "bun scripts/deploy.ts",
     "test": "bun test",
     "test:backups": "BACKUP_TEST=1 bun test src/agent/backups",
-    "test:komodo": "KOMODO_TEST=1 bun test src/drivers/komodo/komodo.test.ts",
     "test:e2e": "playwright test"
   },
   "devDependencies": {
@@ -36,7 +34,6 @@
     "class-variance-authority": "^0.7.1",
     "cmdk": "^1.1.1",
     "cn": "^0.5.2",
-    "komodo_client": "^2.4.0",
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

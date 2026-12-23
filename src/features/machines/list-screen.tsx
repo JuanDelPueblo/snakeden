@@ -46,9 +46,12 @@ export default function MachinesScreen() {
 function MachineCard({ machine }: { machine: Machine }) {
   const { id, name } = machine;
   const heading = useId();
-  const all = useProblems().filter(({ machineId }) => machineId === id);
-  // The line below the name says that already.
-  const problems = all.filter((one) => one.id !== offlineProblem(id));
+  const problems = useProblems().filter(
+    (one) =>
+      one.machineId === id &&
+      // The line below the name says that already.
+      one.id !== offlineProblem(id),
+  );
   const isHere = (one: { machineId: string }) => one.machineId === id;
   const apps = useDen("apps")?.filter(isHere).length ?? 0;
   const vms = useDen("vms")?.filter(isHere).length ?? 0;
@@ -76,7 +79,7 @@ function MachineCard({ machine }: { machine: Machine }) {
               </Link>
             </h2>
             <div className="text-muted-foreground">
-              <MachineSummary machine={machine} problems={all} />
+              <MachineSummary machine={machine} />
             </div>
           </div>
           <ChevronRightIcon

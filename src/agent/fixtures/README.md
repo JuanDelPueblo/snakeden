@@ -1,8 +1,8 @@
 # Recorded answers
 
-These files are what real programs said, as the tests for the helper use them. Serial numbers, WWNs and names of machines are made up. Files that end in `.out` are recordings on one line. **Everything in a `by-hand` folder was written by hand**, from the source code or the manual that is named here, because no recording with a free licence was found.
+These files are what real programs said, as the tests for the agent use them. Serial numbers, WWNs and names of machines are made up. Files that end in `.out` are recordings on one line. **Everything in a `by-hand` folder was written by hand**, from the source code or the manual that is named here, because no recording with a free licence was found.
 
-"VM" means a virtual machine with Debian 13, smartmontools 7.4, util-linux 2.41 and OpenZFS 2.3.2, which was made for these recordings. Its disks are pretend ones of QEMU. Those files belong to this repository and have its licence.
+"VM" means a virtual machine with smartmontools 7.4, util-linux 2.41 and OpenZFS 2.3.2, which was made for these recordings. Its disks are pretend ones of QEMU. Those files belong to this repository and have its licence.
 
 ## smartctl
 

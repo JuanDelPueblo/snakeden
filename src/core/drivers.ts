@@ -46,8 +46,6 @@ export type AppFiles = {
   undeployed?: Undeployed;
   /** The commit that the app was last started from, in the way that its system writes it. */
   runs?: string;
-  /** The app can't be started again from its files, for example because it runs Komodo itself. */
-  locked?: true;
 };
 
 /**
@@ -110,8 +108,6 @@ export interface Driver {
   readonly name: string;
   /** Connects, keeps reporting and reconnects by itself until `signal` aborts. It never throws. */
   run(report: Report, signal: AbortSignal): Promise<void>;
-  /** A machine has joined or was removed. */
-  machinesChanged?(): void;
 }
 
 /**

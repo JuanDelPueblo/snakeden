@@ -12,11 +12,10 @@ import { whatToStop } from "./words.ts";
 
 const leaveCommand = (
   <code className="block rounded-lg bg-muted px-3 py-2 font-mono text-[0.8125rem] [overflow-wrap:anywhere] select-all">
-    sudo snakeden-helper leave
+    sudo snakeden leave
   </code>
 );
 
-/** Only for machines that were added in the app. */
 export function RemoveCard({ machine }: { machine: Machine }) {
   const { id, name, online } = machine;
   const { isBusy, changeOf } = useMachineChange(machine);
@@ -31,20 +30,13 @@ export function RemoveCard({ machine }: { machine: Machine }) {
 
   async function throwOut() {
     thrownOut.add(id);
-    let note: string | undefined;
     try {
-      ({ note } = await send<{ note?: string }>("/api/machines/expel", { id }));
+      await send("/api/machines/expel", { id });
     } catch (error) {
       thrownOut.delete(id);
       throw error;
     }
-    toast.add({
-      type: "success",
-      title: `${name} removed`,
-      description: note,
-      // What is left to do stays until someone has read it.
-      timeout: note ? 0 : 5000,
-    });
+    toast.add({ type: "success", title: `${name} removed` });
   }
 
   return (

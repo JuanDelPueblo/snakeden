@@ -5,6 +5,8 @@ export type Router = {
   protocol: "http" | "tcp" | "udp";
   /** The host names in its rule, without patterns. */
   hosts: string[];
+  /** Its rule says nothing about the host. */
+  isForAnyHost: boolean;
   /** The path that its rule asks for, or "/". */
   path: string;
   /** The service in the same file. */
@@ -52,6 +54,7 @@ export function readTraefik(
         hosts: [...argumentsOf(text, "Host"), ...argumentsOf(text, "HostSNI")]
           .filter((host) => host !== "*")
           .map((host) => host.toLowerCase()),
+        isForAnyHost: !/Host(Regexp|SNI|SNIRegexp)?\(/i.test(text),
         path: argumentsOf(text, "Path(?:Prefix)?")[0] ?? "/",
         ...(typeof service === "string" && { service }),
         middlewares: asList(middlewares).map(String),

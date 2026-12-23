@@ -7,7 +7,7 @@ export type Pace = typeof realPace;
 export const realPace = {
   /** How long an unknown connection may take for its first message. */
   greetingMs: 10 * second,
-  /** A helper says something every 20 seconds, so a line that is silent for longer is dead. */
+  /** An agent says something every 20 seconds, so a line that is silent for longer is dead. */
   silentMs: 60 * second,
   /** Reports that come faster than this wait, and only the last one counts. */
   reportEveryMs: 3 * second,
@@ -34,12 +34,4 @@ export const realPace = {
   /** A browser waits for these, and its connection ends after two minutes. */
   quickMs: 100 * second,
   leaveMs: minute,
-  /** How often to compare the versions of Komodo on the machines. */
-  versionsMs: 5 * minute,
-  /** How long one of these may take, and how long it may wait for a lost line. */
-  updateMs: 30 * minute,
-  updateAwayMs: 5 * minute,
-  /** How long to wait after an update of it that failed. Each further one doubles that, up to a day. */
-  retryMs: 60 * minute,
-  longestMs: 24 * 60 * minute,
 };

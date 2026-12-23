@@ -9,7 +9,7 @@ import type { App, Machine, MachineSystem } from "../../core/types.ts";
 import { machinesApi } from "./api.ts";
 
 const system: MachineSystem = {
-  name: "Debian",
+  name: "AlmaLinux",
   bootId: "boot",
   disks: [
     {
@@ -38,9 +38,9 @@ const system: MachineSystem = {
     },
   ],
   fileSystems: [],
-  updates: { id: "list", count: 1, securityCount: 0, items: [] },
+  updates: { available: { id: "new", to: "2" } },
   previous: { id: "old", name: "Old" },
-  helperUpdate: true,
+  agentUpdate: true,
 };
 const app = (name: string, state: App["state"]): App => ({
   id: `garage/${name.toLowerCase()}`,
@@ -62,10 +62,10 @@ function setUp(
     isKnown = true,
   }: { apps?: App[]; refusal?: Problem; isKnown?: boolean } = {},
 ) {
-  const { joined, canGetHelper, canGetApps, ...rest } = machine;
+  const { canSetUpAgain, ...rest } = machine;
   const driver = { id: "apps", name: "Apps", changeApp() {} };
   const state = new LiveState(
-    [{ id: "garage", name: "Garage", joined, canGetHelper, canGetApps }],
+    [{ id: "garage", name: "Garage", canSetUpAgain }],
     [driver as unknown as Driver],
   );
   if (isKnown) {
@@ -80,10 +80,10 @@ function setUp(
   const care = new Proxy({} as MachineCare, {
     get:
       (_, name) =>
-      async (...args: unknown[]) => {
+      (...args: unknown[]) => {
         if (refusal) throw refusal;
         asked.push([name, ...args.filter((one) => !isProgress(one))]);
-        return name === "invite" ? { command: "run this" } : undefined;
+        return name === "invite" ? { command: "run this" } : Promise.resolve();
       },
   });
   const api = machinesApi(care)({ state, operations } as Den);
@@ -109,26 +109,26 @@ const isProgress = (value: unknown) =>
 
 const requests: [string, object][] = [
   ["updates/check", {}],
-  ["updates/install", { seen: "list" }],
+  ["updates/install", { seen: "new" }],
   ["restart", { seen: "boot", apps: [] }],
   ["disks/test", { disk: "good", length: "short" }],
   ["go-back", { seen: "old" }],
-  ["update-helper", {}],
+  ["update-agent", {}],
 ];
 
 test("every request reaches the machine with what the person saw", async () => {
   const expected = [
     ["findUpdates", "garage"],
-    ["installUpdates", "garage", "list"],
+    ["installUpdate", "garage", "new"],
     ["restart", "garage", "boot", ["garage/one"]],
     ["testDisk", "garage", "good", "short"],
     ["goBack", "garage", "old"],
-    ["updateHelper", "garage"],
+    ["updateAgent", "garage"],
     ["remove", "garage"],
   ];
   const all: [string, object][] = [...requests, ["remove", {}]];
   for (const [index, [path, body]] of all.entries()) {
-    const { post, asked } = setUp({ joined: true });
+    const { post, asked } = setUp();
     const more = path === "restart" ? { apps: ["garage/one"] } : {};
     const reply = await post(path, { id: "garage", ...body, ...more });
     expect(asked).toEqual([expected[index]!]);
@@ -143,13 +143,13 @@ test("every request reaches the machine with what the person saw", async () => {
 
 test("a machine can be expelled while its apps and a change on it run", async () => {
   const { post, refused, asked, operations } = setUp(
-    { joined: true },
+    {},
     { apps: [app("Evil", "running")] },
   );
   operations.start(
     {
-      title: "Install updates on Garage",
-      action: "install-updates",
+      title: "Install the update on Garage",
+      action: "install-update",
       target: { kind: "machine", id: "garage", name: "Garage" },
       timeoutMs: 60_000,
     },
@@ -159,7 +159,7 @@ test("a machine can be expelled while its apps and a change on it run", async ()
   await post("expel", { id: "garage" });
   expect(asked).toEqual([["expel", "garage"]]);
   const refusal = new Problem("Garage is locked out.", 502);
-  expect(await setUp({ joined: true }, { refusal }).refused("expel", {})).toBe(
+  expect(await setUp({}, { refusal }).refused("expel", {})).toBe(
     "502 Garage is locked out.",
   );
 });
@@ -170,11 +170,11 @@ test("a change says in its title what it does", async () => {
     ...requests.filter(([path]) => !/check|test/.test(path)),
     ["remove", {}] as const,
   ]) {
-    const { post } = setUp({ joined: true });
+    const { post } = setUp();
     titles.push((await post(path, { id: "garage", ...body })).title);
   }
   expect(titles).toEqual([
-    "Install updates on Garage",
+    "Install the update on Garage",
     "Restart Garage",
     "Go back to the previous system on Garage",
     "Update SnakeDen's program on Garage",
@@ -192,8 +192,8 @@ test("nothing is asked of a machine that can't do it now", async () => {
     expect(await setUp({ system: undefined }).refused(path, body)).toBe(
       "409 Garage hasn't answered yet. Try again in a moment.",
     );
-    const bare = setUp({ system: undefined, canGetHelper: true });
-    expect(await bare.refused(path, body)).toStartWith("409 Garage isn't set");
+    const bare = setUp({ system: undefined, canSetUpAgain: true });
+    expect(await bare.refused(path, body)).toStartWith("409 Garage has to be");
     const copied = setUp({ system: { ...system, problem: "Two copies." } });
     // Looking changes nothing.
     expect(await copied.refused(path, body)).toBe(
@@ -203,17 +203,17 @@ test("nothing is asked of a machine that can't do it now", async () => {
 });
 
 test("a machine isn't asked for what it doesn't have", async () => {
-  const { updates: _, previous: _p, helperUpdate: _h, ...plain } = system;
+  const { updates: _, previous: _p, agentUpdate: _h, ...plain } = system;
   const bare = setUp({ system: plain });
   expect(await bare.refused("updates/install", { seen: "x" })).toStartWith(
-    "409 Garage has no updates",
+    "409 Garage has no update",
   );
   expect(await bare.refused("go-back", { seen: "x" })).toStartWith(
     "409 Garage has no previous system",
   );
-  expect(await bare.refused("update-helper", {})).toEndWith("is up to date.");
+  expect(await bare.refused("update-agent", {})).toEndWith("is up to date.");
   const upToDate = setUp({
-    system: { ...plain, updates: { ...system.updates!, count: 0 } },
+    system: { ...plain, updates: { checkedAt: "2026-01-01T00:00:00Z" } },
   });
   expect(await upToDate.refused("updates/install", { seen: "x" })).toStartWith(
     "409",
@@ -247,7 +247,7 @@ test("a request without what the person saw is refused", async () => {
 });
 
 test("a picture that is out of date ends the change with the reason", async () => {
-  const refusal = new Problem("There are other updates by now.", 409);
+  const refusal = new Problem("There is another update by now.", 409);
   const { post, state } = setUp({}, { refusal });
   await post("updates/install", { id: "garage", seen: "older" });
   await Bun.sleep(1);
@@ -282,7 +282,7 @@ test("only one change at a time runs on a machine and what is on it", async () =
 test("a machine is removed only when nothing can still run there", async () => {
   const apps = [app("One", "running"), app("Two", "unknown")];
   const remove = (machine: Partial<Machine>, more = {}) =>
-    setUp({ joined: true, ...machine }, more).refused("remove", {});
+    setUp(machine, more).refused("remove", {});
   expect(await remove({}, { apps })).toBe(
     "409 One and Two still run on Garage. Stop them and try again.",
   );
@@ -293,9 +293,6 @@ test("a machine is removed only when nothing can still run there", async () => {
   expect(await remove({ online: false }, { apps })).toBe("accepted");
   // Nobody knows yet which apps there are.
   expect(await remove({}, { isKnown: false })).toStartWith("503");
-  expect(await remove({ joined: undefined })).toStartWith(
-    "409 Garage is in the machine list file.",
-  );
 });
 
 test("an invitation needs a name that people and addresses can use", async () => {
@@ -314,13 +311,10 @@ test("an invitation needs a name that people and addresses can use", async () =>
   expect(await invite({ name: "日本" })).toContain("needs a letter");
   expect(await invite({ name: "Add" })).toBe("Choose another name.");
   expect(await invite({ id: "none" })).toContain("doesn't exist");
-  expect(await invite({ id: "garage" })).toBe("Garage can't be set up here.");
+  expect(await invite({ id: "garage" })).toBe("Garage is already set up.");
   expect(asked).toHaveLength(1);
 
-  const listed = setUp({ canGetHelper: true, system: undefined });
-  await listed.post("invite", { id: "garage" });
-  expect(listed.asked).toEqual([["invite", { id: "garage" }]]);
-  const withoutApps = setUp({ canGetApps: true, joined: true });
-  await withoutApps.post("invite", { id: "garage" });
-  expect(withoutApps.asked).toEqual([["invite", { id: "garage" }]]);
+  const silent = setUp({ canSetUpAgain: true });
+  await silent.post("invite", { id: "garage" });
+  expect(silent.asked).toEqual([["invite", { id: "garage" }]]);
 });

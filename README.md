@@ -1,19 +1,8 @@
 # SnakeDen
 
-SnakeDen is one web app for running every machine in a homelab: apps, virtual machines, storage and notifications, on desktop and mobile. It is for people who use TrueNAS or Debian servers and want one simple place to manage them.
+SnakeDen is an operating system for homelab servers. You use it through one web app, on desktop and mobile: apps, virtual machines, storage, updates and notifications of every server in one place.
 
-SnakeDen is at an early stage.
-
-## Quick start
-
-You need a machine with Debian or Ubuntu, a domain at Cloudflare and a GitHub account. [Set up SnakeDen](docs/setup.md) says how to prepare them. Then run this on the machine:
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/JuanDelPueblo/snakeden/main/setup.sh
-sudo sh setup.sh
-```
-
-Setup asks for what it needs, and shows what it will change before it starts.
+SnakeDen isn't ready to be installed yet. You can try the app with a pretend homelab.
 
 ## Quick start for development
 
@@ -26,12 +15,13 @@ bun install
 bun dev
 ```
 
-Open http://localhost:4400 and log in with the password `snakeden`. It shows a pretend homelab, so you can try everything.
+Open http://localhost:4400 and log in with the password `snakeden`.
 
 ## More
 
-- [Set up SnakeDen](docs/setup.md): every step, updates and troubleshooting.
-- [Example machine list](machines.example.toml): how you tell SnakeDen about your machines.
 - [Backups](docs/backups.md): where they go, how to restore, and what to do when nothing of SnakeDen works.
 - [Architecture](docs/architecture.md): how it works, and every setting.
+- [Machines](docs/machines.md): the program on each server, and how a server joins.
+- [System image](docs/system-image.md): the system that the servers run.
+- [Interface](docs/interface.md): how the app is built.
 - [License](LICENSE): GPL-3.0-or-later.

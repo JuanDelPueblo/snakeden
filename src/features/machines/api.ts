@@ -10,12 +10,12 @@ const minute = 60_000;
 
 /** After these, a change says that it takes too long. It still goes on. */
 const patience = {
-  // A slow disk and a year of updates.
-  "install-updates": 45 * minute,
+  // A whole system over a slow line.
+  "install-update": 45 * minute,
   // The apps alone have ten minutes to come back.
   restart: 20 * minute,
   "go-back": 15 * minute,
-  "update-helper": 10 * minute,
+  "update-agent": 10 * minute,
   remove: 5 * minute,
 };
 
@@ -41,17 +41,14 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
       name,
       online,
       system,
-      canGetHelper,
+      canSetUpAgain,
     }: Machine): MachineSystem {
       if (online === false) {
         throw new Problem(`${name} is offline. Turn it on and try again.`, 409);
       }
       if (!system) {
-        if (canGetHelper) {
-          throw new Problem(
-            `${name} isn't set up for this yet. Set it up first.`,
-            409,
-          );
+        if (canSetUpAgain) {
+          throw new Problem(`${name} has to be set up again first.`, 409);
         }
         throw new Problem(
           `${name} hasn't answered yet. Try again in a moment.`,
@@ -91,13 +88,13 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
         async POST(request) {
           const body = await readBody(request);
           if (body.id === undefined) {
-            return Response.json(await care.invite({ name: nameField(body) }));
+            return Response.json(care.invite({ name: nameField(body) }));
           }
-          const { id, name, canGetHelper, canGetApps } = findMachine(body);
-          if (!canGetHelper && !canGetApps) {
-            throw new Problem(`${name} can't be set up here.`, 409);
+          const { id, name, canSetUpAgain } = findMachine(body);
+          if (!canSetUpAgain) {
+            throw new Problem(`${name} is already set up.`, 409);
           }
-          return Response.json(await care.invite({ id }));
+          return Response.json(care.invite({ id }));
         },
       },
 
@@ -116,17 +113,17 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
           const machine = findMachine(body);
           const seen = textField(body, "seen");
           const { updates } = open(machine);
-          if (!updates?.count) {
+          if (!updates?.available) {
             throw new Problem(
-              `${machine.name} has no updates to install. Check for new ones first.`,
+              `${machine.name} has no update to install. Check for a new one first.`,
               409,
             );
           }
           return start(
             machine,
-            "install-updates",
-            `Install updates on ${machine.name}`,
-            (progress) => care.installUpdates(machine.id, seen, progress),
+            "install-update",
+            `Install the update on ${machine.name}`,
+            (progress) => care.installUpdate(machine.id, seen, progress),
           );
         },
       },
@@ -209,10 +206,10 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
         },
       },
 
-      "/api/machines/update-helper": {
+      "/api/machines/update-agent": {
         async POST(request) {
           const machine = findMachine(await readBody(request));
-          if (!open(machine).helperUpdate) {
+          if (!open(machine).agentUpdate) {
             throw new Problem(
               `SnakeDen's program on ${machine.name} is up to date.`,
               409,
@@ -220,9 +217,9 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
           }
           return start(
             machine,
-            "update-helper",
+            "update-agent",
             `Update SnakeDen's program on ${machine.name}`,
-            (progress) => care.updateHelper(machine.id, progress),
+            (progress) => care.updateAgent(machine.id, progress),
           );
         },
       },
@@ -231,20 +228,15 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
       "/api/machines/expel": {
         async POST(request) {
           const { id } = findMachine(await readBody(request));
-          return Response.json({ note: await care.expel(id) });
+          care.expel(id);
+          return new Response(null, { status: 204 });
         },
       },
 
       "/api/machines/remove": {
         async POST(request) {
           const machine = findMachine(await readBody(request));
-          const { id, name, online, joined } = machine;
-          if (!joined) {
-            throw new Problem(
-              `${name} is in the machine list file. Take it out there and restart SnakeDen.`,
-              409,
-            );
-          }
+          const { id, name, online } = machine;
           if (online !== false) {
             // This throws while the system that knows the apps hasn't answered yet.
             state.find("apps", id);

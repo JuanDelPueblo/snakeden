@@ -20,11 +20,10 @@ test("the pretend machines refuse what a person hasn't seen", async () => {
   const apps = ["garage-server/frigate", "garage-server/duplicati"];
   const refusals = await Promise.all(
     [
-      care.installUpdates("garage-server", "older", progress),
+      care.installUpdate("garage-server", "older", progress),
       care.goBack("garage-server", "older", progress),
       care.restart("garage-server", "older", apps, progress),
       care.restart("garage-server", bootId, apps.slice(1), progress),
-      care.invite({ name: "garage SERVER" }),
     ].map((one) =>
       one.then(
         () => 200,
@@ -32,7 +31,8 @@ test("the pretend machines refuse what a person hasn't seen", async () => {
       ),
     ),
   );
-  expect(refusals).toEqual([409, 409, 409, 409, 409]);
+  expect(refusals).toEqual([409, 409, 409, 409]);
+  expect(() => care.invite({ name: "garage SERVER" })).toThrow("already");
 
   await care.goBack("garage-server", previous!.id, progress);
   // One of its apps needs a hand, but the machine is back with its previous system.

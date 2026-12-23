@@ -27,7 +27,7 @@ export type App = Awaited<ReturnType<typeof appFromSource>>;
  * request only because it arrived.
  */
 export type MachineDoor = {
-  routes: Record<`/helper/${string}`, Handler>;
+  routes: Record<`/agent/${string}`, Handler>;
   websocket: Bun.WebSocketHandler<undefined>;
 };
 

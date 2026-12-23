@@ -2,11 +2,17 @@ import {
   type App,
   composeFile,
   readApp,
+  secretsExample,
   secretsFile,
   traefikFile,
 } from "./app.ts";
 import { backupFolder } from "./backup.ts";
-import { checkReadApp, checkRecipients, collide } from "./check-app.ts";
+import {
+  checkExample,
+  checkReadApp,
+  checkRecipients,
+  collide,
+} from "./check-app.ts";
 import { checkBackupFiles } from "./check-backup.ts";
 import { sharedNamesOf, sharedNetwork } from "./compose.ts";
 import { type Files, filesIn, foldersIn, isName, nameRule } from "./files.ts";
@@ -210,6 +216,8 @@ function checkMachineSecrets(
 ) {
   const file = `${id}/${secretsFile}`;
   const text = files.get(file);
+  const example = `${id}/${secretsExample}`;
+  checkExample(files.get(example), reportIn(example));
   const wanted = secretsOf(machine);
   const report = reportIn(file);
   if (text === undefined) {

@@ -171,7 +171,7 @@ test("only the den's own origin may change something", async () => {
 });
 
 test("a page of another app on the domain can't open streams either", async () => {
-  // The browser adds the cookie there, and a log makes the den ask Komodo every two seconds.
+  // The browser adds the cookie there, and a log keeps the den busy.
   const path = "/api/apps/logs?id=home-server/immich";
   for (const site of ["same-site", "cross-site"]) {
     const response = await get(path, { cookie, "sec-fetch-site": site });
@@ -421,7 +421,7 @@ test("virtual machines, automations and config changes reach their driver", asyn
   );
   const commit = configSources[0]?.commit?.id;
   const requests = [
-    post("/api/vms/action", { id: "home-server/debian-test", action: "start" }),
+    post("/api/vms/action", { id: "home-server/linux-test", action: "start" }),
     post("/api/automations/run", { id: "clean-up-images" }),
     post("/api/config/apply", {
       id: "homelab-config",
@@ -453,7 +453,7 @@ test("virtual machines, automations and config changes reach their driver", asyn
   expect(automation!.problem).toContain("Workshop server is offline");
   expect(config!.status).toBe("succeeded");
   expect(state.configSources[0]?.changes).toEqual([]);
-  expect(state.vms.find(({ name }) => name === "Debian test")?.state).toBe(
+  expect(state.vms.find(({ name }) => name === "Linux test")?.state).toBe(
     "running",
   );
 });

@@ -29,13 +29,7 @@ export function alertsOf(
   machine: { id: string; name: string },
   /** In milliseconds. Unlike a clock, nobody can set it back. */
   uptime = () => performance.now(),
-): (
-  report: Report,
-  pools: Pool[],
-  isCopied: boolean,
-  /** Komodo's program there is old, and couldn't be updated. */
-  isStuck?: boolean,
-) => Alert[] {
+): (report: Report, pools: Pool[], isCopied: boolean) => Alert[] {
   let before = new Map<string, { level: Level; since: string }>();
   /** The alerts that the den shows, by key. */
   let shown = new Map<string, Level>();
@@ -75,7 +69,7 @@ export function alertsOf(
     ];
   }
 
-  return (report, pools, isCopied, isStuck = false) => {
+  return (report, pools, isCopied) => {
     const now = new Date();
     const levelBefore = (key: string) => before.get(key)?.level;
     const { name } = machine;
@@ -87,14 +81,6 @@ export function alertsOf(
         level: "warning",
         title: copiedTitle(name),
         text: copiedAdvice,
-      });
-    }
-    if (isStuck) {
-      found.push({
-        key: "komodo",
-        level: "warning",
-        title: `Couldn't update Komodo on ${name}`,
-        text: "Its recent changes say why. SnakeDen tries again later.",
       });
     }
     for (const disk of report.disks) {
@@ -143,7 +129,7 @@ export function alertsOf(
         key: "restart",
         level: "warning",
         title: `${name} needs a restart`,
-        text: "Some updates only take effect after that.",
+        text: "Its update only takes effect after that.",
         since,
       });
     }

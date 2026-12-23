@@ -356,13 +356,18 @@ test("a router needs a service and a host", () => {
   expect(
     inCompose(inNetwork, shared, traefik(url, "service: api@internal")),
   ).toEqual([]);
-  const noHost = traefik(url)["traefik.yaml"].replace(
-    "Host(`app.example.com`)",
-    "PathPrefix(`/`)",
+  const withRule = (rule: string) => ({
+    "traefik.yaml": traefik(url)["traefik.yaml"].replace(
+      "Host(`app.example.com`)",
+      rule,
+    ),
+  });
+  expect(inCompose(inNetwork, shared, withRule("HostRegexp(`^a.+`)"))).toEqual(
+    [],
   );
-  expect(inCompose(inNetwork, shared, { "traefik.yaml": noHost })[0]).toContain(
-    "has no host",
-  );
+  expect(
+    inCompose(inNetwork, shared, withRule("PathPrefix(`/`)"))[0],
+  ).toContain("has no host");
 });
 
 test("Traefik's templates are refused, also in comments", () => {

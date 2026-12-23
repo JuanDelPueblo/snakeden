@@ -4,7 +4,7 @@ test("a VM starts from the list and restarts after a question", async ({
   page,
   isMobile,
 }) => {
-  const name = isMobile ? "Debian test" : "Windows 11";
+  const name = isMobile ? "Linux test" : "Windows 11";
   await logIn(page, "/vms");
   await page.getByRole("button", { name: `Start ${name}` }).press("Enter");
   await expect(page.getByText(`${name} started`)).toBeVisible();

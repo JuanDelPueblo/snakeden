@@ -11,8 +11,7 @@ export function logError(what: string, error: unknown): void {
   console.error(hideSecrets(`${what}: ${details}`));
 }
 
-/** For text that goes somewhere else than the log. */
-export function hideSecrets(text: string): string {
+function hideSecrets(text: string): string {
   // The longest first, because one secret may be a part of another.
   const longestFirst = [...secrets].sort((a, b) => b.length - a.length);
   for (const secret of longestFirst) {

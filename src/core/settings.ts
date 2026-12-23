@@ -5,15 +5,8 @@ import {
   readdirSync,
   readFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseValues } from "./values.ts";
-import {
-  type GithubConfig,
-  type MachineConfig,
-  parseGithub,
-  parseMachines,
-} from "./machine-list.ts";
 
 /** Which pretend homelab to show instead of the real one. */
 export const sampleKinds = ["homelab", "calm", "empty"] as const;
@@ -28,12 +21,15 @@ export type Settings = {
   development: boolean;
   /** When set, everything below it is empty. */
   sample?: SampleKind;
-  machines: MachineConfig[];
-  komodo?: { url: string; key: string; secret: string };
-  /** By machine id. */
-  trueNasKeys: Map<string, string>;
   ntfy?: { url: string; token: string; topics: string[] };
-  github?: GithubConfig & { token: string };
+  /** The repository that holds the config of all apps, where a bot proposes new versions. */
+  github?: {
+    /** "owner/name" */
+    repo: string;
+    /** The account of the bot. */
+    bot: string;
+    token: string;
+  };
 };
 
 type Environment = Record<string, string | undefined>;
@@ -129,35 +125,12 @@ export function readSettings(
     sessionKey,
     dataFolder: read("DEN_DATA") ?? "/data",
     development,
-    machines: [],
-    trueNasKeys: new Map(),
   };
   if (sample) {
     settings.sample = sample;
     // Nothing made up may end up in the database of a real homelab.
     settings.dataFolder = join(settings.dataFolder, "sample");
   } else {
-    const { machines, github } = readMachineList();
-    settings.machines = machines;
-    settings.komodo = {
-      url: needUrl("KOMODO_URL", "https://komodo.example.com"),
-      key: need("KOMODO_KEY", "Create an API key in Komodo."),
-      secret: need(
-        "KOMODO_SECRET",
-        "Komodo shows it once, when you create the API key.",
-      ),
-    };
-    for (const machine of settings.machines) {
-      if (!machine.truenas) continue;
-      const own = `TRUENAS_KEY_${machine.id.toUpperCase().replaceAll("-", "_")}`;
-      const key = read(own) ?? read("TRUENAS_KEY");
-      if (key) settings.trueNasKeys.set(machine.id, key);
-      else {
-        mistakes.push(
-          `TRUENAS_KEY is missing. Set it, or ${own}, to an API key from ${machine.name}.`,
-        );
-      }
-    }
     const usesNtfy = ["NTFY_URL", "NTFY_TOKEN", "NTFY_TOPICS"].some(read);
     if (usesNtfy) {
       settings.ntfy = {
@@ -172,18 +145,22 @@ export function readSettings(
           .filter(Boolean),
       };
     }
-    if (github) {
+    if (["GITHUB_REPO", "GITHUB_BOT", "GITHUB_TOKEN"].some(read)) {
+      const repo = need(
+        "GITHUB_REPO",
+        'Set it to the repository with the config of your apps, like "owner/name".',
+      );
+      if (repo !== "" && !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+        mistakes.push('GITHUB_REPO must look like "owner/name".');
+      }
       settings.github = {
-        ...github,
+        repo,
+        bot: read("GITHUB_BOT") ?? "renovate[bot]",
         token: need(
           "GITHUB_TOKEN",
-          `Create a token on GitHub for ${github.repo}, or remove [github] from the machine list.`,
+          "Create a token on GitHub that can use this repository.",
         ),
       };
-    } else if (machines.length > 0 && read("GITHUB_TOKEN")) {
-      mistakes.push(
-        "GITHUB_TOKEN is set, but the machine list has no [github]. Add it, or remove the token.",
-      );
     }
   }
 
@@ -206,9 +183,7 @@ export function readSettings(
   function readSample(): SampleKind | undefined {
     const value = read("SAMPLE");
     if (value === undefined) {
-      // KOMODO_URL alone is in .env for `bun run deploy`.
-      const isReal = read("KOMODO_URL") && read("DEN_URL");
-      return development && !isReal ? "homelab" : undefined;
+      return development && !read("DEN_URL") ? "homelab" : undefined;
     }
     const kind = sampleKinds.find((candidate) => candidate === value);
     if (!kind) {
@@ -218,42 +193,12 @@ export function readSettings(
     }
     return kind;
   }
-
-  function readMachineList(): {
-    machines: MachineConfig[];
-    github?: GithubConfig;
-  } {
-    const path = read("DEN_MACHINES") ?? "/config/machines.toml";
-    let toml: string;
-    try {
-      toml = readFile(path);
-    } catch (error) {
-      const { code } = error as NodeJS.ErrnoException;
-      mistakes.push(
-        code === "EACCES"
-          ? `DEN_MACHINES points to ${path}, which user ${process.getuid?.()} may not read. Let everyone read the file, with: chmod a+r`
-          : code === "EISDIR"
-            ? `DEN_MACHINES points to ${path}, which is a folder. Docker makes one when the file is missing. Remove it and put your machine list there.`
-            : `DEN_MACHINES points to ${path}, which can't be read. Put your machine list there, or set DEN_MACHINES to its place.`,
-      );
-      return { machines: [] };
-    }
-    try {
-      return { machines: parseMachines(toml), github: parseGithub(toml) };
-    } catch (error) {
-      mistakes.push(
-        `The machine list at ${path} (DEN_MACHINES) has a mistake. ${(error as Error).message}`,
-      );
-      return { machines: [] };
-    }
-  }
 }
 
 /** Finds folders that the den can't write to, before that breaks something in a confusing way. */
 export function checkFolders({
   dataFolder,
-  machines,
-}: Pick<Settings, "dataFolder" | "machines">): void {
+}: Pick<Settings, "dataFolder">): void {
   const mistakes: string[] = [];
   if (!isUsableFolder(dataFolder)) {
     mistakes.push(
@@ -262,7 +207,7 @@ export function checkFolders({
   } else {
     // Someone who restores a backup often does it as root. Copies that they keep next to it don't matter.
     const own =
-      /^(snakeden\.sqlite(-wal|-shm|-journal|\.unfinished)?|vapid\.json|backup)$/;
+      /^(snakeden\.sqlite(-wal|-shm|-journal|\.unfinished)?|vapid\.json|den-key\.json|backup)$/;
     const locked = readdirSync(dataFolder)
       .filter((name) => own.test(name))
       .map((name) => join(dataFolder, name))
@@ -273,15 +218,6 @@ export function checkFolders({
         `User ${user} can't write to ${locked.join(" and ")}. Correct the owner with: chown -R ${user} ${locked.join(" ")}`,
       );
     }
-  }
-  // Only the check of a TrueNAS fingerprint needs it.
-  const needsTemporary = machines.some(
-    ({ truenas }) => truenas?.certificateSha256,
-  );
-  if (needsTemporary && !isUsableFolder(tmpdir())) {
-    mistakes.push(
-      `Nothing can be written to ${tmpdir()}, which certificate_sha256 in the machine list needs. Add "tmpfs: /tmp" to the service in your Compose file.`,
-    );
   }
   if (mistakes.length > 0) throw new SettingsError(mistakes);
 }
@@ -309,11 +245,8 @@ export function secretsOf(settings: Settings): string[] {
   return [
     settings.password,
     settings.sessionKey,
-    settings.komodo?.key,
-    settings.komodo?.secret,
     settings.ntfy?.token,
     settings.github?.token,
-    ...settings.trueNasKeys.values(),
   ].filter((value) => value !== undefined);
 }
 
