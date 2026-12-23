@@ -97,6 +97,11 @@ install --mode 600 "$keys" "$root/var/roothome/.ssh/authorized_keys"
 cp "$host"/etc/ssh/ssh_host_* "$root/etc/ssh/" 2> /dev/null || true
 cp --recursive "$host/etc/containers/registries.conf.d/." "$root/etc/containers/registries.conf.d/" 2> /dev/null || true
 echo "$name" > "$root/etc/hostname"
+# /run stays as it is. netplan has told NetworkManager there to keep its hands off the card, and then the small
+# system would have no network.
+rm --recursive --force "$host"/run/NetworkManager/conf.d "$host"/run/udev/rules.d/*netplan*
+mkdir --parents "$root/etc/NetworkManager/conf.d"
+printf '[device-replace]\nmatch-device=type:ethernet\nmanaged=1\n' > "$root/etc/NetworkManager/conf.d/replace.conf"
 if ! in_host ip -4 address show dev "$card" | grep --quiet dynamic; then
   gateway="$(in_host ip -4 route show default | awk '{ print $3; exit }')"
   names="$(awk '$1 == "nameserver" && $2 !~ /^127\./ { printf "%s;", $2 }' "$host/run/systemd/resolve/resolv.conf" "$host/etc/resolv.conf" 2> /dev/null || true)"
