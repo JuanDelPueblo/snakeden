@@ -223,7 +223,7 @@ Docker lists the containers that run each time. For their cgroups, and for the p
 
 The agent also makes an average of each minute and keeps the last 60 in memory, so that a restart of the den loses none of them. It sends them with each new connection and whenever a minute ends. The den keeps what it has heard, because a restart of the machine loses the past there. A minute that nobody has measured stays a gap. Only after both have restarted at the same time does the hour begin anew, and the page of the machine says how far back it goes. The chart shows the averages. The highest moment of each minute is kept too, so that "Highest" knows a spike of a few seconds.
 
-The den keeps the last values in memory and never in its database. In the live state they are in `loads`, and the last hour is in `pastLoads`, apart from machines and apps. An open browser gets the news of five seconds together, and only the machines that have changed. With five machines that have twelve apps and a VM each, that makes 30 kB a minute, or 3 kB as they go over the line with gzip. An agent from before December 2026 only tells what each app needs.
+The den keeps the last values in memory and never in its database. In the live state they are in `loads`, and the last hour is in `pastLoads`, apart from machines and apps. An open browser gets the news of five seconds together, and only the machines that have changed. With five machines that have twelve apps and a VM each, that makes 33 kB a minute, or 4 kB as they go over the line with gzip. An agent from before December 2026 only tells what each app needs.
 
 For a pool of ZFS, the report also says which entries of its contents belong to apps, VMs, snapshots, the system or space that is only reserved. The rest are files.
 

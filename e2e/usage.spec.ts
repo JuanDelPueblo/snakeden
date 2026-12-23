@@ -129,7 +129,7 @@ test("a card doesn't move while a machine is calm, busy or new", async ({
   // Only the one that changed comes, and the rest stays.
   const [busy] = load(1, 2 ** 30);
   await say("/api/events", "state", { changed: { loads: [busy] } });
-  await expect(card.getByText("50%")).toBeVisible();
+  await expect(card.getByText("50%").first()).toBeVisible();
   expect(await height()).toBe(before);
 });
 
