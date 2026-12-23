@@ -56,24 +56,35 @@ if [ "$TRY" = crash ]; then
   fi
   agent look; result "Crash" "started over"; find "$answers"; vm_stop; exit
 fi
-# timed NAME CPUS: starts it like that, and says how long it takes until it answers.
-timed() {
-  toml "$base${web/cpus = 2/cpus = $2}"
-  local start=$SECONDS; apply "$1"; local up=$SECONDS
-  guest_answers "$1"
-  result "$1" "$((up - start)) + $((SECONDS - up)) seconds; $(in_guest 'systemd-analyze 2>&1 | head -1; nproc' | tr '\n' ' ')"
+
+look_at_disk() {
+  on 'set +e; d=/dev/zvol/tank/vms/web; ls -l $d $d-part1
+    echo "direct   $(dd if=$d-part1 bs=1M iflag=direct status=none | sha256sum)"
+    echo "buffered $(dd if=$d-part1 bs=1M status=none | sha256sum)"
+    mkdir -p /run/look; mount -o ro,noload $d-part1 /run/look && cd /run/look && {
+      for f in $(ls var/lib/dpkg/info/linux-image-*.md5sums); do grep -E "vmlinuz" $f | md5sum -c -; done; md5sum boot/vmlinuz* boot/initrd* usr/lib/modules/*/vmlinuz 2>/dev/null
+      cd /; umount /run/look; }
+    zpool status -v; zpool events | tail -5; dmesg | tail -15' 2>&1 | sed "s/^/LOOK $1: /"
 }
-lscpu | grep 'Model name'
-timed "first, 2 cpus, loud" 2
-in_guest 'cat /proc/cmdline; grep -n "terminal\|timeout\|vmlinuz" /boot/grub/grub.cfg'
-timed "1 cpu, loud" 1
-timed "2 cpus, loud" 2
-guest_consoles
-in_guest 'sudo sed -i -E "/vmlinuz/ s/ (console=ttyS0|earlyprintk=)[^ ]*//g; /vmlinuz/ s/\$/ quiet/" /boot/grub/grub.cfg; grep vmlinuz /boot/grub/grub.cfg | head -1; sync'
-timed "1 cpu, quiet" 1
-timed "2 cpus, quiet" 2
-in_guest 'sudo sed -i -E "s/^( *)terminal_(input|output).*/\1true/; s/set timeout=[0-9]+/set timeout=0/" /boot/grub/grub.cfg; sync'
-timed "1 cpu, quiet with GRUB" 1
-timed "2 cpus, quiet with GRUB" 2
+lscpu | grep -E 'Model name|Flags' | cut -c1-2000
+toml "$base$web"; apply "first"
+bad=0; starts=0; until_time=$((SECONDS + 2700)); quiet=no
+patience=90
+while [ "$SECONDS" -lt "$until_time" ]; do
+  starts=$((starts + 1)); start=$SECONDS
+  if wait_for "start $starts" "$patience" guest_signs in_guest true; then
+    echo "START $starts fine after $((SECONDS - start))"
+    if [ $quiet = no ]; then quiet=yes
+      in_guest 'sudo sed -i -E "/vmlinuz/ s/ (console=ttyS0|earlyprintk=)[^ ]*//g; /vmlinuz/ s/\$/ quiet/; s/set timeout=[0-9]+/set timeout=0/" /boot/grub/grub.cfg; sudo touch /etc/cloud/cloud-init.disabled; sync'
+      look_at_disk before
+    fi
+    # The kernel is what matters, so nobody waits for a clean end.
+    in_guest sync || true
+  else
+    bad=$((bad + 1)); echo "START $starts BAD"; guest_consoles | tail -25 | cat -v | cut -c1-300; look_at_disk "bad$bad"
+  fi
+  on 'incus restart web --force' || on 'incus list; incus start web' || true
+  sleep 3
+done
+result "Starts" "$starts, of which $bad did not work, on $(lscpu | sed -n 's/Model name: *//p')"
 denials
-vm_stop
