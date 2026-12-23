@@ -17,15 +17,17 @@ concurrency:
 env:
   # AlmaLinux 10.3 of 2026-12-15 (kernel 264.25.1) and 2026-12-22 (264.28.1).
   # The first one is what a machine has before the update. On main, the newest
-  # one takes the place of the second.
-  FIRST: quay.io/almalinuxorg/almalinux-bootc@sha256:4e2f007b123c0ab3e2e4552aa29a95de9b9eece1be85d6300682be0ec6895f81
-  SECOND: quay.io/almalinuxorg/almalinux-bootc@sha256:3b15423d220f156b292151470c0c3da16fdd4779bd0698d406ea67f0bfa55a9f
+  # two of the same AlmaLinux take their place. Renovate keeps these current,
+  # because an old one can't be built any more once AlmaLinux has a new release.
+  FIRST: quay.io/almalinuxorg/almalinux-bootc:10.3-20261215-amd64_v2@sha256:4e2f007b123c0ab3e2e4552aa29a95de9b9eece1be85d6300682be0ec6895f81
+  SECOND: quay.io/almalinuxorg/almalinux-bootc:10.3-20261222-amd64_v2@sha256:3b15423d220f156b292151470c0c3da16fdd4779bd0698d406ea67f0bfa55a9f
 
 jobs:
   base:
     name: Find the newest base
     runs-on: ubuntu-latest
     outputs:
+      first: ${{ steps.find.outputs.first }}
       second: ${{ steps.find.outputs.second }}
       number: ${{ steps.find.outputs.number }}
       den: ${{ steps.find.outputs.den }}
@@ -35,13 +37,18 @@ jobs:
           NEWEST: ${{ github.ref == 'refs/heads/main' }}
         run: |
           set -euo pipefail
-          second="$SECOND"
+          first="$FIRST"; second="$SECOND"
           if [ "$NEWEST" = true ]; then
             name=quay.io/almalinuxorg/almalinux-bootc
-            tag="$(skopeo list-tags "docker://$name" | jq -r '.Tags[]' | grep -E '^10\.[0-9]+-[0-9]{8}-amd64_v2$' | sort --version-sort | tail -1)"
-            second="$name@$(skopeo inspect --format '{{.Digest}}' "docker://$name:$tag")"
-            echo "- Base: $tag" >> "$GITHUB_STEP_SUMMARY"
+            tags="$(skopeo list-tags "docker://$name" | jq -r '.Tags[]' | grep -E '^10\.[0-9]+-[0-9]{8}-amd64_v2$' | sort --version-sort)"
+            tag="$(tail -1 <<< "$tags")"
+            # The packages come from the newest release, and don't fit a base of the one before it.
+            before="$(grep "^${tag%%-*}-" <<< "$tags" | tail -2 | head -1)"
+            first="$name@$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://$name:$before")"
+            second="$name@$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://$name:$tag")"
+            echo "- Base: $tag, and $before for the version before the update" >> "$GITHUB_STEP_SUMMARY"
           fi
+          echo "first=$first" >> "$GITHUB_OUTPUT"
           echo "second=$second" >> "$GITHUB_OUTPUT"
           # The den that "snakeden setup" installs on a new machine.
           den="$(skopeo list-tags docker://ghcr.io/juandelpueblo/snakeden | jq -r '.Tags[]' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort --version-sort | tail -1 || true)"
@@ -62,7 +69,7 @@ jobs:
       matrix:
         version: [first, second]
     env:
-      BASE: ${{ matrix.version == 'second' && needs.base.outputs.second || '' }}
+      BASE: ${{ matrix.version == 'second' && needs.base.outputs.second || needs.base.outputs.first }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,7 +80,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: registry.tar
-          key: image-${{ env.BASE || env.FIRST }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/test/build.sh', 'scripts/build-agent.ts', 'bun.lock', 'src/**') }}
+          key: image-${{ matrix.version }}-${{ env.BASE }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/test/build.sh', 'scripts/build-agent.ts', 'bun.lock', 'src/**') }}
       - if: steps.cache.outputs.cache-hit != 'true'
         env:
           DEN_VERSION: ${{ needs.base.outputs.den }}
@@ -82,7 +89,7 @@ jobs:
           MODULE_KEY: ${{ github.ref == 'refs/heads/main' && secrets.IMAGE_MODULE_KEY || '' }}
           MODULE_CERT: ${{ github.ref == 'refs/heads/main' && secrets.IMAGE_MODULE_CERT || '' }}
           VERSION: ${{ matrix.version }}
-        run: image/test/build.sh "$VERSION" "${BASE:-$FIRST}"
+        run: image/test/build.sh "$VERSION" "$BASE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: registry-${{ matrix.version }}
@@ -101,6 +108,7 @@ jobs:
         proof:
           [
             life,
+            update,
             broken,
             vms,
             shares,

@@ -392,7 +392,7 @@ export function settingsFiles(
 }
 
 /** Throws when it's a rule of the repository that has refused this. */
-function refuseByRule(error: RequestError, branch: string): void {
+export function refuseByRule(error: RequestError, branch: string): void {
   if (secretFound.test(error.message)) {
     throw new Problem(
       "GitHub found a password or key in the new settings and refused them. Keep it in the secrets of the app and write only its name here, such as ${NAME}.",

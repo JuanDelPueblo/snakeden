@@ -2,6 +2,8 @@
 
 One private repository on GitHub says what runs on which machine. SnakeDen installs what is on its branch `main`, and nothing else. [How the agent runs apps](apps.md) explains what happens on the machine. This page describes the folders and files in it, every setting, and what the checks refuse. `src/config` reads and checks them.
 
+You don't have to write an app by hand. [Installing apps](installing.md) explains how SnakeDen does that from its catalog or from a Compose file that you paste.
+
 ## Folders
 
 ```
@@ -122,7 +124,7 @@ Keep these things in mind:
 - Mount every folder that the image declares as a volume. Docker otherwise makes a volume without a name for it, and the checks can't see that. `docker image inspect` lists them under `Volumes`. For a folder that the app doesn't need, use `tmpfs`.
 - The network `proxy` is on every machine. Traefik reaches an app there by the name of its service, and apps reach each other. Leave a database out of it, so that only its own app can reach it.
 - `proxy` is `172.30.255.0/24`. Traefik can have the fixed address `172.30.255.2` for apps that trust only their proxy. All other addresses come from `172.30.255.128/25`.
-- The agent makes the folders that you mount from `APP_DATA` and `APP_CACHE`. They belong to root, or to the `owner` in `app.toml`.
+- The agent makes the folders that you mount from `APP_DATA` and `APP_CACHE`. A new folder begins as Docker begins a new volume: with the files that the image has at that place, and with their owners and rights. If `app.toml` has an `owner`, or the service that mounts the folder has a `user` with numbers, everything in the folder belongs to that user instead. An empty folder belongs to the user of the image, if that is a number. Otherwise it belongs to root.
 - The labels `homepage.name`, `homepage.group`, `homepage.icon`, `homepage.description` and `homepage.href` say how the app appears in SnakeDen. They are the ones of the start page [Homepage](https://gethomepage.dev/), and icons have the same short names.
 
 ## app.toml
@@ -133,7 +135,7 @@ Keep these things in mind:
 | `name`           | The name in SnakeDen. Without it, the label `homepage.name` counts, and then the name of the folder.                                                                                                                                         |
 | `ports`          | Ports that the firewall opens for this app, such as `["53/udp", "8000-8010/tcp"]`. Write the port in the container, not the one of the machine. `[]` keeps them closed on purpose: only devices in Tailscale reach the published ports then. |
 | `needs`          | Mount points that must be there before the app starts, such as `["/mnt/tank"]`. Without them, Docker would make an empty folder, and the app would start anew in it.                                                                         |
-| `owner`          | Who owns new folders in `APP_DATA` and `APP_CACHE`, as numbers of the user and the group, such as `"1000:1000"`. Default root. An app with its own `user` needs it.                                                                          |
+| `owner`          | Who owns new folders in `APP_DATA` and `APP_CACHE`, as numbers of the user and the group, such as `"1000:1000"`. Default: [as each service needs it](#composeyaml).                                                                          |
 | `backup`         | `false` leaves the app out of the [backups](backups.md). Default `true`.                                                                                                                                                                     |
 | `[[job]]`        | Something that the app does once and then ends, see below                                                                                                                                                                                    |
 | `[secret_files]` | Who owns a file from `secrets/`, such as `"push.json" = "1000:1000"`. Default root, and only the owner can read it.                                                                                                                          |

@@ -1,0 +1,12 @@
+website = "https://jellyfin.org"
+service = "jellyfin"
+port = 8096
+first_step = "Open Jellyfin, create your account and add a library from the folder /media."
+open_until_then = true
+
+[[question]]
+id = "media"
+kind = "folder"
+label = "Where are your films and series?"
+example = "films"
+hint = "Jellyfin can also save subtitles there and delete files."

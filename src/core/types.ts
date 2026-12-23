@@ -613,6 +613,12 @@ export type Operation = {
   restores?: { target: string; backup: string; version: "now" | "then" };
   /** Nobody has started it. The app is set to update by itself. */
   automatic?: true;
+  /** What to do with a new app once it's there. */
+  firstStep?: {
+    text: string;
+    /** Until somebody has done that, a stranger could get into the app. */
+    isOpenUntilThen?: true;
+  };
   /** The computer whose command line has asked for it. Missing for one from the app. */
   from?: string;
 };

@@ -1,0 +1,5 @@
+website = "https://github.com/dani-garcia/vaultwarden"
+service = "vaultwarden"
+port = 80
+first_step = "Anyone who can open Vaultwarden can create an account. Create yours, then change SIGNUPS_ALLOWED to false in the settings of the app."
+open_until_then = true

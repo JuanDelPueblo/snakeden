@@ -427,9 +427,48 @@ function servicesIn(text: string): Data {
 }
 
 const secretName =
-  /(^|_)pass(_|$)|passw(or)?d|passphrase|pwd|secret|token|credential|(^|_|api|private|access|encryption|license|master|signing)keys?(_|$)/i;
+  /(^|_)(pass|jwt|salt|pepper|basic_?auth)(_|$)|passw(or)?d|passphrase|pwd|secret|token|credential|(^|_|api|private|access|encryption|license|master|signing)keys?(_|$)/i;
 const isHarmless =
   /(^|_)(public|min|max)_|_(file|path|dir|url|id|length|expir\w*|ttl|enabled?)$/i;
+
+/** Whether a setting looks like a password or a key, by its name. */
+export const isSecret = (name: string, value: string) =>
+  value !== "" &&
+  !/^(true|false|yes|no|on|off|null|\d)$/i.test(value) &&
+  secretName.test(name) &&
+  !isHarmless.test(name);
+
+const passwordPlaces = [
+  // postgres://user:password@database. Not everybody writes an "@" in it as "%40".
+  /(:\/\/[^\s/@:]*:)([^\s/]+)(?=@)/g,
+  // user:password@tcp(database:3306)
+  /^([^\s/@:]+:)([^\s/@]+)(?=@\w*\()/g,
+  // host=x password=y
+  /((?:^|[\s;&?,])(?:password|passwd|pwd|pass)=)([^\s;&,'"]+|"[^"]+"|'[^']+')/gi,
+];
+
+/** Changes the passwords in a text that also has other things in it, such as an address. */
+export const replacePasswords = (
+  text: string,
+  replace: (password: string) => string,
+): string =>
+  passwordPlaces.reduce(
+    (result, place) =>
+      result.replace(
+        place,
+        (_, before: string, password: string) => before + replace(password),
+      ),
+    text,
+  );
+
+export function hasPassword(text: string): boolean {
+  let isFound = false;
+  replacePasswords(text, (password) => {
+    isFound = true;
+    return password;
+  });
+  return isFound;
+}
 
 /**
  * The settings whose value would be readable in Git and wasn't before, by name. A value that is a name
@@ -441,14 +480,7 @@ export function findExposed(files: File[], before: File[]): string[] {
     .filter((one) => !old.has(JSON.stringify(one)))
     .filter(({ name, value }) => {
       const plain = plainPartOf(value);
-      if (plain === "" || /^(true|false|yes|no|on|off|null|\d)$/i.test(plain)) {
-        return false;
-      }
-      return (
-        (secretName.test(name) && !isHarmless.test(name)) ||
-        // An address with a password in it, such as postgres://user:password@database.
-        /:\/\/[^\s/@:]*:[^\s/@]+@/.test(plain)
-      );
+      return isSecret(name, plain) || hasPassword(plain);
     })
     .map(({ name }) => name);
   return [...new Set(names)];
