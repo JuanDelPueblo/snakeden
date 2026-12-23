@@ -422,3 +422,78 @@ test("a log-out that can't reach the den leaves notifications on", async ({
   await expect(title(page, "Log in to SnakeDen")).toBeVisible();
   expect(await isOn()).toBe(false);
 });
+
+test("a topic is added, tested, muted and removed", async ({ page }, {
+  project,
+}) => {
+  // All tests share one den.
+  const topic = `radarr-${project.name}`;
+  await logIn(page, "/activity");
+  await page.getByRole("link", { name: "Notification settings" }).click();
+  await expect(title(page, "Settings")).toBeVisible();
+  const card = page.getByRole("region", { name: "Messages from ntfy" });
+  await card.getByRole("button", { name: "Add topic" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Add topic" });
+  const name = dialog.getByLabel("Name in ntfy");
+  const add = dialog.getByRole("button", { name: "Add topic" });
+  await name.fill("private");
+  await add.click();
+  await expect(dialog.getByRole("alert")).toContainText("can't read private");
+  await name.fill(topic);
+  await add.click();
+  await expect(dialog).toBeHidden();
+  const row = card.getByRole("listitem").filter({ hasText: topic });
+  await expect(row).toContainText("No messages yet");
+
+  const more = row.getByRole("button", { name: `More for ${topic}` });
+  await more.click();
+  await page.getByRole("menuitem", { name: "Send test message" }).click();
+  await expect(page.getByText(`Test message sent to ${topic}`)).toBeVisible();
+  await expect(row).toContainText("Last message");
+
+  const isOn = row.getByRole("switch", { name: `Notifications for ${topic}` });
+  await isOn.click();
+  await expect(isOn).not.toBeChecked();
+  await page.reload();
+  await expect(isOn).not.toBeChecked();
+
+  await more.click();
+  await page.getByRole("menuitem", { name: "Connect an app" }).click();
+  const connect = page.getByRole("dialog", {
+    name: `Send messages to ${topic}`,
+  });
+  await expect(connect).toContainText("https://ntfy.example.com");
+  await expect(connect).toContainText(`https://ntfy.example.com/${topic}`);
+  await connect.getByRole("button", { name: "Close" }).click();
+
+  await more.click();
+  await page.getByRole("menuitem", { name: "Remove topic" }).click();
+  await page
+    .getByRole("alertdialog", { name: `Stop following ${topic}?` })
+    .getByRole("button", { name: "Remove topic" })
+    .click();
+  await expect(row).toBeHidden();
+});
+
+test("where the den may only read, a test message leads to the way for apps", async ({
+  page,
+}) => {
+  await logIn(page, "/settings#topics");
+  await page.getByRole("button", { name: "More for backups" }).click();
+  await page.getByRole("menuitem", { name: "Send test message" }).click();
+  const connect = page.getByRole("dialog", {
+    name: "Send messages to backups",
+  });
+  await expect(connect).toContainText("own token can only read");
+});
+
+test("without ntfy, the settings say what to do", async ({ page }) => {
+  await page.route("**/api/notifications/topics", (route) =>
+    route.fulfill({ json: { isSetUp: false, topics: [] } }),
+  );
+  await logIn(page, "/settings");
+  const card = page.getByRole("region", { name: "Messages from ntfy" });
+  await expect(card).toContainText("NTFY_URL");
+  await expect(card.getByRole("button")).toHaveCount(0);
+});

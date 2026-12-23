@@ -1,13 +1,14 @@
 import type { Database } from "bun:sqlite";
 import { databaseProblem } from "../../core/database.ts";
 import type { Den } from "../../core/den.ts";
-import type { TopicEvent } from "../../core/drivers.ts";
+import type { TopicEvent, TopicsDriver } from "../../core/drivers.ts";
 import { hideInLog, logError } from "../../core/log.ts";
 import type { NotificationCount } from "../../core/types.ts";
 import { isPushService } from "./endpoint.ts";
 import { Inbox } from "./inbox.ts";
 import { Push, type SharedDevice } from "./push.ts";
 import { Sources, topicSource } from "./sources.ts";
+import { Topics } from "./topics.ts";
 import {
   newVapidKeys,
   saveVapidKeys,
@@ -33,6 +34,7 @@ export class Notifications {
   readonly inbox: Inbox;
   readonly push: Push;
   readonly sources: Sources;
+  readonly topics: Topics;
   private count: NotificationCount = { unread: 0, revision: 0 };
   private tell = (count: NotificationCount) => {
     this.count = count;
@@ -55,6 +57,7 @@ export class Notifications {
     this.keys = vapidKeys(folder);
     hideInLog([this.keys.privateKey]);
     this.sources = new Sources(database);
+    this.topics = new Topics(database, this.sources, () => this.inbox);
     this.push = new Push({
       database,
       inbox: () => this.inbox,
@@ -114,11 +117,17 @@ export class Notifications {
   /** Sends what waits until `signal` aborts, and looks for news in the den's state unless told not to. */
   start(
     { state, operations }: Pick<Den, "state" | "operations">,
-    topics: string[],
     signal: AbortSignal,
-    { isWatching = true }: { isWatching?: boolean } = {},
+    {
+      isWatching = true,
+      messages,
+    }: {
+      isWatching?: boolean;
+      /** The system with the topics, and what the settings of the den say about them. */
+      messages?: { driver: TopicsDriver; topics: string[] };
+    } = {},
   ): void {
-    this.sources.addTopics(topics);
+    if (messages) this.topics.start(messages.driver, state, messages.topics);
     this.tell = (count) => {
       this.count = count;
       state.setNotifications({

@@ -592,6 +592,20 @@ export type TopicMessage = {
   icon?: string;
 };
 
+/** A system that passes messages on, sorted by topics. */
+export interface TopicsDriver extends Driver {
+  /** The web address that the den reaches it at. */
+  readonly address: string;
+  /** Follows exactly these from now on. Before the first call, it doesn't connect. */
+  follow(topics: string[]): void;
+  /** Those that the den may not read at the moment. */
+  refused(): string[];
+  /** Throws a `Problem` when the den can't follow this topic. */
+  checkTopic(topic: string): Promise<void>;
+  /** Sends a message to the topic. False when the den may only read there. */
+  sendTest(topic: string): Promise<boolean>;
+}
+
 /** What a change throws when it did what it's called, but something that belongs to it failed. */
 export class PartlyDone extends Error {
   override name = "PartlyDone";

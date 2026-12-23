@@ -47,6 +47,25 @@ export type NotificationSource = {
   push: boolean;
 };
 
+/** What Settings shows about the messages of other apps. */
+export type TopicSettings = {
+  /** False when the den has no system for them. */
+  isSetUp: boolean;
+  /** Where apps send their messages, as the den reaches it. */
+  address?: string;
+  /** Set while the system doesn't answer. */
+  problem?: string;
+  topics: Topic[];
+};
+
+export type Topic = {
+  name: string;
+  /** When the newest message came, as an ISO date. */
+  lastAt?: string;
+  /** The token of the den may not read it at the moment. */
+  isRefused?: true;
+};
+
 /** A browser that receives notifications. */
 export type PushDevice = {
   /** What `deviceId` makes from the subscription, so a browser can find itself in the list. */

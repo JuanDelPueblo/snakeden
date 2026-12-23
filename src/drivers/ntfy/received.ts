@@ -38,14 +38,48 @@ export class Received {
     return row!.id;
   }
 
-  /** Notes from when on messages are news. `now` is ntfy's own clock. */
-  follow(topics: string[], now: number): void {
+  /**
+   * The same for these topics. One that is new, or that ntfy has refused for a while, needs older
+   * messages than the others.
+   */
+  sinceFor(topics: string[]): string {
+    const starts = topics.map((topic) => {
+      const row = this.database
+        .query<{ behind: string | null }, [string]>(
+          "SELECT behind FROM ntfy_topics WHERE topic = ?",
+        )
+        .get(topic);
+      return row ? row.behind : "all";
+    });
+    const older = [...new Set(starts)].filter((one) => one !== null);
+    if (older.length === 0) return this.since();
+    const times = older.map((id) =>
+      id === "all" ? undefined : this.timeOf(id),
+    );
+    // What isn't known here anymore isn't in ntfy either, so everything that it has is newer.
+    if (times.includes(undefined)) return "all";
+    return older[times.indexOf(Math.min(...(times as number[])))]!;
+  }
+
+  private timeOf(id: string): number | undefined {
+    return this.database
+      .query<{ time: number }, [string]>(
+        "SELECT time FROM ntfy_messages WHERE id = ?",
+      )
+      .get(id)?.time;
+  }
+
+  /**
+   * Notes from when on messages are news. `now` is ntfy's own clock. `topics` are those that ntfy sends
+   * from now on. What it knows about the others in `wanted` stays, because they can come back.
+   */
+  follow(topics: string[], now: number, wanted = topics): void {
     this.database.transaction(() => {
       const known = this.database
         .query<{ topic: string }, []>("SELECT topic FROM ntfy_topics")
         .all();
       for (const { topic } of known) {
-        if (topics.includes(topic)) continue;
+        if (wanted.includes(topic)) continue;
         this.database
           .query("DELETE FROM ntfy_topics WHERE topic = ?")
           .run(topic);
@@ -53,7 +87,7 @@ export class Received {
       for (const topic of topics) {
         this.database
           .query(
-            "INSERT OR IGNORE INTO ntfy_topics (topic, since) VALUES (?, ?)",
+            "INSERT OR IGNORE INTO ntfy_topics (topic, since, behind) VALUES (?, ?, 'all')",
           )
           .run(topic, now);
       }
@@ -61,6 +95,26 @@ export class Received {
         .query("DELETE FROM ntfy_messages WHERE max(expires, time) < ?")
         .run(now - daySeconds);
     })();
+  }
+
+  /** Notes where a topic stopped, before messages on other topics move on. */
+  leaveBehind(topic: string): void {
+    this.database
+      .query(
+        "UPDATE ntfy_topics SET behind = ? WHERE topic = ? AND behind IS NULL",
+      )
+      .run(this.since(), topic);
+  }
+
+  /** Everything that ntfy had for these topics has arrived. */
+  caughtUp(topics: string[]): void {
+    for (const topic of topics) {
+      this.database
+        .query(
+          "UPDATE ntfy_topics SET behind = NULL WHERE topic = ? AND behind IS NOT NULL",
+        )
+        .run(topic);
+    }
   }
 
   isOld({ topic, time }: NtfyMessage): boolean {

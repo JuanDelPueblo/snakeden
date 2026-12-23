@@ -2,7 +2,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { $ } from "bun";
 import { openTestDatabase } from "../../core/test-database.ts";
-import type { DriverUpdate, TopicEvent } from "../../core/drivers.ts";
+import type {
+  DriverUpdate,
+  TopicEvent,
+  TopicsDriver,
+} from "../../core/drivers.ts";
 import { ntfyDriver } from "./index.ts";
 
 const image = "binwiederhier/ntfy:v2.38.3";
@@ -45,7 +49,9 @@ function den(topics: string[], database = openTestDatabase()) {
   const updates: DriverUpdate[] = [];
   let stopping = new AbortController();
   let running: Promise<void> | undefined;
+  let driver: TopicsDriver;
   return {
+    driver: () => driver,
     events,
     updates,
     texts: () =>
@@ -55,13 +61,14 @@ function den(topics: string[], database = openTestDatabase()) {
     start(token = readToken) {
       stopping = new AbortController();
       updates.length = 0;
-      const driver = ntfyDriver({
+      driver = ntfyDriver({
         url,
         token,
-        topics,
         database,
         deliver: (event) => events.push(event),
+        lookAgainMs: 500,
       });
+      driver.follow(topics);
       running = driver.run((update) => updates.push(update), stopping.signal);
       return waitFor("the driver connects or fails", () =>
         updates.some(({ connection }) => connection),
@@ -196,16 +203,72 @@ describe.skipIf(!process.env.NTFY_TEST)("a real ntfy", () => {
     expect(one.texts()).toEqual(["Copying", "Copied", "read", "deleted"]);
   }, 30_000);
 
-  test("a wrong token and a topic without access say what to do", async () => {
+  test("a wrong token says what to do", async () => {
     const wrong = den(["alerts"]);
     await wrong.start(`tk_${"wrong".padEnd(29, "0")}`);
+    expect(wrong.updates[0]?.connection).toMatchObject({ state: "failed" });
+    expect(wrong.updates[0]?.connection?.problem).toContain("NTFY_TOKEN");
+    await expect(wrong.driver().checkTopic("alerts")).rejects.toThrow(
+      /NTFY_TOKEN/,
+    );
     await wrong.stop();
-    const forbidden = den(["alerts", "private"]);
-    await forbidden.start();
-    await forbidden.stop();
-    for (const { updates } of [wrong, forbidden]) {
-      expect(updates[0]?.connection).toMatchObject({ state: "failed" });
-      expect(updates[0]?.connection?.problem).toContain("NTFY_TOKEN");
+  }, 30_000);
+
+  test("a topic without access is left out until ntfy allows it, and then nothing is missing", async () => {
+    const one = den(["alerts", "private"]);
+    await one.start();
+    await waitFor("the others are followed", () =>
+      one.updates.some(({ connection }) => connection?.state === "connected"),
+    );
+    expect(one.driver().refused()).toEqual(["private"]);
+    one.events.length = 0;
+    await send("alerts", { body: "still here" });
+    await waitFor("it arrives", () => one.texts().includes("still here"));
+
+    await $`docker exec ${container} ntfy access reader private read-only`.quiet();
+    await waitFor(
+      "the topic is back",
+      () => one.driver().refused().length === 0,
+    );
+    await waitFor("it says that it's news", async () => {
+      await send("private", { body: "now" });
+      await Bun.sleep(200);
+      return one.texts().includes("now");
+    });
+    await one.stop();
+  }, 60_000);
+
+  test("a topic is added while the den runs, and names that ntfy can't have are refused", async () => {
+    await send("backups", { body: "earlier" });
+    await Bun.sleep(1100);
+    const one = den([]);
+    await one.start();
+    await one.driver().checkTopic("backups");
+    for (const name of ["secret", "docs", "two words"]) {
+      await expect(one.driver().checkTopic(name)).rejects.toThrow(name);
     }
+    one.driver().follow(["backups"]);
+    await waitFor("the messages from before arrive", () =>
+      one.texts().includes("earlier"),
+    );
+    expect(one.events.every((event) => "old" in event)).toBe(true);
+    await send("backups", { body: "later" });
+    await waitFor("news arrives", () => one.texts().includes("later"));
+    expect(one.events.at(-1)).not.toHaveProperty("old");
+    await one.stop();
+  }, 30_000);
+
+  test("a test message is only sent where the token may write", async () => {
+    const reader = den(["alerts"]);
+    await reader.start();
+    expect(await reader.driver().sendTest("alerts")).toBe(false);
+    await reader.stop();
+    const writer = den(["alerts"]);
+    await writer.start(writeToken);
+    expect(await writer.driver().sendTest("alerts")).toBe(true);
+    await waitFor("it arrives", () =>
+      writer.texts().includes("Messages on alerts reach SnakeDen."),
+    );
+    await writer.stop();
   }, 30_000);
 });
