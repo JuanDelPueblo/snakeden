@@ -17,8 +17,11 @@ type Entry = {
   children?: Entry[];
 };
 
-/** Those that Linux can write to and that are worth having backups on. */
-const usable = ["ext2", "ext3", "ext4", "xfs", "btrfs", "exfat", "vfat"];
+/**
+ * Those that backups can be written to. FAT32 and ext2 have no journal, as exFAT, and nobody checks them
+ * here before something new could land on other files.
+ */
+export const usable = ["ext3", "ext4", "xfs", "btrfs", "exfat"];
 /** Computers start from partitions of this kind. Macs make a small one on every disk. */
 const forStarting = ["c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0xef"];
 const command = [

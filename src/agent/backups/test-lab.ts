@@ -65,17 +65,29 @@ export function resticOf(repository: string): number {
   throw new Error(`${found.length} programs work with ${repository}.`);
 }
 
+type FileSystem = "btrfs" | "ext2" | "ext4" | "exfat";
+
+/** Not every Linux can use exFAT. With EXFAT_TEST=1, the tests with it fail then. */
+export const hasExfat =
+  process.env.EXFAT_TEST === "1" ||
+  /\texfat$/m.test(readFileSync("/proc/filesystems", "utf8"));
+
 /** A disk in a file, for tests as root. */
 export class TestDisk {
   readonly file: string;
   readonly device: string;
   readonly uuid: string;
 
-  constructor(file: string, make?: { type: "btrfs" | "ext4"; size: string }) {
+  constructor(
+    file: string,
+    make?: { type: FileSystem; size: string; options?: string[] },
+  ) {
     this.file = file;
     if (make) {
       sh(["truncate", "--size", make.size, file]);
-      sh([`mkfs.${make.type}`, "-q", file]);
+      sh([`mkfs.${make.type}`, "-q", ...(make.options ?? []), file], {
+        LC_ALL: "C.UTF-8",
+      });
     }
     this.device = sh(["losetup", "--find", "--show", file]).trim();
     this.uuid = sh(["blkid", "-o", "value", "-s", "UUID", "-p", file]).trim();
@@ -150,9 +162,14 @@ export class Lab {
     this.backups = this.start();
   }
 
-  addDisk(name: string, type: "btrfs" | "ext4", size: string): TestDisk {
+  addDisk(
+    name: string,
+    type: FileSystem,
+    size: string,
+    ...options: string[]
+  ): TestDisk {
     const file = join(this.folder, `${name}.img`);
-    const disk = new TestDisk(file, { type, size });
+    const disk = new TestDisk(file, { type, size, options });
     this.disks.push(disk);
     return disk;
   }
@@ -172,6 +189,8 @@ export class Lab {
 
   pullOut(disk: TestDisk): void {
     rmSync(join(this.links, disk.uuid));
+    // Nobody plugs one in so soon that Linux can't tell the times apart.
+    Bun.sleepSync(20);
   }
 
   startEngine(): AppEngine {
