@@ -4,6 +4,7 @@ import {
   readApp,
   secretsExample,
   secretsFile,
+  settingsFile,
   traefikFile,
 } from "./app.ts";
 import { backupFolder } from "./backup.ts";
@@ -123,6 +124,7 @@ export function checkRepo(
     checkPortsTogether(machine, apps, reportIn);
     checkNamesTogether(apps, reportIn);
     checkRoutersTogether(apps, reportIn);
+    checkServices({ id, machine, apps }, reportIn);
   }
   return sortProblems(problems);
 }
@@ -245,6 +247,33 @@ function checkMachineSecrets(
   for (const { name, about } of wanted) {
     if (secrets.names.includes(name) && !secrets.empty.includes(name)) continue;
     report(`${name} is missing, ${about}. Add it with: sops ${file}`);
+  }
+}
+
+/** What an app does for all others can only come from one of them. */
+function checkServices(
+  { id, machine, apps }: MachineFolder,
+  reportIn: ReportIn,
+) {
+  const known = new Map<string, App>();
+  for (const app of apps) {
+    const { provides } = app.settings;
+    if (!provides) continue;
+    const other = known.get(provides.kind);
+    if (other) {
+      reportIn(`${app.folder}/${settingsFile}`)(
+        `${other.id} provides "${provides.kind}" on this machine already. Only one app can.`,
+      );
+    }
+    known.set(provides.kind, app);
+  }
+  const { address = "", dns = [] } = machine.network ?? {};
+  const own = address.split("/")[0]!;
+  const provider = known.get("dns");
+  if (provider && (dns.includes(own) || dns.includes("127.0.0.1"))) {
+    reportIn(`${id}/${machineFile}`)(
+      `This machine would ask its own ${provider.id} for names, and then it could never download or update ${provider.id} itself. Write other addresses into dns, such as those of your router or your provider.`,
+    );
   }
 }
 

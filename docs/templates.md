@@ -2,13 +2,15 @@
 
 A template describes one app of the catalog. It is a folder in `templates` with the files that the app gets in the [config repo](config-repo.md), and one more file with the questions. This page explains how to write one and how to test it.
 
-| File            | What it holds                                                                                                              |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `compose.yaml`  | The Compose file of the app, with placeholders for the answers                                                             |
-| `app.toml`      | Optional. What [`app.toml`](config-repo.md#apptoml) needs besides `updates`, `name`, `needs` and `ports`, such as `owner`. |
-| `template.toml` | The questions, the passwords and what to do first                                                                          |
+| File            | What it holds                                                                                                                                       |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `compose.yaml`  | The Compose file of the app, with placeholders for the answers                                                                                      |
+| `app.toml`      | Optional. What [`app.toml`](config-repo.md#apptoml) needs besides `updates`, `name`, `needs` and `ports`, such as `owner`.                          |
+| `traefik.yaml`  | Optional. Middlewares that other apps use, below `http.middlewares`. The den adds the address of the app.                                           |
+| Other files     | Optional. Files that the Compose file mounts, such as `./configuration.yml`. They can have the placeholders `{{url}}`, `{{host}}` and `{{domain}}`. |
+| `template.toml` | The questions, the passwords and what to do first                                                                                                   |
 
-The den adds `traefik.yaml`, because it depends on the other apps of the machine: the new app gets the same entry points and the same way to certificates.
+The den writes the address of the app into `traefik.yaml`, because it depends on the other apps of the machine: the new app gets the same entry points and the same way to certificates.
 
 ## Prerequisites
 
@@ -132,6 +134,7 @@ The example adds an app named Notes.
 | `port`            | The port on which this service listens in its container                                                                                                                                        |
 | `first_step`      | One or two sentences that say what to do first after the install. If the app starts with a known password, they have to say how to change it.                                                  |
 | `open_until_then` | Optional. With `true`, `first_step` looks like a warning. Use it only when a stranger could get in until someone does what it says, for example because the first visitor creates the account. |
+| `login_hint`      | Optional. One sentence about what stops working behind a login, such as the app on a phone. The form then doesn't propose "After a login".                                                     |
 
 The name, the group, the icon and the description come from the `homepage` labels of the service. The description is one short sentence without a period. The icon is the name of a file in [dashboard-icons](https://github.com/homarr-labs/dashboard-icons).
 
@@ -139,16 +142,18 @@ The name, the group, the icon and the description come from the `homepage` label
 
 Each `[[question]]` becomes a field of the form. Ask only what nobody can guess, and give a default wherever a sensible one exists.
 
-| Key        | Meaning                                                                                                                                             |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`       | The name of the placeholder, in small letters, digits and underscores                                                                               |
-| `kind`     | `folder`, `text`, `password` or `choice`                                                                                                            |
-| `label`    | A short question or a noun                                                                                                                          |
-| `hint`     | Optional. A real consequence of the answer, or a step that follows from it                                                                          |
-| `example`  | Only for a folder, and needed there: a name that fits, such as `photos`. The empty field shows it as `/mnt/tank/photos`.                            |
-| `default`  | Optional. The answer that the form starts with. A password can't have one.                                                                          |
-| `options`  | Only for a choice: a list such as `[{ value = "eng", label = "English" }]`                                                                          |
-| `optional` | Optional. With `true`, the answer can stay empty. The list item or the setting with its placeholder is then left out. A password can't be optional. |
+| Key        | Meaning                                                                                                                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`       | The name of the placeholder, in small letters, digits and underscores                                                                                                                             |
+| `kind`     | `folder`, `text`, `password` or `choice`                                                                                                                                                          |
+| `label`    | A short question or a noun                                                                                                                                                                        |
+| `hint`     | Optional. A real consequence of the answer, or a step that follows from it                                                                                                                        |
+| `example`  | Only for a folder, and needed there: a name that fits, such as `photos`. The empty field shows it as `/mnt/tank/photos`.                                                                          |
+| `default`  | Optional. The answer that the form starts with. A password can't have one. `"{{lan}}"` stands for the address of the machine in `machine.toml`, if that is one at home.                           |
+| `format`   | Optional, only for a text: `name`, `email` or `lan`, which is an address at home. Use it when the answer stands inside of another file in the Compose file, where a quote could change that file. |
+| `hash`     | Optional, only for a password: `argon2id`. The machine then gets only a hash.                                                                                                                     |
+| `options`  | Only for a choice: a list such as `[{ value = "eng", label = "English" }]`                                                                                                                        |
+| `optional` | Optional. With `true`, the answer can stay empty. The list item or the setting with its placeholder is then left out. A password can't be optional.                                               |
 
 A folder without `optional` can stay empty too. The app then gets a folder in its own data, with the id of the question as its name.
 
@@ -169,6 +174,7 @@ Use a secret for everything that the person never has to type. Use a question of
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `{{url}}`        | The full address of the app without a slash at the end, such as `https://notes.example.com`                                         |
 | `{{host}}`       | Only the host name, such as `notes.example.com`                                                                                     |
+| `{{domain}}`     | The host name without its first part, such as `example.com`                                                                         |
 | `{{files}}`      | The answer to the question with the id `files`                                                                                      |
 | `${DB_PASSWORD}` | Stays as it is, and the machine fills it in. A question of the kind `password` with the id `admin_password` is `${ADMIN_PASSWORD}`. |
 

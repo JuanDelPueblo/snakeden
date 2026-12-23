@@ -138,6 +138,8 @@ Keep these things in mind:
 | `needs`          | Mount points that must be there before the app starts, such as `["/mnt/tank"]`. Without them, Docker would make an empty folder, and the app would start anew in it.                                                                         |
 | `owner`          | Who owns new folders in `APP_DATA` and `APP_CACHE`, as numbers of the user and the group, such as `"1000:1000"`. Default: [as each service needs it](#composeyaml).                                                                          |
 | `backup`         | `false` leaves the app out of the [backups](backups.md). Default `true`.                                                                                                                                                                     |
+| `provides`       | What the app does for the others of its machine: `"login"` or `"dns"`. [A login and DNS for your apps](services.md#use-another-app-for-it) explains both.                                                                                    |
+| `middleware`     | Only with `provides = "login"`, and needed there: the middleware in its `traefik.yaml` that asks for the login                                                                                                                               |
 | `[[job]]`        | Something that the app does once and then ends, see below                                                                                                                                                                                    |
 | `[[build]]`      | An image that the machine makes from the code of a project. See [Automations](automations.md#build-an-image-on-the-machine).                                                                                                                 |
 | `[secret_files]` | Who owns a file from `secrets/`, such as `"push.json" = "1000:1000"`. Default root, and only the owner can read it.                                                                                                                          |
@@ -165,6 +167,7 @@ schedule = "0 4 * * *"
 It is a normal file for the [file provider](https://doc.traefik.io/traefik/providers/file/) of Traefik, with the routers, services and middlewares of one app. The agent copies it to `/var/lib/snakeden/traefik/<app>.yaml`, and Traefik watches that folder.
 
 - Traefik reads the files of all apps as one. So names of routers, services and middlewares must differ between apps, and an app can use the middleware of another one by its name. Put what many apps share into the folder of Traefik itself.
+- "Access" in the settings of an app reads and writes [who can open it](services.md#choose-who-can-open-an-app) here.
 - After each update, the agent asks Traefik for every address that leads to a service of the app. An address that leads elsewhere, for example to a VM, doesn't count for the health of the app.
 - Leave out the templates of Traefik, such as `{{ env "NAME" }}`. The checks can't read them.
 - Leave out `sniStrict`. With it, no address answers until there is a certificate, and every new app looks broken until then.
@@ -316,6 +319,7 @@ The agent runs the same checks again before it changes an app, and refuses one w
 - a folder below `/mnt` that isn't covered by `needs`
 - a backup into the folder that it is of, a copy of a VM in the same pool, and targets without their password or sign-in
 - settings that don't exist in `app.toml` and `machine.toml`
+- two apps on a machine that provide the same, a login without its middleware, and a machine that asks its own Pi-hole for names
 
 Between the apps of one machine, they also refuse the same port, the same web address, the same name in the network `proxy`, and the same name for Traefik.
 

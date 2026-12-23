@@ -154,6 +154,29 @@ export function machinesApi(care: MachineCare): (den: Den) => Api {
         },
       },
 
+      "/api/machines/dns/pause": {
+        async POST(request) {
+          const body = await readBody(request);
+          const machine = findMachine(body);
+          const { id, name, dns } = machine;
+          if (!dns) {
+            throw new Problem(`${name} has no DNS server anymore.`, 409);
+          }
+          if (typeof body.pause !== "boolean") {
+            throw new Problem("The request isn't valid. Reload the page.", 400);
+          }
+          reach(machine);
+          const driver = state
+            .appsDrivers()
+            .find((one) => one.isFor?.(dns.appId));
+          if (!driver?.pauseBlocking) {
+            throw new Problem(`${name} can't do this.`, 409);
+          }
+          await driver.pauseBlocking(id, body.pause);
+          return new Response(null, { status: 204 });
+        },
+      },
+
       "/api/machines/updates/check": {
         async POST(request) {
           const machine = findMachine(await readBody(request));

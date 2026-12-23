@@ -93,7 +93,21 @@ export function checkReadApp(app: App, surroundings: Surroundings): Problem[] {
   checkBuilds(app, compose, reportIn, surroundings);
   checkNeeds(app, compose, reportIn(settingsFile));
   checkRouters(app, compose, reportIn(traefikFile));
+  checkProvided(app, reportIn(settingsFile));
   return problems;
+}
+
+/** A login that isn't there would leave the other apps without an address. */
+function checkProvided({ settings, traefik }: App, report: Report) {
+  const { provides } = settings;
+  if (provides?.kind !== "login") return;
+  const { middleware } = provides;
+  const found = traefik?.middlewares.find(({ name }) => name === middleware);
+  if (!found) {
+    report(
+      `middleware names ${middleware}, but ${traefikFile} of this app has none with that name. Add it under http.middlewares.`,
+    );
+  }
 }
 
 function checkTop(

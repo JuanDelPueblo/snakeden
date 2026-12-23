@@ -93,7 +93,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
     return {
       machines: machines()
         .filter(({ id }) => id === home)
-        .map(({ ups: _, ...machine }) => machine),
+        .map(({ ups: _, dns: __, ...machine }) => machine),
       systems: new Map([[home, homeSystem()]]),
       apps: [],
       bookmarks: [],
@@ -285,6 +285,10 @@ function machines(): Machine[] {
       memory: { usedBytes: 21 * GiB, totalBytes: 32 * GiB },
       startedAt: ago(41 * day),
       ups: sampleUps(),
+      dns: {
+        ...{ appId: `${home}/pi-hole`, name: "Pi-hole", answers: true },
+        ...{ names: 14, missing: [], blocks: true },
+      },
     },
     {
       id: cloud,
@@ -678,6 +682,12 @@ function apps(): App[] {
     }),
     app(home, "Stirling PDF", "Files", "Splits, joins and signs documents", {
       "stirling-pdf": "stirlingtools/stirling-pdf:2.1.4",
+    }),
+    app(home, "Pi-hole", "Network", "Blocks ads, and knows your apps", {
+      pihole: "pihole/pihole:2026.12.0",
+    }),
+    app(home, "Authelia", "Network", "One login in front of other apps", {
+      authelia: "authelia/authelia:4.39.28",
     }),
     app(
       cloud,

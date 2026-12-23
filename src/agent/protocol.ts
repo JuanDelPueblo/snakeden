@@ -222,6 +222,8 @@ const requests = {
     vm: vmName,
     action: oneOf("start", "stop", "restart"),
   }),
+  /** Pi-hole lets everything through for five minutes, or stops doing that. */
+  "pause-blocking": object({ kind: oneOf("pause-blocking"), pause: flag }),
   /** Answered with `log` messages until `stop-logs`, or until `log-end`. */
   "follow-logs": object({
     kind: oneOf("follow-logs"),
@@ -740,6 +742,25 @@ const ownState = object({
       runtimeSeconds: optional(number(0, 10_000_000)),
       load: optional(number(0, 1000)),
       problem: optional(words),
+    }),
+  ),
+  /** The app here that answers for the names at home, such as Pi-hole. */
+  dns: optional(
+    object({
+      app: appName,
+      name: text(300),
+      answers: flag,
+      /** How many names of apps it gets from here, and which of them it doesn't know. */
+      names: whole(),
+      missing: list(text(253), 50),
+      /** Machines whose addresses only open over Tailscale, so that they have no names here. */
+      closed: optional(list(text(100), 50)),
+      problem: optional(words),
+      /** This machine asks it too, so it could never repair it. */
+      asksItself: optional(oneOfTrue),
+      /** Missing when it doesn't say. */
+      blocks: optional(flag),
+      pausedUntil: optional(date),
     }),
   ),
   vms: list(
