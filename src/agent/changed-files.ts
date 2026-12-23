@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  lstatSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -38,6 +39,8 @@ const noise = [
   /^zfs\/(zpool\.cache|zfs-list\.cache\/)/,
   /^(lvm|nvme|iscsi|selinux\/targeted|pki\/ca-trust\/extracted)\//,
   /^docker\/key\.json$/,
+  // What a machine keeps from the Linux before SnakeDen.
+  /^NetworkManager\/system-connections\/fixed\.nmconnection$/,
 ];
 /** What the agent and the programs that it turns on write. Its other files say so themselves. */
 const own = [
@@ -56,7 +59,7 @@ const harmless = [
 ];
 /** Should somebody have put one there anyway. */
 const looksSecret =
-  /(password|passwd|passphrase|secret|token|credential|private|api[_-]?key)\w*["']?\s*[=:]|:\/\/[^\s/]*:[^\s/]*@/i;
+  /(password|passwd|passphrase|secret|token|credential|private|api[_-]?key)\w*["']?\s*[=:]|:\/\/[^\s/]*:[^\s/]*@|AGE-SECRET-KEY-/i;
 
 /** Where the installer puts the parts of the disk of the system. */
 const ownMounts =
@@ -316,6 +319,8 @@ export class ChangedFiles {
 }
 
 function textOf(path: string): string {
+  // A link could lead to a secret.
+  if (!lstatSync(path).isFile()) throw new Error("This isn't a file.");
   const content = readFileSync(path);
   if (content.length > largestShown || content.includes(0)) {
     throw new Error("This isn't a short text.");

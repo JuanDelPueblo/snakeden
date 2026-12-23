@@ -411,6 +411,8 @@ const updates = object({
       isDownloaded: optional(flag),
       /** It closes a serious security hole that the version that runs has. */
       isUrgent: optional(flag),
+      /** When this machine first heard of that. */
+      urgentSince: optional(date),
       /** The machine has tried it, and went back by itself. */
       failedBefore: optional(flag),
       /** Why it couldn't be downloaded. */
@@ -419,6 +421,8 @@ const updates = object({
   ),
   /** Since when it stays with an older version. */
   pausedAt: optional(date),
+  /** The version that somebody has chosen, and that the machine went back from by itself. */
+  wentBackFrom: optional(text(100)),
   /** The versions that it can go to, newest first. */
   versions: optional(list(systemVersion, 100)),
 });

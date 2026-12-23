@@ -111,6 +111,8 @@ export type SystemUpdates = {
     isDownloaded?: boolean;
     /** It closes a serious security hole that the version that runs has. */
     isUrgent?: boolean;
+    /** When this machine first heard of that. ISO date */
+    urgentSince?: string;
     /** The machine has tried it, and went back by itself. */
     failedBefore?: boolean;
     /** Why it couldn't be downloaded. */
@@ -118,6 +120,8 @@ export type SystemUpdates = {
   };
   /** Since when the machine stays with an older version, as an ISO date. */
   pausedAt?: string;
+  /** The version that somebody has chosen, and that the machine went back from by itself. */
+  wentBackFrom?: string;
   /** The versions that it can go to, newest first. */
   versions?: string[];
 };

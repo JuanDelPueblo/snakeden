@@ -30,14 +30,21 @@ const parseLook = object({
       builtAt: optional(date),
       /** As in `Published`. */
       securityAt: optional(date),
+      zfs: optional(text(100)),
     }),
   ),
   /** Since when some update has been waiting, however many newer ones came after it. */
   waitingSince: optional(date),
+  /** Since when one of them closes a serious security hole. */
+  urgentSince: optional(date),
   /** What was downloaded last. bootc forgets it with every restart, but keeps most of what it's made of. */
   downloaded: optional(text(200)),
   /** Why what is offered couldn't be downloaded. */
   downloadProblem: optional(text(500)),
+  /** The version that somebody has chosen, and that the machine went back from by itself. */
+  failed: optional(object({ digest: text(200), name: text(100) })),
+  /** The versions of ZFS in the last versions that have run here. */
+  knownZfs: optional(list(object({ digest: text(200), zfs: text(100) }), 10)),
   /** The versions with a date, newest first. */
   versions: optional(list(text(20), 100)),
 });
@@ -48,6 +55,10 @@ const parsePause = object({
   /** Where updates come from when they go on. */
   image: text(500),
   at: date,
+  /** The digest of the version that was chosen. Missing when it's the one from before the last update. */
+  to: optional(text(200)),
+  /** Since when updates were paused before that. */
+  before: optional(date),
 });
 export type Pause = ReturnType<typeof parsePause>;
 
