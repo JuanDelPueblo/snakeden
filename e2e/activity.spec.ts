@@ -37,7 +37,13 @@ test("the history finds what failed, and says why", async ({ page }) => {
   await logIn(page, "/activity");
   await page.getByRole("link", { name: "History" }).click();
   const history = page.getByRole("main");
-  await expect(history.getByText("Immich updated").first()).toBeVisible();
+  // Other tests make changes too, and then it's further down.
+  const good = history.getByText("Immich updated").first();
+  const more = history.getByRole("button", { name: "Show older" });
+  await expect(async () => {
+    if (!(await good.isVisible())) await more.click({ timeout: 1000 });
+    await expect(good).toBeVisible({ timeout: 1000 });
+  }).toPass();
   await history.getByRole("button", { name: "Failed only" }).click();
   await expect(history.getByText("Immich updated")).toHaveCount(0);
 

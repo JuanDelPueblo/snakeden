@@ -33,7 +33,8 @@ test("details open from a list and lead back to it", async ({ page }) => {
   await expect(title(page, "Grafana")).toBeFocused();
   await page.getByRole("main").getByRole("link", { name: "Apps" }).click();
   await expect(title(page, "Apps")).toBeFocused();
-  await expect(page.getByText("1 of 23 apps")).toBeVisible();
+  // Other tests install some at the same time.
+  await expect(page.getByText(/^1 of \d+ apps$/)).toBeVisible();
 });
 
 test("a page opens although the network changed while it loaded", async ({
@@ -130,6 +131,11 @@ test("no page scrolls sideways, even at 200% zoom", async ({
     "/storage/backups/add?machine=home-server",
     "/storage/backups/restore?machine=home-server&item=app:immich",
     "/vms",
+    "/vms/add",
+    "/vms/home-server/home-assistant/settings",
+    "/vms/home-server/home-assistant/console",
+    "/storage/shares/add?machine=home-server",
+    "/storage/shares/change?share=home-server%2Fshare+Photos",
     "/machines",
     "/machines/home-server",
     "/machines/garage-server",

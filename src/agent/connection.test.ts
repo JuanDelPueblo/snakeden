@@ -89,9 +89,9 @@ function keep(
     ...state,
   });
   const requests: { id: string; request: Request; fresh: boolean }[] = [];
-  const connection = new Connection({
+  const connection: Connection = new Connection({
     store,
-    readReport: async () => report(),
+    report: () => connection.sendReport(report()),
     receive: (id, request, { fresh }) => requests.push({ id, request, fresh }),
     timing: { firstWaitMs: 5, longestWaitMs: 20, refusedMs: 20, ...timing },
   });

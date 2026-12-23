@@ -2,6 +2,7 @@ import {
   type AppsDriver,
   type DescribeImage,
   type Driver,
+  type MachinesDriver,
   moreChanges,
   newerChanges,
   Problem,
@@ -10,6 +11,8 @@ import {
   type VmsDriver,
 } from "../../core/drivers.ts";
 import { contentId } from "../../core/content-id.ts";
+import type { Den } from "../../core/den.ts";
+import type { Api } from "../../core/http.ts";
 import type { MachineCare } from "../../core/machine-care.ts";
 import { MachineList } from "../../core/machine-list.ts";
 import type { SampleKind } from "../../core/settings.ts";
@@ -25,9 +28,12 @@ import {
   stubbornVm,
   withActions,
   withVmActions,
+  sampleLog,
 } from "./homelab.ts";
+import { sampleHomeDen } from "./home-den.ts";
 import { describeSampleImage, sampleInstalls } from "./installs.ts";
 import { logLine, newestLine, untilLine } from "./logs.ts";
+import { sampleMachine } from "./machine-settings.ts";
 import { sampleCare } from "./machines.ts";
 import { messagesDriver, sampleTopics } from "./messages.ts";
 import { updatesDriver } from "./updates.ts";
@@ -45,6 +51,7 @@ export function sampleHomelab(
   drivers: Driver[];
   care: MachineCare;
   topics: string[];
+  homeDen?: (den: Den, url: URL) => Api;
   describeImage: DescribeImage;
 } {
   const homelab = buildHomelab(kind);
@@ -68,6 +75,10 @@ export function sampleHomelab(
       ...(kind === "empty" ? [] : [messagesDriver(kind, receive, wait)]),
     ],
     topics: kind === "empty" ? [] : sampleTopics,
+    ...(kind === "homelab" && {
+      homeDen: (den: Den, url: URL) =>
+        sampleHomeDen({ den, url, wait, homelab, publish: apps.publish }),
+    }),
     describeImage: describeSampleImage,
   };
 }
@@ -92,6 +103,8 @@ function appsDriver(
   const runsOf = (id: string) => `start-${homelab.starts.get(id) ?? 0}`;
   /** The apps whose next start with new settings works, because the last one didn't. */
   const willWork = new Set<string>();
+  /** Ends the runs that go on, by automation. */
+  const stops = new Map<string, () => void>();
   const reportAutomations = () =>
     report({ automations: homelab.automations.map((one) => ({ ...one })) });
   const reportConfig = () =>
@@ -344,21 +357,45 @@ function appsDriver(
       }
       automation.running = true;
       reportAutomations();
+      const startedAt = new Date().toISOString();
+      const stopping = Promise.withResolvers<true>();
+      stops.set(automationId, () => stopping.resolve(true));
       const fails = automation.id === "clean-up-images";
       progress.step("Getting ready");
       await wait(1000);
-      progress.step(automation.name);
-      await wait(4000);
+      progress.step(automation.shortName ?? automation.name);
+      const isStopped = await Promise.race([wait(4000), stopping.promise]);
+      stops.delete(automationId);
       automation.running = false;
       automation.lastRun = {
-        at: new Date().toISOString(),
-        succeeded: !fails,
+        ...{ at: new Date().toISOString(), startedAt },
+        succeeded: !fails && !isStopped,
+        ...(isStopped && { stopped: true }),
         problem: fails ? cleanUpProblem : undefined,
       };
       reportAutomations();
-      if (fails) {
-        throw new Problem(cleanUpProblem);
+      if (fails) throw new Problem(cleanUpProblem);
+      if (isStopped) {
+        throw new Problem("Somebody stopped it before it was done.");
       }
+    },
+
+    async stopAutomation(automationId) {
+      stops.get(automationId)?.();
+      await wait(300);
+    },
+
+    async automationLog(automationId) {
+      const automation = homelab.automations.find(
+        ({ id }) => id === automationId,
+      );
+      await wait(200);
+      const lines = sampleLog(automationId);
+      const at = automation?.lastRun?.at;
+      return (automation?.running ? lines.slice(0, 2) : lines).map((text) => ({
+        ...{ service: "", stream: "stdout" as const, text },
+        ...(at && { at }),
+      }));
     },
 
     async checkConfig(sourceId) {
@@ -387,11 +424,19 @@ function appsDriver(
   };
 }
 
-function storageDriver(homelab: Homelab, wait: Wait): VmsDriver {
+function storageDriver(
+  homelab: Homelab,
+  wait: Wait,
+): VmsDriver & MachinesDriver {
   let report: Report = () => {};
   const reportVms = () => report({ vms: homelab.vms.map(withVmActions) });
 
+  const showAll = () => {
+    reportVms();
+    report({ shares: homelab.shares });
+  };
   return {
+    ...sampleMachine(homelab, wait, showAll),
     id: `sample-storage:${home}`,
     name: "Storage on Home server",
 

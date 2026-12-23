@@ -269,8 +269,8 @@ export async function showJobs({
 }: Options): Promise<number> {
   const { apps } = await client.requireState();
   const jobs = apps.apps.flatMap((app) =>
-    app.about.jobs.map(({ name, service, schedule }) => ({
-      ...{ app: app.id, job: service, name, schedule },
+    app.about.jobs.map(({ name, service, schedule, source }) => ({
+      ...{ app: app.id, job: service, name, schedule, source },
       nextRunAt: apps.nextRuns.find(
         (one) => one.app === app.id && one.job === service,
       )?.at,
@@ -282,12 +282,16 @@ export async function showJobs({
   if (json) terminal.out(JSON.stringify(jobs));
   else if (jobs.length === 0) terminal.out("This machine has no automations.");
   else {
-    const rows = jobs.map(({ app, job, nextRunAt, lastRun }) => [
+    const rows = jobs.map(({ app, job, nextRunAt, lastRun, source }) => [
       ...[app, job],
       lastRun
-        ? `${lastRun.succeeded ? "Worked" : "Failed"} ${timeWords(lastRun.endedAt)}`
+        ? `${lastRun.succeeded ? "Worked" : lastRun.stopped ? "Stopped" : "Failed"} ${timeWords(lastRun.endedAt)}`
         : "Never",
-      nextRunAt ? timeWords(nextRunAt) : "Only by hand",
+      nextRunAt
+        ? timeWords(nextRunAt)
+        : source
+          ? "With a new version"
+          : "Only by hand",
     ]);
     terminal.out(table([["APP", "JOB", "LAST RUN", "NEXT RUN"], ...rows]));
   }
@@ -298,6 +302,7 @@ export async function runAppJob(
   options: Options,
   name: string,
   job: string,
+  { stops = false } = {},
 ): Promise<number> {
   const { apps } = await options.client.requireState();
   const app = findApp(apps, name);
@@ -308,8 +313,8 @@ export async function runAppJob(
   }
   return await carryOut(
     options,
-    { kind: "run-job", app: app.id, job },
-    `${job} is done.`,
+    { kind: stops ? "stop-job" : "run-job", app: app.id, job },
+    stops ? `${job} doesn't run anymore.` : `${job} is done.`,
   );
 }
 

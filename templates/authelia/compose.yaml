@@ -1,0 +1,65 @@
+services:
+  authelia:
+    image: authelia/authelia:4.39.28
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      AUTHELIA_SESSION_SECRET: ${SESSION_SECRET}
+      AUTHELIA_STORAGE_ENCRYPTION_KEY: ${STORAGE_KEY}
+    volumes:
+      - ./configuration.yml:/config/configuration.yml:ro
+      - ${APP_DATA}/data:/data
+    configs:
+      - source: users
+        target: /config/users.yml
+    networks: [proxy]
+    labels:
+      homepage.name: Authelia
+      homepage.group: Network
+      homepage.icon: authelia.png
+      homepage.description: One login in front of your other apps
+    healthcheck:
+      test: ["CMD", "/app/healthcheck.sh"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 1m
+      start_interval: 1s
+
+  # Shows the codes in the log of the app, where you can read them without a way into the machine.
+  codes:
+    image: authelia/authelia:4.39.28
+    restart: unless-stopped
+    # Authelia writes the same file anew for each code. Its time is too coarse to notice two in one second.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        file=/data/notification.txt
+        cp "$$file" /tmp/seen 2>/dev/null || touch /tmp/seen
+        while sleep 1; do
+          if [ -s "$$file" ] && ! cmp -s "$$file" /tmp/seen; then
+            cp "$$file" /tmp/seen
+            cat /tmp/seen
+          fi
+        done
+    network_mode: none
+    # Otherwise it doesn't hear that it has to stop.
+    init: true
+    volumes:
+      - ${APP_DATA}/data:/data:ro
+    healthcheck:
+      disable: true
+
+configs:
+  users:
+    content: |
+      users:
+        "{{user}}":
+          displayname: "{{user}}"
+          email: "{{email}}"
+          password: "${PASSWORD}"
+
+networks:
+  proxy:
+    external: true

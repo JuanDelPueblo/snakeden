@@ -1,3 +1,4 @@
+import { readAppSettings } from "../../../config/app-settings.ts";
 import { composeFile, settingsFile, traefikFile } from "../../../config/app.ts";
 import { machineFile } from "../../../config/check-repo.ts";
 import type { Den } from "../../../core/den.ts";
@@ -210,9 +211,15 @@ const entryOf = ({
   icon,
   website = "",
   questions,
+  loginHint,
+  settings,
 }: Template): CatalogEntry => ({
   ...{ id, name, description, group, website, questions },
   ...(icon && { icon }),
+  ...(loginHint && { loginHint }),
+  ...(readAppSettings(settings, () => {}).provides?.kind === "login" && {
+    isLogin: true,
+  }),
 });
 
 /** Asks a registry only once for the same image. */
@@ -255,12 +262,17 @@ function readRequest(body: Record<string, unknown>): InstallRequest {
   const compose = text("compose", 300_000);
   const env = text("env", 100_000);
   const address = text("address");
+  const access = text("access") as InstallRequest["access"];
+  if (access && !["everyone", "login", "tailscale"].includes(access)) {
+    throw refuse();
+  }
   return {
     ...{ machine: text("machine") ?? "", name: text("name") ?? "" },
     ...(template !== undefined && { template }),
     ...(compose !== undefined && { compose }),
     ...(env !== undefined && { env }),
     ...(address !== undefined && { address }),
+    ...(access && { access }),
     ...(opens !== undefined && {
       opens: { service: service as string, port: port as number },
     }),

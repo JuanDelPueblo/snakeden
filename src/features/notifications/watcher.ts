@@ -8,6 +8,7 @@ import type {
 } from "../../core/types.ts";
 import { describeChange, lowerFirst } from "../../core/change-words.ts";
 import { type Entry, type Inbox, isWorse, type NewEntry } from "./inbox.ts";
+import { lostHome } from "./shared.ts";
 
 const second = 1000;
 const minute = 60 * second;
@@ -69,8 +70,9 @@ export class Watcher {
     const open = new Map(
       this.inbox.openProblems().map((entry) => [entry.key, entry]),
     );
+    const atHome = new Set(open.has(homeKey) ? homeOf(state)?.machines : []);
     for (const { id, online } of state.machines) {
-      const key = machineKey(id);
+      const key = atHome.has(id) ? homeKey : machineKey(id);
       // Only from its return on. Its entry can stay open much longer, until the machine is steady.
       const isBack = online && open.has(key) && !this.since.has(key);
       if (online === false || isBack) {
@@ -144,8 +146,13 @@ export class Watcher {
     now: number,
   ): Map<string, Problem> {
     const { machines, connections, alerts, operations } = state;
+    const offline = machines.filter(({ online }) => online === false);
+    const isHomeGone = homeIsGone(state);
+    const atHome = new Set(isHomeGone ? homeOf(state)!.machines : []);
     const problems = [
-      ...machines.filter(({ online }) => online === false).map(machineProblem),
+      ...(isHomeGone ? [homeProblem(atHome.size)] : []),
+      ...lostHomeProblem(state),
+      ...offline.filter(({ id }) => !atHome.has(id)).map(machineProblem),
       ...connections
         .filter(
           ({ id, state }) =>
@@ -203,13 +210,25 @@ export class Watcher {
   /** Whether a problem that the state no longer has is really over, and not just out of sight. */
   private canTell(
     { key, machineId, appId }: Entry,
-    { machines, connections }: Readonly<DenState>,
+    state: Readonly<DenState>,
     now: number,
   ): boolean {
+    const { machines, connections } = state;
     const [kind] = key.split(":", 1);
     const rest = key.slice(kind!.length + 1);
+    if (key === homeKey) {
+      const home = homeOf(state);
+      // After a restart of the den, nobody knows yet whether the machines answer.
+      return (
+        !home ||
+        home.connected ||
+        machines.some(({ id, online }) => online && home.machines.includes(id))
+      );
+    }
     if (kind === "machine") {
-      return machines.find(({ id }) => id === rest)?.online !== null;
+      // "Home is offline" can take the place of a machine that is still off.
+      const machine = machines.find(({ id }) => id === rest);
+      return !machine || machine.online === true;
     }
     if (this.isSettling(machineId, now) || this.isSettling(appId, now)) {
       return false;
@@ -224,9 +243,10 @@ export class Watcher {
 
   private resolve(
     { key, at, isUntold }: Entry,
-    { machines, connections }: Readonly<DenState>,
+    state: Readonly<DenState>,
     now: number,
   ): void {
+    const { machines, connections } = state;
     if (key.startsWith("alert:")) {
       this.inbox.resolve(key, now, isUntold ? "none" : "quiet");
       return;
@@ -234,7 +254,12 @@ export class Watcher {
     const length = duration(this.since.get(key)! - Date.parse(at));
     const machine = machines.find(({ id }) => machineKey(id) === key);
     const connection = connections.find(({ id }) => connectionKey(id) === key);
-    if (machine) {
+    if (key === homeKey && homeOf(state)) {
+      this.inbox.resolve(key, now, "loud", {
+        title: "Home is back online",
+        text: `It was offline for ${length}.`,
+      });
+    } else if (machine) {
       this.inbox.resolve(key, now, "loud", {
         title: `${machine.name} is back online`,
         text: `It was offline for ${length}.`,
@@ -329,7 +354,7 @@ export class Watcher {
       return;
     }
     const hasJustEnded = this.ran.delete(id);
-    if (!lastRun || lastRun.succeeded) return;
+    if (!lastRun || lastRun.succeeded || lastRun.stopped) return;
     const at = Date.parse(lastRun.at);
     // The time can be when the run started, so one that took days is still news when it ends.
     if (now - at > newsMs && !hasJustEnded) return;
@@ -399,6 +424,50 @@ function machineOf(
 ): string | undefined {
   return machines.find(({ id }) => connectionId.endsWith(`:${id}`))?.id;
 }
+
+/**
+ * One outage of the line at home takes the home den and all machines there away, and is one piece of news.
+ * The home den uses the same key when it can't reach this den. When both work and only the line between
+ * them is gone, each says something, and a device shows the last one only.
+ */
+export const homeKey = "dens";
+
+const homeOf = ({ dens }: Readonly<DenState>) =>
+  dens.role === "main" ? dens.home : undefined;
+
+function homeIsGone(state: Readonly<DenState>): boolean {
+  const home = homeOf(state);
+  // A single machine can also have a problem of its own.
+  if (!home || home.connected || home.machines.length < 2) return false;
+  return home.machines.every(
+    (id) => state.machines.find((one) => one.id === id)?.online === false,
+  );
+}
+
+/** Without this, nobody would notice that the home den is closed until the day when they need it. */
+function lostHomeProblem(state: Readonly<DenState>): Problem[] {
+  const home = homeOf(state);
+  if (home?.addAgain !== "login-changed") return [];
+  return [
+    {
+      key: "home-den",
+      source: "machines",
+      level: "warning",
+      ...lostHome,
+      machineId: home.machineId,
+      holdMs: 0,
+    },
+  ];
+}
+
+const homeProblem = (count: number): Problem => ({
+  key: homeKey,
+  source: "machines",
+  level: "critical",
+  title: "Home is offline",
+  text: `The home den and all ${count} machines there don't answer. Check the internet connection at home.`,
+  holdMs: outageMs,
+});
 
 function machineProblem({ id, name }: Machine): Problem {
   return {

@@ -121,6 +121,7 @@ It is a normal Compose file, so `docker compose` can run it without SnakeDen. Th
 Keep these things in mind:
 
 - An image needs an exact version, or a digest. `latest`, `stable` and a bare `17` lead to another image tomorrow, and then nobody can go back to the one of today. With both, as in `traefik:v3.7.1@sha256:…`, the digest counts and the version is for people.
+- An image that begins with `local/` comes from no registry. The machine builds it, as a `[[build]]` in `app.toml` says.
 - Mount every folder that the image declares as a volume. Docker otherwise makes a volume without a name for it, and the checks can't see that. `docker image inspect` lists them under `Volumes`. For a folder that the app doesn't need, use `tmpfs`.
 - The network `proxy` is on every machine. Traefik reaches an app there by the name of its service, and apps reach each other. Leave a database out of it, so that only its own app can reach it.
 - `proxy` is `172.30.255.0/24`. Traefik can have the fixed address `172.30.255.2` for apps that trust only their proxy. All other addresses come from `172.30.255.128/25`.
@@ -137,7 +138,10 @@ Keep these things in mind:
 | `needs`          | Mount points that must be there before the app starts, such as `["/mnt/tank"]`. Without them, Docker would make an empty folder, and the app would start anew in it.                                                                         |
 | `owner`          | Who owns new folders in `APP_DATA` and `APP_CACHE`, as numbers of the user and the group, such as `"1000:1000"`. Default: [as each service needs it](#composeyaml).                                                                          |
 | `backup`         | `false` leaves the app out of the [backups](backups.md). Default `true`.                                                                                                                                                                     |
+| `provides`       | What the app does for the others of its machine: `"login"` or `"dns"`. [A login and DNS for your apps](services.md#use-another-app-for-it) explains both.                                                                                    |
+| `middleware`     | Only with `provides = "login"`, and needed there: the middleware in its `traefik.yaml` that asks for the login                                                                                                                               |
 | `[[job]]`        | Something that the app does once and then ends, see below                                                                                                                                                                                    |
+| `[[build]]`      | An image that the machine makes from the code of a project. See [Automations](automations.md#build-an-image-on-the-machine).                                                                                                                 |
 | `[secret_files]` | Who owns a file from `secrets/`, such as `"push.json" = "1000:1000"`. Default root, and only the owner can read it.                                                                                                                          |
 
 A job is a service in the Compose file that doesn't start with the app:
@@ -156,13 +160,14 @@ service = "clean"
 schedule = "0 4 * * *"
 ```
 
-`schedule` has the five fields of cron, in the time zone of the machine: minute, hour, day, month, weekday. Without it, the job runs only when somebody presses its button.
+`schedule` has the five fields of cron, in the time zone of the machine: minute, hour, day, month, weekday. Without it, the job runs only when somebody presses its button. With `repo` and `ref`, it runs when a project has a new version. [Automations](automations.md) explains all of that.
 
 ## traefik.yaml
 
 It is a normal file for the [file provider](https://doc.traefik.io/traefik/providers/file/) of Traefik, with the routers, services and middlewares of one app. The agent copies it to `/var/lib/snakeden/traefik/<app>.yaml`, and Traefik watches that folder.
 
 - Traefik reads the files of all apps as one. So names of routers, services and middlewares must differ between apps, and an app can use the middleware of another one by its name. Put what many apps share into the folder of Traefik itself.
+- "Access" in the settings of an app reads and writes [who can open it](services.md#choose-who-can-open-an-app) here.
 - After each update, the agent asks Traefik for every address that leads to a service of the app. An address that leads elsewhere, for example to a VM, doesn't count for the health of the app.
 - Leave out the templates of Traefik, such as `{{ env "NAME" }}`. The checks can't read them.
 - Leave out `sniStrict`. With it, no address answers until there is a certificate, and every new app looks broken until then.
@@ -193,24 +198,24 @@ sops encrypt --input-type binary --output-type binary --in-place home/photos/sec
 
 Everything is optional. What is missing stays as the system has it.
 
-| Key                 | Meaning                                                                                                                                                                                                                                                                                                        |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pools`             | ZFS pools that have to be open before apps start, such as `["tank"]`. Each one is at `/mnt/<name>`.                                                                                                                                                                                                            |
-| `docker_socket`     | Apps that may control Docker. Whoever controls Docker controls the machine.                                                                                                                                                                                                                                    |
-| `system_access`     | Apps that may reach out of their containers: into folders such as `/` or `/etc`, to a disk, or with `privileged`. Whoever controls such an app controls the machine. An app in `docker_socket` may do that too.                                                                                                |
-| `ports`             | Ports of the machine itself that the firewall opens, such as `["22/tcp"]`. SnakeDen opens those for apps and shares by itself.                                                                                                                                                                                 |
-| `[network]`         | A fixed address: `address` with the size of the network, such as `"192.0.2.10/24"`, `gateway` and `dns`. `bridge` is the name of a bridge that holds the address. VMs need it. `nic_offload = false` lets Linux cut and join packets itself, for network cards that hang when they do it.                      |
-| `[ups]`             | `shutdown_after`: how many seconds on battery before the machine shuts down                                                                                                                                                                                                                                    |
-| `[[registry]]`      | A registry with private images: `host` and `user`                                                                                                                                                                                                                                                              |
-| `[[group]]`         | `name` and `gid`                                                                                                                                                                                                                                                                                               |
-| `[[user]]`          | `name`, `uid` and `groups`. The first group owns what the user makes.                                                                                                                                                                                                                                          |
-| `[[snapshots]]`     | `dataset`, `schedule` as for a job, and `keep`, the number of snapshots that stay. `children = true` includes the datasets below it.                                                                                                                                                                           |
-| `[[share]]`         | A folder for computers over SMB: `name`, `path`, `users`, and `writable`, which is `false` by default. `clients` lists the addresses and networks that may use it. Without it, that is the network that the machine has its fixed address in. Tailscale always works.                                          |
-| `[[export]]`        | A folder over NFS: `path`, `client`, which is an address or a network, and `user`. Everything that the client does counts as done by that user.                                                                                                                                                                |
-| `[[vm]]`            | `name`, `cpus`, `memory` such as `"16GiB"`, `disk`, `mac`, and `autostart`, which is `true` by default. `disk` is a ZFS volume such as `"tank/vms/dev"`, or the path of a raw disk file. `from = "tank/old/dev@move"` makes the disk from a snapshot when it isn't there yet, and leaves the old one as it is. |
-| `[[backup.target]]` | A place for backups: `name`, `kind`, `path`, `schedule` and more. [Backups](backups.md#settings) explains them all.                                                                                                                                                                                            |
-| `[[backup.folder]]` | A folder of a pool that gets a backup: `path`, and `to`, the names of the targets                                                                                                                                                                                                                              |
-| `[[backup.vm]]`     | A VM whose disk is copied to another pool: `name`, `to`, which is a dataset such as `"vault/vms"`, `schedule`, and `keep`, which is 7 by default                                                                                                                                                               |
+| Key                 | Meaning                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pools`             | ZFS pools that have to be open before apps start, such as `["tank"]`. Each one is at `/mnt/<name>`.                                                                                                                                                                                                                                                                            |
+| `docker_socket`     | Apps that may control Docker. Whoever controls Docker controls the machine.                                                                                                                                                                                                                                                                                                    |
+| `system_access`     | Apps that may reach out of their containers: into folders such as `/` or `/etc`, to a disk, or with `privileged`. Whoever controls such an app controls the machine. An app in `docker_socket` may do that too.                                                                                                                                                                |
+| `ports`             | Ports of the machine itself that the firewall opens, such as `["22/tcp"]`. SnakeDen opens those for apps and shares by itself.                                                                                                                                                                                                                                                 |
+| `[network]`         | A fixed address: `address` with the size of the network, such as `"192.0.2.10/24"`, `gateway` and `dns`. `bridge` is the name of a bridge that holds the address. VMs need it. `nic_offload = false` lets Linux cut and join packets itself, for network cards that hang when they do it.                                                                                      |
+| `[ups]`             | `shutdown_after`: how many seconds on battery before the machine shuts down                                                                                                                                                                                                                                                                                                    |
+| `[[registry]]`      | A registry with private images: `host` and `user`                                                                                                                                                                                                                                                                                                                              |
+| `[[group]]`         | `name` and `gid`                                                                                                                                                                                                                                                                                                                                                               |
+| `[[user]]`          | `name`, `uid` and `groups`. The first group owns what the user makes.                                                                                                                                                                                                                                                                                                          |
+| `[[snapshots]]`     | `dataset`, `schedule` as for a job, and `keep`, the number of snapshots that stay. `children = true` includes the datasets below it.                                                                                                                                                                                                                                           |
+| `[[share]]`         | A folder for computers over SMB: `name`, `path`, `users`, and `writable`, which is `false` by default. `clients` lists the addresses and networks that may use it. Without it, that is the network that the machine has its fixed address in. Tailscale always works.                                                                                                          |
+| `[[export]]`        | A folder over NFS: `path`, `client`, which is an address or a network, and `user`. Everything that the client does counts as done by that user. `writable = false` lets the client only read.                                                                                                                                                                                  |
+| `[[vm]]`            | `name` with at least one letter, `cpus`, `memory` such as `"16GiB"`, `disk`, `mac`, and `autostart`, which is `true` by default. `disk` is a ZFS volume such as `"tank/vms/dev"`, or the path of a raw disk file. `from = "tank/old/dev@move"` makes the disk from a snapshot when it isn't there yet, and leaves the old one as it is. For a new disk, see [below](#new-vms). |
+| `[[backup.target]]` | A place for backups: `name`, `kind`, `path`, `schedule` and more. [Backups](backups.md#settings) explains them all.                                                                                                                                                                                                                                                            |
+| `[[backup.folder]]` | A folder of a pool that gets a backup: `path`, and `to`, the names of the targets                                                                                                                                                                                                                                                                                              |
+| `[[backup.vm]]`     | A VM whose disk is copied to another pool: `name`, `to`, which is a dataset such as `"vault/vms"`, `schedule`, and `keep`, which is 7 by default                                                                                                                                                                                                                               |
 
 An example with all of them:
 
@@ -283,6 +288,20 @@ schedule = "30 3 * * *"
 
 The passwords for it are in `secrets.env` next to `machine.toml`. `REGISTRY_PASSWORD_GHCR_IO` belongs to the registry `ghcr.io`, and `SHARE_PASSWORD_SAM` to the shares of `sam`. The backups have their own file, `backup.env`, with `BACKUP_PASSWORD` in it.
 
+### New VMs
+
+These keys of a `[[vm]]` are for a disk that is a ZFS volume:
+
+| Key        | What it does                                                                                                                    |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `size`     | The size of the disk, such as `"32GiB"`. A disk that isn't there is made, and one that is smaller grows. It never gets smaller. |
+| `image`    | What a new disk begins with: `"debian-13"`, `"ubuntu-26.04"`, `"ubuntu-24.04"`, `"almalinux-10"` or `"fedora-44"`               |
+| `login`    | The user that the image makes at its first start                                                                                |
+| `ssh_keys` | A list with the public keys that may sign in as that user                                                                       |
+| `iso`      | The path of an ISO file below `/mnt` to install a system from. The VM starts it while its disk is empty. Remove it afterwards.  |
+
+`image`, `login` and `ssh_keys` only count when the disk is made. To change them later, change them in the VM.
+
 A change here waits under "Config changes" until somebody applies it. [Machines](machines.md#the-settings-of-a-machine) explains what the agent does by itself. What is about backups counts as soon as the machine has seen it in Git.
 
 ## Checks
@@ -314,6 +333,7 @@ The agent runs the same checks again before it changes an app, and refuses one w
 - a folder below `/mnt` that isn't covered by `needs`
 - a backup into the folder that it is of, a copy of a VM in the same pool, and targets without their password or sign-in
 - settings that don't exist in `app.toml` and `machine.toml`
+- two apps on a machine that provide the same, a login without its middleware, and a machine that asks its own Pi-hole for names
 
 Between the apps of one machine, they also refuse the same port, the same web address, the same name in the network `proxy`, and the same name for Traefik.
 

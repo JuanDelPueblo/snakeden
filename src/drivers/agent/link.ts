@@ -1,9 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { NeedsAgreement, Problem } from "../../core/drivers.ts";
+import {
+  type ConsoleReader,
+  type ConsoleSize,
+  NeedsAgreement,
+  type OpenConsole,
+  Problem,
+} from "../../core/drivers.ts";
 import type {
   AppsState,
   ConfigAccess,
   DenMessage,
+  HomeDen,
   AgentMessage,
   BackupsState,
   Job,
@@ -13,7 +20,7 @@ import type {
   Request,
 } from "../../agent/protocol.ts";
 import type { Pace } from "./pace.ts";
-import { tidy, tidyApps, tidyBackups, tidyOwn } from "./report.ts";
+import { past, tidy, tidyApps, tidyBackups, tidyOwn } from "./report.ts";
 
 /** One open connection to an agent that has proved who it is. */
 export type Line = {
@@ -61,8 +68,8 @@ type Answer = Extract<
   AgentMessage,
   {
     type:
-      | ("sealed" | "listed-backups" | "backup-entries")
-      | ("sealed-backup" | "file-change");
+      | ("sealed" | "listed-backups" | "backup-entries" | "places")
+      | ("sealed-backup" | "file-change" | "job-log");
   }
 >;
 
@@ -103,6 +110,7 @@ export class Link {
   private pause: Timer | undefined;
   private readonly waiting = new Map<string, Waiting>();
   private readonly readers = new Map<string, LogReader>();
+  private readonly consoles = new Map<string, ConsoleReader>();
   /** Those who wait for an answer that is more than a success. */
   private readonly answers = new Map<string, (answer: Answer) => void>();
   private readonly listeners = new Set<(event: LinkEvent) => void>();
@@ -117,6 +125,9 @@ export class Link {
     private readonly pace: Pace,
     signal: AbortSignal,
     private readonly access: ConfigAccess = {},
+    /** The other den that the machine may trust. A home den has no say in that. */
+    private readonly home: () => HomeDen | undefined | "no say" = () =>
+      undefined,
   ) {
     this.gone = this.ending.signal;
     signal.addEventListener("abort", () => this.stop(), { once: true });
@@ -150,7 +161,16 @@ export class Link {
     this.fresh.clear();
     if (!run) return;
     this.hearRun(run);
+    if (this.home() === "no say") return;
     line.send({ type: "config-access", ...this.access });
+    this.introduce();
+  }
+
+  /** Says which den the machine may trust besides this one. */
+  introduce(): void {
+    const den = this.home();
+    if (den === "no say") return;
+    this.line?.send({ type: "home-den", ...(den && { den }) });
   }
 
   detach(line: Line): void {
@@ -164,6 +184,9 @@ export class Link {
     for (const { end } of [...this.readers.values()]) {
       const problem = `The connection to ${this.name} was lost. Load the logs again.`;
       end(new Problem(problem, 503));
+    }
+    for (const { end } of [...this.consoles.values()]) {
+      end(new Problem(`The connection to ${this.name} was lost.`, 503));
     }
     this.tell("lost");
   }
@@ -184,7 +207,9 @@ export class Link {
         this.take(line, this.held);
       }
       // An automation shows whether it runs.
-      if (job.kind === "run-job" && this.isReady) this.tell("apps");
+      // So does what the other den has begun.
+      const isOthers = job.den !== undefined && !this.waiting.has(job.id);
+      if (job.kind === "run-job" || isOthers) this.tell("apps");
       this.hearJob(job);
       return;
     }
@@ -210,6 +235,16 @@ export class Link {
       if (message.type === "log") reader?.tell(message.lines);
       else
         reader?.end(message.problem ? new Problem(message.problem) : undefined);
+      return;
+    }
+    if (message.type === "console") {
+      const bytes = Buffer.from(message.data, "base64");
+      this.consoles.get(message.id)?.tell(bytes);
+      return;
+    }
+    if (message.type === "console-end") {
+      const { id, problem } = message;
+      this.consoles.get(id)?.end(problem ? new Problem(problem) : undefined);
       return;
     }
     if (message.type === "backups") {
@@ -293,6 +328,37 @@ export class Link {
     }
   }
 
+  /** The text console of a VM, for as long as somebody looks at it. */
+  openConsole(
+    vm: string,
+    size: ConsoleSize,
+    { tell, end }: ConsoleReader,
+  ): OpenConsole {
+    const { line } = this;
+    if (!line || !this.isReady) throw this.silent();
+    const id = randomUUID();
+    const leave = (problem?: Problem) => {
+      if (!this.consoles.delete(id)) return;
+      end(problem);
+    };
+    this.consoles.set(id, { tell, end: leave });
+    const request = { kind: "open-console" as const, vm, ...size };
+    line.send({ type: "request", id, after: line.received(), request });
+    const say = (message: DenMessage) => {
+      if (this.line === line && this.consoles.has(id)) line.send(message);
+    };
+    return {
+      input: (bytes) =>
+        say({ type: "console-input", id, data: bytes.toString("base64") }),
+      resize: ({ columns, rows }) =>
+        say({ type: "console-size", id, columns, rows }),
+      close: () => {
+        say({ type: "close-console", id });
+        leave();
+      },
+    };
+  }
+
   /** Sends a request whose answer comes as a message of this type. */
   async ask<T extends Answer["type"]>(
     request: Request,
@@ -355,6 +421,7 @@ export class Link {
     const gone = new Problem(`${this.name} was removed.`, 404);
     for (const one of [...this.waiting.values()]) one.settle(gone);
     for (const { end } of [...this.readers.values()]) end(gone);
+    for (const { end } of [...this.consoles.values()]) end(gone);
   }
 
   private stop(): void {
@@ -366,6 +433,11 @@ export class Link {
     this.listeners.clear();
     this.line = undefined;
     this.isReady = false;
+  }
+
+  /** To the clock of the den. */
+  moveDate(date: string): string {
+    return past(date, this.clockMs);
   }
 
   private tell(event: LinkEvent): void {
@@ -431,6 +503,8 @@ export class Link {
     if (status === "failed") {
       const why = problem ?? `${this.name} can't do that.`;
       this.readers.get(id)?.end(new Problem(why));
+      // An older program on the machine doesn't know what a console is.
+      this.consoles.get(id)?.end(new Problem(why));
     }
     const waiting = this.waiting.get(id);
     if (!waiting) return;

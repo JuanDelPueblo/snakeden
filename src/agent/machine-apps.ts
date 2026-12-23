@@ -13,8 +13,10 @@ import type {
   AppRequest,
   AppsState,
   ConfigAccess,
+  LogLine,
   Request,
 } from "./protocol.ts";
+import { cut, sizeOf } from "./log-feed.ts";
 import type { RestoreApp } from "./machine-backups.ts";
 import type { Main } from "./read-main.ts";
 import { Schedules } from "./schedules.ts";
@@ -27,7 +29,11 @@ const defaultTiming = {
   /** How often to look for news in Git without being asked. */
   fetchMs: 10 * 60_000,
   scheduleMs: 10_000,
+  /** How often to ask the repos that automations wait for. */
+  watchMs: 15 * 60_000,
 };
+/** What the den gets of a log, so that it fits into one message. */
+const longestLog = 200 * 1024;
 type Timing = typeof defaultTiming;
 
 /** How a change ended that this process didn't see through to its end. */
@@ -66,6 +72,7 @@ export class MachineApps {
   private main: Main | undefined;
   private checkedAt: string | undefined;
   private isStarting = false;
+  private isLooking = false;
   private readonly refreshing = new Queue();
   /** A look at the apps waits for its turn. */
   private isRefreshDue = false;
@@ -103,10 +110,17 @@ export class MachineApps {
       () => void this.schedules.run(this.apps),
       this.timing.scheduleMs,
     );
+    const watch = setInterval(
+      () => void this.lookAtRepos(),
+      // Not all machines at the same moment.
+      this.timing.watchMs * (1 + Math.random() / 10),
+    );
+    void this.lookAtRepos();
     signal.addEventListener(
       "abort",
       () => {
         clearInterval(clock);
+        clearInterval(watch);
         clearInterval(schedule);
         clearTimeout(this.telling);
       },
@@ -230,11 +244,32 @@ export class MachineApps {
         const keepData = request.data === "keep";
         return (await engine.remove(app, { keepData }, step)).message;
       }
-      case "run-job":
-        return (await engine.runJob(app, request.job, step)).message;
+      case "run-job": {
+        const { job, byItself } = request;
+        return (await engine.runJob(app, job, { byItself }, step)).message;
+      }
       case "restore-app":
         return await this.options.restoreApp(request, step);
     }
+  }
+
+  async stopJob(app: string, job: string): Promise<void> {
+    await this.requireEngine().stopJob(app, job);
+  }
+
+  /** The end of a log, which says the most. */
+  async readJobLog(app: string, job: string): Promise<LogLine[]> {
+    const options = { lines: 2_000, of: { job } };
+    const lines = await this.requireEngine().logs(app, options);
+    const kept: LogLine[] = [];
+    let left = longestLog;
+    for (const { text, ...line } of lines.toReversed()) {
+      const one = { ...line, text: cut(text) };
+      left -= sizeOf(one);
+      if (left < 0) break;
+      kept.push(one);
+    }
+    return kept.reverse();
   }
 
   /** How a change ended that an earlier process had begun at `startedAt`. */
@@ -292,7 +327,7 @@ export class MachineApps {
 
   async seal(
     secret: Extract<Request, { kind: "seal-secrets" }>,
-  ): Promise<string> {
+  ): Promise<{ text: string; seen?: string }> {
     this.requireEngine();
     const { publicKey, ...options } = this.options.seal();
     if (!publicKey) {
@@ -332,6 +367,22 @@ export class MachineApps {
           .catch((error) => console.error("Couldn't list the apps:", error));
       }, ending)
       .catch((error) => console.error("Couldn't watch the apps:", error));
+  }
+
+  /** Begins the automations whose project has a new version. */
+  private async lookAtRepos(): Promise<void> {
+    if (!this.engine || this.isLooking) return;
+    this.isLooking = true;
+    try {
+      for (const { app, job } of await this.engine.findDue()) {
+        this.schedules.add(app, job);
+      }
+      await this.schedules.run(this.apps);
+    } catch (error) {
+      console.error("Couldn't look for new versions:", error);
+    } finally {
+      this.isLooking = false;
+    }
   }
 
   /** One after the other, so that the apps and the commit that they are compared with fit together. */

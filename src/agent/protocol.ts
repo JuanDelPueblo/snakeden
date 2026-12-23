@@ -26,6 +26,13 @@ import {
 
 /** Goes up when a den and an agent of different versions can't understand each other anymore. */
 export const protocolVersion = 1;
+/** The den at home is updated after the main one, so for a while an agent has one of each version. */
+export const oldestProtocol = 1;
+/** What two of these versions speak with each other. Undefined when they can't. */
+export function sharedProtocol(other: number): number | undefined {
+  const lower = Math.min(other, protocolVersion);
+  return lower >= oldestProtocol ? lower : undefined;
+}
 /**
  * Goes up with every image of the den, because `scripts/build-agent.ts` puts the number of the build in
  * here. From the sources, it's 1.
@@ -67,6 +74,7 @@ export const isRepoAddress = (url: string) => repoAddress.test(url);
 
 // The greeting. docs/machines.md explains the order.
 
+const denUrl = text(300, /^https?:\/\/[a-z0-9.:[\]-]+$/i);
 const hello = object({
   type: oneOf("hello"),
   protocol: whole(1),
@@ -94,7 +102,7 @@ const welcome = object({
   machineId,
   denKey: bytes32,
   /** Where the den can be reached now. */
-  url: text(300, /^https?:\/\/[a-z0-9.:[\]-]+$/i),
+  url: denUrl,
   signature,
 });
 const refused = object({ type: oneOf("refused"), problem: words });
@@ -124,6 +132,13 @@ const release = object({
 export type Release = ReturnType<typeof release>;
 export const signedRelease = object({ release, signature });
 export type SignedRelease = ReturnType<typeof signedRelease>;
+
+/** The disk of a VM, such as "tank/vms/dev". */
+const volume = text(300, /^[a-z][\w.-]*(\/[\w.-]+)+$/i);
+const savedState = text(20, /^\d{8}T\d{6}Z$/);
+const consoleSize = { columns: whole(1, 1000), rows: whole(1, 1000) };
+/** In Base64, because a letter can come in two halves. */
+const consoleBytes = text(128 * 1024, /^[A-Za-z0-9+/]*={0,2}$/);
 
 const requests = {
   report: object({ kind: oneOf("report"), findUpdates: flag }),
@@ -191,7 +206,17 @@ const requests = {
     data: oneOf("keep", "delete"),
     seen: id,
   }),
-  "run-job": object({ kind: oneOf("run-job"), app: appName, job: service }),
+  "run-job": object({
+    ...{ kind: oneOf("run-job"), app: appName, job: service },
+    /** The machine itself wants it, because of its clock or a new version. */
+    byItself: optional(flag),
+  }),
+  /** Ends it early. It succeeds when it's over. */
+  "stop-job": object({ kind: oneOf("stop-job"), app: appName, job: service }),
+  /** What the run of now has said, or else the last one. Answered with `job-log`. */
+  "read-job-log": object({
+    ...{ kind: oneOf("read-job-log"), app: appName, job: service },
+  }),
 
   /** Makes the machine what its machine.toml on the main branch says. */
   "apply-machine": object({
@@ -204,6 +229,31 @@ const requests = {
     vm: vmName,
     action: oneOf("start", "stop", "restart"),
   }),
+  /** Saves how the disk of a VM is now. */
+  "save-vm": object({ kind: oneOf("save-vm"), vm: vmName }),
+  /** Saves it too, and then makes it what it was at one of the states that the machine has named. */
+  "undo-vm": object({ kind: oneOf("undo-vm"), vm: vmName, state: savedState }),
+  "delete-vm-state": object({
+    ...{ kind: oneOf("delete-vm-state"), vm: vmName, state: savedState },
+  }),
+  /**
+   * Deletes a VM that machine.toml doesn't have any more. Its disk goes only when `disk` names it, which the
+   * person has read before. The machine refuses any other than the last one that this VM had.
+   */
+  "delete-vm": object({
+    ...{ kind: oneOf("delete-vm"), vm: vmName, disk: optional(volume) },
+  }),
+  /** What there is on the pools. Answered with `places`. */
+  "find-places": object({ kind: oneOf("find-places") }),
+  /**
+   * Opens the text console of a VM. Answered with `console` messages until `close-console`, or until
+   * `console-end`.
+   */
+  "open-console": object({
+    ...{ kind: oneOf("open-console"), vm: vmName, ...consoleSize },
+  }),
+  /** Pi-hole lets everything through for five minutes, or stops doing that. */
+  "pause-blocking": object({ kind: oneOf("pause-blocking"), pause: flag }),
   /** Answered with `log` messages until `stop-logs`, or until `log-end`. */
   "follow-logs": object({
     kind: oneOf("follow-logs"),
@@ -217,7 +267,8 @@ const requests = {
    */
   "seal-secrets": object({
     kind: oneOf("seal-secrets"),
-    app: appName,
+    /** Without one, it's the file with the secrets of the machine itself. */
+    app: optional(appName),
     commit,
     values: list(
       object({
@@ -322,12 +373,31 @@ const job = object({
   app: optional(appName),
   /** The automation of the app that it runs. */
   job: optional(service),
+  /** What an `app-action` does. */
+  action: optional(oneOf("start", "stop", "restart")),
   /** What else there is to know about a success. */
   note: optional(words),
   /** It failed before anything changed, and works when somebody agrees to this. */
   asks: optional(words),
+  /** Which den has asked for it. Missing for one from the machine itself. */
+  den: optional(oneOf("main", "home")),
+  startedAt: optional(date),
+  endedAt: optional(date),
 });
 export type Job = ReturnType<typeof job>;
+
+/** Leaves out what a newer version says and this one can't know. A home den can be one version behind. */
+function knownOnes<T>(shape: Shape<T>, longest: number): Shape<T[]> {
+  return (value) =>
+    list((one) => {
+      try {
+        return [shape(one)];
+      } catch (error) {
+        if (error instanceof ShapeError) return [];
+        throw error;
+      }
+    }, longest)(value).flat();
+}
 
 const selfTest = object({
   length: oneOf("short", "long", "other"),
@@ -467,7 +537,7 @@ export const parseReport = object({
     object({ files: list(changedFile, 200), isCut: optional(flag) }),
   ),
   /** Newest last. */
-  jobs: list(job, 20),
+  jobs: knownOnes(job, 20),
 });
 export type Report = ReturnType<typeof parseReport>;
 
@@ -487,6 +557,11 @@ const action = oneOf(
   ...(["deploy", "start", "stop", "restart", "remove", "undo"] as const),
   ...(["restore", "job"] as const),
 );
+/** The den writes these into Git. */
+const localImage = text(100, /^local(\/[a-z0-9-]+){1,2}$/);
+const imageTag = text(128, /^\w[\w.-]*$/);
+const sourceFields = { repo: webAddress, ref: text(200) };
+const source = object(sourceFields);
 const appResult = object({
   id,
   app: appName,
@@ -498,6 +573,7 @@ const appResult = object({
   step: optional(text(300)),
   commit: optional(commit),
   job: optional(service),
+  stopped: optional(oneOfTrue),
   snapshot: optional(id),
 });
 const appReport = object({
@@ -510,7 +586,15 @@ const appReport = object({
     links: list(object({ label: text(300), url: webAddress })),
     updates: oneOf("ask", "auto"),
     jobs: list(
-      object({ name: text(300), service, schedule: optional(text(300)) }),
+      object({
+        name: text(300),
+        service,
+        schedule: optional(text(300)),
+        /** It runs when this repo has a new version. */
+        source: optional(source),
+        /** Set for one that builds an image. */
+        builds: optional(object({ image: localImage, ...sourceFields })),
+      }),
     ),
   }),
   state: oneOf(
@@ -572,6 +656,17 @@ const appReport = object({
   ),
   data: optional(object({ bytes, measuredAt: date })),
   history: list(appResult),
+  /** The newest version of each project that is built there. */
+  built: optional(
+    list(
+      object({
+        ...{ image: localImage, tag: imageTag, commit, at: date },
+        isOld: optional(flag),
+      }),
+      100,
+    ),
+  ),
+  jobProblems: optional(list(object({ job: service, text: sentences }), 100)),
 });
 /** What the engine says about one app, as it travels. */
 export type ReportedApp = ReturnType<typeof appReport>;
@@ -616,6 +711,8 @@ const ownState = object({
     object({
       /** Names exactly these changes, so that nobody agrees to others. */
       id,
+      /** What Git calls the content of the machine.toml that this is about. */
+      file: optional(commit),
       at: date,
       changes: list(
         object({
@@ -652,6 +749,7 @@ const ownState = object({
       path: text(1000),
       client: text(100),
       user: text(100),
+      isReadOnly: optional(oneOfTrue),
       problem: optional(words),
     }),
     200,
@@ -680,6 +778,25 @@ const ownState = object({
       problem: optional(words),
     }),
   ),
+  /** The app here that answers for the names at home, such as Pi-hole. */
+  dns: optional(
+    object({
+      app: appName,
+      name: text(300),
+      answers: flag,
+      /** How many names of apps it gets from here, and which of them it doesn't know. */
+      names: whole(),
+      missing: list(text(253), 50),
+      /** Machines whose addresses only open over Tailscale, so that they have no names here. */
+      closed: optional(list(text(100), 50)),
+      problem: optional(words),
+      /** This machine asks it too, so it could never repair it. */
+      asksItself: optional(oneOfTrue),
+      /** Missing when it doesn't say. */
+      blocks: optional(flag),
+      pausedUntil: optional(date),
+    }),
+  ),
   vms: list(
     object({
       name: vmName,
@@ -687,6 +804,19 @@ const ownState = object({
       memory: whole(),
       autostart: flag,
       state: oneOf("running", "stopped", "missing", "failed", "unknown"),
+      address: optional(text(100, /^[0-9a-f.:]+$/i)),
+      states: optional(
+        list(
+          object({
+            id: savedState,
+            at: date,
+            isBeforeUndo: optional(oneOfTrue),
+          }),
+          100,
+        ),
+      ),
+      /** The path of a file, or the name of a volume. */
+      disk: optional(text(500)),
       problem: optional(words),
     }),
     100,
@@ -722,8 +852,32 @@ const agentMessages = {
     id,
     problem: optional(words),
   }),
+  /** The last lines, without any secret. */
+  "job-log": object({ type: oneOf("job-log"), id, lines: list(logLine, 5000) }),
   /** The whole `secrets.env` of the app with the new values. The den knows where that is. */
-  sealed: object({ type: oneOf("sealed"), id, text: exactly(200_000) }),
+  sealed: object({
+    ...{ type: oneOf("sealed"), id, text: exactly(200_000) },
+    /** What Git calls the file that they were put into. Missing when there was none. */
+    seen: optional(commit),
+  }),
+  /** What the console of a VM shows, for the request `id`. */
+  console: object({ type: oneOf("console"), id, data: consoleBytes }),
+  "console-end": object({
+    ...{ type: oneOf("console-end"), id, problem: optional(words) },
+  }),
+  places: object({
+    type: oneOf("places"),
+    id,
+    places: object({
+      pools: list(object({ name: text(100), freeBytes: bytes }), 50),
+      folders: list(text(300), 1000),
+      isos: list(object({ path: text(300), bytes }), 100),
+      disks: list(text(300), 500),
+      /** The numbers of the users and groups that own something there. */
+      owners: list(whole(), 1000),
+      isCut: optional(oneOfTrue),
+    }),
+  }),
   /** What the apps that run need now. */
   usage: object({
     type: oneOf("usage"),
@@ -765,6 +919,17 @@ const agentMessages = {
 export type AgentMessage = ReturnType<
   (typeof agentMessages)[keyof typeof agentMessages]
 >;
+/** Whether a newer version of the agent says something that this den doesn't know yet. */
+export function isNewKind(value: unknown): boolean {
+  const type = typeOf(value);
+  return (
+    typeof type === "string" &&
+    /^[a-z-]{1,40}$/.test(type) &&
+    !Object.hasOwn(agentMessages, type) &&
+    // What only the den says never comes from an agent.
+    !Object.hasOwn(denMessages, type)
+  );
+}
 export function parseAgentMessage(value: unknown): AgentMessage {
   const type = oneOf(
     ...(Object.keys(agentMessages) as (keyof typeof agentMessages)[]),
@@ -785,6 +950,12 @@ const denMessages = {
   }),
   /** Ends what `follow-logs` with this id has begun. */
   "stop-logs": object({ type: oneOf("stop-logs"), id }),
+  /** What somebody types into the console that `open-console` with this id has opened. */
+  "console-input": object({
+    ...{ type: oneOf("console-input"), id, data: consoleBytes },
+  }),
+  "console-size": object({ type: oneOf("console-size"), id, ...consoleSize }),
+  "close-console": object({ type: oneOf("close-console"), id }),
   /**
    * What the machine needs to read the config repo. The den sends it at
    * the start of each connection, and again when something changes.
@@ -800,12 +971,23 @@ const denMessages = {
       }),
     ),
   }),
+  /**
+   * The den at home, which the machine then trusts too. The main den says this at the start of each
+   * connection and when it changes. Without one, a den at home from before is forgotten.
+   */
+  "home-den": object({
+    type: oneOf("home-den"),
+    den: optional(object({ url: denUrl, denKey: bytes32 })),
+  }),
   /** The den has read everything until here, so the line works. */
   heard: object({ type: oneOf("heard") }),
 };
 export type ConfigAccess = Omit<
   ReturnType<(typeof denMessages)["config-access"]>,
   "type"
+>;
+export type HomeDen = NonNullable<
+  ReturnType<(typeof denMessages)["home-den"]>["den"]
 >;
 export type DenMessage = ReturnType<
   (typeof denMessages)[keyof typeof denMessages]

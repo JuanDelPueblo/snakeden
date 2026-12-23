@@ -50,7 +50,7 @@ afterAll(() => system.stop());
 
 const request = (more: Partial<InstallRequest>): InstallRequest => ({
   ...{ machine: machineId, name: "News", address: "news.example.com" },
-  ...{ answers: {}, updatesItself: false },
+  ...{ answers: {}, updatesItself: false, access: "everyone" },
   ...more,
 });
 

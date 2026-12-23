@@ -2,8 +2,9 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { startDen } from "../../core/den.ts";
 import { Problem } from "../../core/drivers.ts";
 import { openTestDatabase } from "../../core/test-database.ts";
-import type { Operation } from "../../core/types.ts";
+import type { App, Operation } from "../../core/types.ts";
 import { sampleHomelab } from "../../drivers/sample/index.ts";
+import { readAccess, readAppsBehind } from "./access.ts";
 import { appsApi } from "./api.ts";
 import {
   type AppSettings,
@@ -25,13 +26,15 @@ beforeEach(async () => {
 });
 afterEach(() => stop.abort());
 
-async function read(id: string): Promise<SettingsFile[]> {
+const read = async (id: string) => (await readAll(id)).files;
+
+async function readAll(id: string): Promise<AppSettings> {
   const request = new Request(`http://den?id=${id}`);
   const answer = await settingsApi(den)["/api/apps/settings"]!.GET!(
     request,
     undefined as never,
   );
-  return ((await answer.json()) as { files: SettingsFile[] }).files;
+  return (await answer.json()) as AppSettings;
 }
 
 /** Resolves to the finished change, or to why it was refused. */
@@ -200,4 +203,31 @@ test("secrets are saved encrypted, and are in no answer, history or log", async 
   expect(await post({ id: "home-server/immich", files: [typed] })).toContain(
     "isn't made from this file",
   );
+});
+
+test("the page knows the ports that lead past the address, and the apps behind a login", async () => {
+  const git = {
+    async readConfig() {
+      const files = new Map([
+        ["home/machine.toml", ""],
+        [
+          "home/hass/compose.yaml",
+          "services: { hass: { image: hass:1.0.0, network_mode: host } }",
+        ],
+        ["home/hass/app.toml", 'ports = ["8123/tcp"]'],
+        [
+          "home/hass/traefik.yaml",
+          "http: { routers: { hass: { rule: Host(`hass.example.com`), service: hass, middlewares: [door] } } }",
+        ],
+        ["home/door/compose.yaml", "services: { door: { image: door:1.0.0 } }"],
+        ["home/door/app.toml", 'provides = "login"\nmiddleware = "door"'],
+      ]);
+      return { commit: "a", files };
+    },
+  };
+  const app = (id: string) =>
+    ({ id: `home/${id}`, services: [{ image: `${id}:1.0.0` }] }) as App;
+  expect((await readAccess(app("hass"), git))!.ports).toEqual(["8123/tcp"]);
+  expect(await readAppsBehind(app("door"), git)).toEqual(["Hass"]);
+  expect(await readAppsBehind(app("hass"), git)).toEqual([]);
 });

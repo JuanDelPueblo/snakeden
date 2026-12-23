@@ -1,8 +1,10 @@
 import type { Run } from "../run.ts";
+import { Builder, buildkitDigest } from "./builder.ts";
 import { Compose } from "./compose.ts";
 import { EngineApi } from "./engine-api.ts";
 import { LogReader } from "./log-stream.ts";
 import {
+  type BuildOptions,
   type Container,
   type ContainerName,
   type Docker,
@@ -25,22 +27,27 @@ export function connectDocker(options: {
   emptyFolder: string;
   mark: string;
   home: string;
+  /** Where the builder keeps its settings. */
+  builderFolder: string;
   path?: string;
 }): Docker {
   const { path = process.env.PATH ?? "/usr/bin:/usr/sbin" } = options;
   return new RealDocker(
     new EngineApi(options.socket),
     new Compose({ ...options, path }),
+    new Builder({ ...options, path }),
   );
 }
 
 class RealDocker implements Docker {
   private readonly api: EngineApi;
   private readonly compose: Compose;
+  private readonly builder: Builder;
 
-  constructor(api: EngineApi, compose: Compose) {
+  constructor(api: EngineApi, compose: Compose, builder: Builder) {
     this.api = api;
     this.compose = compose;
+    this.builder = builder;
   }
 
   async containers(project?: string): Promise<Container[]> {
@@ -130,6 +137,41 @@ class RealDocker implements Docker {
     } finally {
       await cleanUp();
     }
+  }
+
+  async build(options: BuildOptions): Promise<void> {
+    await this.builder.build(options);
+    await this.removeBuildkits({ besides: buildkitDigest });
+  }
+
+  async tidyBuilder(isNeeded: boolean): Promise<void> {
+    if (!(await this.builder.stop()) || isNeeded) return;
+    await this.builder.remove();
+    await this.removeBuildkits();
+  }
+
+  /** The images of the builder. After an update of the agent, there can be an older one. */
+  private async removeBuildkits({ besides = "" } = {}): Promise<void> {
+    const [name] = buildkitDigest.split("@");
+    const filters = JSON.stringify({ reference: [name] });
+    const found = (await this.api.get("/images/json", { filters })) as {
+      Id: string;
+      RepoDigests?: string[] | null;
+    }[];
+    for (const { Id, RepoDigests } of found) {
+      if (!RepoDigests?.includes(besides)) await this.removeImage(Id);
+    }
+  }
+
+  async versionsOf(image: string): Promise<string[]> {
+    const filters = JSON.stringify({ reference: [`${image}:*`] });
+    const found = (await this.api.get("/images/json", { filters })) as {
+      RepoTags?: string[] | null;
+    }[];
+    return found
+      .flatMap(({ RepoTags }) => RepoTags ?? [])
+      .filter((tag) => tag.startsWith(`${image}:`))
+      .map((tag) => tag.slice(image.length + 1));
   }
 
   async removeImage(reference: string): Promise<void> {

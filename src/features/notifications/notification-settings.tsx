@@ -8,36 +8,27 @@ import {
   SmartphoneIcon,
   Trash2Icon,
 } from "lucide-react";
-import { type SubmitEvent, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Problem } from "@/core/drivers.ts";
 import { load, send } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
 import { List, ListRow } from "@/web/components/list.tsx";
 import { LevelIcon, ProblemNote } from "@/web/components/notes.tsx";
 import { RelativeTime } from "@/web/components/relative-time.tsx";
+import { RenameDialog } from "@/web/components/rename-dialog.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
 import { Spinner } from "@/web/components/spinner.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/web/components/ui/dialog.tsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/web/components/ui/dropdown-menu.tsx";
-import { Input } from "@/web/components/ui/input.tsx";
 import { Switch } from "@/web/components/ui/switch.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { useLive } from "@/web/live.ts";
-import { useCloseOnBack } from "@/web/navigation.ts";
 import type { NotificationSource, PushDevice } from "./shared.ts";
 import {
   type Ability,
@@ -366,78 +357,17 @@ function DeviceRow({
         }
       />
       <RenameDialog
-        device={device}
+        title="Rename device"
+        name={name}
+        maxLength={60}
         open={renaming}
         onOpenChange={setRenaming}
-        onChange={onChange}
+        save={async (name) => {
+          await send(`${devicesPath}/change`, { id, name });
+          await onChange();
+        }}
       />
     </>
-  );
-}
-
-function RenameDialog({
-  device: { id, name },
-  open,
-  onOpenChange,
-  onChange,
-}: {
-  device: PushDevice;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onChange: () => Promise<void>;
-}) {
-  useCloseOnBack(open, () => onOpenChange(false));
-  const [pending, setPending] = useState(false);
-  const [problem, setProblem] = useState<string>();
-
-  async function save(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const name = new FormData(event.currentTarget).get("name");
-    setPending(true);
-    setProblem(undefined);
-    try {
-      await send(`${devicesPath}/change`, { id, name });
-      await onChange();
-      onOpenChange(false);
-    } catch (error) {
-      setProblem(messageOf(error));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false}>
-        <form onSubmit={save} className="grid gap-4">
-          <DialogHeader>
-            <DialogTitle>Rename device</DialogTitle>
-          </DialogHeader>
-          <Input
-            name="name"
-            aria-label="Name"
-            aria-invalid={problem !== undefined}
-            defaultValue={name}
-            maxLength={60}
-            required
-          />
-          {problem && (
-            <p role="alert" className="text-destructive">
-              {problem}
-            </p>
-          )}
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>
-              Cancel
-            </DialogClose>
-            <Button type="submit" disabled={pending}>
-              {pending && <Spinner />}
-              Save name
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }
 

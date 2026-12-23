@@ -1,6 +1,7 @@
 website = "https://miniflux.app"
 service = "miniflux"
 port = 8080
+login_hint = "Apps that read your feeds from Miniflux can't get past another login."
 first_step = "Open Miniflux, log in and add your first feed."
 
 [[question]]

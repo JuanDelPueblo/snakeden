@@ -236,6 +236,7 @@ class Reading {
     const isUsed = (name: string) => compose.includes(`\${${name}}`);
     return {
       template: {
+        texts: {},
         id: "own",
         name: readable(this.wasNamed ?? this.nameOf(main?.name)),
         questions: this.questions.filter(({ kind, id }) =>

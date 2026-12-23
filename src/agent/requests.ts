@@ -7,11 +7,14 @@ import {
 } from "./machine-backups.ts";
 import type { BackupEntries, ListedBackups } from "./backup-shapes.ts";
 import type { SealedBackup } from "./seal-backup.ts";
+import type { Places } from "./machine/places.ts";
+import type { HomeDns } from "./home-dns.ts";
 import type { OwnMachine } from "./own-machine.ts";
 import type { Downloads } from "./system-care.ts";
 import type {
   AppRequest,
   Job,
+  LogLine,
   Request,
   RequestKind,
   SignedRelease,
@@ -33,30 +36,42 @@ export type Machine = {
   replaceProgram(program: SignedRelease, step: Step): Promise<void>;
   /** Removes the rest of what `join` has set up: the service, the program and the keys. */
   leave(): Promise<void>;
-  apps: Pick<MachineApps, "check" | "change" | "hold" | "seal" | "endingOf">;
-  own: Pick<OwnMachine, "change" | "changesNetwork" | "endingOf">;
+  apps: Pick<
+    MachineApps,
+    | ("check" | "change" | "hold" | "seal" | "endingOf")
+    | ("stopJob" | "readJobLog")
+  >;
+  own: Pick<
+    OwnMachine,
+    "change" | "changesNetwork" | "endingOf" | "findPlaces"
+  >;
   backups: Pick<
     MachineBackups,
     "work" | "stop" | "list" | "browse" | "seal" | "hold"
   >;
+  dns: Pick<HomeDns, "pause">;
   /** Sends the den what it has asked for. */
   tellListed(id: string, listed: ListedBackups): void;
   tellEntries(id: string, listed: BackupEntries): void;
   tellSealedBackup(id: string, sealed: SealedBackup): void;
+  tellJobLog(id: string, lines: LogLine[]): void;
   /** Sends the den what somebody has changed in a file of the system. */
   tellFileChange(id: string, diff: string): void;
   /** Only a file that this machine has reported itself. */
   showFile(file: string): Promise<string>;
+  /** Sends the den what somebody can choose from. */
+  tellPlaces(id: string, places: Places): void;
   /** Sends the den an encrypted file. */
-  tellSealed(id: string, text: string): void;
+  tellSealed(id: string, sealed: { text: string; seen?: string }): void;
 };
 
 /** Carried out after the den has heard that the request succeeded, because nothing can be told later. */
 type Farewell = () => Promise<void>;
 
-/** Those with a result. Whoever reads logs gets lines instead. */
-type Handled = Exclude<RequestKind, "follow-logs">;
-type HandledRequest = Exclude<Request, { kind: "follow-logs" }>;
+/** Those with a result. Whoever reads logs or opens a console gets what is there, bit by bit. */
+type Followed = "follow-logs" | "open-console";
+type Handled = Exclude<RequestKind, Followed>;
+export type HandledRequest = Exclude<Request, { kind: Followed }>;
 
 type Handler<K extends Handled> = {
   /**
@@ -155,6 +170,15 @@ const handlers: { [K in Handled]: Handler<K> } = {
   "undo-app": changesApp(),
   "remove-app": changesApp(),
   "run-job": changesApp(),
+  "stop-job": {
+    how: "read",
+    run: ({ app, job }, { apps }) => apps.stopJob(app, job),
+  },
+  "read-job-log": {
+    how: "read",
+    run: async ({ app, job }, machine, _, id) =>
+      machine.tellJobLog(id, await machine.apps.readJobLog(app, job)),
+  },
   "apply-machine": {
     how: "own",
     // An app that is just being downloaded or tried would fail without a network, and its new version
@@ -162,9 +186,15 @@ const handlers: { [K in Handled]: Handler<K> } = {
     stopsApps: ({ seen }, { own }) => own.changesNetwork(seen),
     run: (request, { own }, step) => own.change(request, step),
   },
-  "control-vm": {
-    how: "own",
-    run: (request, { own }, step) => own.change(request, step),
+  "control-vm": changesVm(),
+  "delete-vm": changesVm(),
+  "save-vm": changesVm(),
+  "undo-vm": changesVm(),
+  "delete-vm-state": changesVm(),
+  "find-places": {
+    how: "read",
+    run: async (_, machine, __, id) =>
+      machine.tellPlaces(id, await machine.own.findPlaces()),
   },
   "restore-app": changesApp(),
   "back-up": worksOnBackups("backup"),
@@ -175,6 +205,11 @@ const handlers: { [K in Handled]: Handler<K> } = {
   // Nobody wants to begin these again because of an update of the system.
   "restore-files": worksOnBackups("own"),
   "restore-machine": worksOnBackups("own"),
+  // It ends by itself, and a restart of the service changes nothing about it.
+  "pause-blocking": {
+    how: "read",
+    run: ({ pause }, { dns }) => dns.pause(pause),
+  },
   "stop-backup": {
     how: "read",
     run: ({ target }, { backups }) => backups.stop(target),
@@ -206,6 +241,14 @@ function worksOnBackups<K extends BackupWork["kind"]>(
   };
 }
 
+function changesVm<K extends VmRequest["kind"]>(): Handler<K> {
+  return {
+    how: "own",
+    run: (request, { own }, step) =>
+      own.change(request as unknown as VmRequest, step),
+  };
+}
+
 function changesApp<K extends AppRequest["kind"]>(): Handler<K> {
   return {
     how: "app",
@@ -214,27 +257,40 @@ function changesApp<K extends AppRequest["kind"]>(): Handler<K> {
   };
 }
 
+/** The others are answered by whoever follows them. */
+export const isHandled = (request: Request): request is HandledRequest =>
+  request.kind !== "follow-logs" && request.kind !== "open-console";
 const handlerOf = (request: HandledRequest) =>
   handlers[request.kind] as Handler<Handled>;
 const changesAnApp = (request: Request | undefined): request is AppRequest =>
   request !== undefined &&
-  request.kind !== "follow-logs" &&
+  isHandled(request) &&
   handlers[request.kind].how === "app";
+type VmRequest = Extract<
+  Request,
+  {
+    kind:
+      | ("control-vm" | "delete-vm")
+      | ("save-vm" | "undo-vm" | "delete-vm-state");
+  }
+>;
 type OwnRequest = Extract<
   Request,
   {
-    kind: "apply-machine" | "control-vm" | "restore-files" | "restore-machine";
+    kind:
+      | ("apply-machine" | VmRequest["kind"])
+      | ("restore-files" | "restore-machine");
   }
 >;
 const isOwn = (request: Request | undefined): request is OwnRequest =>
   request !== undefined &&
-  request.kind !== "follow-logs" &&
+  isHandled(request) &&
   handlers[request.kind].how === "own";
 const isBackup = (
   request: Request | undefined,
 ): request is BackupWork | Extract<Request, { kind: "download-update" }> =>
   request !== undefined &&
-  request.kind !== "follow-logs" &&
+  isHandled(request) &&
   handlers[request.kind].how === "backup";
 /** It ends together with the service, and nothing is half done. */
 const wasStopped =
@@ -255,6 +311,8 @@ const defaultTiming = {
   /** How long a process can be gone before its job counts as failed. */
   lostMs: 10_000,
 };
+/** The machine stays in the hands of the main den, and gets its program from there. */
+const onlyForMain: RequestKind[] = ["leave", "update-agent"];
 /** More at the same time only makes all of them slower. */
 const mostAppsAtOnce = 4;
 type Timing = typeof defaultTiming;
@@ -293,7 +351,7 @@ export class Requests {
   async receive(
     id: string,
     request: HandledRequest,
-    { fresh }: { fresh: boolean },
+    { fresh, den }: { fresh: boolean; den?: Job["den"] },
   ): Promise<boolean> {
     const { jobs, runner } = this.options;
     const { kind } = request;
@@ -308,6 +366,9 @@ export class Requests {
         this.tell(known);
         return false;
       }
+      if (den === "home" && onlyForMain.includes(kind)) {
+        return refuse("Only the main den can do this.");
+      }
       if (!fresh) {
         return refuse("This request took too long to arrive. Try again.");
       }
@@ -321,7 +382,7 @@ export class Requests {
       const problem = this.whyNot(request, stopsApps);
       if (problem) return refuse(problem);
       this.mine.add(id);
-      if (!jobs.add(id, request, handler.how !== "job")) return false;
+      if (!jobs.add(id, request, handler.how !== "job", den)) return false;
       if (changesAnApp(request)) this.apps.set(id, request);
       else if (isOwn(request)) this.own.set(id, { ...request, stopsApps });
       else if (isBackup(request)) this.backups.add(id);
@@ -423,8 +484,8 @@ export class Requests {
       return "Changes are already being applied to this machine. Try again when that's done.";
     }
     if (
-      request.kind === "control-vm" &&
-      own.some((one) => one.kind === "control-vm" && one.vm === request.vm)
+      "vm" in request &&
+      own.some((one) => "vm" in one && one.vm === request.vm)
     ) {
       return "This VM is still busy with another change. Try again when it's done.";
     }

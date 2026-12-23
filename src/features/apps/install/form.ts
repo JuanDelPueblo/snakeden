@@ -1,5 +1,6 @@
 import {
   type CatalogEntry,
+  type ChosenAccess,
   folderFor,
   type InstallRequest,
   type InstallSite,
@@ -16,6 +17,8 @@ export type Fields = {
   service: string;
   port: string;
   updatesItself: boolean;
+  /** Empty until somebody chooses, when "Everyone" could be the whole internet. */
+  access: ChosenAccess | "";
   /** By the id of the question. */
   answers: Record<string, string>;
 };
@@ -62,14 +65,24 @@ export function fillIn(
       : domain && folderFor(name)
         ? `${freeName(folderFor(name), "-", (one) => site?.hosts.includes(`${one}.${domain}`) ?? false)}.${domain}`
         : "";
+  const address = typed.address ?? proposed;
+  // Whoever has set up a login wants it, unless something is known to stop working.
+  const isBehindLogin =
+    !template?.isLogin &&
+    !template?.loginHint &&
+    site?.login !== undefined &&
+    address.trim().toLowerCase().endsWith(`.${site.login.domain}`);
   return {
-    ...{ name, service, address: typed.address ?? proposed },
+    ...{ name, service, address },
+    access:
+      typed.access ??
+      (isBehindLogin ? "login" : site?.reach === "tailscale" ? "everyone" : ""),
     port: typed.port ?? (port ? String(port) : ""),
     updatesItself: typed.updatesItself ?? false,
     answers: Object.assign(
       {},
       ...questionsOf(subject).map((question) =>
-        answersTo(question, typed.answers),
+        answersTo(question, typed.answers, site?.lan),
       ),
     ) as Fields["answers"],
   };
@@ -78,13 +91,15 @@ export function fillIn(
 function answersTo(
   { id, kind, default: usual, options, orFolder }: Question,
   typed: Fields["answers"],
+  lan = "",
 ): Fields["answers"] {
   if (kind === "file") {
     const isWhat = typed[kindOf(id)] ?? usual ?? "file";
     return { [id]: typed[id] ?? "", ...(orFolder && { [kindOf(id)]: isWhat }) };
   }
   const first = kind === "choice" ? options?.[0]?.value : undefined;
-  return { [id]: typed[id] ?? usual ?? first ?? "" };
+  const proposed = usual === "{{lan}}" ? lan : usual;
+  return { [id]: typed[id] ?? proposed ?? first ?? "" };
 }
 
 /** The name itself, or the first free one with a number. */
@@ -105,13 +120,15 @@ export function requestOf(
   fields: Fields,
   pasted: { compose: string; env: string },
 ): InstallRequest {
-  const { name, address, service, port, updatesItself, answers } = fields;
+  const { name, address, service, port, updatesItself, answers, access } =
+    fields;
   const isOpened = template !== undefined || service !== "";
   return {
     ...{ machine, name, updatesItself, answers },
     ...(template && { template: template.id }),
     ...(own && pasted),
     ...(isOpened && { address }),
+    ...(isOpened && !template?.isLogin && access && { access }),
     // The den says what is wrong with a port that isn't one.
     ...(own && isOpened && { opens: { service, port: Number(port) || 0 } }),
   };

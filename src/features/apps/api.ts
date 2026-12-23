@@ -3,6 +3,7 @@ import { alsoInstalled, moreChanges, Problem } from "../../core/drivers.ts";
 import { type Api, eventStream, readBody, textField } from "../../core/http.ts";
 import { logError } from "../../core/log.ts";
 import type { App, AppAction } from "../../core/types.ts";
+import { readAppsBehind } from "./access.ts";
 import { startRemoval } from "./remove-app.ts";
 import { startUpdate, updateTimeoutMs } from "./update-app.ts";
 
@@ -118,6 +119,18 @@ export function appsApi(den: Den): Api {
       },
     },
 
+    /** The apps that nobody could open anymore without this one. */
+    "/api/apps/behind": {
+      async GET(request) {
+        const id = new URL(request.url).searchParams.get("id") ?? "";
+        const { entry: app } = findApp(id);
+        const git = state.updatesDriver();
+        return Response.json({
+          names: git ? await readAppsBehind(app, git) : [],
+        });
+      },
+    },
+
     "/api/apps/remove": {
       async POST(request) {
         const body = await readBody(request);
@@ -125,6 +138,13 @@ export function appsApi(den: Den): Api {
         const { keepData, fromGit, installed } = body;
         if (typeof keepData !== "boolean" || typeof fromGit !== "boolean") {
           throw new Problem("The request isn't valid. Reload the page.", 400);
+        }
+        // Otherwise its machines would go on listening to whoever has its key.
+        if (state.isHomeDen(app)) {
+          throw new Problem(
+            "This is the home den. Remove it on the page of its machine.",
+            409,
+          );
         }
         const isOnMachine = app.installed !== undefined;
         // One that isn't installed can only go out of Git.

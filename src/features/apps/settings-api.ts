@@ -10,6 +10,7 @@ import {
   type Progress,
 } from "../../core/drivers.ts";
 import { type Api, readBody, textField } from "../../core/http.ts";
+import { type AccessInfo, readAccess } from "./access.ts";
 import {
   isCompose,
   isEncrypted,
@@ -39,6 +40,8 @@ export type AppSettings = {
   secrets?: string[];
   /** Another one when any of their values has changed. */
   secretsVersion?: string;
+  /** Missing when it isn't a question for this app, or nobody can tell now. */
+  access?: AccessInfo;
 };
 
 const timeoutMs = 60 * 60_000;
@@ -97,13 +100,15 @@ export function settingsApi({ state, operations }: Den): Api {
     "/api/apps/settings": {
       async GET(request) {
         const id = new URL(request.url).searchParams.get("id") ?? "";
-        const { driver, git } = findApp(id);
+        const { app, driver, git } = findApp(id);
         // New settings install whatever else Git has, so the page needs to know about that.
         void driver.checkFiles(id);
         const values = git.files.find(({ file }) => isValues(file));
-        const [found, [encrypted]] = await Promise.all([
+        const [found, [encrypted], access] = await Promise.all([
           readFiles(git),
           values ? git.driver.readFiles([values.file]) : [],
+          // The other settings don't need it.
+          readAccess(app, git.driver).catch(() => undefined),
         ]);
         const files = found.map(({ file, version, text }): SettingsFile => ({
           file,
@@ -118,6 +123,7 @@ export function settingsApi({ state, operations }: Den): Api {
             secrets: readEncryptedValues(encrypted?.text ?? "")?.names ?? [],
             secretsVersion: encrypted?.version ?? "",
           }),
+          ...(access && { access }),
         };
         return Response.json(answer);
       },

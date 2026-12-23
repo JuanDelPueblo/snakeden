@@ -107,6 +107,21 @@ TLS already protects the way to the den, but it often ends at a reverse proxy, o
 
 A signature alone doesn't say when a request was sent. So the agent sends something at least every 20 seconds, and each request names the last message that the den had received. The agent refuses a request when it sent the next one more than a minute ago. Nobody can hold a restart back and deliver it at night.
 
+### Two dens
+
+A machine has one main den, the one that it has joined. It can also listen to a [home den](home-den.md). The agent then keeps a line to each, with numbers, signatures and limits of its own.
+
+- **How it learns of it.** After each connection and each change, the main den sends `home-den` with the address and the public key of the home den, or without them when there is none. The agent takes this message from the main den only, so a home den can't bring in another one. The agent proves to both with the same key who it is.
+- **Orders.** Requests of both go through the same locks and the same journal. Whoever comes second waits or is refused, as if one den had asked twice.
+- **Reports.** Both dens get every report and every step of a change. An answer to a question, such as the list of backups, goes only to the den that asked.
+- **History.** The journal of the agent says which den has asked. A den that was away finds the changes there and adds them to its own history, with the words "the home den" or "the main den". It takes at most 40 in an hour from a machine, and only from one that may listen to a home den.
+- **A new network.** The settings stay only if the main den answers over them. The home den counts when the main one wasn't there before either, because it can answer although the way out is gone.
+- **What only the main den may do.** It alone can ask for `leave` and `update-agent`, and give the access to the config repo.
+
+`sudo snakeden dens` shows on a machine which dens it trusts and whether each is connected.
+
+The home den gets a new version after the main den. So for some minutes a machine speaks with two versions. Both sides name the version of their protocol at the start and use the lower one, down to `oldestProtocol`. Whoever gets a kind of message or job that it doesn't know leaves it out and keeps the connection.
+
 ### Requests
 
 The den can ask for exactly these things, and `parseRequest` in `protocol.ts` checks every field:
@@ -135,15 +150,24 @@ These are about apps. Each names the app by its folder in the config repo:
 | `undo-app`     | The id of an earlier state that it has reported, the version that the person saw | Goes back to it, with the data                                                                                                                                     |
 | `remove-app`   | Whether to keep the data, the version that the person saw                        | Takes the app off the machine                                                                                                                                      |
 | `run-job`      | The name of an automation                                                        | Runs it, and waits for its end                                                                                                                                     |
+| `stop-job`     | The same                                                                         | Ends its run early                                                                                                                                                 |
+| `read-job-log` | The same                                                                         | Sends the end of its log, without the values of `secrets.env`                                                                                                      |
 | `follow-logs`  | A service, how many lines                                                        | Sends the last lines and then each new one, until the den sends `stop-logs`                                                                                        |
 | `seal-secrets` | A commit, names and values                                                       | Encrypts the values into the `secrets.env` of that commit, or into a new one, and sends back the encrypted file                                                    |
 
 These are about the machine itself:
 
-| Request         | Arguments                                      | What the agent does                                                                                          |
-| --------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `apply-machine` | The id of the differences that the person saw  | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes |
-| `control-vm`    | The name of a VM, `start`, `stop` or `restart` | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                      |
+| Request           | Arguments                                       | What the agent does                                                                                                                      |
+| ----------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `apply-machine`   | The id of the differences that the person saw   | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes                             |
+| `control-vm`      | The name of a VM, `start`, `stop` or `restart`  | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                                                  |
+| `save-vm`         | The name of a VM                                | Saves how its disk is now                                                                                                                |
+| `undo-vm`         | The name of a VM, one of its earlier states     | Saves how its disk is now, and makes it what it was. The VM is off meanwhile.                                                            |
+| `delete-vm-state` | The same                                        | Deletes that state                                                                                                                       |
+| `delete-vm`       | The name of a VM, and its disk if that goes too | Deletes a VM that `machine.toml` doesn't have anymore. The disk only goes if it's the last one that this VM had, and no other VM has it. |
+| `open-console`    | The name of a VM, the size of the window        | Opens its text console. The den gets `console` messages until it sends `close-console`.                                                  |
+| `find-places`     | None                                            | Sends the pools with their free space, and folders and ISO files on them                                                                 |
+| `pause-blocking`  | Whether to pause                                | Lets [Pi-hole](services.md#pause-blocking) on this machine answer everything for five minutes, or ends that                              |
 
 These are about [backups](backups.md). Each names a target as `machine.toml` does, except the last three:
 
@@ -182,11 +206,11 @@ Every 30 seconds, it also sends how much memory and processor each app needs.
 
 Logs share the line with everything else. The agent waits when the line is full, and drops the oldest lines when more than 2 MB wait. The reader sees how many are missing.
 
-The agent runs the automations of `app.toml` itself, by the clock of the machine, so they also run while the den is away. One that can't start, because the app or the machine is just being changed, is tried again for an hour.
+The agent runs the automations of `app.toml` itself, by the clock of the machine, so they also run while the den is away. One that can't start, because the app or the machine is just being changed, is tried again for an hour. Every 15 minutes, it also asks the repos that automations wait for.
 
 ### Reports about the machine itself
 
-One more message says what differs from `machine.toml`, and what the machine does for others: its shares, the earlier states of folders that it keeps, its UPS and its VMs. It also has the pools that are missing, and what ZFS and the disks have written to the journal. The agent looks at all of this once a minute and sends it only when something is different. What doesn't fit into a message is cut, and says so.
+One more message says what differs from `machine.toml`, and what the machine does for others: its shares, the earlier states of folders that it keeps, its UPS and its VMs. If Pi-hole runs here, it says whether that answers and which names it lacks. It also has the pools that are missing, and what ZFS and the disks have written to the journal. The agent looks at all of this once a minute and sends it only when something is different. What doesn't fit into a message is cut, and says so.
 
 ### Reports about backups
 
@@ -199,6 +223,28 @@ The agent compares the machine with its `machine.toml` each time that it has ask
 Nothing new from Git happens without a person. What somebody has agreed to once, the agent looks after by itself: every five minutes it puts back what is missing, for example a share after its pool is there again. It also keeps the earlier states of folders and starts the check of a pool for damage once a month. It never changes the network by itself.
 
 The file and its secrets come from the copy of the config repo on the machine. So all of this works without the den and without a network.
+
+### Changes from the app
+
+Shares and VMs can be added, changed and removed in the app. It changes the same `machine.toml` that you can edit by hand, with one commit. `src/config/edit-toml.ts` changes only the lines that have to change, so comments and the order stay, and it refuses a file that it doesn't understand. The machine then gets exactly this change: if something else waits for it under "Config changes", the app asks you to apply that first. If somebody pushes something at the same moment, nothing is changed. A new share or VM that the machine can't make is taken back in Git. Any other change that fails stays there, and you find it under "Config changes".
+
+A new folder for a share is made when a person has agreed to it, and only while its pool is open. New people get a user on the machine, with a number from 20000 on that owns no files yet, and their password goes encrypted into `secrets.env`.
+
+### New VMs
+
+A new VM gets a new ZFS volume, `<pool>/vms/<name>`. If there is no dataset `<pool>/vms`, the agent makes one that is never mounted, because it would hide the files of a folder with that name. The disk of a VM that was removed can still be there, so the new one then gets another name. The volume is called `…-unfinished` until everything is on it, so no VM starts from half of a system.
+
+The systems to choose from are in `src/config/vm-images.ts`. All are the official images for clouds. The agent downloads the newest one together with the list of checksums from the project itself, and keeps it for the next VM. At the first start, [cloud-init](https://cloud-init.io) in the image makes the user with your SSH key and the right to use `sudo`. It reads that from a small second disk, which `src/agent/machine/seed.ts` makes. Nobody can sign in with a password.
+
+The page of a VM shows its address once the VM has spoken with the machine, or when the Incus agent runs in it.
+
+The console is the text console of the VM. Systems from the list have one. An installer that only shows a picture can't be used in the app, because that needs a viewer for SPICE in the browser, which is a large program of its own. Each VM has one console at a time, and the newest takes the place of the one before. It ends when you log out, when the password changes, or when the passkey that you logged in with is removed.
+
+### Earlier states of a VM
+
+An earlier state is a ZFS snapshot of the disk. It is on the same disks, so it's no backup. If the VM runs while you save, the state is like the disk after a power failure, which every current system can start from.
+
+A VM can have 50, and the one that is saved before going back always has a place. To go back, the agent makes sure that no other VM runs on this disk, shuts the VM down, saves how it is now, and writes the blocks that differ. `zfs rollback` would be faster, but it deletes every newer state. A clone would be another volume, and [the copies on another pool](backups.md#disks-of-vms) couldn't go on. If the power fails in the middle, the VM stays off until you go back again.
 
 ### A change of the network
 
@@ -223,10 +269,12 @@ The service begins with the machine: it takes a change of the network back that 
 | Steal the whole data folder                            | The thief can prove to be the den, but every agent connects only to the den's address. If the thief also controls the address or the proxy in front of it, the machines obey the thief. Every machine then has to join again.                                                                                                                                                                                                                                                                                                             |
 | Control the reverse proxy, or the tunnel that ends TLS | On this connection, the proxy can read the reports and cut the line, but not give orders. The web app passes through the same proxy, though. It could read the password there and use the den like its owner. While a machine joins, it could also change the script that the command downloads. Use only a proxy that you trust like the den itself.                                                                                                                                                                                     |
 | Take over the den                                      | The attacker can send every request from the list, on every machine, and can offer another address. That can stop and remove apps, delete their data on the machine, and go back to older versions. Only what is on the main branch of the config repo can be installed. The den also holds a GitHub token that can write there, though. Protect the branch with a rule if that is too much for you. A new program for the agent needs a signature that the den can't make.                                                               |
+| Use the console of a VM                                | The line is only open for a browser with a session, on a page of the den itself: the den compares the address that the browser names. A key for the command line can't open it. Whoever has a session can already change everything on the machine, so the console gives no new right.                                                                                                                                                                                                                                                    |
+| Take over the home den                                 | [Security of the home den](home-den.md#security) says what that means and what to do.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Take over one machine                                  | Its agent can only speak for itself: the den takes the id of the machine from its key and never from a report. The den checks the size and shape of every report, removes characters that steer a terminal, and limits how many messages it takes from one machine, also over several connections. What it calls its shares, folders and VMs only ever belongs to the machine itself, whatever the names say. A machine can have 20 alerts at a time and 40 new or worse ones in an hour. After that, one alert says that there are more. |
 | Copy a machine with its disk                           | See below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | Open many connections                                  | An unknown connection has ten seconds for its first message. One address can have four waiting at the same time, and all together 256. A new one takes the place of the oldest.                                                                                                                                                                                                                                                                                                                                                           |
-| Restore an old backup of the den                       | Machines that were removed after the backup are back in the list, and their keys work again. So do the old keys of machines that were set up again after it. Remove those machines once more, or set them up again.                                                                                                                                                                                                                                                                                                                       |
+| Restore an old backup of the den                       | Machines that were removed after the backup are back in the list, and their keys work again. So do the old keys of machines that were set up again after it. Remove those machines once more, or set them up again. For a home den, see [its security](home-den.md#security).                                                                                                                                                                                                                                                             |
 
 ### A machine that was copied
 
