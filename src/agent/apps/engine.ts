@@ -12,13 +12,20 @@ import type { Step } from "../system.ts";
 import { Changes, type Outcome } from "./changes.ts";
 import { ConfigRepo } from "./config-repo.ts";
 import { createFirewall, type Firewall } from "./firewall.ts";
-import { defaultTiming, type HealthTiming, type Traefik } from "./health.ts";
+import {
+  defaultTiming,
+  type HealthTiming,
+  isHealthy,
+  isRunning,
+  type Traefik,
+} from "./health.ts";
 import { type Layout, layoutOf } from "./layout.ts";
 import { endLeftovers, markOf, withMark } from "./leftovers.ts";
-import { KeptLogs, readLogs } from "./logs.ts";
+import { KeptLogs, LastLines, readLogs } from "./logs.ts";
 import { isMountPoint, renderGroupOf, timeZoneOf } from "./machine.ts";
 import {
   clearPrepared,
+  missingWords,
   prepare,
   type PrepareOptions,
   projectOf,
@@ -94,8 +101,9 @@ class Engine implements AppEngine {
 
   private readonly busy = new Map<string, Busy>();
   private isHeld = false;
-  /** Those who wait until nothing is busy. */
-  private readonly waiting = new Set<() => void>();
+  /** Automations that run, by app. */
+  private readonly jobs = new Map<string, { isEnded: boolean }>();
+  private readonly endingMs = 200;
   private lastRetry = 0;
   private isMeasuring = false;
   /** Apps that `recover` couldn't look at, for example because Docker didn't answer. */
@@ -167,6 +175,7 @@ class Engine implements AppEngine {
   async recover(): Promise<AppResult[]> {
     await endLeftovers(this.layout.root);
     await this.clearHalfDone();
+    await this.repo.unlock();
     const results = await Promise.all(
       this.states.names().map(async (app) => {
         try {
@@ -301,22 +310,25 @@ class Engine implements AppEngine {
   }
 
   async start(app: string, step?: Step): Promise<AppResult> {
-    return await this.change(app, "start", {}, step, async (step) => {
+    return await this.change(app, "start", {}, step, async (step, { id }) => {
       const version = this.requireDeployed(app);
       this.runner.requireMounts(version);
-      this.states.update(app, {
-        ...{ stopped: undefined, restarts: undefined, waitsFor: undefined },
-      });
-      await this.runner.bringUp(app, version, step);
+      const { stopped } = this.states.read(app);
+      const containers = await this.docker.containers(app);
+      if (stopped || !isRunning(version.services, containers)) {
+        await this.startAnew(app, version, step, id);
+      }
       return {};
     });
   }
 
   async stop(app: string, step?: Step): Promise<AppResult> {
+    requireName(app);
+    await this.endJob(app);
     return await this.change(app, "stop", {}, step, async (step) => {
       this.requireDeployed(app);
       this.states.update(app, {
-        ...{ stopped: true, restarts: undefined, waitsFor: undefined },
+        ...{ stopped: true, restarts: undefined, down: undefined },
       });
       step("Stopping the app");
       await this.runner.takeDown(app);
@@ -325,10 +337,10 @@ class Engine implements AppEngine {
   }
 
   async restart(app: string, step?: Step): Promise<AppResult> {
-    return await this.change(app, "restart", {}, step, async (step) => {
+    return await this.change(app, "restart", {}, step, async (step, { id }) => {
       const version = this.requireDeployed(app);
       this.runner.requireMounts(version);
-      await this.startAnew(app, version, step);
+      await this.startAnew(app, version, step, id);
       return {};
     });
   }
@@ -361,32 +373,49 @@ class Engine implements AppEngine {
   async runJob(app: string, service: string, step?: Step): Promise<AppResult> {
     const extra = { job: service };
     return await this.change(app, "job", extra, step, async (step) => {
-      const { services } = this.requireDeployed(app);
-      if (!services.some((one) => one.name === service && one.role === "job")) {
+      const version = this.requireDeployed(app);
+      const isThere = version.services.some(
+        ({ name, role }) => name === service && role === "job",
+      );
+      if (!isThere) {
         throw new AppProblem("This app doesn't have this automation.");
       }
       if (this.states.read(app).stopped) {
         throw new AppProblem("The app is stopped. Start it first.");
       }
+      this.runner.requireMounts(version);
       step("Running");
-      const lines: AppLogLine[] = [];
-      const onLine = (text: string) => {
-        const at = new Date().toISOString();
-        lines.push({ at, service, stream: "stdout", text });
-        if (lines.length > 2_000) lines.shift();
-      };
+      const lines = new LastLines(service);
+      const job = { isEnded: false };
+      this.jobs.set(app, job);
       try {
         const code = await this.runner.runJob(
-          ...([app, service, onLine, jobLimitMs] as const),
+          ...([app, version, service, lines.add, jobLimitMs] as const),
         );
         if (code === 0) return {};
         throw new AppProblem(
-          `It ended with exit code ${code}. Its log says more.`,
+          job.isEnded
+            ? "Somebody stopped the app before it was done."
+            : `It ended with exit code ${code}. Its log says more.`,
         );
       } finally {
-        this.keptLogs.save(app, `job-${service}`, lines);
+        this.jobs.delete(app);
+        this.keptLogs.save(app, `job-${service}`, lines.kept);
       }
     });
+  }
+
+  /** An automation can take hours, and somebody who stops the app doesn't want to wait for it. */
+  private async endJob(app: string): Promise<void> {
+    const job = this.jobs.get(app);
+    if (!job) return;
+    job.isEnded = true;
+    // Its container may only just be made, so one time isn't always enough.
+    while (this.jobs.get(app) === job) {
+      await this.docker.endRuns(app);
+      await sleep(this.endingMs);
+    }
+    while (this.busy.has(app)) await sleep(this.endingMs);
   }
 
   async logs(app: string, options: LogOptions = {}): Promise<AppLogLine[]> {
@@ -422,11 +451,19 @@ class Engine implements AppEngine {
     }
   }
 
-  async hold(): Promise<() => void> {
+  async hold({ limitMs = 15 * 60_000 } = {}): Promise<() => void> {
     if (this.isHeld) throw new AppProblem(busyMachine);
     this.isHeld = true;
+    const deadline = performance.now() + limitMs;
     while (this.busy.size > 0) {
-      await new Promise<void>((resolve) => this.waiting.add(resolve));
+      if (performance.now() > deadline) {
+        this.isHeld = false;
+        const [app] = this.busy.keys();
+        throw new AppProblem(
+          `${app} is still busy. Try again when it's done, or stop it.`,
+        );
+      }
+      await sleep(this.endingMs);
     }
     return () => {
       this.isHeld = false;
@@ -469,28 +506,21 @@ class Engine implements AppEngine {
     outerStep: Step | undefined,
     work: (step: Step) => Promise<Outcome>,
   ): Promise<AppResult> {
-    if (this.busy.has(app)) {
-      throw new AppProblem(
-        "This app is still busy with another change. Try again when it's done.",
-      );
-    }
-    const now: Busy = { action, step: "", startedAt: begun.startedAt };
-    this.busy.set(app, now);
-    const step = (title: string) => {
-      now.step = title;
-      outerStep?.(title);
-      this.reports.wake(app);
-    };
-    let outcome: Outcome;
-    let failedAt: string | undefined;
-    try {
-      outcome = await work(step);
-      if (outcome.problem) failedAt = outcome.step || now.step;
-    } catch (error) {
-      failedAt = now.step;
-      outcome = { problem: this.runner.explain(app, error) };
-    }
-    try {
+    return await this.alone(app, action, begun.startedAt, async (now) => {
+      const step = (title: string) => {
+        now.step = title;
+        outerStep?.(title);
+        this.reports.wake(app);
+      };
+      let outcome: Outcome;
+      let failedAt: string | undefined;
+      try {
+        outcome = await work(step);
+        if (outcome.problem) failedAt = outcome.step || now.step;
+      } catch (error) {
+        failedAt = now.step;
+        outcome = { problem: this.runner.explain(app, error) };
+      }
       const { problem, message = problem, snapshot } = outcome;
       const result: AppResult = {
         ...begun,
@@ -514,13 +544,30 @@ class Engine implements AppEngine {
       });
       if (!isStuck) await clearPrepared(this.layout.app(app));
       return result;
+    });
+  }
+
+  /** Makes sure that nothing else changes the app meanwhile. */
+  private async alone<T>(
+    app: string,
+    action: AppAction,
+    startedAt: string,
+    work: (now: Busy) => Promise<T>,
+  ): Promise<T> {
+    if (this.busy.has(app)) {
+      throw new AppProblem(
+        this.jobs.has(app)
+          ? "An automation of this app is running. Wait for its end, or stop the app."
+          : "This app is still busy with another change. Try again when it's done.",
+      );
+    }
+    const now: Busy = { action, step: "", startedAt };
+    this.busy.set(app, now);
+    try {
+      return await work(now);
     } finally {
       this.busy.delete(app);
       this.reports.wake(app);
-      if (this.busy.size === 0) {
-        for (const go of this.waiting) go();
-        this.waiting.clear();
-      }
     }
   }
 
@@ -554,15 +601,23 @@ class Engine implements AppEngine {
       );
     }
     if (!deployed) return undefined;
-    const containers = await this.docker.containers(app);
-    const missing = this.runner.missingMount(deployed);
-    if (stopped || missing) {
+    const begun = newBegun();
+    const mount = stopped ? undefined : this.runner.missingMount(deployed);
+    if (stopped || mount) {
       // Docker starts what ran before on its own, also with an empty folder in the place of a disk.
-      if (containers.length > 0) await this.runner.takeDown(app);
-      this.states.update(app, { waitsFor: stopped ? undefined : missing });
-      return undefined;
+      return await this.alone(app, "stop", begun.startedAt, async () => {
+        if ((await this.docker.containers(app)).length > 0) {
+          await this.runner.takeDown(app);
+        }
+        const why = mount && missingWords(mount);
+        this.states.update(app, {
+          down: why ? { id: begun.id, why, mount } : undefined,
+        });
+        return undefined;
+      });
     }
     // What Docker doesn't start again after a restart of the machine is missing too.
+    const containers = await this.docker.containers(app);
     const isWhole = deployed.services.every(
       ({ name, role }) =>
         role === "job" ||
@@ -573,49 +628,83 @@ class Engine implements AppEngine {
         ),
     );
     if (isWhole && !restarts) return undefined;
+    return await this.startByItself(app, deployed, begun);
+  }
+
+  private async startByItself(app: string, version: Version, begun: Begun) {
     return await this.carryOut(
-      ...([app, "start", newBegun(), undefined] as const),
+      ...([app, "start", begun, undefined] as const),
       async (step) => {
-        await this.startAnew(app, deployed, step);
+        await this.startAnew(app, version, step, begun.id);
         return {};
       },
     );
   }
 
-  /** What the clock brings: disks that are back, changes that got stuck, and data that has grown. */
+  /** What the clock brings: disks that are back, what went wrong for a moment, and data that has grown. */
   private async lookAfter(): Promise<void> {
     const isTimeToRetry = Date.now() - this.lastRetry > retryMs;
     if (isTimeToRetry) this.lastRetry = Date.now();
-    for (const app of this.states.names()) {
-      if (this.busy.has(app)) continue;
-      if (this.isHeld) return;
-      try {
-        const { change, deployed, waitsFor } = this.states.read(app);
-        const isBack =
-          waitsFor && deployed && !this.runner.missingMount(deployed);
-        if (change ? isTimeToRetry : isBack || this.unsettled.has(app)) {
-          await this.recoverApp(app);
-          this.unsettled.delete(app);
+    await Promise.all(
+      this.states.names().map(async (app) => {
+        if (this.busy.has(app) || this.isHeld) return;
+        try {
+          await this.lookAfterOne(app, isTimeToRetry);
+        } catch (error) {
+          console.error(`Couldn't look after ${app}:`, error);
         }
-      } catch (error) {
-        console.error(`Couldn't look after ${app}:`, error);
-      }
-    }
+      }),
+    );
     if (!this.isMeasuring) void this.measure();
+  }
+
+  private async lookAfterOne(app: string, isTimeToRetry: boolean) {
+    const { change, deployed, down } = this.states.read(app);
+    if (this.unsettled.has(app) || (change && isTimeToRetry)) {
+      await this.recoverApp(app);
+      this.unsettled.delete(app);
+      return;
+    }
+    if (change || !deployed || !down) return;
+    if (this.runner.missingMount(deployed)) return;
+    if (!down.mount && !isTimeToRetry) return;
+    const containers = await this.docker.containers(app);
+    // One that runs but isn't healthy may still need time, and to start it anew would take that away.
+    if (isRunning(deployed.services, containers)) {
+      const isGood = isHealthy(deployed.services, containers);
+      if (isGood) this.states.update(app, { down: undefined });
+      return;
+    }
+    // The same id, so that the history only has the last try.
+    const begun = { ...newBegun(), id: down.id };
+    await this.startByItself(app, deployed, begun);
   }
 
   /**
    * Stops and starts it. After a kill in between, `recover` does it again, because Docker may still be
-   * stopping what looks as if it ran.
+   * stopping what looks as if it ran. When it doesn't start, that is tried again later.
    */
-  private async startAnew(app: string, version: Version, step: Step) {
-    const change = { stopped: undefined, waitsFor: undefined };
-    this.states.update(app, { ...change, restarts: true });
+  private async startAnew(
+    app: string,
+    version: Version,
+    step: Step,
+    id: string,
+  ): Promise<void> {
+    this.states.update(app, {
+      ...{ stopped: undefined, down: undefined, restarts: true },
+    });
     step("Stopping the app");
     await this.runner.takeDown(app);
     await this.atPoint("restart: down");
-    this.states.update(app, { restarts: undefined });
-    await this.runner.bringUp(app, version, step);
+    try {
+      await this.runner.bringUp(app, version, step);
+      this.states.update(app, { restarts: undefined });
+    } catch (error) {
+      const why = this.runner.explain(app, error);
+      const down = { id, why };
+      this.states.update(app, { restarts: undefined, down });
+      throw error;
+    }
   }
 
   /** Looks once a day how large the data of each app is, one after the other. */

@@ -10,7 +10,7 @@ function read(text: string) {
 
 const full = `
 docker_socket = ["watcher"]
-system_folders = ["monitor"]
+system_access = ["monitor"]
 ports = ["22/tcp"]
 pools = ["tank"]
 
@@ -64,7 +64,7 @@ test("reads everything about a machine", () => {
   expect(read(full)).toEqual({
     machine: {
       dockerSocket: ["watcher"],
-      systemFolders: ["monitor"],
+      systemAccess: ["monitor"],
       ports: [{ from: 22, to: 22, protocol: "tcp" }],
       pools: ["tank"],
       network: {

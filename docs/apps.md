@@ -70,7 +70,13 @@ What the agent has written down says how far it got. When it starts again, it en
 
 Each of these steps can stop in the middle again, and then starts from the beginning.
 
+If an app should run and doesn't start, for example because another program holds its port for a moment, the report says why, and the agent tries again every 10 minutes. An app whose disk was missing starts as soon as the disk is back.
+
 The agent always removes containers and never only stops them. Otherwise, Docker could start half of a change by itself when the machine starts.
+
+## Jobs
+
+A job runs in a container of its own. Other changes to the app wait until somebody asks again after its end, and a job ends after six hours at most. Stopping the app ends its job. The last lines of a job stay as a log.
 
 ## Undo
 
@@ -81,7 +87,7 @@ Each snapshot in the report is a moment before an update or an undo. An undo mak
 The app has five minutes until all of this is true. While a health check says that the app is still starting, it has 30.
 
 - Every service runs. One without a health check has to run for ten seconds.
-- A service with `restart: "no"` or `restart: on-failure`, or one that another service waits for the end of, may also have ended without an error.
+- A service with `restart: "no"`, or one that another service waits for the end of, may also have ended without an error.
 - Health checks pass, where the Compose file or the image has them.
 - Traefik answers for each address that leads to the app. A login page counts. Traefik's own 404, 502, 503 and 504 don't. If Traefik doesn't run, nobody asks it.
 
@@ -91,17 +97,18 @@ Some programs answer with the same 404 as Traefik. The agent then asks the app d
 
 ## What the agent refuses
 
-The [checks of the config repo](config-repo.md#checks) run again on the machine. The agent also refuses:
+The [checks of the config repo](config-repo.md#checks) run again on the machine. They keep an app inside its containers: it can't run a program on the machine, use a disk, or mount what belongs to others, unless `machine.toml` allows it. The agent also refuses:
 
-| What                                                            | Why                                                                            |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| An image that declares a volume, when nothing is mounted there  | Docker would keep the data in a volume without a name, which is in no snapshot |
-| A file system that is mounted in the data, or a subvolume in it | A snapshot doesn't have what is in it, so going back would delete it           |
-| A link that leads out of the folder of the app                  | It could show the app files of others                                          |
-| A folder in Git with more than 500 files or 20 MB               | An app is a few text files, so this is a mistake                               |
-| A new app whose name has containers that aren't from SnakeDen   | The agent would remove them                                                    |
-| Less than 1 GB of free space                                    | A full disk breaks more than this app                                          |
-| A second change of the same app                                 | Different apps can change at the same time                                     |
+| What                                                            | Why                                                                                   |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| An image that declares a volume, when nothing is mounted there  | Docker would keep the data in a volume without a name, which is in no snapshot        |
+| A file system that is mounted in the data, or a subvolume in it | A snapshot doesn't have what is in it, so going back would delete it                  |
+| A link that leads out of the folder of the app                  | It could show the app files of others                                                 |
+| A link in the way to a folder that the app mounts from its data | A program that was broken into could put it there, and Docker would follow it as root |
+| A folder in Git with more than 500 files or 20 MB               | An app is a few text files, so this is a mistake                                      |
+| A new app whose name has containers that aren't from SnakeDen   | The agent would remove them                                                           |
+| Less than 1 GB of free space                                    | A full disk breaks more than this app                                                 |
+| A second change of the same app                                 | Different apps can change at the same time                                            |
 
 ## Secrets
 

@@ -3,6 +3,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -648,4 +649,165 @@ test("signs in to a registry before it downloads", async () => {
   expect(Object.keys(JSON.parse(read(config)!).auths)).toEqual([
     ...["mine.example.com", "https://index.docker.io/v1/"],
   ]);
+});
+
+test("stopping an app ends its automation, and nobody waits for one for hours", async () => {
+  await deploy("1");
+  const { engine, docker } = home;
+  docker.endless.add("clean");
+  const job = engine.runJob("wiki", "clean").catch((error) => `${error}`);
+  await Bun.sleep(20);
+  await expect(engine.restart("wiki")).rejects.toThrow("An automation of this");
+  const held = engine.hold({ limitMs: 50 });
+  await expect(held).rejects.toThrow("wiki is still busy.");
+  await engine.stop("wiki");
+  expect(await job).toContain("Somebody stopped the app");
+  expect(await report()).toMatchObject({ state: "stopped", stopped: true });
+  (await engine.hold())();
+});
+
+test("an automation doesn't run without its disk, and its log has a limit", async () => {
+  home.mounts.add("/mnt/films");
+  await deploy("1", { "app.toml": settings('needs = ["/mnt/films"]') });
+  home.mounts.clear();
+  await expect(home.engine.runJob("wiki", "clean")).rejects.toThrow(
+    "Nothing is mounted at /mnt/films",
+  );
+  home.mounts.add("/mnt/films");
+  home.docker.runOnce = async (_, __, onLine) => {
+    for (let i = 0; i < 3000; i++) onLine(`${i} ${"x".repeat(64 * 1024)}`);
+    return 0;
+  };
+  await home.engine.runJob("wiki", "clean");
+  const path = join(home.layout.app("wiki").logs, "job-clean.jsonl");
+  expect(statSync(path).size).toBeLessThan(2 * 1024 * 1024);
+  const lines = await home.engine.logs("wiki", { of: { job: "clean" } });
+  expect(lines.at(-1)!.text).toStartWith("2999 xxx");
+});
+
+/** What the clock does every ten minutes. */
+async function tenMinutesLater() {
+  const engine = home.engine as unknown as {
+    lastRetry: number;
+    lookAfter(): Promise<void>;
+  };
+  engine.lastRetry = 0;
+  await engine.lookAfter();
+}
+
+test("what goes wrong only for a moment doesn't leave an app down", async () => {
+  await deploy("1");
+  // As after a kill in the middle of a restart.
+  home.docker.running.clear();
+  const up = home.docker.up.bind(home.docker);
+  const busy = async () => {
+    throw new DockerError("port is already allocated");
+  };
+  home.docker.up = busy;
+  const [failed] = await home.start().recover();
+  expect(failed).toMatchObject({ action: "start", succeeded: false });
+  expect((await report()).problem).toContain("port is already allocated");
+  await tenMinutesLater();
+  expect((await report()).history).toHaveLength(2);
+  home.docker.up = up;
+  await tenMinutesLater();
+  expectVersion("1");
+  expect(await report()).not.toHaveProperty("problem");
+
+  // The same while an update is taken back.
+  let ups = 0;
+  home.docker.up = async (project) => {
+    if (++ups === 2) await busy();
+    await up(project);
+  };
+  await expect(deploy("2-crashes")).rejects.toThrow("doesn't work now either");
+  expect((await report()).problem).toContain("port is already allocated");
+  await tenMinutesLater();
+  expectVersion("1");
+  expect(await report()).not.toHaveProperty("problem");
+
+  // One that runs but isn't well gets the time that it needs.
+  const { calls } = home.docker;
+  home.docker.up = async (project) => {
+    await up(project);
+    home.docker.change("wiki", { health: "unhealthy" });
+  };
+  await expect(home.engine.restart("wiki")).rejects.toThrow("health check");
+  const before = calls.length;
+  await tenMinutesLater();
+  expect(calls).toHaveLength(before);
+  home.docker.change("wiki", { health: "healthy" });
+  await tenMinutesLater();
+  expect(await report()).not.toHaveProperty("problem");
+});
+
+test("what a git that was killed has left stops nothing", async () => {
+  await deploy("1");
+  const { repo } = home.layout;
+  writeFileSync(join(repo, "refs/heads/main.lock"), "");
+  writeFileSync(join(repo, "refs/deployed/wiki.lock"), "");
+  await home.start().recover();
+  await deploy("2");
+  expect(allIn(repo).filter((path) => path.endsWith(".lock"))).toEqual([]);
+});
+
+test("a file that becomes a link doesn't mix up the others", async () => {
+  await deploy("1", { "a.conf": "a\n", "b.conf": "old b\n" });
+  const place = join(home.repo.folder, "home/wiki/a.conf");
+  home.repo.write("home/wiki/a.conf", undefined);
+  symlinkSync("wiki.conf", place);
+  home.repo.save("wiki", { "b.conf": "new b\n" });
+  const [app] = await home.engine.check();
+  expect(app!.changes!.files).toEqual([
+    { path: "a.conf", kind: "changed" },
+    {
+      ...{ path: "b.conf", kind: "changed" },
+      diff: "@@ -1 +1 @@\n-old b\n+new b",
+    },
+  ]);
+});
+
+test("what is wrong in Git doesn't hide the app that runs", async () => {
+  await deploy("1");
+  home.repo.save("wiki", { "large.bin": "x".repeat(21 * 1024 * 1024) });
+  const [app] = await home.engine.check();
+  expect(app).toMatchObject({
+    ...{ state: "running", about: { name: "Wiki" } },
+    changes: { problems: [expect.stringContaining("is too large")] },
+  });
+  expect(app).not.toHaveProperty("problem");
+});
+
+test("a snapshot that this agent can't read stays", async () => {
+  for (const tag of ["1", "2"]) await deploy(tag);
+  const { snapshots } = home.layout.app("wiki");
+  const [id] = allIn(snapshots);
+  writeFileSync(join(snapshots, id!, "snapshot.json"), '{"from":"later"}');
+  mkdirSync(join(snapshots, "half-done"));
+  home.start({ keepSnapshots: { count: 1, days: 1 } });
+  for (const tag of ["3", "4"]) await deploy(tag);
+  const left = allIn(snapshots).filter((path) => !path.includes("/"));
+  expect(left).toHaveLength(2);
+  expect(left).toContain(id!);
+  expect((await report()).snapshots).toHaveLength(1);
+});
+
+test("a link in its own data is never followed", async () => {
+  await deploy("1");
+  const { data } = home.layout.app("wiki");
+  await home.engine.stop("wiki");
+  rmSync(join(data, "db"), { recursive: true });
+  symlinkSync("/etc", join(data, "db"));
+  await expect(home.engine.start("wiki")).rejects.toThrow("db is a link");
+  expect(home.docker.running.has("wiki")).toBe(false);
+});
+
+test("a service that starts again only after an error still has to run", async () => {
+  const compose = wiki("1-done")["compose.yaml"]!.replace(
+    "unless-stopped",
+    "on-failure",
+  );
+  await expect(deploy("1", { "compose.yaml": compose })).rejects.toThrow(
+    "web ended by itself.",
+  );
 });

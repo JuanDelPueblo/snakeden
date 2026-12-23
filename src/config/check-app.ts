@@ -23,6 +23,11 @@ import { type Files, has, isName, nameRule } from "./files.ts";
 import { whyNotExact } from "./image.ts";
 import { overlaps, portText } from "./ports.ts";
 import { type Problem, type Report, reportTo } from "./problem.ts";
+import {
+  isHarmlessDevice,
+  unknownServiceKeys,
+  unknownTopKeys,
+} from "./rights.ts";
 import { type Encrypted, readEncryptedFile } from "./sops.ts";
 import { parseValues } from "../core/values.ts";
 
@@ -30,7 +35,7 @@ import { parseValues } from "../core/values.ts";
 export type Surroundings = {
   /** Whether machine.toml lists it under `docker_socket`. */
   mayUseDocker?: boolean;
-  /** Whether machine.toml lists it under `system_folders`, or lets it control Docker. */
+  /** Whether machine.toml lists it under `system_access`, or lets it control Docker. */
   mayUseSystem?: boolean;
   /** The public keys that its secrets must be encrypted for. Without them, that isn't checked. */
   recipients?: string[];
@@ -78,6 +83,7 @@ export function checkReadApp(app: App, surroundings: Surroundings): Problem[] {
   for (const service of compose.services) {
     checkService(app, compose, service, surroundings, report);
   }
+  checkNested(compose, report);
   checkVariables(app, compose, report);
   checkOpenPorts(app, compose, reportIn);
   checkJobs(app, compose, reportIn);
@@ -111,6 +117,12 @@ function checkTop(
       at("include"),
     );
   }
+  for (const key of unknownTopKeys(compose.keys)) {
+    report(
+      `The checks don't know "${key}", so nobody can tell what it does. Remove it.`,
+      at(key),
+    );
+  }
   for (const { key, name = key, isExternal, line } of compose.networks) {
     if (name === sharedNetwork && !isExternal) {
       report(
@@ -126,7 +138,7 @@ function checkTop(
     }
   }
   for (const { source, line } of compose.files) {
-    checkSource(app, source, surroundings, (text, place) =>
+    checkSource(app, { source, isSetting: true }, surroundings, (text, place) =>
       report(text, { line, ...place }),
     );
   }
@@ -157,6 +169,27 @@ function checkService(
   const problem = service.image && whyNotExact(service.image);
   if (problem) report(problem, at("image"));
 
+  for (const key of unknownServiceKeys(keys)) {
+    report(
+      key === "volumes_from"
+        ? `With "volumes_from", ${name} would get folders that nobody sees here. List them under "volumes:".`
+        : `The checks don't know "${key}", so nobody can tell what it does. Remove it.`,
+      at(key),
+    );
+  }
+  for (const key of service.borrowing) {
+    report(
+      `"${key}" of ${name} leads to a container that this file doesn't have. Write service: and the name of a service here, or remove it.`,
+      at(key),
+    );
+  }
+  for (const { key, what } of surroundings.mayUseSystem ? [] : service.powers) {
+    report(
+      `The service ${name} ${what}, and could take over the machine with it. ${systemRule(app)}`,
+      at(key),
+    );
+  }
+
   for (const { what, line } of service.unreadable) {
     report(
       what === "folder"
@@ -174,10 +207,9 @@ function checkService(
     } else if (type === "bind") {
       checkSource(
         app,
-        source!,
+        { source: source!, isReadOnly },
         surroundings,
         (text, place) => report(text, { line, ...place }),
-        isReadOnly,
       );
     }
   }
@@ -185,8 +217,11 @@ function checkService(
     report(dockerRule(app), at("use_api_socket"));
   }
   for (const file of service.envFiles) {
-    checkSource(app, file, surroundings, (text, place) =>
-      report(text, { ...at("env_file"), ...place }),
+    checkSource(
+      app,
+      { source: file, isSetting: true },
+      surroundings,
+      (text, place) => report(text, { ...at("env_file"), ...place }),
     );
   }
   if (Object.keys(service.labels).some((key) => key.startsWith("traefik."))) {
@@ -209,14 +244,40 @@ function checkService(
   }
 }
 
+/** Whoever can write to the folder above can put a link there, and Docker follows it as root. */
+function checkNested({ services }: Compose, report: Report) {
+  const mounts = services.flatMap(({ mounts }) => mounts);
+  const isOwn = (source: string) => /^\$\{?APP_(DATA|CACHE)\b/.test(source);
+  for (const { source: inner = "", line } of mounts) {
+    const outer = mounts.find(
+      ({ source = "", isReadOnly }) =>
+        isOwn(source) &&
+        !isReadOnly &&
+        source !== inner &&
+        isWithin(inner, source),
+    );
+    if (!outer) continue;
+    report(
+      `${inner} is inside of ${outer.source}, which the app can write to. Whoever breaks into the app could put a link in its place, and see other folders of the machine after a restart. Mount two folders next to each other instead.`,
+      { line, level: "warning" },
+    );
+  }
+}
+
 const dockerRule = ({ id }: Pick<App, "id">) =>
   `Whoever controls Docker controls the machine. If ${id} really needs that, add "${id}" to docker_socket in machine.toml.`;
+
+const systemRule = ({ id }: Pick<App, "id">) =>
+  `If ${id} really needs that, add "${id}" to system_access in machine.toml.`;
 
 const sockets = ["/run/docker.sock", "/run/containerd/containerd.sock"];
 /** These belong to SnakeDen alone, whatever machine.toml says. */
 const ownFolders = ["/var/lib/snakeden", "/run/snakeden"];
 /** Whoever reads these finds the keys of the machine and the data and secrets of all apps. */
-const systemFolders = ["/etc", "/root", "/run", "/var"];
+const systemFolders = [
+  ...["/boot", "/dev", "/etc", "/ostree", "/proc", "/root", "/run"],
+  ...["/sys", "/sysroot", "/usr", "/var"],
+];
 /** Many images want to know the time zone. */
 const harmlessFiles = ["/etc/localtime", "/etc/timezone"];
 /** The agent puts the settings of every app for Traefik here. */
@@ -225,14 +286,22 @@ const traefikFolder = "/var/lib/snakeden/traefik";
 /** Checks a place on the machine that the app gets to see. */
 function checkSource(
   { id, files }: Pick<App, "id" | "files">,
-  source: string,
+  {
+    source,
+    isReadOnly = false,
+    isSetting = false,
+  }: {
+    source: string;
+    isReadOnly?: boolean;
+    /** Compose reads it itself, instead of handing it to the container. */
+    isSetting?: boolean;
+  },
   {
     mayUseDocker = false,
     mayUseSystem = false,
     secretsCanWait = false,
   }: Surroundings,
   report: Report,
-  isReadOnly = false,
 ) {
   if (source.split("/").includes("..")) {
     return report(
@@ -254,10 +323,19 @@ function checkSource(
         `The app reads the secret ${file || "files"}, but there is no ${posix.join(secretsFolder, file)} in its folder. Add it, encrypted.`,
         { level: secretsCanWait ? "warning" : "error" },
       );
+    } else if (!isReadOnly && !isSetting) {
+      report(`An app may only read its secrets. Add ":ro" to ${source}.`);
     }
     return;
   }
-  if (name) return;
+  if (name) {
+    if (isSetting) {
+      report(
+        `The app can change ${source} itself, and root would read it. Put the file into Git, next to ${composeFile}.`,
+      );
+    }
+    return;
+  }
   if (source.startsWith("~")) {
     return report(
       `The path ${source} means the home folder of whoever starts the app. Write the full path.`,
@@ -274,6 +352,10 @@ function checkSource(
     } else if (!has(files, path)) {
       report(
         `There is no ${path} in the folder of the app. Add it to Git, or write \${APP_DATA}/${path} if the app makes it.`,
+      );
+    } else if (!isReadOnly && !isSetting) {
+      report(
+        `What the app writes to ${source} is lost with the next update. Add ":ro", or use a folder in \${APP_DATA}.`,
       );
     }
     return;
@@ -298,9 +380,10 @@ function checkSource(
     );
   }
   if (mayUseSystem || harmlessFiles.includes(path)) return;
+  if (isHarmlessDevice(path)) return;
   if (systemFolders.some((one) => isWithin(one, path) || isWithin(path, one))) {
     report(
-      `The folder ${source} belongs to the system, and leads to its keys or to the secrets of other apps. If ${id} really needs it, add "${id}" to system_folders in machine.toml.`,
+      `The folder ${source} belongs to the system, and leads to its keys or to the secrets of other apps. ${systemRule({ id })}`,
     );
   }
 }

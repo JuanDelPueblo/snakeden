@@ -229,14 +229,23 @@ class RealDocker implements Docker {
     return this.compose.up(project);
   }
 
-  async down(project: string): Promise<void> {
+  async endRuns(project: string): Promise<void> {
+    for (const { id, isOneOff } of await this.containers(project)) {
+      if (isOneOff) await this.removeContainer(id);
+    }
+  }
+
+  async down(name: string, project?: Project): Promise<void> {
     // Compose leaves these alone, and then can't remove their network either.
-    const oneOffs = (await this.containers(project)).filter(
-      ({ isOneOff }) => isOneOff,
-    );
-    for (const { id } of oneOffs) await this.removeContainer(id);
-    await this.compose.down(project);
-    const [left] = await this.containers(project);
+    await this.endRuns(name);
+    try {
+      await this.compose.down(project ?? name);
+    } catch (error) {
+      // Nothing in the files may keep an app from being stopped.
+      if (!project) throw error;
+      await this.compose.down(name);
+    }
+    const [left] = await this.containers(name);
     if (left) throw new DockerError(`${left.name} doesn't stop.`);
   }
 

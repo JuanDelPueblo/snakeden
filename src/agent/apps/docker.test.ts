@@ -110,6 +110,7 @@ function wiki({
     init: true
     command: sh -c "touch /own/file && exec sleep 100000"
     volumes: ["\${APP_DATA}/own/deep:/own"]
+    pre_stop: [{ command: sh -c "echo bye >> /own/file" }]
   clean:
     image: ${images[0]}
     profiles: [job]
@@ -292,6 +293,8 @@ networks: { proxy: { external: true } }
       async () => {
         await deploy({ number: 1, page: "another page" });
         expect(await ask("/page")).toBe("another page\n");
+        const own = join(layoutOf(root).app(app).data, "own/deep/file");
+        expect(read(own)).toBe("bye\n");
         const secret = "another secret";
         await deploy({ number: 1, page: "another page", secret });
         expect(await ask("/secret")).toBe(secret);
@@ -398,14 +401,74 @@ networks: { proxy: { external: true } }
         expect(look()).toEqual(before);
         expect(statSync(data).ino).toBe(256);
 
+        // Neither of these is in a snapshot, so nothing may go on.
+        const within = join(data, "deep/photos");
+        const refused = async () => {
+          const again = repo.save(moved, compose("sleep 2000"));
+          await expect(engine.deploy(moved, again)).rejects.toThrow(
+            "There are btrfs subvolumes in",
+          );
+          expect(read(join(within, "one"))).toBe("only copy");
+        };
+        const make = () => {
+          must("btrfs", "--quiet", "subvolume", "create", within);
+          writeFileSync(join(within, "one"), "only copy");
+        };
+        make();
+        await refused();
+        must("btrfs", "--quiet", "subvolume", "delete", within);
+        // The app can still make one while the new version is prepared.
+        engine = createAppEngine({
+          ...{ ...options, firewall: { open: async () => {} } },
+          atPoint: async (point) => {
+            if (point === "begun") make();
+          },
+        });
+        await refused();
+        startEngine();
+        await engine.remove(moved, { keepData: true });
+
+        // The same in an ordinary folder, from before the app.
+        mkdirSync(join(data, "deep"), { recursive: true });
+        make();
+        await refused();
+        must("btrfs", "--quiet", "subvolume", "delete", within);
+        must("rm", "-r", data);
+        await engine.deploy(moved, repo.save(moved, compose("sleep 1000")));
+        must("sh", "-c", 'echo x > "$1/new"', "sh", data);
+
         // Between two steps, a kill can leave it with another name.
         const volumes = new Volumes(run);
         must("mv", data, `${data}.before`);
         must("btrfs", "--quiet", "subvolume", "create", `${data}.next`);
         await volumes.repair(data);
-        expect(look()).toEqual(before);
+        expect(allIn(data)).toEqual(["new"]);
         expect(allIn(join(data, ".."))).not.toContain(`${moved}.next`);
         await engine.remove(moved, { keepData: false });
+      },
+      60_000,
+    );
+
+    testIn("btrfs")(
+      "a link that a program puts in its own data leads nowhere",
+      async () => {
+        const secret = join(layoutOf(root).app(app).secrets, "secret");
+        expect(existsSync(secret)).toBe(true);
+        const compose = `services:
+  web:
+    image: ${images[0]}
+    init: true
+    command: sh -c "rm -rf /data/sub && ln -s ${layoutOf(root).app(app).secrets} /data/sub; ls /sub; exec sleep 1000"
+    volumes: ["\${APP_DATA}:/data", "\${APP_DATA}/sub:/sub"]
+`;
+        const files = { "compose.yaml": compose, "traefik.yaml": undefined };
+        await engine.deploy(silent, repo.save(silent, files));
+        await expect(engine.restart(silent)).rejects.toThrow("sub is a link");
+        const logs = await engine.logs(silent);
+        expect(logs.map(({ text }) => text)).not.toContain("secret");
+        await engine.remove(silent, { keepData: false });
+        expect(existsSync(secret)).toBe(true);
+        repo.write(`home/${silent}/traefik.yaml`, "tcp: {}\n");
       },
       60_000,
     );
@@ -561,7 +624,7 @@ networks: { proxy: { external: true } }
       const paths = layoutOf(root).app(app);
       expect(read(join(paths.folder, "version"))).toBe(now);
       for (const path of [
-        paths.nextData,
+        `${paths.data}.next`,
         paths.nextFolder,
         paths.nextSecrets,
       ]) {

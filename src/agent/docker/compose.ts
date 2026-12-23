@@ -34,7 +34,7 @@ export class Compose {
     await this.run(project, command, { timeoutMs: 60 * minute });
   }
 
-  async down(project: string): Promise<void> {
+  async down(project: Project | string): Promise<void> {
     await this.run(project, ["down", "--remove-orphans"], {
       timeoutMs: 30 * minute,
     });

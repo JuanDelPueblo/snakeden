@@ -34,6 +34,9 @@ export class FakeDocker implements Docker {
   readonly codes = new Map<string, number>();
   /** Projects whose containers look as if they ran, but Docker has already told them to end. */
   readonly stopping = new Set<string>();
+  /** Automations that only end when somebody ends them. */
+  readonly endless = new Set<string>();
+  private readonly ends = new Map<string, () => void>();
   private number = 0;
   private tell: ((project: string | undefined) => void) | undefined;
 
@@ -197,6 +200,10 @@ export class FakeDocker implements Docker {
     return image;
   }
 
+  async endRuns(project: string): Promise<void> {
+    this.ends.get(project)?.();
+  }
+
   /** Called while containers are being stopped. */
   whileStopping = async () => {};
 
@@ -215,6 +222,12 @@ export class FakeDocker implements Docker {
   ): Promise<number> {
     this.calls.push(`run ${project.name} ${service}`);
     onLine(`${service} did something`);
+    if (this.endless.has(service)) {
+      await new Promise<void>((resolve) =>
+        this.ends.set(project.name, resolve),
+      );
+      return 137;
+    }
     return this.codes.get(service) ?? 0;
   }
 }

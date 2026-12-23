@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
-import type { Container } from "../docker/types.ts";
-import { defaultTiming, isStoppedByHand, judge, stateOf } from "./health.ts";
+import { createServer } from "node:https";
+import type { Container, Docker } from "../docker/types.ts";
+import {
+  defaultTiming,
+  isStoppedByHand,
+  judge,
+  stateOf,
+  waitUntilHealthy,
+} from "./health.ts";
 import type { Version } from "./state.ts";
 
 const container = (more: Partial<Container> = {}): Container => ({
@@ -77,4 +84,32 @@ test("the worst container counts for its service", () => {
   const run = container({ service: "clean", isOneOff: true });
   expect(stateOf(service("clean", "job"), [run])).toEqual({ state: "running" });
   expect(stateOf(service("clean"), [run])).toEqual({ state: "stopped" });
+});
+
+test("an address that begins to answer and never ends is an answer", async () => {
+  const made = Bun.spawnSync([
+    ...["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes"],
+    ...["-keyout", "/dev/stdout", "-out", "/dev/stdout", "-subj", "/CN=x"],
+  ]).stdout.toString();
+  const server = createServer({ key: made, cert: made }, (_, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.flushHeaders();
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const { port } = server.address() as { port: number };
+  const docker = { containers: async () => [container()] } as unknown as Docker;
+  const version = {
+    services: [service("web")],
+    addresses: [{ host: "films.example.com", path: "/events" }],
+  } as unknown as Version;
+  const started = performance.now();
+  await waitUntilHealthy(
+    ...([docker, "films", version, { host: "127.0.0.1", port }] as const),
+    defaultTiming,
+  );
+  expect(performance.now() - started).toBeLessThan(2_000);
+  server.closeAllConnections();
+  server.close();
 });

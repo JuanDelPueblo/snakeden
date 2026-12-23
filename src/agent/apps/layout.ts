@@ -20,7 +20,6 @@ export const layoutOf = (root: string) => ({
     folder: join(root, "deployed", app),
     nextFolder: join(root, "deployed", `${app}.next`),
     data: join(root, "apps", app),
-    nextData: join(root, "apps", `${app}.next`),
     cache: join(root, "cache", app),
     secrets: join(root, "secrets", app),
     nextSecrets: join(root, "secrets", `${app}.next`),

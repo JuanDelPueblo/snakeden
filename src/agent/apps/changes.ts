@@ -76,6 +76,8 @@ export class Changes {
       if (deployed) say("Saving its data");
       const { data } = this.options.layout.app(app);
       await volumes.repair(data);
+      // Again, because the app could still change it until now.
+      await volumes.requireWhole(data);
       await volumes.adopt(data);
       await atPoint("adopted");
       await snapshots.take(app, {
@@ -128,7 +130,7 @@ export class Changes {
     return {
       state: {
         ...{ change: undefined, deployed: undefined, stopped: undefined },
-        ...{ waitsFor: undefined, data: undefined },
+        ...{ down: undefined, data: undefined },
       },
       ...(keepDataIn && { message: `Its data is in ${keepDataIn} now.` }),
     };
@@ -145,23 +147,25 @@ export class Changes {
     }
     // The version has worked, so whatever is wrong now isn't about it.
     const version = change.version!;
-    const waitsFor = stopped ? undefined : runner.missingMount(version);
-    let message: string | undefined;
-    if (waitsFor) {
-      await runner.takeDown(app);
-    } else if (!stopped) {
+    let down: AppState["down"];
+    await runner.takeDown(app);
+    if (!stopped) {
       step("Starting the app");
       try {
+        runner.requireMounts(version);
         await runner.start(app, version);
       } catch (error) {
-        message = `The new version is installed, but it doesn't start. ${runner.explain(app, error)}`;
+        const why = runner.explain(app, error);
+        down = { id: change.id, why, mount: runner.missingMount(version) };
       }
     }
     const { state, ...outcome } = await this.finish(app);
     return {
       ...outcome,
-      state: { ...state, waitsFor },
-      ...(message && { message }),
+      state: { ...state, down },
+      ...(down && {
+        message: `The new version is installed, but it doesn't start. ${down.why}`,
+      }),
     };
   }
 
@@ -206,7 +210,7 @@ export class Changes {
         : [];
     return {
       state: {
-        change: undefined,
+        ...{ change: undefined, down: undefined },
         deployed: { ...version!, at: new Date().toISOString() },
         failed: [...left, ...others],
       },
@@ -241,7 +245,7 @@ export class Changes {
 
     let now = "It isn't on this machine any more.";
     let isAsBefore = true;
-    let waitsFor: string | undefined;
+    let down: AppState["down"];
     if (deployed && stopped) {
       now = "The version before is back, and it stays stopped.";
     } else if (deployed) {
@@ -251,8 +255,9 @@ export class Changes {
         now = "The version before runs again, with its data from before.";
       } catch (error) {
         isAsBefore = false;
-        waitsFor = runner.missingMount(deployed);
-        now = `The version before is back, but it doesn't work now either. ${runner.explain(app, error)}`;
+        const why = runner.explain(app, error);
+        down = { id: change!.id, why, mount: runner.missingMount(deployed) };
+        now = `The version before is back, but it doesn't work now either. ${why}`;
       }
     } else {
       await volumes.remove(layout.app(app).cache);
@@ -260,7 +265,7 @@ export class Changes {
     if (isAsBefore) await snapshots.remove(app, snapshot!);
     await this.tidy(app, deployed);
     return {
-      state: { change: undefined, waitsFor },
+      state: { change: undefined, down },
       problem: `${why} ${now}`,
       ...(!isAsBefore && { snapshot }),
     };
@@ -270,7 +275,7 @@ export class Changes {
   private async tidy(app: string, version: Version | undefined): Promise<void> {
     const { docker, repo, states, snapshots, keep } = this.options;
     try {
-      await repo.keep(app, version?.commit);
+      // First what frees space.
       await snapshots.prune(app, keep);
       const [before] = snapshots.list(app);
       const own = [version, before?.version].flatMap(imagesOf);
@@ -283,6 +288,7 @@ export class Changes {
         if (!needed.has(image)) await docker.removeImage(image);
       }
       states.update(app, { images: own });
+      await repo.keep(app, version?.commit);
     } catch (error) {
       console.error(`Couldn't tidy up after ${app}:`, error);
     }

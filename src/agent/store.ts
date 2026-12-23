@@ -276,7 +276,13 @@ export function writeSafely(path: string, content: string, mode = 0o600): void {
   try {
     const file = openSync(draft, "w", mode);
     try {
-      writeSync(file, content);
+      // On a disk that is almost full, one call can write less than all of it, without an error.
+      const bytes = Buffer.from(content);
+      for (let done = 0; done < bytes.length;) {
+        const written = writeSync(file, bytes, done);
+        if (written === 0) throw new Error(`Can't write all of ${path}.`);
+        done += written;
+      }
       fsyncSync(file);
     } finally {
       closeSync(file);

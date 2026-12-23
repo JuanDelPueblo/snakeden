@@ -20,7 +20,9 @@ const project = (
   ...more,
 });
 const check = (...parts: Parameters<typeof project>) =>
-  checkProject(project(...parts), layout, layout.app("wiki"));
+  checkProject(project(...parts), layout, layout.app("wiki"), [
+    { in: "APP_DATA", path: "db" },
+  ]);
 const mount = (source: string, readOnly = false) => ({
   mounts: [{ type: "bind", source, target: "/x", readOnly }],
 });
@@ -38,6 +40,7 @@ test("whatever the checks have missed, some things are never done", () => {
   ]) {
     expect(() => check(mount(source)), source).toThrow("belongs to SnakeDen");
   }
+  expect(() => check(mount(`${root}/apps/wiki/more`))).toThrow("didn't see");
   expect(() => check(mount(`${root}/deployed/wiki.next/x`))).toThrow(
     "mounts ./x, but Git doesn't have it",
   );

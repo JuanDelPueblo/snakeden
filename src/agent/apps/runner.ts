@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { traefikFile } from "../../config/app.ts";
+import { composeFile, traefikFile } from "../../config/app.ts";
 import { sharedNetwork, sharedNetworkRange } from "../../config/compose.ts";
 import { type Docker, DockerError, type Project } from "../docker/types.ts";
 import { shorten, writeSafely } from "../store.ts";
@@ -13,7 +13,7 @@ import {
   type Traefik,
   waitUntilHealthy,
 } from "./health.ts";
-import type { Layout } from "./layout.ts";
+import { envFile, type Layout } from "./layout.ts";
 import type { KeptLogs } from "./logs.ts";
 import { missingMount, missingWords, projectOf } from "./prepare.ts";
 import { hideSecrets } from "./secrets.ts";
@@ -65,9 +65,17 @@ export class Runner {
     await waitUntilHealthy(docker, app, version, traefik, timing);
   }
 
+  /** Only while the app doesn't run, or it could change its folders after somebody has looked at them. */
   async start(app: string, version: Version): Promise<void> {
-    const { docker, layout, volumes, atPoint } = this.options;
+    const { docker, atPoint } = this.options;
     await this.ensureNetwork();
+    await this.prepareFolders(app, version);
+    await atPoint("starting");
+    await docker.up(this.project(app));
+  }
+
+  private async prepareFolders(app: string, version: Version): Promise<void> {
+    const { layout, volumes } = this.options;
     const { data, cache } = layout.app(app);
     const { owner } = version;
     // Docker would make what is missing for root, and then an app that runs as somebody else can't write.
@@ -75,26 +83,30 @@ export class Runner {
     for (const { in: place, path } of version.folders) {
       await volumes.createIn(place === "APP_DATA" ? data : cache, path, owner);
     }
-    await atPoint("starting");
-    await docker.up(this.project(app));
   }
 
   /** Removes the containers, so that Docker can't start any of them again by itself. */
   async takeDown(app: string, logs: "last" | "failed" = "last"): Promise<void> {
     const { docker, keptLogs } = this.options;
     await keptLogs.saveFrom(docker, app, logs);
-    await docker.down(app);
+    const { folder, secrets } = this.options.layout.app(app);
+    const hasFiles =
+      existsSync(join(folder, composeFile)) &&
+      existsSync(join(secrets, envFile));
+    await docker.down(app, hasFiles ? this.project(app) : undefined);
   }
 
   /** Runs an automation, and answers with its exit code. */
   async runJob(
     app: string,
+    version: Version,
     service: string,
     onLine: (line: string) => void,
     timeoutMs: number,
   ): Promise<number> {
     const { docker } = this.options;
     await this.ensureNetwork();
+    await this.prepareFolders(app, version);
     return await docker.runOnce(this.project(app), service, onLine, timeoutMs);
   }
 

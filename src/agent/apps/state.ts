@@ -33,7 +33,10 @@ const parseAbout: Shape<About> = object({
   jobs: list(object({ name: word, service: word, schedule: optional(word) })),
 });
 
-/** A version of an app, with all that is needed to start it again. */
+/**
+ * A version of an app, with all that is needed to start it again. States and snapshots outlive updates of
+ * the agent, so whatever gets added here must be optional.
+ */
 export const parseVersion = object({
   commit: word,
   /** What the folder held, whichever commit it came from. */
@@ -112,8 +115,15 @@ const parseState = object({
   stopped: optional(flag),
   /** It is being stopped to be started again. */
   restarts: optional(flag),
-  /** The mount point that was missing when it should have started. */
-  waitsFor: optional(path),
+  /** Why it doesn't run, although it should. It's started again when that may have changed. */
+  down: optional(
+    object({
+      id: word,
+      why: sentences,
+      /** The mount point that was missing. */
+      mount: optional(path),
+    }),
+  ),
   change: optional(parseChange),
   /** Versions that aren't installed again by themselves, newest first. */
   failed: list(object({ folder: word, at: word, message: sentences })),

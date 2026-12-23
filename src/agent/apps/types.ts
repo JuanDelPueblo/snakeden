@@ -45,7 +45,10 @@ export interface AppEngine {
     step?: Step,
   ): Promise<AppResult>;
   start(app: string, step?: Step): Promise<AppResult>;
-  /** It then stays stopped, also after a restart of the machine and after an update. */
+  /**
+   * It then stays stopped, also after a restart of the machine and after an update. An automation that
+   * runs is ended.
+   */
   stop(app: string, step?: Step): Promise<AppResult>;
   restart(app: string, step?: Step): Promise<AppResult>;
   /** With `keepData`, its data is moved aside, and the result says where. */
@@ -73,9 +76,10 @@ export interface AppEngine {
 
   /**
    * Waits for the changes that run, and refuses new ones until the answer is called. For an update or a
-   * restart of the system.
+   * restart of the system. After 15 minutes, unless something else is said, it gives up with an
+   * `AppProblem`, and changes are allowed again.
    */
-  hold(): Promise<() => void>;
+  hold(options?: { limitMs?: number }): Promise<() => void>;
 }
 
 export type AppAction =

@@ -36,8 +36,13 @@ export interface Docker {
   pull(project: Project): Promise<void>;
   /** Makes and starts what is missing or has changed, and removes what the file doesn't have any more. */
   up(project: Project): Promise<void>;
-  /** Stops and removes all containers and networks of a project. Its Compose file isn't needed. */
-  down(project: string): Promise<void>;
+  /**
+   * Stops and removes all containers and networks of a project. With its files, Compose can also run what
+   * they say for this moment. It works without them too.
+   */
+  down(name: string, project?: Project): Promise<void>;
+  /** Ends what `runOnce` has started for a project. */
+  endRuns(project: string): Promise<void>;
   /** Runs a service once, gives its lines away as they come, and answers with its exit code. */
   runOnce(
     project: Project,

@@ -264,14 +264,14 @@ export class Reports {
   }
 
   private problemOf(
-    { deployed, stopped, change }: AppState,
+    { deployed, stopped, change, down }: AppState,
     containers: Container[] | undefined,
   ): string | undefined {
     if (change?.stuck) return change.stuck;
     if (!deployed) return undefined;
     if (!containers) return "Docker doesn't answer on this machine.";
     const missing = !stopped && missingMount(deployed, this.options.isMounted);
-    return missing ? missingWords(missing) : undefined;
+    return missing ? missingWords(missing) : down?.why;
   }
 
   private async filesOf(folder: string): Promise<string[]> {
@@ -312,16 +312,26 @@ export class Reports {
     const known = this.comparisons.get(`${app} ${id}`);
     if (known) return known;
     const { repo } = this.options;
-    const plan = await readPlan(this.options, app, commit, folder);
-    const compose = await repo.text(folder, composeFile);
-    const from = deployed?.folder ?? emptyTree;
-    const isThere = !deployed || (await repo.has(from));
-    const comparison: Comparison = {
-      ...{ id, folder, about: plan.about, problems: plan.problems },
-      // Without the old folder, for example after the copy of the repo was made anew, there is no diff.
-      files: isThere ? await repo.compare(from, folder) : [],
-      images: compareImages(deployed?.services ?? [], imagesIn(compose)),
-    };
+    let comparison: Comparison;
+    try {
+      const plan = await readPlan(this.options, app, commit, folder);
+      const compose = await repo.text(folder, composeFile);
+      const from = deployed?.folder ?? emptyTree;
+      const isThere = !deployed || (await repo.has(from));
+      comparison = {
+        ...{ id, folder, about: plan.about, problems: plan.problems },
+        // Without the old folder, for example after the copy of the repo was made anew, there is no diff.
+        files: isThere ? await repo.compare(from, folder) : [],
+        images: compareImages(deployed?.services ?? [], imagesIn(compose)),
+      };
+    } catch (error) {
+      // What is wrong in Git must not hide how the app is now.
+      if (!(error instanceof AppProblem)) throw error;
+      comparison = {
+        ...{ id, folder, about: aboutOf(app), files: [], images: [] },
+        problems: [error.message],
+      };
+    }
     if (this.comparisons.size > 200) this.comparisons.clear();
     this.comparisons.set(`${app} ${id}`, comparison);
     return comparison;

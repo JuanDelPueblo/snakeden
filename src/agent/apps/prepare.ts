@@ -92,7 +92,7 @@ export async function prepare(
     Object.keys(project.variables),
   );
   const resolved = await docker.resolve(project);
-  checkProject(resolved, layout, paths);
+  checkProject(resolved, layout, paths, plan.folders);
   checkConflicts(resolved, await docker.names());
   step("Downloading images");
   const references = resolved.services.flatMap(({ image }) => image ?? []);
@@ -190,8 +190,7 @@ function servicesOf({ services }: ResolvedProject): Version["services"] {
     const { name, image = "", profiles, copies, restart, isAwaitedToEnd } = one;
     if (profiles.includes("job")) return [{ name, image, role: "job" }];
     if (profiles.length > 0 || copies === 0) return [];
-    const ends =
-      isAwaitedToEnd || restart === "no" || restart?.startsWith("on-failure");
+    const ends = isAwaitedToEnd || restart === "no";
     return [{ name, image, role: ends ? "once" : "service" }];
   });
 }

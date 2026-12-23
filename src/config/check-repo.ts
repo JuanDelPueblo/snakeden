@@ -95,7 +95,7 @@ export function checkRepo(
     }
     for (const [key, names] of [
       ["docker_socket", machine.dockerSocket],
-      ["system_folders", machine.systemFolders],
+      ["system_access", machine.systemAccess],
     ] as const) {
       for (const name of names) {
         if (apps.some((app) => app.id === name)) continue;
