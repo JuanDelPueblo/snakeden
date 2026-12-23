@@ -298,3 +298,12 @@ test("a machine leads from the list of all to its own page", async ({
   await page.getByRole("main").getByRole("link", { name: "Machines" }).click();
   await expect(title(page, "Machines")).toBeVisible();
 });
+
+test("without any apps, Home offers to install one", async ({ page }) => {
+  const say = await speakForDen(page);
+  await logIn(page);
+  await say("/api/events", "state", { apps: [], bookmarks: [] });
+  await expect(page.getByText("No apps yet")).toBeVisible();
+  await page.getByRole("link", { name: "Install app" }).click();
+  await expect(title(page, "Install app")).toBeVisible();
+});

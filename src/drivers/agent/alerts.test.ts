@@ -333,7 +333,7 @@ test("updates that wait, fail or stay away are told, one alert for each cause", 
   ]);
 
   expect(titles({ checkedAt: ago(0), wentBackFrom: "20261212" })).toEqual([
-    "The version of 12 December 2026 didn't work on Home server",
+    "The version of December 12, 2026 didn't work on Home server",
   ]);
 
   const checkedAt = ago(0);

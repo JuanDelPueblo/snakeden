@@ -2,10 +2,11 @@ import {
   BoxesIcon,
   HardDriveIcon,
   MonitorIcon,
+  PlusIcon,
   ServerCogIcon,
 } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
-import { useParams } from "wouter";
+import { Link, useParams } from "wouter";
 import type { App, Machine, Pool, Vm } from "@/core/types.ts";
 import { describeApp } from "@/web/apps.ts";
 import { AppIcon } from "@/web/components/app-icon.tsx";
@@ -21,6 +22,7 @@ import { ShowMore } from "@/web/components/show-more.tsx";
 import { CardSkeleton } from "@/web/components/skeletons.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { StateBadge } from "@/web/components/state-badge.tsx";
+import { buttonVariants } from "@/web/components/ui/button.tsx";
 import { UsageBar } from "@/web/components/usage-bar.tsx";
 import { useIsHome } from "@/web/dens.ts";
 import { formatVmSize } from "@/web/format.ts";
@@ -29,6 +31,7 @@ import { leaveTo } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import {
   appPath,
+  installPath,
   machinePath,
   machineSetupPath,
   poolPath,
@@ -174,7 +177,13 @@ export default function MachineScreen() {
                 <DnsCard machine={machine} dns={machine.dns} seen={seen} />
               )}
               {machine.ups && <UpsCard ups={machine.ups} seen={seen} />}
-              <Apps apps={apps?.filter(isHere)} isOffline={isOffline} />
+              <Apps
+                apps={apps?.filter(isHere)}
+                isOffline={isOffline}
+                canInstall={
+                  !isHome && !isOffline && machine.capabilities.includes("apps")
+                }
+              />
               <ChangedFilesCard
                 machine={machine}
                 changed={system?.changedFiles}
@@ -299,9 +308,11 @@ function Vms({
 function Apps({
   apps,
   isOffline,
+  canInstall,
 }: {
   apps: App[] | undefined;
   isOffline: boolean;
+  canInstall: boolean;
 }) {
   const outdated = useAppsOutdated();
   if (!apps) return <CardSkeleton cards={1} />;
@@ -317,7 +328,18 @@ function Apps({
       {apps.length === 0 && (
         <div className="px-4 pb-4">
           <NoneLoaded what="apps">
-            <EmptyState icon={<BoxesIcon />} title="No apps on this machine" />
+            <EmptyState
+              icon={<BoxesIcon />}
+              title="No apps on this machine"
+              action={
+                canInstall && (
+                  <Link href={installPath()} className={buttonVariants()}>
+                    <PlusIcon />
+                    Install app
+                  </Link>
+                )
+              }
+            />
           </NoneLoaded>
         </div>
       )}

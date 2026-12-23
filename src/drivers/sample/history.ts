@@ -28,13 +28,17 @@ const app = (
   id: `${machine}/${name.toLowerCase().replaceAll(" ", "-")}`,
   name,
   steps: {
-    Restart: ["Stopping", "Starting", "Waiting until it's healthy"],
-    Stop: ["Stopping"],
-    Start: ["Starting", "Waiting until it's healthy"],
+    Restart: [
+      "Stopping the app",
+      "Starting the app",
+      "Waiting until it's healthy",
+    ],
+    Stop: ["Stopping the app"],
+    Start: ["Starting the app", "Waiting until it's healthy"],
   }[verb] ?? [
     "Downloading the new version",
-    "Stopping",
-    "Starting",
+    "Stopping the app",
+    "Starting the app",
     "Waiting until it's healthy",
   ],
   seconds,

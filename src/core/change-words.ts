@@ -48,10 +48,10 @@ const parts: Record<
     at: "on",
   },
   undo: {
-    plain: "take back",
-    doing: "Taking back",
-    done: "Took back",
-    what: "the last changes",
+    plain: "go back",
+    doing: "Going back",
+    done: "Went back",
+    what: "to an earlier state",
     at: "of",
   },
   "save-state": {
