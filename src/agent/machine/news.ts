@@ -150,7 +150,7 @@ function aboutDisk(message: string): Found | undefined {
   });
   const count = /^\d+/.exec(text)?.[0];
   if (/FAILED SMART self-check|Prefailure Attribute.*FAIL/i.test(text)) {
-    return say("Says that it's about to fail. Copy its data", true);
+    return say("Is about to fail", true);
   }
   if (/Currently unreadable \(pending\) sectors/.test(text)) {
     return say(`Can't read ${count} sectors`, true);

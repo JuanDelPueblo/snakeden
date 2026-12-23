@@ -45,9 +45,7 @@ export function AppIcon({
     if (connected) setBroken(undefined);
   }, [connected]);
   const [, draw] = useReducer((count: number) => count + 1, 0);
-  const box = framed
-    ? "size-8"
-    : cn("shrink-0", sizes[size], className);
+  const box = framed ? "size-8" : cn("shrink-0", sizes[size], className);
   if (src && src !== broken) {
     const look = looks.get(src);
     const isClosed = look === "closed";

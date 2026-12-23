@@ -7,6 +7,7 @@ import { ProblemNote } from "@/web/components/notes.tsx";
 import { StateCard } from "@/web/components/state-card.tsx";
 import { Button } from "@/web/components/ui/button.tsx";
 import { formatDate } from "@/web/format.ts";
+import { useDen } from "@/web/live.ts";
 import { useMachineChange } from "./changes.ts";
 import { useRestart } from "./use-restart.tsx";
 
@@ -20,13 +21,23 @@ export function SystemCard({
   system: MachineSystem;
   seen: ReactNode;
 }) {
-  const { isClosed, isBusy, changeOf } = useMachineChange(machine);
+  const { outdated, isClosed, isBusy, changeOf } = useMachineChange(machine);
+  // Whatever is about an app, a disk or something else with a place of its own is explained there.
+  const alerts = useDen("alerts")?.filter(
+    ({ machineId, level, text, part = "system", ...about }) =>
+      machineId === machine.id &&
+      level !== "info" &&
+      text &&
+      part === "system" &&
+      !(about.appId || about.vmId || about.isAboutStorage || about.diskId),
+  );
   const update = useAction("/api/machines/update-agent");
   const askToRestart = useRestart(machine, system);
   const { restartNeededSince, problem, agentUpdate } = system;
   const disabled = isClosed || isBusy || update.pending;
   return (
     <StateCard
+      id="system"
       title="System"
       description={seen}
       state={
@@ -65,8 +76,17 @@ export function SystemCard({
         </Button>
       }
       note={
-        (problem || agentUpdate) && (
+        (problem ||
+          agentUpdate ||
+          outdated?.problem ||
+          (alerts && alerts.length > 0)) && (
           <>
+            {outdated?.problem && <ProblemNote>{outdated.problem}</ProblemNote>}
+            {alerts?.map(({ id, level, title, text }) => (
+              <ProblemNote key={id} level={level} title={title}>
+                {text}
+              </ProblemNote>
+            ))}
             {problem && <ProblemNote>{problem}</ProblemNote>}
             {agentUpdate && (
               <ProblemNote

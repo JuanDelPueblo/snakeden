@@ -363,7 +363,9 @@ function homeSystem(): SampleSystem {
       id: `home-${disk.name}`,
       condition: disk.condition === "failed" ? "failing" : "healthy",
       problem:
-        disk.condition === "failed" ? "It doesn't answer anymore." : undefined,
+        disk.condition === "failed"
+          ? "The disk doesn't answer anymore."
+          : undefined,
       hoursOn: 21_400,
       canTest: disk.condition === "healthy",
     })),
@@ -431,8 +433,8 @@ function cloudSystem(): SampleSystem {
         machineId: cloud,
         source: `sample-system:${cloud}`,
         level: "warning",
+        part: "updates",
         title: "An update for Cloud server closes a serious security hole",
-        text: "Restart it into the new version.",
         since: ago(8 * day),
       },
     ],
@@ -467,19 +469,16 @@ function garageSystem(): SampleSystem {
     id: string,
     level: Alert["level"],
     title: string,
-    text: string,
     since: number,
-    diskId?: string,
+    about: Pick<Alert, "diskId" | "part" | "isAboutStorage">,
   ): Alert => ({
     id: `${source}/${id}`,
     machineId: garage,
     source,
-    isAboutStorage: true,
-    diskId,
     level,
     title,
-    text,
     since: ago(since),
+    ...about,
   });
   return {
     version: versionOf(versionFrom(18)),
@@ -488,24 +487,22 @@ function garageSystem(): SampleSystem {
         "failing/garage-1",
         "critical",
         "Disk sda in Garage server is failing",
-        "It has 12 damaged sectors. Copy its data and replace it.",
         2 * day,
-        "garage-1",
+        { diskId: "garage-1", isAboutStorage: true },
       ),
       alert(
         "hot/garage-2",
         "warning",
         "Disk sdb in Garage server is too hot",
-        "Make sure that the fans run and air gets to it.",
         3 * day,
-        "garage-2",
+        { diskId: "garage-2" },
       ),
       alert(
         "full//srv/backups",
         "warning",
         "/srv/backups on Garage server is almost full",
-        "Delete what you don't need there.",
         4 * day,
+        { part: "in-use" },
       ),
     ],
     system: {
@@ -520,7 +517,7 @@ function garageSystem(): SampleSystem {
           sizeBytes: 4 * TB,
           kind: "hdd",
           condition: "failing",
-          problem: "It has 12 damaged sectors.",
+          problem: "12 damaged sectors.",
           temperatureC: 38,
           hoursOn: 52_700,
           canTest: true,
@@ -691,7 +688,7 @@ function apps(): App[] {
       "Charts of everything that is measured",
       { grafana: "grafana/grafana:12.3.1", metrics: "prom/prometheus:v3.8.1" },
     ),
-    app(home, "Homebox", "Household", "What is in which box in the attic", {
+    app(home, "Homebox", "Household", "Finds the right box in the attic", {
       homebox: "ghcr.io/sysadminsmedia/homebox:0.22.3",
     }),
     app(home, "Stirling PDF", "Files", "Splits, joins and signs documents", {
@@ -1042,7 +1039,6 @@ function storageAlerts(): Alert[] {
       source,
       level: "critical",
       title: "Disk nvme1n1 in pool fast has failed",
-      text: "Replace the disk.",
       since: ago(5 * hour),
     },
     ...folderAlerts(home, source),

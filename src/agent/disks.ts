@@ -354,7 +354,7 @@ const isRunning = (test: SelfTest | undefined) => test?.progress !== undefined;
 
 /** One sentence about what is wrong, or nothing. The exit code of smartctl isn't enough, because it also counts what was once wrong. */
 function findProblem(reply: SmartReply, tests: SelfTest[]): string | undefined {
-  const soon = "It says that it will fail soon.";
+  const soon = "The disk says that it will fail soon.";
   const attributes = reply.ata_smart_attributes?.table ?? [];
   const failed = reply.smart_status?.passed === false;
 
@@ -362,16 +362,16 @@ function findProblem(reply: SmartReply, tests: SelfTest[]): string | undefined {
   if (warning !== undefined) {
     // Figure 208 of NVM Express Base Specification 2.0. Bit 1 is about the temperature.
     if (warning & 8)
-      return "It can only be read now. Nothing can be saved on it.";
-    if (warning & 4) return "It says that it isn't reliable anymore.";
-    if (warning & 1) return "It has almost no spare memory left.";
-    if (warning & 16) return "It can lose data when the power goes out.";
+      return "The disk can only be read now. Nothing can be saved on it.";
+    if (warning & 4) return "The disk says that it isn't reliable anymore.";
+    if (warning & 1) return "Almost no spare memory is left.";
+    if (warning & 16) return "The disk can lose data when the power goes out.";
   } else if (reply.smart_status?.scsi) {
     const { asc, ascq } = reply.smart_status.scsi;
     // 5Dh predicts a failure. 0Bh only warns, and 01h and 02h are about the temperature.
     if (asc === 0x5d) return soon;
     if (failed && asc === 0x0b && ascq !== 1 && ascq !== 2) {
-      return "It has found a problem with itself.";
+      return "The disk has found a problem with itself.";
     }
   } else if (failed) return soon;
 
@@ -390,13 +390,13 @@ function findProblem(reply: SmartReply, tests: SelfTest[]): string | undefined {
       )
       .map(({ raw }) => within(raw?.value, 0, mostSectors) ?? 0),
   );
-  if (damaged >= worryingSectors) return `It has ${damaged} damaged sectors.`;
+  if (damaged >= worryingSectors) return `${damaged} damaged sectors.`;
 
   // Only another long test can say that what a long one has found is over.
   const ended = tests.filter(({ passed }) => passed !== undefined);
   const newest = [ended[0], ended.find(({ length }) => length !== "short")];
   if (newest.some((test) => test?.passed === false)) {
-    return "Its last self-test found an error.";
+    return "The last self-test found an error.";
   }
   if (failing.length > 0) return "It's past the limits that its maker set.";
   return undefined;

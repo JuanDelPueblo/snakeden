@@ -135,7 +135,7 @@ test("a DNS server that stays silent is an alert, and it goes away again", async
   );
   expect(alert).toMatchObject({
     ...{ level: "critical", appId: `${machineId}/pihole` },
-    title: "Pi-hole on Home server doesn't answer",
+    title: "DNS at home is down, because Pi-hole on Home server doesn't answer",
   });
   rmSync(silent);
   await system.until(

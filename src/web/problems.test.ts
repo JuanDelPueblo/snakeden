@@ -231,19 +231,23 @@ test("a machine that someone restarts isn't a problem, and neither is what follo
   expect(titles(back)).toEqual(["one isn't healthy"]);
 });
 
-test("a problem without a page of its own leads to its machine", () => {
+test("a problem without a page of its own leads to its place on the page of its machine", () => {
   const alerts = [
     alert("failing", {
       ...{ machineId: "home", isAboutStorage: true, diskId: "a" },
     }),
+    alert("battery", { machineId: "home", part: "ups" }),
+    alert("copied", { machineId: "home" }),
     alert("off", { machineId: "home", isAboutStorage: true }),
     alert("strange", { machineId: "none" }),
   ];
   const found = findProblems({ alerts, machines: [machine("home", true)] });
   expect(found.map(({ href }) => href)).toEqual([
-    "/machines/home",
+    "/machines/home#disk%20a",
+    "/machines/home#ups",
+    "/machines/home#system",
     "/storage",
-    "/activity",
+    "/settings",
   ]);
 });
 

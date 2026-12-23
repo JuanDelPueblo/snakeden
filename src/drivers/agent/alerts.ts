@@ -76,8 +76,7 @@ export function alertsOf(
       {
         key: "many",
         level: "warning",
-        title: `${name} keeps reporting new problems`,
-        text: "Check the machine. Not all of them are shown.",
+        title: `${name} reports more problems than SnakeDen shows`,
         since: tooManySince,
       },
     ];
@@ -103,7 +102,7 @@ export function alertsOf(
         key: "memory",
         level: "critical",
         title: `The memory of ${name} has errors`,
-        text: `It couldn't correct ${count === 1 ? "one of them" : `${count} of them`}, so data can get damaged. Test the memory, and replace the part that is broken.`,
+        text: `${count === 1 ? "1 error" : `${count} errors`} couldn't be corrected, so data can get damaged.`,
       });
     }
     const minutes = Math.round(Math.abs(machine.clockOffMs ?? 0) / 60_000);
@@ -111,8 +110,7 @@ export function alertsOf(
       found.push({
         key: "clock",
         level: "warning",
-        title: `The clock of ${name} is wrong`,
-        text: `It's ${minutes} minutes ${machine.clockOffMs! > 0 ? "behind" : "ahead of"} the one of SnakeDen, so schedules run at the wrong time. Check that the machine can reach a time server.`,
+        title: `The clock of ${name} is ${lengthOf(minutes)} ${machine.clockOffMs! > 0 ? "behind" : "ahead"}`,
       });
     }
     for (const disk of report.disks) {
@@ -130,12 +128,7 @@ export function alertsOf(
           isAboutStorage: true,
           diskId: disk.id,
           title: `Disk ${disk.name} in ${name} ${isLost ? "has failed" : "is failing"}`,
-          text: [
-            disk.problem,
-            isLost ? "Replace it." : "Copy its data and replace it.",
-          ]
-            .filter(Boolean)
-            .join(" "),
+          ...(disk.problem && { text: disk.problem }),
         });
       }
       const key = `hot/${disk.id}`;
@@ -146,7 +139,6 @@ export function alertsOf(
           level,
           diskId: disk.id,
           title: `Disk ${disk.name} in ${name} is too hot`,
-          text: "Make sure that the fans run and air gets to it.",
         });
       }
     }
@@ -161,7 +153,7 @@ export function alertsOf(
             path === "/"
               ? `${name} is almost out of space`
               : `${path} on ${name} is almost full`,
-          text: "Delete what you don't need there.",
+          part: "in-use",
         });
       }
     }
@@ -170,8 +162,7 @@ export function alertsOf(
       found.push({
         key: "restart",
         level: "warning",
-        title: `${name} needs a restart`,
-        text: "Its update only takes effect after that.",
+        title: `${name} needs a restart for its update`,
         since,
       });
     }
@@ -183,7 +174,6 @@ export function alertsOf(
         found.push({
           ...{ key, level, isAboutStorage: true, poolId: pool.id },
           title: `Pool ${pool.name} on ${name} is almost full`,
-          text: "Delete what you don't need there.",
         });
       }
       if (pool.condition === "healthy") continue;
@@ -224,6 +214,13 @@ export function alertsOf(
   };
 }
 
+/** For example "7 minutes" or "3 days". */
+function lengthOf(minutes: number): string {
+  if (minutes < 120) return `${minutes} minutes`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `${hours} hours` : `${Math.round(hours / 24)} days`;
+}
+
 const noDocker = "Docker doesn't answer on this machine.";
 
 /** Nothing is wrong with an app that somebody has stopped, or that is just being changed. */
@@ -236,8 +233,7 @@ function aboutApps(
       {
         key: "docker",
         level: "critical",
-        title: `Docker doesn't run on ${machine}`,
-        text: "None of its apps can run without it. Restart the machine.",
+        title: `Docker isn't running on ${machine}`,
       },
     ];
   }
@@ -252,7 +248,9 @@ function aboutApps(
       const [, path] = /^Nothing is mounted at (\S+),/.exec(problem) ?? [];
       const title = path
         ? `${name} can't start, because ${path} isn't there`
-        : `${name} needs a look`;
+        : state === "stopped"
+          ? `${name} is down`
+          : `${name} has a problem`;
       return { ...shared, title, text: problem };
     }
     if (stopped) return [];

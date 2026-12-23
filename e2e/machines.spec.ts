@@ -219,7 +219,7 @@ const system: MachineSystem = {
       sizeBytes: 4e12,
       kind: "hdd",
       condition: "failing",
-      problem: "It has 12 damaged sectors.",
+      problem: "12 damaged sectors.",
       canTest: true,
     },
   ],
@@ -359,7 +359,7 @@ test("while a machine is offline, its values stay and only removing works", asyn
     await expect(card(page, name)).toContainText("Last seen 2 days ago");
   }
   await page.getByRole("button", { name: /^sda/ }).click();
-  await expect(page.getByText("It has 12 damaged sectors.")).toBeVisible();
+  await expect(page.getByText("12 damaged sectors.")).toBeVisible();
   for (const name of [
     "Restart machine",
     "Download update",

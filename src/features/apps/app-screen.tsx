@@ -253,6 +253,10 @@ function AppState({
   );
   const result = useResult(app.id);
   const isOld = useAppsOutdated() !== undefined;
+  // The title of the alert is all that the lists of problems show.
+  const trouble = useDen("alerts")?.find(
+    ({ appId, text }) => appId === app.id && text,
+  );
 
   return (
     <StateCard
@@ -298,6 +302,10 @@ function AppState({
         isOffline ? (
           <ProblemNote>
             {machine?.name} is offline, so nothing can be done here.
+          </ProblemNote>
+        ) : trouble && !busy ? (
+          <ProblemNote level={trouble.level} title={trouble.title}>
+            {trouble.text}
           </ProblemNote>
         ) : (
           offered.length === 0 &&

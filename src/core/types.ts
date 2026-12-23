@@ -550,11 +550,20 @@ export type Alert = {
   isAboutBackups?: true;
   source: ConnectionId;
   level: Level;
+  /** Everything that somebody has to know, in one short line. Lists and notifications have nothing else. */
   title: string;
+  /**
+   * More about it, for the page that it leads to and for the command line. Leave it out where that page shows
+   * it already, and for advice that everybody knows.
+   */
   text?: string;
+  /** The card on the page of the machine that it leads to. Without one, that is "system". */
+  part?: MachinePart;
   /** ISO date */
   since: string;
 };
+
+export type MachinePart = "system" | "updates" | "ups" | "in-use";
 
 /** The code of a project, and what counts as new there: a commit on a branch, or a tag. */
 export type Project = { repo: string; ref: string };

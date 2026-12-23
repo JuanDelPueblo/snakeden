@@ -1,8 +1,39 @@
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { App, DenState, Machine, Pool } from "../src/core/types.ts";
 import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
-test("a tile opens its app in a new tab, and its details have their own control", async ({
+/** The tile of an app, which is the entry of the list and not only the link in it. */
+const tileOf = (page: Page, name: string) =>
+  page
+    .getByRole("main")
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("link", { name: `Details of ${name}` }) })
+    .last();
+const menuOf = (page: Page, name: string) =>
+  page.getByRole("dialog", { name, exact: true });
+
+/** Puts a finger on something, as a real one does it and not as a click. */
+async function finger(page: Page, on: Locator) {
+  await on.scrollIntoViewIfNeeded();
+  const { x, y, width, height } = (await on.boundingBox())!;
+  const session = await page.context().newCDPSession(page);
+  const at = { x: x + width / 2, y: y + height / 2 };
+  const touch = (type: string, touchPoints: { x: number; y: number }[]) =>
+    session.send("Input.dispatchTouchEvent", {
+      type: type as "touchStart",
+      touchPoints,
+    });
+  await touch("touchStart", [at]);
+  return {
+    move: (dx: number, dy: number) =>
+      touch("touchMove", [{ x: at.x + dx, y: at.y + dy }]),
+    up: () => touch("touchEnd", []),
+  };
+}
+/** Longer than a long press takes. */
+const hold = 700;
+
+test("a tile opens its app in a new tab, and the keyboard reaches its details", async ({
   page,
   context,
   isMobile,
@@ -11,37 +42,207 @@ test("a tile opens its app in a new tab, and its details have their own control"
   const tile = page.getByRole("link", {
     name: "Jellyfin (opens in a new tab)",
   });
-  const details = page.getByRole("link", { name: "Details of Jellyfin" });
-
   const opened = context.waitForEvent("page");
   if (isMobile) await tile.tap();
   else await tile.click();
   await opened;
   await expect(page).toHaveURL("/");
 
-  if (isMobile) {
-    const box = await details.boundingBox();
-    expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(44);
-    await details.tap();
-  } else {
-    await tile.focus();
-    await page.keyboard.press("Tab");
-    await expect(details).toBeFocused();
-    await page.keyboard.press("Enter");
-  }
+  const details = page.getByRole("link", { name: "Details of Jellyfin" });
+  const before = await tileOf(page, "Jellyfin").boundingBox();
+  await expect(details).toHaveCSS("opacity", "0");
+  await tile.focus();
+  await page.keyboard.press("Tab");
+  await expect(details).toBeFocused();
+  await expect(details).toHaveCSS("opacity", "1");
+  expect(await tileOf(page, "Jellyfin").boundingBox()).toEqual(before);
+  await page.keyboard.press("Enter");
   await expect(title(page, "Jellyfin")).toBeVisible();
 });
 
-test("a part of an app with its own name has a tile and leads to the app", async ({
+test("the details of a tile appear below a mouse, and its own menu stays", async ({
   page,
+  isMobile,
 }) => {
+  test.skip(isMobile);
   await logIn(page);
-  await expect(page.getByRole("link", { name: /^Sonarr/ })).toHaveAttribute(
-    "href",
-    "https://sonarr.example.com",
+  const details = page.getByRole("link", { name: "Details of Sonarr" });
+  await expect(details).toHaveCSS("opacity", "0");
+  await tileOf(page, "Sonarr").hover();
+  await expect(details).toHaveCSS("opacity", "1");
+
+  await page.evaluate(() =>
+    addEventListener("contextmenu", (event) => {
+      document.title = event.defaultPrevented ? "taken" : "left alone";
+    }),
   );
-  await page.getByRole("link", { name: "Details of Sonarr" }).click();
+  const link = page.getByRole("link", { name: /^Sonarr/ });
+  await link.click({ button: "right" });
+  await expect(page).toHaveTitle("left alone");
+  await link.hover();
+  await page.mouse.down();
+  await page.waitForTimeout(hold);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // Moving away first keeps the app closed.
+  await page.mouse.move(2, 2);
+  await page.mouse.up();
+
+  await tileOf(page, "Sonarr").hover();
+  await details.click();
   await expect(title(page, "Media")).toBeVisible();
+});
+
+test("a long press opens a menu, and neither the app nor the browser's own menu", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(!isMobile);
+  await page.addInitScript(() => {
+    navigator.vibrate = (length) => {
+      document.documentElement.dataset.ticks += `${String(length)} `;
+      return true;
+    };
+  });
+  await logIn(page);
+  const tile = tileOf(page, "Grafana");
+  // There is nothing for a finger to hit by mistake.
+  await expect(tile.getByRole("link", { name: /^Details/ })).toHaveCSS(
+    "pointer-events",
+    "none",
+  );
+  const { up } = await finger(page, tile);
+  const menu = menuOf(page, "Grafana");
+  await expect(menu).toBeVisible();
+  expect(
+    await tile.evaluate((element) =>
+      element.dispatchEvent(
+        new PointerEvent("contextmenu", {
+          ...{ bubbles: true, cancelable: true, pointerType: "touch" },
+        }),
+      ),
+    ),
+  ).toBe(false);
+  await up();
+  await page.waitForTimeout(300);
+  await expect(menu).toBeVisible();
+  expect(context.pages()).toHaveLength(1);
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-ticks",
+    /^undefined10 $/,
+  );
+  await expect(menu.getByText("Running")).toBeVisible();
+  await expect(menu.getByText("Home server")).toBeVisible();
+  await expect(menu.getByRole("link", { name: /^Open app/ })).toHaveAttribute(
+    "href",
+    "https://grafana.example.com",
+  );
+  await menu.getByRole("button", { name: "Restart app" }).tap();
+  const question = page.getByRole("alertdialog", { name: "Restart Grafana?" });
+  await expect(question).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  await question.getByRole("button", { name: "Cancel" }).tap();
+  await expect(question).toHaveCount(0);
+
+  // A tap still opens the app afterwards.
+  const opened = context.waitForEvent("page");
+  await tile.tap();
+  await opened;
+
+  await (await finger(page, tile)).up();
+  await page.waitForTimeout(hold);
+  await expect(menu).toHaveCount(0);
+});
+
+test("the menu of a tile leads to the details, and Back closes it", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile);
+  await logIn(page, "/apps");
+  await page.getByRole("link", { name: "Home", exact: true }).tap();
+  await expect(title(page, "Home")).toBeAttached();
+  // A part of an app has the state of its own, and the actions are for all of the app.
+  const prowlarr = page
+    .getByRole("main")
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("link", { name: "Details of Prowlarr" }) })
+    .last();
+  const first = await finger(page, prowlarr);
+  const menu = menuOf(page, "Prowlarr");
+  await expect(menu.getByText("Stopped")).toBeVisible();
+  await first.up();
+  await expect(menu.getByText("Media on Home server")).toBeVisible();
+  await expect(menu.getByRole("link", { name: /^Open/ })).toHaveCount(0);
+  await expect(
+    menu.getByRole("button", { name: "Restart Media" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(page).toHaveURL("/");
+
+  const second = await finger(page, prowlarr);
+  await expect(menu).toBeVisible();
+  await second.up();
+  await menu.getByRole("link", { name: "App details" }).tap();
+  await expect(title(page, "Media")).toBeVisible();
+});
+
+test("a finger that scrolls opens nothing", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(!isMobile);
+  await logIn(page);
+  const { move, up } = await finger(page, tileOf(page, "Grafana"));
+  for (const far of [-6, -14, -30, -60]) await move(0, far);
+  await page.waitForTimeout(hold);
+  await up();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(context.pages()).toHaveLength(1);
+});
+
+test("tiles stand below each other in all groups", async ({ page }) => {
+  await logIn(page);
+  await expect(
+    page.getByRole("link", { name: "Details of Grafana" }),
+  ).toBeAttached();
+  const phone = [320, 390, 412];
+  for (const width of [...phone, 820, 1024, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    const { icons, columns } = await page.evaluate(() => {
+      const tiles = [...document.querySelectorAll("li:has([data-opens])")];
+      const boxes = tiles.map((tile) =>
+        tile
+          .querySelector("[data-opens]")!
+          .closest("li")!
+          .firstElementChild!.firstElementChild!.getBoundingClientRect(),
+      );
+      const grid = document.querySelector(
+        "section:has([data-opens])",
+      )!.parentElement!;
+      return {
+        icons: boxes.map(({ x, width, height }) =>
+          [x, width, height].map((one) => Math.round(one * 2) / 2),
+        ),
+        columns: getComputedStyle(grid).gridTemplateColumns.split(" ").length,
+      };
+    });
+    const places = new Set(icons.map(([x]) => x));
+    expect.soft(places.size, `${width} px`).toBeLessThanOrEqual(columns);
+    // Each picture has the same room, whatever its shape is.
+    const sizes = new Set(icons.map(([, wide, high]) => `${wide} ${high}`));
+    expect.soft([...sizes], `${width} px`).toEqual(["48 48"]);
+    expect
+      .soft(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+        `${width} px`,
+      )
+      .toBe(true);
+  }
 });
 
 test("one key opens the search, and it finds parts of apps", async ({

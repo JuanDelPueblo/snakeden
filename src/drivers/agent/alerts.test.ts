@@ -28,7 +28,7 @@ const disk = (change: Partial<DiskReport> = {}): DiskReport => ({
 test("a failing disk is critical, and stays the same alert", () => {
   const find = finder();
   const report = {
-    disks: [disk({ condition: "failing", problem: "It has 12 bad sectors." })],
+    disks: [disk({ condition: "failing", problem: "12 bad sectors." })],
   };
   const [first] = find(report);
   expect(first).toMatchObject({
@@ -38,7 +38,7 @@ test("a failing disk is critical, and stays the same alert", () => {
     level: "critical",
     isAboutStorage: true,
     title: "Disk sda in Home server is failing",
-    text: "It has 12 bad sectors. Copy its data and replace it.",
+    text: "12 bad sectors.",
   });
   expect(find(report)).toEqual([first!]);
   expect(find({ disks: [disk()] })).toEqual([]);
@@ -58,7 +58,7 @@ test("a disk that its pool has given up has failed, and is still the same alert"
   expect(failing!.title).toBe("Disk sda in Home server is failing");
   expect(failed).toMatchObject({
     ...{ id: failing!.id, since: failing!.since },
-    ...{ title: "Disk sda in Home server has failed", text: "Replace it." },
+    title: "Disk sda in Home server has failed",
   });
 });
 
@@ -94,16 +94,24 @@ test("errors of the memory and a wrong clock are told", () => {
   const find = finder();
   expect(find({ memoryErrors: 0 })).toEqual([]);
   expect(find({ memoryErrors: 3 })).toMatchObject([
-    { level: "critical", title: "The memory of Home server has errors" },
+    {
+      ...{ level: "critical", title: "The memory of Home server has errors" },
+      text: "3 errors couldn't be corrected, so data can get damaged.",
+    },
   ]);
   const clock = { ...machine, clockOffMs: 5 * 60_000 };
   const look = alertsOf("agent:home-server", clock);
-  const texts = () => look(reportOf(), [], false).map(({ text }) => text);
-  expect(texts()).toEqual([]);
-  clock.clockOffMs = 90 * 60_000;
-  expect(texts()[0]).toStartWith("It's 90 minutes behind the one of SnakeDen");
-  clock.clockOffMs = -7 * 60_000;
-  expect(texts()[0]).toStartWith("It's 7 minutes ahead of the one of SnakeDen");
+  const titles = () => look(reportOf(), [], false).map(({ title }) => title);
+  expect(titles()).toEqual([]);
+  for (const [minutes, off] of [
+    [90, "90 minutes behind"],
+    [-7, "7 minutes ahead"],
+    [-180, "3 hours ahead"],
+    [72 * 60, "3 days behind"],
+  ] as const) {
+    clock.clockOffMs = minutes * 60_000;
+    expect(titles()).toEqual([`The clock of Home server is ${off}`]);
+  }
 });
 
 test("a disk that never manages its tests is named", () => {
@@ -116,9 +124,45 @@ test("a disk that never manages its tests is named", () => {
   expect(find(reportOf(), [], false, [], own)).toMatchObject([
     {
       ...{ level: "warning", diskId: "disk-1", text: "It's too busy." },
-      title: "Disk sda in Home server hasn't tested itself for long",
+      title: "Disk sda in Home server hasn't been tested for long",
     },
   ]);
+});
+
+test("the battery says in its title how long it lasts", () => {
+  const find = alertsOf("agent:home-server", machine);
+  const own = {
+    ...{ now: new Date().toISOString(), missingPools: [], shares: [] },
+    ...{ exports: [], snapshots: [], vms: [], news: [] },
+  };
+  const battery = { power: "battery" as const, isLow: false };
+  const look = (change: object) =>
+    find(reportOf(), [], false, [], {
+      ...own,
+      ups: { ...battery, needsNewBattery: false, ...change },
+    });
+  for (const [change, title] of [
+    [{ runtimeSeconds: 1500 }, "Home server has 25 minutes left on battery"],
+    [{ runtimeSeconds: 60 }, "Home server has 1 minute left on battery"],
+    [{}, "Home server is running on battery"],
+    [
+      { runtimeSeconds: 60, isLow: true },
+      "Home server is about to shut down on low battery",
+    ],
+    [
+      { power: "outlet", needsNewBattery: true },
+      "The UPS of Home server needs a new battery",
+    ],
+    [
+      { power: "unknown", problem: "Gone." },
+      "The UPS of Home server doesn't answer",
+    ],
+  ] as const) {
+    const [alert, ...others] = look(change);
+    expect(alert).toMatchObject({ title, part: "ups" });
+    expect(alert).not.toHaveProperty("text");
+    expect(others).toEqual([]);
+  }
 });
 
 test("after an outage, one alert says what came back", () => {
@@ -140,7 +184,7 @@ test("after an outage, one alert says what came back", () => {
   expect(look({})).toMatchObject([
     {
       ...{ level: "info", title: "Home server is back after an outage" },
-      text: "It had gone off without shutting down, for example because of a power cut. Everything runs again: 12 apps and 1 VM.",
+      text: "The machine had gone off without shutting down, for example because of a power cut. Everything runs again: 12 apps and 1 VM.",
     },
   ]);
   expect(
@@ -148,12 +192,17 @@ test("after an outage, one alert says what came back", () => {
   ).toMatchObject([
     {
       level: "warning",
-      title: "Not everything on Home server came back after an outage",
-      text: expect.stringContaining(" Wiki, Photos and the VM dev don't run."),
+      title: "2 apps and 1 VM on Home server didn't come back after an outage",
+      text: expect.stringContaining(
+        " Wiki, Photos and the VM dev didn't come back.",
+      ),
     },
   ]);
-  expect(look({ missingVms: ["dev"] })[0]?.text).toEndWith(
-    " The VM dev doesn't run.",
+  expect(look({ missingVms: ["dev"] })[0]?.title).toBe(
+    "The VM dev on Home server didn't come back after an outage",
+  );
+  expect(look({ missingApps: ["Wiki", "Photos"] })[0]?.title).toBe(
+    "Wiki and Photos on Home server didn't come back after an outage",
   );
 });
 
@@ -214,10 +263,14 @@ test("a restart becomes a problem after a week, under one title", () => {
   expect(find({ restartNeededSince: ago(6.9) })).toEqual([]);
   const since = ago(7);
   expect(find({ restartNeededSince: since })).toMatchObject([
-    { title: "Home server needs a restart", level: "warning", since },
+    {
+      title: "Home server needs a restart for its update",
+      level: "warning",
+      since,
+    },
   ]);
   expect(find({ restartNeededSince: ago(30) })[0]?.title).toBe(
-    "Home server needs a restart",
+    "Home server needs a restart for its update",
   );
 });
 
@@ -306,7 +359,7 @@ test("a machine that makes up new alerts all the time rings only so often", () =
   }
   expect(rings).toBeLessThanOrEqual(41);
   expect(tell({}, 1).map(({ title }) => title)).toEqual([
-    "Home server keeps reporting new problems",
+    "Home server reports more problems than SnakeDen shows",
   ]);
 
   // Afterwards, a real problem counts again.
@@ -341,27 +394,27 @@ test("updates that wait, fail or stay away are told, one alert for each cause", 
   const pausedAt = ago(20);
   expect(titles({ ...next({ since: ago(8) }), pausedAt })).toEqual([]);
   expect(finder()({ updates: { ...urgent, pausedAt } })).toMatchObject([
-    { title: closes, text: "Its updates are paused. Resume them." },
+    { title: closes, part: "updates" },
   ]);
   expect(titles(next({ since: ago(8), failedBefore: true }))).toEqual([
-    "The new version didn't work on Home server",
+    "An update of Home server failed and was undone",
   ]);
   expect(titles({ ...next({}), isRefused: true })).toEqual([
-    "Home server has refused an update that isn't signed by SnakeDen",
+    "Home server refused an update that SnakeDen hasn't signed",
   ]);
 
   expect(titles({ checkedAt: ago(0), wentBackFrom: "20261212" })).toEqual([
-    "The version of December 12, 2026 didn't work on Home server",
+    "The version of December 12, 2026 failed on Home server and was undone",
   ]);
 
   const checkedAt = ago(0);
   const runs = { name: "20261201", builtAt: ago(15) };
   // A new machine hasn't looked yet.
   expect(titles({ runs })).toEqual([]);
-  const none = "SnakeDen's system on Home server got no updates for two weeks";
+  const none = "Home server got no updates for two weeks";
   expect(titles({ checkedAt, runs })).toEqual([none]);
   expect(finder()({ updates: { runs, problem: "No network." } })).toMatchObject(
-    [{ title: none, text: "No network." }],
+    [{ title: none, part: "updates" }],
   );
   expect(titles({ checkedAt, runs: { ...runs, builtAt: ago(13) } })).toEqual(
     [],

@@ -112,7 +112,8 @@ export async function deviceId(endpoint: string): Promise<string> {
 /** The one problem that can't go through the inbox, because the inbox is on that disk. */
 export const fullDisk = {
   title: "SnakeDen's disk is full",
-  text: "Free up space on its machine. Until then, SnakeDen can't save anything or send other notifications.",
+  /** The only notification with a second line, because nobody could know why the others stay away. */
+  text: "No other notifications arrive until there's space again.",
 };
 
 /** After a change of the login, which is how a person ends what somebody may have stolen. */
