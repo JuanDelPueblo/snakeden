@@ -14,7 +14,14 @@ import {
 } from "../../core/home-key.ts";
 import type { MachineCare } from "../../core/machine-care.ts";
 import type { App, Machine } from "../../core/types.ts";
-import { homeApp, homeFiles, homeSecret, imageIn, withImage } from "./files.ts";
+import {
+  homeApp,
+  homeFiles,
+  homeSecret,
+  imageIn,
+  siteBelow,
+  withImage,
+} from "./files.ts";
 import type { MainSide } from "./main-side.ts";
 
 const minute = 60_000;
@@ -71,6 +78,17 @@ export function checkMachine(options: SetUpOptions, id: string): Checked {
   }
   if (!machine.online) {
     throw new Problem(`${name} is offline. Turn it on and try again.`, 409);
+  }
+  const { apps, bookmarks } = den.state.read();
+  const other = siteBelow(options.url, options.homeUrl, [
+    ...apps.flatMap(({ links }) => links.map(({ url }) => url)),
+    ...bookmarks.map(({ url }) => url),
+  ]);
+  if (other) {
+    throw new Problem(
+      `Both dens share a login that every name below ${options.url.hostname} gets, also ${other}. Give the main den a name of its own first.`,
+      409,
+    );
   }
   const github = den.state.updatesDriver();
   if (!github || !repo) throw new Problem("This needs GitHub.", 409);

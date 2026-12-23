@@ -105,6 +105,11 @@ Every path except the login and the app shell needs a session, and a few also ta
 | `POST /api/keys/ask`                               | `{ name }`, answers with `{ code, expiresAt }`, without a login. The key is in the header.                                                                                                                                                                                                                                   |
 | `GET /api/keys/own`                                | How it stands with the key of the request, as a `KeyAnswer`, without a login                                                                                                                                                                                                                                                 |
 | `POST /api/keys/end`                               | Removes the key of the request, and answers 204                                                                                                                                                                                                                                                                              |
+| `POST /api/home-den/add`                           | `{ machine }`, the id of one at home. Answers with the `Operation`. This and the next two belong to the main den.                                                                                                                                                                                                            |
+| `POST /api/home-den/remove`                        | Answers with the `Operation`                                                                                                                                                                                                                                                                                                 |
+| `POST /api/home-den/machines`                      | `{ id, use }`, whether the machine listens to the home den. Answers 204.                                                                                                                                                                                                                                                     |
+| `GET /api/home-den/shared`                         | Streams `shared` events to the home den, with all that both share. Needs the token of the home den.                                                                                                                                                                                                                          |
+| `POST /api/home-den/alive`                         | The home den says that it's there. Needs its token, and answers 204.                                                                                                                                                                                                                                                         |
 | `/api/notifications` and below                     | See [Notifications](#notifications)                                                                                                                                                                                                                                                                                          |
 
 Both streams close when the session ends, and after a day at the latest, so that the login is checked again. Both send a `heartbeat` event every 20 seconds. A browser that hears nothing for longer has lost the connection and should open a new one. The log stream finishes with an `end` event, or with a `problem` event that holds `{ problem }`. The browser must close it then, because it reconnects otherwise.
@@ -127,6 +132,13 @@ The den reads its settings from environment variables. It knows its machines fro
 | `GITHUB_BOT`                            | The account of the bot that proposes new versions. Default `renovate[bot]`.                                                                        |
 | `GITHUB_MACHINES_TOKEN`                 | Another fine-grained token for the repository, with only Contents (read). Every machine gets it. Leave it out if the repository is public.         |
 
+A [home den](home-den.md) needs `DEN_URL` and these two, and none of the others but `DEN_DATA` and `PORT`. The main den writes them into the config repo.
+
+| Variable       | Meaning                                                  |
+| -------------- | -------------------------------------------------------- |
+| `MAIN_DEN_URL` | The address of the main den                              |
+| `HOME_DEN_KEY` | The key of the home den. Only the main den can make one. |
+
 Any of them can also stand in a file, one `NAME=value` on each line without quotes. `DEN_SECRETS` is the path of that file. A variable in the environment wins. Use this for secrets, because everyone who may use Docker on the machine can read the environment of a container.
 
 `bun dev` needs none of them. It uses the sample system and the password `snakeden`, and listens only on `localhost`. `SAMPLE` chooses the pretend homelab: `homelab`, `calm` (no problems) or `empty` (a machine with nothing on it).
@@ -142,7 +154,7 @@ Keep these things in mind:
 
 ## Security
 
-- The session is a signed token in a cookie that page scripts cannot read. The browser sends it only to the host of `DEN_URL`, never to the names below it, because other apps could live there. A second den with the same `DEN_PASSWORD` and `DEN_SESSION_KEY` accepts the token itself, but the browser doesn't bring it there yet. Sharing the login will get its own setting.
+- The session is a signed token in a cookie that page scripts cannot read. The browser sends it only to the host of `DEN_URL`, never to the names below it, because other apps could live there. With a [home den](home-den.md#what-both-share), the browser also sends it to the names below that host.
 - The den keeps no list of sessions. A session ends after 30 days without use, and at the latest 180 days after the login. To end all of them at once, change `DEN_PASSWORD` or `DEN_SESSION_KEY`. This also ends every key of the command line. Logging out removes the cookie from that browser. Only the answer of `/api/events` renews a session, because a slow answer could arrive after a log-out and bring the cookie back.
 - A device that gets notifications keeps getting them after such a change, because it needs no session for that. If you lost a device or somebody else knew the password, also remove the devices that you don't trust under Notifications in Settings.
 - Every request that changes something must come from the den's own origin. Other apps on the same domain count as strangers. Their pages can't open the den's streams either.
@@ -351,6 +363,7 @@ Every event has a key. News with the same key changes the entry in the inbox and
 - While a machine is offline, and for three minutes after it returns, nothing else on it counts: no alert, no connection, and no end of an alert.
 - An alert must last 30 seconds before it is news, and must be gone for 30 seconds before it is over. An alert that gets worse is news again. A new text alone is not.
 - A system that does not answer cannot end its alerts.
+- When the home den and all of its machines are gone together, "Home is offline" stands for all of them.
 - A resolved problem is marked as read, and its notification changes without a sound. Only the return of a machine makes one.
 - A change that fails within 30 seconds goes only to the inbox, because whoever started it has seen it fail.
 - A change that takes longer than its time limit gives one notification. Its end replaces that one, however old the change is by then.

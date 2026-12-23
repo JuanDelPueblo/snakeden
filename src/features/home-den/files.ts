@@ -10,6 +10,16 @@ export function homeUrlOf(main: URL): string {
   return url.origin;
 }
 
+/** Another site below the name of the main den. It would get the login that both dens share. */
+export function siteBelow(main: URL, home: string, urls: string[]) {
+  return urls
+    .flatMap((url) => URL.parse(url)?.hostname ?? [])
+    .find(
+      (host) =>
+        host.endsWith(`.${main.hostname}`) && host !== new URL(home).hostname,
+    );
+}
+
 export type HomeFiles = {
   /** The image of the main den. */
   image: string;

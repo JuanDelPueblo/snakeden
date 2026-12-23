@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { homeFiles, homeUrlOf, imageIn, withImage } from "./files.ts";
+import {
+  homeFiles,
+  homeUrlOf,
+  imageIn,
+  siteBelow,
+  withImage,
+} from "./files.ts";
 
 const image = "ghcr.io/example/snakeden:1.2.3@sha256:" + "a".repeat(64);
 const files = homeFiles({
@@ -28,6 +34,17 @@ test("the files are complete, and have no secret", () => {
   expect(http.routers["home-den"]).toMatchObject({
     ...{ rule: "Host(`home.den.example.com`)", middlewares: ["home-den-near"] },
   });
+});
+
+test("a den at the top of a domain would share its login with other sites", () => {
+  const urls = [
+    ...["https://photos.example.com/albums", "not an address"],
+    ...["https://home.den.example.com", "https://myden.example.com"],
+  ];
+  const find = (main: string) =>
+    siteBelow(new URL(main), homeUrlOf(new URL(main)), urls);
+  expect(find("https://den.example.com")).toBeUndefined();
+  expect(find("https://example.com")).toBe("photos.example.com");
 });
 
 test("a new version changes one line, whatever else somebody has written there", () => {

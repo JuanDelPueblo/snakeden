@@ -81,6 +81,7 @@ SnakeDen doesn't know about changes that you make with it. The next update or re
 | `snakeden vm start <vm>`        | Starts a VM. `stop` shuts it down, and `restart` does both.                                                                             |
 | `snakeden join <address> <key>` | Joins a den, with the key from "Add machine". `--key` asks for the [key for secrets](#the-key-for-secrets) that the machine had before. |
 | `snakeden address <address>`    | Uses another address of the same den                                                                                                    |
+| `snakeden dens`                 | Lists the dens that the machine trusts, and whether each is connected                                                                   |
 | `snakeden repo`                 | Shows the address of the config repo                                                                                                    |
 | `snakeden repo <address>`       | Uses another config repo. [Machines](machines.md#the-config-repo-of-a-machine) explains why only this command can do that.              |
 | `snakeden key`                  | Shows the public key for secrets, which belongs into `.sops.yaml`                                                                       |
@@ -147,6 +148,8 @@ The logs of an app can hold anything that the app writes, also secrets. Keep tha
 The key is in `~/.config/snakeden/logins.json`, which only your user can read. `snakeden logout` removes it from the computer and from the den. If you have lost the computer, select "Remove key" in the app. A new password for the den ends all keys.
 
 To get another right, log in again. The new key takes the place of the old one. A computer can be logged in to several dens. The last one counts, and `--den den.example.com` chooses another.
+
+If you have a [home den](home-den.md), the program learns its address from the main den. When the main den doesn't answer within five seconds, the program asks the home den and says so. The same key works there.
 
 A code works for 10 minutes. `--name` gives the computer another name than its own.
 

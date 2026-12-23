@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { HouseWifiIcon } from "lucide-react";
 import type { HomeDenState, Machine } from "@/core/types.ts";
 import { send, useAction } from "@/web/api.ts";
@@ -88,7 +89,7 @@ function Existing({ home, machine }: { home: HomeDenState; machine: Machine }) {
             <TextLink href={appPath(home.appId)}>Home den</TextLink>.
           </p>
         </div>
-        <a href={url} className={buttonVariants({ variant: "outline" })}>
+        <a href={url} className={cn(buttonVariants({ variant: "outline" }))}>
           Open home den
         </a>
       </div>
@@ -133,7 +134,7 @@ function Existing({ home, machine }: { home: HomeDenState; machine: Machine }) {
           confirm({
             title: "Remove the home den?",
             description:
-              "The machines stop listening to it at once. Its app and its files in Git go away.",
+              "The machines stop listening to it, and its app and its files in Git go away. If somebody else had access to it, also change the password and the session key of this den.",
             action: "Remove home den",
             destructive: true,
             run: () => send("/api/home-den/remove"),
