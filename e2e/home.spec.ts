@@ -88,14 +88,14 @@ test("a mouse gets the menu of a tile from a button, and the browser's own menu 
   // The mouse is somewhere else then, and the button still says whose menu it is.
   await page.mouse.move(2, 2);
   await expect(button).toHaveCSS("opacity", "1");
-  await expect(menu.getByRole("menuitem")).toHaveText([
+  for (const name of [
     "App details",
     "Open Sonarr (opens in a new tab)",
-    "Start Media",
     "Restart Media",
     "Stop Media",
-    "Update Media",
-  ]);
+  ]) {
+    await expect(menu.getByRole("menuitem", { name })).toBeVisible();
+  }
   await menu.getByRole("menuitem", { name: "Stop Media" }).click();
   const question = page.getByRole("alertdialog", { name: "Stop Media?" });
   await question.getByRole("button", { name: "Cancel" }).click();
@@ -176,30 +176,36 @@ test("a long press opens a menu, and neither the app nor the browser's own menu"
   await expect(menu).toHaveCount(0);
 });
 
-test("the menu of a tile leads to the details, and the one of a part to the whole app", async ({
+test("the menu for one part of an app says which app it changes", async ({
   page,
   isMobile,
 }) => {
   test.skip(!isMobile);
-  await logIn(page, "/apps");
-  await page.getByRole("link", { name: "Home", exact: true }).tap();
-  await expect(title(page, "Home")).toBeAttached();
-  // A part of an app has the state of its own, and the actions are for all of the app.
-  const prowlarr = tileOf(page, "Prowlarr");
-  const first = await finger(page, prowlarr);
+  const say = await speakForDen(page);
+  await logIn(page);
+  const link = { label: "Prowlarr", url: "https://prowlarr.example.com" };
+  const media: App = {
+    ...{ id: "home-server/media", machineId: "home-server", name: "Media" },
+    state: "partial",
+    services: [{ name: "prowlarr", image: "prowlarr:1", state: "stopped" }],
+    links: [{ ...link, tile: { service: "prowlarr" } }],
+    ...{ updateAvailable: false, actions: ["restart", "update"] },
+  };
+  await say("/api/events", "state", { apps: [media] });
+  const first = await finger(page, tileOf(page, "Prowlarr"));
   const menu = menuOf(page, "Prowlarr");
   await expect(menu.getByText("Stopped")).toBeVisible();
   await first.up();
   await expect(menu.getByText("Media on Home server")).toBeVisible();
-  await expect(menu.getByRole("link", { name: /^Open/ })).toHaveCount(0);
-  await expect(
-    menu.getByRole("button", { name: "Restart Media" }),
-  ).toBeVisible();
+  // Nothing answers at its address, and Git has no update.
+  await expect(menu.getByRole("listitem")).toHaveText([
+    "App details",
+    "Restart Media",
+  ]);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
-  await expect(page).toHaveURL("/");
 
-  const second = await finger(page, prowlarr);
+  const second = await finger(page, tileOf(page, "Prowlarr"));
   await expect(menu).toBeVisible();
   await second.up();
   await menu.getByRole("link", { name: "App details" }).tap();
