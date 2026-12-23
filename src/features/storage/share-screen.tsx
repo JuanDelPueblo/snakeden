@@ -425,8 +425,8 @@ function PersonRow({
             variant="ghost"
             aria-label={
               password === undefined
-                ? `Change the password of ${name}`
-                : `Keep the password of ${name}`
+                ? `Change password of ${name}`
+                : `Keep password of ${name}`
             }
             onClick={() =>
               onChange({ password: password === undefined ? "" : undefined })

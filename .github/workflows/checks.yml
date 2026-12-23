@@ -2,7 +2,7 @@ name: Checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, vms-shares]
   pull_request:
 
 permissions:
@@ -93,6 +93,31 @@ jobs:
         if: matrix.part == 'den'
         run: >
           bun test src/whole-system.install.test.ts src/whole-system.backups.test.ts src/agent/seal src/agent/machine-files.test.ts
+
+  vms:
+    name: A real VM
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - name: Get ZFS, Incus and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes dnsmasq-base incus ovmf qemu-system-x86 qemu-utils zfsutils-linux
+          sudo modprobe zfs
+          sudo systemctl start incus
+          sudo incus info > /dev/null
+      - name: Make a VM from an image, use it, and take it back
+        run: sudo env "PATH=$PATH" VM_TEST=1 bun test src/agent/machine/real-vms.test.ts
+      - name: What the machine says
+        if: failure()
+        run: sudo sh -c 'incus list; incus info web --show-log; journalctl -b --no-pager -u incus | tail -50; zfs list -t all; ls -lR /dev/zvol; ip address'
 
   backups:
     name: Backups on real disks (${{ matrix.part }})

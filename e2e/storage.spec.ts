@@ -84,6 +84,8 @@ test("a folder is shared, changed and taken back", async ({
   isMobile,
 }) => {
   const name = isMobile ? "Phone share" : "Desk share";
+  // Both sizes share one den, and people stay when a share goes.
+  const person = isMobile ? "lee" : "kim";
   const patience = { timeout: 20_000 };
   test.setTimeout(60_000);
   await logIn(page, "/storage");
@@ -95,13 +97,13 @@ test("a folder is shared, changed and taken back", async ({
   await expect(page.getByText("This folder is new.")).toBeVisible();
   const save = page.getByRole("button", { name: "Share folder" });
   await expect(save).toBeDisabled();
-  await page.getByLabel("Another person").fill("Kim");
+  await page.getByLabel("Another person").fill("Not a name");
   const add = page.getByRole("button", { name: "Add person" });
   await expect(add).toBeDisabled();
-  await page.getByLabel("Another person").fill("kim");
+  await page.getByLabel("Another person").fill(person);
   await add.click();
   await page.getByRole("checkbox", { name: "sam" }).check();
-  await page.getByLabel("Password for kim").fill("correct horse");
+  await page.getByLabel(`Password for ${person}`).fill("correct horse");
 
   // Whoever leaves now is asked first.
   await page.getByRole("link", { name: "Storage" }).first().click();
@@ -113,10 +115,10 @@ test("a folder is shared, changed and taken back", async ({
   await expect(title(page, "Storage")).toBeVisible(patience);
   // The rest hides behind "Show all" when there are many.
   await expect(shares.getByRole("link", { name })).toBeVisible();
-  await expect(shares).toContainText("For kim and sam");
+  await expect(shares).toContainText(`For sam and ${person}`);
 
   await shares.getByRole("link", { name }).click();
-  await expect(page.getByRole("checkbox", { name: "kim" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: person })).toBeChecked();
   await page.getByRole("switch", { name: "They can change files" }).click();
   await page.getByRole("button", { name: "Save share" }).click();
   await expect(title(page, "Storage")).toBeVisible(patience);

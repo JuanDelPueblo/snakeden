@@ -61,7 +61,7 @@ test("a VM is added, changed and removed", async ({ page, isMobile }) => {
   await logIn(page, "/vms");
   await page.getByRole("link", { name: "Add VM" }).click();
   await expect(title(page, "Add a VM to Home server")).toBeFocused();
-  await page.getByLabel("System").selectOption("Ubuntu 26.04");
+  await page.getByLabel("System", { exact: true }).selectOption("Ubuntu 26.04");
   await page.getByLabel("Name", { exact: true }).fill(name);
   await page.getByLabel("Your user name on it").fill("sam");
   await page.getByLabel("SSH key").fill("-----BEGIN OPENSSH PRIVATE KEY-----");
