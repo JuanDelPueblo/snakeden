@@ -96,11 +96,7 @@ async function askRepo(
 export const writeTokenText = (repo: string) =>
   tokenText(
     "SnakeDen needs a token that can change the config repo.",
-    tokenPage(
-      "SnakeDen",
-      repo,
-      "contents=write&pull_requests=write&workflows=write&actions=read&statuses=read",
-    ),
+    tokenPage("SnakeDen", repo, "contents=write&workflows=write"),
   );
 export const readTokenText = (repo: string) =>
   tokenText(

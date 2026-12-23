@@ -167,6 +167,11 @@ function AppPage({ app }: { app: App }) {
             />
             <UnfinishedSettings app={app} />
             <UpdatesCard app={app} />
+            {app.versionsProblem && (
+              <ProblemNote title="Couldn't check for new versions">
+                {app.versionsProblem}
+              </ProblemNote>
+            )}
             {showsServices && (
               <ServicesCard rows={rows} isOffline={isOffline} />
             )}
@@ -256,6 +261,10 @@ function AppState({
   const result = useResult(app.id);
   const isOld = useAppsOutdated() !== undefined;
   const needs = useLoad(app.machineId)?.apps.find(({ id }) => id === app.id);
+  // The state next to it says what the title does. The lists of problems have no room for the reason.
+  const trouble = useDen("alerts")?.find(
+    ({ appId, text }) => appId === app.id && text,
+  );
 
   return (
     <StateCard
@@ -302,6 +311,8 @@ function AppState({
           <ProblemNote>
             {machine?.name} is offline, so nothing can be done here.
           </ProblemNote>
+        ) : trouble && !busy ? (
+          <ProblemNote level={trouble.level}>{trouble.text}</ProblemNote>
         ) : (
           offered.length === 0 &&
           !busy &&

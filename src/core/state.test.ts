@@ -297,7 +297,7 @@ test("a new version belongs to the app whose files it changes, and to no other",
   expect(state.read().apps[0]?.updateAvailable).toBe(true);
   expect(updatesOf("photos")).toBeUndefined();
 
-  const tooMuch = expect.stringContaining("changes more than this app");
+  const tooMuch = expect.stringContaining("also changes other apps");
   report(
     update("both", ["films", "photos"]),
     update("shared", ["sound"]),

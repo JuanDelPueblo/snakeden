@@ -105,13 +105,22 @@ test("a machine joins, and the first app is installed from Git", async () => {
   expect(automations[0]!.nextRunAt).toBeString();
 }, 30_000);
 
-test("a version that Renovate proposes is merged and installed", async () => {
-  await system.github.propose(1, { files: wiki("2.0.0") });
+test("a new version in the registry is offered, written into Git and installed", async () => {
+  system.publish("wiki:2.0.0");
+  const check = async () => {
+    const answer = await system.post("/api/apps/check-updates", {});
+    return (await answer.json()) as { count?: number; problem?: string };
+  };
+  // An image that nobody can ask about isn't up to date.
+  expect(await check()).toEqual({
+    problem: "The registry doesn't have cleaner, or it's private.",
+  });
+  system.publish("cleaner:1.0.0");
+  expect(await check()).toEqual({ count: 1 });
   const done = await system.change("/api/apps/action", await update("2.0.0"));
   expect(done).toMatchObject({ status: "succeeded" });
   expect(done.title).toBe("Update Wiki to 2.0.0");
   expect(done.steps.map(({ title }) => title)).toEqual([
-    "Checking the new version",
     "Accepting the new version",
     "Waiting until the new version arrives",
     "Getting the new version from Git",
@@ -124,10 +133,13 @@ test("a version that Renovate proposes is merged and installed", async () => {
     "Waiting until it works",
   ]);
   expect(versionOf(await appNow())).toBe("2.0.0");
+  const file = `${machineId}/wiki/compose.yaml`;
+  expect(await system.github.file(file)).toBe(wiki("2.0.0")[file]!);
+  expect((await system.github.log())[0]).toBe("Update wiki to 2.0.0");
   expect(dataOfWiki()).toBe("1\n2\n");
   await system.until(
     (state) => !system.app("wiki")(state)?.updates,
-    "the end of the proposal",
+    "the end of the update",
   );
 }, 30_000);
 
@@ -138,11 +150,8 @@ test("the logs of an app reach the browser", async () => {
 });
 
 test("a version that doesn't work is taken back, on the machine and in Git", async () => {
-  await system.github.propose(2, { files: wiki("3.0.0-crashes") });
-  const failed = await system.change(
-    "/api/apps/action",
-    await update("3.0.0-crashes"),
-  );
+  system.publish("wiki:3.0.0", "crashes");
+  const failed = await system.change("/api/apps/action", await update("3.0.0"));
   expect(failed.status).toBe("failed");
   expect(failed.problem).toContain("ends again and again");
   expect(failed.problem).toEndWith("Git has the version before again too.");
@@ -163,8 +172,8 @@ test("a version that doesn't work is taken back, on the machine and in Git", asy
 }, 30_000);
 
 test("a den that restarts in the middle of an update sees its end", async () => {
-  await system.github.propose(3, { files: wiki("4.0.0") });
-  const request = await update("4.0.0");
+  system.publish("wiki:2.1.0");
+  const request = await update("2.1.0");
   const goOn = system.holdDocker();
   const id = await system.begin("/api/apps/action", request);
   await system.until(
@@ -183,12 +192,12 @@ test("a den that restarts in the middle of an update sees its end", async () => 
   );
   goOn();
   expect(await system.endOf(id)).toMatchObject({ status: "succeeded" });
-  expect(versionOf(await appNow())).toBe("4.0.0");
+  expect(versionOf(await appNow())).toBe("2.1.0");
 }, 30_000);
 
 test("an agent that is killed in the middle of an update takes it back and says so", async () => {
-  await system.github.propose(4, { files: wiki("5.0.0") });
-  const request = await update("5.0.0");
+  system.publish("wiki:2.2.0");
+  const request = await update("2.2.0");
   const goOn = system.holdDocker();
   const id = await system.begin("/api/apps/action", request);
   await system.until(
@@ -205,7 +214,7 @@ test("an agent that is killed in the middle of an update takes it back and says 
   expect(failed.status).toBe("failed");
   expect(failed.problem).toContain("This stopped before it was done.");
   expect(failed.problem).toContain("The version before runs again");
-  expect(versionOf(await appNow())).toBe("4.0.0");
+  expect(versionOf(await appNow())).toBe("2.1.0");
 }, 30_000);
 
 test("an automation runs", async () => {
@@ -302,9 +311,7 @@ test("an app that updates by itself gets a new version without anybody", async (
   });
   expect((await appNow())?.updatesItself).toBe(true);
 
-  await system.github.propose(6, {
-    files: wiki("1.1.0"),
-  });
+  system.publish("wiki:1.1.0");
   const good = await system.until(
     ({ operations }) =>
       operations.find((one) => one.automatic && one.status === "succeeded"),
@@ -312,27 +319,55 @@ test("an app that updates by itself gets a new version without anybody", async (
   );
   expect(good.title).toBe("Update Wiki to 1.1.0");
 
-  await system.github.propose(7, { files: wiki("1.2.0-sick") });
+  system.publish("wiki:1.2.0", "sick");
   const bad = await system.until(
     ({ operations }) =>
       operations.find((one) => one.automatic && one.status === "failed"),
     "the update that fails",
   );
   expect(bad.problem).toEndWith("Git has the version before again too.");
-  // The bot proposes the same again, and nobody installs it.
-  await system.github.propose(8, { files: wiki("1.2.0-sick") });
+  // The registry still has it, and nobody installs it again.
   await system.until(
     (state) =>
       system
         .app("wiki")(state)
         ?.updates?.some((one) => one.failedBefore),
-    "the proposal that is known already",
+    "the version that is known already",
   );
   await Bun.sleep(300);
   const { operations } = await system.read();
   expect(operations.filter(({ automatic }) => automatic)).toHaveLength(2);
   expect(versionOf(await appNow())).toBe("1.1.0");
 }, 60_000);
+
+test("a version that was built again is installed too, where Git has its digest", async () => {
+  const digest = system.publish("wiki:1.3.0");
+  await system.github.push("main", wiki(`1.3.0@${digest}`));
+  await system.change("/api/config/apply", await system.applyAll());
+  const runs = async () => (await appNow())!.services[0]!.image;
+  expect(await runs()).toBe(`wiki:1.3.0@${digest}`);
+  // Nobody has to press anything for this app.
+  const again = system.publish("wiki:1.3.0");
+  await system.until(
+    ({ operations }) =>
+      operations.find(({ title, status }) =>
+        title.includes(again.slice(7, 14)) ? status === "succeeded" : false,
+      ),
+    "the new build",
+  );
+  expect(await runs()).toBe(`wiki:1.3.0@${again}`);
+
+  // This one isn't surely a small step, so it waits for somebody.
+  system.publish("wiki:1.3.0.1");
+  const { next } = await system.until((state) => {
+    const app = system.app("wiki")(state);
+    const next = app?.updates?.find(({ unsure }) => unsure);
+    return next && { next };
+  }, "the version that is unclear");
+  expect(next.changes).toMatchObject([{ from: "1.3.0", to: "1.3.0.1" }]);
+  await Bun.sleep(300);
+  expect(await runs()).toBe(`wiki:1.3.0@${again}`);
+}, 30_000);
 
 test("an app is removed, and its data stays when somebody wants that", async () => {
   const app = await appNow();

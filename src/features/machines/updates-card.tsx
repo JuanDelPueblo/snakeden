@@ -51,7 +51,12 @@ export function UpdatesCard({
   const isReady = available?.isDownloaded && !pausedAt;
 
   return (
-    <SectionCard title="System updates" description={seen} padded={false}>
+    <SectionCard
+      id="updates"
+      title="System updates"
+      description={seen}
+      padded={false}
+    >
       <div className="flex flex-col gap-4 px-4 pt-1 pb-4">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div role="status" className="min-w-0">
@@ -120,14 +125,23 @@ export function UpdatesCard({
 }
 
 function Notes({
-  updates: { problem, available, wentBackFrom },
+  updates: { problem, isRefused, available, wentBackFrom },
 }: {
   updates: SystemUpdates;
 }) {
   return (
     <>
-      {problem && (
-        <ProblemNote title="Couldn't check for updates">{problem}</ProblemNote>
+      {isRefused ? (
+        <ProblemNote title="Refused an update that SnakeDen hasn't signed">
+          If the next one is refused too, somebody may be changing the updates
+          on their way.
+        </ProblemNote>
+      ) : (
+        problem && (
+          <ProblemNote title="Couldn't check for updates">
+            {problem}
+          </ProblemNote>
+        )
       )}
       {available?.isUrgent && (
         <ProblemNote>
@@ -136,15 +150,15 @@ function Notes({
       )}
       {available?.failedBefore && (
         <ProblemNote title="The new version didn't work">
-          The machine tried it and went back by itself. SnakeDen tries again
-          with the next version.
+          The machine went back by itself. SnakeDen tries again with the next
+          version.
         </ProblemNote>
       )}
       {wentBackFrom && (
         <ProblemNote
           title={`The version of ${describeVersion(wentBackFrom)} didn't work`}
         >
-          The machine tried it and went back by itself.
+          The machine went back by itself.
         </ProblemNote>
       )}
       {available?.problem && (
@@ -179,10 +193,10 @@ function Summary({ updates }: { updates: SystemUpdates }) {
         title={`New version of ${describeVersion(to)}`}
         detail={
           isDownloaded
-            ? "Downloaded. It starts when you restart into it."
+            ? "Downloaded, and starts when you restart into it"
             : failedBefore
-              ? "This machine doesn't try it again by itself."
-              : "It downloads by itself at night."
+              ? "Won't be tried again by itself"
+              : "Downloads by itself at night"
         }
       />
     );
@@ -255,7 +269,7 @@ function OtherVersions({
     confirm({
       title: `${verbFor(version)} to the version of ${describeVersion(version)} on ${name}?`,
       description:
-        "It starts with the next restart. Updates are paused from then on.",
+        "The chosen version starts with the next restart. Updates are paused from then on.",
       action: verbFor(version) === "Go" ? "Go to version" : "Go back",
       run: () => send("/api/machines/go-back", { id, ...body }),
     });

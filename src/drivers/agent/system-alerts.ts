@@ -19,61 +19,51 @@ export function aboutUpdates(
   if (!updates) return [];
   const { available, isRefused, pausedAt, runs, problem } = updates;
   const { checkedAt, wentBackFrom } = updates;
-  const level = "warning" as const;
+  const shared = { level: "warning" as const, part: "updates" as const };
   const ageOf = (date: string | undefined) =>
     date ? now.getTime() - Date.parse(date) : 0;
 
   if (isRefused) {
     return [
       {
-        ...{ key: "updates/refused", level },
-        title: `${name} has refused an update that isn't signed by SnakeDen`,
-        text: "Nothing has changed on the machine. If it refuses the next one too, somebody may have changed the updates on their way.",
+        ...{ key: "updates/refused", ...shared },
+        title: `${name} refused an update that SnakeDen hasn't signed`,
       },
     ];
   }
   if (available?.failedBefore) {
     return [
       {
-        ...{ key: "updates/failed", level, since: available.since },
-        title: `The new version didn't work on ${name}`,
-        text: "The machine went back to the one before by itself. SnakeDen tries again with the next version.",
+        ...{ key: "updates/failed", ...shared, since: available.since },
+        title: `An update of ${name} failed and was undone`,
       },
     ];
   }
   if (wentBackFrom) {
     return [
       {
-        ...{ key: "updates/failed", level },
-        title: `The version of ${describeVersion(wentBackFrom)} didn't work on ${name}`,
-        text: "The machine went back to the one before by itself.",
+        ...{ key: "updates/failed", ...shared },
+        title: `The version of ${describeVersion(wentBackFrom)} failed on ${name} and was undone`,
       },
     ];
   }
   if (available) {
-    const { since, isUrgent, isDownloaded, problem: why } = available;
+    const { since, isUrgent } = available;
     const { urgentSince = since } = available;
     const age = ageOf(since);
-    const next =
-      why ??
-      (isDownloaded
-        ? "Restart it into the new version."
-        : "Download the update, and restart it into the new version.");
     if (isUrgent && ageOf(urgentSince) >= urgentMs) {
       return [
         {
-          ...{ key: "updates/urgent", level, since: urgentSince },
+          ...{ key: "updates/urgent", ...shared, since: urgentSince },
           title: `An update for ${name} closes a serious security hole`,
-          text: pausedAt ? "Its updates are paused. Resume them." : next,
         },
       ];
     }
     if (!pausedAt && age >= waitsMs) {
       return [
         {
-          ...{ key: "updates/waits", level, since },
+          ...{ key: "updates/waits", ...shared, since },
           title: `An update for ${name} has waited for a week`,
-          text: next,
         },
       ];
     }
@@ -85,11 +75,8 @@ export function aboutUpdates(
   if (pausedAt || restartNeededSince || ageOf(runs?.builtAt) < oldMs) return [];
   return [
     {
-      ...{ key: "updates/none", level },
-      title: `SnakeDen's system on ${name} got no updates for two weeks`,
-      text:
-        problem ??
-        "There is no newer version. Until there is one, security holes stay open.",
+      ...{ key: "updates/none", ...shared },
+      title: `${name} got no updates for two weeks`,
     },
   ];
 }

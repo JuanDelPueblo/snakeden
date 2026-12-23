@@ -99,12 +99,21 @@ class RealDocker implements Docker {
 
   async image(reference: string): Promise<Image | undefined> {
     const image = (await this.api.get(`/images/${reference}/json`)) as
-      | { Config?: { Volumes?: object | null; User?: string } | null }
+      | {
+          Created?: string;
+          Config?: {
+            Volumes?: object | null;
+            User?: string;
+            Labels?: Record<string, string> | null;
+          } | null;
+        }
       | undefined;
     return (
       image && {
         volumes: Object.keys(image.Config?.Volumes ?? {}),
         user: image.Config?.User ?? "",
+        ...(image.Created && { created: image.Created }),
+        labels: image.Config?.Labels ?? {},
       }
     );
   }

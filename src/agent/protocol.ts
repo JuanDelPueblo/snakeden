@@ -179,6 +179,8 @@ const requests = {
 
   /** Looks at what Git has now. */
   "check-apps": object({ kind: oneOf("check-apps") }),
+  /** Asks the registries for newer versions of its apps. */
+  "find-newer": object({ kind: oneOf("find-newer") }),
   /** Installs what Git has for an app at a commit of the main branch. */
   deploy: object({
     kind: oneOf("deploy"),
@@ -421,7 +423,7 @@ const disk = object({
   sizeBytes: bytes,
   kind: oneOf("hdd", "ssd", "unknown"),
   condition: oneOf("healthy", "failing", "unknown"),
-  /** What is wrong with it, set when it's failing, for example "It has 12 damaged sectors." */
+  /** What is wrong with it, set when it's failing, for example "12 damaged sectors." */
   problem: optional(words),
   temperatureC: optional(number(-50, 200)),
   /** The disk says itself that more is bad for it. */
@@ -680,6 +682,19 @@ const appReport = object({
       100,
     ),
   ),
+  newer: optional(
+    list(
+      object({
+        ...{ image: sentences, to: sentences },
+        step: optional(oneOf("unsure", "major")),
+        ...{ why: optional(sentences), highest: optional(sentences) },
+        names: optional(object({ from: sentences, to: sentences })),
+        source: optional(webAddress),
+      }),
+      100,
+    ),
+  ),
+  newerProblem: optional(sentences),
   jobProblems: optional(list(object({ job: service, text: sentences }), 100)),
   jobsSince: optional(list(object({ job: service, at: date }), 100)),
 });

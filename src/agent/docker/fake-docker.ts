@@ -47,6 +47,8 @@ export class FakeDocker implements Docker {
   auths: BuildOptions["auths"] = {};
   /** Images that were built from code that doesn't work. */
   readonly crashing = new Set<string>();
+  /** The same for others whose name doesn't say how they are, such as "-sick". By image. */
+  behaviours = new Map<string, string>();
   /** Files that an image has, by its name and the folder. */
   readonly contents = new Map<string, Record<string, string>>();
   /** The exit codes of automations, by service. */
@@ -75,7 +77,8 @@ export class FakeDocker implements Docker {
 
   async image(reference: string): Promise<Image | undefined> {
     if (!this.images.has(reference)) return undefined;
-    return this.facts.get(reference) ?? { volumes: [], user: "" };
+    const created = "2026-01-01T00:00:00Z";
+    return { volumes: [], user: "", created, ...this.facts.get(reference) };
   }
 
   async copyFromImage(image: string, place: string, folder: string) {
@@ -276,7 +279,11 @@ export class FakeDocker implements Docker {
       now.push({
         ...{ id: `${++this.number}`, name: `${project.name}-${name}-1` },
         ...{ project: project.name, service: name, isOneOff: false, image },
-        ...behaviourOf(this.crashing.has(image) ? "-crashes" : behaviour),
+        ...behaviourOf(
+          this.crashing.has(image)
+            ? "-crashes"
+            : (this.behaviours.get(image) ?? behaviour),
+        ),
         hasFailed: false,
         comesBack: restart !== "no",
         startedAt: new Date(0).toISOString(),

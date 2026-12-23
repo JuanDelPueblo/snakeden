@@ -192,7 +192,9 @@ test("the end of a token that only a machine has is shown and told", async () =>
   const { alerts, connections } = den.den.state.read();
   expect(alerts[0]).toMatchObject({
     ...{ level: "warning", machineId: "cloud-server" },
-    title: "REGISTRY_PASSWORD_GHCR_IO ends soon on Cloud server",
+    title: expect.stringMatching(
+      /^REGISTRY_PASSWORD_GHCR_IO of Cloud server ends on \d+ \w+ \d{4}$/,
+    ),
     text: expect.stringContaining("next to cloud-server/machine.toml"),
   });
   expect(connections.flatMap(({ tokens }) => tokens ?? [])).toEqual(tokens);

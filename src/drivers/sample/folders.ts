@@ -81,15 +81,15 @@ export const calmUps = (): Ups => ({
 export const folderAlerts = (machineId: string, source: string): Alert[] => [
   {
     ...{ id: `${source}/ups/power`, machineId, source, level: "warning" },
-    title: "Home server runs on battery",
-    text: "It lasts about 25 more minutes.",
+    part: "ups",
+    title: "Home server has 25 minutes left on battery",
+    endTitle: "Home server is back on mains power",
     since: ago(4 * minute),
   },
   {
     ...{ id: `${source}/shares/scans`, machineId, source, level: "warning" },
     isAboutStorage: true,
     title: "Share Scans on Home server is off",
-    text: "The folder /mnt/tank/scans doesn't exist.",
     since: ago(2 * hour),
   },
 ];
@@ -98,7 +98,7 @@ export const folderAlerts = (machineId: string, source: string): Alert[] => [
 export const machineChanges = (): ConfigChange[] => [
   {
     ...{ id: "look 0", kind: "machine", title: "Add the user grandma" },
-    details: ["It has the number 1004.", "It belongs to the group family."],
+    details: ["Number 1004.", "In the group family."],
   },
   {
     ...{

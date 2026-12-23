@@ -1,4 +1,4 @@
-import { expect, logIn, test, title } from "./app.ts";
+import { expect, finger, logIn, test, tileOf, title } from "./app.ts";
 
 test("every section opens from the navigation", async ({ page, isMobile }) => {
   await logIn(page);
@@ -105,7 +105,9 @@ test("the keyboard reaches the content without passing the navigation", async ({
   ).toBeFocused();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("link", { name: "Install app" })).toBeFocused();
+  await expect(
+    page.getByRole("button", { name: "Check for updates" }),
+  ).toBeFocused();
 });
 
 test("the sidebar stays narrow after a reload", async ({ page, isMobile }) => {
@@ -179,6 +181,7 @@ test("going back takes along what lies over the page", async ({
 
 test("the Back button of a phone only closes the dialog or menu", async ({
   page,
+  isMobile,
 }) => {
   // Only a real phone sends this, so the test stands in for the browser.
   await page.addInitScript(() => {
@@ -220,6 +223,16 @@ test("the Back button of a phone only closes the dialog or menu", async ({
   await pressBack();
   await expect(page.getByRole("menu")).toBeHidden();
   await expect(title(page, "Apps")).toBeVisible();
+
+  if (!isMobile) return;
+  await page.getByRole("link", { name: "Home", exact: true }).tap();
+  const { up } = await finger(page, tileOf(page, "Grafana"));
+  const menu = page.getByRole("dialog", { name: "Grafana" });
+  await expect(menu).toBeVisible();
+  await up();
+  await pressBack();
+  await expect(menu).toBeHidden();
+  await expect(page).toHaveURL("/");
 });
 
 test("a first visit recovers when the app doesn't arrive", async ({ page }) => {

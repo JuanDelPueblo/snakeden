@@ -40,7 +40,7 @@ export type Machine = {
   apps: Pick<
     MachineApps,
     | ("check" | "change" | "hold" | "seal" | "endingOf")
-    | ("stopJob" | "readJobLog" | "makeSpace" | "canMakeSpace")
+    | ("stopJob" | "readJobLog" | "makeSpace" | "canMakeSpace" | "findNewer")
   >;
   own: Pick<
     OwnMachine,
@@ -165,6 +165,7 @@ const handlers: { [K in Handled]: Handler<K> } = {
     run: async (_, machine) => () => machine.leave(),
   },
   "check-apps": { how: "read", run: (_, { apps }) => apps.check() },
+  "find-newer": { how: "read", run: (_, { apps }) => apps.findNewer() },
   "seal-secrets": {
     how: "read",
     run: async (request, machine, _, id) =>

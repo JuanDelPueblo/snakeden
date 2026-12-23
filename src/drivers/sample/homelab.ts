@@ -438,8 +438,8 @@ function cloudSystem(): SampleSystem {
         machineId: cloud,
         source: `sample-system:${cloud}`,
         level: "warning",
+        part: "updates",
         title: "An update for Cloud server closes a serious security hole",
-        text: "Restart it into the new version.",
         since: ago(8 * day),
       },
     ],
@@ -474,19 +474,16 @@ function garageSystem(): SampleSystem {
     id: string,
     level: Alert["level"],
     title: string,
-    text: string,
     since: number,
-    diskId?: string,
+    about: Pick<Alert, "diskId" | "part" | "isAboutStorage">,
   ): Alert => ({
     id: `${source}/${id}`,
     machineId: garage,
     source,
-    isAboutStorage: true,
-    diskId,
     level,
     title,
-    text,
     since: ago(since),
+    ...about,
   });
   return {
     version: versionOf(versionFrom(18)),
@@ -495,24 +492,22 @@ function garageSystem(): SampleSystem {
         "failing/garage-1",
         "critical",
         "Disk sda in Garage server is failing",
-        "It has 12 damaged sectors. Copy its data and replace it.",
         2 * day,
-        "garage-1",
+        { diskId: "garage-1", isAboutStorage: true },
       ),
       alert(
         "hot/garage-2",
         "warning",
         "Disk sdb in Garage server is too hot",
-        "Make sure that the fans run and air gets to it.",
         3 * day,
-        "garage-2",
+        { diskId: "garage-2" },
       ),
       alert(
         "full//srv/backups",
         "warning",
         "/srv/backups on Garage server is almost full",
-        "Delete what you don't need there.",
         4 * day,
+        { part: "in-use" },
       ),
     ],
     system: {
@@ -527,7 +522,7 @@ function garageSystem(): SampleSystem {
           sizeBytes: 4 * TB,
           kind: "hdd",
           condition: "failing",
-          problem: "It has 12 damaged sectors.",
+          problem: "12 damaged sectors.",
           temperatureC: 38,
           hoursOn: 52_700,
           canTest: true,
@@ -698,7 +693,7 @@ function apps(): App[] {
       "Charts of everything that is measured",
       { grafana: "grafana/grafana:12.3.1", metrics: "prom/prometheus:v3.8.1" },
     ),
-    app(home, "Homebox", "Household", "What is in which box in the attic", {
+    app(home, "Homebox", "Household", "Finds the right box in the attic", {
       homebox: "ghcr.io/sysadminsmedia/homebox:0.22.3",
     }),
     app(home, "Stirling PDF", "Files", "Splits, joins and signs documents", {
@@ -819,7 +814,7 @@ function proposals(): Proposal[] {
       update: {
         id: `example/homelab#${number}`,
         commit: `${number}`.repeat(20),
-        url: `https://github.com/example/homelab/pull/${number}`,
+        url: `https://github.com/example/${appId.split("/")[1]}/releases/tag/${to}`,
         changes: Object.keys(images).map((service) => ({ service, from, to })),
         major: false,
         hasNotes: notes !== undefined,
@@ -850,6 +845,7 @@ function proposals(): Proposal[] {
       ["32-apache", "33-apache"],
       {
         major: true,
+        highest: ["34-apache"],
         notes: `33.0.0
 
 - The files page has a new look
@@ -866,7 +862,10 @@ Turn off apps that don't support version 33 yet. The first start converts the da
       `${cloud}/miniflux`,
       { miniflux: "miniflux/miniflux:2.2.16" },
       ["2.2.15", "2.2.16"],
-      { problem: "One of its checks failed. Look at it before you go on." },
+      {
+        problem:
+          "This version also changes other apps, so it can't be accepted here.",
+      },
     ),
     propose(44, grafana, { grafana: "grafana/grafana:12.3.2" }, [
       "12.3.1",
@@ -1056,7 +1055,6 @@ function storageAlerts(): Alert[] {
       source,
       level: "critical",
       title: "Disk nvme1n1 in pool fast has failed",
-      text: "Replace the disk.",
       since: ago(5 * hour),
     },
     ...folderAlerts(home, source),

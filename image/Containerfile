@@ -108,11 +108,10 @@ COPY package.json bun.lock tsconfig.json ./
 RUN bun install --frozen-lockfile --production --ignore-scripts
 COPY scripts ./scripts
 COPY src ./src
-# The version of the den that "snakeden setup" installs, and the commit of this.
+# The version of the den that "snakeden setup" installs.
 ARG SNAKEDEN_VERSION=
-ARG SNAKEDEN_COMMIT=
 RUN set -eux; \
-    export SNAKEDEN_VERSION="$SNAKEDEN_VERSION" SNAKEDEN_COMMIT="$SNAKEDEN_COMMIT"; \
+    export SNAKEDEN_VERSION="$SNAKEDEN_VERSION"; \
     bun scripts/build-agent.ts --only x64; \
     mkdir --parents /out/usr/lib/snakeden; \
     gunzip --stdout dist/agent/snakeden-x64.gz > /out/usr/lib/snakeden/snakeden; \
