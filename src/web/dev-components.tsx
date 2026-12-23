@@ -28,7 +28,8 @@ import {
   DropdownMenuTrigger,
 } from "@/web/components/ui/dropdown-menu.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
-import { UsageBar } from "@/web/components/usage-bar.tsx";
+import { UsageBar, UsageHead } from "@/web/components/usage-bar.tsx";
+import { UsageChart } from "@/web/components/usage-chart.tsx";
 
 const states: RunState[] = [
   "running",
@@ -110,6 +111,38 @@ export default function DevComponentsScreen() {
               label="Has room"
               usage={{ usedBytes: 11.9 * TB, totalBytes: 21.8 * TB }}
             />
+            <UsageBar
+              label="With its parts"
+              usage={{ usedBytes: 20 * TB, totalBytes: 21.8 * TB }}
+              parts={[
+                { kind: "apps", amount: 11 * TB },
+                { kind: "vms", amount: 3 * TB },
+                { kind: "files", amount: 3 * TB },
+                { kind: "snapshots", amount: 2 * TB },
+                { kind: "system", amount: 1 * TB },
+              ]}
+              withAmounts
+            />
+            <div>
+              <UsageHead label="Of the last 12 minutes" value={0.3} />
+              <UsageChart
+                past={[
+                  0.1,
+                  0.8,
+                  0.2,
+                  null,
+                  null,
+                  0.2,
+                  null,
+                  0.5,
+                  0.4,
+                  0.3,
+                  1,
+                  0,
+                ]}
+                now={0.3}
+              />
+            </div>
             <UsageBar
               label="Getting full"
               usage={{ usedBytes: 0.44 * TB, totalBytes: 0.5 * TB }}
