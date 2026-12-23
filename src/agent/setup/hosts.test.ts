@@ -4,6 +4,7 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connect } from "../../drivers/github/api.ts";
 import { run as realRun, type Run } from "../run.ts";
 import { Cloudflare } from "./cloudflare.ts";
 import {
@@ -28,9 +29,11 @@ const bare = join(root, "git/someone/config.git");
 const domain = "example.com";
 const records: PretendRecord[] = [];
 let status: "active" | "pending" = "active";
+const ended = new Set<string>();
 const world = serveHosts(
   pretendGithub({
     folder: join(root, "git"),
+    hasEnded: (token) => ended.has(token),
     tokens: {
       write: allRights,
       reader: { contents: "read" },
@@ -134,6 +137,59 @@ test("a push by somebody else at the same moment isn't lost, and the token is in
     name.startsWith("snakeden-repo-"),
   );
   expect(left).toEqual([]);
+});
+
+test("a den changes files through the API with a token that has only Contents", async () => {
+  await changeRepo(
+    repoWith("write"),
+    async () => ({ ...(await add()), ".github/workflows/x.yaml": "on: {}\n" }),
+    "Start",
+  );
+  const den = connect(hosts.api, "someone/config", "no-workflows");
+  const { sha } = await den.content("a/x.yaml", "main");
+  const change = { message: "One", branch: "main", sha, text: "x: 2\n" };
+  const first = await den.save("a/x.yaml", change);
+  expect(await den.head("main")).toBe(first);
+  const second = await den.commit(
+    first,
+    [
+      { path: "b/new.yaml", text: "ü\n" },
+      { path: "README.md", text: null },
+    ],
+    "Two",
+  );
+  expect(await den.head("main")).toBe(first);
+  await den.moveBranch("main", second);
+  expect(await den.file("b/new.yaml", "main")).toBe("ü\n");
+  expect(await show("a/x.yaml")).toBe("x: 2\n");
+  const files = await $`git -C ${bare} ls-tree -r --name-only main`.text();
+  expect(files).toBe(".github/workflows/x.yaml\na/x.yaml\nb/new.yaml\n");
+  // Nobody loses a commit that came in between.
+  await expect(den.moveBranch("main", first)).rejects.toMatchObject({
+    status: 422,
+  });
+
+  const path = ".github/workflows/x.yaml";
+  const other = await den.commit(second, [{ path, text: "" }], "Three");
+  await expect(den.moveBranch("main", other)).rejects.toMatchObject({
+    status: 403,
+  });
+  const reader = connect(hosts.api, "someone/config", "reader");
+  expect(await reader.file("a/x.yaml", "main")).toBe("x: 2\n");
+  await expect(reader.commit(second, [], "Four")).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(den.get("/pulls")).rejects.toMatchObject({ status: 403 });
+});
+
+test("a token that has ended opens nothing anymore", async () => {
+  await changeRepo(repoWith("write"), add, "Start");
+  ended.add("reader");
+  expect(await problemWithReadToken(repoWith("reader"))).toContain(
+    "doesn't accept this token",
+  );
+  ended.clear();
+  expect(await problemWithReadToken(repoWith("reader"))).toBeUndefined();
 });
 
 test("GitHub's refusal of a workflow is explained", async () => {

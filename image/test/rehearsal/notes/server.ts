@@ -1,5 +1,5 @@
 // Stands in for a real app of notes: SQLite in /data, a secret as a file, two ports, and a database that
-// only newer versions can read. Version 3 changes the database and then doesn't work.
+// only newer versions can read. A broken version changes the database and then doesn't work.
 import { Database } from "bun:sqlite";
 import { mkdirSync, readFileSync } from "node:fs";
 
@@ -24,7 +24,7 @@ database.run(
 );
 database.run("INSERT INTO about VALUES (?)", [version]);
 mkdirSync("/data/uploads", { recursive: true });
-if (version === 3) {
+if (process.env.BROKEN) {
   database.run("ALTER TABLE notes RENAME COLUMN text TO body");
   throw new Error("This version is broken");
 }

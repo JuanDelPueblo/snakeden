@@ -7,7 +7,9 @@
 #   rehearse-vps.sh rescue    from a rescue system, onto a disk that nobody uses
 #
 # Each does everything twice, with the same image and the same config repo: once with UEFI, once with BIOS.
-cd "$(dirname "$0")"; . ./lib.sh; . ./lan.sh; . ./rehearsal/world.sh
+# With ROUNDS=1, it's only the first. The first one from a rescue system also has what the owner does in the
+# web app in the weeks after that day (rehearsal/weeks.sh).
+cd "$(dirname "$0")"; . ./lib.sh; . ./lan.sh; . ./rehearsal/world.sh; . ./rehearsal/weeks.sh
 way="$1"
 # Whoever waits for this sees in the statuses of the commit how far it is.
 say() {
@@ -60,20 +62,20 @@ den_starts() {
   if [ "$((SECONDS - start))" -gt 2 ]; then result "The den was busy before $1" "$((SECONDS - start)) seconds"  >&2; fi
   echo "$answer"
 }
-# den_does PATH BODY: starts a change in the den, and waits for its end.
-den_does() {
-  local id status limit=$((SECONDS + 1500))
-  id="$(den_starts "$1" "$2" | jq -r .id)"
+# den_ends PATH BODY: starts a change in the den, waits for its end and prints that.
+den_ends() {
+  local id found limit=$((SECONDS + 1500))
+  id="$(den_starts "$1" "$2" | jq -r .id)" || exit 1
   while :; do
-    status="$(den_state | jq -r --arg id "$id" '.operations[] | select(.id == $id) | .status' 2> /dev/null || true)"
-    case "$status" in
-      succeeded) return ;;
-      '' | running) ;;
-      *) den_state | jq --arg id "$id" '.operations[] | select(.id == $id)'; fail "The den: $1 $status" ;;
-    esac
+    found="$(den_state | jq -c --arg id "$id" '.operations[] | select(.id == $id and .status != "running")' 2> /dev/null || true)"
+    if [ -n "$found" ]; then echo "$found"; return; fi
     [ "$SECONDS" -lt "$limit" ] || fail "The den does not finish $1"
     sleep 3
   done
+}
+den_does() {
+  local end; end="$(den_ends "$1" "$2")"
+  [ "$(jq -r .status <<< "$end")" = succeeded ] || fail "The den: $1 $end"
 }
 notes() { visit notes.example.org/api/notes -H "Authorization: Bearer $server_secret" "$@"; }
 # apps_run: what the server shows about its apps.
@@ -86,11 +88,17 @@ make_images() {
   say "Build the den and a pretended app of notes"
   sudo docker build --quiet --build-arg SNAKEDEN_VERSION=0.1.1 --tag "$registry/snakeden:0.1.1" "$top" > /dev/null
   sudo docker push --quiet "$registry/snakeden:0.1.1"
-  for version in 1 2 3; do
-    sudo docker build --quiet --build-arg "VERSION=$version" --tag "$registry/pretend-notes:v1.$((version - 1)).0" "$here/notes" > /dev/null
-    sudo docker push --quiet "$registry/pretend-notes:v1.$((version - 1)).0"
-  done
+  publish_notes v1.0.0 1
+  # Where the weeks after the day are played too, the others come out only then.
+  if ! has_weeks 1; then publish_notes v1.1.0 2; publish_notes v1.2.0 3 broken; fi
 }
+# publish_notes TAG VERSION [BROKEN]: a new release of the app, which is what everybody should use from then on.
+publish_notes() {
+  sudo docker build --quiet --build-arg "VERSION=$2" --build-arg "BROKEN=${3:-}" --tag "$registry/pretend-notes:$1" --tag "$registry/pretend-notes:latest" "$here/notes" > /dev/null
+  sudo docker push --quiet "$registry/pretend-notes:$1"; sudo docker push --quiet "$registry/pretend-notes:latest"
+}
+# has_weeks ROUND: whether this round has them. They do the same after each way to install.
+has_weeks() { [ "$way" = rescue ] && [ "$1" = 1 ]; }
 # published VERSION: what the server gets as the newest system.
 published() { skopeo copy --quiet --src-tls-verify=false --dest-tls-verify=false "docker://$REGISTRY/$NAME:$1" "docker://$registry/snakeden-os:stable"; }
 
@@ -231,11 +239,11 @@ setup() {
   local shown="$answers/setup-$way-$round-$2.txt" watcher
   rm -f "$shown"; touch "$shown"
   sign_in "$shown" & watcher=$!
-  OUTPUT="$shown" REPO=someone/config READ_TOKEN=pretend-read-token KEY="$machine_key" RESTORE="$1" COMMAND="snakeden setup --again" \
+  OUTPUT="$shown" REPO=someone/config READ_TOKEN="$read_token" KEY="$machine_key" RESTORE="$1" COMMAND="snakeden setup --again" \
     SSH="ssh -i $WORK/key -p $VM_PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@$VM_HOST" \
     expect "$here/setup.exp" || { on 'cat /etc/resolv.conf; ip route; getent ahosts github.com; curl -sSI https://github.com/ | head -3; env -i PATH="$PATH" git ls-remote https://github.com/x/y; tailscale status; tailscale dns status; snakeden status; snakeden apps; journalctl -b -u snakeden-agent --no-pager | tail -60; docker ps -a; docker logs --tail 30 traefik-traefik-1' || true; denials; fail "Setup has failed"; }
   kill "$watcher" 2> /dev/null || true
-  if grep -qF -e "$machine_key" -e pretend-read-token "$shown"; then fail "Setup shows a secret"; fi
+  if grep -qF -e "$machine_key" -e "$read_token" "$shown"; then fail "Setup shows a secret"; fi
 }
 
 everything_works() {
@@ -255,10 +263,15 @@ notes_are() {
   [ "$(jq -c . "$answers/notes.json")" = "$(jq -nc '$ARGS.positional' --args "$@")" ] || { cat "$answers/notes.json"; fail "The notes are other ones"; }
   on 'cd /var/lib/snakeden/apps/notes/uploads; ls | wc -l'
 }
+# connect_radarr: the owner makes a token for an app, and gives it to that app.
+connect_radarr() {
+  radarr_token="$(on docker exec ntfy-ntfy-1 ntfy token add --label=Radarr apps 2>&1 | grep -oE 'tk_[a-z0-9]{29}')"
+}
+# message TEXT [TOPIC]
 message() {
   say "Radarr sends a message, and the den shows it"
-  visit ntfy.example.org/apps --fail -H "Authorization: Bearer $radarr_token" -H 'Title: Film downloaded' --data "$1" > /dev/null
-  visit ntfy.example.org/apps -o /dev/null -w '%{http_code}' --data x | grep -q 403 || fail "Anybody can send a message"
+  visit "ntfy.example.org/${2:-apps}" --fail -H "Authorization: Bearer $radarr_token" -H 'Title: Film downloaded' --data "$1" > /dev/null
+  visit "ntfy.example.org/${2:-apps}" -o /dev/null -w '%{http_code}' --data x | grep -q 403 || fail "Anybody can send a message"
   message_is_there "$1"
 }
 message_is_there() {
@@ -300,7 +313,7 @@ updates() {
   visit notes.example.org/api/about | jq -e '.version == 2' > /dev/null || fail "The version before is not back"
   notes_are "${expected[@]}" 'after the update'
   sed -i 's/pretend-notes:v1.2.0/pretend-notes:v1.1.0/' "$pc/cloud/notes/compose.yaml"; push "Take the update back"
-  expected+=('after the update')
+  expected+=('after the update'); version=2
 }
 # booted: which version of the system runs.
 booted() { on bootc status --json | jq -r .status.booted.image.imageDigest; }
@@ -315,7 +328,7 @@ system_update() {
   den_shows '.machines[0].system.updates.available.isDownloaded'
   restart_from_den "Restart into the new system" "$(den_state | jq -r '.machines[0].system.updates.available.id')"
   [ "$(booted)" != "$old" ] || fail "The new system does not run"
-  vm_settled; everything_works 2; notes_are "${expected[@]}"
+  vm_settled; everything_works "$version"; notes_are "${expected[@]}"
 
   say "Back to the version before"
   den_shows '.machines[0].system.previous.id != null'
@@ -323,7 +336,7 @@ system_update() {
   den_does /api/machines/go-back "$(jq -nc --arg seen "$previous" '{id: "cloud", $seen}')"
   restart_from_den "Restart into the version before"
   [ "$(booted)" = "$old" ] || fail "The version before does not run"
-  vm_settled; everything_works 2; notes_are "${expected[@]}"
+  vm_settled; everything_works "$version"; notes_are "${expected[@]}"
   published first
 }
 # restart_from_den NAME [UPDATE]: as the button does it. The den itself runs on this machine.
@@ -351,9 +364,11 @@ disk_is_lost() {
   timed "Install on an empty disk from the rescue system" install_from_rescue
   look_at_system; trust_world
   timed "Setup with a restore" setup Away again
-  everything_works 2
+  everything_works "$version"
   notes_are "${expected[@]}"
   message_is_there "The film of round $round"
+  message "A film after the restore of round $round"
+  if has_weeks "$round"; then weeks_are_back; fi
   [ "$(on sha256sum /var/lib/snakeden/apps/snakeden/den-key.json | cut -d' ' -f1)" = "$den_key" ] || fail "The den is another one, and its other machines would not trust it"
 }
 
@@ -370,11 +385,12 @@ make_rescue
 # What the consoles have said is worth keeping, whatever happens.
 trap 'sudo cp "$WORK"/*.log "$answers/" 2> /dev/null; sudo chown -R "$USER" "$answers"' EXIT
 
-for round in 1 2; do
+for round in $(seq "${ROUNDS:-2}"); do
   # Nobody knows beforehand which of both a rented server has.
   export FIRMWARE=uefi; if [ "$round" = 2 ]; then FIRMWARE=bios; fi
   say "ROUND $round, $way, $FIRMWARE"
   expected=('first note' 'a note with ünïcödé')
+  version=1; read_token=pretend-read-token; rm -f "$world/ended-tokens"; own_git
   MAY_CHANGE_WORKFLOWS=yes git -C "$pc" push -q --force origin "$first_commit:main"; git -C "$pc" reset -q --hard "$first_commit"
   sudo rm -rf "$world/backups/cloud"
   old_server; save_data
@@ -390,9 +406,9 @@ for round in 1 2; do
   data_back
   timed "Setup" setup no first
   everything_works 1; notes_are "${expected[@]}"
-  message "The film of round $round"
+  connect_radarr; message "The film of round $round"
   outside
-  updates
+  if has_weeks "$round"; then timed "The weeks after the day" weeks; else updates; fi
   system_update
   den_key="$(on sha256sum /var/lib/snakeden/apps/snakeden/den-key.json | cut -d' ' -f1)"
   back_up

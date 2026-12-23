@@ -4,6 +4,15 @@ name: Rehearsal
 # machine, twice, with real programs and a pretended internet. image/test/rehearse-vps.sh explains it.
 on:
   workflow_dispatch:
+    inputs:
+      ways:
+        description: From where SnakeDen is installed. The weeks after that day are only in "rescue".
+        type: choice
+        options: [both, replace, rescue]
+      rounds:
+        description: The first round has UEFI, the second one BIOS.
+        type: choice
+        options: ["2", "1"]
   schedule:
     - cron: "41 2 * * 0"
 
@@ -60,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [replace, rescue]
+        way: ${{ fromJSON(inputs.ways == 'replace' && '["replace"]' || inputs.ways == 'rescue' && '["rescue"]' || '["replace", "rescue"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,6 +92,7 @@ jobs:
           docker rm "$id"
       - env:
           WAY: ${{ matrix.way }}
+          ROUNDS: ${{ inputs.rounds || '2' }}
           GH_TOKEN: ${{ github.token }}
         run: image/test/rehearse-vps.sh "$WAY"
       - if: failure()

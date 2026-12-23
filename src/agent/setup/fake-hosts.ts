@@ -2,7 +2,7 @@
 import { $ } from "bun";
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isBeyondRights } from "../../drivers/github/fake-github.ts";
+import { fakeRepository } from "../../drivers/github/fake-repository.ts";
 
 /** What a token may do with every repository. */
 export type Rights = {
@@ -23,15 +23,19 @@ type Handler = (request: Request, path: string) => Promise<Response>;
 export function pretendGithub(options: {
   folder: string;
   tokens: Record<string, Rights>;
+  /** Tokens don't last. */
+  hasEnded?: (token: string) => boolean;
 }): { git: Handler; api: Handler } {
-  const { folder, tokens } = options;
+  const { folder, tokens, hasEnded = () => false } = options;
+  const rightsOf = (token: string) =>
+    hasEnded(token) ? undefined : tokens[token];
   const place = (name: string) => join(folder, `${name}.git`);
   const refuse = (status: number, message: string) =>
     Response.json({ message }, { status });
 
   async function api(request: Request, path: string): Promise<Response> {
     const token = request.headers.get("authorization")?.split(" ")[1] ?? "";
-    const rights = tokens[token];
+    const rights = rightsOf(token);
     if (!rights) return refuse(401, "Bad credentials");
     const { login = "Someone", scopes } = rights;
     if (path === "/user") {
@@ -43,24 +47,18 @@ export function pretendGithub(options: {
     if (!rights.contents || !existsSync(place(name))) {
       return refuse(404, "Not Found");
     }
-    if (rest === "") {
-      return Response.json({ full_name: name, default_branch: "main" });
-    }
-    const git = async (...command: string[]) =>
-      (await $`git -C ${place(name)} ${command}`.quiet().nothrow()).text();
-    if (isBeyondRights(rest)) {
+    if (request.method !== "GET" && rights.contents !== "write") {
       return refuse(403, "Resource not accessible by personal access token");
     }
-    if (rest === "/commits") {
-      const ids = await git("log", "--format=%H", "-n", "20", "main");
-      const all = ids.split("\n").filter(Boolean);
-      return Response.json(all.map((sha) => ({ sha })));
-    }
-    if (rest.startsWith("/contents/")) {
-      const text = await git("show", `main:${rest.slice(10)}`);
-      return text ? new Response(text) : refuse(404, "Not Found");
-    }
-    return refuse(404, "Not Found");
+    const gitFolder = place(name);
+    const answer = fakeRepository({
+      ...{ name, gitFolder },
+      moveMain: (commit) =>
+        $`git -C ${gitFolder} update-ref refs/heads/main ${commit}`.quiet(),
+    });
+    return await answer(request, decodeURIComponent(rest), {
+      mayChangeWorkflows: rights.workflows === true,
+    });
   }
 
   async function git(request: Request, path: string): Promise<Response> {
@@ -69,7 +67,7 @@ export function pretendGithub(options: {
     const [, token = ""] = Buffer.from(login.replace(/^basic /i, ""), "base64")
       .toString()
       .split(":");
-    const { contents, workflows } = tokens[token] ?? {};
+    const { contents, workflows } = rightsOf(token) ?? {};
     const isPush =
       url.searchParams.get("service") === "git-receive-pack" ||
       path.endsWith("/git-receive-pack");
@@ -119,8 +117,10 @@ export function pretendGithub(options: {
 /** GitHub looks at this too before it takes a push. */
 const hook = `#!/bin/sh
 [ "$MAY_CHANGE_WORKFLOWS" ] && exit 0
-while read -r _ new ref; do
-  if git ls-tree -r --name-only "$new" | grep -q '^.github/workflows/'; then
+while read -r old new ref; do
+  # The first commit has none before it, which Git knows as an empty tree.
+  git cat-file -e "$old" 2> /dev/null || old=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+  if ! git diff --quiet "$old" "$new" -- .github/workflows; then
     echo 'refusing to allow a Personal Access Token to create or update workflow without \`workflow\` scope' >&2
     exit 1
   fi

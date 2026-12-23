@@ -6,7 +6,7 @@
 //
 // The folder has the binary of Pebble, and gets ca.pem and the repositories.
 import { $ } from "bun";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -15,6 +15,7 @@ import {
   type PretendRecord,
   pretendCloudflare,
   pretendGithub,
+  type Rights,
 } from "../src/agent/setup/fake-hosts.ts";
 
 export const world = {
@@ -44,6 +45,8 @@ type More = {
   /** Names that aren't pretended, because the machine reaches the real ones. */
   real?: string[];
   records?: Omit<PretendRecord, "id">[];
+  /** More tokens of GitHub, or others in place of those with the same name. */
+  tokens?: Record<string, Rights>;
 };
 const more: More = JSON.parse(process.env.WORLD ?? "{}");
 const { names = {}, proxies = {}, real = [] } = more;
@@ -124,6 +127,8 @@ function answerTo(
   ]);
 }
 
+/** The tokens in this file of the folder have ended, one in each line. */
+const endedFile = "ended-tokens";
 /** While this file is in the folder, no name server finds Let's Encrypt. */
 export const lostFile = "lets-encrypt-is-lost";
 
@@ -294,6 +299,12 @@ async function serve(folder: string, domain: string) {
       [tokens.write]: { ...allRights, login },
       [tokens.read]: { contents: "read", login },
       [tokens.images]: { login, scopes: "read:packages" },
+      ...more.tokens,
+    },
+    hasEnded: (token) => {
+      const file = join(folder, endedFile);
+      const ended = existsSync(file) ? readFileSync(file, "utf8") : "";
+      return ended.split("\n").includes(token);
     },
   });
   const cloudflare = pretendCloudflare({

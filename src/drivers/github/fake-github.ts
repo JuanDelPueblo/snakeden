@@ -1,28 +1,15 @@
 // A GitHub with one repository, for tests. The repository is a real one in a temporary folder, so Git
-// itself decides what a commit changes. The replies have the fields and
-// the status codes from GitHub's REST documentation, version 2026-03-10.
+// itself decides what a commit changes. fake-repository.ts has the answers about it.
 import { $ } from "bun";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Release } from "./api.ts";
+import { fakeRepository, noGitConfig, refuse } from "./fake-repository.ts";
 
 export const token = "github_pat_only_for_tests";
 
-/** Keeps the Git settings of whoever runs the tests out of them. Signing, for one, can ask for a key. */
-export const noGitConfig = {
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_NOSYSTEM: "1",
-};
-
-/**
- * What needs the permission Pull requests, Commit statuses, Actions or Checks. The token of the den has none
- * of them.
- */
-export const isBeyondRights = (path: string): boolean =>
-  /^\/(pulls|actions|statuses)(\/|$)|^\/commits\/[^/]+\/(status(es)?|check-(runs|suites)|pulls)$/.test(
-    path,
-  );
+export { noGitConfig };
 
 export async function fakeGithub(
   repo: string,
@@ -68,175 +55,14 @@ export async function fakeGithub(
     await git("commit", "--allow-empty", "-m", message);
   }
 
-  const refuse = (status: number, message: string) =>
-    Response.json(
-      { message, documentation_url: "https://docs.github.com/rest", status },
-      { status },
-    );
-
-  async function compare(range: string) {
-    const [base = "", head = ""] = range.split("...");
-    const isKnown = (name: string) =>
-      git("cat-file", "-e", `${name}^{commit}`).then(
-        () => true,
-        () => false,
-      );
-    if (!(await isKnown(base)) || !(await isKnown(head))) {
-      return refuse(404, "Not Found");
-    }
-    const ancestor = (await git("merge-base", base, head)).trim();
-    const [baseSha, headSha] = await Promise.all([base, head].map(commitOf));
-    return Response.json({
-      status:
-        baseSha === headSha
-          ? "identical"
-          : ancestor === baseSha
-            ? "ahead"
-            : ancestor === headSha
-              ? "behind"
-              : "diverged",
-      merge_base_commit: { sha: ancestor },
-    });
-  }
-
-  async function readContent(path: string, ref: string, accept: string) {
-    const name = `${ref}:${path}`;
-    const found = await $`git show ${name}`.cwd(folder).quiet().nothrow();
-    if (found.exitCode !== 0) return refuse(404, "Not Found");
-    if (accept.includes("raw")) {
-      return new Response(new Uint8Array(found.stdout));
-    }
-    const isLarge = found.stdout.length > 1024 * 1024;
-    return Response.json({
-      type: "file",
-      encoding: isLarge ? "none" : "base64",
-      size: found.stdout.length,
-      name: path.split("/").at(-1),
-      path,
-      // GitHub breaks it into lines.
-      content: isLarge
-        ? ""
-        : found.stdout.toString("base64").replace(/.{60}/g, "$&\n"),
-      sha: await commitOf(name),
-    });
-  }
-
-  /** What a new tree gets: the text of a file, or nothing in its place. */
-  type TreeEntry = { path: string; content?: string; sha?: string | null };
-
-  /** The part of the API that works with commits and trees themselves. */
-  async function gitData(
-    method: string,
-    path: string,
-    body: Record<string, unknown>,
-  ): Promise<Response> {
-    const [, kind, id = ""] = /^\/git\/(\w+)\/?(.*)$/.exec(path) ?? [];
-    if (method === "GET" && kind === "ref") {
-      const sha = await commitOf(id);
-      return Response.json({ ref: `refs/${id}`, object: { sha } });
-    }
-    if (method === "GET" && kind === "commits") {
-      return Response.json({
-        sha: id,
-        tree: { sha: await commitOf(`${id}^{tree}`) },
-      });
-    }
-    if (method === "GET" && kind === "trees") {
-      const lines = await git("ls-tree", "-r", "-t", "-z", id);
-      const tree = lines
-        .split("\0")
-        .filter(Boolean)
-        .map((line) => {
-          const [about = "", path = ""] = line.split("\t");
-          const [mode, type, sha] = about.split(" ");
-          return { path, mode, type, sha };
-        });
-      return Response.json({ sha: id, truncated: false, tree });
-    }
-    if (method === "GET" && kind === "blobs") {
-      const { stdout } = await $`git cat-file blob ${id}`.cwd(folder).quiet();
-      const content = stdout.toString("base64").replace(/.{60}/g, "$&\n");
-      const size = stdout.length;
-      return Response.json({ sha: id, encoding: "base64", content, size });
-    }
-    if (method === "POST" && kind === "trees") {
-      const index = join(folder, ".git", "index-of-a-tree");
-      const env = { ...process.env, ...noGitConfig, GIT_INDEX_FILE: index };
-      const plain = (...args: string[]) =>
-        $`git ${args}`.cwd(folder).env(env).quiet();
-      await plain("read-tree", String(body.base_tree));
-      for (const { path, content, sha } of body.tree as TreeEntry[]) {
-        if (sha === null) {
-          await plain("update-index", "--force-remove", path);
-          continue;
-        }
-        const blob =
-          await $`git hash-object -w --stdin < ${Buffer.from(content ?? "")}`
-            .cwd(folder)
-            .quiet();
-        const entry = `100644,${blob.stdout.toString().trim()},${path}`;
-        await plain("update-index", "--add", "--cacheinfo", entry);
-      }
-      const sha = (await plain("write-tree")).stdout.toString().trim();
-      return Response.json({ sha }, { status: 201 });
-    }
-    if (method === "POST" && kind === "commits") {
-      const { message, tree, parents } = body as {
-        message: string;
-        tree: string;
-        parents: string[];
-      };
-      const from = parents.flatMap((parent) => ["-p", parent]);
-      const sha = await git("commit-tree", tree, ...from, "-m", message);
-      return Response.json({ sha: sha.trim() }, { status: 201 });
-    }
-    if (method === "PATCH" && kind === "refs") {
-      const sha = String(body.sha);
-      if (rule) return refuse(422, rule);
-      const isNext = await git("merge-base", "--is-ancestor", "main", sha).then(
-        () => true,
-        () => false,
-      );
-      if (!isNext) return refuse(422, "Update is not a fast forward");
-      await git("reset", "--hard", sha);
+  const answerAbout = fakeRepository({
+    ...{ name: repo, gitFolder: join(folder, ".git"), rule: () => rule },
+    moveMain: async (commit) => {
+      await git("reset", "--hard", commit);
       await onPush(folder);
-      return Response.json({ ref: `refs/${id}`, object: { sha } });
-    }
-    return refuse(404, "Not Found");
-  }
+    },
+  });
 
-  /** "Create or update file contents" */
-  async function saveContent(path: string, body: Record<string, unknown>) {
-    const { message, content, sha, branch = "main" } = body;
-    for (const [key, value] of Object.entries({ message, content })) {
-      if (typeof value !== "string") {
-        return refuse(422, `Invalid request.\n\n"${key}" wasn't supplied.`);
-      }
-    }
-    if (branch !== "main") return refuse(404, `Branch ${branch} not found`);
-    if (rule) return refuse(409, rule);
-    const before = await commitOf(`main:${path}`).catch(() => undefined);
-    if (before && !sha) {
-      return refuse(422, `Invalid request.\n\n"sha" wasn't supplied.`);
-    }
-    if (before !== sha) {
-      return refuse(409, `${path} does not match ${String(sha)}`);
-    }
-    await commit(
-      { [path]: Buffer.from(String(content), "base64") },
-      String(message),
-    );
-    await onPush(folder);
-    return Response.json(
-      {
-        content: { type: "file", path, sha: await commitOf(`main:${path}`) },
-        commit: { sha: await commitOf("main"), message },
-      },
-      { status: before ? 200 : 201 },
-    );
-  }
-
-  /** "Create a tree", "Create a commit" and "Update a reference" */
   async function answer(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.headers.get("authorization") !== `Bearer ${token}`) {
@@ -251,43 +77,7 @@ export async function fakeGithub(
     const prefix = `/repos/${repo}`;
     if (!url.pathname.startsWith(prefix)) return refuse(404, "Not Found");
     const path = decodeURIComponent(url.pathname.slice(prefix.length));
-    const query = url.searchParams;
-
-    if (path === "") {
-      return Response.json({ full_name: repo });
-    }
-    if (isBeyondRights(path)) {
-      return refuse(403, "Resource not accessible by personal access token");
-    }
-    if (path.startsWith("/compare/")) return compare(path.slice(9));
-    if (path.startsWith("/contents/")) {
-      const file = path.slice(10);
-      return request.method === "PUT"
-        ? saveContent(file, (await request.json()) as Record<string, unknown>)
-        : readContent(
-            file,
-            query.get("ref") ?? "main",
-            request.headers.get("accept") ?? "",
-          );
-    }
-    if (path.startsWith("/git/")) {
-      const body = request.method === "GET" ? {} : await request.json();
-      return gitData(request.method, path, body as Record<string, unknown>);
-    }
-    if (path === "/commits") {
-      const ref = query.get("sha") ?? "main";
-      const file = query.get("path");
-      const count = query.get("per_page") ?? "30";
-      const paths = file ? ["--", file] : [];
-      const ids = await git("log", "-n", count, "--format=%H", ref, ...paths);
-      return Response.json(
-        ids
-          .split("\n")
-          .filter(Boolean)
-          .map((sha) => ({ sha })),
-      );
-    }
-    return refuse(404, "Not Found");
+    return await answerAbout(request, path);
   }
 
   // Git allows only one command at a time in a folder that it changes.
