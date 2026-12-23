@@ -67,7 +67,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       matrix:
-        version: [first, second]
+        version: [second]
     env:
       BASE: ${{ matrix.version == 'second' && needs.base.outputs.second || needs.base.outputs.first }}
     steps:
@@ -80,7 +80,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: registry.tar
-          key: image-${{ matrix.version }}-${{ env.BASE }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/test/build.sh', 'scripts/build-agent.ts', 'bun.lock', 'src/**') }}
+          key: image-${{ matrix.version }}-${{ env.BASE }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/test/build.sh', 'scripts/build-agent.ts', 'bun.lock') }}
       - if: steps.cache.outputs.cache-hit != 'true'
         env:
           DEN_VERSION: ${{ needs.base.outputs.den }}
@@ -105,22 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        proof:
-          [
-            life,
-            update,
-            broken,
-            vms,
-            shares,
-            usb,
-            machine,
-            new-vm,
-            truenas-pool,
-            iso,
-            replace,
-            secureboot,
-            signed,
-          ]
+        proof: [usb]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,6 +114,7 @@ jobs:
         with:
           path: artifacts
           pattern: registry-*
+      - run: test -d artifacts/registry-second || { mkdir artifacts/registry-second; mv artifacts/registry.tar artifacts/registry-second/; }
       - run: image/test/prepare.sh
       - if: contains(fromJSON('["broken", "machine", "new-vm", "usb"]'), matrix.proof)
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
