@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { type Backup, checkBackup, readBackup } from "./backup.ts";
 import { isName, nameRule } from "./files.ts";
 import { openPortRule, type OpenPort, readOpenPort } from "./ports.ts";
 import type { Report } from "./problem.ts";
@@ -75,6 +76,8 @@ export type Machine = {
     /** Starts with the machine. */
     autostart: boolean;
   }[];
+  /** Missing without any backups besides the snapshots. */
+  backup?: Backup;
 };
 
 const emptyMachine = (): Machine => ({
@@ -250,6 +253,8 @@ export function readMachine(text: string, report: Report): Machine {
     return path && client && user ? { path, client, user } : undefined;
   });
   readAll(file, "vm", "name", machine.vms, readVm);
+  const backup = file.table("backup");
+  if (backup) machine.backup = readBackup(backup);
   file.finish();
   checkTogether(machine, report);
   return machine;
@@ -461,4 +466,5 @@ function checkTogether(machine: Machine, report: Report) {
   if (vms.length > 0 && !network?.bridge) {
     report("VMs need a bridge to reach the network. Add bridge to [network].");
   }
+  if (machine.backup) checkBackup(machine.backup, machine, report);
 }

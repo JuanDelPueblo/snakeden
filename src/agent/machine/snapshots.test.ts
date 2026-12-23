@@ -144,6 +144,24 @@ keep = 10
   expect(count("tank/photos/raw@")).toBe(3);
 });
 
+test("the copy of a VM's disk gets no snapshot, or the next copy wouldn't fit", async () => {
+  machine.toml = `pools = ["tank"]
+[[snapshots]]
+dataset = "tank"
+schedule = "0 3 * * *"
+keep = 3
+children = true
+`;
+  machine.datasets.set("tank/copies/dev", {
+    type: "volume",
+    copyOf: "fast/vms/dev",
+  });
+  const settings = await agree();
+  await settings.tend();
+  expect(names().some((name) => name.startsWith("tank/photos@"))).toBe(true);
+  expect(names().some((name) => name.startsWith("tank/copies/"))).toBe(false);
+});
+
 test("a clock that was wrong stops nothing", async () => {
   const settings = await agree();
   await settings.tend();
