@@ -2,7 +2,7 @@ name: Checks
 
 on:
   push:
-    branches: [main, den-network]
+    branches: [main]
   pull_request:
 
 permissions:
