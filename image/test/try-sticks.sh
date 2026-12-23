@@ -26,7 +26,7 @@ one() {
     if sudo grep -qaE 'returned|failed to|Shell' "$WORK/$name.log"; then verdict=BAD; break; fi
     if [ "$i" = 16 ]; then
       echo "STALL $name: $(grep -E 'Dirty|Writeback:|MemFree' /proc/meminfo | xargs)"
-      pid="$(sudo cat "$WORK/pid")"; for task in /proc/$pid/task/*; do stack="$(sudo cat "$task/stack" 2> /dev/null)"; case "$stack" in *folio*|*io_schedule*|*balance*|*reclaim*|*blk*) echo "$stack" | head -14 ;; esac; done
+      pid="$(sudo cat "$WORK/pid")"; for task in /proc/$pid/task/*; do stack="$(sudo cat "$task/stack" 2> /dev/null || true)"; case "$stack" in *folio*|*io_schedule*|*balance*|*reclaim*|*blk*) echo "$stack" | head -14 ;; esac; done
     fi
     sleep 0.5
   done
