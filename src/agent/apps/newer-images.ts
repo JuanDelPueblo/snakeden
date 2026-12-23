@@ -43,6 +43,8 @@ const parseState = object({
       source: optional(text(300)),
       ...{ next: optional(found), unsure: optional(found) },
       major: optional(found),
+      /** The highest version, when there are more major ones after the next. */
+      highest: optional(text(200)),
       /** The digest of a next one that has nothing for this machine. */
       useless: optional(text(100)),
       problem: optional(
@@ -91,7 +93,8 @@ export class NewerImages {
 
   /** What is newer than an image, as far as the last look knows. */
   of(image: string): NewerImage[] {
-    const { next, unsure, major, source } = this.known.get(image) ?? {};
+    const { next, unsure, major, highest, source } =
+      this.known.get(image) ?? {};
     const { name, digest } = readImage(image);
     const describe = (found: Found | undefined, step?: NewerImage["step"]) =>
       found
@@ -101,6 +104,7 @@ export class NewerImages {
               // Whoever has left the digest out wants to read only the version.
               to: `${name}:${found.tag}${digest === undefined ? "" : `@${found.digest}`}`,
               ...(step && { step }),
+              ...(step === "major" && highest && { highest }),
               ...(source && { source }),
             },
           ]
@@ -264,7 +268,7 @@ type Tools = {
   spendDownload: () => void;
 };
 type News = Partial<
-  Pick<Known, "next" | "unsure" | "major" | "useless" | "source">
+  Pick<Known, "next" | "unsure" | "major" | "highest" | "useless" | "source">
 > & { error?: unknown };
 
 /** With an `error`, the rest is what could be found, and otherwise what was known before. */
@@ -316,13 +320,14 @@ async function findNews(
       if (known) news[kind] = known;
     }
   };
-  const { next, unsure, major } = newerTags(tag, tags ?? [], name);
+  const { next, unsure, major, highest } = newerTags(tag, tags ?? [], name);
   await describe("next", next);
   // The same version can be built again, for example with a repaired library. Some projects also delete old ones.
   const canBeRebuilt = digest !== undefined && (!tags || tags.includes(tag));
   if (!news.next && canBeRebuilt) await describe("next", tag);
   await describe("unsure", unsure);
   await describe("major", major);
+  if (highest) news.highest = highest;
   return news;
 }
 

@@ -212,11 +212,13 @@ test("a version that is unclear is offered next to the others, and none for an a
   const newer: ReportedApp["newer"] = [
     { image: "wiki:1.0.0", to: "wiki:1.1.0" },
     { image: "wiki:1.0.0", to: "wiki:1.1.0.1", step: "unsure" },
+    { image: "wiki:1.0.0", to: "wiki:2.0.0", step: "major", highest: "4.0.0" },
   ];
   const [files] = describe(app({ newer })).appFiles!;
   expect(files!.found).toMatchObject([
     { major: false, images: [{ image: "wiki:1.1.0" }] },
     { major: false, unsure: true, images: [{ image: "wiki:1.1.0.1" }] },
+    { major: true, highest: ["4.0.0"], images: [{ image: "wiki:2.0.0" }] },
   ]);
   const [gone] = describe(app({ newer, goneFromGit: true })).appFiles!;
   expect(gone!.found).toBeUndefined();

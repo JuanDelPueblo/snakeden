@@ -73,6 +73,8 @@ export type FoundVersion = {
   major: boolean;
   /** Its name doesn't tell how large the step is. */
   unsure?: true;
+  /** As in `AppUpdate`. */
+  highest?: string[];
   /** Full images. `source` is the repo that an image says it comes from. */
   images: {
     service: string;

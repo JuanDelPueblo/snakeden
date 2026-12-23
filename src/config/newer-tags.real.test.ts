@@ -7,7 +7,10 @@ import lists from "./newer-tags.real.json";
  * may be installed without asking, one that is unclear, and a major one. The lists are shortened. They
  * still have the tags that lead somewhere wrong.
  */
-type Answer = [next?: string, more?: { unsure?: string; major?: string }];
+type Answer = [
+  next?: string,
+  more?: { unsure?: string; major?: string; highest?: string },
+];
 const none: Answer = [];
 const cases: Record<string, Record<string, Answer>> = {
   traefik: {
@@ -36,19 +39,24 @@ const cases: Record<string, Record<string, Answer>> = {
     "2026.12.22-3d7dbb6a3": none,
     // The id of a commit without a letter.
     "2026.12.6-760026281": ["2026.12.23-65d37f292"],
+    // The turn of a year is a month like any other.
+    "2025.12.30-29042d8e5": ["2026.12.23-65d37f292"],
   },
   "pihole/pihole": {
     "2026.02.0": ["2026.12.0"],
-    "2024.07.0": [undefined, { major: "2026.12.0" }],
+    "2024.07.0": ["2026.12.0"],
     "v5.8.1": none,
   },
   "linuxserver/prowlarr": {
     "version-1.30.2.4939": [
       "version-1.37.0.5076",
-      { major: "version-3.2.1.5871" },
+      { major: "version-2.7.0.5723", highest: "version-3.2.1.5871" },
     ],
-    "1.30.2": ["1.37.0", { major: "3.2.1" }],
-    "arm64v8-1.30.2": ["arm64v8-1.37.0", { major: "arm64v8-3.2.1" }],
+    "1.30.2": ["1.37.0", { major: "2.7.0", highest: "3.2.1" }],
+    "arm64v8-1.30.2": [
+      "arm64v8-1.37.0",
+      { major: "arm64v8-2.7.0", highest: "arm64v8-3.2.1" },
+    ],
   },
   "linuxserver/sonarr": {
     // 5.14 is a version of something else.
@@ -76,6 +84,11 @@ const cases: Record<string, Record<string, Answer>> = {
     "1.41.0.8994-f2c27da23-ls240": ["1.43.6.11212-fa660d0cd-ls339"],
     "version-1.41.0.8994-f2c27da23": ["version-1.43.6.11212-fa660d0cd"],
   },
+  "linuxserver/nextcloud": {
+    // Nextcloud doesn't let anybody leave a major version out.
+    "30.0.0": ["30.0.6", { major: "31.0.9", highest: "35.0.4" }],
+    "35.0.4": none,
+  },
   "hotio/qbittorrent": {
     "release-5.0.1": ["release-5.3.1"],
     // Only the id of a commit.
@@ -89,27 +102,48 @@ const cases: Record<string, Record<string, Answer>> = {
     ],
   },
   mysql: {
-    "8.0.40": ["8.0.46", { major: "26.10.0" }],
-    "8.4.3": ["8.4.13", { unsure: "8.4.13.1", major: "26.10.0" }],
+    "8.0.40": ["8.0.46", { major: "8.4.13", highest: "26.10.0" }],
+    "8.4.3": [
+      "8.4.13",
+      { unsure: "8.4.13.1", major: "9.7.4", highest: "26.10.0.1" },
+    ],
     "8.0.40-debian": ["8.0.46-debian"],
   },
   mariadb: {
-    "10.6.20": ["10.6.28", { major: "13.1.2" }],
-    "11.4.4": ["11.4.14", { major: "13.1.2" }],
-    "11.4.4-ubi9": ["11.4.14-ubi9", { major: "13.1.2-ubi10" }],
+    "10.6.20": ["10.6.28", { major: "10.11.20", highest: "13.1.2" }],
+    "11.4.4": ["11.4.14", { major: "11.8.10", highest: "13.1.2" }],
+    "11.4.4-ubi9": [
+      "11.4.14-ubi9",
+      { major: "11.8.10-ubi9", highest: "13.1.2-ubi10" },
+    ],
   },
   mongo: {
-    "8.0.4-noble": ["8.0.40-noble", { major: "9.0.2-noble" }],
+    "8.0.4-noble": [
+      "8.0.40-noble",
+      { major: "8.3.18-noble", highest: "9.0.2-noble" },
+    ],
     "7.0.15-jammy": ["7.0.50-jammy"],
   },
   postgres: {
-    "16.4-alpine": ["16.16-alpine", { major: "19.0-alpine" }],
+    "16.4-alpine": [
+      "16.16-alpine",
+      { major: "17.12-alpine", highest: "19.0-alpine" },
+    ],
     "16.4-alpine3.20": [
       "16.9-alpine3.20",
-      { unsure: "16.16-alpine3.25", major: "19.0-alpine3.25" },
+      {
+        unsure: "16.16-alpine3.23",
+        major: "17.12-alpine3.23",
+        highest: "19.0-alpine3.23",
+      },
     ],
-    "16": [undefined, { major: "19" }],
-    "9.6.24": [undefined, { major: "19.0" }],
+    "16": [undefined, { major: "17", highest: "19" }],
+    "9.6.24": [undefined, { major: "10.21", highest: "19.0" }],
+  },
+  python: {
+    // Programs often need a change for another second number.
+    "3.12.7-slim": ["3.12.16-slim", { major: "3.15.3-slim" }],
+    "3.12-slim": [undefined, { major: "3.15-slim" }],
   },
   redis: {
     "7.4.1-alpine": ["7.4.12-alpine", { major: "8.12.2-alpine" }],
@@ -121,10 +155,10 @@ const cases: Record<string, Record<string, Answer>> = {
   "timescale/timescaledb": {
     "2.17.2-pg16": ["2.32.3-pg16"],
     // Nothing newer is there for the database of now.
-    "2.17.2-pg14": ["2.19.3-pg14", { major: "2.32.3-pg18" }],
+    "2.17.2-pg14": ["2.19.3-pg14", { major: "2.32.3-pg16" }],
   },
   "clickhouse/clickhouse-server": {
-    "24.8.4.13": ["24.8.14.39", { major: "26.12.5.12" }],
+    "24.8.4.13": ["24.8.14.39", { major: "24.12.6.70", highest: "26.12.5.12" }],
   },
   "photoprism/photoprism": {
     "240915": ["261223"],
@@ -140,7 +174,8 @@ const cases: Record<string, Record<string, Answer>> = {
   },
   "homeassistant/home-assistant": {
     "2026.1.0": ["2026.12.3"],
-    "2024.12.0b2": ["2024.12.0b6", { unsure: "2024.12.5", major: "2026.12.3" }],
+    "2024.12.3": ["2026.12.3"],
+    "2024.12.0b2": ["2026.12.0b7", { unsure: "2026.12.3" }],
   },
   "open-webui/open-webui": {
     "v0.5.4": ["v0.14.3"],
@@ -155,7 +190,7 @@ const cases: Record<string, Record<string, Answer>> = {
   },
   "alpine/socat": { "1.8.0.0": ["1.8.1.3"], "1.8.1.3": none },
   "paperless-ngx/paperless-ngx": {
-    "1.17.4": [undefined, { major: "3.6.3" }],
+    "1.17.4": [undefined, { major: "2.20.15", highest: "3.6.3" }],
     "2.13.5": ["2.20.15", { major: "3.6.3" }],
   },
   wordpress: {
@@ -166,14 +201,20 @@ const cases: Record<string, Record<string, Answer>> = {
     "php8.3-apache": none,
   },
   "gitlab/gitlab-ce": {
-    "17.6.1-ce.0": ["17.11.7-ce.0", { major: "19.7.0-ce.0" }],
+    "17.6.1-ce.0": [
+      "17.11.7-ce.0",
+      { major: "18.11.15-ce.0", highest: "19.7.0-ce.0" },
+    ],
   },
   "ggml-org/llama.cpp": {
-    "server-b4719": [undefined, { major: "server-b13642" }],
+    "server-b4719": [undefined, { unsure: "server-b13642" }],
   },
   "flaresolverr/flaresolverr": { "v3.3.21": ["v3.5.2"], "pr-1300": none },
   "gtstef/filebrowser": {
-    "0.7.1-beta": ["0.8.11-beta", { major: "2.2.1-beta" }],
+    "0.7.1-beta": [
+      "0.8.11-beta",
+      { major: "1.5.5-beta", highest: "2.2.1-beta" },
+    ],
     "2.1.1-stable": none,
   },
 };

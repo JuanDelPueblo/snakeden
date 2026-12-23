@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { App, AppUpdate } from "../../core/types.ts";
 import {
+  aboutHighest,
   aboutUpdate,
   alsoAffected,
   nextUpdate,
@@ -99,5 +100,14 @@ test("a version whose name says too little is explained before the update", () =
   const wiki = { name: "Wiki" } as Parameters<typeof aboutUpdate>[0];
   expect(aboutUpdate(wiki, update)).toBe(
     "From 12.4 to 12.4.1. SnakeDen can't tell how much this version changes.",
+  );
+});
+
+test("versions that come later are named", () => {
+  expect(aboutHighest(["35.0.4"])).toBe(
+    "35.0.4 is out too. Go through the major versions one by one.",
+  );
+  expect(aboutHighest(["35.0.4", "19.0"])).toStartWith(
+    "35.0.4 and 19.0 are out too.",
   );
 });

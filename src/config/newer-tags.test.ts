@@ -78,6 +78,47 @@ test("the series of a database is a major version", () => {
   });
 });
 
+test("major versions come one after the other", () => {
+  const all = ["31.0.1", "31.0.9", "32.0.0", "35.0.4", "30.0.6"];
+  expect(newerTags("30.0.0", all)).toEqual({
+    ...{ next: "30.0.6", major: "31.0.9", highest: "35.0.4" },
+  });
+  // One that doesn't exist isn't waited for.
+  expect(newerTags("10.11.1", ["12.1.0", "13.0.0"])).toEqual({
+    ...{ major: "12.1.0", highest: "13.0.0" },
+  });
+  expect(newerTags("34.0.0", all)).toEqual({ major: "35.0.4" });
+  // What the data needs comes before a higher number.
+  const bases = ["2.1.0-pg16", "3.0.0-pg16", "3.1.0-pg17"];
+  expect(newerTags("2.0.0-pg16", bases)).toEqual({
+    ...{ next: "2.1.0-pg16", major: "3.0.0-pg16" },
+  });
+});
+
+test("the second number of a language is a major version", () => {
+  const all = ["8.3.20-fpm", "8.4.2-fpm"];
+  for (const image of ["php", "team/php", "x/php-extended"]) {
+    expect(newerTags("8.3.1-fpm", all, image)).toEqual({
+      ...{ next: "8.3.20-fpm", major: "8.4.2-fpm" },
+    });
+  }
+  expect(newerTags("8.3.1-fpm", all, "team/phpmyadmin")).toEqual({
+    next: "8.4.2-fpm",
+  });
+});
+
+test("the turn of a year is a small step", () => {
+  const year = new Date().getFullYear();
+  expect(next(`${year}.12.1`, `${year + 1}.1.0`)).toBe(`${year + 1}.1.0`);
+  expect(next(`${year}.12`, `${year + 1}.1`)).toBe(`${year + 1}.1`);
+  // Nobody has a version from the year after that.
+  expect(newerTags(`${year}.12.1`, [`${year + 2}.1.0`])).toEqual({});
+  // Without a month, the first number may be anything.
+  expect(newerTags("2023.0.3", ["2024.0.1"])).toEqual({ major: "2024.0.1" });
+  expect(newerTags("2024.3.1", ["2025.13.0"])).toEqual({ major: "2025.13.0" });
+  expect(newerTags("2005.1.0", ["2006.1.0"])).toEqual({ major: "2006.1.0" });
+});
+
 test("a date is higher or lower than another one, and that is all", () => {
   expect(next("240915", "261223")).toBe("261223");
   expect(next("2026-01-31", "2027-01-01", "20280101")).toBe("2027-01-01");
@@ -109,7 +150,7 @@ test("the id of a commit says nothing about what came later", () => {
 
 test("a step to another first number is told apart", () => {
   expect(newerTags("v5.9.1", ["v5.9.2", "v6.0.0", "v7.1.0"])).toEqual({
-    ...{ next: "v5.9.2", major: "v7.1.0" },
+    ...{ next: "v5.9.2", major: "v6.0.0", highest: "v7.1.0" },
   });
 });
 

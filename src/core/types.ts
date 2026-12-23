@@ -306,6 +306,8 @@ export type AppUpdate = {
   major: boolean;
   /** Its name doesn't tell enough, so only a person may choose it. */
   unsure?: true;
+  /** Versions that are out already, but only after major ones that come in between. */
+  highest?: string[];
   hasNotes: boolean;
   /** Git has it already, but the app doesn't run it. Updating then only does the rest. */
   accepted?: true;

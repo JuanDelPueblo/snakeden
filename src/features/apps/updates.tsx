@@ -11,7 +11,7 @@ import { Spinner } from "@/web/components/spinner.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { parseDiff } from "@/web/diff.ts";
 import { settingsWords, useAppChange } from "./actions.ts";
-import { otherChangesText, unsureText } from "./describe.ts";
+import { aboutHighest, otherChangesText, unsureText } from "./describe.ts";
 
 /** The old and the new version, for example "10.11.4 → 10.11.5". */
 export function Versions({ update }: { update: AppUpdate }) {
@@ -184,7 +184,8 @@ function UpdateItem({
 }) {
   const { change, disabled } = useAppChange(app);
   const [open, setOpen] = useState(false);
-  const { changes, major, unsure, accepted, problem, hasNotes, url } = update;
+  const { changes, major, unsure, highest, accepted } = update;
+  const { problem, hasNotes, url } = update;
   const needsLook = major || unsure;
   const to = changes.map((one) => one.to).join(", ");
   return (
@@ -204,6 +205,7 @@ function UpdateItem({
             {major && `${app.name} may work differently afterwards.`}
             {unsure && unsureText}
             {needsLook && hasNotes && " Read the release notes first."}
+            {highest && ` ${aboutHighest(highest)}`}
           </p>
         )
       )}

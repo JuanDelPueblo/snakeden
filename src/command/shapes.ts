@@ -53,8 +53,9 @@ export const appShape = (app: App) =>
       ...{ name, image, state },
     })),
     updateAvailable: app.updateAvailable,
-    updates: (app.updates ?? []).map(({ changes, major, unsure, problem }) =>
-      known({ changes, major, unsure, problem }),
+    updates: (app.updates ?? []).map(
+      ({ changes, major, unsure, highest, problem }) =>
+        known({ changes, major, unsure, highest, problem }),
     ),
     updatesItself: app.updatesItself === true,
     memoryBytes: app.usage?.memoryBytes,

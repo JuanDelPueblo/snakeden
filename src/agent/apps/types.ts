@@ -224,6 +224,8 @@ export type NewerImage = {
   to: string;
   /** Without it, the step is surely a small one. */
   step?: "unsure" | "major";
+  /** The tag of the highest version, when more major ones follow this one. */
+  highest?: string;
   /** The address of the repo that the image comes from, as the one that runs says. */
   source?: string;
 };

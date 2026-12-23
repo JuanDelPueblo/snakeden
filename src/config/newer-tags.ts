@@ -117,8 +117,11 @@ function compareNumbers(a: bigint[], b: bigint[]): number {
 const isTry = ({ end }: Version) =>
   /^[-._]?((alpha|beta|rc|pre|preview|dev)[-._]?#?|[ab]#)(\.#)*$/i.test(end);
 
-const hasYear = ({ core: [first = 0n] }: Version) =>
-  first > 2000n && first < 2100n;
+/** For example 2026 of "2026.12.1". Nobody has a version from the future, apart from the turn of a year. */
+const hasYear = ({ date, core: [first = 0n] }: Version) =>
+  !date && first >= 2010n && first <= BigInt(new Date().getFullYear() + 1);
+const hasMonth = (version: Version) =>
+  hasYear(version) && version.core[1]! >= 1n && version.core[1]! <= 12n;
 
 /** Whether the words are the same, and the numbers are of the same sort. */
 function isSameKind(now: Version, next: Version): boolean {
@@ -155,9 +158,12 @@ function isTooSoon(now: Version, next: Version): boolean {
   return to - from < 7 * dayMs;
 }
 
-/** Their second number names a series too, and the data doesn't go back from one to the one before. */
-const databases =
-  /(^|\/)(mysql|mariadb|mongo|mongodb|percona|cassandra|scylla|clickhouse|cockroach)(-[\w.-]+)?$/;
+/**
+ * Their second number names a series too. The data of a database doesn't go back from one to the one before,
+ * and a program can need changes for another one of its language.
+ */
+const withSeries =
+  /(^|\/)(mysql|mariadb|mongo|mongodb|percona|cassandra|scylla|clickhouse|cockroach|python|python3|pypy|php|ruby|jruby|golang|elixir|erlang|perl)(-[\w.-]+)?$/;
 
 /**
  * Old tags can have a high number that comes from somewhere else, such as 14.3.9 next to 4.6.7 and 5.3.1. A
@@ -176,8 +182,10 @@ export type NewerTags = {
   next?: string;
   /** One after that within the same major version, whose name doesn't tell enough. */
   unsure?: string;
-  /** The highest one of another major version. */
+  /** The highest one of the major version that comes next. Many projects don't let anybody leave one out. */
   major?: string;
+  /** The highest one of all, when there are more major versions after that. */
+  highest?: string;
 };
 
 /** What comes after `tag`. A tag that isn't a version has nothing. */
@@ -216,9 +224,16 @@ export function newerTags(
     ),
   );
   onSameBase.add(coreOf(now));
-  const seriesOf = ({ core, date }: Version) =>
-    // The first number of a date says nothing about how large a step is.
-    date ? "" : core.slice(0, databases.test(image) ? 2 : 1).join(".");
+  /** Such as "b4719". There is no version behind it, so nothing tells how large a step is. */
+  const isBuild =
+    now.core.length === 1 &&
+    counting.test(/[a-z]*(?=[-_.]?$)/i.exec(now.start)![0]);
+  /** What stays the same within a major version. A year says nothing about that, and neither does a date. */
+  const seriesIn = (version: Version): bigint[] =>
+    version.date || isBuild || hasMonth(version)
+      ? []
+      : version.core.slice(0, withSeries.test(image) ? 2 : 1);
+  const seriesOf = (version: Version) => seriesIn(version).join(".");
   const isInSeries = (version: Version) => seriesOf(version) === seriesOf(now);
   const isAsLong = ({ core }: Version) => core.length === now.core.length;
   /**
@@ -268,12 +283,24 @@ export function newerTags(
     if (version.end !== now.end) return true;
     return compareNumbers(version.rest, now.rest) > 0;
   };
+  const isOnSameKindOfBase = (version: Version) =>
+    version.inner === now.inner && firstsOf(version) === firstsOf(now);
   const isMajor = (version: Version) =>
-    !isInSeries(version) ||
-    version.inner !== now.inner ||
-    firstsOf(version) !== firstsOf(now);
+    !isInSeries(version) || !isOnSameKindOfBase(version);
   const isSure = (version: Version) =>
-    isAsLong(version) && isOnSameBase(version) && version.end === now.end;
+    !isBuild &&
+    isAsLong(version) &&
+    isOnSameBase(version) &&
+    version.end === now.end;
+  /** The nearest one comes first, such as "pg17" before "pg18" after "pg16". */
+  const compareBases = (a: Version, b: Version) => {
+    if (isOnSameBase(a) && isOnSameBase(b)) return 0;
+    const [own, one, other] = [now, a, b].map(({ base, bare }) =>
+      (`${base} ${bare}`.match(/\d+/g) ?? []).map(BigInt),
+    );
+    const isLower = (some: bigint[]) => Number(compareNumbers(some, own!) < 0);
+    return isLower(one!) - isLower(other!) || compareNumbers(one!, other!);
+  };
 
   const found = same
     .filter(({ version }) => isNewer(version))
@@ -282,6 +309,7 @@ export function newerTags(
         compareNumbers(b.core, a.core) ||
         // The version itself comes after its tries.
         Number(isTry(a)) - Number(isTry(b)) ||
+        compareBases(a, b) ||
         compareNumbers(b.rest, a.rest) ||
         b.core.length - a.core.length,
     );
@@ -299,16 +327,22 @@ export function newerTags(
           majors.map(({ version }) => version.core[0]!),
         );
   const good = majors.filter(({ version }) => isConnected(version.core[0]!));
-  const newest = good[0] && seriesOf(good[0].version);
-  const major = (
-    good.find(
-      ({ version }) => isAsLong(version) && seriesOf(version) === newest,
-    ) ?? good[0]
-  )?.name;
+  // From MySQL 8.0, the way goes to 8.4, and from there to 9. The series between them have ended long ago.
+  const compareFirsts = (a: Version, b: Version) =>
+    compareNumbers(seriesIn(a).slice(0, 1), seriesIn(b).slice(0, 1));
+  const onOwn = good.filter(({ version }) => isOnSameKindOfBase(version));
+  const nearest = (onOwn.length > 0 ? onOwn : good).toSorted(
+    ({ version: a }, { version: b }) =>
+      compareFirsts(a, b) || Number(isAsLong(b)) - Number(isAsLong(a)),
+  );
+  const [major] = nearest;
+  const [top] = good;
+  const hasMore = major && top && compareFirsts(top.version, major.version) > 0;
   return {
     ...(next && { next }),
     ...(unsure && unsure !== next && { unsure }),
-    ...(major && { major }),
+    ...(major && { major: major.name }),
+    ...(hasMore && { highest: top.name }),
   };
 }
 

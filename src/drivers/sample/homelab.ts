@@ -846,6 +846,7 @@ function proposals(): Proposal[] {
       ["32-apache", "33-apache"],
       {
         major: true,
+        highest: ["34-apache"],
         notes: `33.0.0
 
 - The files page has a new look

@@ -266,16 +266,18 @@ An app with `updates = "auto"` installs what the machine finds, so the machine h
 
 - **A small step.** Every part of the tag is understood and of the same form as in Git: the same words before and after the numbers, and as many numbers. Only a number after the first one goes up. This is the only group that is installed without a question.
 - **An unclear step.** The first number is the same, but something else differs. For example, `12.4.1` comes after `12.4`, or `18.5-alpine3.21` after `18.4-alpine3.20`. The app shows it, and says that SnakeDen can't tell how much it changes.
-- **A major step.** The first number changes.
+- **A major step.** The first number changes. Only the next major version is offered, in its newest release: after `30.0.6` comes `31.0.9`, also when `35.0.4` is out. Many projects don't let anybody leave one out. The page of the app names the highest one too. When a number was never used, the one after it is next.
 - **Nothing.** Not even the order is clear, so the version isn't offered.
 
 These rules decide more precisely:
 
-- **Databases.** For MySQL, MariaDB, MongoDB, Percona, Cassandra, ScyllaDB, ClickHouse and CockroachDB, a change of the second number is a major step too, such as from `8.0` to `8.4`. Their data doesn't go back.
+- **Databases.** For MySQL, MariaDB, MongoDB, Percona, Cassandra, ScyllaDB, ClickHouse and CockroachDB, a change of the second number is a major step too, such as from `8.0` to `8.4`. Their data doesn't go back. The newest release with the same first number comes before one with another first number, so MySQL goes from `8.0` to `8.4`, and then to `9.7`.
+- **Languages.** The same goes for Python, PHP, Ruby, Go, Elixir, Erlang and Perl, because a program can need changes for `3.13` after `3.12`.
 - **What the image is built on.** After `0.8.0-pg16` comes `0.8.1-pg16`. A tag with `-pg17` is only offered, as a major step, when the project has nothing newer for `pg16`. The same goes for a number without a word, such as the 18 of Node.js in `4.0.8-18`. When the numbers begin with 0 or 1 for a version, they count builds and go up.
 - **Processors.** `arm64v8-10.11.10` is version 10.11.10 with a fixed beginning, and the same goes for others, such as `libtorrentv1-`.
 - **Tags that move on.** `1.28` isn't a version when there is also a `1.28.0`. After `1.27` in Git comes `1.28`, and never `1.28.0`.
-- **Dates.** A later date of the same form is a small step, such as `261223` after `240915`. A date never comes after a version. `2026.12.0` counts as a version, so a new year is a major step.
+- **Dates.** A later date of the same form is a small step, such as `261223` after `240915`. A date never comes after a version.
+- **Years.** When the first number is a year and the second one a month, as in `2026.12.1`, a new year is a small step like a new month. A year is a number from 2010 to next year.
 - **A date with a commit.** For a tag such as `2026.12.22-3d7dbb6a3`, a project has a version after each change. The next one counts when it's a week newer.
 - **Tries.** `2.0.0-beta.1` never comes after a finished version. Whoever runs one gets the next try, and the finished version as an unclear step.
 - **Ids of commits.** A tag such as `git-e6b2915` says nothing about what came later, so nothing is offered. The number of a pull request doesn't either.

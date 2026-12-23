@@ -298,6 +298,21 @@ test("a name that no registry can have costs only its own app", async () => {
   expect(images.of(`${wiki}:1.0`)).toHaveLength(1);
 });
 
+test("only the next major version is offered, and the highest one is named", async () => {
+  for (const tag of ["30.0.0", "31.0.9", "35.0.4"]) {
+    registry.publish(`${wiki}:${tag}`);
+  }
+  const image = `${wiki}:30.0.0`;
+  await images.look([image]);
+  expect(images.of(image)).toEqual([
+    { image, to: `${wiki}:31.0.9`, step: "major", highest: "35.0.4" },
+  ]);
+  // A look that fails doesn't make it forget that.
+  registry.down.add("ghcr.io");
+  await images.look([image], { again: true });
+  expect(images.of(image)).toMatchObject([{ highest: "35.0.4" }]);
+});
+
 test("a version that is unclear is told apart", async () => {
   for (const tag of ["12.3", "12.4", "12.4.1"])
     registry.publish(`${wiki}:${tag}`);

@@ -74,6 +74,10 @@ function describeUpdate(update: AppUpdate): string | undefined {
   return unsure ? `${step} ${unsureText}` : step;
 }
 
+/** For example "35.0.4 is out too." */
+export const aboutHighest = (highest: string[]) =>
+  `${joinNames(highest)} ${highest.length === 1 ? "is" : "are"} out too. Go through the major versions one by one.`;
+
 export const unsureText = "SnakeDen can't tell how much this version changes.";
 
 /** An app that someone stopped on purpose is fine. */

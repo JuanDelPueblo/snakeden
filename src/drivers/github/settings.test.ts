@@ -398,13 +398,14 @@ test("a question that GitHub refuses isn't taken for a missing commit", async ()
   const { driver, save, until } = startDriver();
   const id = await save({ [films]: after });
   await until((all) => all.length === 1);
-  const next = await github.push("main", { "other.yaml": "a" });
   let isDown = true;
   const refuse = (status: number) =>
     github.intercept(() =>
       isDown ? Promise.resolve(Response.json({}, { status })) : undefined,
     );
+  // The regular look mustn't see the new commit before the question.
   refuse(401);
+  const next = await github.push("main", { "other.yaml": "a" });
   await expect(driver.findSettings(id, next)).rejects.toThrow("GITHUB_TOKEN");
   refuse(502);
   await expect(driver.findSettings(id, next)).rejects.toThrow(
