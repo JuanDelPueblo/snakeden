@@ -39,6 +39,9 @@ for firmware in uefi bios; do
   vm_wait
   on 'cloud-init status --wait > /dev/null; cat /etc/os-release | head -1; lsblk -f; df -h /; free -m; ip address; ip route; [ -d /sys/firmware/efi ] && echo UEFI || echo BIOS' | tee "$answers/debian-$firmware.txt"
 
+  # Like any real one, it has started more than once. netplan can tell NetworkManager more then.
+  before="$(boot_id)"; on sudo systemctl reboot || true; vm_wait_new_boot "$before" 300
+
   say "Replace it"
   start=$SECONDS
   on 'sudo apt-get update -q; sudo DEBIAN_FRONTEND=noninteractive apt-get install -q -y podman' > /dev/null
