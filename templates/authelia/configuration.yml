@@ -17,7 +17,19 @@ access_control:
     - domain:
         - "{{domain}}"
         - "*.{{domain}}"
+      # For a second factor, write two_factor here first. Only then can you add one.
       policy: one_factor
+
+# The codes below aren't secret enough to change a second factor that is there already.
+identity_validation:
+  elevated_session:
+    require_second_factor: true
+
+# After a few wrong passwords, only the address that they came from has to wait. If the name of the user had
+# to, anybody could keep you out.
+regulation:
+  modes:
+    - ip
 
 session:
   # After this long without any app, or this long at all, it asks again. "Remember me" lasts a month.

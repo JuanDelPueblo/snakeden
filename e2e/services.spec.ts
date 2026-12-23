@@ -74,6 +74,24 @@ test("SnakeDen's own login and the login app have nothing in front of them", asy
   await expect(access(page)).toBeHidden();
 });
 
+test("whoever removes the login learns which apps nobody can open then", async ({
+  page,
+}) => {
+  await logIn(page, "/apps/home-server/authelia");
+  await page.getByRole("button", { name: "Remove app" }).click();
+  const question = page.getByRole("alertdialog", { name: "Remove Authelia?" });
+  await expect(question).toContainText(
+    /Nobody can open .*Syncthing.* without it/,
+  );
+  await question.getByRole("button", { name: "Cancel" }).click();
+
+  await page.goto("/apps/home-server/navidrome");
+  await page.getByRole("button", { name: "Remove app" }).click();
+  const other = page.getByRole("alertdialog", { name: "Remove Navidrome?" });
+  await expect(other).toContainText("Keep its data");
+  await expect(other).not.toContainText("Nobody can open");
+});
+
 test("a new app asks for a login unless something would stop working", async ({
   page,
 }) => {
@@ -82,7 +100,7 @@ test("a new app asks for a login unless something would stop working", async ({
   await page
     .getByRole("textbox", { name: "Address", exact: true })
     .fill("recipes.example.org");
-  await expect(access(page)).toHaveValue("everyone");
+  await expect(access(page)).toHaveValue("");
   await access(page).selectOption("After a login");
   await page.getByRole("button", { name: "Review install" }).click();
   await expect(
@@ -95,8 +113,17 @@ test("a new app asks for a login unless something would stop working", async ({
     page.getByRole("group", { name: "Review install" }),
   ).toContainText("Only over Tailscale");
 
+  // "Everyone" can be the whole internet, so it's never there without a choice.
   await page.goto("/install/vaultwarden");
-  await expect(access(page)).toHaveValue("everyone");
+  await expect(access(page)).toHaveValue("");
+  await expect(access(page)).toHaveAccessibleDescription(
+    /^With "Everyone": .* that is the whole internet\./,
+  );
+  await page.getByRole("button", { name: "Review install" }).click();
+  await expect(page.getByText("Choose who can open it.")).toBeVisible();
+  await expect(access(page)).toBeFocused();
+  await access(page).selectOption("Everyone");
+  await expect(page.getByText("Choose who can open it.")).toBeHidden();
   await page.goto("/install/authelia");
   await expect(
     page.getByRole("textbox", { name: "Your email address" }),

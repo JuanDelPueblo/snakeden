@@ -12,6 +12,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { createHmac } from "node:crypto";
 import { Resolver } from "node:dns/promises";
 import { request as requestSecurely } from "node:https";
 import { tmpdir } from "node:os";
@@ -61,8 +62,8 @@ const pool = "dentest-templates";
 // These characters mean something to Compose, YAML and shells.
 const password = `Test $HOME #1: "it's"`;
 const mail = "test@example.com";
-/** Only this computer can reach it, like an address at home. */
-const lanAddress = "127.0.0.2";
+/** This computer in the network of the apps. Nobody else reaches it, and it looks like one at home. */
+const lanAddress = "172.30.255.1";
 
 const json = (body: unknown, headers: Record<string, string> = {}) => ({
   method: "POST",
@@ -123,10 +124,120 @@ const autheliaLogin = async (ask: Ask) => {
   if (!cookie) throw new Error("Authelia has let nobody in.");
   return cookie;
 };
+/** A code of an app for one-time passwords. */
+function totp(secret: string): string {
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bits = [...secret]
+    .map((one) => letters.indexOf(one).toString(2).padStart(5, "0"))
+    .join("");
+  const key = Buffer.from(
+    (bits.match(/.{8}/g) ?? []).map((one) => parseInt(one, 2)),
+  );
+  const time = Buffer.alloc(8);
+  time.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  const hash = createHmac("sha1", key).update(time).digest();
+  const at = hash.at(-1)! & 15;
+  const number = (hash.readUInt32BE(at) & 0x7fffffff) % 1_000_000;
+  return String(number).padStart(6, "0");
+}
+
+const isRefused = (work: Promise<unknown>) =>
+  work.then(
+    () => false,
+    () => true,
+  );
+
+/** Adds a second factor as the guide says, and tries to get past it with the password and the log. */
+async function addSecondFactor(ask: Ask) {
+  const id = "authelia";
+  const files = Object.fromEntries(
+    readdirSync(join(repo.folder, machine, id)).map((name) => [
+      name,
+      readFileSync(join(repo.folder, machine, id, name), "utf8"),
+    ]),
+  );
+  files["configuration.yml"] = files["configuration.yml"]!.replace(
+    "policy: one_factor",
+    "policy: two_factor",
+  );
+  await engine.deploy(id, repo.save(id, files));
+
+  const inSession = async () => {
+    let Cookie = await autheliaLogin(ask);
+    return async (path: string, method = "GET", body?: unknown) => {
+      const reply = await ask(path, {
+        ...{ method, headers: { Cookie, "Content-Type": "application/json" } },
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+      });
+      // Some steps give the session a new name.
+      Cookie = reply.headers.get("set-cookie")?.split(";")[0] ?? Cookie;
+      return (await reply.json()) as { data: Record<string, string> };
+    };
+  };
+  const codes = async () =>
+    (await engine.logs(id, { lines: 1000 })).flatMap(({ service, text }) =>
+      service === "codes" && /^[A-Z0-9]{8}$/.test(text.trim())
+        ? [text.trim()]
+        : [],
+    );
+  const askForCode = async () => {
+    const session = await inSession();
+    const before = await codes();
+    await session("/api/user/session/elevation", "POST");
+    for (let i = 0; i < 20; i++) {
+      await Bun.sleep(250);
+      const now = await codes();
+      if (now.length > before.length) return { session, code: now.at(-1)! };
+    }
+    throw new Error("A code isn't in the log.");
+  };
+  // Authelia gives out three codes within five minutes, and each of them has to be in the log.
+  await askForCode();
+  const { session: owner, code } = await askForCode();
+  await owner("/api/user/info", "POST");
+  await owner("/api/user/session/elevation", "PUT", { otc: code });
+  const { data } = await owner("/api/secondfactor/totp/register", "PUT", {
+    ...{ algorithm: "SHA1", length: 6, period: 30 },
+  });
+  await owner("/api/secondfactor/totp/register", "POST", {
+    token: totp(data.base32_secret!),
+  });
+  const { data: info } = await owner("/api/user/info");
+  if (!info.has_totp) throw new Error("There is no second factor.");
+
+  const { session: stranger, code: stolen } = await askForCode();
+  await stranger("/api/user/session/elevation", "PUT", { otc: stolen });
+  const isSafe =
+    (await isRefused(stranger("/api/secondfactor/totp", "DELETE"))) &&
+    (await owner("/api/user/info")).data.has_totp;
+  if (!isSafe) throw new Error("The password and the log are enough.");
+  console.log("  a second factor stays, also when somebody reads the codes");
+}
+
+/** Somebody else types wrong passwords for the same user, from another address. */
+async function lockOnlyStrangers(ask: Ask) {
+  const format = "{{.NetworkSettings.Networks.proxy.IPAddress}}";
+  const at = docker("inspect", "--format", format, `${traefik}-traefik-1`);
+  const host = "authelia.example.com";
+  const guess = (secret: string) =>
+    `wget -q -O - --no-check-certificate --header "Content-Type: application/json" --post-data '${JSON.stringify({ username: "sam", password: secret }).replaceAll("'", `'\\''`)}' https://${host}/api/firstfactor && echo in`;
+  const wrong = Array.from({ length: 6 }, () => `${guess("wrong")};`).join(" ");
+  const said = docker(
+    ...["run", "--rm", "--network", "proxy", "--add-host", `${host}:${at}`],
+    ...["--entrypoint", "sh", "authelia/authelia:4.39.28", "-c"],
+    `${guess(password)}; ${wrong} ${guess(password)}; true`,
+  );
+  // Only the first one, before the wrong ones, gets in.
+  const times = said.split("\n").filter((line) => line.endsWith("in")).length;
+  if (times !== 1) throw new Error(`Got in ${times} times: ${said}`);
+  await autheliaLogin(ask);
+  console.log("  wrong passwords lock out only the address they come from");
+}
+
 /** Puts the login in front of an app that has none, in the way in which its settings do it. */
 async function openBehindLogin(ask: Ask) {
   const id = "whoami";
-  const read = [...readRepo(repoFiles()).machines[0]!.apps];
+  const read = readRepo(repoFiles()).machines[0]!;
   const context = accessContext(read, id);
   const open = `http:
   routers:
@@ -243,6 +354,17 @@ async function keepNames(data: string) {
     if ((await lookUp("films.example.com")).startsWith(lanAddress)) {
       throw new Error("Pi-hole still knows the old name.");
     }
+    // An app at the top of a domain leaves everything else below it alone.
+    add("site", "example.com");
+    await engine.check();
+    await expectSoon("example.com", `${lanAddress} ENODATA`);
+    await expectSoon("movies.example.com", `${lanAddress} ENODATA`);
+    const other = await lookUp("www.example.com");
+    if (/^E/.test(other) || other.startsWith(lanAddress)) {
+      throw new Error(`www.example.com is ${other}`);
+    }
+    add("site");
+    await engine.check();
     if (dns.state()?.missing.length !== 0) throw new Error("Names are missing");
     await dns.pause(true);
     const paused = dns.state()!;
@@ -266,6 +388,7 @@ async function keepNames(data: string) {
     console.log("  names of apps come and go, and blocking can be paused");
   } finally {
     repo.write(`${machine}/films`, undefined);
+    repo.write(`${machine}/site`, undefined);
     repo.commit();
   }
 }
@@ -276,7 +399,11 @@ const trials: Record<string, Trial> = {
     // Nobody can log in when it has lost its user.
     write: async (ask) => (await autheliaLogin(ask)) && "sam",
     check: async (ask) => (await autheliaLogin(ask)) && "sam",
-    serve: openBehindLogin,
+    async serve(ask) {
+      await openBehindLogin(ask);
+      await lockOnlyStrangers(ask);
+      await addSecondFactor(ask);
+    },
   },
   pihole: {
     page: "/admin/login",
@@ -518,7 +645,7 @@ repo.write(
 );
 repo.write(
   `${machine}/machine.toml`,
-  `pools = ["${pool}"]\n[network]\naddress = "${lanAddress}/24"\ngateway = "127.0.0.1"\ndns = ["192.0.2.1"]\n`,
+  `pools = ["${pool}"]\n[network]\naddress = "${lanAddress}/24"\ngateway = "172.30.255.254"\ndns = ["192.0.2.1"]\n`,
 );
 /** Everything in it that is text. */
 const repoFiles = () =>
@@ -559,7 +686,7 @@ function answersFor({ questions }: Template) {
     choice: () => "",
     file: () => "",
   };
-  const ofFormat = { name: "sam", email: mail, ipv4: lanAddress };
+  const ofFormat = { name: "sam", email: mail, lan: lanAddress };
   return Object.fromEntries(
     questions.map((one) => [
       one.id,
@@ -587,6 +714,7 @@ async function filesFor(template: Template): Promise<Record<string, string>> {
     {
       ...{ machine, name: template.name, template: template.id },
       ...{ address: `${template.id}.example.com`, updatesItself: true },
+      access: "everyone",
       answers: answersFor(template),
     },
     surroundings,

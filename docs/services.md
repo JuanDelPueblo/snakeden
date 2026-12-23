@@ -15,15 +15,15 @@ You can do without either. SnakeDen always has its own login.
 1. Open the page of the app, and choose "Change settings".
 2. Under "Access", choose one:
 
-   | Choice              | Who gets to the app                                                   |
-   | ------------------- | --------------------------------------------------------------------- |
-   | Everyone            | Everyone who can reach the address. Only the app's own login is left. |
-   | After a login       | Whoever has logged in to Authelia                                     |
-   | Only over Tailscale | Devices in your Tailscale network                                     |
+   | Choice              | Who gets to the app                                                                                                                                     |
+   | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Everyone            | Everyone who can reach the machine. On a rented server, or if your router forwards to it, that is the whole internet. Only the app's own login is left. |
+   | After a login       | Whoever has logged in to Authelia                                                                                                                       |
+   | Only over Tailscale | Devices in your Tailscale network                                                                                                                       |
 
 3. Choose "Save changes". If strangers could get in from then on, SnakeDen asks once more.
 
-The form for a new app has the same choice. It starts with "After a login" if Authelia is there, unless something of the app would stop working.
+The form for a new app has the same choice. It starts with "After a login" if Authelia is there, unless something of the app would stop working. Otherwise you have to choose, unless Traefik lets in only Tailscale anyway.
 
 Saving changes `traefik.yaml` of the app with one commit, and nothing else in that file. SnakeDen reads the choice from there too, so a change on GitHub shows up here.
 
@@ -65,14 +65,17 @@ After `snakeden setup`, Traefik lets in only Tailscale, whatever you choose for 
 2. Choose your user name and password. Git gets a hash of the password, encrypted.
 3. Choose "After a login" for each app that should ask.
 
-One login counts for all apps below the domain. Authelia asks again after 12 hours, or when you have used none of them for two hours. With "Remember me", it lasts for a month. Authelia works only for apps on its own machine and with its own domain.
+One login counts for all apps below the domain. Authelia asks again after 12 hours, or when you have used none of them for two hours. With "Remember me", it lasts for a month. Authelia works only for apps on its own machine and with its own domain. The domain has to be yours: with an address such as `films.duckdns.org`, use `authelia.films.duckdns.org`.
+
+After several wrong passwords, Authelia ignores the address that they came from for some minutes. Your other devices still get in.
 
 ### Add a second factor
 
-1. Open the address of Authelia, log in, and open the settings there.
-2. Add an app for one-time passwords, or a passkey. Authelia asks for a code first.
-3. Open the page of Authelia in SnakeDen, choose its logs, and then the service `codes`. The code is there.
-4. To ask for the second factor everywhere, change `one_factor` to `two_factor` in `configuration.yml`, in the settings of Authelia in SnakeDen.
+1. Open the settings of Authelia in SnakeDen, and change `one_factor` to `two_factor` in `configuration.yml`. Before that, Authelia doesn't let you add one.
+2. Open the address of Authelia, and log in. It asks you to add a device, for example an app for one-time passwords.
+3. Authelia asks for a code first. Open the page of Authelia in SnakeDen, choose its logs, and then the service `codes`. The code is there.
+
+Do all three at once. Until you have added your first device, everybody who has your password and can read this log can add one of their own. That includes keys for the command line that may only look. Once you have one, nobody can add or remove a device without it.
 
 ### Add a person or change a password
 
@@ -94,11 +97,11 @@ One login counts for all apps below the domain. Authelia asks again after 12 hou
 
 ### Before you remove Authelia
 
-Choose something else for every app that asks for a login. Traefik doesn't open an address whose login is missing, so those apps would be out of reach.
+Choose something else for every app that asks for a login. The question before the removal names them. Traefik doesn't open an address whose login is missing, so those apps would be out of reach.
 
 ## Install Pi-hole
 
-1. Install Pi-hole from the catalog, on a machine at home. The form asks for the address of that machine, because Pi-hole answers only there. An open DNS server on the internet would be used to attack others.
+1. Install Pi-hole from the catalog, on a machine at home. The form asks for the address of that machine, because Pi-hole answers only there. It takes only an address of a network at home, because an open DNS server on the internet would be used to attack others.
 2. In your router, set that address as the DNS server for your home.
 3. Open the page of the machine. "DNS at home" shows whether Pi-hole answers, and how many addresses of your apps it knows.
 
@@ -106,7 +109,7 @@ Every address of an app is in Pi-hole a moment after the app is there, and goes 
 
 These get no name at home:
 
-- Apps with "Only over Tailscale", and all apps of a machine whose Traefik lets in only Tailscale. The address at home would lead to a closed door.
+- Addresses that are only for Tailscale, and all apps of a machine whose Traefik lets in only Tailscale. The address at home would lead to a closed door.
 - Apps on machines elsewhere, such as a rented server
 - Apps that aren't in your config repo
 
@@ -171,6 +174,6 @@ It loads something in the background that the login keeps out. Reload the page o
 - **"Set by hand" instead of a guess.** SnakeDen names an access only when every address of the app has exactly that one. Something that it doesn't know could be a lock or a hole.
 - **A login that is missing keeps everybody out.** Traefik doesn't open an address whose middleware it can't find or reach.
 - **Names in a file of their own.** Pi-hole reads `hosts/snakeden.list` in its folder by itself. The names are there after a restart too, need no password, and can't mix with yours. Its API would have to change the one list that also has your entries.
-- **A second file for each name.** Without it, Pi-hole asks others for the IPv6 address of a name that it knows only with IPv4. If the name is also in the public DNS, some devices would then leave your home to get back in.
+- **A second file for each name.** Without it, Pi-hole asks others for the IPv6 address of a name that it knows only with IPv4. If the name is also in the public DNS, some devices would then leave your home to get back in. Names below an app's, such as `www.example.com` for an app on `example.com`, still come from outside.
 - **The machine with Pi-hole reads the config repo itself.** So names work while the den is away, and no other machine or person can send some.
 - **Pi-hole's own password for commands.** The agent pauses blocking through the API of Pi-hole. It uses the password that Pi-hole makes at each start and leaves in its folder, so you can change yours at any time.

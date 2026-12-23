@@ -36,6 +36,7 @@ const planned = planInstall(
   {
     ...{ machine: "home", template: "miniflux", name: "News" },
     ...{ address: "news.example.com", updatesItself: false },
+    access: "everyone",
     answers: { admin_user: "sam", admin_password: "correct horse" },
   },
   surroundings,

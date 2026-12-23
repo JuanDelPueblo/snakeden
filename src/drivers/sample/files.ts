@@ -60,7 +60,7 @@ const provides: Record<string, string> = {
   "Pi-hole": 'provides = "dns"\n',
   Authelia: 'provides = "login"\nmiddleware = "authelia"\n',
 };
-const behindLogin = new Set(["Grafana", "Homebox"]);
+const behindLogin = new Set(["Grafana", "Homebox", "Syncthing"]);
 const middleware = `  middlewares:
     authelia:
       forwardAuth:

@@ -17,7 +17,8 @@ export type Fields = {
   service: string;
   port: string;
   updatesItself: boolean;
-  access: ChosenAccess;
+  /** Empty until somebody chooses, when "Everyone" could be the whole internet. */
+  access: ChosenAccess | "";
   /** By the id of the question. */
   answers: Record<string, string>;
 };
@@ -73,7 +74,9 @@ export function fillIn(
     address.trim().toLowerCase().endsWith(`.${site.login.domain}`);
   return {
     ...{ name, service, address },
-    access: typed.access ?? (isBehindLogin ? "login" : "everyone"),
+    access:
+      typed.access ??
+      (isBehindLogin ? "login" : site?.reach === "tailscale" ? "everyone" : ""),
     port: typed.port ?? (port ? String(port) : ""),
     updatesItself: typed.updatesItself ?? false,
     answers: Object.assign(
@@ -125,7 +128,7 @@ export function requestOf(
     ...(template && { template: template.id }),
     ...(own && pasted),
     ...(isOpened && { address }),
-    ...(isOpened && !template?.isLogin && { access }),
+    ...(isOpened && !template?.isLogin && access && { access }),
     // The den says what is wrong with a port that isn't one.
     ...(own && isOpened && { opens: { service, port: Number(port) || 0 } }),
   };

@@ -1,5 +1,11 @@
-import type { AccessContext, LoginApp } from "./access.ts";
-import { accessOf } from "./access.ts";
+import {
+  type AccessContext,
+  hostsWithoutTailscale,
+  type LoginApp,
+  ownTailscaleName,
+  type Reach,
+} from "./access.ts";
+import { isPrivateAddress } from "./private-address.ts";
 import { type App, traefikFile } from "./app.ts";
 import type { MachineFolder } from "./check-repo.ts";
 import { readImage } from "./image.ts";
@@ -25,13 +31,36 @@ export function loginOf(apps: App[]): LoginApp | undefined {
   return undefined;
 }
 
+/** The names of the apps that ask this one for a login. */
+export function appsBehind(apps: App[], login: string): string[] {
+  const own = loginOf(apps);
+  if (own?.app !== login) return [];
+  return apps
+    .filter(({ traefik }) =>
+      traefik?.routers.some(({ middlewares }) =>
+        middlewares.some(
+          (name) => name.replace(/@file$/, "") === own.middleware,
+        ),
+      ),
+    )
+    .map((app) => identify(app).name);
+}
+
 /** What `accessOf` has to know about the other apps of the machine. */
-export function accessContext(apps: App[], app: string): AccessContext {
+export function accessContext(
+  { apps, machine }: Pick<MachineFolder, "apps" | "machine">,
+  app: string,
+): AccessContext {
   const login = loginOf(apps);
+  const isLent = apps.some(
+    ({ id, files }) =>
+      id !== app && files.get(traefikFile)?.includes(ownTailscaleName(app)),
+  );
   return {
     app,
     ...(login && { login }),
-    ...(isClosedAtHome(apps) && { isClosed: true }),
+    ...(isLent && { isLent }),
+    reach: reachOf({ apps, machine }),
     middlewares: apps
       .filter(({ id }) => id !== app)
       .flatMap((one) =>
@@ -58,20 +87,29 @@ export function isClosedAtHome(apps: App[]): boolean {
   return all.length > 0 && all.every(({ settings }) => settings.isClosed);
 }
 
+export function reachOf({
+  apps,
+  machine,
+}: Pick<MachineFolder, "apps" | "machine">): Reach {
+  if (isClosedAtHome(apps)) return "tailscale";
+  const [address] = machine.network?.address.split("/") ?? [];
+  return address && !isPrivateAddress(address) ? "internet" : "unknown";
+}
+
 const isPlainName = (host: string) =>
   host.length <= 253 &&
   /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z][a-z0-9-]*$/.test(host);
 
 /**
- * The names under which people open the apps of a machine at home. An app that is only for Tailscale isn't
- * among them, because its machine refuses whoever comes from the network at home.
+ * The names under which people open the apps of a machine at home. An address that is only for Tailscale
+ * isn't among them, because its machine refuses whoever comes from the network at home.
  */
-export function namesAtHome({ apps }: MachineFolder): string[] {
-  const names = apps.flatMap(({ id, files, traefik }) => {
-    const text = files.get(traefikFile);
-    const access = text && accessOf(text, accessContext(apps, id));
-    if (access === "tailscale") return [];
-    return (traefik?.routers ?? []).flatMap(({ hosts }) => hosts);
-  });
+export function namesAtHome(folder: MachineFolder): string[] {
+  const names = folder.apps.flatMap(({ id, files }) =>
+    hostsWithoutTailscale(
+      files.get(traefikFile) ?? "",
+      accessContext(folder, id),
+    ),
+  );
   return [...new Set(names)].filter(isPlainName).sort();
 }

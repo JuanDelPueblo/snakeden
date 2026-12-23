@@ -47,10 +47,13 @@ test("a login is proposed wherever it works", () => {
       den,
     ).access;
   expect(accessFor()).toBe("login");
-  expect(accessFor({ loginHint: "Phones can't." })).toBe("everyone");
-  expect(accessFor({ isLogin: true })).toBe("everyone");
-  expect(accessFor({}, { address: "notes.example.org" })).toBe("everyone");
-  expect(accessFor({}, {}, site)).toBe("everyone");
+  // Otherwise somebody has to choose, because everyone can be the whole internet.
+  expect(accessFor({ loginHint: "Phones can't." })).toBe("");
+  expect(accessFor({ isLogin: true })).toBe("");
+  expect(accessFor({}, { address: "notes.example.org" })).toBe("");
+  expect(accessFor({}, {}, site)).toBe("");
+  const closed: InstallSite = { ...site, reach: "tailscale" };
+  expect(accessFor({}, {}, closed)).toBe("everyone");
 });
 
 test("the address of the machine stands in for its placeholder", () => {
@@ -64,7 +67,7 @@ test("the address of the machine stands in for its placeholder", () => {
       around,
       den,
     ).answers.at;
-  expect(at({ ...site, lan: "192.0.2.10" })).toBe("192.0.2.10");
+  expect(at({ ...site, lan: "10.20.30.40" })).toBe("10.20.30.40");
   expect(at(site)).toBe("");
 });
 
@@ -88,7 +91,7 @@ test("a pasted file proposes its own address and the service to open", () => {
   expect(requestOf("home", { own }, fields, pasted)).toEqual({
     ...{ machine: "home", name: "Web", address: "web.example.com" },
     ...{ opens: { service: "web", port: 3000 }, answers: {} },
-    ...{ updatesItself: false, access: "everyone", ...pasted },
+    ...{ updatesItself: false, ...pasted },
   });
   const hidden = fillIn({ service: "", answers: {} }, { own }, site, den);
   expect(requestOf("home", { own }, hidden, pasted)).not.toHaveProperty(

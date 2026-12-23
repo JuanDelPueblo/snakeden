@@ -397,6 +397,8 @@ const isAddressFile = ({ path }: SettingsFile) =>
 
 /** Whether strangers get to an app that something in front of it protects now. */
 function opensToEveryone(drafts: Draft[], { context }: AccessInfo): boolean {
+  // Then strangers don't get to Traefik at all.
+  if (context.reach === "tailscale") return false;
   const draft = drafts.find(({ git }) => isAddressFile(git));
   const after = draft && textOf(draft);
   return (

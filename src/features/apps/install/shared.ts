@@ -1,4 +1,4 @@
-import type { Access } from "../../../config/access.ts";
+import type { Access, Reach } from "../../../config/access.ts";
 
 /** What the browser and the den say to each other about installing. */
 
@@ -26,7 +26,7 @@ export type Question = {
   /** "{{lan}}" stands for the address of the machine at home. */
   default?: string;
   /** What a text has to look like. */
-  format?: "name" | "email" | "ipv4";
+  format?: "name" | "email" | "lan";
   /** Only a hash of this password is kept. */
   hash?: "argon2id";
   options?: { value: string; label: string }[];
@@ -62,8 +62,8 @@ export type InstallSite = {
   pools: string[];
   /** The app that can ask for a login first, at addresses below its domain. */
   login?: { name: string; domain: string };
-  /** Traefik lets in only Tailscale, whatever an app chooses. */
-  isClosed?: true;
+  /** Who gets to Traefik, whatever an app chooses. */
+  reach?: Reach;
   /** The address of the machine at home. */
   lan?: string;
 };
@@ -98,7 +98,7 @@ export type InstallRequest = {
   /** Only for a pasted file: the service behind the address, and where it listens. */
   opens?: { service: string; port: number };
   updatesItself: boolean;
-  /** Who can open it. Everyone, when it's missing. */
+  /** Who can open it. Missing when nobody has chosen, and then somebody has to. */
   access?: ChosenAccess;
 };
 

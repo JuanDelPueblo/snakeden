@@ -6,7 +6,7 @@ first_step = "Set the address of this machine as the DNS server in your router, 
 [[question]]
 id = "lan"
 kind = "text"
-format = "ipv4"
+format = "lan"
 label = "The address of this machine at home"
 default = "{{lan}}"
 hint = "Pi-hole answers only there. The machine has to keep this address."

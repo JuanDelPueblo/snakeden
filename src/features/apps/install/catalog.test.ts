@@ -46,13 +46,14 @@ function answersFor({ questions }: Template, isFull: boolean) {
 const ofFormat = {
   name: "sam",
   email: "sam@example.com",
-  ipv4: "192.0.2.10",
+  lan: "10.20.30.40",
 };
 
 function planFor(template: Template, isFull: boolean) {
   const request: InstallRequest = {
     ...{ machine: "home", template: template.id, name: template.name },
     ...{ address: "app.example.com", updatesItself: isFull },
+    access: "everyone",
     answers: answersFor(template, isFull),
   };
   const planned = planInstall(template, request, surroundings);
@@ -118,6 +119,32 @@ test("Authelia gets its domain, a user, and the middleware that others use", () 
   expect(secrets.find(({ name }) => name === "PASSWORD")).toMatchObject({
     hash: "argon2id",
   });
+});
+
+test("Pi-hole only answers at an address at home", () => {
+  const template = catalog.find(({ id }) => id === "pihole")!;
+  const planAt = (lan: string) =>
+    planInstall(
+      template,
+      {
+        ...{ machine: "home", template: "pihole", name: "Pi-hole" },
+        ...{ address: "dns.example.com", updatesItself: false },
+        ...{
+          access: "everyone",
+          answers: { ...answersFor(template, true), lan },
+        },
+      },
+      surroundings,
+    );
+  for (const lan of ["10.20.30.40", "172.31.0.2", "192.168.0.5"]) {
+    expect(planAt(lan)).toHaveProperty("plan");
+  }
+  for (const lan of [
+    ...["0.0.0.0", "203.0.113.5", "127.0.0.1", "172.32.0.1", "100.64.0.1"],
+    ...["10.1", "10.0.0.300", "::", "fd00::1"],
+  ]) {
+    expect(planAt(lan)).toMatchObject({ mistakes: [{ field: "lan" }] });
+  }
 });
 
 test("answers can't add anything to a file inside of a file", () => {

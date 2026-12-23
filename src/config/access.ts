@@ -6,6 +6,7 @@ import {
   type Pair,
   parseDocument,
   type YAMLMap,
+  type YAMLSeq,
 } from "yaml";
 import { asData, asList, type Data, isData } from "./data.ts";
 import { type Middleware, readTraefik } from "./traefik.ts";
@@ -30,9 +31,14 @@ export const accessLabels: Record<Access, string> = {
 };
 
 /** What each one means for the person who chooses it. */
-export const accessHints = (login = "Another app"): Record<Access, string> => ({
-  everyone:
-    "Everyone who can reach the address sees the app. Only its own login protects it.",
+export const accessHints = ({
+  login = "Another app",
+  reach,
+}: {
+  login?: string;
+  reach?: Reach;
+} = {}): Record<Access, string> => ({
+  everyone: `${whoIsEveryone[reach ?? "unknown"]} Only the app's own login protects it.`,
   login: `${login} asks for a login first.`,
   tailscale:
     "Only devices in your Tailscale network can open it. The address has to lead to the Tailscale address of the machine.",
@@ -40,14 +46,28 @@ export const accessHints = (login = "Another app"): Record<Access, string> => ({
     "Its traefik.yaml does something else. Change it there, so that nothing gets lost.",
 });
 
+/**
+ * How far the Traefik of a machine is open: only to Tailscale, or to the internet for sure because the
+ * machine itself has an address there. At home, only the router knows.
+ */
+export type Reach = "tailscale" | "internet" | "unknown";
+
+const whoIsEveryone: Record<Reach, string> = {
+  tailscale: "Everyone in your Tailscale network can open it.",
+  internet: "Everyone on the internet can open it.",
+  unknown:
+    "Everyone who can reach the machine can open it. On a rented server, or if your router forwards to it, that is the whole internet.",
+};
+
 /** What the other apps of the machine have to do with it. */
 export type AccessContext = {
   /** The name of its folder. */
   app: string;
   /** The app that puts a login in front of others. */
   login?: LoginApp;
-  /** Traefik itself lets in only Tailscale, whatever the file of the app says. */
-  isClosed?: true;
+  reach?: Reach;
+  /** The file of another app names the middleware for Tailscale of this one. */
+  isLent?: true;
   /** What each middleware does that isn't in the file itself. */
   middlewares: OtherMiddleware[];
 };
@@ -81,7 +101,8 @@ const harmless = new Set([
 /** One that all apps share, or a new one for this app. */
 const tailscaleName = ({ app, middlewares }: AccessContext) =>
   middlewares.find((one) => one.isShared && isTailscale(one))?.name ??
-  `${app}-tailscale`;
+  ownTailscaleName(app);
+export const ownTailscaleName = (app: string) => `${app}-tailscale`;
 const isTailscale = ({ ranges = [] }: Pick<Middleware, "ranges">) =>
   ranges.length > 0 && ranges.every((one) => tailscaleRanges.includes(one));
 
@@ -117,7 +138,7 @@ export function accessOf(
   const read = readTraefik(text);
   if ("mistake" in read) return undefined;
   const { traefik } = read;
-  const routers = traefik.routers.filter(({ protocol }) => protocol !== "udp");
+  const { routers } = traefik;
   if (!routers.some(({ protocol }) => protocol === "http")) return undefined;
   const guardOf = guards(text, context);
   const found = routers.map((router): Access => {
@@ -129,6 +150,22 @@ export function accessOf(
     return all.length === 0 ? "everyone" : (all[0] ?? "by-hand");
   });
   return new Set(found).size === 1 ? found[0] : "by-hand";
+}
+
+/** The host names in this file that somebody can open without Tailscale. */
+export function hostsWithoutTailscale(
+  text: string,
+  context: AccessContext,
+): string[] {
+  const read = readTraefik(text);
+  if ("mistake" in read) return [];
+  const guardOf = guards(text, context);
+  return read.traefik.routers
+    .filter(
+      ({ middlewares }) =>
+        !middlewares.some((name) => guardOf(name) === "tailscale"),
+    )
+    .flatMap(({ hosts }) => hosts);
 }
 
 /** Whether the login works at all addresses in this file. */
@@ -159,21 +196,24 @@ export function withAccess(
   const now = accessOf(text, context);
   if (now === undefined || now === "by-hand") return undefined;
   if (now === access) return text;
-  const { login, middlewares } = context;
+  const { app, login, isLent } = context;
   if (access === "login" && !login) return undefined;
-  const own = tailscaleName(context);
-  const isShared = middlewares.some(({ name }) => name === own);
+  const own = ownTailscaleName(app);
   const added =
     access === "login"
       ? login!.middleware
       : access === "tailscale"
-        ? own
+        ? tailscaleName(context)
         : undefined;
   const definitions = asData(asData(asData(dataOf(text)).http).middlewares);
   const guardOf = guards(text, context);
   const isGuard = (name: string) => guardOf(name) !== "nobody";
+  const isThere = own in definitions;
+  const isMine = isThere && guardOf(own) === "tailscale";
   // A definition with this name does something else, and other files can use it.
-  if (added === own && !isShared && own in definitions) return undefined;
+  if (added === own && isThere && !isMine) return undefined;
+  const isDefined = added === own && !isThere;
+  const isGone = isMine && added !== own && !isLent;
 
   const wanted = structuredClone(dataOf(text));
   const http = asData(wanted.http);
@@ -189,16 +229,15 @@ export function withAccess(
     else delete router.middlewares;
   }
   const rest = { ...definitions };
-  delete rest[own];
-  if (added === own && !isShared) {
+  if (isGone) delete rest[own];
+  if (isDefined) {
     rest[own] = { ipAllowList: { sourceRange: tailscaleRanges } };
   }
   if (Object.keys(rest).length > 0) http.middlewares = rest;
   else delete http.middlewares;
 
   const written = writeAccess(text, {
-    ...{ added, isGuard, own },
-    isDefined: added === own && !isShared,
+    ...{ added, isGuard, own, isDefined, isGone },
   });
   return written !== undefined && isSame(dataOf(written), wanted)
     ? written
@@ -228,6 +267,8 @@ function writeAccess(
     own: string;
     /** The file needs the middleware for Tailscale too. */
     isDefined: boolean;
+    /** Nothing needs that anymore. */
+    isGone: boolean;
     isGuard: (name: string) => boolean;
   },
 ): string | undefined {
@@ -247,7 +288,7 @@ function writeAccess(
     if (!splice) return undefined;
     splices.push(...splice);
   }
-  const { own, isDefined } = change;
+  const { own, isDefined, isGone } = change;
   const definitions = pairOf(http, "middlewares");
   const list = definitions?.value;
   if (isDefined) {
@@ -270,7 +311,7 @@ function writeAccess(
       ...{ from: at, to: at },
       text: made.map((line) => line + break_).join(""),
     });
-  } else if (isMap(list)) {
+  } else if (isGone && isMap(list)) {
     const mine = pairOf(list, own);
     if (mine) {
       const gone = list.items.length === 1 ? definitions! : mine;
@@ -320,6 +361,7 @@ function forRouter(
     return [{ from: at, to: at, text: line }];
   }
   if (isSeq(list) && list.flow) {
+    if (hasComment(text, list)) return undefined;
     const all = [...(added ? [added] : []), ...kept];
     if (all.length === 0) {
       if (!router.flow) return [linesOf(text, pair)];
@@ -348,6 +390,18 @@ function forRouter(
     splices.push({ from, to: lineEnd(text, range![1]), text: "" });
   }
   return splices;
+}
+
+/** Whether a list in brackets has comments, which a new one wouldn't have. */
+function hasComment(text: string, list: YAMLSeq): boolean {
+  const [start, end] = list.range!;
+  let at = start;
+  for (const item of list.items as Node[]) {
+    const [from, to] = item.range!;
+    if (text.slice(at, from).includes("#")) return true;
+    at = to;
+  }
+  return text.slice(at, end).includes("#");
 }
 
 /** Takes an entry out of `{ a: b, c: d }`. */

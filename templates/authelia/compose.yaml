@@ -30,7 +30,19 @@ services:
   codes:
     image: authelia/authelia:4.39.28
     restart: unless-stopped
-    entrypoint: ["tail", "-n", "0", "-F", "/data/notification.txt"]
+    # Authelia writes the same file anew for each code. Its time is too coarse to notice two in one second.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        file=/data/notification.txt
+        cp "$$file" /tmp/seen 2>/dev/null || touch /tmp/seen
+        while sleep 1; do
+          if [ -s "$$file" ] && ! cmp -s "$$file" /tmp/seen; then
+            cp "$$file" /tmp/seen
+            cat /tmp/seen
+          fi
+        done
     network_mode: none
     # Otherwise it doesn't hear that it has to stop.
     init: true

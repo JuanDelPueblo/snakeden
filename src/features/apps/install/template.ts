@@ -1,3 +1,5 @@
+import { isIPv4 } from "node:net";
+import { isPrivateAddress } from "../../../config/private-address.ts";
 import { identify } from "../../../config/identity.ts";
 import { readApp } from "../../../config/app.ts";
 import { variablesIn } from "../../../config/data.ts";
@@ -357,19 +359,20 @@ export function checkAnswers(
 
 const formats: Record<
   NonNullable<Question["format"]>,
-  { is: RegExp; hint: string }
+  { is: (text: string) => boolean; hint: string }
 > = {
   name: {
-    is: /^[a-z0-9][a-z0-9._-]*$/i,
+    is: (text) => /^[a-z0-9][a-z0-9._-]*$/i.test(text),
     hint: "Use only letters, digits, dots, dashes and underscores.",
   },
   email: {
-    is: /^[\w.+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/i,
+    is: (text) => /^[\w.+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(text),
     hint: "Write an email address, such as you@example.com.",
   },
-  ipv4: {
-    is: /^((25[0-5]|2[0-4]\d|1?\d?\d)(\.(?!$)|$)){4}$/,
-    hint: "Write an address such as 192.0.2.10.",
+  // On an address on the internet, anybody could use what answers there.
+  lan: {
+    is: (text) => isIPv4(text) && isPrivateAddress(text),
+    hint: "Write an address of your network at home. It begins with 192.168., 10., or 172.16. to 172.31.",
   },
 };
 
@@ -399,7 +402,7 @@ function problemWith(
   if (kind === "choice" && !options?.some(({ value }) => value === answer)) {
     return "Choose one of the options.";
   }
-  return format && !formats[format].is.test(answer)
+  return format && !formats[format].is(answer)
     ? formats[format].hint
     : undefined;
 }

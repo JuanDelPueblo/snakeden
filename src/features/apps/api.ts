@@ -3,6 +3,7 @@ import { alsoInstalled, moreChanges, Problem } from "../../core/drivers.ts";
 import { type Api, eventStream, readBody, textField } from "../../core/http.ts";
 import { logError } from "../../core/log.ts";
 import type { App, AppAction } from "../../core/types.ts";
+import { readAppsBehind } from "./access.ts";
 import { startRemoval } from "./remove-app.ts";
 import { startUpdate, updateTimeoutMs } from "./update-app.ts";
 
@@ -115,6 +116,18 @@ export function appsApi(den: Den): Api {
           (progress) => driver.undoApp!(app.id, earlier, installed, progress),
         );
         return Response.json(operation);
+      },
+    },
+
+    /** The apps that nobody could open anymore without this one. */
+    "/api/apps/behind": {
+      async GET(request) {
+        const id = new URL(request.url).searchParams.get("id") ?? "";
+        const { entry: app } = findApp(id);
+        const git = state.updatesDriver();
+        return Response.json({
+          names: git ? await readAppsBehind(app, git) : [],
+        });
       },
     },
 

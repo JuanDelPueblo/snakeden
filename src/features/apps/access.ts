@@ -8,10 +8,12 @@ import {
 import { machineFile, readRepo } from "../../config/check-repo.ts";
 import { readImage } from "../../config/image.ts";
 import { portText } from "../../config/ports.ts";
-import { accessContext } from "../../config/services.ts";
+import { accessContext, appsBehind } from "../../config/services.ts";
 import type { UpdatesDriver } from "../../core/drivers.ts";
 import type { App } from "../../core/types.ts";
 import { catalog } from "./install/catalog.ts";
+
+type Git = Pick<UpdatesDriver, "readConfig">;
 
 /** What the settings have to know besides traefik.yaml to show and change who can open an app. */
 export type AccessInfo = {
@@ -22,20 +24,8 @@ export type AccessInfo = {
   ports: string[];
 };
 
-/**
- * Undefined for SnakeDen itself and for the app with the login. All machines and all apps need these, and
- * they ask for a login themselves.
- */
-export async function readAccess(
-  app: App,
-  git: Pick<UpdatesDriver, "readConfig">,
-): Promise<AccessInfo | undefined> {
-  const [machine = "", id = ""] = app.id.split("/");
-  const isImage = (image: string, name: string) =>
-    readImage(image).name.split("/").at(-1) === name;
-  if (app.services.some(({ image }) => isImage(image, "snakeden"))) {
-    return undefined;
-  }
+/** The files of one machine that say who can open its apps. */
+async function readFolder(machine: string, git: Git) {
   const { files } = await git.readConfig((path) => {
     const parts = path.split("/");
     const name = parts.at(-1)!;
@@ -46,7 +36,30 @@ export async function readAccess(
           [composeFile, settingsFile, traefikFile].includes(name)))
     );
   });
-  const own = readRepo(files).machines.find((one) => one.id === machine);
+  return readRepo(files).machines.find(({ id }) => id === machine);
+}
+
+/** The names of the apps that nobody could open anymore without this one, because it asks for their login. */
+export async function readAppsBehind(app: App, git: Git): Promise<string[]> {
+  const [machine = "", id = ""] = app.id.split("/");
+  return appsBehind((await readFolder(machine, git))?.apps ?? [], id);
+}
+
+/**
+ * Undefined for SnakeDen itself and for the app with the login. All machines and all apps need these, and
+ * they ask for a login themselves.
+ */
+export async function readAccess(
+  app: App,
+  git: Git,
+): Promise<AccessInfo | undefined> {
+  const [machine = "", id = ""] = app.id.split("/");
+  const isImage = (image: string, name: string) =>
+    readImage(image).name.split("/").at(-1) === name;
+  if (app.services.some(({ image }) => isImage(image, "snakeden"))) {
+    return undefined;
+  }
+  const own = await readFolder(machine, git);
   const found = own?.apps.find((one) => one.id === id);
   if (!own || !found) return undefined;
   if (found.settings.provides?.kind === "login") return undefined;
@@ -59,7 +72,11 @@ export async function readAccess(
     const main = compose?.services.find(({ name }) => name === one.id);
     return main?.image && names.includes(readImage(main.image).name);
   });
-  const ports = (found.compose?.services ?? [])
+  const services = found.compose?.services ?? [];
+  const isInHostNetwork = services.some(
+    ({ networkMode }) => networkMode === "host",
+  );
+  const published = services
     .flatMap(({ ports }) => ports)
     .filter(
       ({ address = "" }) => !address.startsWith("127.") && address !== "::1",
@@ -68,8 +85,14 @@ export async function readAccess(
       portText({ ...container, ...published }),
     );
   return {
-    context: accessContext(own.apps, id),
+    context: accessContext(own, id),
     ...(template?.loginHint && { clients: template.loginHint }),
-    ports: [...new Set(ports)],
+    ports: [
+      ...new Set([
+        ...published,
+        // Nothing is published there. The app listens on the machine itself, and only app.toml says where.
+        ...(isInHostNetwork ? found.settings.ports.map(portText) : []),
+      ]),
+    ],
   };
 }

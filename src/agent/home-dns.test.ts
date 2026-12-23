@@ -130,7 +130,10 @@ test("names of apps come and go, and the entries of a person stay", async () => 
   expect(read("data/hosts/snakeden.list")).toEqual([
     "192.0.2.10 films.example.com",
   ]);
-  expect(read("more/snakeden.conf")).toEqual(["local=/films.example.com/"]);
+  expect(read("more/snakeden.conf")).toEqual([
+    "local=/films.example.com/",
+    "server=/*.films.example.com/#",
+  ]);
   expect(asked).toContain("POST /api/action/restartdns");
   expect(dns.state()).toMatchObject({
     ...{ app: "pihole", name: "Pi-hole", answers: true, blocks: true },

@@ -1,7 +1,7 @@
 website = "https://www.authelia.com"
 service = "authelia"
 port = 9091
-first_step = "Open an app and choose \"After a login\" in its settings. To add a second factor, log in to Authelia and open its settings."
+first_step = "Open an app and choose \"After a login\" in its settings. For a second factor, first change one_factor to two_factor in configuration.yml, which is in the settings of Authelia here."
 
 [[question]]
 id = "user"

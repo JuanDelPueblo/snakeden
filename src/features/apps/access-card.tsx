@@ -60,7 +60,7 @@ export function AccessCard({
           value={access}
           login={canLogIn ? login?.name : undefined}
           clients={clients}
-          isClosed={context.isClosed}
+          reach={context.reach}
           onChange={(next) => {
             const changed = withAccess(text, next, context);
             if (changed === undefined) return;

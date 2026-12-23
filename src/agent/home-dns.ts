@@ -75,6 +75,8 @@ export class HomeDns {
   async pause(isPaused: boolean): Promise<void> {
     const app = this.findApp();
     if (!app) throw new AgentProblem("This machine has no Pi-hole.");
+    // New names can restart it, and that would end the pause.
+    await this.look();
     const answer = await this.ask(app, "POST", "/api/dns/blocking", {
       blocking: !isPaused,
       timer: isPaused ? pauseSeconds : null,
@@ -166,7 +168,11 @@ export class HomeDns {
     const all = [...names];
     const more = folderAt(app, moreFolder);
     if (more !== undefined) {
-      const local = all.map(([name]) => `local=/${name}/\n`).join("");
+      // "local" also counts for all names below. The second line leaves those to others, because
+      // example.com can be an app here and www.example.com something else.
+      const local = all
+        .map(([name]) => `local=/${name}/\nserver=/*.${name}/#\n`)
+        .join("");
       const hasChanged = await writeInside(
         ...([data, more, "snakeden.conf", header + local] as const),
       );

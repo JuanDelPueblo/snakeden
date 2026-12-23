@@ -1,3 +1,4 @@
+import { getPublicSuffix } from "tldts";
 import { stringify } from "yaml";
 import {
   type App,
@@ -35,10 +36,11 @@ import {
 import { readAppSettings } from "../../../config/app-settings.ts";
 import {
   accessContext,
-  isClosedAtHome,
   isTraefik,
   loginOf,
+  reachOf,
 } from "../../../config/services.ts";
+import { isPrivateAddress } from "../../../config/private-address.ts";
 import { exposeOwn } from "./expose.ts";
 import {
   type AnswerMistake,
@@ -85,6 +87,11 @@ export type Planned = {
 const isHost = (host: string) =>
   host.length <= 253 &&
   /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/.test(host);
+
+/** Whether everybody can get names below it, as with "com" and "duckdns.org". No login may count for those. */
+const isPublicSuffix = (domain: string) =>
+  !domain.includes(".") ||
+  getPublicSuffix(domain, { allowPrivateDomains: true }) === domain;
 
 const hostsOf = (apps: App[]) => [
   ...new Set(
@@ -135,8 +142,9 @@ export function siteOf({
     ...(login?.domain && {
       login: { name: login.name, domain: login.domain },
     }),
-    ...(own && isClosedAtHome(own.apps) && { isClosed: true }),
-    ...(address && { lan: address.split("/")[0]! }),
+    ...(own && { reach: reachOf(own) }),
+    ...(address &&
+      isPrivateAddress(address) && { lan: address.split("/")[0]! }),
   };
 }
 
@@ -191,13 +199,18 @@ export function planInstall(
   }
   const address = addressOf(host);
   const isBelowDomain =
-    address.domain.includes(".") ||
+    !isPublicSuffix(address.domain) ||
     !JSON.stringify(template).includes("{{domain}}");
   if (opens && isHost(host) && !isBelowDomain) {
     wrong(
       "address",
       `${template.name} needs a name in front of your domain, such as ${id || "login"}.${host}.`,
     );
+  }
+  const { provides } = readAppSettings(template.settings, () => {});
+  const isLogin = provides?.kind === "login";
+  if (opens && !isLogin && !request.access && site.reach !== "tailscale") {
+    wrong("access", "Choose who can open it.");
   }
   mistakes.push(...checkAnswers(template, request.answers, site.pools));
   const isKnown = readCompose(template.compose);
@@ -267,12 +280,10 @@ export function planInstall(
     const own = template.middlewares.replace(/^http:\n/, "");
     traefik += own.replaceAll(`//${renamedFrom}:`, `//${service}:`);
   }
-  const { provides } = readAppSettings(template.settings, () => {});
-  const isLogin = provides?.kind === "login";
   const access =
     isLogin || !isOpened ? undefined : (request.access ?? "everyone");
   if (traefik && access) {
-    const context = accessContext(neighbours.apps, id);
+    const context = accessContext(neighbours, id);
     if (access === "login" && !canAskForLogin(traefik, context)) {
       const { login } = site;
       wrong(

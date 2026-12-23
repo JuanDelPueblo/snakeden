@@ -139,6 +139,13 @@ test.each([
 `,
   ],
   [
+    "a UDP router",
+    `${plain}udp:
+  routers:
+    game: { entryPoints: [game], service: game }
+`,
+  ],
+  [
     "other ranges",
     withList("      middlewares: [office]\n") +
       "  middlewares: { office: { ipAllowList: { sourceRange: [192.0.2.0/24] } } }\n",
@@ -169,6 +176,38 @@ test("the middleware of Traefik for Tailscale is used, and none of another app",
   );
   expect(accessOf(text, shared)).toBe("tailscale");
   expect(withAccess(text, "everyone", shared)).toBe(plain);
+});
+
+test("comments inside of a list stay, so a person has to change that one", () => {
+  const list = withList(`      middlewares: [
+        safe-headers, # for old browsers
+      ]
+`);
+  expect(accessOf(list, context)).toBe("everyone");
+  expect(withAccess(list, "login", context)).toBeUndefined();
+  const named = withList("      middlewares: ['safe-headers']\n");
+  expect(withAccess(named, "login", context)).toBeDefined();
+});
+
+test("a middleware that another app uses too stays when this one doesn't need it", () => {
+  const lent: AccessContext = { ...context, isLent: true };
+  const closed = withAccess(plain, "tailscale", lent)!;
+  const open = withAccess(closed, "everyone", lent)!;
+  expect(open).toContain("photos-tailscale:\n      ipAllowList:");
+  expect(accessOf(open, lent)).toBe("everyone");
+  // And it is used again instead of a second one.
+  expect(withAccess(open, "tailscale", lent)).toBe(closed);
+  expect(withAccess(closed, "everyone", context)).toBe(plain);
+});
+
+test("an unused middleware with that name that does something else stays", () => {
+  const other = `${plain}  middlewares:
+    photos-tailscale: { headers: { frameDeny: true } }
+`;
+  const behind = withAccess(other, "login", context)!;
+  expect(behind).toContain("photos-tailscale: { headers");
+  expect(withAccess(behind, "everyone", context)).toBe(other);
+  expect(withAccess(other, "tailscale", context)).toBeUndefined();
 });
 
 test("without a web address there's nothing to choose", () => {

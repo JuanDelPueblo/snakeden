@@ -142,18 +142,18 @@ The name, the group, the icon and the description come from the `homepage` label
 
 Each `[[question]]` becomes a field of the form. Ask only what nobody can guess, and give a default wherever a sensible one exists.
 
-| Key        | Meaning                                                                                                                                                               |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`       | The name of the placeholder, in small letters, digits and underscores                                                                                                 |
-| `kind`     | `folder`, `text`, `password` or `choice`                                                                                                                              |
-| `label`    | A short question or a noun                                                                                                                                            |
-| `hint`     | Optional. A real consequence of the answer, or a step that follows from it                                                                                            |
-| `example`  | Only for a folder, and needed there: a name that fits, such as `photos`. The empty field shows it as `/mnt/tank/photos`.                                              |
-| `default`  | Optional. The answer that the form starts with. A password can't have one. `"{{lan}}"` stands for the address of the machine in `machine.toml`.                       |
-| `format`   | Optional, only for a text: `name`, `email` or `ipv4`. Use it when the answer stands inside of another file in the Compose file, where a quote could change that file. |
-| `hash`     | Optional, only for a password: `argon2id`. The machine then gets only a hash.                                                                                         |
-| `options`  | Only for a choice: a list such as `[{ value = "eng", label = "English" }]`                                                                                            |
-| `optional` | Optional. With `true`, the answer can stay empty. The list item or the setting with its placeholder is then left out. A password can't be optional.                   |
+| Key        | Meaning                                                                                                                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`       | The name of the placeholder, in small letters, digits and underscores                                                                                                                             |
+| `kind`     | `folder`, `text`, `password` or `choice`                                                                                                                                                          |
+| `label`    | A short question or a noun                                                                                                                                                                        |
+| `hint`     | Optional. A real consequence of the answer, or a step that follows from it                                                                                                                        |
+| `example`  | Only for a folder, and needed there: a name that fits, such as `photos`. The empty field shows it as `/mnt/tank/photos`.                                                                          |
+| `default`  | Optional. The answer that the form starts with. A password can't have one. `"{{lan}}"` stands for the address of the machine in `machine.toml`, if that is one at home.                           |
+| `format`   | Optional, only for a text: `name`, `email` or `lan`, which is an address at home. Use it when the answer stands inside of another file in the Compose file, where a quote could change that file. |
+| `hash`     | Optional, only for a password: `argon2id`. The machine then gets only a hash.                                                                                                                     |
+| `options`  | Only for a choice: a list such as `[{ value = "eng", label = "English" }]`                                                                                                                        |
+| `optional` | Optional. With `true`, the answer can stay empty. The list item or the setting with its placeholder is then left out. A password can't be optional.                                               |
 
 A folder without `optional` can stay empty too. The app then gets a folder in its own data, with the id of the question as its name.
 
