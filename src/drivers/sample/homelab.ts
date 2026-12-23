@@ -390,6 +390,7 @@ function plainSystem(
         {
           path: "/",
           usage: { usedBytes: used * GB, totalBytes: size * GB },
+          appBytes: 0.6 * used * GB,
         },
       ],
       updates: updatesOf(version, checkedAt),
@@ -402,6 +403,8 @@ function plainSystem(
 function pausedSystem(): SampleSystem {
   const runs = versionFrom(6);
   const own = plainSystem(runs, "sda", 2000, 640);
+  // It has no apps.
+  delete own.system.fileSystems[0]!.appBytes;
   own.system.updates = updatesOf(runs, ago(6 * hour), {
     pausedAt: ago(3 * day),
     available: { since: ago(2 * day) },
@@ -437,7 +440,11 @@ function cloudSystem(): SampleSystem {
         },
       ],
       fileSystems: [
-        { path: "/", usage: { usedBytes: 31 * GB, totalBytes: 80 * GB } },
+        {
+          path: "/",
+          usage: { usedBytes: 31 * GB, totalBytes: 80 * GB },
+          appBytes: 19 * GB,
+        },
       ],
       updates: updatesOf(versionFrom(10), ago(3 * hour), {
         available: { since: ago(8 * day), isDownloaded: true, isUrgent: true },
@@ -554,7 +561,11 @@ function garageSystem(): SampleSystem {
         },
       ],
       fileSystems: [
-        { path: "/", usage: { usedBytes: 41 * GB, totalBytes: 250 * GB } },
+        {
+          path: "/",
+          usage: { usedBytes: 41 * GB, totalBytes: 250 * GB },
+          appBytes: 22 * GB,
+        },
         {
           path: "/srv/backups",
           usage: { usedBytes: 3.96 * TB, totalBytes: 4 * TB },
@@ -965,16 +976,16 @@ function pools(): Pool[] {
         { label: "Jellyfin", bytes: 7.4 * TB, appId: `${home}/jellyfin` },
         { label: "Immich", bytes: 2.1 * TB, appId: `${home}/immich` },
         { label: "Computer backups", bytes: 1.1 * TB },
-        {
-          label: "Old versions (snapshots)",
-          bytes: 200 * GB,
-          kind: "snapshots",
-        },
         { label: "Nextcloud", bytes: 640 * GB, appId: `${home}/nextcloud` },
         {
           label: "Audiobookshelf",
           bytes: 310 * GB,
           appId: `${home}/audiobookshelf`,
+        },
+        {
+          label: "Old versions (snapshots)",
+          bytes: 200 * GB,
+          kind: "snapshots",
         },
         { label: "Navidrome", bytes: 150 * GB, appId: `${home}/navidrome` },
       ],

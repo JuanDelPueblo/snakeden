@@ -123,6 +123,7 @@ const updater = bootcUpdater({
   ...{ run: system.run, look: new LastLook(folder), root: folder },
   freeBytes: async () => 1e12,
 });
+const startedAt = Date.now();
 const lasting =
   process.env.REAL_DOCKER === undefined ? new LastingDocker() : undefined;
 const options: Partial<EngineOptions> = lasting
@@ -286,6 +287,8 @@ await runAgent(
     timing: {
       connection: { firstWaitMs: 50, longestWaitMs: 100, refusedMs: 300 },
       apps: { tellMs: 20, ...(projectsAt && { watchMs: 200 }) },
+      // A minute takes less than a second.
+      clock: () => startedAt + (Date.now() - startedAt) * 100,
       usage: {
         firstLookMs: 20,
         ...(lasting && { readText: (path) => lasting.readText(path) }),

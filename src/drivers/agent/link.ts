@@ -1,3 +1,4 @@
+import { PastHour } from "../../agent/past-usage.ts";
 import { randomUUID } from "node:crypto";
 import {
   type ConsoleReader,
@@ -21,7 +22,14 @@ import type {
   UsageReport,
 } from "../../agent/protocol.ts";
 import type { Pace } from "./pace.ts";
-import { past, tidy, tidyApps, tidyBackups, tidyOwn } from "./report.ts";
+import {
+  hearPast,
+  past,
+  tidy,
+  tidyApps,
+  tidyBackups,
+  tidyOwn,
+} from "./report.ts";
 
 /** One open connection to an agent that has proved who it is. */
 export type Line = {
@@ -97,6 +105,8 @@ export class Link {
   backups: BackupsState | undefined;
   /** How busy it was a moment ago. */
   usage: UsageReport | undefined;
+  /** Also what it was before a restart of the machine, which knows nothing about that anymore. */
+  readonly past = new PastHour();
   /** Whether there is a line on which a report has arrived. */
   isReady = false;
   /** Aborted when the machine was removed. */
@@ -230,6 +240,11 @@ export class Link {
     if (message.type === "usage") {
       const { type: _, ...usage } = message;
       this.usage = usage;
+      this.tell("usage");
+      return;
+    }
+    if (message.type === "past-usage") {
+      hearPast(this.past, message);
       this.tell("usage");
       return;
     }

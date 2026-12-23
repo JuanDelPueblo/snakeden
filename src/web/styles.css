@@ -58,6 +58,13 @@
   --input: oklch(0.83 0.01 155);
   --ring: oklch(0.55 0.14 152);
   --radius: 0.75rem;
+  --chart: #4472e3;
+  /* What takes the space, see `partKinds`. All pairs differ for people who can't tell red from green. */
+  --part-apps: #2249b7;
+  --part-vms: #9670ec;
+  --part-files: #12a195;
+  --part-snapshots: #93126b;
+  --part-system: oklch(0.62 0.01 160);
 }
 
 .dark {
@@ -81,6 +88,12 @@
   --border: oklch(0.3 0.008 160);
   --input: oklch(0.42 0.012 160);
   --ring: oklch(0.72 0.15 151);
+  --chart: #5888fc;
+  --part-apps: #545ed5;
+  --part-vms: #b67bf5;
+  --part-files: #35b4a7;
+  --part-snapshots: #9b527d;
+  --part-system: oklch(0.6 0.01 160);
 }
 
 @theme inline {
@@ -100,6 +113,12 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-warning: var(--warning);
+  --color-chart: var(--chart);
+  --color-part-apps: var(--part-apps);
+  --color-part-vms: var(--part-vms);
+  --color-part-files: var(--part-files);
+  --color-part-snapshots: var(--part-snapshots);
+  --color-part-system: var(--part-system);
   --color-warning-surface: var(--warning-surface);
   --color-highlight: var(--highlight);
   --color-destructive: var(--destructive);

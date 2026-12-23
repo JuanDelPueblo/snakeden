@@ -1,5 +1,9 @@
+import type { DriverUpdate } from "../../core/drivers.ts";
 import type { MachineLoad, MachineSystem, Pool } from "../../core/types.ts";
+import { minuteMs, type PastHour } from "../../agent/past-usage.ts";
+import type { Link } from "./link.ts";
 import type {
+  AgentMessage,
   AppsState,
   BackupsState,
   OwnState,
@@ -254,4 +258,81 @@ export function loadOf(
       ...{ id: idOf(vm), ...needs },
     })),
   };
+}
+
+/** Takes the minutes over that a machine knows, on the clock of the den. */
+export function hearPast(
+  past: PastHour,
+  {
+    now,
+    endedAt,
+    processor,
+    memory,
+  }: Pick<
+    Extract<AgentMessage, { type: "past-usage" }>,
+    "now" | "endedAt" | "processor" | "memory"
+  >,
+): void {
+  const at = Date.parse(clockOf(now).move(endedAt));
+  const oldest = Math.round(at / minuteMs) - processor.length + 1;
+  for (const [i, one] of processor.entries()) {
+    const other = memory[i] ?? null;
+    if (one === null || other === null) continue;
+    past.set(oldest + i, { processor: one, memory: other });
+  }
+}
+
+/** What each machine is doing now and did in the last hour, as far as it has said. */
+export function loadsOf(
+  machineId: string,
+  link: Pick<Link, "usage" | "past">,
+): Pick<DriverUpdate, "loads" | "pastLoads"> {
+  const past = link.past.read();
+  return {
+    ...(link.usage && { loads: [loadOf(machineId, link.usage)] }),
+    ...(past && {
+      pastLoads: [
+        { machineId, processor: past.processor, memory: past.memory },
+      ],
+    }),
+  };
+}
+
+/** Where the agent keeps the data of the apps. */
+const appsFolder = "/var/lib/snakeden/apps/";
+
+/** Says how much of each file system belongs to apps and VMs. */
+export function withParts(
+  fileSystems: MachineSystem["fileSystems"],
+  apps: AppsState["apps"] | undefined,
+  vms: OwnState["vms"] | undefined,
+): MachineSystem["fileSystems"] {
+  const placeOf = (path: string) =>
+    fileSystems
+      .filter((one) => path.startsWith(`${one.path.replace(/\/$/, "")}/`))
+      .toSorted((a, b) => b.path.length - a.path.length)[0];
+  const withApps = placeOf(appsFolder);
+  const measured = apps?.flatMap(({ data }) => (data ? [data.bytes] : []));
+  return fileSystems.map((one) => {
+    const { usedBytes } = one.usage;
+    // It's measured once a day, and copies can share their space, so it can be more than there is.
+    const fitting = (sizes: number[]) =>
+      Math.min(
+        usedBytes,
+        sizes.reduce((sum, bytes) => sum + bytes, 0),
+      );
+    const files = vms?.flatMap(({ disk, fileBytes }) =>
+      disk && fileBytes && placeOf(disk) === one ? [fileBytes] : [],
+    );
+    const appBytes =
+      one === withApps && measured?.length ? fitting(measured) : undefined;
+    const vmBytes = files?.length
+      ? Math.min(fitting(files), usedBytes - (appBytes ?? 0))
+      : undefined;
+    return {
+      ...one,
+      ...(appBytes !== undefined && { appBytes }),
+      ...(vmBytes !== undefined && { vmBytes }),
+    };
+  });
 }

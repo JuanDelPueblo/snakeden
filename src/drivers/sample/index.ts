@@ -1,4 +1,4 @@
-import { sampleLoads } from "./loads.ts";
+import { SampleHour, sampleLoads } from "./loads.ts";
 import {
   type AppsDriver,
   type DescribeImage,
@@ -90,6 +90,7 @@ function appsDriver(
   homelab: Homelab,
   wait: Wait,
 ): AppsDriver & { publish: () => void } {
+  const hour = new SampleHour(homelab);
   let report: Report = () => {};
   const reportApps = () =>
     report({
@@ -149,6 +150,7 @@ function appsDriver(
         alerts: homelab.alerts,
         bookmarks: homelab.bookmarks,
         loads: sampleLoads(homelab),
+        pastLoads: hour.read(),
       });
       reportApps();
       reportAutomations();
@@ -156,7 +158,9 @@ function appsDriver(
 
       while (!signal.aborted) {
         await wait(2000);
-        report({ loads: sampleLoads(homelab) });
+        const loads = sampleLoads(homelab);
+        hour.add(loads);
+        report({ loads, pastLoads: hour.read() });
       }
     },
 

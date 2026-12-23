@@ -1,9 +1,10 @@
-import type { MachineLoad, Needs } from "../../core/types.ts";
+import { MinuteAverages, minuteMs } from "../../agent/past-usage.ts";
+import type { MachineLoad, Needs, PastLoad } from "../../core/types.ts";
 import { backup, cloud, garage, GiB, type Homelab, home } from "./homelab.ts";
 
 const sizes = new Map([
   [home, { threads: 12, gib: 32 }],
-  [cloud, { threads: 2, gib: 4 }],
+  [cloud, { threads: 4, gib: 4 }],
   [backup, { threads: 4, gib: 4 }],
   [garage, { threads: 4, gib: 16 }],
 ]);
@@ -61,3 +62,42 @@ export function sampleLoads(homelab: Homelab): MachineLoad[] {
 
 const vary = (share: number) => 1 + (Math.random() * 2 - 1) * share;
 const hundredths = (value: number) => Math.round(value * 100) / 100;
+
+/** The last hour of each machine. It was busy for a while now and then, and Garage server was off once. */
+export class SampleHour {
+  private readonly machines = new Map<string, MinuteAverages>();
+
+  constructor(homelab: Homelab) {
+    const now = Date.now();
+    for (let ago = 60; ago > 0; ago--) {
+      const at = now - ago * minuteMs;
+      this.add(
+        sampleLoads(homelab).filter(
+          ({ machineId }) => machineId !== garage || ago > 38 || ago < 30,
+        ),
+        at,
+        // Some work takes a few minutes.
+        ago % 23 < 3 ? 0.4 + (ago % 3) * 0.12 : 0,
+      );
+    }
+  }
+
+  add(loads: MachineLoad[], at = Date.now(), more = 0): void {
+    for (const { machineId, cores, threads, memory } of loads) {
+      const averages = this.machines.get(machineId) ?? new MinuteAverages();
+      this.machines.set(machineId, averages);
+      const processor = Math.min(1, cores! / threads! + more);
+      const share = memory!.usedBytes / memory!.totalBytes;
+      averages.add({ processor, memory: share }, at);
+    }
+  }
+
+  read(): PastLoad[] {
+    return [...this.machines].flatMap(([machineId, { past }]) => {
+      const found = past.read();
+      if (!found) return [];
+      const { processor, memory } = found;
+      return [{ machineId, processor, memory }];
+    });
+  }
+}

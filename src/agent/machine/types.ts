@@ -171,6 +171,8 @@ export type VmState = {
   /** Starts with the machine. */
   autostart: boolean;
   state: "running" | "stopped" | "missing" | "failed" | "unknown";
+  /** What the file of its disk takes, when it has one. */
+  fileBytes?: number;
   /** Where it can be reached, as far as this machine has heard from it. */
   address?: string;
   /** The earlier states of its disk, newest first. Undefined when its disk can't have any. */

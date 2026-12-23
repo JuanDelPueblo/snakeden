@@ -96,6 +96,9 @@ export type MachineSystem = {
     readOnly?: boolean;
     /** Set while there is an alert that it's almost full. */
     level?: Level;
+    /** What apps and VMs take of it. Missing when nobody has counted yet. */
+    appBytes?: number;
+    vmBytes?: number;
   }[];
   /** Missing until the agent has looked for the first time. */
   updates?: SystemUpdates;
@@ -403,6 +406,13 @@ export type MachineLoad = {
   apps: Needs[];
   vms: Needs[];
 };
+/** How busy a machine was in the last hour. */
+export type PastLoad = {
+  machineId: string;
+  /** Shares from 0 to 1, one for each minute, oldest first. Null when nobody has measured. */
+  processor: (number | null)[];
+  memory: (number | null)[];
+};
 export type Needs = { id: string; cores?: number; memoryBytes: number };
 
 /** A folder that a machine shares with others. */
@@ -675,6 +685,7 @@ export type DenState = {
   bookmarks: Bookmark[];
   vms: Vm[];
   loads: MachineLoad[];
+  pastLoads: PastLoad[];
   pools: Pool[];
   shares: Share[];
   snapshots: SnapshotSchedule[];
