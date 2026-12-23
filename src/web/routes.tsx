@@ -1,5 +1,6 @@
 import {
   ActivityIcon,
+  ArchiveIcon,
   BoxesIcon,
   GitCompareArrowsIcon,
   HardDriveIcon,
@@ -93,6 +94,13 @@ export const configSection: Section = {
   href: "/config",
   label: "Config changes",
   icon: GitCompareArrowsIcon,
+};
+
+/** The page of the storage leads there. The search does too. */
+export const backupsSection: Section = {
+  href: "/storage/backups",
+  label: "Backups",
+  icon: ArchiveIcon,
 };
 
 /** What a phone's bottom bar has room for. The rest is under "More". */
