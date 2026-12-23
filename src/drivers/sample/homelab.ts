@@ -13,7 +13,7 @@ import type {
   MachineSystem,
   Pool,
   RunState,
-  SystemUpdates,
+  SystemDisk,
   Vm,
 } from "../../core/types.ts";
 import { composeFilesOf, fileOf } from "./files.ts";
@@ -21,7 +21,7 @@ import { composeFilesOf, fileOf } from "./files.ts";
 /** Everything that the pretend homelab holds. The drivers change it in place. */
 export type Homelab = {
   machines: Machine[];
-  /** What the machines that say more about themselves say, by the id of the machine. */
+  /** What each machine says about itself, by its id. */
   systems: Map<string, SampleSystem>;
   apps: App[];
   bookmarks: Bookmark[];
@@ -43,8 +43,8 @@ export type Homelab = {
 export type SampleSystem = {
   system: MachineSystem;
   alerts: Alert[];
-  /** The version that runs, on a machine with a system image. */
-  version?: { id: string; name: string };
+  /** The version of the system that runs. */
+  version: { id: string; name: string };
 };
 export type Proposal = { update: ProposedUpdate; notes?: string };
 
@@ -70,7 +70,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
   if (kind === "empty") {
     return {
       machines: machines().filter(({ id }) => id === home),
-      systems: new Map(),
+      systems: new Map([[home, homeSystem()]]),
       apps: [],
       bookmarks: [],
       vms: [],
@@ -92,7 +92,10 @@ export function buildHomelab(kind: SampleKind): Homelab {
   const homelab: Homelab = {
     machines: machines(),
     systems: new Map([
+      [home, homeSystem()],
       [cloud, cloudSystem()],
+      [workshop, plainSystem("2026-11-20", "sda", 120, 21, ago(28 * hour))],
+      [backup, plainSystem("2026-12-18", "sda", 2000, 640)],
       [garage, garageSystem()],
     ]),
     apps: allApps,
@@ -128,11 +131,13 @@ export function buildHomelab(kind: SampleKind): Homelab {
 function calm(homelab: Homelab): Homelab {
   for (const machine of homelab.machines) {
     machine.online = true;
+    delete machine.offlineSince;
+    delete machine.canSetUpAgain;
   }
   for (const { system, alerts } of homelab.systems.values()) {
     alerts.length = 0;
     delete system.restartNeededSince;
-    delete system.helperUpdate;
+    delete system.agentUpdate;
     for (const disk of system.disks) {
       if (disk.condition === "failing") disk.condition = "healthy";
       delete disk.problem;
@@ -144,13 +149,7 @@ function calm(homelab: Homelab): Homelab {
       delete one.level;
       usage.usedBytes = Math.min(usage.usedBytes, 0.6 * usage.totalBytes);
     }
-    system.updates = {
-      ...system.updates!,
-      problem: undefined,
-      count: 0,
-      securityCount: 0,
-      items: [],
-    };
+    system.updates = { checkedAt: system.updates?.checkedAt };
   }
   for (const app of homelab.apps) {
     if (app.state === "stopped") continue;
@@ -221,9 +220,6 @@ function machines(): Machine[] {
       capabilities: ["apps", "storage", "vms"],
       cpuUse: 0.18,
       memory: { usedBytes: 21 * GiB, totalBytes: 32 * GiB },
-      disks: [
-        { name: "Disk", usage: { usedBytes: 182 * GB, totalBytes: 500 * GB } },
-      ],
       startedAt: ago(41 * day),
     },
     {
@@ -233,76 +229,103 @@ function machines(): Machine[] {
       capabilities: ["apps"],
       cpuUse: 0.07,
       memory: { usedBytes: 2.3 * GiB, totalBytes: 4 * GiB },
-      disks: [
-        { name: "Disk", usage: { usedBytes: 31 * GB, totalBytes: 80 * GB } },
-      ],
       startedAt: ago(9 * day),
     },
     {
       id: workshop,
       name: "Workshop server",
       online: false,
+      offlineSince: ago(26 * hour),
+      canSetUpAgain: true,
       capabilities: ["apps"],
       cpuUse: 0.03,
       memory: { usedBytes: 1.2 * GiB, totalBytes: 8 * GiB },
-      disks: [
-        { name: "Disk", usage: { usedBytes: 21 * GB, totalBytes: 120 * GB } },
-      ],
       startedAt: ago(12 * day),
     },
     {
       id: backup,
       name: "Backup server",
       online: true,
-      canGetHelper: true,
       capabilities: ["apps"],
       cpuUse: 0.04,
       memory: { usedBytes: 0.9 * GiB, totalBytes: 4 * GiB },
-      disks: [
-        { name: "Disk", usage: { usedBytes: 640 * GB, totalBytes: 2 * TB } },
-      ],
       startedAt: ago(63 * day),
     },
     {
       id: garage,
       name: "Garage server",
       online: true,
-      joined: true,
       capabilities: ["apps"],
       cpuUse: 0.31,
       memory: { usedBytes: 6.1 * GiB, totalBytes: 16 * GiB },
-      disks: [
-        { name: "Disk", usage: { usedBytes: 41 * GB, totalBytes: 250 * GB } },
-      ],
       startedAt: ago(18 * day),
     },
   ];
 }
 
-/** A rented machine: its disk says little, and its updates have been waiting. */
-function cloudSystem(): SampleSystem {
-  const items: SystemUpdates["items"] = [
-    ["linux-image-amd64", "6.12.57-1", "6.12.63-1", true],
-    ["openssl", "3.5.4-1~deb13u1", "3.5.4-1~deb13u2", true],
-    ["libssl3t64", "3.5.4-1~deb13u1", "3.5.4-1~deb13u2", true],
-    ["base-files", "13.8+deb13u2", "13.8+deb13u3"],
-    ["containerd.io", "2.2.0-2~debian.13~trixie", "2.2.1-1~debian.13~trixie"],
-    ["curl", "8.14.1-2+deb13u2", "8.14.1-2+deb13u3"],
-    ["docker-ce", "5:29.1.2-1", "5:29.1.3-1"],
-    ["docker-ce-cli", "5:29.1.2-1", "5:29.1.3-1"],
-    ["docker-compose-plugin", "5.0.0-1", "5.0.1-1"],
-    ["libcurl4t64", "8.14.1-2+deb13u2", "8.14.1-2+deb13u3"],
-    ["libsystemd0", "257.9-1~deb13u1", "257.10-1~deb13u1"],
-    ["systemd", "257.9-1~deb13u1", "257.10-1~deb13u1"],
-    ["systemd-sysv", "257.9-1~deb13u1", "257.10-1~deb13u1"],
-    ["tzdata", "2026b-0+deb13u1", "2026c-0+deb13u1"],
-  ].map(([name, from, to, security]) => ({
-    name: String(name),
-    from: String(from),
-    to: String(to),
-    ...(security && { security: true }),
-  }));
+const almaLinux = "AlmaLinux 10.3";
+const versionOf = (date: string) => ({ id: date, name: date });
+
+/** The one with the pools. */
+function homeSystem(): SampleSystem {
+  const own = plainSystem("2026-12-18", "nvme2n1", 500, 182);
+  const inPools = pools().flatMap(({ disks }) => disks);
+  own.system.disks.push(
+    ...inPools.map((disk): SystemDisk => ({
+      ...disk,
+      id: `home-${disk.name}`,
+      condition: disk.condition === "failed" ? "failing" : "healthy",
+      problem:
+        disk.condition === "failed" ? "It doesn't answer anymore." : undefined,
+      hoursOn: 21_400,
+      canTest: disk.condition === "healthy",
+    })),
+  );
+  return own;
+}
+
+/** A machine about which there is little to say. The sizes are in gigabytes. */
+function plainSystem(
+  date: string,
+  disk: string,
+  size: number,
+  used: number,
+  checkedAt = ago(2 * hour),
+): SampleSystem {
   return {
+    version: versionOf(date),
+    alerts: [],
+    system: {
+      name: almaLinux,
+      bootId: crypto.randomUUID(),
+      disks: [
+        {
+          id: disk,
+          name: disk,
+          model: "Samsung SSD 870 EVO",
+          sizeBytes: size * GB,
+          kind: "ssd",
+          condition: "healthy",
+          temperatureC: 36,
+          hoursOn: 9800,
+          canTest: true,
+        },
+      ],
+      fileSystems: [
+        {
+          path: "/",
+          usage: { usedBytes: used * GB, totalBytes: size * GB },
+        },
+      ],
+      updates: { checkedAt },
+    },
+  };
+}
+
+/** A rented machine: its disk says little, and it has waited long for a restart. */
+function cloudSystem(): SampleSystem {
+  return {
+    version: versionOf("2026-11-20"),
     alerts: [
       {
         id: `sample-system:${cloud}/restart`,
@@ -310,12 +333,12 @@ function cloudSystem(): SampleSystem {
         source: `sample-system:${cloud}`,
         level: "warning",
         title: "Cloud server needs a restart",
-        text: "Some updates only take effect after that.",
+        text: "Its update only takes effect after that.",
         since: ago(8 * day),
       },
     ],
     system: {
-      name: "Debian GNU/Linux 13 (trixie)",
+      name: almaLinux,
       bootId: "8c1c5b8e-3f0a-4a52-9c4e-0f6f2f1f7a11",
       disks: [
         {
@@ -330,19 +353,16 @@ function cloudSystem(): SampleSystem {
         { path: "/", usage: { usedBytes: 31 * GB, totalBytes: 80 * GB } },
       ],
       updates: {
-        id: "cloud-14",
         checkedAt: ago(3 * hour),
-        count: items.length,
-        securityCount: 3,
-        items,
+        available: { id: "2026-12-18", from: "2026-11-20", to: "2026-12-18" },
       },
       restartNeededSince: ago(8 * day),
-      helperUpdate: true,
+      agentUpdate: true,
     },
   };
 }
 
-/** An old machine full of disks, whose system is one image. It joined by itself. */
+/** An old machine full of disks. */
 function garageSystem(): SampleSystem {
   const source = `sample-system:${garage}`;
   const alert = (
@@ -363,9 +383,8 @@ function garageSystem(): SampleSystem {
     text,
     since: ago(since),
   });
-  const version = { id: "2026-12-04", name: "2026-12-04" };
   return {
-    version,
+    version: versionOf("2026-12-04"),
     alerts: [
       alert(
         "failing/garage-1",
@@ -392,8 +411,7 @@ function garageSystem(): SampleSystem {
       ),
     ],
     system: {
-      name: "AlmaLinux 10.3",
-      isImage: true,
+      name: almaLinux,
       bootId: "2f7f0a57-5c0a-4d0e-8d0a-6f5b1f0a9e22",
       disks: [
         {
@@ -462,15 +480,12 @@ function garageSystem(): SampleSystem {
         },
       ],
       updates: {
-        id: "garage-image-18",
         checkedAt: ago(31 * hour),
         problem:
           "Garage server couldn't reach the place where its updates come from. Check its internet connection.",
-        count: 1,
-        securityCount: 0,
-        items: [{ name: "server-os", from: version.name, to: "2026-12-18" }],
+        available: { id: "2026-12-18", from: "2026-12-04", to: "2026-12-18" },
       },
-      previous: { id: "2026-11-20", name: "2026-11-20" },
+      previous: versionOf("2026-11-20"),
     },
   };
 }
@@ -775,7 +790,7 @@ function vms(): Vm[] {
   return [
     vm("Home Assistant", "running", 2, 4, true),
     vm("Windows 11", "stopped", 4, 8, false),
-    vm("Debian test", "stopped", 2, 2, false),
+    vm("Linux test", "stopped", 2, 2, false),
     vm(stubbornVm, "running", 1, 2, false),
   ];
 }
@@ -870,15 +885,6 @@ function pools(): Pool[] {
 function alerts(): Alert[] {
   return [
     {
-      id: "sample-apps/offline/workshop-server",
-      machineId: workshop,
-      offline: true,
-      source: "sample-apps",
-      level: "critical",
-      title: "Workshop server is offline",
-      since: ago(26 * hour),
-    },
-    {
       id: "sample-apps/unhealthy/paperless-ngx",
       machineId: home,
       appId: `${home}/paperless-ngx`,
@@ -902,14 +908,6 @@ function storageAlerts(): Alert[] {
       title: "Disk nvme1n1 in pool fast has failed",
       text: "Replace the disk.",
       since: ago(5 * hour),
-    },
-    {
-      id: `${source}/update`,
-      machineId: home,
-      source,
-      level: "info",
-      title: "A system update is ready for Home server",
-      since: ago(4 * day),
     },
   ];
 }

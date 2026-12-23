@@ -170,7 +170,7 @@ export function requestProblem(error: unknown, repo: string): Problem {
       case 403:
         return `The GitHub token isn't allowed to do this. ${rights}`;
       case 404:
-        return `The GitHub token can't see ${repo}. Check the name in the machine list and the repositories that the token is for.`;
+        return `The GitHub token can't see ${repo}. Check GITHUB_REPO and the repositories that the token is for.`;
       default:
         return status >= 500
           ? "GitHub has a problem of its own. Try again in a moment."

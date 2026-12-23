@@ -26,21 +26,6 @@ jobs:
       - run: bun run check:format
       - run: bun test
 
-  komodo:
-    name: Komodo driver
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.5.0
-      - run: bun install --frozen-lockfile
-      # As root, like the helper that the test starts on a machine.
-      - run: sudo env "PATH=$PATH" bun run test:komodo
-
   end-to-end:
     name: End to end
     runs-on: ubuntu-latest
@@ -79,7 +64,7 @@ jobs:
 
   image:
     name: Image
-    needs: [code, komodo, end-to-end, private]
+    needs: [code, end-to-end, private]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -92,8 +77,6 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build --tag "$IMAGE" .
-      # The same version with the tools that setup.sh needs.
-      - run: docker build --target setup --tag "$IMAGE-setup" .
       - name: Check that it has the licences
         run: |
           docker run --rm --entrypoint grep "$IMAGE" -q "GNU GENERAL PUBLIC LICENSE" LICENSE
@@ -119,4 +102,3 @@ jobs:
         run: |
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE"
-          docker push "$IMAGE-setup"

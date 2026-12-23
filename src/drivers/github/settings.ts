@@ -123,7 +123,7 @@ export function settingsFiles(
         }
         if (secretFound.test(error.message)) {
           throw new Problem(
-            "GitHub found a password or key in the new settings and refused them. Keep it in Komodo and write only its name here, such as ${NAME}.",
+            "GitHub found a password or key in the new settings and refused them. Keep it in the secrets of the app and write only its name here, such as ${NAME}.",
             409,
             { cause: error },
           );

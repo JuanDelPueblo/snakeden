@@ -1,6 +1,6 @@
 [Unit]
 Description=SnakeDen helper
-# The image holds only this place. The program from src/helper/ arrives when the
+# The image holds only this place. The program from src/agent/ arrives when the
 # machine joins, and can replace itself without an update of the image.
 ConditionPathExists=/var/lib/snakeden/bin/snakeden-helper
 Wants=network-online.target

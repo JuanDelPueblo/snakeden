@@ -295,7 +295,7 @@ function Agreement({ changes }: { changes: ConfigChange[] }) {
           )
         );
       })}
-      {/* Applying records the settings. Komodo gives them to an app when it is deployed again. */}
+      {/* Applying only records the settings. An app gets them when it is started from its files again. */}
       {changes.some(({ kind }) => kind === "change") && (
         <p className="text-muted-foreground">
           Running apps get changed settings with their next update.

@@ -1,29 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  countUpdates,
-  describeTest,
-  formatHoursOn,
-  whatToStop,
-} from "./words.ts";
-
-test("updates are counted, with those for security", () => {
-  const counts = [
-    [1, 0],
-    [1, 1],
-    [3, 3],
-    [14, 3],
-  ] as const;
-  expect(
-    counts.map(([count, securityCount]) =>
-      countUpdates({ count, securityCount }),
-    ),
-  ).toEqual([
-    "1 update",
-    "1 update for security",
-    "3 updates, all for security",
-    "14 updates, 3 for security",
-  ]);
-});
+import { describeTest, formatHoursOn, whatToStop } from "./words.ts";
 
 test("the running time of a disk has a unit that people can picture", () => {
   expect([1, 40, 700, 8800, 52_700].map(formatHoursOn)).toEqual([

@@ -31,9 +31,9 @@ beforeEach(() => {
   history = [];
   state = {
     connections: [
-      { id: "komodo", name: "Apps", state: "connected" },
+      { id: "apps", name: "Apps", state: "connected" },
       {
-        id: `truenas:${home}`,
+        id: `agent:${home}`,
         name: "Storage on Home server",
         state: "connected",
       },
@@ -93,7 +93,7 @@ function setConnection(index: number, state_: "connected" | "failed") {
 function alert(more: Partial<Alert> = {}): Alert {
   return {
     id: "pool",
-    source: `truenas:${home}`,
+    source: `agent:${home}`,
     machineId: home,
     level: "warning",
     title: "A pool needs you",
@@ -160,7 +160,7 @@ test("every change must last from its own beginning", () => {
 test("a machine that is down speaks for everything on it", () => {
   setConnection(1, "failed");
   pass(30);
-  state.alerts = [alert({ id: "app", source: "komodo" })];
+  state.alerts = [alert({ id: "app", source: "apps" })];
   pass(20);
   setOnline(false);
   pass(minutes(30));
@@ -191,7 +191,7 @@ test("a machine that is down speaks for everything on it", () => {
 test("other machines keep their voice during an outage", () => {
   setOnline(false);
   pass(minutes(5));
-  state.alerts = [alert({ machineId: "cloud", source: "komodo" })];
+  state.alerts = [alert({ machineId: "cloud", source: "apps" })];
   pass(minutes(1));
   expect(heard).toEqual(["Home server is offline", "A pool needs you"]);
 });
@@ -241,7 +241,7 @@ test("an alert is news when it starts, when it gets worse and when it is over", 
 
 test("a restart repeats nothing", () => {
   setOnline(false);
-  state.alerts = [alert({ machineId: "cloud", source: "komodo" })];
+  state.alerts = [alert({ machineId: "cloud", source: "apps" })];
   pass(minutes(5));
   expect(heard).toHaveLength(2);
 
@@ -360,7 +360,7 @@ test("an automation that fails on its schedule is news, once per failure", () =>
     { source: "automations", level: "warning", text: "The disk is full." },
   ]);
 
-  // Komodo dates a run by its start, and this one takes longer than a day.
+  // The time of a run can be its start, and this one takes longer than a day.
   const started = run(0);
   state.automations = [{ ...backup, running: true, lastRun: run(0, true) }];
   pass(5);
@@ -409,7 +409,7 @@ test("a run that goes on after the den restarted is news when it fails", () => {
   pass(minutes(10));
   expect(heard).toEqual(["Updating backup didn't finish"]);
 
-  // Komodo dates the run by its start, which was in SnakeDen.
+  // The time of the run is its start, which was in SnakeDen.
   const lastRun = { at: interrupted.startedAt, succeeded: false };
   state.automations = [{ ...backup, running: false, lastRun }];
   pass(minutes(10));
@@ -419,7 +419,7 @@ test("a run that goes on after the den restarted is news when it fails", () => {
 test("an app that doesn't get well after a failed change is one cause", () => {
   const app = "home-server/wiki";
   const unhealthy = () =>
-    alert({ source: "komodo", appId: app, title: "Wiki isn't healthy" });
+    alert({ source: "apps", appId: app, title: "Wiki isn't healthy" });
   // It is expected to be down for a while in the middle of a change.
   state.operations = [operation(app, "running", 0)];
   state.alerts = [unhealthy()];
@@ -443,7 +443,7 @@ test("an app that doesn't get well after a failed change is one cause", () => {
 test("an app that is still unhealthy after a change that worked is news", () => {
   const app = "home-server/wiki";
   state.operations = [operation(app, "running", 0)];
-  state.alerts = [alert({ source: "komodo", appId: app })];
+  state.alerts = [alert({ source: "apps", appId: app })];
   pass(minutes(1));
   state.operations = [operation(app, "succeeded", 60)];
   pass(minutes(2));
@@ -459,7 +459,7 @@ test("an app gets time to settle after a change that was over between two looks"
   now += 4000;
   state.operations = [operation(app, "succeeded", 3), older];
   now -= 4000;
-  state.alerts = [alert({ source: "komodo", appId: app })];
+  state.alerts = [alert({ source: "apps", appId: app })];
   pass(minutes(2));
   expect(heard).toEqual([]);
   pass(minutes(2));
@@ -489,7 +489,7 @@ test("a change that failed while the clock was ahead explains no later alert", (
   now = start;
   state.operations = [failed, operation(app, "succeeded", 10)];
   state.alerts = [
-    alert({ source: "komodo", appId: app, title: "Wiki isn't healthy" }),
+    alert({ source: "apps", appId: app, title: "Wiki isn't healthy" }),
   ];
   pass(minutes(10));
   expect(heard).toEqual(["Wiki isn't healthy"]);
@@ -592,38 +592,9 @@ test("an app that goes back and forth is told twice, and then once it is well fo
   expect(heard).toEqual([...twice, "(over: Wiki isn't healthy)"]);
 });
 
-test("one system that can't reach a machine gets as long as the machine itself", () => {
-  // Another system says that the machine is online.
-  state.alerts = [alert({ source: "komodo", offline: true })];
-  pass(minutes(2));
-  expect(heard).toEqual([]);
-  pass(minutes(2));
-  expect(heard).toEqual(["A pool needs you"]);
-});
-
-test("a system that can't say yet what is wrong doesn't end anything", () => {
-  state.alerts = [alert()];
-  pass(minutes(1));
-  heard = [];
-  watcher = newWatcher();
-  const unread = alert({
-    id: "unread",
-    title: "Couldn't load alerts",
-    hidesOthers: true,
-  });
-  state.alerts = [unread];
-  pass(minutes(5));
-  state.alerts = [alert()];
-  pass(minutes(5));
-  expect(heard).toEqual([
-    "Couldn't load alerts",
-    "(over: Couldn't load alerts)",
-  ]);
-});
-
 test("the end of trouble that no device heard about stays in the inbox", () => {
   const app = "home-server/wiki";
-  const unhealthy = alert({ source: "komodo", appId: app });
+  const unhealthy = alert({ source: "apps", appId: app });
   state.operations = [operation(app, "failed", 10)];
   state.alerts = [unhealthy];
   pass(minutes(5));

@@ -1,0 +1,96 @@
+import { denAddress, type Line, LineProblem, openLine } from "./connection.ts";
+import type { State, Store } from "./store.ts";
+import { AgentProblem } from "./system.ts";
+
+/** The command was wrong. */
+export class Usage extends Error {}
+
+export type JoinOptions = {
+  store: Store;
+  service: {
+    stop(): Promise<void>;
+    restart(): Promise<void>;
+    /** Puts the program in its place and starts it. */
+    install(): Promise<void>;
+    isConnected(): Promise<boolean>;
+  };
+};
+
+/**
+ * Joins a den, also when this machine is or was in one. Until the den accepts it, nothing changes for the
+ * installation from before. Returns the exit code.
+ */
+export async function join(
+  address: string,
+  secret: string,
+  { store, service }: JoinOptions,
+): Promise<number> {
+  const given = denAddress(address);
+  if (!given) {
+    throw new Usage(
+      "The address must start with https:// and have nothing after the name, for example https://den.example.com.",
+    );
+  }
+  const [, key, denKey] =
+    /^([\w-]{43})\.([\w-]{43})$/.exec(secret) ?? ([] as undefined[]);
+  if (!key || !denKey) {
+    throw new Usage(
+      'The key isn\'t complete. Copy the whole command from "Add machine" again.',
+    );
+  }
+
+  const keys = store.keysFor(key);
+  console.log(`Connecting to ${given}`);
+  let line: Line;
+  try {
+    line = await openLine({
+      address: given,
+      greeting: { kind: "join", key, keys, denKey },
+      receive() {},
+    });
+  } catch (error) {
+    if (error instanceof LineProblem && error.refused) {
+      throw new AgentProblem(`The den refused this machine: ${error.message}`);
+    }
+    throw error;
+  }
+
+  const told = denAddress(line.url);
+  const before = readBefore(store);
+  // One from an earlier time would otherwise go on with its old keys.
+  await service.stop();
+  try {
+    store.save({
+      addresses: [...new Set([told ?? given, given])],
+      given,
+      machineId: line.machineId,
+      denKey,
+      keys,
+    });
+  } catch (error) {
+    // For example a full disk. What was here before goes on.
+    line.close("Couldn't save the keys.");
+    if (before) await service.restart();
+    throw error;
+  }
+  // The service may only connect afterwards, because the den accepts one line for each machine.
+  line.close("Joined.");
+  await service.install();
+  if (await service.isConnected()) {
+    console.log("Joined. This machine is connected.");
+    return 0;
+  }
+  console.error(
+    'Joined, but the service hasn\'t connected yet. See "journalctl -u snakeden-agent".',
+  );
+  return 1;
+}
+
+/** The installation from before. Damaged keys are none, because they get replaced anyway. */
+function readBefore(store: Store): State | undefined {
+  try {
+    return store.read();
+  } catch {
+    return undefined;
+  }
+}

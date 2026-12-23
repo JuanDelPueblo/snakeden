@@ -1,0 +1,61 @@
+import type { Database } from "bun:sqlite";
+import { readFileSync } from "node:fs";
+import type { MachineCare } from "../../core/machine-care.ts";
+import type { MachineList } from "../../core/machine-list.ts";
+import type { MachineDoor } from "../../core/server.ts";
+import { releaseKey } from "../../agent/release-key.ts";
+import type { KeyPair } from "../../agent/seal.ts";
+import { agentCare } from "./care.ts";
+import { machineDoor } from "./door.ts";
+import { denKeys } from "./keys.ts";
+import { type Pace, realPace } from "./pace.ts";
+import { readReleases } from "./releases.ts";
+import { MachineStore } from "./store.ts";
+
+type Options = {
+  database: Database;
+  dataFolder: string;
+  url: URL;
+  machines: MachineList;
+  /** Has the script that adds a machine, and the programs for it. */
+  agentFolder: string;
+};
+
+/** Looks after the machines, and lets them in. */
+export function machineCare(
+  { database, dataFolder, url, machines, agentFolder }: Options,
+  /** Only tests change these. */
+  forTests: {
+    pace?: Partial<Pace>;
+    now?: () => number;
+    ownBootId?: string;
+    releaseKey?: string;
+  } = {},
+): {
+  care: MachineCare;
+  door: MachineDoor;
+} {
+  const pace = { ...realPace, ...forTests.pace };
+  let keys: KeyPair | undefined;
+  const store = new MachineStore(database);
+  const { care, doorman } = agentCare({
+    store,
+    keys: () => (keys ??= denKeys(dataFolder, store)),
+    origin: url.origin,
+    machines,
+    findRelease: readReleases(agentFolder, forTests.releaseKey ?? releaseKey),
+    ownBootId: forTests.ownBootId ?? readBootId(),
+    pace,
+    now: forTests.now ?? Date.now,
+  });
+  return { care, door: machineDoor(doorman, agentFolder, pace) };
+}
+
+/** A container has that of its machine. */
+function readBootId(): string | undefined {
+  try {
+    return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+  } catch {
+    return undefined;
+  }
+}

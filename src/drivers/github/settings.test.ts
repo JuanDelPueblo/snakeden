@@ -433,7 +433,7 @@ test("when only one of two files got through, it says which", async () => {
   );
   const [update] = await until((all) => all.length === 1);
   expect(update!.files).toEqual([nameOf(films)]);
-  // The image is in the other file, so Komodo would wait for it in vain.
+  // The image is in the other file, so nothing would ever run it.
   expect(update!.images).toEqual({});
   github.intercept(() => undefined);
 
