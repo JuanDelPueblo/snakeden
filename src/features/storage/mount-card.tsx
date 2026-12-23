@@ -56,7 +56,7 @@ export function MountCard({
           name="Line"
           note={
             kind === "desktop"
-              ? `While ${name} is away, programs get an error. A file that is being saved can be incomplete then.`
+              ? `While ${name} is away, programs get an error after up to two minutes. A file that is being saved can be incomplete then.`
               : `While ${name} is away, programs wait.`
           }
         >

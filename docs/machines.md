@@ -245,7 +245,7 @@ The rights of the files count too. New files belong to the group of the person w
 
 Over NFS, a folder is open for addresses and networks, without a password. Whoever has such an address can open it, so name single computers where you can. The firewall lets everything in over Tailscale, so the Tailscale address of a laptop works as a client too. The laptop then uses the Tailscale address of the machine. The list of exports has the address that the machine sees, which isn't the one of the laptop when a subnet router is in between.
 
-Files that come over NFS belong to the user of the export, whoever saves them. A desktop can have another number for its own user. Its file manager then shows another owner, and everything still works, because the machine decides. The page of the share has the commands for Linux, from `src/features/storage/nfs-mount.ts`. On a desktop, programs get an error when the machine is away, and a file that is being saved can be incomplete then. On a server, they wait.
+Files that come over NFS belong to the user of the export, whoever saves them. A desktop can have another number for its own user. Its file manager then shows another owner, and everything still works, because the machine decides. The page of the share has the commands for Linux, from `src/features/storage/nfs-mount.ts`. On a desktop, programs get an error after up to two minutes when the machine is away, and a file that is being saved can be incomplete then. On a server, they wait.
 
 An agent refuses a `machine.toml` that has something newer than it knows. `machineFormat` in `src/config/machine.ts` goes up with each such addition. The den then asks for an update of the agent before it changes anything there.
 

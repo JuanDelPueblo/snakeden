@@ -173,7 +173,7 @@ test("a folder over NFS says how Linux opens it", async ({
   );
   await mount.getByRole("button", { name: "Copy line" }).click();
   const copied = () => page.evaluate(() => navigator.clipboard.readText());
-  await expect.poll(copied).toContain("softerr");
+  await expect.poll(copied).toContain(",soft,");
   await mount
     .getByLabel("Open the folder after every start")
     .selectOption("On a server");
