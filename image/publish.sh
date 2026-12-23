@@ -2,6 +2,7 @@
 # publish.sh NUMBER: signs the image that was proven and puts it where machines
 # look for updates. .github/workflows/image.yml runs it after all proofs. It
 # needs the registry with the images, as image/test/prepare.sh starts it, and
+#   DEN_VERSION                     the den that "snakeden setup" installs
 #   SIGNING_KEY, SIGNING_PASSWORD   the key from "skopeo generate-sigstore-key"
 #   REGISTRY_TOKEN, REGISTRY_USER   who may write to the registry
 set -euo pipefail
@@ -10,6 +11,9 @@ from=localhost:5000/snakeden-os:second
 to=ghcr.io/juandelpueblo/snakeden-os
 work="$(mktemp --directory)"
 trap 'rm --recursive --force "$work"' EXIT
+
+# Without it, nobody can set up a first machine with this image.
+[ -n "${DEN_VERSION:-}" ] || { echo "There is no published version of the den" >&2; exit 1; }
 
 # The machines know only this key. An image without it could never be replaced.
 public=image/root/usr/share/snakeden/image-signing.pub
@@ -26,7 +30,8 @@ if sudo podman run --rm "$from" openssl x509 -inform DER -noout -subject -in /us
 fi
 
 # Nothing is published when nothing has changed, so that machines don't restart
-# for an update that has the same in it.
+# for an update that has the same in it. A newer program alone is no reason: the
+# program updates itself on machines that have joined.
 contents() {
   sudo podman pull --quiet "$@" > /dev/null
   sudo podman run --rm --entrypoint /bin/bash "${@: -1}" -c '. /usr/share/snakeden/release; echo "$SOURCE"; rpm --query --all | sort' | sha256sum

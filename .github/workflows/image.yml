@@ -28,6 +28,7 @@ jobs:
     outputs:
       second: ${{ steps.find.outputs.second }}
       number: ${{ steps.find.outputs.number }}
+      den: ${{ steps.find.outputs.den }}
     steps:
       - id: find
         env:
@@ -42,6 +43,10 @@ jobs:
             echo "- Base: $tag" >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "second=$second" >> "$GITHUB_OUTPUT"
+          # The den that "snakeden setup" installs on a new machine.
+          den="$(skopeo list-tags docker://ghcr.io/juandelpueblo/snakeden | jq -r '.Tags[]' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort --version-sort | tail -1 || true)"
+          echo "- Newest den: ${den:-none}" >> "$GITHUB_STEP_SUMMARY"
+          echo "den=$den" >> "$GITHUB_OUTPUT"
           echo "number=$(date --utc +%Y.%-m.%-d)" >> "$GITHUB_OUTPUT"
 
   build:
@@ -67,6 +72,7 @@ jobs:
           key: image-${{ env.BASE || env.FIRST }}-${{ hashFiles('image/Containerfile', 'image/packages.sha256', 'image/root/**', 'image/test/build.sh', 'scripts/build-agent.ts', 'src/**') }}
       - if: steps.cache.outputs.cache-hit != 'true'
         env:
+          DEN_VERSION: ${{ needs.base.outputs.den }}
           NUMBER: ${{ github.ref == 'refs/heads/main' && needs.base.outputs.number || 'dev' }}
           # Only main gets the lasting key for the ZFS module.
           MODULE_KEY: ${{ github.ref == 'refs/heads/main' && secrets.IMAGE_MODULE_KEY || '' }}
@@ -150,6 +156,7 @@ jobs:
       - run: image/test/prepare.sh
       - env:
           NUMBER: ${{ needs.base.outputs.number }}
+          DEN_VERSION: ${{ needs.base.outputs.den }}
           SIGNING_KEY: ${{ secrets.IMAGE_SIGNING_KEY }}
           SIGNING_PASSWORD: ${{ secrets.IMAGE_SIGNING_PASSWORD }}
           REGISTRY_USER: ${{ github.actor }}

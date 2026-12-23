@@ -19,6 +19,7 @@ if [ -n "${MODULE_KEY:-}" ]; then
   options=(--build-arg MODULE_KEY=lasting --secret "id=module_key,src=$keys/key" --secret "id=module_cert,src=$keys/cert")
 fi
 sudo podman build --file image/Containerfile --build-arg "BASE=$base" "${options[@]}" \
+  --build-arg "SNAKEDEN_VERSION=${DEN_VERSION:-}" --build-arg "SNAKEDEN_COMMIT=$(git rev-parse HEAD)" \
   --build-arg "VERSION=${NUMBER:-dev}" --build-arg "SOURCE=$(git rev-parse HEAD:image)" --tag localhost/built .
 echo "- $version: built in $((SECONDS - start)) seconds" >> "$summary"
 
