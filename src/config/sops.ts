@@ -55,6 +55,18 @@ export function readEncryptedFile(
   };
 }
 
+/**
+ * For a message about this file. A secret over several lines can look like a name, for example the end of a
+ * key in base64, and a message gets to more places than the file. So a strange name becomes its line.
+ */
+export function nameOrLine(text: string, name: string): string {
+  const isUsual = name.split("_").every((part) => part.length <= 20);
+  if (isUsual && name.length <= 60) return name;
+  const lines = text.split(/\r?\n/);
+  const at = lines.findIndex((line) => line.trimStart().startsWith(`${name}=`));
+  return `line ${at + 1}`;
+}
+
 const isEncrypted = (value: string) => value.startsWith("ENC[");
 
 /** The rules in .sops.yaml. SOPS takes the first one that fits the path of a file. */
@@ -71,11 +83,10 @@ export function readSopsRules(
     const lists = [age, ...asList(key_groups).map((one) => asData(one).age)];
     let path: RegExp | undefined;
     try {
-      path =
-        typeof path_regex === "string" ? new RegExp(path_regex) : undefined;
+      path = typeof path_regex === "string" ? patternOf(path_regex) : undefined;
     } catch {
       return {
-        mistake: `"${path_regex as string}" isn't a pattern for a path.`,
+        mistake: "The path_regex here isn't a pattern for a path.",
         line: yaml.lineOf(["creation_rules", i, "path_regex"]),
       };
     }
@@ -89,6 +100,12 @@ export function readSopsRules(
     });
   }
   return { rules };
+}
+
+/** SOPS reads them as Go does, where the flags can stand in front. */
+function patternOf(text: string): RegExp {
+  const [, flags = "", rest = text] = /^\(\?([ims]+)\)(.*)$/s.exec(text) ?? [];
+  return new RegExp(rest, [...new Set(flags)].join(""));
 }
 
 export const recipientsFor = (rules: SopsRules, path: string) =>

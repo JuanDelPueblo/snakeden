@@ -65,14 +65,12 @@ export function denOn(
   return undefined;
 }
 
-const workflow = ".github/workflows/checks.yaml";
 /** What the repo doesn't have yet, by its path. A file or an app that is there stays as it is. */
 export function missingIn(files: Files, wanted: Wanted): string[] {
   const { machine, publicKey } = wanted;
   const toml = `${machine}/machine.toml`;
   return [
     ...(keysOf(files, machine).includes(publicKey) ? [] : [".sops.yaml"]),
-    ...(files.has(workflow) ? [] : [workflow]),
     // One that nobody has changed can still get the registry for private images.
     ...(!files.has(toml) ||
     (wanted.secrets.images && files.get(toml) === machineToml())
@@ -121,7 +119,6 @@ export async function newFiles(
     }
     added[".sops.yaml"] = next;
   }
-  if (missing.has(workflow)) added[workflow] = workflowFile;
   if (missing.has(`${machine}/machine.toml`)) {
     const { images } = secrets;
     added[`${machine}/machine.toml`] = machineToml(images?.user);
@@ -257,40 +254,3 @@ owner = "1000:1000"
 `,
   };
 }
-
-/**
- * Nothing in it has a version that somebody would have to raise. It can only read the repo, whose secrets
- * are encrypted.
- */
-const workflowFile = `# Finds mistakes before a machine does. It always uses the newest checks of SnakeDen.
-name: Checks
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-
-permissions:
-  contents: read
-
-jobs:
-  config:
-    name: Config
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.x
-      - name: Get the checks
-        run: |
-          git clone --quiet --depth 1 https://github.com/JuanDelPueblo/snakeden.git "$RUNNER_TEMP/snakeden"
-          cd "$RUNNER_TEMP/snakeden"
-          bun install --frozen-lockfile --ignore-scripts
-      # Also refuses secrets that aren't encrypted.
-      - name: Check machines, apps and secrets
-        run: bun "$RUNNER_TEMP/snakeden/src/config/check.ts" .
-`;

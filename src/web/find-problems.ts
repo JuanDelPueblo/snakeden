@@ -14,6 +14,7 @@ import { lastResult } from "@/web/last-result.ts";
 import {
   appPath,
   backupsPath,
+  configPath,
   connectionPath,
   diskPath,
   machinePartPath,
@@ -167,15 +168,17 @@ export function findProblems({
               ? vmPath(vm.id)
               : alert.isAboutBackups
                 ? backupsPath
-                : alert.isAboutStorage && !alert.diskId
-                  ? "/storage"
-                  : machine
-                    ? alert.diskId
-                      ? diskPath(machine.id, alert.diskId)
-                      : machinePartPath(machine.id, alert.part ?? "system")
-                    : service
-                      ? connectionPath(service.id)
-                      : "/settings",
+                : alert.isAboutGit
+                  ? configPath
+                  : alert.isAboutStorage && !alert.diskId
+                    ? "/storage"
+                    : machine
+                      ? alert.diskId
+                        ? diskPath(machine.id, alert.diskId)
+                        : machinePartPath(machine.id, alert.part ?? "system")
+                      : service
+                        ? connectionPath(service.id)
+                        : "/settings",
     });
   }
   /** Their parts stop and start one after the other, and the change says how it ends. */
@@ -234,7 +237,7 @@ export function findProblems({
       level: "warning",
       title: `Couldn't load ${name}`,
       text: problem,
-      href: "/config",
+      href: configPath,
     });
   }
   for (const operation of operations) {

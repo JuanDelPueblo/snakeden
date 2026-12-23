@@ -6,7 +6,9 @@ import {
   type TopicEvent,
   type TopicsDriver,
 } from "../../core/drivers.ts";
+import { aboutTokenEnd } from "../../config/token-end.ts";
 import { databaseProblem } from "../../core/database.ts";
+import type { Alert } from "../../core/types.ts";
 import { logError } from "../../core/log.ts";
 import { certificateProblem } from "../certificates.ts";
 import { ntfyDetails, purpose, withoutLogin } from "./connection.ts";
@@ -33,6 +35,10 @@ const lookAgainMs = 2 * 60_000;
 const mostLooks = 3;
 const patienceMs = 10_000;
 
+/** Twice a day is enough to see that somebody has given it another end. */
+const tokenInterval = 12 * 60 * 60_000;
+const newTokenTodo = "Then replace it under Connections in Settings.";
+
 const unreachable = "ntfy doesn't answer.";
 const whenUnreachable = "Check that ntfy runs and that NTFY_URL is right.";
 
@@ -55,6 +61,11 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
   let changed = new AbortController();
   let report: Report = () => {};
   let isConnected = false;
+  let hasConnected = false;
+  /** The title of the alert about the token that the den has. */
+  let toldAbout: string | undefined;
+  /** When the account in ntfy was last asked for the end of the token. */
+  let askedAt = -Infinity;
   let tokenEnd: string | undefined;
   const tokens = () =>
     tokenEnd ? { tokens: [{ name: "NTFY_TOKEN", endsAt: tokenEnd }] } : {};
@@ -132,24 +143,52 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
     await search(topics.slice(middle), signal, refused.size === before);
   }
 
+  /** In the time before the token ends, somebody has to make a new one. */
+  function tokenAlerts(): Alert[] {
+    return (tokens().tokens ?? []).flatMap((one) => {
+      const about = { service: "ntfy" };
+      const found = aboutTokenEnd(one, newTokenTodo, new Date(), about);
+      return found
+        ? { ...found, id: `ntfy/token/${one.name}`, source: "ntfy" }
+        : [];
+    });
+  }
+  const alerts = (): Alert[] => [
+    ...tokenAlerts(),
+    ...[...refused].map(([topic, { reason, since }]) => ({
+      ...{ id: `ntfy:${topic}`, source: "ntfy", since },
+      level: "warning" as const,
+      ...(reason === "name"
+        ? {
+            title: `ntfy can't have a topic called ${topic}`,
+            text: "Remove it in Settings.",
+          }
+        : {
+            title: `SnakeDen can't read the topic ${topic} in ntfy`,
+            text: "Let the user of NTFY_TOKEN read this topic, or remove it in Settings.",
+          }),
+    })),
+  ];
+
   /** The alerts go with it, so that they are right again after each change. */
   function tellConnected(): void {
     isConnected = true;
+    hasConnected = true;
+    toldAbout = tokenAlerts()[0]?.title;
     report({
       connection: { state: "connected", ...tokens() },
-      alerts: [...refused].map(([topic, { reason, since }]) => ({
-        ...{ id: `ntfy:${topic}`, source: "ntfy", level: "warning", since },
-        ...(reason === "name"
-          ? {
-              title: `ntfy can't have a topic called ${topic}`,
-              text: "Remove it in Settings.",
-            }
-          : {
-              title: `SnakeDen can't read the topic ${topic} in ntfy`,
-              text: "Let the user of NTFY_TOKEN read this topic, or remove it in Settings.",
-            }),
-      })),
+      alerts: alerts(),
     });
+  }
+
+  /** The connection can last for months, and says nothing about the end of the token. */
+  function lookAtToken(): void {
+    if (!isConnected) return;
+    if (performance.now() - askedAt > tokenInterval) {
+      askedAt = performance.now();
+      void details.read();
+    }
+    if (tokenAlerts()[0]?.title !== toldAbout) tellConnected();
   }
 
   /** Somebody may have allowed a topic in ntfy meanwhile. */
@@ -325,7 +364,10 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
       report = send;
       const looks = setInterval(
         // An ntfy that is away is no news here. The connection says so.
-        () => void lookAgain(stop).catch(() => {}),
+        () => {
+          lookAtToken();
+          void lookAgain(stop).catch(() => {});
+        },
         options.lookAgainMs ?? lookAgainMs,
       );
       stop.addEventListener("abort", () => clearInterval(looks));
@@ -375,6 +417,8 @@ export function ntfyDriver(options: NtfyOptions): TopicsDriver {
               ...{ state: "failed", problem, ...tokens() },
               ...(problem === unreachable && { advice: whenUnreachable }),
             },
+            // Before the first connection, nobody knows which topics are refused.
+            ...(hasConnected && { alerts: alerts() }),
           });
           // ntfy gives back one request every few seconds.
           if (cause instanceof Problem && cause.status === 429) {
