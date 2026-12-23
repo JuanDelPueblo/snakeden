@@ -18,6 +18,7 @@ import type {
   OwnState,
   Report,
   Request,
+  UsageReport,
 } from "../../agent/protocol.ts";
 import type { Pace } from "./pace.ts";
 import { past, tidy, tidyApps, tidyBackups, tidyOwn } from "./report.ts";
@@ -73,7 +74,8 @@ type Answer = Extract<
   }
 >;
 
-export type LinkEvent = "report" | "apps" | "own" | "backups" | "lost";
+export type LinkEvent =
+  "report" | "apps" | "own" | "backups" | "usage" | "lost";
 
 /** An agent that fails over and over makes a new number each time. */
 const mostRuns = 100;
@@ -93,9 +95,8 @@ export class Link {
   own: OwnState | undefined;
   /** The same about its backups. */
   backups: BackupsState | undefined;
-  /** What each app that runs needed a moment ago. */
-  usage: ReadonlyMap<string, { cores?: number; memoryBytes: number }> =
-    new Map();
+  /** How busy it was a moment ago. */
+  usage: UsageReport | undefined;
   /** Whether there is a line on which a report has arrived. */
   isReady = false;
   /** Aborted when the machine was removed. */
@@ -233,8 +234,9 @@ export class Link {
       return;
     }
     if (message.type === "usage") {
-      this.usage = new Map(message.apps.map((one) => [one.app, one]));
-      this.tell("apps");
+      const { type: _, ...usage } = message;
+      this.usage = usage;
+      this.tell("usage");
       return;
     }
     if (message.type === "log" || message.type === "log-end") {

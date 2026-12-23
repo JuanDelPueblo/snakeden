@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Alert, App, Connection } from "@/core/types.ts";
-import { keepKnown, keepSame } from "@/web/live.ts";
+import { keepKnown, keepSame, wholeLists } from "@/web/live.ts";
 
 const app = { id: "home-server/jellyfin" } as App;
 const connection = (
@@ -61,4 +61,17 @@ test("only what changed in a list is a new object", () => {
   const fewer = keepSame({ apps: [entry("films")] }, before);
   expect(fewer.apps).toEqual([entry("films")]);
   expect(keepSame({ apps: next }, {}).apps).toEqual(next);
+});
+
+test("only the machines that changed are put into the list", () => {
+  const load = (machineId: string, cores: number) => ({
+    ...{ machineId, cores, apps: [], vms: [] },
+  });
+  const before = { loads: [load("a", 1), load("b", 1)] };
+  const change = wholeLists(
+    { apps: [], changed: { loads: [load("b", 2)] } },
+    before,
+  );
+  expect(change).toEqual({ apps: [], loads: [load("a", 1), load("b", 2)] });
+  expect(change.loads![0]).toBe(before.loads[0]!);
 });

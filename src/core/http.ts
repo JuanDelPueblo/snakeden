@@ -1,3 +1,4 @@
+import { constants, createGzip } from "node:zlib";
 import type { Server } from "bun";
 import { Problem } from "./drivers.ts";
 
@@ -75,9 +76,17 @@ const mostWaitingBytes = 4 * 1024 * 1024;
 export function eventStream(
   request: Request,
   open: (send: Send, close: () => void) => () => void,
+  /** For what repeats a lot, where the browser can read it. */
+  { zip = false }: { zip?: boolean } = {},
 ): Response {
   const encoder = new TextEncoder();
   let finish = () => {};
+  const isZipped =
+    zip && !!request.headers.get("accept-encoding")?.includes("gzip");
+  // Without the flush, an event would wait for the next ones.
+  const zipper = isZipped
+    ? createGzip({ flush: constants.Z_SYNC_FLUSH })
+    : undefined;
   const body = new ReadableStream<Uint8Array>(
     {
       start(controller) {
@@ -101,18 +110,30 @@ export function eventStream(
           request.signal.removeEventListener("abort", finish);
           access?.removeEventListener("abort", finish);
           cleanUp();
+          if (zipper) zipper.end();
+          else close();
+        };
+        const close = () => {
           try {
             controller.close();
           } catch {
             // The browser closed it first.
           }
         };
+        const write = (bytes: Uint8Array) => {
+          controller.enqueue(bytes);
+          if ((controller.desiredSize ?? 0) < -mostWaitingBytes) finish();
+        };
+        zipper?.on("data", (bytes: Uint8Array) => {
+          // The browser may be gone already.
+          if (!finished) write(bytes);
+        });
+        zipper?.on("end", close);
         const send: Send = (event, json) => {
           if (finished) return;
-          controller.enqueue(
-            encoder.encode(`event: ${event}\ndata: ${json}\n\n`),
-          );
-          if ((controller.desiredSize ?? 0) < -mostWaitingBytes) finish();
+          const bytes = encoder.encode(`event: ${event}\ndata: ${json}\n\n`);
+          if (zipper) zipper.write(bytes);
+          else write(bytes);
         };
         request.signal.addEventListener("abort", finish);
         access?.addEventListener("abort", finish);
@@ -129,6 +150,8 @@ export function eventStream(
       "Content-Type": "text/event-stream",
       // Stops nginx from holding events back.
       "X-Accel-Buffering": "no",
+      ...(zip && { Vary: "Accept-Encoding" }),
+      ...(isZipped && { "Content-Encoding": "gzip" }),
     },
   });
 }

@@ -242,3 +242,18 @@ test("a look at Git that took longer doesn't bring back what was there before", 
   await older;
   expect(own.current().look!.id).toBe(id);
 });
+
+test("a VM that says something strange about its network can still be seen", () => {
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  const vm = {
+    ...{ name: "dev", cpus: 2, memory: 2 ** 30, autostart: true },
+    state: "running" as const,
+  };
+  const network = {
+    cards: [{ name: "x".repeat(500), mac: "02:00:00:12:34:56", addresses: [] }],
+    others: [],
+  };
+  const state = { ...start().current(), vms: [{ ...vm, network }] };
+  expect(fitOwnState(state).vms).toEqual([vm]);
+  error.mockRestore();
+});

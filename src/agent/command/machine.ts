@@ -30,14 +30,15 @@ export async function showMachine(options: Options): Promise<number> {
       .join("\n"),
     ...(ups ? [describeUps(ups)] : []),
     section(
-      ["SHARE", "FOLDER", "FOR", ""],
+      ["SHARE", "FOLDER", "OVER", "FOR", ""],
       [
         ...shares.map((share) => [
-          ...[share.name, share.path, describeUsers(share)],
+          ...[share.name, share.path, "SMB", describeUsers(share)],
           share.problem ? "Off" : "On",
         ]),
-        ...exports.map(({ path, client, problem }) => [
-          ...["NFS", path, client],
+        ...exports.map(({ path, client, isReadOnly, problem }) => [
+          ...[path.split("/").at(-1)!, path, "NFS"],
+          `${isReadOnly ? "only reads: " : ""}${client}`,
           problem ? "Off" : "On",
         ]),
       ],
@@ -160,7 +161,7 @@ export async function showVms({
       memory % 1024 === 0 ? `${memory / 1024} GiB` : `${memory} MiB`,
       autostart ? "Starts with the machine" : "",
     ]);
-    terminal.out(table([["VM", "STATE", "CPUS", "MEMORY", ""], ...rows]));
+    terminal.out(table([["VM", "STATE", "THREADS", "MEMORY", ""], ...rows]));
     const problems = new Set(vms.flatMap(({ problem }) => problem ?? []));
     if (problems.size > 0) terminal.out(`\n${[...problems].join("\n")}`);
   }
@@ -175,7 +176,7 @@ export async function changeVm(
   const { vms } = (await options.client.requireState()).machine;
   if (!vms.some(({ name }) => name === vm)) {
     throw new AgentProblem(
-      `There is no VM called ${vm} on this machine. "snakeden vms" lists them.`,
+      `This machine has no VM called ${vm}. "snakeden vms" lists them.`,
     );
   }
   const done = {

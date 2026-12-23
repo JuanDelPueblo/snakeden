@@ -237,18 +237,9 @@ export class MachineApps {
     return (await this.engine?.list()) ?? [];
   }
 
-  /** What each app needs now, without digits that only make noise. */
-  async usage(): Promise<
-    { app: string; cores?: number; memoryBytes: number }[]
-  > {
-    const all = Object.entries((await this.engine?.usage()) ?? {});
-    const own = new Set(this.apps.map(({ id }) => id));
-    return all
-      .filter(([app]) => own.has(app))
-      .map(([app, { cores, memoryBytes }]) => ({
-        ...{ app, memoryBytes: Math.round(memoryBytes / 1e6) * 1e6 },
-        ...(cores !== undefined && { cores: Math.round(cores * 100) / 100 }),
-      }));
+  /** The names of the apps, as the last look at them found them. */
+  names(): string[] {
+    return this.apps.map(({ id }) => id);
   }
 
   /** Whether the den itself runs here. */

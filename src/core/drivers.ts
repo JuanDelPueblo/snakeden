@@ -14,6 +14,7 @@ import type {
   LogLine,
   Machine,
   MachineBackups,
+  MachineLoad,
   OtherChanges,
   Pool,
   Share,
@@ -34,6 +35,8 @@ export type DriverUpdate = {
   apps?: App[];
   bookmarks?: Bookmark[];
   vms?: Vm[];
+  /** How busy its machines are. It can come every few seconds. */
+  loads?: MachineLoad[];
   pools?: Pool[];
   shares?: Share[];
   snapshots?: SnapshotSchedule[];

@@ -55,6 +55,7 @@ import {
   type SystemCareOptions,
 } from "./system-care.ts";
 import { AgentProblem } from "./system.ts";
+import { UsageReader, type UsageOptions } from "./usage.ts";
 import { VmConsoles } from "./vm-console.ts";
 
 /** The service: keeps the line to the den, looks after the apps, and answers the command line. */
@@ -172,6 +173,8 @@ export async function runAgent(
           tellMachine(true),
           tellBackups(true),
         ]);
+        // What the den has is from before the line broke.
+        void tellUsage("known");
       },
       changed(address) {
         if (address === undefined) {
@@ -409,8 +412,17 @@ export async function runAgent(
     if (!/^(seal|machine|changes)-/.test(name)) continue;
     rmSync(join(runtimeFolder, name), { recursive: true, force: true });
   }
+  const usage = new UsageReader({
+    ...{ docker: options.docker, incusSocket: options.incusSocket },
+    apps: () => apps.names(),
+    vms: () =>
+      (own.vms() ?? [])
+        .filter(({ state }) => state === "running")
+        .map(({ name }) => name),
+    ...options.timing?.usage,
+  });
   const local = startLocalServer(runtimeFolder, {
-    ...{ apps, own, backups, requests, changedFiles },
+    ...{ apps, own, backups, requests, changedFiles, usage },
   });
   const ready = getReady();
   /** The apps need the pools, so the machine comes first. */
@@ -455,19 +467,16 @@ export async function runAgent(
     },
     options.timing?.spaceMs ?? 10 * 60_000,
   );
-  let isAsking = false;
-  const clock = setInterval(async () => {
+  const clock = setInterval(() => {
     // Nobody else wants to know it all the time.
-    if (isAsking || !lines().some(({ connection }) => connection.isOpen)) {
-      return;
-    }
-    isAsking = true;
-    await tellUsage().catch(report("tell what the apps need"));
-    isAsking = false;
-  }, options.timing?.usageMs ?? 30_000);
-  async function tellUsage() {
-    const usage = await apps.usage();
-    if (usage.length > 0) tell({ type: "usage", apps: usage });
+    if (!lines().some(({ connection }) => connection.isOpen)) return;
+    void tellUsage("new");
+  }, options.timing?.usageMs ?? 10_000);
+  /** A look right after another one would only see a moment, so a new line gets what is known. */
+  async function tellUsage(which: "new" | "known") {
+    await (which === "new" ? usage.read() : usage.readOnce())
+      .then((found) => tell({ type: "usage", ...found }))
+      .catch(report("tell how busy the machine is"));
   }
   try {
     const watching = requests.watch(signal);
@@ -524,8 +533,8 @@ export type AgentOptions = {
     | ("tellPlaces" | "tellSealed" | "tellListed" | "tellEntries")
     | ("tellSealedBackup" | "tellJobLog")
   >;
-  /** To find Pi-hole among the containers. */
-  docker: HomeDnsOptions["docker"];
+  /** To find Pi-hole among the containers, and what each app needs. */
+  docker: HomeDnsOptions["docker"] & UsageOptions["docker"];
   runner: JobRunner;
   reporter: ReturnType<typeof createReporter>;
   architecture: Architecture;
@@ -561,6 +570,7 @@ export type AgentOptions = {
     connection?: ConnectionOptions["timing"];
     apps?: MachineAppsOptions["timing"];
     usageMs?: number;
+    usage?: Pick<UsageOptions, "readText" | "firstLookMs">;
     spaceMs?: number;
     system?: Pick<SystemCareOptions, "now" | "delay" | "roundMs">;
     disksMs?: number;

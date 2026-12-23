@@ -21,6 +21,7 @@ import type {
   Operation,
   OtherChanges,
   Pool,
+  StateMessage,
 } from "./types.ts";
 
 type ListedMachine = Pick<Machine, "id" | "name" | "canSetUpAgain">;
@@ -29,6 +30,7 @@ const ownedKeys = [
   "apps",
   "bookmarks",
   "vms",
+  "loads",
   "pools",
   "shares",
   "snapshots",
@@ -61,10 +63,15 @@ type Source = {
   known: Omit<DriverUpdate, "connection" | "events">;
 };
 
-/** Receives a `Partial<DenState>` as JSON. */
+/** Receives a `StateMessage` as JSON. */
 export type Listener = (json: string) => void;
 
 const burstMs = 100;
+/** Each machine says every ten seconds how busy it is, at a moment of its own. A phone hears of them together. */
+const loadsMs = 5_000;
+const byMachine = new Set<keyof DenState>([
+  "loads" satisfies keyof NonNullable<StateMessage["changed"]>,
+]);
 const stillConnecting =
   "SnakeDen has just started and is still connecting. Try again in a moment.";
 
@@ -80,11 +87,13 @@ export class LiveState {
   private readonly sent = new Map<keyof DenState, string>();
   private readonly touched = new Set<keyof DenState>();
   private timer: Timer | undefined;
+  private lateTimer: Timer | undefined;
 
   constructor(
     /** The list may change later. `machinesChanged` then has to be called. */
     private readonly machines: readonly ListedMachine[],
     drivers: Driver[],
+    private readonly lateMs = loadsMs,
   ) {
     for (const driver of drivers) this.addSource(driver);
     this.current = {
@@ -93,6 +102,7 @@ export class LiveState {
       apps: [],
       bookmarks: [],
       vms: [],
+      loads: [],
       pools: [],
       shares: [],
       snapshots: [],
@@ -152,10 +162,14 @@ export class LiveState {
         ...connection,
       };
     }
-    if (source.connection.state === "connected") {
+    // That comes every few seconds, and each browser would hear that the system has answered again.
+    const isOnlyLoads = Object.keys(update).every((key) =>
+      byMachine.has(key as keyof DenState),
+    );
+    if (source.connection.state === "connected" && !isOnlyLoads) {
       source.connection.answeredAt = new Date().toISOString();
     }
-    this.set("connections", this.joinConnections());
+    if (!isOnlyLoads) this.set("connections", this.joinConnections());
 
     for (const [key, value] of Object.entries(entries)) {
       if (value !== undefined) Object.assign(source.known, { [key]: value });
@@ -333,19 +347,32 @@ export class LiveState {
   private set<K extends keyof DenState>(key: K, value: DenState[K]): void {
     this.current[key] = value;
     this.touched.add(key);
-    this.timer ??= setTimeout(() => this.flush(), burstMs);
+    if (byMachine.has(key)) {
+      this.lateTimer ??= setTimeout(() => {
+        this.lateTimer = undefined;
+        this.flush([...byMachine]);
+      }, this.lateMs);
+      return;
+    }
+    this.timer ??= setTimeout(() => {
+      this.timer = undefined;
+      this.flush([...this.touched].filter((one) => !byMachine.has(one)));
+    }, burstMs);
   }
 
-  private flush(): void {
-    this.timer = undefined;
+  private flush(keys: (keyof DenState)[]): void {
     const changes: string[] = [];
-    for (const key of this.touched) {
+    const parts: string[] = [];
+    for (const key of keys) {
+      this.touched.delete(key);
       const json = JSON.stringify(this.current[key]);
       if (json === this.sent.get(key)) continue;
+      const changed = byMachine.has(key) && changedIn(this.sent.get(key), json);
       this.sent.set(key, json);
-      changes.push(`"${key}":${json}`);
+      if (changed) parts.push(`"${key}":${changed}`);
+      else changes.push(`"${key}":${json}`);
     }
-    this.touched.clear();
+    if (parts.length > 0) changes.push(`"changed":{${parts.join(",")}}`);
     if (changes.length === 0) return;
     const message = `{${changes.join(",")}}`;
     for (const listener of this.listeners) listener(message);
@@ -602,4 +629,18 @@ function withRealApps(pool: Pool, appIds: Set<string>): Pool {
       appId && appIds.has(appId) ? { ...rest, appId } : rest,
     ),
   };
+}
+
+/** The entries that have changed. Undefined when there are others than before, so that all have to be sent. */
+function changedIn(before = "[]", after: string): string | undefined {
+  const [old, now] = [before, after].map((json) => {
+    const list = JSON.parse(json) as { machineId: string }[];
+    return new Map(list.map((one) => [one.machineId, JSON.stringify(one)]));
+  }) as [Map<string, string>, Map<string, string>];
+  const isSame = old.size === now.size && old.keys().every((id) => now.has(id));
+  if (!isSame) return undefined;
+  const changed = [...now].flatMap(([id, one]) =>
+    one === old.get(id) ? [] : [one],
+  );
+  return `[${changed.join(",")}]`;
 }

@@ -32,8 +32,6 @@ export interface AppEngine {
    * runs, and what the last undo needs, always stays.
    */
   makeSpace(step: Step): Promise<{ snapshots: number; images: number }>;
-  /** What each running app needs in this moment. */
-  usage(): Promise<Record<string, AppUsage>>;
   /**
    * Tells the new list each time something in it has changed, a second later at the most, until
    * `signal` ends it. It also starts apps whose mount points are back, and measures their data.
@@ -302,12 +300,6 @@ export type SnapshotReport = {
   /** The version that ran at that time. */
   commit: string;
   images: { service: string; image: string }[];
-};
-
-export type AppUsage = {
-  /** How many cores it keeps busy, for example 0.5. Missing at the first look. */
-  cores?: number;
-  memoryBytes: number;
 };
 
 export type LogOptions = {

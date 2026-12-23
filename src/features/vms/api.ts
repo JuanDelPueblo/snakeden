@@ -61,7 +61,7 @@ export const vmsApi =
       ...{ kind: "vm" as const, id, name },
     });
 
-    /** For the earlier states of a VM. Only saving doesn't name one of them. */
+    /** For the snapshots of a VM. Only saving doesn't name one of them. */
     function changeState(
       body: Record<string, unknown>,
       {
@@ -82,11 +82,11 @@ export const vmsApi =
       const { entry: vm } = find(textField(body, "id"));
       const { driver } = new MachineSettings(state, vm.machineId);
       if (!vm.states) {
-        throw new Problem(`${vm.name} can't have earlier states.`, 409);
+        throw new Problem(`${vm.name} can't have snapshots.`, 409);
       }
       const id = action === "save-state" ? undefined : textField(body, "state");
       if (id && !vm.states.some((one) => one.id === id)) {
-        throw new Problem("This state isn't there anymore.", 404);
+        throw new Problem("This snapshot isn't there anymore.", 404);
       }
       return Response.json(
         operations.start(
@@ -297,14 +297,14 @@ export const vmsApi =
       "/api/vms/save": {
         POST: async (request) =>
           changeState(await readBody(request), {
-            ...{ action: "save-state", title: "Save the state of" },
+            ...{ action: "save-state", title: "Take a snapshot of" },
             run: (driver, vm, _, progress) => driver.saveVm(vm, progress),
           }),
       },
       "/api/vms/undo": {
         POST: async (request) =>
           changeState(await readBody(request), {
-            ...{ action: "undo-state", title: "Go back to a state of" },
+            ...{ action: "undo-state", title: "Go back to a snapshot of" },
             run: (driver, vm, state, progress) =>
               driver.undoVm(vm, state!, progress),
           }),
@@ -312,7 +312,7 @@ export const vmsApi =
       "/api/vms/delete-state": {
         POST: async (request) =>
           changeState(await readBody(request), {
-            ...{ action: "delete-state", title: "Delete a state of" },
+            ...{ action: "delete-state", title: "Delete a snapshot of" },
             run: (driver, vm, state, progress) =>
               driver.deleteVmState(vm, state!, progress),
           }),
@@ -431,14 +431,14 @@ async function readVm(
       ? await fetchKeys(textField(body, "github").trim())
       : linesOf(body.keys);
   if (keys.length === 0) {
-    throw new Problem("It needs an SSH key, or nobody could sign in.", 400);
+    throw new Problem("Add an SSH key, or nobody can sign in.", 400);
   }
   const wrong = keys.find((key) => !sshKeys.is(key));
   if (wrong !== undefined) {
     throw new Problem(
       /PRIVATE KEY/.test(wrong)
         ? "This is a private key. Paste the public one, from the file that ends with .pub."
-        : 'This isn\'t a public SSH key. It begins like "ssh-ed25519 AAAA".',
+        : 'This isn\'t a public SSH key. A public one begins like "ssh-ed25519 AAAA".',
       400,
     );
   }

@@ -906,13 +906,6 @@ test("tells within a moment when something changes, and how large the data is", 
   expect(bytes).toBeGreaterThan(0);
 });
 
-test("adds up what the containers of an app use", async () => {
-  await deploy("1");
-  expect(await home.engine.usage()).toEqual({ wiki: { memoryBytes: 1024 } });
-  const { cores } = (await home.engine.usage()).wiki!;
-  expect(cores).toBeGreaterThan(0);
-});
-
 /** Makes the first commands that match fail as on a full disk. */
 const withFullDisk = (program: string, times: number): Run => {
   let left = times;

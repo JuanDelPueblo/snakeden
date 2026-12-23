@@ -13,6 +13,7 @@ import {
   type ShareRef,
 } from "../../config/change-machine.ts";
 import {
+  exportClients,
   type Machine,
   sharePasswordName,
   writersOf,
@@ -55,6 +56,9 @@ export function sharesApi({ state, operations }: Den): Api {
         const options: ShareOptions = {
           folders,
           ...(isCut && { isCut }),
+          ...(machine.network && {
+            address: machine.network.address.split("/")[0],
+          }),
           people: machine.users.map(({ name }) => ({
             name,
             hasPassword: names.has(sharePasswordName(name)),
@@ -153,7 +157,7 @@ export function sharesApi({ state, operations }: Den): Api {
 }
 
 const refOf = ({ name, path, clients }: Share): ShareRef =>
-  name === undefined ? { path, client: clients[0] ?? "" } : { name };
+  name === undefined ? { path, clients } : { name };
 
 const nameOf = (share: NewShare) =>
   share.kind === "smb" ? share.name : share.path;
@@ -165,17 +169,24 @@ function describe(machine: Machine, ref: ShareRef): NewShare {
     const { name, path, users } = found;
     return { kind: "smb", name, path, users, writers: writersOf(found) };
   }
-  const { path, client, user, isReadOnly } = found;
-  return { kind: "nfs", path, client, user, isWritable: !isReadOnly };
+  const { path, user, isReadOnly } = found;
+  const clients = exportClients(found);
+  return { kind: "nfs", path, clients, user, isWritable: !isReadOnly };
 }
 
 function readShare(body: Record<string, unknown>): NewShare {
   const path = textField(body, "path").replace(/\/+$/, "");
   if (body.kind === "nfs") {
     const isWritable = body.isWritable === true;
-    const client = textField(body, "client").trim();
+    const clients = namesIn(body.clients);
+    if (!clients) {
+      throw new Problem("The request isn't valid. Reload the page.", 400);
+    }
+    if (clients.length === 0) {
+      throw new Problem("Add an address that can open the folder.", 400);
+    }
     const user = textField(body, "user").trim();
-    return { kind: "nfs", path, client, user, isWritable };
+    return { kind: "nfs", path, clients, user, isWritable };
   }
   const [users, writers] = [namesIn(body.users), namesIn(body.writers)];
   if (!users || users.length === 0) {

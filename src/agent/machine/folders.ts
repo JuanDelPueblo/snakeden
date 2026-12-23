@@ -26,7 +26,7 @@ export function lookAtFolders(
     const group = groups.find((one) => one.name === user?.groups[0]);
     found.changes.push({
       title: `Make the folder ${path}`,
-      ...(user && { details: [`It belongs to ${user.name}.`] }),
+      ...(user && { details: [`The folder belongs to ${user.name}.`] }),
       needsPerson: true,
       make: async () => {
         await must(

@@ -51,12 +51,11 @@ export function describeApps(
   place: Place,
   state: AppsState,
   jobs: Job[],
-  usage: ReadonlyMap<string, AppNeeds> = new Map(),
   own?: OwnState,
 ): Pick<DriverUpdate, "apps" | "appFiles" | "automations" | "configSources"> {
   const { apps } = state;
   return {
-    apps: apps.map((app) => describeApp(place, app, usage.get(app.id), state)),
+    apps: apps.map((app) => describeApp(place, app, state)),
     appFiles: place.repo
       ? apps.flatMap((app) => describeFiles(place, app) ?? [])
       : [],
@@ -77,14 +76,7 @@ const serviceStates: Record<
   done: "stopped",
 };
 
-type AppNeeds = { cores?: number; memoryBytes: number };
-
-function describeApp(
-  place: Place,
-  app: ReportedApp,
-  usage: AppNeeds | undefined,
-  state: AppsState,
-): App {
+function describeApp(place: Place, app: ReportedApp, state: AppsState): App {
   const { automations } = state;
   const mistakes = mistakesOf(place, app, state);
   const { about, deployed, changes, data, snapshots, services } = app;
@@ -124,12 +116,6 @@ function describeApp(
       }),
     ...(mistakes.length > 0 && { mistakesInGit: mistakes }),
     ...(app.busy && { isBusy: true }),
-    ...(usage && {
-      usage: {
-        memoryBytes: usage.memoryBytes,
-        ...(usage.cores !== undefined && { cores: usage.cores }),
-      },
-    }),
     actions: isInstalled
       ? actionsFor(app.state, mustRun)
       : canInstall

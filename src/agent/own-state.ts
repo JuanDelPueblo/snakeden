@@ -32,10 +32,14 @@ export function fitOwnState(state: OwnState): OwnState {
       ...lists,
       vms: sound(
         "vms",
-        state.vms.map((vm) => ({
-          ...withShortProblem(vm),
-          ...(vm.states && { states: vm.states.slice(0, Math.max(count, 5)) }),
-        })),
+        state.vms.map((vm) =>
+          withFittingNetwork({
+            ...withShortProblem(vm),
+            ...(vm.states && {
+              states: vm.states.slice(0, Math.max(count, 5)),
+            }),
+          }),
+        ),
         100,
       ),
       ups: fitUps(state.ups),
@@ -121,16 +125,27 @@ function sound<K extends "shares" | "exports" | "snapshots" | "vms" | "news">(
   entries: OwnState[K],
   most: number,
 ): OwnState[K] {
-  const fitting = (entries as unknown[]).slice(0, most).filter((entry) => {
-    try {
-      parseOwnState({ ...empty, [key]: [entry] });
-      return true;
-    } catch (error) {
-      console.error(`One of the ${key} doesn't fit:`, entry, error);
-      return false;
-    }
-  });
+  const fitting = (entries as unknown[])
+    .slice(0, most)
+    .filter((entry) => fits(key, entry));
   return fitting as OwnState[K];
+}
+
+function fits(key: keyof OwnState, entry: unknown): boolean {
+  try {
+    parseOwnState({ ...empty, [key]: [entry] });
+    return true;
+  } catch (error) {
+    console.error(`One of the ${key} doesn't fit:`, entry, error);
+    return false;
+  }
+}
+
+/** The VM itself says what its network is like, and somebody still wants to stop it. */
+function withFittingNetwork(vm: OwnState["vms"][number]) {
+  if (fits("vms", vm)) return vm;
+  const { network: _, address: __, ...rest } = vm;
+  return rest;
 }
 
 function fitUps(ups: OwnState["ups"]): OwnState["ups"] {

@@ -14,10 +14,12 @@ import {
   type OwnState,
   parseRequest,
   type RequestKind,
+  type UsageReport,
 } from "./protocol.ts";
 import { isHandled, type Requests } from "./requests.ts";
 import { ShapeError } from "./shape.ts";
 import { AgentProblem } from "./system.ts";
+import type { UsageReader } from "./usage.ts";
 
 /** The command line on the machine talks to the service through this. */
 export const socketIn = (runtimeFolder: string) =>
@@ -41,6 +43,9 @@ export type LocalState = {
   jobs: Job[];
 };
 
+/** What an app that runs needs now. */
+export type AppNeeds = Omit<UsageReport["apps"][number], "app">;
+
 /**
  * Answers on a socket that only root can open. Whoever is root here can do all of this anyway, also
  * without the den.
@@ -53,12 +58,14 @@ export function startLocalServer(
     backups,
     requests,
     changedFiles,
+    usage,
   }: {
     apps: MachineApps;
     own: Pick<OwnMachine, "current">;
     backups: Pick<MachineBackups, "current" | "list">;
     requests: Pick<Requests, "receive" | "listen" | "list">;
     changedFiles: Pick<ChangedFiles, "list">;
+    usage: Pick<UsageReader, "readOnce">;
   },
 ): { stop(): Promise<void> } {
   const path = socketIn(runtimeFolder);
@@ -98,7 +105,10 @@ export function startLocalServer(
       return Response.json(state);
     }
     if (request.method === "GET" && pathname === "/usage") {
-      return Response.json(await apps.requireEngine().usage());
+      const { apps } = await usage.readOnce();
+      return Response.json(
+        Object.fromEntries(apps.map(({ app, ...needs }) => [app, needs])),
+      );
     }
     if (request.method === "GET" && pathname === "/changes") {
       return Response.json(await changedFiles.list());

@@ -243,7 +243,6 @@ const shed: Machine = {
   name: "Shed",
   online: true,
   capabilities: ["apps"],
-  cpuUse: 0.1,
   system,
 };
 const sensor: App = {
