@@ -62,6 +62,8 @@ export class Builds {
   /** Two at once would only make both slower. */
   private readonly queue = new Queue();
   private isBuilding = false;
+  /** While the engine starts, nothing may take an hour. */
+  mayBuild = true;
 
   constructor(options: BuildsOptions) {
     this.options = options;
@@ -146,6 +148,11 @@ export class Builds {
       if (!build) {
         throw new AppProblem(
           `The image ${image} isn't on this machine, and app.toml doesn't say how to build it.`,
+        );
+      }
+      if (!this.mayBuild) {
+        throw new AppProblem(
+          `The image ${image} is missing. This machine builds it again in a few minutes.`,
         );
       }
       const folder = await this.fetch(app, build, work.secrets);

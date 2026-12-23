@@ -214,6 +214,23 @@ test("a build that a kill has interrupted leaves nothing behind", async () => {
   expect((await reportOf()).state).toBe("running");
 });
 
+test("a machine that starts without the image is there at once, and builds it then", async () => {
+  await deploy(notes("v1.0.0"));
+  // As after a repair of Docker.
+  home.docker.images.clear();
+  home.docker.running.clear();
+  home.start({ run: withProject });
+  const [result] = await home.engine.recover();
+  expect(result!.message).toContain("builds it again in a few minutes");
+  expect(calls("build")).toHaveLength(1);
+  const stopping = new AbortController();
+  const watching = home.engine.watch(() => {}, stopping.signal);
+  await until(() => home.docker.running.get("notes")?.length === 1);
+  expect(calls("build")).toHaveLength(2);
+  stopping.abort();
+  await watching;
+});
+
 test("a token opens a private repo and shows up nowhere", async () => {
   const secrets = {
     "secrets.env": fakeValues({ CODE: "token-1", NPM: "key-22" }),

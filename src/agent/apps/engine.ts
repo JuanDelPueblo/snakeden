@@ -206,6 +206,7 @@ class Engine implements AppEngine {
     await endLeftovers(this.layout.root);
     await this.clearHalfDone();
     await this.repo.unlock();
+    this.builds.mayBuild = false;
     const results = await Promise.all(
       this.states.names().map(async (app) => {
         try {
@@ -218,6 +219,8 @@ class Engine implements AppEngine {
         }
       }),
     );
+    // From now on, `lookAfter` starts what still needs its image.
+    this.builds.mayBuild = true;
     return results.filter((one) => one !== undefined);
   }
 
