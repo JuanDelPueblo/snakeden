@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { findImage } from "../../config/vm-images.ts";
 import { VmConsoles } from "../vm-console.ts";
 import { TestMachine } from "./test-machine.ts";
-import { download, readSums } from "./vm-disks.ts";
+import { download, readSums, workOnDisk } from "./vm-disks.ts";
 
 const key = `ssh-ed25519 ${"A".repeat(68)} sam@laptop`;
 let machine: TestMachine;
@@ -34,7 +34,7 @@ gateway = "192.0.2.1"
 dns = []
 bridge = "br0"
 `;
-const fromImage = `size = "32GiB"
+const fromImage = `size = "32GB"
 image = "debian-13"
 login = "sam"
 ssh_keys = ["${key}"]`;
@@ -63,11 +63,14 @@ test("a VM begins with an image, and its first start makes the user", async () =
   const { changes } = await settings().look();
   const add = changes.find(({ title }) => title === "Add the VM dev");
   expect(add!.details).toContain(
-    "Its new disk has 32 GiB and begins with Debian 13.",
+    "Its new disk has 32 GB and begins with Debian 13.",
   );
   expect((await apply()).failed).toEqual([]);
   expect(readFileSync(volume(), "utf8")).toBe("a whole system");
-  expect(machine.datasets.get("tank/vms/dev")).toMatchObject({ size: 32 });
+  expect(machine.datasets.get("tank/vms/dev")).toMatchObject({
+    // ZFS only takes whole blocks, and a bit more is better than a bit less.
+    size: 30_518 * 2 ** 20,
+  });
   expect([...machine.datasets.keys()]).not.toContain("tank/vms/dev-unfinished");
 
   const dev = machine.instances.get("dev")!;
@@ -105,19 +108,67 @@ test("an ISO starts while the disk is empty, and can go afterwards", async () =>
 
 test("a disk can grow, but not shrink", async () => {
   await apply();
-  machine.toml = machine.toml.replace("32GiB", "64GiB");
+  machine.toml = machine.toml.replace("32GB", "65GB");
   const { changes } = await settings().look();
   expect(changes[0]).toMatchObject({
     title: "Change the VM dev",
-    details: expect.arrayContaining(["Its disk grows to 64 GiB."]),
+    details: expect.arrayContaining(["Its disk grows to 65 GB."]),
     warning: "dev shuts down and starts again.",
   });
   expect((await apply()).failed).toEqual([]);
-  expect(machine.datasets.get("tank/vms/dev")).toMatchObject({ size: 64 });
-  machine.toml = machine.toml.replace("64GiB", "16GiB");
-  expect((await settings().look()).problems[0]?.text).toContain(
-    "a disk can't get smaller",
+  const { size } = machine.datasets.get("tank/vms/dev")!;
+  expect(size).toBeWithin(65e9, 65e9 + 2 ** 20);
+  expect((await settings().look()).changes).toEqual([]);
+  machine.toml = machine.toml.replace("65GB", "16GB");
+  expect((await settings().look()).problems[0]?.text).toBe(
+    'The VM dev can\'t start. Its disk has 65 GB, and a disk can\'t get smaller. Write "65GB" or more in "size".',
   );
+});
+
+test("a disk with a size in GiB keeps every byte, until it grows in GB", async () => {
+  machine.toml = machine.toml.replace("32GB", "32GiB");
+  expect((await apply()).failed).toEqual([]);
+  const disk = machine.datasets.get("tank/vms/dev")!;
+  expect(disk.size).toBe(32 * 2 ** 30);
+  expect((await settings().look()).changes).toEqual([]);
+  // That would be 2 GB less.
+  machine.toml = machine.toml.replace("32GiB", "32GB");
+  const { changes, problems } = await settings().look();
+  expect(changes).toEqual([]);
+  expect(problems[0]?.text).toContain(
+    'Its disk has 34.4 GB, and a disk can\'t get smaller. Write "35GB" or more',
+  );
+  expect(disk.size).toBe(32 * 2 ** 30);
+  machine.toml = machine.toml.replace("32GB", "35GB");
+  expect((await apply()).failed).toEqual([]);
+  expect(disk.size).toBeWithin(35e9, 35e9 + 2 ** 20);
+});
+
+test("the sentence about a disk that is too large never contradicts itself", async () => {
+  await apply();
+  // 15.03 GB
+  machine.datasets.get("tank/vms/dev")!.size = 14 * 2 ** 30;
+  machine.toml = machine.toml.replace("32GB", "15GB");
+  expect((await settings().look()).problems[0]?.text).toContain(
+    'Its disk has 15.1 GB, and a disk can\'t get smaller. Write "16GB" or more',
+  );
+});
+
+test("a disk that somebody else has made to the byte stays as it is", async () => {
+  await apply();
+  const disk = machine.datasets.get("tank/vms/dev")!;
+  disk.size = 32e9;
+  expect((await settings().look()).changes).toEqual([]);
+});
+
+test("a disk that somebody has made larger in between isn't cut off", async () => {
+  await apply();
+  const disk = machine.datasets.get("tank/vms/dev")!;
+  disk.size = 100 * 2 ** 30;
+  const work = { kind: "grow" as const, to: "tank/vms/dev", size: 64e9 };
+  const { run, paths } = machine;
+  expect(await workOnDisk(work, { run, paths }, () => {})).toBe(false);
+  expect(disk.size).toBe(100 * 2 ** 30);
 });
 
 /** Another VM of machine.toml, whose disk isn't made by SnakeDen. */
@@ -296,7 +347,7 @@ test("an image that is too large for the disk leaves nothing behind", async () =
   machine.imageSize = 40 * 2 ** 30;
   const { failed } = await apply();
   expect(failed.at(-1)?.problem).toBe(
-    'Debian 13 needs a disk with at least 40 GiB. Write that in "size".',
+    'Debian 13 needs a disk with at least 43 GB. Write "43GB" or more in "size".',
   );
   expect([...machine.datasets.keys()].join()).not.toContain("vms");
 });
@@ -449,10 +500,10 @@ test("a VM whose way back was interrupted stays off until it's done", async () =
 
 test("a VM without its disk or its people is a mistake", async () => {
   for (const [more, problem] of [
-    ['size = "8GB"', 'Write it like "32GiB"'],
+    ['size = "8G"', 'Write it like "32GB"'],
     ['size = "8GiB"\nimage = "arch"', "These are known: debian-13"],
     ['size = "8GiB"\nimage = "debian-13"', "Nobody could sign in."],
-    ['size = "2GiB"\nimage = "debian-13"', "at least 3 GiB"],
+    ['size = "2GiB"\nimage = "debian-13"', "at least 4 GB"],
     [`image = "debian-13"\nlogin = "sam"\nssh_keys = ["${key}"]`, '"size"'],
     ['ssh_keys = ["command=\\"rm\\" ssh-ed25519 AAAA"]', "Write a public key"],
     ['size = "8GiB"\niso = "/etc/shadow.iso"', "below /mnt"],
