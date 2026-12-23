@@ -1,6 +1,8 @@
 import { HardDriveIcon } from "lucide-react";
 import { useEffect } from "react";
+import { EarlierStatesCard } from "./earlier-states-card.tsx";
 import { PoolCard } from "./pool-card.tsx";
+import { SharesCard } from "./shares-card.tsx";
 import type { Machine } from "@/core/types.ts";
 import { EmptyState } from "@/web/components/notes.tsx";
 import { NothingFrom, OutdatedNote } from "@/web/components/outdated-note.tsx";
@@ -12,8 +14,15 @@ import { poolLevel, useOutdated } from "@/web/problems.ts";
 
 export default function StorageScreen() {
   const pools = useDen("pools");
+  const shares = useDen("shares") ?? [];
+  const snapshots = useDen("snapshots") ?? [];
   const machines = useDen("machines");
   const known = pools !== undefined;
+  const all = [...(pools ?? []), ...shares, ...snapshots];
+  const isEmpty = known && all.length === 0;
+  const has = (list: { machineId: string }[], id: string) =>
+    list.some(({ machineId }) => machineId === id);
+  const isSingle = new Set(all.map(({ machineId }) => machineId)).size === 1;
   // Those that need a look come first.
   const sorted = pools?.toSorted(
     (a, b) => Number(!poolLevel(a)) - Number(!poolLevel(b)),
@@ -29,7 +38,7 @@ export default function StorageScreen() {
     <>
       <PageHeader title="Storage" />
       {!pools && <CardSkeleton />}
-      {pools?.length === 0 && (
+      {isEmpty && (
         <NothingFrom capability="storage">
           <Card>
             <EmptyState icon={<HardDriveIcon />} title="No storage" />
@@ -38,7 +47,7 @@ export default function StorageScreen() {
       )}
       <div className="flex flex-col gap-4">
         {machines
-          ?.filter(({ id }) => pools?.some((pool) => pool.machineId === id))
+          ?.filter(({ id }) => has(all, id))
           .map((machine) => (
             <MachineNote key={machine.id} machine={machine} />
           ))}
@@ -49,6 +58,24 @@ export default function StorageScreen() {
             machine={machines?.find(({ id }) => id === pool.machineId)}
           />
         ))}
+        {machines
+          ?.filter(({ id }) => has([...shares, ...snapshots], id))
+          .map(({ id, name }) => (
+            <div key={id} className="grid items-start gap-4 lg:grid-cols-2">
+              {has(shares, id) && (
+                <SharesCard
+                  shares={shares.filter((one) => one.machineId === id)}
+                  machine={isSingle ? undefined : name}
+                />
+              )}
+              {has(snapshots, id) && (
+                <EarlierStatesCard
+                  schedules={snapshots.filter((one) => one.machineId === id)}
+                  machine={isSingle ? undefined : name}
+                />
+              )}
+            </div>
+          ))}
       </div>
     </>
   );
