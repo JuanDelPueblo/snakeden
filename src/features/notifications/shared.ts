@@ -62,8 +62,8 @@ export type Topic = {
   name: string;
   /** When the newest message came, as an ISO date. */
   lastAt?: string;
-  /** The token of the den may not read it at the moment. */
-  isRefused?: true;
+  /** Why it's left out at the moment, and what to do. */
+  problem?: string;
 };
 
 /** A browser that receives notifications. */

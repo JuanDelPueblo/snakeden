@@ -10,7 +10,10 @@ export function fakeTopics() {
     follow(topics) {
       followed = topics;
     },
-    refused: () => followed.filter((topic) => forbidden.has(topic)),
+    refused: () =>
+      followed
+        .filter((topic) => forbidden.has(topic))
+        .map((topic) => ({ topic, problem: "ntfy refuses it." })),
     async checkTopic(topic) {
       if (forbidden.has(topic)) {
         throw new Problem(`SnakeDen can't read ${topic}.`, 409);

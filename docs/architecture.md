@@ -159,7 +159,7 @@ The den reads its settings from environment variables. It knows its machines fro
 | `DEN_DATA`                    | The folder for the database and keys. Default `/data`. With `SAMPLE`, the den uses the folder `sample` in it.                                      |
 | `PORT`                        | The port to listen on. Default `4400`.                                                                                                             |
 | `NTFY_URL`, `NTFY_TOKEN`      | The ntfy server, and a token that can read                                                                                                         |
-| `NTFY_TOPICS`                 | Topics to follow from the first start on, separated by commas. The app can add and remove topics too, see [Topics](#topics).                       |
+| `NTFY_TOPICS`                 | The topics to begin with, separated by commas. It counts only until the den has a list of its own, see [Topics](#topics).                          |
 | `GITHUB_REPO`, `GITHUB_TOKEN` | The repository with the config of the apps, as `owner/name`, and a fine-grained token for it. See [New versions from Git](#new-versions-from-git). |
 | `GITHUB_BOT`                  | The account of the bot that proposes new versions. Default `renovate[bot]`.                                                                        |
 | `GITHUB_MACHINES_TOKEN`       | Another fine-grained token for the repository, with only Contents (read). Every machine gets it. Leave it out if the repository is public.         |
@@ -435,7 +435,7 @@ A full disk stops the inbox and the queue. When the den can't save news because 
 
 Messages from before the den first followed a topic are marked as read and not sent to devices.
 
-ntfy refuses the whole connection when one topic isn't allowed, and doesn't say which. Only then does the den ask about each topic by itself (`GET /<topic>/auth`). It follows the others, shows an alert for the one that is refused, and asks about that one again every two minutes. When the topic is back, the den continues it from where it stopped, although the other topics are further by then. The column `behind` in `ntfy_topics` has that place. A new topic begins with everything that ntfy still has, and that counts as old.
+ntfy refuses the whole connection when one topic isn't allowed or has a name that it can't have, and doesn't say which. The den then asks about the topics by halves (`GET /<topics>/auth`), because ntfy allows only few requests: 60, and then one every five seconds. It follows the others, and shows an alert for the one that is left out. Every two minutes it asks about up to three of those that the token may not read. When a topic is back, the den continues it from where it stopped, although the other topics are further by then. The column `behind` in `ntfy_topics` has that place. A new topic begins with everything that ntfy still has, and that counts as old.
 
 Priority 5 is critical, 4 is a warning, and 1 and 2 make no sound. When someone clears a message, its entry is marked as read. When someone deletes it, its entry disappears. A notification that is already on a device stays there, because closing it needs a push that shows nothing, and browsers withdraw the permission from sites that send those. Action buttons of the type `view` become links. The other types are left out, because they make the browser send requests to other systems.
 
@@ -445,7 +445,7 @@ The emoji short codes come from [gemoji](https://github.com/github/gemoji) (MIT 
 
 "Messages from ntfy" in Settings adds and removes topics, and the den makes a new connection at once. A topic is only added when ntfy answers and lets the den read it. The list is in the table `followed_topics` of the database.
 
-`NTFY_TOPICS` still works. The den remembers what the variable said at the last start. A topic that is new in it is added, and one that is gone from it is removed. Everything else stays as it is in the app, so a topic that you have removed there doesn't come back at the next start.
+`NTFY_TOPICS` is only the start. The den takes it over once, when it has no list of its own yet. From then on, or from the first topic that you add in the app, it doesn't look at the variable again: changing or removing it does nothing.
 
 "Send test message" writes to the topic with the token of the den. A token that can only read is the better choice, and then the app shows how another app sends to the topic instead.
 
@@ -454,7 +454,7 @@ A [home den](home-den.md) follows no topics, because the main den does that alre
 Two other places for the list were rejected:
 
 - **The config repo.** Each change would be a commit and a restart of the den, and a den without GitHub couldn't change anything. The switches for notifications, the devices and the inbox are in the database too, so all of them come back together from one backup. A den that starts without a backup begins with `NTFY_TOPICS`.
-- **Both, with the variable always counting.** Then the app couldn't remove a topic that is in the variable, and would have to explain why.
+- **Both, with the variable always counting.** Then the app couldn't remove a topic that is in the variable, and would have to explain why. Taking over only what changes in it would delete or bring back topics that nobody has touched in the app.
 
 ### Sending to devices
 
@@ -511,7 +511,8 @@ When a new version changes the tables, it first writes `backup/snakeden-before-u
 2. Delete the files in `DEN_DATA` whose names start with `snakeden.sqlite`.
 3. Copy `backup/snakeden-before-update.sqlite` to `snakeden.sqlite`.
 4. Give the copy to the user of the den: `chown 1000:1000 snakeden.sqlite`. Otherwise it belongs to root, and the den can't start.
-5. Start the older version.
+5. If the den uses ntfy, check that `NTFY_TOPICS` names the topics to follow. A version that has no "Messages from ntfy" in Settings doesn't start without it.
+6. Start the older version.
 
 The history and the notifications from after the update are lost. The daily backup may already have the new tables, so it does not help here.
 

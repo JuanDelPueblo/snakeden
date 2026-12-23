@@ -121,7 +121,7 @@ export function TopicSettings({
 }
 
 function TopicRow({
-  topic: { name, lastAt, isRefused },
+  topic: { name, lastAt, problem },
   push,
   setPush,
   onChange,
@@ -180,11 +180,10 @@ function TopicRow({
       }
       title={name}
       detail={
-        isRefused ? (
+        problem ? (
           <span className="mt-0.5 flex items-start gap-1.5 text-foreground">
             <LevelIcon level="warning" className="mt-0.5" />
-            SnakeDen can't read this topic. Allow the user of its token to read
-            it in ntfy.
+            {problem}
           </span>
         ) : lastAt ? (
           <>
@@ -213,6 +212,8 @@ function TopicRow({
                   variant="ghost"
                   size="icon"
                   disabled={pending}
+                  // Or the keyboard would lose its place while something goes on.
+                  focusableWhenDisabled
                   aria-label={`More for ${name}`}
                   className="-mr-2 text-muted-foreground"
                 />
@@ -225,10 +226,12 @@ function TopicRow({
                 <PlugIcon />
                 Connect an app
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={test}>
-                <SendIcon />
-                Send test message
-              </DropdownMenuItem>
+              {!problem && (
+                <DropdownMenuItem onClick={test}>
+                  <SendIcon />
+                  Send test message
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem variant="destructive" onClick={remove}>
                 <Trash2Icon />
                 Remove topic
@@ -284,7 +287,7 @@ function AddDialog({
           </DialogHeader>
           <Field
             label="Name in ntfy"
-            hint="Any name works. ntfy makes a new topic with its first message."
+            hint="Letters, numbers, - and _. ntfy makes a new topic with its first message."
           >
             {(props) => (
               <Input
@@ -347,12 +350,13 @@ function ConnectDialog({
         </Command>
         <div className="flex flex-col gap-3">
           <p>
-            Enter the token in the app, with this server and topic. Radarr,
-            Sonarr and Lidarr ask for them under Settings, Connect, ntfy.
+            Enter the token in the app as "Access Token", with these two. In
+            Radarr, Sonarr and Lidarr, open Settings, Connect, ntfy.sh. In
+            Prowlarr, open Settings, Notifications, ntfy.sh.
           </p>
           <Facts>
-            <Fact name="Server">{address}</Fact>
-            <Fact name="Topic">{topic}</Fact>
+            <Fact name="Server URL">{address}</Fact>
+            <Fact name="Topics">{topic}</Fact>
           </Facts>
           {isLocal(address) && (
             <p className="text-muted-foreground">

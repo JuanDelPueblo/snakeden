@@ -69,21 +69,27 @@ export class Received {
       .get(id)?.time;
   }
 
-  /**
-   * Notes from when on messages are news. `now` is ntfy's own clock. `topics` are those that ntfy sends
-   * from now on. What it knows about the others in `wanted` stays, because they can come back.
-   */
-  follow(topics: string[], now: number, wanted = topics): void {
+  /** Forgets topics that nobody follows anymore. If one comes back, it's a new one. */
+  keepOnly(topics: string[]): void {
     this.database.transaction(() => {
       const known = this.database
         .query<{ topic: string }, []>("SELECT topic FROM ntfy_topics")
         .all();
       for (const { topic } of known) {
-        if (wanted.includes(topic)) continue;
+        if (topics.includes(topic)) continue;
         this.database
           .query("DELETE FROM ntfy_topics WHERE topic = ?")
           .run(topic);
       }
+    })();
+  }
+
+  /**
+   * Notes from when on messages are news. `now` is ntfy's own clock. `topics` are those that ntfy sends
+   * from now on.
+   */
+  follow(topics: string[], now: number): void {
+    this.database.transaction(() => {
       for (const topic of topics) {
         this.database
           .query(

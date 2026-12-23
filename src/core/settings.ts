@@ -293,6 +293,8 @@ export function secretsOf(settings: Settings): string[] {
     settings.home?.key.privateKey,
     settings.home && tokenOf(settings.home.key),
     settings.ntfy?.token,
+    // Nobody needs one there, but it works.
+    (settings.ntfy && new URL(settings.ntfy.url).password) || undefined,
     settings.github?.token,
     settings.github?.machinesToken,
   ].filter((value) => value !== undefined);

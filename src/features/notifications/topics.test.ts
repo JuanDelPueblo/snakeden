@@ -43,24 +43,27 @@ function start(inSettings: string[], system = fakeTopics()) {
   };
 }
 
-test("NTFY_TOPICS is the start, and what somebody does in the app stays", async () => {
+test("NTFY_TOPICS is only the start, and the list in the app counts from then on", async () => {
   const first = start(["alerts", "backups"]);
   expect(first.names()).toEqual(["alerts", "backups"]);
   await first.topics.add("radarr");
   first.topics.remove("backups");
   expect(first.system.followed()).toEqual(["alerts", "radarr"]);
 
-  const again = start(["alerts", "backups"]);
-  expect(again.names()).toEqual(["alerts", "radarr"]);
-  expect(again.system.followed()).toEqual(["alerts", "radarr"]);
+  // Neither what it still says, nor a change of it, nor its end does anything.
+  for (const later of [["alerts", "backups"], ["cameras"], []]) {
+    const again = start(later);
+    expect(again.names()).toEqual(["alerts", "radarr"]);
+    expect(again.system.followed()).toEqual(["alerts", "radarr"]);
+  }
 });
 
-test("a change of NTFY_TOPICS counts too, and leaves the topics from the app alone", async () => {
-  await start(["alerts", "backups"]).topics.add("radarr");
-  const changed = start(["backups", "cameras"]);
-  expect(changed.names()).toEqual(["backups", "radarr", "cameras"]);
-  // Without the variable, only what came from it goes.
-  expect(start([]).names()).toEqual(["radarr"]);
+test("an empty list is a list too, but a den that never had one still takes NTFY_TOPICS", () => {
+  expect(start([]).names()).toEqual([]);
+  const den = start(["alerts"]);
+  expect(den.names()).toEqual(["alerts"]);
+  den.topics.remove("alerts");
+  expect(start(["alerts"]).names()).toEqual([]);
 });
 
 test("a topic that ntfy refuses isn't added, and one that is there already isn't added twice", async () => {
@@ -87,7 +90,7 @@ test("each topic is a source, says when it was last heard, and whether it's refu
   expect(topics.read()).toEqual({
     ...{ isSetUp: true, address: "https://ntfy.example.com" },
     topics: [
-      { name: "alerts", isRefused: true },
+      { name: "alerts", problem: "ntfy refuses it." },
       { name: "radarr", lastAt: at },
     ],
   });

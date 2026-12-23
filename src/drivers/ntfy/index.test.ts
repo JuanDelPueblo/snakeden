@@ -120,6 +120,8 @@ function pretendNtfy() {
   const open = new Set<ReadableStreamDefaultController<Uint8Array>>();
   const asked: string[] = [];
   let count = 0;
+  /** How many requests it still allows. */
+  const limit = { left: Number.POSITIVE_INFINITY };
   const line = (value: object) =>
     new TextEncoder().encode(`${JSON.stringify(value)}\n`);
   const lineOf = (one: { id: string; topic: string; time: number }) =>
@@ -133,10 +135,13 @@ function pretendNtfy() {
       if (request.headers.get("authorization") !== "Bearer tk_1") {
         return refuse(401);
       }
+      if (limit.left-- <= 0) return refuse(429);
       const [names = "", what] = pathname.slice(1).split("/");
       if (names === "v1") return Response.json({ healthy: true });
       const topics = names.split(",");
       asked.push(`${names}/${what ?? ""}`);
+      if (topics.includes("app")) return refuse(400);
+      if (topics.includes("docs") || names.includes("%")) return refuse(404);
       if (topics.some((topic) => forbidden.has(topic))) return refuse(403);
       if (what === "auth") return Response.json({ success: true });
       const since = searchParams.get("since");
@@ -145,7 +150,9 @@ function pretendNtfy() {
         new ReadableStream<Uint8Array>({
           start(controller) {
             mine = controller;
-            controller.enqueue(line({ event: "open", id: "open", time: 1000 }));
+            controller.enqueue(
+              line({ event: "open", id: "open", time: ntfy.now }),
+            );
             const from = messages.findIndex(({ id }) => id === since) + 1;
             for (const one of messages.slice(from)) {
               if (topics.includes(one.topic)) controller.enqueue(lineOf(one));
@@ -159,8 +166,10 @@ function pretendNtfy() {
       );
     },
   });
-  return {
-    ...{ url: server.url.href, forbidden, asked },
+  const ntfy = {
+    /** Its clock, in seconds. */
+    now: 1000,
+    ...{ url: server.url.href, forbidden, asked, limit },
     send(topic: string, time: number) {
       const one = { id: `${topic}-${++count}`, topic, time };
       messages.push(one);
@@ -172,15 +181,23 @@ function pretendNtfy() {
     },
     [Symbol.dispose]: () => void server.stop(true),
   };
+  return ntfy;
 }
 
 /** Runs the driver until the test ends. */
-function runDriver(url: string, topics: string[], token = "tk_1") {
+function runDriver(
+  url: string,
+  topics: string[],
+  token = "tk_1",
+  lookAgainMs = 50,
+  pause?: (ms: number) => Promise<unknown>,
+) {
   const arrived: { id: string; old?: boolean }[] = [];
   const updates: DriverUpdate[] = [];
   const stop = new AbortController();
   const driver = ntfyDriver({
-    ...{ url, token, database: openTestDatabase(), lookAgainMs: 50 },
+    ...{ url, token, database: openTestDatabase() },
+    ...{ lookAgainMs, pause },
     deliver: ({ id, ...event }) =>
       arrived.push({ id, ...("old" in event && { old: event.old }) }),
   });
@@ -189,6 +206,7 @@ function runDriver(url: string, topics: string[], token = "tk_1") {
   return {
     ...{ driver, arrived },
     ids: () => arrived.map(({ id }) => id),
+    refused: () => driver.refused().map(({ topic }) => topic),
     connection: () =>
       updates.findLast(({ connection }) => connection)?.connection,
     alerts: () =>
@@ -218,8 +236,11 @@ test("a topic that isn't allowed doesn't silence the others, and catches up when
   ntfy.forbidden.add("backups");
   // Somebody adds a topic, which makes a new connection.
   den.driver.follow(["alerts", "backups", "cameras"]);
-  await until(() => den.driver.refused().length === 1);
-  expect(den.driver.refused()).toEqual(["backups"]);
+  await until(() => den.refused().length === 1);
+  expect(den.driver.refused()).toEqual([
+    { topic: "backups", problem: expect.stringContaining("can't read") },
+  ]);
+  await until(() => den.alerts()?.length === 1);
   expect(den.alerts()).toEqual(["ntfy:backups"]);
   const missed = ntfy.send("backups", 1100);
   const others = [ntfy.send("alerts", 1300), ntfy.send("cameras", 1301)];
@@ -233,7 +254,7 @@ test("a topic that isn't allowed doesn't silence the others, and catches up when
   );
   // It's news, because the topic was followed before.
   expect(den.arrived.every(({ old }) => !old)).toBe(true);
-  expect(den.driver.refused()).toEqual([]);
+  expect(den.refused()).toEqual([]);
   expect(den.alerts()).toEqual([]);
 });
 
@@ -250,23 +271,105 @@ test("a topic is followed and left without a restart", async () => {
   const news = ntfy.send("cameras", 1001);
   await until(() => den.ids().includes(news));
 
+  // Also when it's the last one. What comes meanwhile is no news when it's followed again.
   den.driver.follow([]);
-  ntfy.send("cameras", 1002);
+  const meanwhile = ntfy.send("cameras", 1002);
   await Bun.sleep(100);
   expect(den.arrived).toHaveLength(2);
+  // The clock of the pretended ntfy stands at 1000.
+  ntfy.now = 1100;
+  den.driver.follow(["cameras"]);
+  await until(() => den.ids().includes(meanwhile));
+  expect(den.arrived.at(-1)).toEqual({ id: meanwhile, old: true });
+});
+
+test("names that ntfy can't have don't silence the others", async () => {
+  using ntfy = pretendNtfy();
+  const names = ["my topic", "app", "alerts", "docs", "über", "x".repeat(65)];
+  await using den = runDriver(ntfy.url, names);
+  await until(() => den.connection()?.state === "connected");
+  const news = ntfy.send("alerts", 1001);
+  await until(() => den.ids().includes(news));
+  expect(den.refused().toSorted()).toEqual(
+    names.filter((name) => name !== "alerts").toSorted(),
+  );
+  for (const { problem } of den.driver.refused()) {
+    expect(problem).toContain("Remove it");
+  }
+  // Nobody can allow a name, so nothing is asked about it again.
+  const { length } = ntfy.asked;
+  await Bun.sleep(200);
+  expect(ntfy.asked).toHaveLength(length);
+});
+
+test("one refused topic among many costs only a few requests", async () => {
+  using ntfy = pretendNtfy();
+  const many = Array.from({ length: 100 }, (_, i) => `topic-${i}`);
+  ntfy.forbidden.add("topic-66");
+  // Longer than the test, so that only the search counts.
+  await using den = runDriver(ntfy.url, many, "tk_1", 60_000);
+  await until(() => den.connection()?.state === "connected");
+  expect(den.refused()).toEqual(["topic-66"]);
+  // At most two for each time that the list is halved.
+  expect(ntfy.asked.length).toBeLessThan(17);
+
+  // A change doesn't search again.
+  const { length } = ntfy.asked;
+  den.driver.follow([...many, "one-more"]);
+  await until(() => ntfy.asked.length > length);
+  await Bun.sleep(50);
+  expect(ntfy.asked).toHaveLength(length + 1);
+});
+
+test("when ntfy wants a pause, the search goes on from where it was", async () => {
+  using ntfy = pretendNtfy();
+  const waits: number[] = [];
+  const many = Array.from({ length: 64 }, (_, i) => `topic-${i}`);
+  ntfy.forbidden.add("topic-63");
+  ntfy.limit.left = 4;
+  await using den = runDriver(ntfy.url, many, "tk_1", 60_000, (ms) => {
+    waits.push(ms);
+    return Bun.sleep(20);
+  });
+  await until(() => waits.length > 0);
+  expect(den.connection()?.problem).toContain("too many requests");
+  // Close to a minute, while ntfy gives one request back every five seconds.
+  expect(waits[0]).toBeGreaterThan(40_000);
+  ntfy.asked.length = 0;
+  ntfy.limit.left = Number.POSITIVE_INFINITY;
+  await until(() => den.connection()?.state === "connected");
+  expect(den.refused()).toEqual(["topic-63"]);
+  // The halves that were fine aren't asked about again.
+  const auths = ntfy.asked.filter((one) => one.endsWith("/auth"));
+  expect(auths.join().includes("topic-0,")).toBe(false);
+});
+
+test("a login in the address stays out of what the browser gets", async () => {
+  using ntfy = pretendNtfy();
+  const url = new URL(ntfy.url);
+  url.username = "den";
+  url.password = "only-a-test";
+  await using den = runDriver(url.href, ["alerts"]);
+  expect(den.driver.address).toBe(ntfy.url.replace(/\/$/, ""));
+  await until(() => den.connection()?.state === "connected");
 });
 
 test("only the names that ntfy can have are asked about, and one that it can't have harms no other", async () => {
   using ntfy = pretendNtfy();
   await using den = runDriver(ntfy.url, ["alerts"]);
   await expect(den.driver.checkTopic("a topic/x")).rejects.toThrow(
-    /can't have a topic called/,
+    /up to 64 letters/,
   );
   expect(ntfy.asked.filter((one) => one.endsWith("/auth"))).toEqual([]);
   ntfy.forbidden.add("private");
   await expect(den.driver.checkTopic("private")).rejects.toThrow(
     /can't read private/,
   );
+  for (const name of ["app", "docs"]) {
+    await expect(den.driver.checkTopic(name)).rejects.toThrow(
+      `ntfy needs the name ${name} for itself`,
+    );
+  }
   await den.driver.checkTopic("cameras");
 });
 

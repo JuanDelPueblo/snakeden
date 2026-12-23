@@ -79,13 +79,13 @@ test("a topic that is new or was away gets older messages than the others need",
   store.accept(message("c", 2000));
   store.accept(message("d", 3000));
   // Following the rest doesn't forget the one that is away.
-  store.follow([topic], 3000, [topic, "backups"]);
+  store.follow([topic], 3000);
   store.leaveBehind("backups");
   expect(store.sinceFor([topic])).toBe("c");
   expect(store.sinceFor([topic, "backups"])).toBe("a");
   // It was followed before, so what it missed is news.
   expect(store.isOld(message("e", 2500, { topic: "backups" }))).toBe(false);
 
-  store.follow([topic], 3000);
+  store.keepOnly([topic]);
   expect(store.sinceFor([topic, "backups"])).toBe("all");
 });

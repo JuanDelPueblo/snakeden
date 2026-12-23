@@ -52,6 +52,7 @@ function den(topics: string[], database = openTestDatabase()) {
   let driver: TopicsDriver;
   return {
     driver: () => driver,
+    refused: () => driver.refused().map(({ topic }) => topic),
     events,
     updates,
     texts: () =>
@@ -96,7 +97,8 @@ describe.skipIf(!process.env.NTFY_TEST)("a real ntfy", () => {
       NTFY_AUTH_FILE: "/tmp/user.db",
       NTFY_AUTH_DEFAULT_ACCESS: "deny-all",
       NTFY_AUTH_USERS: `reader:${user}:user,writer:${user}:user`,
-      NTFY_AUTH_ACCESS: "reader:backups:ro,reader:alerts:ro,writer:*:rw",
+      NTFY_AUTH_ACCESS:
+        "reader:backups:ro,reader:alerts:ro,reader:many-*:ro,writer:*:rw",
       NTFY_AUTH_TOKENS: `reader:${readToken},writer:${writeToken}`,
     };
     const variables = Object.entries(environment).flatMap(([name, value]) => [
@@ -220,16 +222,13 @@ describe.skipIf(!process.env.NTFY_TEST)("a real ntfy", () => {
     await waitFor("the others are followed", () =>
       one.updates.some(({ connection }) => connection?.state === "connected"),
     );
-    expect(one.driver().refused()).toEqual(["private"]);
+    expect(one.refused()).toEqual(["private"]);
     one.events.length = 0;
     await send("alerts", { body: "still here" });
     await waitFor("it arrives", () => one.texts().includes("still here"));
 
     await $`docker exec ${container} ntfy access reader private read-only`.quiet();
-    await waitFor(
-      "the topic is back",
-      () => one.driver().refused().length === 0,
-    );
+    await waitFor("the topic is back", () => one.refused().length === 0);
     await waitFor("it says that it's news", async () => {
       await send("private", { body: "now" });
       await Bun.sleep(200);
@@ -244,8 +243,13 @@ describe.skipIf(!process.env.NTFY_TEST)("a real ntfy", () => {
     const one = den([]);
     await one.start();
     await one.driver().checkTopic("backups");
-    for (const name of ["secret", "docs", "two words"]) {
-      await expect(one.driver().checkTopic(name)).rejects.toThrow(name);
+    for (const [name, words] of [
+      ["secret", "can't read secret"],
+      ["docs", "needs the name docs"],
+      ["app", "needs the name app"],
+      ["two words", "up to 64 letters"],
+    ] as const) {
+      await expect(one.driver().checkTopic(name)).rejects.toThrow(words);
     }
     one.driver().follow(["backups"]);
     await waitFor("the messages from before arrive", () =>
@@ -255,6 +259,57 @@ describe.skipIf(!process.env.NTFY_TEST)("a real ntfy", () => {
     await send("backups", { body: "later" });
     await waitFor("news arrives", () => one.texts().includes("later"));
     expect(one.events.at(-1)).not.toHaveProperty("old");
+    await one.stop();
+  }, 30_000);
+
+  test("names that ntfy can't have don't silence the others", async () => {
+    const names = ["my topic", "app", "alerts", "docs", "über"];
+    const one = den(names);
+    await one.start();
+    await waitFor("the rest is followed", () =>
+      one.updates.some(({ connection }) => connection?.state === "connected"),
+    );
+    await send("alerts", { body: "through" });
+    await waitFor("it arrives", () => one.texts().includes("through"));
+    expect(one.refused().toSorted()).toEqual(
+      names.filter((name) => name !== "alerts").toSorted(),
+    );
+    await one.stop();
+  }, 30_000);
+
+  test("one refused topic among many stays below the limit of ntfy", async () => {
+    // Without a restart, the requests of the other tests would count too.
+    await $`docker stop -t 1 ${container}`.quiet();
+    await startNtfy();
+    const many = Array.from({ length: 70 }, (_, i) => `many-${i}`);
+    const one = den([...many, "private-one"]);
+    await one.start();
+    expect(one.updates.at(-1)?.connection).toMatchObject({
+      state: "connected",
+    });
+    expect(one.refused()).toEqual(["private-one"]);
+    one.driver().follow([...many, "private-one", "alerts"]);
+    await Bun.sleep(300);
+    await send("alerts", { body: "after a change" });
+    await waitFor("it arrives", () => one.texts().includes("after a change"));
+    await one.stop();
+  }, 60_000);
+
+  test("the last topic is forgotten when it's removed", async () => {
+    const one = den(["alerts"]);
+    await one.start();
+    one.driver().follow([]);
+    await Bun.sleep(1100);
+    await send("alerts", { body: "while removed" });
+    await Bun.sleep(1100);
+    one.driver().follow(["alerts"]);
+    await waitFor("it arrives", () => one.texts().includes("while removed"));
+    expect(
+      one.events.find(
+        (event) =>
+          event.kind === "message" && event.message.text === "while removed",
+      ),
+    ).toMatchObject({ old: true });
     await one.stop();
   }, 30_000);
 

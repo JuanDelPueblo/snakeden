@@ -473,6 +473,41 @@ test("a topic is added, tested, muted and removed", async ({ page }, {
   await expect(row).toBeHidden();
 });
 
+test("the keyboard keeps its place after a test message", async ({ page }) => {
+  await logIn(page, "/settings#topics");
+  const more = page.getByRole("button", { name: "More for cameras" });
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", { name: "Send test message" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Test message sent to cameras")).toBeVisible();
+  await expect(more).toBeFocused();
+});
+
+test("a topic that is left out says why, and offers no test", async ({
+  page,
+}) => {
+  const problem = "ntfy can't have a topic with this name. Remove it.";
+  await page.route("**/api/notifications/topics", (route) =>
+    route.fulfill({
+      json: {
+        ...{ isSetUp: true, address: "https://ntfy.example.com" },
+        topics: [{ name: "app", problem }],
+      },
+    }),
+  );
+  await logIn(page, "/settings#topics");
+  const card = page.getByRole("region", { name: "Messages from ntfy" });
+  await expect(card).toContainText(problem);
+  await card.getByRole("button", { name: "More for app" }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Remove topic" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: "Send test message" }),
+  ).toHaveCount(0);
+});
+
 test("where the den may only read, a test message leads to the way for apps", async ({
   page,
 }) => {

@@ -28,12 +28,12 @@ export function messagesDriver(
     follow(topics) {
       followed = topics;
     },
-    refused: () => followed.filter((topic) => topic === "private"),
+    refused: () => [],
     async checkTopic(topic) {
       await wait(400);
       if (!/^[-_A-Za-z0-9]{1,64}$/.test(topic)) {
         throw new Problem(
-          `ntfy can't have a topic called ${topic}. Use letters, numbers, - and _.`,
+          "A topic can have up to 64 letters, numbers, - and _ in its name.",
           400,
         );
       }
