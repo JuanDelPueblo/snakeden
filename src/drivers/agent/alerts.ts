@@ -43,6 +43,8 @@ export function alertsOf(
   apps?: ReportedApp[],
   own?: OwnState,
   backups?: BackupsState,
+  /** What is wrong in Git. */
+  inGit?: Found[],
 ) => Alert[] {
   let before = new Map<string, { level: Level; since: string }>();
   /** The alerts that the den shows, by key. */
@@ -82,7 +84,9 @@ export function alertsOf(
     ];
   }
 
-  return (report, pools, isCopied, apps = [], own, backups) => {
+  return (
+    ...[report, pools, isCopied, apps = [], own, backups, inGit = []]
+  ) => {
     const now = new Date();
     const levelBefore = (key: string) => before.get(key)?.level;
     const { name } = machine;
@@ -199,12 +203,16 @@ export function alertsOf(
     const sinceOf = ({ key, since }: Found) =>
       since ?? known.get(key)?.since ?? now.toISOString();
     before = new Map(
-      found.map((one) => [one.key, { level: one.level, since: sinceOf(one) }]),
+      [...found, ...inGit].map((one) => [
+        one.key,
+        { level: one.level, since: sinceOf(one) },
+      ]),
     );
     const worst = found
       .toSorted((a, b) => order[a.level] - order[b.level])
       .slice(0, mostAlerts);
-    return limited(worst).map(({ key, ...alert }) => ({
+    // At the end, and besides the limit, so that they never take the place of something else.
+    return limited([...worst, ...inGit]).map(({ key, ...alert }) => ({
       ...alert,
       id: `${source}/${key}`,
       source,

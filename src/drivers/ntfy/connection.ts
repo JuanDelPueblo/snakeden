@@ -87,12 +87,12 @@ export function ntfyDetails({
 
   async function askAccount(): Promise<Account> {
     const response = await ask("v1/account", token);
-    const answer = response.ok
-      ? ((await response.json().catch(() => ({}))) as {
-          username?: unknown;
-          tokens?: { token?: unknown; expires?: unknown }[];
-        })
-      : {};
+    // What it said before is still right, also when the token has ended.
+    if (!response.ok) throw words.refusal(response.status);
+    const answer = (await response.json().catch(() => ({}))) as {
+      username?: unknown;
+      tokens?: { token?: unknown; expires?: unknown }[];
+    };
     const own = Array.isArray(answer.tokens)
       ? answer.tokens.find((one) => one?.token === token)
       : undefined;

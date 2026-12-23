@@ -150,7 +150,7 @@ push() {
   own_git
   git -C "$pc" add -A
   git -C "$pc" -c user.name=Owner -c user.email=owner@example.com commit -q -m "$1"
-  MAY_CHANGE_WORKFLOWS=yes git -C "$pc" push -q origin HEAD:main
+  git -C "$pc" push -q origin HEAD:main
 }
 write_repo() {
   say "The owner writes the config repo and encrypts the secrets, as the guide says"

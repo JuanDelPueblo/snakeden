@@ -405,7 +405,7 @@ for round in $(seq "${ROUNDS:-2}"); do
   say "ROUND $round, $way, $FIRMWARE"
   expected=('first note' 'a note with ünïcödé')
   version=1; read_token=pretend-read-token; rm -f "$world/ended-tokens"; own_git
-  MAY_CHANGE_WORKFLOWS=yes git -C "$pc" push -q --force origin "$first_commit:main"; git -C "$pc" reset -q --hard "$first_commit"
+  git -C "$pc" push -q --force origin "$first_commit:main"; git -C "$pc" reset -q --hard "$first_commit"
   sudo rm -rf "$world/backups/cloud"
   only_first_release; publish_films v1.0.0 1
   old_server; choose_release; save_data

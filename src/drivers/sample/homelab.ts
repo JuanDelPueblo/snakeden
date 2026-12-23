@@ -311,6 +311,7 @@ function machines(): Machine[] {
       name: "Home server",
       online: true,
       capabilities: ["apps", "storage", "vms"],
+      tellsLoad: true,
       canChange: true,
       startedAt: ago(41 * day),
       ups: sampleUps(),
@@ -324,6 +325,7 @@ function machines(): Machine[] {
       name: "Cloud server",
       online: true,
       capabilities: ["apps"],
+      tellsLoad: true,
       startedAt: ago(9 * day),
     },
     {
@@ -333,6 +335,7 @@ function machines(): Machine[] {
       offlineSince: ago(26 * hour),
       canSetUpAgain: true,
       capabilities: ["apps"],
+      tellsLoad: true,
       startedAt: ago(12 * day),
     },
     {
@@ -340,6 +343,7 @@ function machines(): Machine[] {
       name: "Backup server",
       online: true,
       capabilities: ["apps"],
+      tellsLoad: true,
       startedAt: ago(63 * day),
     },
     {
@@ -347,6 +351,7 @@ function machines(): Machine[] {
       name: "Garage server",
       online: true,
       capabilities: ["apps"],
+      tellsLoad: true,
       startedAt: ago(18 * day),
     },
   ];

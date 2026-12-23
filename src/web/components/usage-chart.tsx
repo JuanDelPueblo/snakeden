@@ -12,14 +12,15 @@ export function UsageChart({
   past: (number | null)[];
   /** The highest moment, which can be over in less than a minute. */
   highest: number;
-  now: number;
+  /** Undefined while it's on its way. */
+  now: number | undefined;
 }) {
-  const known = past.filter((one) => one !== null);
+  const known = [...past, now ?? null].filter((one) => one !== null);
   const minutes = past.length;
   const x = (at: number) => (at / Math.max(1, minutes)) * 100;
   const y = (value: number) => 100 - value * 100;
-  const lines = connected([...past, now]);
-  const [least, most] = [Math.min(...known, now), Math.max(highest, now)];
+  const lines = connected([...past, now ?? null]);
+  const [least, most] = [Math.min(...known), Math.max(highest, now ?? 0)];
   const span =
     minutes >= 60
       ? "hour"
@@ -33,7 +34,7 @@ export function UsageChart({
         : `${minutes} min ago`;
   return (
     <div className="mt-2">
-      {minutes > 0 && (
+      {known.length > 1 && (
         <p className="sr-only">
           {`In the last ${span}: between ${formatPercent(least)} and ${formatPercent(most)}`}
         </p>
@@ -84,10 +85,12 @@ export function UsageChart({
               );
             })}
           </svg>
-          <span
-            className="absolute -right-1 size-2 -translate-y-1/2 rounded-full bg-chart ring-2 ring-card forced-colors:bg-[CanvasText]"
-            style={{ top: `${y(now)}%` }}
-          />
+          {now !== undefined && (
+            <span
+              className="absolute -right-1 size-2 -translate-y-1/2 rounded-full bg-chart ring-2 ring-card forced-colors:bg-[CanvasText]"
+              style={{ top: `${y(now)}%` }}
+            />
+          )}
         </div>
         <span className="flex flex-col justify-between text-xs leading-none">
           <span>100%</span>

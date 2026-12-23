@@ -15,7 +15,14 @@ const app = (id: string, diff: string): AppReport => ({
   ...{ state: "running", services: [], files: [], snapshots: [] },
   deployed: { commit, folder: commit, at },
   changes: {
-    ...{ id: "c", commit, folder: commit, images: [], problems: [] },
+    ...{
+      id: "c",
+      commit,
+      folder: commit,
+      images: [],
+      problems: [],
+      mistakes: [],
+    },
     files: [{ path: "compose.yaml", kind: "changed", diff }],
   },
   history: [
@@ -58,5 +65,22 @@ test("an app that says something strange doesn't cost the others", () => {
     { id: "strange", problem: expect.any(String) },
     { id: "wiki" },
   ]);
+  log.mockRestore();
+});
+
+test("whatever is in a file, its mistakes and automations never cost the report", () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const good = { file: "home/wiki/compose.yaml", text: "Wrong.", line: 3 };
+  const state = fitApps({
+    ...{ now: at, files: new Map(), apps: [app("wiki", "")] },
+    mistakes: [good, { file: "a\uD800", text: "Odd" }, { ...good, line: 0.5 }],
+    nextRuns: [
+      { app: "wiki", job: "clean", at },
+      { app: "wiki", job: "x".repeat(500), at },
+    ],
+  });
+  expect(state.mistakes).toEqual([good]);
+  expect(state.nextRuns).toHaveLength(1);
+  expect(() => parseAgentMessage({ type: "apps", apps: state })).not.toThrow();
   log.mockRestore();
 });

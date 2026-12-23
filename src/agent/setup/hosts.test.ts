@@ -37,7 +37,6 @@ const world = serveHosts(
     tokens: {
       write: allRights,
       reader: { contents: "read" },
-      "no-workflows": { ...allRights, workflows: false },
       classic: { login: "Someone", scopes: "repo, read:packages" },
       other: { login: "Someone" },
     },
@@ -139,13 +138,22 @@ test("a push by somebody else at the same moment isn't lost, and the token is in
   expect(left).toEqual([]);
 });
 
+/** The owner does that without a token of SnakeDen. */
+async function addWorkflow(path: string): Promise<void> {
+  const copy = join(root, "copy");
+  rmSync(copy, { recursive: true, force: true });
+  await $`git clone -q ${bare} ${copy}`.quiet();
+  await Bun.write(join(copy, path), "on: {}\n");
+  await $`git add . && git -c user.name=Test -c user.email=test@example.com commit -qm "Add a workflow" && git push -q origin main`
+    .cwd(copy)
+    .quiet();
+}
+
 test("a den changes files through the API with a token that has only Contents", async () => {
-  await changeRepo(
-    repoWith("write"),
-    async () => ({ ...(await add()), ".github/workflows/x.yaml": "on: {}\n" }),
-    "Start",
-  );
-  const den = connect(hosts.api, "someone/config", "no-workflows");
+  await changeRepo(repoWith("write"), add, "Start");
+  const path = ".github/workflows/x.yaml";
+  await addWorkflow(path);
+  const den = connect(hosts.api, "someone/config", "write");
   const { sha } = await den.content("a/x.yaml", "main");
   const change = { message: "One", branch: "main", sha, text: "x: 2\n" };
   const first = await den.save("a/x.yaml", change);
@@ -169,7 +177,6 @@ test("a den changes files through the API with a token that has only Contents", 
     status: 422,
   });
 
-  const path = ".github/workflows/x.yaml";
   const other = await den.commit(second, [{ path, text: "" }], "Three");
   await expect(den.moveBranch("main", other)).rejects.toMatchObject({
     status: 403,
@@ -182,16 +189,6 @@ test("a den changes files through the API with a token that has only Contents", 
   await expect(den.get("/pulls")).rejects.toMatchObject({ status: 403 });
 });
 
-test("a tag can be deleted without the right to change workflows", async () => {
-  await changeRepo(repoWith("write"), add, "Start");
-  const owner = join(root, "owner");
-  await $`git clone --quiet ${bare} ${owner}`.quiet();
-  await $`git -C ${owner} push --quiet origin HEAD:refs/tags/v1`.quiet();
-  await $`git -C ${owner} push --quiet origin :refs/tags/v1`.quiet();
-  expect(await $`git -C ${bare} tag`.text()).toBe("");
-  rmSync(owner, { recursive: true });
-});
-
 test("a token that has ended opens nothing anymore", async () => {
   await changeRepo(repoWith("write"), add, "Start");
   ended.add("reader");
@@ -202,13 +199,18 @@ test("a token that has ended opens nothing anymore", async () => {
   expect(await problemWithReadToken(repoWith("reader"))).toBeUndefined();
 });
 
-test("GitHub's refusal of a workflow is explained", async () => {
-  const workflow = async () => ({
-    ".github/workflows/checks.yaml": "on: {}\n",
-  });
+test("a workflow that is there already stays, and doesn't stand in the way", async () => {
+  const path = ".github/workflows/checks.yaml";
+  await addWorkflow(path);
+  const more = async () => ({ "attic/more.txt": "more\n" });
+  await changeRepo(repoWith("write"), more, "Add");
+  expect(await show("attic/more.txt")).toBe("more\n");
+  expect(await show(path)).toBe("on: {}\n");
+  // The token has no right to change it.
+  const changed = async () => ({ [path]: "on: push\n" });
   await expect(
-    changeRepo(repoWith("no-workflows"), workflow, "Add"),
-  ).rejects.toThrow("lacks the permission Workflows");
+    changeRepo(repoWith("write"), changed, "Change"),
+  ).rejects.toThrow();
 });
 
 test("another branch than main, and a repository for something else", async () => {

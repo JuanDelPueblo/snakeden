@@ -61,7 +61,7 @@ networks: { proxy: { external: true }, den: { external: true } }
   );
   const next = (await make(files)) as Record<string, string>;
   expect(Object.keys(next).sort()).toEqual([
-    ...[".github/workflows/checks.yaml", ".sops.yaml"],
+    ".sops.yaml",
     ...["app.toml", "compose.yaml", "secrets.env", "traefik.yaml"].map(
       (name) => `attic/snakeden/${name}`,
     ),

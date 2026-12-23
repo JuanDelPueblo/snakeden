@@ -11,16 +11,12 @@ import {
 export type Rights = {
   login?: string;
   contents?: "read" | "write";
-  workflows?: boolean;
   /** Only classic tokens have them, for example "read:packages". */
   scopes?: string;
   /** Those that it's for, as "owner/name". Missing when it's for all of them. */
   repos?: string[];
 };
-export const allRights: Rights = {
-  contents: "write",
-  workflows: true,
-};
+export const allRights: Rights = { contents: "write" };
 
 type Handler = (request: Request, path: string) => Promise<Response>;
 
@@ -64,7 +60,7 @@ export function pretendGithub(options: {
         $`git -C ${gitFolder} update-ref refs/heads/main ${commit}`.quiet(),
     });
     return await answer(request, decodeURIComponent(rest), {
-      mayChangeWorkflows: rights.workflows === true,
+      mayChangeWorkflows: false,
     });
   }
 
@@ -75,7 +71,7 @@ export function pretendGithub(options: {
       .toString()
       .split(":");
     const rights = rightsOf(token) ?? {};
-    const { contents, workflows } = rights;
+    const { contents } = rights;
     // The addresses of projects have no ".git" at the end.
     const [, name = "", rest = ""] =
       /^\/([^/]+\/[^/]+?)(?:\.git)?(\/.*)?$/.exec(path) ?? [];
@@ -96,20 +92,19 @@ export function pretendGithub(options: {
     }
     return await gitOverHttp(request, folder, `/${name}.git${rest}`, {
       REMOTE_USER: "setup",
-      MAY_CHANGE_WORKFLOWS: workflows ? "yes" : "",
     });
   }
   return { git, api };
 }
 
-/** GitHub looks at this too before it takes a push. */
+/**
+ * GitHub looks at this too before it takes a push. No token here has the permission Workflows, so a push
+ * with one may only leave them as they are. The tests themselves push without a token.
+ */
 const hook = `#!/bin/sh
-[ "$MAY_CHANGE_WORKFLOWS" ] && exit 0
+[ "$REMOTE_USER" ] || exit 0
 while read -r old new ref; do
-  # Somebody deletes a branch or a tag.
-  [ "$new" != 0000000000000000000000000000000000000000 ] || continue
-  # The first commit has none before it, which Git knows as an empty tree.
-  git cat-file -e "$old" 2> /dev/null || old=4b825dc642cb6eb9a060e54bf8d69288fbee4904
+  case $old in *[!0]*) ;; *) old=$(git hash-object -t tree /dev/null) ;; esac
   if ! git diff --quiet "$old" "$new" -- .github/workflows; then
     echo 'refusing to allow a Personal Access Token to create or update workflow without \`workflow\` scope' >&2
     exit 1

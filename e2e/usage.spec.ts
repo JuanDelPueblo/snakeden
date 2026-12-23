@@ -1,5 +1,5 @@
 import { expect, logIn, speakForDen, test } from "./app.ts";
-import type { DenState, Machine } from "../src/core/types.ts";
+import type { App, DenState, Machine, Vm } from "../src/core/types.ts";
 
 const GB = 1e9;
 const machine: Machine = {
@@ -172,4 +172,43 @@ test("the name of a part and its amount stay in one line", async ({ page }) => {
       expect({ lines, isCut }).toEqual({ lines: 1, isCut: false });
     }
   }
+});
+
+test("nothing moves when the first numbers of a machine arrive", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/");
+  const app: App = {
+    ...{ id: "shed/wiki", machineId: "shed", name: "Wiki", state: "running" },
+    ...{ services: [], links: [], updateAvailable: false, actions: [] },
+  };
+  const vm: Vm = {
+    ...{ id: "shed/dev", machineId: "shed", name: "dev", state: "running" },
+    ...{ cpus: 1, memoryBytes: 2 ** 30, startsWithMachine: true, actions: [] },
+  };
+  const early = {
+    ...{ ...state, loads: [], pastLoads: [], apps: [app], vms: [vm] },
+    machines: [{ ...machine, tellsLoad: true as const }],
+  };
+  const { loads, pastLoads } = state;
+  for (const name of ["Machines", "In use"]) {
+    await say("/api/events", "state", early);
+    if (name === "In use") {
+      await page.getByRole("link", { name: "Shed" }).first().click();
+    }
+    const card = page.getByRole("region", { name, exact: true });
+    await expect(card.getByText("Processor")).toBeVisible();
+    await expect(card.getByText("not known yet").first()).toBeAttached();
+    const before = await card.boundingBox();
+    await say("/api/events", "state", { loads, pastLoads });
+    await expect(card.getByText("50%").first()).toBeVisible();
+    await expect(card.getByText("not known yet")).toHaveCount(0);
+    expect(await card.boundingBox()).toEqual(before);
+  }
+  // An old agent never says it, so nobody waits for that.
+  await say("/api/events", "state", { ...early, machines: [machine] });
+  const card = page.getByRole("region", { name: "In use" });
+  await expect(card.getByText("System disk")).toBeVisible();
+  await expect(card.getByText("Processor")).toHaveCount(0);
 });
