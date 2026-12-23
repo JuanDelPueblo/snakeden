@@ -46,6 +46,9 @@ beforeEach(() => {
     bookmarks: [],
     vms: [],
     pools: [],
+    shares: [],
+    snapshots: [],
+    backups: [],
     alerts: [],
     automations: [],
     configSources: [],
@@ -294,6 +297,7 @@ test("only changes that took long or failed unseen are news, and only once", () 
     operation("fails-at-once", "failed", 2),
     operation("fails-late", "failed", 90),
     operation("cut-off", "interrupted", 5),
+    operation("not-wanted", "stopped", 200),
     lastWeek,
   ];
   pass(20);

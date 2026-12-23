@@ -110,7 +110,7 @@ test("a new machine becomes what its file says, and then nothing differs", async
     "Add the group family",
     "Add the group media",
     "Add the user sam",
-    "Take snapshots of tank/photos",
+    "Keep earlier states of tank/photos",
     "Let sam open shares",
     "Change the shares for computers",
     "Turn on file sharing for computers",
@@ -200,9 +200,10 @@ test(
           else machine.goBackAlone();
 
           const next = machine.settings();
-          expect([place, last, (await next.recover()).failed]).toEqual([
-            ...[place, last, []],
-          ]);
+          const { failed } = await next.recover();
+          // Only a person tries the network again, so somebody has to hear about it.
+          const lost = failed.filter(({ topic }) => topic !== "network");
+          expect([place, last, lost]).toEqual([place, last, []]);
           const { id: rest, problems } = await next.look();
           expect([place, problems]).toEqual([place, []]);
           nothingFailed(await next.apply(rest));
@@ -228,10 +229,12 @@ test("a pool that is missing turns its shares off, and they come back with it", 
   expect((await settings.look()).problems.map(({ text }) => text)).toEqual([
     "The pool tank is missing. Check that its disks are connected.",
     "The share Photos is off. The pool tank isn't open.",
-    "The export of /mnt/tank/projects is off. The pool tank isn't open.",
+    "Sharing /mnt/tank/projects over NFS is off. The pool tank isn't open.",
     "The VM dev can't start. The pool tank isn't open.",
   ]);
-  expect((await settings.state()).shares).toEqual([
+  const { missingPools, shares } = await settings.state();
+  expect(missingPools).toEqual(["tank"]);
+  expect(shares).toMatchObject([
     {
       name: "Photos",
       path: "/mnt/tank/photos",
@@ -372,7 +375,7 @@ test("what goes away from the file is turned off, and nothing is deleted", async
   machine.toml = "";
   const { id, changes } = await settings.look();
   expect(changes.map(({ title }) => title)).toEqual([
-    "Take no more snapshots of tank/photos",
+    "Keep no new states of tank/photos",
     "Take the shares away from sam",
     "Change the shares for computers",
     "Turn off file sharing for computers",

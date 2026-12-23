@@ -95,6 +95,7 @@ export function siteOf({
   repo,
   pools,
   others,
+  isKeyMissing,
 }: Surroundings): InstallSite {
   const { machines } = readRepo(repo);
   const own = machines.find(({ id }) => id === machine.id);
@@ -108,7 +109,11 @@ export function siteOf({
   );
   return {
     ...(!own && {
-      problem: `Git has no folder for ${machine.name} yet. Add an empty file ${machine.id}/${machineFile} to the repository first.`,
+      problem: `Git has no folder for ${machine.name} yet. ${
+        isKeyMissing
+          ? `Open the page of ${machine.name} and save its key in Git, which adds the folder too.`
+          : `Add an empty file ${machine.id}/${machineFile} to the repository first.`
+      }`,
     }),
     ...(own &&
       !own.apps.some(isTraefik) && {

@@ -365,6 +365,7 @@ export async function fakeGithub(
     );
   }
 
+  /** "Create a tree", "Create a commit" and "Update a reference" */
   async function answer(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.headers.get("authorization") !== `Bearer ${token}`) {

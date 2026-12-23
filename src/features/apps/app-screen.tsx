@@ -35,6 +35,7 @@ import {
   useAppChange,
   usesSettings,
 } from "./actions.ts";
+import { BackupsCard } from "./backups-card.tsx";
 import { EarlierCard } from "./earlier-card.tsx";
 import { readImage, serviceRows, updateLabel } from "./describe.ts";
 import { FirstStep } from "./install/first-step.tsx";
@@ -173,6 +174,7 @@ function AppPage({ app }: { app: App }) {
             <RecentChanges kind="app" id={app.id} />
             {/* Nothing can be changed on a machine that is off. */}
             {!isOffline && <EarlierCard app={app} />}
+            <BackupsCard app={app} />
             {!isOffline && (
               <RemoveCard app={app} machine={machine?.name ?? app.machineId} />
             )}

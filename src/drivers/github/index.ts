@@ -490,9 +490,9 @@ export function githubDriver(
 
     readFiles: (files) => settings.read(files),
 
-    async changeFile(file, change, message) {
+    async changeFiles(files, message) {
       try {
-        await settings.changeFile(file, change, message);
+        await settings.changeFiles(files, message);
       } catch (error) {
         throw requestProblem(error, repo);
       }

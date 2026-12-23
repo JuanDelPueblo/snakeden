@@ -6,7 +6,7 @@ import {
   Problem,
 } from "../../core/drivers.ts";
 import { type Client, RequestError, requestProblem } from "./api.ts";
-import { refusedChange } from "./settings.ts";
+import { refuseByRule } from "./settings.ts";
 
 /** What machines install. */
 const branch = "main";
@@ -25,15 +25,8 @@ export function configFolders(client: Client, repo: string, pause: number) {
   /** Texts by their id, which always means the same text. */
   const known = new Map<string, string>();
 
-  async function readHead(): Promise<{
-    commit: string;
-    tree: string;
-    files: Entry[];
-  }> {
-    const ref = await client.get<{ object: { sha: string } }>(
-      `/git/ref/heads/${branch}`,
-    );
-    const commit = ref.object.sha;
+  async function readHead(): Promise<{ commit: string; files: Entry[] }> {
+    const commit = await client.head(branch);
     const { tree } = await client.get<{ tree: { sha: string } }>(
       `/git/commits/${commit}`,
     );
@@ -44,7 +37,7 @@ export function configFolders(client: Client, repo: string, pause: number) {
       throw new Problem(`${repo} has too many files to look through.`, 409);
     }
     const files = entries.filter(({ type }) => type === "blob");
-    return { commit, tree: tree.sha, files };
+    return { commit, files };
   }
 
   async function readText(sha: string): Promise<string> {
@@ -75,20 +68,8 @@ export function configFolders(client: Client, repo: string, pause: number) {
         const head = await readHead();
         const changes = change(head.files);
         if (!changes || changes.length === 0) return;
-        const tree = await client.post<{ sha: string }>("/git/trees", {
-          base_tree: head.tree,
-          tree: changes.map(({ path, text }) => ({
-            ...{ path, mode: "100644", type: "blob" },
-            // Without an id, GitHub takes the file out.
-            ...(text === null ? { sha: null } : { content: text }),
-          })),
-        });
-        const next = await client.post<{ sha: string }>("/git/commits", {
-          ...{ message, tree: tree.sha, parents: [head.commit] },
-        });
-        await client.patch(`/git/refs/heads/${branch}`, {
-          ...{ sha: next.sha, force: false },
-        });
+        const next = await client.commit(head.commit, changes, message);
+        await client.moveBranch(branch, next);
         return;
       } catch (error) {
         if (!(error instanceof RequestError)) throw error;
@@ -99,8 +80,7 @@ export function configFolders(client: Client, repo: string, pause: number) {
           if (tries < 3) continue;
           throw requestProblem(error, repo);
         }
-        const refused = refusedChange(error, branch);
-        if (refused) throw refused;
+        refuseByRule(error, branch);
         // Somebody else has pushed at the same moment, so this has to build on that.
         const isBehind = error.status === 409 || error.status === 422;
         if (!isBehind || tries === 5) throw requestProblem(error, repo);

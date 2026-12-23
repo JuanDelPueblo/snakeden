@@ -6,6 +6,7 @@ import {
   type NewVersion,
   Problem,
   type Progress,
+  type VmsDriver,
 } from "../../core/drivers.ts";
 import { secretsFile } from "../../config/app.ts";
 import type {
@@ -13,7 +14,7 @@ import type {
   AppsState,
   ReportedApp,
 } from "../../agent/protocol.ts";
-import { copiedAdvice, copiedProblem } from "./alerts.ts";
+import { requireSingle } from "./alerts.ts";
 import {
   appIdOf,
   changeOf,
@@ -24,10 +25,47 @@ import {
   sourceIdOf,
 } from "./apps.ts";
 import type { Link } from "./link.ts";
-import type { Pace } from "./pace.ts";
+import { vmIdOf } from "./own.ts";
+import { longestMs, type Pace } from "./pace.ts";
+
+const verbs = { add: "Adding", change: "Changing", remove: "Removing" };
 
 type Changes = NonNullable<ReportedApp["changes"]>;
 type Actions = Omit<AppsDriver, "id" | "name" | "run">;
+
+/** What the den does with the VMs of one machine. */
+export const agentVms = (
+  link: Link,
+  pace: Pace,
+): Pick<VmsDriver, "changeVm"> => ({
+  async changeVm(vmId, action, progress) {
+    requireSingle(link);
+    const vm = link.own?.vms.find(
+      ({ name }) => vmId === vmIdOf(link.id, { name }),
+    );
+    if (!vm) throw new Problem("This VM doesn't exist anymore.", 404);
+    let last = action === "start" ? "Starting" : "Shutting down";
+    progress.step(last);
+    const id = randomUUID();
+    progress.continues?.(id);
+    await link.request(
+      { kind: "control-vm", vm: vm.name, action },
+      {
+        onStep(title) {
+          // The page names the VM already.
+          const step = title.replace(` ${vm.name}`, "");
+          if (step === last) return;
+          last = step;
+          progress.step(step);
+        },
+        limitMs: pace.changeMs,
+        late: `${link.name} still hasn't finished. Check the VM.`,
+        awayMs: pace.awayMs,
+      },
+      id,
+    ).done;
+  },
+});
 
 /** What the den does with the apps of one machine, through its agent. */
 export function agentApps(link: Link, place: Place, pace: Pace): Actions {
@@ -45,13 +83,6 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
     const app = findIn(state(), appId);
     if (!app) throw new Problem("This app doesn't exist anymore.", 404);
     return app;
-  }
-
-  /** Two machines with one key answer in turns, so nobody knows which one a change would reach. */
-  function requireSingle(): void {
-    if (link.isCopied) {
-      throw new Problem(`${copiedProblem(machine)} ${copiedAdvice}`, 409);
-    }
   }
 
   const quick = (late: string) => ({
@@ -90,7 +121,7 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
     request: AppRequest,
     progress: Progress,
   ): Promise<void> {
-    requireSingle();
+    requireSingle(link);
     const id = randomUUID();
     // The next den finds the result under this id, whatever happens to this one.
     progress.continues?.(id);
@@ -178,7 +209,7 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
     version: NewVersion,
     progress: Progress,
   ): Promise<void> {
-    requireSingle();
+    requireSingle(link);
     await check();
     const before = find(appId);
     const own = new Set(
@@ -277,6 +308,33 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
     );
   }
 
+  /** Makes the machine what its machine.toml says, one step for each change. */
+  async function applyToMachine(
+    seen: string,
+    progress: Progress,
+    /** Whether changes of apps follow. */
+    isPart: boolean,
+  ): Promise<void> {
+    requireSingle(link);
+    const id = randomUUID();
+    progress.continues?.(id, isPart);
+    let last: string | undefined;
+    await link.request(
+      { kind: "apply-machine", seen },
+      {
+        onStep(title) {
+          if (title === last) return;
+          last = title;
+          progress.step(title);
+        },
+        limitMs: pace.changeMs,
+        late: `${machine} still hasn't finished. Check the machine.`,
+        awayMs: pace.awayMs,
+      },
+      id,
+    ).done;
+  }
+
   /** Installs what Git has now, as the person has seen it. */
   async function installChanges(
     app: ReportedApp,
@@ -307,7 +365,8 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
     async resumeChange(appId, job, progress, version) {
       const app = link.apps && findIn(link.apps, appId);
       try {
-        await link.follow(job, following(app, progress)).done;
+        const options = { ...following(app, progress), limitMs: longestMs };
+        await link.follow(job, options).done;
       } catch (error) {
         throw version ? await settle(appId, error, version) : error;
       }
@@ -337,7 +396,7 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
     },
 
     async installApp(appId, contents, progress) {
-      requireSingle();
+      requireSingle(link);
       progress.step("Waiting until the machine sees the app");
       const wanted = Object.entries(contents);
       const end = performance.now() + pace.arrivalMs;
@@ -374,11 +433,12 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
       };
       const { commit } = state();
       if (!commit) throw link.silent();
-      const text = await link.seal(
+      const { text } = await link.ask(
         {
           ...{ kind: "seal-secrets", app: app.id },
           ...{ commit: commit.id, values },
         },
+        "sealed",
         quick(`${machine} hasn't encrypted the secrets. Try again.`),
       );
       return {
@@ -404,10 +464,19 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
       if (sourceId !== sourceIdOf(place)) {
         throw new Problem("This config doesn't exist anymore.", 404);
       }
+      const agreed = link.own?.look?.id;
       progress.step("Looking for newer changes");
       await check();
       const { apps, commit: now } = state();
       if (now?.id !== commit) throw newerChanges();
+      const look = link.own?.look;
+      // The machine can also have changed without Git, for example because a pool is gone.
+      if (look && look.changes.length > 0 && look.id !== agreed) {
+        throw new Problem(
+          `Something else differs on ${machine} by now. Look at the changes and apply them again.`,
+          409,
+        );
+      }
       // The den itself comes last, because its own update ends it.
       const changing = apps
         .flatMap((app) => {
@@ -416,9 +485,19 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
         })
         .sort((a, b) => Number(isDen(a.app)) - Number(isDen(b.app)));
       const problems: string[] = [];
+      // First, because apps can need what it brings, such as a pool.
+      if (look && look.changes.length > 0) {
+        progress.step(`Changing ${machine}`);
+        try {
+          await applyToMachine(look.id, progress, changing.length > 0);
+        } catch (error) {
+          if (!(error instanceof Problem) || !link.isReady) throw error;
+          problems.push(error.message);
+          progress.fail?.();
+        }
+      }
       for (const { app, change } of changing) {
-        const verb = { add: "Adding", change: "Changing", remove: "Removing" };
-        const step = `${verb[change.kind]} ${app.about.name}`;
+        const step = `${verbs[change.kind]} ${app.about.name}`;
         const endsDen = place.hasDen && isDen(app);
         if (endsDen && problems.length > 0) {
           // The next den would only know about its own change.
@@ -427,9 +506,11 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
         }
         progress.step(step, endsDen ? { restartsDen: true } : undefined);
         // One line for each app is enough here. The page of the app has the rest.
+        const isPart =
+          problems.length > 0 || app !== changing.at(-1)?.app || undefined;
         const quiet: Progress = {
           step() {},
-          ...(endsDen && { continues: progress.continues }),
+          continues: (job) => progress.continues?.(job, isPart),
         };
         try {
           if (app.changes) await deploy(app, app.changes, quiet);

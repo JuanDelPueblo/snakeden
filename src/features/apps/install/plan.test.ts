@@ -137,6 +137,9 @@ test("the site says what is there already", () => {
   expect(siteOf({ ...empty, repo: new Map() }).problem).toContain(
     "Add an empty file home/machine.toml",
   );
+  expect(
+    siteOf({ ...empty, repo: new Map(), isKeyMissing: true }).problem,
+  ).toContain("save its key in Git, which adds the folder too");
 });
 
 test("nothing that somebody types leads out of the folder of the app", () => {

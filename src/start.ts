@@ -12,13 +12,14 @@ import { appsApi } from "./features/apps/api.ts";
 import { updateByItself } from "./features/apps/automatic.ts";
 import { installApi } from "./features/apps/install/api.ts";
 import { settingsApi } from "./features/apps/settings-api.ts";
-import { resumeAppChanges } from "./features/apps/update-app.ts";
+import { resumeChanges } from "./features/apps/update-app.ts";
 import { automationsApi } from "./features/automations/api.ts";
 import { configApi } from "./features/config/api.ts";
 import { machinesApi } from "./features/machines/api.ts";
 import { notificationsApi } from "./features/notifications/api.ts";
 import { Notifications } from "./features/notifications/notifications.ts";
 import { profileApi } from "./features/profile/api.ts";
+import { backupsApi } from "./features/backups/api.ts";
 import { vmsApi } from "./features/vms/api.ts";
 
 const hour = 60 * 60 * 1000;
@@ -61,7 +62,7 @@ export function start(
   const den = startDen({ ...systems, database }, stopping.signal);
   notifications.start(den, topics, stopping.signal);
   care.start(den, stopping.signal);
-  resumeAppChanges(den);
+  resumeChanges(den);
   den.operations.interruptRest();
   updateByItself(den, stopping.signal, forTests.updates);
   const features = [
@@ -69,6 +70,7 @@ export function start(
     settingsApi,
     installApi(describeImage),
     vmsApi,
+    backupsApi,
     automationsApi,
     configApi,
     activityApi,

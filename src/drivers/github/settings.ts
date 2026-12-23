@@ -20,28 +20,6 @@ const secretFound = /secret detected|push protection/i;
 const rules =
   /protected branch|rule violation|pull request|approving review|status check|signed commit|not permitted to push|not authorized to push/i;
 
-/** What GitHub has against a change, whatever its files are. */
-export function refusedChange(
-  error: RequestError,
-  branch: string,
-): Problem | undefined {
-  if (secretFound.test(error.message)) {
-    return new Problem(
-      "GitHub found a password or key in the new settings and refused them. Keep it in the secrets of the app and write only its name here, such as ${NAME}.",
-      409,
-      { cause: error },
-    );
-  }
-  if (rules.test(error.message)) {
-    return new Problem(
-      `The rules of the repository don't let SnakeDen change the branch ${branch}. Allow it on GitHub for the owner of the token, or change the file there.`,
-      409,
-      { cause: error },
-    );
-  }
-  return undefined;
-}
-
 /** Changes files in one repository, and remembers what an app may not run with yet. */
 export function settingsFiles(
   client: Client,
@@ -54,18 +32,25 @@ export function settingsFiles(
   /** Which commits have which settings, because the same question comes every few seconds. */
   const known = new Set<string>();
 
-  async function read(file: string, canBeNew = false): Promise<FileInGit> {
+  async function read(
+    file: string,
+    canBeNew = false,
+    /** Another commit than the newest one of the branch. */
+    commit?: string,
+  ): Promise<FileInGit> {
     const { path, branch } = placeOf(file);
-    const answer = await client.content(path, branch).catch((error) => {
-      if (error instanceof RequestError && error.status === 404) {
-        if (canBeNew) return undefined;
-        throw new Problem(
-          `Git has no file ${path} on the branch ${branch}, or the GitHub token can't see it.`,
-          404,
-        );
-      }
-      throw error;
-    });
+    const answer = await client
+      .content(path, commit ?? branch)
+      .catch((error) => {
+        if (error instanceof RequestError && error.status === 404) {
+          if (canBeNew) return undefined;
+          throw new Problem(
+            `Git has no file ${path} on the branch ${branch}, or the GitHub token can't see it.`,
+            404,
+          );
+        }
+        throw error;
+      });
     if (!answer) return { file, version: "", text: "" };
     const bytes = Buffer.from(answer.content ?? "", "base64");
     if (answer.encoding !== "base64" || bytes.length > mostBytes) {
@@ -145,8 +130,7 @@ export function settingsFiles(
         if (error.isRateLimit || ![403, 409, 422].includes(error.status!)) {
           throw error;
         }
-        const refused = refusedChange(error, branch);
-        if (refused) throw refused;
+        refuseByRule(error, branch);
         if ((await read(file, seen === "")).version !== seen) {
           throw changedInGit();
         }
@@ -269,15 +253,46 @@ export function settingsFiles(
 
     check,
 
-    async changeFile(
-      file: string,
-      change: (text: string) => string,
+    /** Changes files of one branch in one commit, so that nobody ever sees only a part of it. */
+    async changeFiles(
+      files: { file: string; change: (text: string) => string }[],
       message: string,
     ): Promise<void> {
-      const { version, text } = await read(file, true);
-      const next = change(text);
-      if (next === text) return;
-      await saveFile({ file, seen: version, text: next }, message);
+      const { branch } = placeOf(files[0]!.file);
+      for (let tries = 1; ; tries++) {
+        const onto = await client.head(branch);
+        const changed: { path: string; text: string }[] = [];
+        for (const { file, change } of files) {
+          const { text, version } = await read(file, true, onto);
+          const next = change(text);
+          if (next === text && version) continue;
+          changed.push({ path: placeOf(file).path, text: next });
+        }
+        if (changed.length === 0) return;
+        try {
+          const commit = await client.commit(onto, changed, message);
+          await client.moveBranch(branch, commit).catch(async (error) => {
+            if (!(error instanceof RequestError) || !error.isLost) throw error;
+            // Only the branch itself can tell whether it has moved.
+            await sleep(pause);
+            if ((await client.head(branch)) !== commit) throw error;
+          });
+          return;
+        } catch (error) {
+          if (!(error instanceof RequestError) || error.isRateLimit) {
+            throw error;
+          }
+          if ([403, 409, 422].includes(error.status ?? 0)) {
+            refuseByRule(error, branch);
+          }
+          // Somebody else has pushed at the same moment.
+          const hasMoved =
+            [409, 422].includes(error.status ?? 0) &&
+            (await client.head(branch)) !== onto;
+          if (!hasMoved || tries === 5) throw error;
+          await sleep(pause);
+        }
+      }
     },
 
     /** Puts the images from before an update back, in each file that has them. */
@@ -374,6 +389,24 @@ export function settingsFiles(
       return (await compare(own, commit)) === "behind";
     },
   };
+}
+
+/** Throws when it's a rule of the repository that has refused this. */
+export function refuseByRule(error: RequestError, branch: string): void {
+  if (secretFound.test(error.message)) {
+    throw new Problem(
+      "GitHub found a password or key in the new settings and refused them. Keep it in the secrets of the app and write only its name here, such as ${NAME}.",
+      409,
+      { cause: error },
+    );
+  }
+  if (rules.test(error.message)) {
+    throw new Problem(
+      `The rules of the repository don't let SnakeDen change the branch ${branch}. Allow it on GitHub for the owner of the token, or change the file there.`,
+      409,
+      { cause: error },
+    );
+  }
 }
 
 const changedSince = () =>

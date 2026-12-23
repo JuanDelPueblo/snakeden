@@ -1,4 +1,5 @@
 import type { Machine } from "../../config/machine.ts";
+import { describeSchedule } from "../../config/schedule-words.ts";
 import { copyProperty } from "../backups/vm-copies.ts";
 import type { Run } from "../run.ts";
 import type { Dataset } from "./datasets.ts";
@@ -42,20 +43,20 @@ export function lookAtSnapshots(
     );
     if (isPoolOpen && !datasets.some(({ name }) => name === dataset)) {
       found.problems.push(
-        `There can't be snapshots of ${dataset}, because the dataset doesn't exist.`,
+        `There are no earlier states of ${dataset}, because it doesn't exist.`,
       );
     }
     const before = agreed.find((one) => keyOf(one) === keyOf(entry));
     const details = [
-      `Schedule: ${schedule}. The newest ${keep} stay.`,
-      ...(withChildren ? ["The datasets below it are included."] : []),
+      `${describeSchedule(schedule)}. The newest ${keep} stay.`,
+      ...(withChildren ? ["The folders below it are included."] : []),
     ];
     if (!before) {
-      const title = `Take snapshots of ${dataset}`;
+      const title = `Keep earlier states of ${dataset}`;
       found.changes.push({ title, details, make });
     } else if (before.keep !== keep || before.withChildren !== withChildren) {
       found.changes.push({
-        title: `Change the snapshots of ${dataset}`,
+        title: `Change how earlier states of ${dataset} are kept`,
         details,
         ...(keep < before.keep && {
           warning: `Older ones than the newest ${keep} are deleted.`,
@@ -67,8 +68,10 @@ export function lookAtSnapshots(
   for (const entry of agreed) {
     if (wanted.some((one) => keyOf(one) === keyOf(entry))) continue;
     found.changes.push({
-      title: `Take no more snapshots of ${entry.dataset}`,
-      details: [`Schedule: ${entry.schedule}. The ones that exist stay.`],
+      title: `Keep no new states of ${entry.dataset}`,
+      details: [
+        `${describeSchedule(entry.schedule)}. The ones that exist stay.`,
+      ],
       make,
     });
   }
@@ -123,7 +126,7 @@ async function coveredBy(entry: Entry, run: Run): Promise<string[]> {
       ...["zfs", "get", "-H", "-r", "-t", "filesystem,volume"],
       ...["-o", "name,value", copyProperty, dataset],
     ],
-    `Couldn't look for the datasets in ${dataset}.`,
+    `Couldn't look for the folders in ${dataset}.`,
   );
   return lines(out).flatMap((line) => {
     const [name = "", copyOf] = line.split("\t");
@@ -143,7 +146,7 @@ async function take(entry: Entry, run: Run, at: Date): Promise<void> {
       ...covered.map((one) => `${one}@${name}`),
     ];
     try {
-      await must(run, command, `Couldn't take a snapshot of ${dataset}.`);
+      await must(run, command, `Couldn't save the state of ${dataset}.`);
       return;
     } catch (error) {
       if (second > 5 || !/already exists/.test(String(error))) throw error;
@@ -154,7 +157,7 @@ async function take(entry: Entry, run: Run, at: Date): Promise<void> {
 /** Only what this schedule has made here, what nothing else needs, and never anything but a snapshot. */
 async function deleteOld(entry: Entry, run: Run, at: Date): Promise<void> {
   const { dataset, keep, withChildren } = entry;
-  const sentence = `Couldn't look for old snapshots of ${dataset}.`;
+  const sentence = `Couldn't look for old states of ${dataset}.`;
   const depth = withChildren ? ["-r"] : ["-d", "1"];
   const properties = `${property},clones,userrefs`;
   // A copy on another pool has the property too, but there it's "received" and not "local".
@@ -194,7 +197,7 @@ async function deleteOld(entry: Entry, run: Run, at: Date): Promise<void> {
       await must(
         run,
         ["zfs", "destroy", name],
-        `Couldn't delete the old snapshot ${name}.`,
+        `Couldn't delete the old state ${name}.`,
       );
     }
   }

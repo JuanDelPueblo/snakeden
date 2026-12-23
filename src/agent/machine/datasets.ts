@@ -74,7 +74,7 @@ export async function brokenFolders(
 }
 
 /**
- * Why a folder can't be used, as far as its dataset tells. One that isn't mounted leaves an empty folder
+ * Why a folder can't be used, as far as its dataset tells. One that isn't open leaves an empty folder
  * in its place, and whatever is written there is hidden later.
  */
 function problemOf(path: string, datasets: Dataset[]): string | undefined {
@@ -85,8 +85,8 @@ function problemOf(path: string, datasets: Dataset[]): string | undefined {
   }
   if (home.isMounted) return undefined;
   return home.isLocked
-    ? `The dataset ${home.name} is locked.`
-    : `The dataset ${home.name} isn't mounted.`;
+    ? `The folder ${home.name} is locked.`
+    : `The folder ${home.name} isn't open.`;
 }
 
 /** In a process of its own, because a pool without its disks can stop whoever asks for good. */
@@ -153,6 +153,6 @@ export function gapIn(path: string, datasets: Dataset[]): string | undefined {
       ),
   );
   if (!gap) return undefined;
-  const state = gap.isLocked ? "is locked" : "isn't mounted";
-  return `The dataset ${gap.name} in it ${state}, so its folder ${gap.mountpoint} is empty. Save nothing there.`;
+  const state = gap.isLocked ? "is locked" : "isn't open";
+  return `The folder ${gap.name} in it ${state}, so its folder ${gap.mountpoint} is empty. Save nothing there.`;
 }

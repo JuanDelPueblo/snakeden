@@ -6,7 +6,7 @@ SnakeDen installs an app from its catalog, or from a Compose file that you paste
 
 - A repository on GitHub for the config, connected as in [New versions from Git](architecture.md#new-versions-from-git). Its token needs Contents (read and write).
 - A machine that has [joined](machines.md) and is online. The repository needs a folder for it with a `machine.toml`, which may be empty.
-- The key of the machine in Git, if the app has a password. The page of the machine shows "Save key in Git" while it's missing.
+- The key of the machine in Git, if the app has a password. The page of the machine shows "Save key in Git" while it's missing. That also adds the folder with `machine.toml`.
 - Traefik on the machine, if people open the app with a browser. An address leads nowhere without it.
 - A name in your DNS that leads to the machine, such as `films.example.com`. SnakeDen doesn't create it.
 
@@ -101,7 +101,7 @@ Installs take turns when they write to Git. Each one looks at the repository onc
 
 **"Git has no folder for this machine yet"**
 
-Add an empty file `machine.toml` in a folder with the name of the machine to the repository. The message has the exact path.
+Open the page of the machine and choose "Save key in Git". If its key is in Git already, add an empty file `machine.toml` in a folder with the name of the machine to the repository. The message has the exact path.
 
 **"Git doesn't have the key of this machine yet"**
 

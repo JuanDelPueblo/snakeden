@@ -182,12 +182,25 @@ export async function wholeSystem(
     },
     /** Lets no container start until the answer is called. */
     holdDocker: () => system.hold("wait"),
+    /** The same for backups, which copy everything in a moment otherwise. */
+    holdBackups: () => system.hold("backup-waits"),
+    get<T>(path: string): Promise<T> {
+      return fetch(origin + path, { headers: { cookie } }).then(
+        (response) => response.json() as Promise<T>,
+      );
+    },
+    /** The same for changes of the machine itself and its VMs. */
+    holdMachine: () => system.hold("machine-waits"),
     /** The same for automations. */
     holdJobs: () => system.hold("job-waits"),
     hold(name: string) {
       const file = join(agentFolder, name);
       writeFileSync(file, "");
       return () => rmSync(file, { force: true });
+    },
+    /** Changes the pretend pool, network and UPS of the machine. */
+    pretend(state: { ups?: string; hasPool?: boolean; isDenThere?: boolean }) {
+      writeFileSync(join(agentFolder, "pretend.json"), JSON.stringify(state));
     },
     async join() {
       const invited = await post("/api/machines/invite", {

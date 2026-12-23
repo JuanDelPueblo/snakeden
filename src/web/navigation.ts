@@ -1,7 +1,12 @@
 import { useEffect, useRef } from "react";
 import { navigate } from "wouter/use-browser-location";
 
-let path = location.pathname;
+/** The pages inside of a backup differ only in what follows the address. Everywhere else, that is a detail. */
+const isInBackup = () => location.pathname === "/storage/backups/restore";
+const currentPage = () =>
+  location.pathname + (isInBackup() ? location.search : "");
+
+let path = currentPage();
 let navigated = false;
 let wentBack = false;
 /** The page that led to this one, as long as going back leads there. */
@@ -10,9 +15,10 @@ let cameFrom: string | undefined;
 // wouter turns every change of address into one of these events.
 for (const type of ["pushState", "replaceState", "popstate"]) {
   addEventListener(type, () => {
-    if (location.pathname === path) return;
+    const next = currentPage();
+    if (next === path) return;
     cameFrom = type === "pushState" ? path : undefined;
-    path = location.pathname;
+    path = next;
     navigated = true;
     wentBack = type === "popstate";
     // The browser itself restores the place when a person goes back.
@@ -36,7 +42,8 @@ export const cameWithBack = (): boolean => wentBack;
  */
 export function goBackTo(page: string): boolean {
   // An address with something behind it may have a step of its own, such as open logs.
-  if (cameFrom !== page || location.search !== "") return false;
+  if (cameFrom !== page) return false;
+  if (location.search !== "" && !isInBackup()) return false;
   history.back();
   return true;
 }

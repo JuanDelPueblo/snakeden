@@ -39,3 +39,7 @@ export function whyNotExact(text: string): string | undefined {
 /** Two numbers with a dot, a date, or the id of a commit. "latest" and a bare "17" move on. */
 const isExact = (tag: string) =>
   /\d\.\d/.test(tag) || /\d{6}/.test(tag) || /(^|-)[0-9a-f]{7,40}$/.test(tag);
+
+/** Whether it's an image with this name, wherever it comes from. */
+export const isImageOf = (image: string, name: string) =>
+  readImage(image).name.split("/").at(-1) === name;

@@ -120,7 +120,7 @@ The mark is `src/web/icons/mark.svg`. After a change to it, copy the paths to `s
 - Call the program on the machine "SnakeDen's program", never "agent".
 - Send back what the person saw: `updates.available.id`, `bootId`, `previous.id` and the apps from the question. The den decides whether it is still true.
 - `isUp(app)` decides which apps the question before a restart names. The den counts with the same function.
-- Alerts about an app or a pool lead to the page of that. All others about a machine lead here.
+- Alerts about an app, a VM or a pool lead to the page of that. Those about backups lead to their page, those about shares and earlier states to Storage, and all others about a machine lead here.
 
 The page that adds a machine keeps the name in its address. The command isn't kept anywhere, because it holds a secret. After a reload, one click makes a new one, and the one before stops working.
 

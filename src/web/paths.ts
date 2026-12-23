@@ -11,6 +11,19 @@ export const installPath = (template = "") =>
   template ? `/install/${encode(template)}` : "/install";
 /** One pool on the storage page. */
 export const poolPath = (id: string) => `/storage#${encode(id)}`;
+export const backupsPath = "/storage/backups";
+/** One place that copies go to, on the page of the backups. `id` is that of a `BackupTarget`. */
+export const backupTargetPath = (id: string) =>
+  `${backupsPath}#${encodeURIComponent(id)}`;
+export const addBackupPath = (machineId: string) =>
+  `${backupsPath}/add?${new URLSearchParams({ machine: machineId })}`;
+/** The copies of one item, such as "app:wiki", or what is in a folder of one of them. */
+export const restorePath = (
+  machineId: string,
+  item: string,
+  inside?: { target: string; backup: string; path: string },
+) =>
+  `${backupsPath}/restore?${new URLSearchParams({ machine: machineId, item, ...inside })}`;
 export const machinePath = (id: string) => `/machines/${encode(id)}`;
 export const addMachinePath = "/machines/add";
 /** Where a machine from the list learns to say more about itself. */
@@ -29,5 +42,7 @@ export function targetPath({ kind, id }: Operation["target"]): string {
       return "/config";
     case "machine":
       return machinePath(id);
+    case "backup":
+      return backupTargetPath(id.replace(/\/files$/, ""));
   }
 }

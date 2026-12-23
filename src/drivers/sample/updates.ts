@@ -11,6 +11,10 @@ import type { Homelab } from "./homelab.ts";
 import type { Wait } from "./index.ts";
 
 /** The proposals of the pretend homelab. Accepting one takes a moment and always works. */
+const isOfMachine = (file: string) => file.endsWith("/machine.toml");
+/** What somebody has changed in the settings of machines, by the name of the file. */
+const ofMachines = new Map<string, string>();
+
 export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
   let report: Report = () => {};
   const reportUpdates = () =>
@@ -96,12 +100,23 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
 
     async readFiles(files) {
       await wait(300);
-      return files.map(readFile);
+      return files.map((file) => {
+        const text = isOfMachine(file) && ofMachines.get(file);
+        if (text === false) return readFile(file);
+        const now = text ?? 'pools = ["fast", "tank"]\n';
+        return { file, version: contentId(now), text: now };
+      });
     },
 
-    async changeFile(_, change) {
+    async changeFiles(files) {
       await wait(500);
-      const text = change("");
+      let text = "";
+      for (const { file, change } of files) {
+        const [now] = isOfMachine(file) ? await this.readFiles([file]) : [];
+        const next = change(now?.text ?? "");
+        if (isOfMachine(file)) ofMachines.set(file, next);
+        text += next;
+      }
       for (const machine of homelab.machines) {
         const { publicKey } = machine.missingKey ?? {};
         if (publicKey && text.includes(publicKey)) delete machine.missingKey;

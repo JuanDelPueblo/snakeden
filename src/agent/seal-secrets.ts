@@ -64,7 +64,7 @@ export async function sealSecrets(
 }
 
 /** Whoever `.sops.yaml` names for this file. */
-async function recipientsOf(
+export async function recipientsOf(
   repo: ConfigRepo,
   commit: string,
   path: string,
