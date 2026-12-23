@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { lastLogOf } from "../docker/by-hand.ts";
 import { AgentProblem } from "../system.ts";
-import { certificateStep, findFailure, readTraefikLog } from "./certificate.ts";
+import { certificateStep, findFailure } from "./certificate.ts";
 
 /** As Traefik writes it, with its colours. */
 const failed = (error: string, at = "2026-12-23T10:20:39Z") =>
@@ -117,17 +118,17 @@ test("a Traefik that says nothing is asked once more", async () => {
 test("the log comes from the container of Traefik, or is empty", async () => {
   const commands: string[][] = [];
   const answer = (out: string, code = 0) => ({ code, out, error: "" });
-  const log = await readTraefikLog(async (command) => {
+  const log = await lastLogOf(async (command) => {
     commands.push(command);
     return command[1] === "ps" ? answer("0a1b2c\n") : answer(failed(lost));
   }, "traefik");
   expect(findFailure(log)?.said).toBe(lost);
   expect(commands[1]!.at(-1)).toBe("0a1b2c");
-  expect(
-    (await readTraefikLog(async () => answer("", 1), "traefik")).trim(),
-  ).toBe("");
+  expect((await lastLogOf(async () => answer("", 1), "traefik")).trim()).toBe(
+    "",
+  );
   const missing = async () => {
     throw new Error("docker isn't there");
   };
-  expect(await readTraefikLog(missing, "traefik")).toBe("");
+  expect(await lastLogOf(missing, "traefik")).toBe("");
 });

@@ -32,11 +32,13 @@ export async function wholeSystem(
     environment = {},
     describeImage = async (image) => ({ image, volumes: [], ports: [] }),
     patienceMs = 15_000,
+    isPushService,
   }: {
     environment?: Record<string, string>;
     describeImage?: DescribeImage;
     /** How long to wait for anything. Shorter than the limit of a test, so that it can say what is missing. */
     patienceMs?: number;
+    isPushService?: (endpoint: string) => boolean;
   } = {},
 ) {
   const folder = mkdtempSync(join(tmpdir(), "whole-"));
@@ -94,7 +96,8 @@ export async function wholeSystem(
         describeImage,
       };
     };
-    den = start(settings, connect, {}, { updates: { lookMs: 50 } });
+    const updates = { lookMs: 50 };
+    den = start(settings, connect, {}, { updates, isPushService });
     const login = await post("/api/login", { password });
     cookie = login.headers.get("set-cookie")!.split(";")[0]!;
   }
@@ -229,6 +232,8 @@ export async function wholeSystem(
     github,
     folder,
     agentFolder,
+    /** Where the config repo is, for another machine. */
+    repoFolder: () => repoFolder,
     agentLog,
     post,
     read,
@@ -253,6 +258,14 @@ export async function wholeSystem(
     async killAgent() {
       agent?.kill("SIGKILL");
       await agent?.exited;
+    },
+    /** The same for all of it. It starts again with `startAgent`. */
+    async cutPower() {
+      await system.killAgent();
+      const file = join(agentFolder, "system.json");
+      const state = JSON.parse(readFileSync(file, "utf8"));
+      const starts = state.starts + 1;
+      writeFileSync(file, JSON.stringify({ ...state, starts }));
     },
     /** Lets no container start until the answer is called. */
     holdDocker: () => system.hold("wait"),

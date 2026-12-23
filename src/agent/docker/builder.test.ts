@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -138,6 +139,44 @@ describe.skipIf(process.env.DOCKER_TEST !== "1")("with a real Docker", () => {
       "Dockerfile.rego": "package docker\ndefault allow := false\n",
     });
     await build(connect(run), place);
+  }, 300_000);
+
+  test("a project finds nothing that another one has left in a cache", async () => {
+    const from = ask("create", "busybox:1.37.0-musl");
+    const busybox = join(folder, "busybox");
+    ask("cp", `${from}:/bin/busybox`, busybox);
+    ask("rm", from);
+    const step = (command: string) =>
+      `RUN --mount=type=cache,target=/cache ["/busybox", "sh", "-c", "${command}"]\n`;
+    const make = (name: string, ...steps: string[]) => {
+      const place = project(name, {
+        Dockerfile: `FROM scratch\nCOPY busybox /\n${steps.join("")}`,
+      });
+      copyFileSync(busybox, join(place, "busybox"));
+      chmodSync(join(place, "busybox"), 0o755);
+      return place;
+    };
+    const leave = step("echo bad > /cache/tool");
+    // Within one build, it's there.
+    const first = make("first", leave, step("/busybox grep bad /cache/tool"));
+    const second = make("second", step("! /busybox test -e /cache/tool"));
+    const docker = connect(run);
+    await build(docker, first);
+    await build(docker, second);
+
+    // Neither when the one before has failed, or was killed and still runs.
+    const failing = make("failing", leave, step("exit 3"));
+    await expect(build(docker, failing)).rejects.toThrow("exit code: 3");
+    const third = make("third", step("! /busybox test -e /cache/tool # 3"));
+    await build(docker, third);
+    const killed = connect(async (command, options) => {
+      if (!command.includes("--load")) return await run(command, options);
+      return await run(["timeout", "--signal", "KILL", "8", ...command]);
+    });
+    const endless = make("endless", leave, step("/busybox sleep 600"));
+    await expect(build(killed, endless)).rejects.toThrow();
+    const fourth = make("fourth", step("! /busybox test -e /cache/tool # 4"));
+    await build(docker, fourth);
   }, 300_000);
 
   test("the builder ends after its work, and goes away when nobody needs it", async () => {
