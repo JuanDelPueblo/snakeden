@@ -70,6 +70,10 @@ describe.skipIf(!process.env.VM_TEST)("a real VM", () => {
   const reached = (address: string) =>
     until("SSH", async () => (await inGuest(address, "echo yes")) === "yes");
 
+  /** The others are the small ones of Incus and cloud-init. */
+  const largestDisk = async (address: string) =>
+    Number(await inGuest(address, "lsblk -bdno SIZE | sort -n | tail -1"));
+
   beforeAll(async () => {
     folder = mkdtempSync(join(tmpdir(), "real-vms-"));
     await sh(`mkdir -p ${folder}/etc ${folder}/data
@@ -129,8 +133,7 @@ mac = "02:00:00:5d:0e:01"
       });
       await reached(address);
       expect(await inGuest(address, "hostname; sudo whoami")).toBe("web\nroot");
-      const disk = await inGuest(address, "lsblk -bdno SIZE /dev/sda");
-      expect(Number(disk)).toBe(8 * 2 ** 30);
+      expect(await largestDisk(address)).toBe(8 * 2 ** 30);
       expect((await settings().look()).problems).toEqual(
         expect.not.arrayContaining([expect.objectContaining({ topic: "vms" })]),
       );
@@ -190,9 +193,9 @@ mac = "02:00:00:5d:0e:01"
       toml = toml.replace('"8GiB"', '"10GiB"');
       await apply("Change the VM web");
       await reached(address!);
-      expect(await inGuest(address!, "lsblk -bdno SIZE /dev/sda")).toBe(
-        String(10 * 2 ** 30),
-      );
+      expect(await largestDisk(address!)).toBe(10 * 2 ** 30);
+      const files = await inGuest(address!, "df -B1 --output=size / | tail -1");
+      expect(Number(files)).toBeGreaterThan(9 * 2 ** 30);
       expect(await inGuest(address!, "cat note")).toBe("after");
 
       const started = performance.now();
