@@ -122,7 +122,9 @@ test("a folder is shared, changed and taken back", async ({
   await page.getByRole("switch", { name: "They can change files" }).click();
   await page.getByRole("button", { name: "Save share" }).click();
   await expect(title(page, "Storage")).toBeVisible(patience);
-  await expect(shares.getByRole("link", { name })).toContainText("read only");
+  await expect(
+    shares.getByRole("listitem").filter({ hasText: name }),
+  ).toContainText("read only");
 
   await shares.getByRole("link", { name }).click();
   await page.getByRole("button", { name: "Remove share" }).click();

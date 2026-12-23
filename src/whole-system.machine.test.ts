@@ -113,7 +113,7 @@ test("the machine shows what it does for others", async () => {
     {
       ...{ id: `${machineId}/dev`, machineId, name: "dev", state: "running" },
       ...{ cpus: 4, memoryBytes: 16 * 2 ** 30, startsWithMachine: true },
-      actions: ["stop", "restart"],
+      ...{ actions: ["stop", "restart"], states: [] },
     },
   ]);
 });

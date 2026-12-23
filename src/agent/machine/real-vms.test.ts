@@ -7,12 +7,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Run, run } from "../run.ts";
 import { VmConsoles } from "../vm-console.ts";
-import { systemPaths } from "./files.ts";
 import { createMachineSettings } from "./settings.ts";
 
 const pool = "sdvmpool";
 const bridge = "sdvmbr0";
 const minute = 60_000;
+/** Where the packages of Ubuntu have it. */
+const incus = "/var/lib/incus/unix.socket";
 
 describe.skipIf(!process.env.VM_TEST)("a real VM", () => {
   let folder: string;
@@ -39,7 +40,7 @@ describe.skipIf(!process.env.VM_TEST)("a real VM", () => {
       readConfig: async () => ({ toml, secrets: {} }),
       reachDen: async () => true,
       run: ownRun,
-      paths: { data: join(folder, "data"), etc: join(folder, "etc") },
+      paths: { incus, data: join(folder, "data"), etc: join(folder, "etc") },
     });
   async function apply(title: string) {
     const one = settings();
@@ -143,7 +144,7 @@ mac = "02:00:00:5d:0e:01"
       let heard = "";
       let end: string | undefined;
       const consoles = new VmConsoles({
-        socket: systemPaths.incus,
+        socket: incus,
         open: (name, size) => settings().openConsole(name, size),
         send(message) {
           if (message.type === "console") {

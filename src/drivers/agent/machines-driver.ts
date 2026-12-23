@@ -123,6 +123,13 @@ export function agentMachine(
         409,
       );
     }
+    // An older one doesn't say which settings it has seen, so nobody would know when they arrive.
+    if (!own.look.file) {
+      throw new Problem(
+        `Update SnakeDen's program on ${machine} first, on the page of the machine.`,
+        409,
+      );
+    }
     return { look: own.look, commit: apps.commit.id };
   }
 

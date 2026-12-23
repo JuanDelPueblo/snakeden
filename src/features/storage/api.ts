@@ -68,7 +68,9 @@ export function sharesApi({ state, operations }: Den): Api {
           typeof body.id === "string" ? refOf(find(body.id)) : undefined;
         const settings = new MachineSettings(state, textField(body, "machine"));
         const share = readShare(body);
-        const passwords = readPasswords(body.passwords);
+        const passwords = readPasswords(body.passwords).filter(
+          ({ name }) => share.kind === "smb" && share.users.includes(name),
+        );
         hideInLog(passwords.map(({ password }) => password));
         const { pools } = await settings.driver.findPlaces(settings.id);
         const pool = /^\/mnt\/([^/]+)\/./.exec(share.path)?.[1];
