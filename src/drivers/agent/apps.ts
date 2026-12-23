@@ -174,7 +174,10 @@ function describeFiles(place: Place, app: ReportedApp): AppFiles | undefined {
   const { files = [], deployed, services } = app;
   if (files.length === 0) return undefined;
   const undeployed = undeployedOf(place, app);
-  const found = [...builtOf(place, app), ...newerOf(place, app)];
+  // Nobody can write a version into a file that Git doesn't have anymore.
+  const found = app.goneFromGit
+    ? []
+    : [...builtOf(place, app), ...newerOf(place, app)];
   return {
     appId: appIdOf(place, app),
     files: files.map(({ path }) => fileOf(place, app, path)),
@@ -230,14 +233,14 @@ function imagesInGit({ services, changes }: ReportedApp): Map<string, string> {
 
 /**
  * What the registries have for an app. All of it is one version, because images of one app often belong
- * together. Those with another first number are a second one, so that nobody has to take them for the rest.
+ * together. Those that a person has to decide about are others, so that nobody has to take them for the rest.
  */
 function newerOf(place: Place, app: ReportedApp): FoundVersion[] {
   const { newer = [] } = app;
   const inGit = [...imagesInGit(app)];
-  return [false, true].flatMap((major) => {
-    const images = newer.flatMap(({ image, to, isMajor = false, source }) =>
-      isMajor === major && isVersionOf(image, to)
+  return ([undefined, "unsure", "major"] as const).flatMap((kind) => {
+    const images = newer.flatMap(({ image, to, step, source }) =>
+      step === kind && isVersionOf(image, to)
         ? inGit
             .filter(([, before]) => before === image)
             .map(([service, before]) => ({
@@ -251,7 +254,8 @@ function newerOf(place: Place, app: ReportedApp): FoundVersion[] {
     return [
       {
         ...{ app: app.id, file: fileOf(place, app, "compose.yaml") },
-        ...{ url: pageOfImage(first), major, images },
+        ...{ url: pageOfImage(first), major: kind === "major", images },
+        ...(kind === "unsure" && { unsure: true as const }),
       },
     ];
   });

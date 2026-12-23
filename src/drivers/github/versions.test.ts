@@ -56,6 +56,31 @@ services:
   expect(putImages(shared("1.0"), both.slice(0, 1))).toBeUndefined();
 });
 
+test("a name is found however it is written, and nothing else may change", () => {
+  const change = [{ service: "web", before: "x:1.0", image: "x:1.1" }];
+  const written = (line: string) => `services:\n  web:\n    ${line}\n`;
+  for (const line of [
+    "image: &i x:1.0",
+    "'image': 'x:1.0'",
+    '"image" : "x:1.0"',
+    "image : x:1.0 # not x:1.0.5",
+    "image: x:1.0\n    command: echo x:1.0",
+    "image: >-\n      x:1.0",
+  ]) {
+    expect(putImages(written(line), change)).toBe(
+      written(line.replace("x:1.0", "x:1.1")),
+    );
+  }
+  const flow =
+    "services: { web: { image: 'x:1.0' }, other: { image: x:1.0.5 } }";
+  expect(putImages(flow, change)).toBe(flow.replace("1.0'", "1.1'"));
+  // Here the same name is also something else, and that would change too.
+  const shared = "x-image: &i x:1.0\nservices:\n  web:\n    image: *i\n";
+  expect(putImages(shared, change)).toBe(shared.replace("1.0", "1.1"));
+  expect(putImages(`${shared}    command: [*i]\n`, change)).toBeUndefined();
+  expect(putImages(written("image: x:$V"), change)).toBeUndefined();
+});
+
 test("an update is taken back line by line, and nothing else changes", () => {
   const updated = file
     .replace("10.11.4 #", "10.11.5 #")

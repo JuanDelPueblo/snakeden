@@ -2,8 +2,6 @@ import { readImage } from "../config/image.ts";
 import { placeOf, type RegistryOptions } from "./registry.ts";
 
 type Published = {
-  /** The repo that the image says it comes from. */
-  source?: string;
   architectures?: string[];
   /** For an image that somebody has built on one computer, for whatever that is. */
   only?: string;
@@ -31,14 +29,11 @@ export class FakeRegistry {
   /** Puts an image there, also in the place of an older one with the same tag. Answers with its digest. */
   publish(
     image: string,
-    { source, architectures = ["amd64", "arm64"], only }: Published = {},
+    { architectures = ["amd64", "arm64"], only }: Published = {},
   ): string {
     const { name, tag = "latest" } = readImage(image);
     const { host, path } = placeOf(name);
-    const Labels = {
-      build: `${++this.builds}`,
-      ...(source && { "org.opencontainers.image.source": source }),
-    };
+    const Labels = { build: `${++this.builds}` };
     const own = this.keep({
       config: {
         digest: this.keep({

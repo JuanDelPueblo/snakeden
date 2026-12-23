@@ -158,6 +158,9 @@ export async function updateApp(
         "This is a major version, so it can change how the app works.",
       );
     }
+    if (next?.unsure) {
+      terminal.error("SnakeDen can't tell how much this version changes.");
+    }
     sayOthers(options, app.otherChanges);
   }
   const body = {

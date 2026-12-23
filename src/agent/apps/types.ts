@@ -222,9 +222,9 @@ export type NewerImage = {
   image: string;
   /** What to write in its place. */
   to: string;
-  /** The first number of the version is another one. */
-  isMajor?: boolean;
-  /** The address of the repo that the image comes from, as it says itself. */
+  /** Without it, the step is surely a small one. */
+  step?: "unsure" | "major";
+  /** The address of the repo that the image comes from, as the one that runs says. */
   source?: string;
 };
 

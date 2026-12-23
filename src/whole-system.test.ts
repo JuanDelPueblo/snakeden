@@ -356,6 +356,17 @@ test("a version that was built again is installed too, where Git has its digest"
     "the new build",
   );
   expect(await runs()).toBe(`wiki:1.3.0@${again}`);
+
+  // This one isn't surely a small step, so it waits for somebody.
+  system.publish("wiki:1.3.0.1");
+  const { next } = await system.until((state) => {
+    const app = system.app("wiki")(state);
+    const next = app?.updates?.find(({ unsure }) => unsure);
+    return next && { next };
+  }, "the version that is unclear");
+  expect(next.changes).toMatchObject([{ from: "1.3.0", to: "1.3.0.1" }]);
+  await Bun.sleep(300);
+  expect(await runs()).toBe(`wiki:1.3.0@${again}`);
 }, 30_000);
 
 test("an app is removed, and its data stays when somebody wants that", async () => {

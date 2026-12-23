@@ -448,6 +448,48 @@ test("a version is only accepted as the person saw it, and where Git still has t
   );
 });
 
+test("a new build of the database doesn't bring back the version that went wrong", async () => {
+  const digest = (letter: string) => `sha256:${letter.repeat(64)}`;
+  const both = (app: string, database: string) =>
+    `services:\n  app:\n    image: jellyfin/jellyfin:${app}\n  database:\n    image: postgres:18@${digest(database)}\n`;
+  await github.push("main", { [films]: both("10.11.4", "a") });
+  const version = (app: string, database: string) =>
+    film(app, "10.11.4", {
+      images: [
+        film(app).images[0]!,
+        {
+          service: "database",
+          before: `postgres:18@${digest("a")}`,
+          image: `postgres:18@${digest(database)}`,
+        },
+      ],
+    });
+  const den = startDriver();
+  const [update] = await den.offer(version("10.11.5", "b"));
+  await den.accept(update!);
+  await den.driver.takeBackUpdate(update!.id, "Go back");
+  expect(await github.file(films)).toBe(both("10.11.4", "a"));
+  const hasFailed = (...offered: Parameters<typeof version>) => {
+    den.driver.offerVersions!([version(...offered)]);
+    return den.state.updates![0]!.failedBefore === true;
+  };
+  expect(hasFailed("10.11.5", "b")).toBeTrue();
+  expect(hasFailed("10.11.5", "c")).toBeTrue();
+  // Nothing says that the database was the cause.
+  expect(hasFailed("10.11.6", "b")).toBeFalse();
+});
+
+test("a version that can't be written says what to do", async () => {
+  await github.push("main", {
+    [films]: `x: &i jellyfin/jellyfin:10.11.4\n${compose("*i")}`,
+  });
+  const den = startDriver();
+  const [update] = await den.offer(film());
+  await expect(den.accept(update!)).rejects.toThrow(
+    "SnakeDen can't change the version in compose.yaml. Write jellyfin/jellyfin:10.11.5 there yourself.",
+  );
+});
+
 test("a den that ended while it wrote a version into Git finds out how it went", async () => {
   const den = startDriver();
   const [update] = await den.offer(built("v1.1.0"));

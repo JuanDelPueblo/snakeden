@@ -154,7 +154,7 @@ test("what a registry has is offered as one version, and major ones as another",
         { image: services[2]!.image, to: "postgres:18.2-alpine" },
         {
           ...{ image: services[2]!.image, to: "postgres:19.0-alpine" },
-          isMajor: true,
+          step: "major",
         },
       ],
     }),
@@ -206,4 +206,18 @@ test("a version belongs to the image that Git has now, and is nothing but a vers
   const later = { changes: changes("") };
   expect(offer("wiki:1.2.0", "wiki:1.0.0", later)).toBeUndefined();
   expect(offer("wiki:1.2.0", "wiki:1.1.0", later)).toHaveLength(1);
+});
+
+test("a version that is unclear is offered next to the others, and none for an app that is gone from Git", () => {
+  const newer: ReportedApp["newer"] = [
+    { image: "wiki:1.0.0", to: "wiki:1.1.0" },
+    { image: "wiki:1.0.0", to: "wiki:1.1.0.1", step: "unsure" },
+  ];
+  const [files] = describe(app({ newer })).appFiles!;
+  expect(files!.found).toMatchObject([
+    { major: false, images: [{ image: "wiki:1.1.0" }] },
+    { major: false, unsure: true, images: [{ image: "wiki:1.1.0.1" }] },
+  ]);
+  const [gone] = describe(app({ newer, goneFromGit: true })).appFiles!;
+  expect(gone!.found).toBeUndefined();
 });

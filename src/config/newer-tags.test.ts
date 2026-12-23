@@ -10,11 +10,8 @@ test("the highest version of the same kind comes next", () => {
   expect(next("2.1.1-stable", "2.1.2-stable", "2.2.0", "2.2.0-beta")).toBe(
     "2.1.2-stable",
   );
-  // The number of a build, and one that goes up with something below the image.
+  // The number of a build.
   expect(next("0.1.1-1", "0.1.1-12", "0.1.1-2")).toBe("0.1.1-12");
-  expect(next("18.4-alpine3.20", "18.4-alpine3.21", "18.5")).toBe(
-    "18.4-alpine3.21",
-  );
 });
 
 test("versions with a word in front are compared with their own kind", () => {
@@ -47,13 +44,67 @@ test("nothing leads to an older version, to a try or to another kind of tag", ()
   expect(newerTags("stable", ["stable-2"])).toEqual({});
 });
 
-test("a zero at the end can be missing, but a tag that moves on isn't a version", () => {
-  expect(next("12.4", "12.4.1")).toBe("12.4.1");
-  expect(next("12.4.1", "12.5")).toBe("12.5");
+test("another count of numbers is for a person to decide", () => {
+  // Others such as 12.3 have nothing below them, so these are versions.
+  const all = ["12.3", "12.4", "12.4.1"];
+  expect(newerTags("12.4", all)).toEqual({ unsure: "12.4.1" });
+  expect(newerTags("12.4", [...all, "12.5"])).toEqual({ next: "12.5" });
+  expect(newerTags("12.4.1", ["12.3", "12.5"])).toEqual({ unsure: "12.5" });
   // Here "1.28" is whatever is newest of 1.28.
-  expect(next("1.27.3", "1.28", "1.28.0")).toBe("1.28.0");
-  expect(next("1.27.3", "1.28", "1.28.0", "1.28.1")).toBe("1.28.1");
+  const moving = ["1.27", "1.27.3", "1.28", "1.28.0", "1.28.1"];
+  expect(newerTags("1.27.3", moving)).toEqual({ next: "1.28.1" });
+  expect(newerTags("1.27", moving)).toEqual({ next: "1.28" });
   expect(newerTags("17", ["18", "17.2", "18.1"])).toEqual({ major: "18" });
+});
+
+test("a high number from another way to count is left out", () => {
+  const old = ["14.3.9", "20.04.1", "5.14"];
+  expect(newerTags("4.6.7", old)).toEqual({});
+  expect(newerTags("4.6.7", [...old, "5.3.1"])).toEqual({ major: "5.3.1" });
+  // A project can begin to count in years, or to leave a number out.
+  expect(newerTags("9.1.0", ["26.4.1"])).toEqual({ major: "26.4.1" });
+  expect(newerTags("10.11.1", ["12.0", "12.4"])).toEqual({ major: "12.4" });
+});
+
+test("the series of a database is a major version", () => {
+  const all = ["8.0.41", "8.4.3"];
+  for (const image of ["mysql", "docker.io/library/mysql", "x/mysql-server"]) {
+    expect(newerTags("8.0.40", all, image)).toEqual({
+      ...{ next: "8.0.41", major: "8.4.3" },
+    });
+  }
+  expect(newerTags("8.0.40", all, "team/mysqladmin")).toEqual({
+    next: "8.4.3",
+  });
+});
+
+test("a date is higher or lower than another one, and that is all", () => {
+  expect(next("240915", "261223")).toBe("261223");
+  expect(next("2026-01-31", "2027-01-01", "20280101")).toBe("2027-01-01");
+  expect(next("20261223.1", "20261223.2")).toBe("20261223.2");
+  const minio = (time: string) => `RELEASE.${time}Z`;
+  const now = minio("2025-04-22T22-12-26");
+  const later = minio("2025-09-07T16-13-09");
+  expect(newerTags(now, [minio("2025-04-03T14-56-28"), later])).toEqual({
+    next: later,
+  });
+});
+
+test("the id of a commit says nothing about what came later", () => {
+  for (const [now, other] of [
+    ["git-e6b2915", "git-e6b9103"],
+    ["9a0211a", "9a0672a"],
+    ["sha-4d64c79a69d90069acc5200ae119c336f8d52bdc", "sha-5d64c79"],
+    ["main-1234567", "main-2345678"],
+  ]) {
+    expect(newerTags(now!, [other!])).toEqual({});
+  }
+  // With a version next to it, that counts.
+  expect(next("1.2.3-9a0211a", "1.2.4-1b2c3d4")).toBe("1.2.4-1b2c3d4");
+  // Some have no letter.
+  expect(next("1.2.3-9012114", "1.2.4-1b2c3d4")).toBe("1.2.4-1b2c3d4");
+  expect(next("1.2.3-9a0211a", "1.2.4-1234567")).toBe("1.2.4-1234567");
+  expect(newerTags("1.2.3-1234567", ["1.2.3-2345678"])).toEqual({});
 });
 
 test("a step to another first number is told apart", () => {
@@ -63,12 +114,23 @@ test("a step to another first number is told apart", () => {
 });
 
 test("what an image is built on stays the same", () => {
-  expect(newerTags("0.8.1-pg16", ["0.8.1-pg17", "0.9.0-pg17"])).toEqual({});
+  expect(newerTags("0.8.1-pg16", ["0.8.1-pg17"])).toEqual({});
+  // The project has given the old one up.
+  expect(newerTags("0.8.1-pg16", ["0.9.0-pg17"])).toEqual({
+    major: "0.9.0-pg17",
+  });
+  expect(newerTags("18.4-alpine3.20", ["18.5-alpine3.21"])).toEqual({
+    unsure: "18.5-alpine3.21",
+  });
   expect(next("0.8.0-pg16", "0.8.1-pg16", "0.8.1-pg17")).toBe("0.8.1-pg16");
   expect(next("1.2.0-debian-12-r5", "1.2.0-debian-12-r6")).toBe(
     "1.2.0-debian-12-r6",
   );
-  expect(newerTags("1.2.0-debian-12-r5", ["1.2.1-debian-13-r0"])).toEqual({});
+  // Node.js 18 and 20, and not the number of a build.
+  const nodes = ["4.1.0-18", "4.1.0-20", "4.0.8-20"];
+  expect(newerTags("4.0.8-18", nodes)).toEqual({ next: "4.1.0-18" });
+  expect(newerTags("4.1.0-18", nodes)).toEqual({});
+  expect(newerTags("4.1.0-18", ["4.2.0-20"])).toEqual({ unsure: "4.2.0-20" });
   expect(next("5.1.2-r1-ls99", "5.1.2-r2-ls100")).toBe("5.1.2-r2-ls100");
   // Here the version itself comes last.
   const all = ["pg16-v0.4.0", "pg16-v1.0.0"];
@@ -79,15 +141,19 @@ test("what an image is built on stays the same", () => {
 
 test("a letter after the version is no try", () => {
   expect(newerTags("1.1.1a", ["1.1.1", "1.1.0", "1.1.1b"])).toEqual({});
-  expect(next("1.2b3", "1.2b4", "1.2")).toBe("1.2");
+  expect(newerTags("1.2b3", ["1.2b4", "1.2"])).toEqual({
+    ...{ next: "1.2b4", unsure: "1.2" },
+  });
 });
 
-test("who tries a version gets the next try, and then the version itself", () => {
+test("who tries a version gets the next try, and decides about the version itself", () => {
   expect(next("v2.0.0-beta.1", "v2.0.0-beta.10", "v2.0.0-beta.2")).toBe(
     "v2.0.0-beta.10",
   );
   const out = ["v2.0.0-beta.2", "v2.0.0"];
-  expect(next("v2.0.0-beta.1", ...out)).toBe("v2.0.0");
+  expect(newerTags("v2.0.0-beta.1", out)).toEqual({
+    ...{ next: "v2.0.0-beta.2", unsure: "v2.0.0" },
+  });
   expect(next("v2.0.0-rc1", "v1.9.9")).toBeUndefined();
 });
 

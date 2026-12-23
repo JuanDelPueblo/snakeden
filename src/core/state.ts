@@ -477,8 +477,13 @@ export class LiveState {
     }
     if (updates.length === 0) return app;
     // The first is the one that a single button accepts. A small step comes before a big one.
-    const rank = ({ accepted, problem, major }: (typeof updates)[number]) =>
-      accepted ? 0 : problem ? 3 : major ? 2 : 1;
+    const rank = ({
+      accepted,
+      problem,
+      major,
+      unsure,
+    }: (typeof updates)[number]) =>
+      accepted ? 0 : problem ? 4 : major ? 3 : unsure ? 2 : 1;
     updates.sort((a, b) => rank(a) - rank(b));
     return {
       ...app,

@@ -212,6 +212,7 @@ class Engine implements AppEngine {
     this.newerImages = new NewerImages({
       ...{ folder: root, ...options.registries },
       signIns: () => allSignIns(this.preparing),
+      sourceOf: async (image) => (await this.docker.image(image))?.source,
     });
     this.reports = new Reports({
       ...this.preparing,

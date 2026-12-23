@@ -8,22 +8,26 @@ export type ImageChange = {
   image: string;
 };
 
-const imageLine = /^(\s*image:\s*["']?)([^\s"'#]+)(["']?\s*(?:#.*)?)$/;
+type Compose = { services?: Record<string, { image?: unknown } | null> };
 
-/** The image of each service in a Compose file. */
-export function imagesIn(file: string): Record<string, string> {
+function read(file: string): Compose {
   try {
-    const { services } = Bun.YAML.parse(file) as {
-      services: Record<string, { image?: unknown } | null>;
-    };
-    return Object.fromEntries(
-      Object.entries(services).flatMap(([name, service]) =>
-        typeof service?.image === "string" ? [[name, service.image]] : [],
-      ),
-    );
+    const all: unknown = Bun.YAML.parse(file);
+    return typeof all === "object" && all !== null ? all : {};
   } catch {
     return {};
   }
+}
+
+/** The image of each service in a Compose file. */
+export function imagesIn(file: string): Record<string, string> {
+  const { services } = read(file);
+  if (typeof services !== "object" || services === null) return {};
+  return Object.fromEntries(
+    Object.entries(services).flatMap(([name, service]) =>
+      typeof service?.image === "string" ? [[name, service.image]] : [],
+    ),
+  );
 }
 
 /**
@@ -38,11 +42,15 @@ export const takeImagesBack = (text: string, changes: ImageChange[]) =>
     })),
   );
 
-/** Puts new images into a file in the same careful way. */
+/**
+ * Puts new images into a file in the same careful way, however they are written there. It tries each place
+ * where the old name stands, and keeps those that change what it wants.
+ */
 export function putImages(
   text: string,
   changes: ImageChange[],
 ): string | undefined {
+  const start = read(text);
   const now = imagesIn(text);
   const wanted = { ...now };
   for (const { service, before, image } of changes) {
@@ -51,27 +59,38 @@ export function putImages(
   }
   let result = text;
   for (const { before, image } of changes) {
-    const lines = result.split("\n");
-    for (const [i, line] of lines.entries()) {
-      const [, start, found, end] =
-        imageLine.exec(line.replace(/\r$/, "")) ?? [];
-      if (found !== before) continue;
-      const draft = lines
-        .with(i, `${start}${image}${end}${line.endsWith("\r") ? "\r" : ""}`)
-        .join("\n");
-      const after = imagesIn(draft);
-      const old = imagesIn(result);
-      // The same line can stand at a service that the update hasn't changed.
-      const isWanted = Object.keys(after).every(
+    for (let from = 0; ;) {
+      const at = result.indexOf(before, from);
+      if (at < 0) break;
+      from = at + 1;
+      const draft =
+        result.slice(0, at) + image + result.slice(at + before.length);
+      const [old, after] = [imagesIn(result), imagesIn(draft)];
+      if (Bun.deepEquals(after, old)) continue;
+      // The same name can stand at a service that the update hasn't changed.
+      const isWanted = Object.keys({ ...old, ...after }).every(
         (service) =>
           after[service] === old[service] || after[service] === wanted[service],
       );
-      if (!isWanted || Bun.deepEquals(after, old)) continue;
+      if (!isWanted) continue;
       result = draft;
-      break;
+      from = at + image.length;
     }
   }
-  return Bun.deepEquals(imagesIn(result), wanted) ? result : undefined;
+  const services = Object.fromEntries(
+    Object.entries(start.services ?? {}).map(([name, service]) => [
+      name,
+      name in wanted ? { ...service, image: wanted[name] } : service,
+    ]),
+  );
+  // Parts that services share are theirs too. Everything else has to be as before.
+  const own = ({ ...all }: Compose) =>
+    Object.fromEntries(
+      Object.entries(all).filter(([key]) => !key.startsWith("x-")),
+    );
+  return Bun.deepEquals(own(read(result)), own({ ...start, services }))
+    ? result
+    : undefined;
 }
 
 /** What to call both versions of an image. The digest only matters when the rest is the same. */

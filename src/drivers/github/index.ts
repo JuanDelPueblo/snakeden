@@ -216,6 +216,7 @@ export function githubDriver(
       ...(notes && { notes }),
       update: {
         ...{ id, major, files, images },
+        ...(rest.unsure && { unsure: true as const }),
         // A version without a commit still needs a name for what was looked at.
         commit: rest.commit ?? hash,
         url: page ?? url,
@@ -344,8 +345,14 @@ export function githubDriver(
       const change = (text: string) => {
         const next = putImages(text, images);
         if (next !== undefined) return next;
+        const now = imagesIn(text);
+        const isSame = images.every(
+          ({ service, before }) => now[service] === before,
+        );
         throw new Problem(
-          "Git names another version by now. Look at it and update again.",
+          isSame
+            ? `SnakeDen can't change the version in compose.yaml. Write ${images.map(({ image }) => image).join(" and ")} there yourself.`
+            : "Git names another version by now. Look at it and update again.",
           409,
         );
       };
@@ -450,7 +457,7 @@ export function githubDriver(
     async takeBackUpdate(id, message) {
       const found = accepted.get(id);
       if (!found?.images || found.update.settings) return;
-      accepted.rememberFailure(found.update);
+      accepted.rememberFailure(found.update.files, found.images);
       try {
         const { update, images } = found;
         await settings.takeBack(update.files, images, message);
@@ -509,7 +516,6 @@ export function githubDriver(
   };
 }
 
-/** For the regular look at GitHub, which nobody has to repeat by hand. */
 /** Why GitHub can't be read. The advice is for when it only doesn't answer. */
 function readProblem(
   error: unknown,

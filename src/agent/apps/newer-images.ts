@@ -24,13 +24,14 @@ const againMs = hour;
 const longestPauseMs = 24 * hour;
 /** A registry is often away for some hours, and nobody has to know that. */
 const patienceMs = 24 * hour;
+/**
+ * Docker Hub allows 100 downloads in 6 hours without a sign-in, for all computers of a home together. A
+ * look at what a version is for counts as one, so most of them stay for the apps.
+ */
+const mostDownloads = 30;
+const downloadsMs = 6 * hour;
 
-const found = object({
-  tag: text(200),
-  digest: text(100),
-  /** The repo that the image says it comes from. */
-  source: optional(text(300)),
-});
+const found = object({ tag: text(200), digest: text(100) });
 const parseState = object({
   images: list(
     object({
@@ -38,15 +39,19 @@ const parseState = object({
       image: text(1000),
       /** The last look that worked, in milliseconds. */
       at: optional(whole()),
-      next: optional(found),
-      /** The highest one, when its first number is another one. */
+      /** The repo that the image says it comes from. */
+      source: optional(text(300)),
+      ...{ next: optional(found), unsure: optional(found) },
       major: optional(found),
+      /** The digest of a next one that has nothing for this machine. */
+      useless: optional(text(100)),
       problem: optional(
         object({ since: whole(), at: whole(), text: text(1000) }),
       ),
     }),
     5000,
   ),
+  downloads: list(object({ host: text(300), at: whole() }), 5000),
 });
 type Known = ReturnType<typeof parseState>["images"][number];
 type Found = NonNullable<Known["next"]>;
@@ -56,6 +61,8 @@ export type NewerImagesOptions = {
   folder: string;
   /** The sign-ins of the machine, by the name of the registry. */
   signIns: () => Promise<Map<string, string>>;
+  /** What an image on this machine says about where its code is. */
+  sourceOf: (image: string) => Promise<string | undefined>;
   registry?: RegistryOptions;
   /** How long an answer counts. */
   everyMs?: number;
@@ -66,6 +73,8 @@ export type NewerImagesOptions = {
 export class NewerImages {
   private readonly file: string;
   private readonly known: Map<string, Known>;
+  /** The looks at what a version is for, which registries count as downloads. */
+  private downloads: { host: string; at: number }[];
   /** Until when a registry wants to be left alone, by its name. */
   private readonly paused = new Map<string, number>();
   private readonly now: () => number;
@@ -74,23 +83,32 @@ export class NewerImages {
   constructor(private readonly options: NewerImagesOptions) {
     this.file = join(options.folder, "newer-images.json");
     this.now = options.now ?? Date.now;
-    const { images = [] } = readJson(this.file, parseState) ?? {};
+    const { images = [], downloads = [] } =
+      readJson(this.file, parseState) ?? {};
+    this.downloads = downloads;
     this.known = new Map(images.map((one) => [one.image, one]));
   }
 
   /** What is newer than an image, as far as the last look knows. */
   of(image: string): NewerImage[] {
-    const { next, major } = this.known.get(image) ?? {};
+    const { next, unsure, major, source } = this.known.get(image) ?? {};
     const { name, digest } = readImage(image);
-    const describe = ({ tag, digest: now, source }: Found) => ({
-      image,
-      // Whoever has left the digest out wants to read only the version.
-      to: `${name}:${tag}${digest === undefined ? "" : `@${now}`}`,
-      ...(source && { source }),
-    });
+    const describe = (found: Found | undefined, step?: NewerImage["step"]) =>
+      found
+        ? [
+            {
+              image,
+              // Whoever has left the digest out wants to read only the version.
+              to: `${name}:${found.tag}${digest === undefined ? "" : `@${found.digest}`}`,
+              ...(step && { step }),
+              ...(source && { source }),
+            },
+          ]
+        : [];
     return [
-      ...(next ? [describe(next)] : []),
-      ...(major ? [{ ...describe(major), isMajor: true }] : []),
+      ...describe(next),
+      ...describe(unsure, "unsure"),
+      ...describe(major, "major"),
     ];
   }
 
@@ -174,16 +192,18 @@ export class NewerImages {
         continue;
       }
       const before = this.known.get(image) ?? { image };
-      const { name, tag = "" } = readImage(image);
-      const registry = client(name, access);
-      const readTags = () => {
-        const all = tags.get(name) ?? registry.tags();
-        tags.set(name, all);
-        return all;
-      };
-      // A name such as "stable" has none after it.
-      const all = /\d/.test(tag) ? readTags : undefined;
-      const { error, ...news } = await findNews(image, registry, all, before);
+      const { error, ...news } = await findNews(image, before, {
+        registry: (name) => client(name, access),
+        readTags(name, registry) {
+          const all = tags.get(name) ?? registry.tags();
+          tags.set(name, all);
+          return all;
+        },
+        spendDownload: () => this.spendDownload(host),
+      });
+      const page = await this.options.sourceOf(image).catch(() => undefined);
+      const source = pageIn(page) ?? before.source;
+      if (source) news.source = source;
       const now = this.now();
       if (error === undefined) {
         this.known.set(image, { image, at: now, ...news });
@@ -206,10 +226,26 @@ export class NewerImages {
     return problems;
   }
 
+  /** Throws when the rest should stay for the apps. */
+  private spendDownload(host: string): void {
+    const now = this.now();
+    this.downloads = this.downloads.filter(
+      ({ at }) => at <= now && now - at < downloadsMs,
+    );
+    const own = this.downloads.filter((one) => one.host === host);
+    if (own.length >= mostDownloads) {
+      throw new Problem(
+        `Many apps have new versions, and ${host} counts each look at one as a download. The others follow in a few hours.`,
+      );
+    }
+    this.downloads.push({ host, at: now });
+  }
+
   private save(): void {
     try {
       const images = [...this.known.values()];
-      writeSafely(this.file, JSON.stringify({ images }));
+      const { downloads } = this;
+      writeSafely(this.file, JSON.stringify({ images, downloads }));
     } catch (error) {
       console.error("Couldn't write down the newer versions:", error);
     }
@@ -221,74 +257,93 @@ const describeProblem = (error: unknown): string =>
   (error instanceof Problem && /^.+?\.(?=\s|$)/s.exec(error.message)?.[0]) ||
   "The registry can't be read.";
 
+type Tools = {
+  registry: (name: string) => Registry;
+  readTags: (name: string, registry: Registry) => Promise<string[]>;
+  /** Throws when there have been enough of them. */
+  spendDownload: () => void;
+};
+type News = Partial<
+  Pick<Known, "next" | "unsure" | "major" | "useless" | "source">
+> & { error?: unknown };
+
 /** With an `error`, the rest is what could be found, and otherwise what was known before. */
 async function findNews(
   image: string,
-  registry: Registry,
-  /** Missing when the tag isn't a version. */
-  readTags: (() => Promise<string[]>) | undefined,
-  before: Known,
-): Promise<Pick<Known, "next" | "major"> & { error?: unknown }> {
+  { image: _, at: __, problem: ___, ...before }: Known,
+  { registry: connect, readTags, spendDownload }: Tools,
+): Promise<News> {
   const { name, tag, digest } = readImage(image);
   // Only a digest names no version, and nothing says what comes after it.
   if (tag === undefined) return {};
-  let error: unknown;
-  /** One version that can't be read doesn't hide the others. */
-  const describe = async (one: string | undefined) => {
-    // Without a digest, a tag that moves on would say nothing.
-    const isGood = digest !== undefined || !whyNotExact(`${name}:${one}`);
-    if (one === undefined || !isGood) return undefined;
-    const known = [before.next, before.major].find((old) => old?.tag === one);
-    if (error instanceof RegistryBusy) return known;
-    try {
-      const now = await registry.digest(one);
-      if (one === tag && now === digest) return undefined;
-      return known?.digest === now ? known : await inspect(registry, one, now);
-    } catch (problem) {
-      error ??= problem;
-      return known;
-    }
-  };
+  let registry: Registry;
   let tags: string[] | undefined;
   try {
-    tags = await readTags?.();
+    registry = connect(name);
+    // A name such as "stable" has none after it.
+    if (/\d/.test(tag)) tags = await readTags(name, registry);
   } catch (error) {
-    const { next, major } = before;
-    return { error, ...(next && { next }), ...(major && { major }) };
+    return { ...before, error };
   }
-  const found = newerTags(tag, tags ?? []);
-  let next = await describe(found.next);
+  const { useless } = before;
+  const news: News = { ...(useless && { useless }) };
+  /** One version that can't be read doesn't hide the others. */
+  const describe = async (
+    kind: "next" | "unsure" | "major",
+    wanted: string | undefined,
+  ): Promise<void> => {
+    // Without a digest, a tag that moves on would say nothing.
+    const isGood = digest !== undefined || !whyNotExact(`${name}:${wanted}`);
+    if (wanted === undefined || !isGood) return;
+    const known = before[kind]?.tag === wanted ? before[kind] : undefined;
+    try {
+      if (news.error instanceof RegistryBusy) throw news.error;
+      const now = await registry.digest(wanted);
+      if (wanted === tag && now === digest) return;
+      // A person looks at the others first, and that isn't worth a download.
+      const isUnknown = kind === "next" && known?.digest !== now;
+      if (isUnknown && now === useless) return;
+      if (isUnknown) {
+        spendDownload();
+        if (!(await isForThisMachine(registry, now))) {
+          news.useless = now;
+          return;
+        }
+      }
+      news[kind] = { tag: wanted, digest: now };
+    } catch (error) {
+      news.error ??= error;
+      if (known) news[kind] = known;
+    }
+  };
+  const { next, unsure, major } = newerTags(tag, tags ?? [], name);
+  await describe("next", next);
   // The same version can be built again, for example with a repaired library. Some projects also delete old ones.
   const canBeRebuilt = digest !== undefined && (!tags || tags.includes(tag));
-  if (!next && canBeRebuilt) next = await describe(tag);
-  const major = await describe(found.major);
-  return { ...(next && { next }), ...(major && { major }), error };
+  if (!news.next && canBeRebuilt) await describe("next", tag);
+  await describe("unsure", unsure);
+  await describe("major", major);
+  return news;
 }
 
 /** What Docker calls the processor of this machine. */
 const architecture = process.arch === "arm64" ? "arm64" : "amd64";
 
-/** Undefined when there is nothing for this machine, for example because it's still being published. */
-async function inspect(
+/** A version may have nothing for it, for example because it's still being published. */
+async function isForThisMachine(
   registry: Registry,
-  tag: string,
   digest: string,
-): Promise<Found | undefined> {
-  const { manifest } = await registry.manifest(digest);
-  const own = manifest.manifests?.find(
-    ({ platform }) =>
-      platform?.os === "linux" && platform.architecture === architecture,
-  );
-  if (manifest.manifests && !own) return undefined;
-  const { config } = own
-    ? (await registry.manifest(own.digest)).manifest
-    : manifest;
+): Promise<boolean> {
+  const { manifests, config } = (await registry.manifest(digest)).manifest;
+  if (manifests) {
+    return manifests.some(
+      ({ platform }) =>
+        platform?.os === "linux" && platform.architecture === architecture,
+    );
+  }
+  // An image that isn't a list says only in its config what it's for.
   const about = config && (await registry.config(config.digest));
-  // An image that isn't a list says only here what it's for.
-  if ((about?.architecture ?? architecture) !== architecture) return undefined;
-  const labels = about?.config?.Labels;
-  const source = pageIn(labels?.["org.opencontainers.image.source"]);
-  return { tag, digest, ...(source && { source }) };
+  return (about?.architecture ?? architecture) === architecture;
 }
 
 /** Written in the usual way, because `URL.parse` also takes addresses that others don't. */

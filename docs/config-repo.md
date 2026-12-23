@@ -405,6 +405,18 @@ Between the apps of one machine, they also refuse the same port, the same web ad
 
 Docker Compose itself judges the rest of a Compose file. Let it read each one in your workflow too, with `docker compose config --quiet`.
 
+## From Renovate to SnakeDen
+
+Earlier versions of `snakeden setup` used [Renovate](https://github.com/apps/renovate) to find new versions. SnakeDen does that itself now, and both together would propose everything twice. In a config repo from before:
+
+1. Remove the repo from the Renovate app in your [settings on GitHub](https://github.com/settings/installations), or uninstall the app.
+2. Close the open pull requests of `renovate[bot]`, and delete their branches.
+3. Delete `renovate.json`.
+4. In `.github/workflows/checks.yaml`, replace the id of the commit in the line `SNAKEDEN: …` with `main`, and delete the comment above it that begins with `renovate:`. Renovate raised this id. Without it, the checks would stay as old as they are now.
+5. If you like, take the permissions Pull requests, Commit statuses and Actions away from the token of the den. It only needs Contents, and Workflows for `snakeden setup`.
+
+`GITHUB_BOT` in the settings of the den does nothing anymore.
+
 ## Why it is built this way
 
 - **One folder for each app.** An app is updated, undone and moved as a whole. Its folder is all that a machine needs for that, and the history of the folder is the history of the app.

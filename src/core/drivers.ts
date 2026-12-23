@@ -71,6 +71,8 @@ export type FoundVersion = {
   /** Of the code, where that is known. */
   commit?: string;
   major: boolean;
+  /** Its name doesn't tell how large the step is. */
+  unsure?: true;
   /** Full images. `source` is the repo that an image says it comes from. */
   images: {
     service: string;

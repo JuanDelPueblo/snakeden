@@ -262,21 +262,32 @@ Without a token, or in a [home den](home-den.md), nobody writes to Git, and no v
 
 ### Which versions count
 
-`src/config/newer-tags.ts` compares the tags of an image. A newer one has to look like the one in Git:
+An app with `updates = "auto"` installs what the machine finds, so the machine has to be sure. `src/config/newer-tags.ts` sorts each tag into one of four groups:
 
-- What is before and after the numbers is the same. After `v1.2.3` comes `v1.2.4`, but not `1.2.4` or `v1.2.4-alpine`. The number of a build, such as the 2 in `1.2.3-2`, goes up like the others.
-- It is built on the same thing. After `0.8.0-pg16` comes `0.8.1-pg16`, but never `0.8.1-pg17`, because PostgreSQL 17 can't open the data of 16. Smaller steps count, such as from `18.4-alpine3.20` to `18.4-alpine3.21`.
-- It has as many numbers. Only a version with two or more may gain or lose some, because many projects write `12.4` and then `12.4.1`. `1.28` doesn't count when there is also a `1.28.0`, because it moves on with each `1.28`.
-- It is higher. When a project takes a version back, nothing happens.
-- It is no try, such as `2.0.0-beta.1`. Whoever runs one gets the next one, and then the version itself.
-- It is no date, such as `20261223`, unless the one in Git is a date too.
-- With a date and a commit, such as `2026.12.22-3d7dbb6a3`, a project has a version after each change. Then the next one counts when it is a week newer.
+- **A small step.** Every part of the tag is understood and of the same form as in Git: the same words before and after the numbers, and as many numbers. Only a number after the first one goes up. This is the only group that is installed without a question.
+- **An unclear step.** The first number is the same, but something else differs. For example, `12.4.1` comes after `12.4`, or `18.5-alpine3.21` after `18.4-alpine3.20`. The app shows it, and says that SnakeDen can't tell how much it changes.
+- **A major step.** The first number changes.
+- **Nothing.** Not even the order is clear, so the version isn't offered.
 
-When the first number changes, the version is a major one. The machine names the highest version without such a step, and next to it the highest one with it. So an app with `updates = "auto"` still gets the small ones, while a major one waits for you.
+These rules decide more precisely:
 
-With a digest behind the tag, the digest follows. SnakeDen then also offers the same tag when it leads to another image, as with `version-4.0.20.3014` after a new build. That is the only thing it can find for a tag without numbers, such as `stable`. Without a digest in Git, only the tag changes.
+- **Databases.** For MySQL, MariaDB, MongoDB, Percona, Cassandra, ScyllaDB, ClickHouse and CockroachDB, a change of the second number is a major step too, such as from `8.0` to `8.4`. Their data doesn't go back.
+- **What the image is built on.** After `0.8.0-pg16` comes `0.8.1-pg16`. A tag with `-pg17` is only offered, as a major step, when the project has nothing newer for `pg16`. The same goes for a number without a word, such as the 18 of Node.js in `4.0.8-18`. When the numbers begin with 0 or 1 for a version, they count builds and go up.
+- **Processors.** `arm64v8-10.11.10` is version 10.11.10 with a fixed beginning, and the same goes for others, such as `libtorrentv1-`.
+- **Tags that move on.** `1.28` isn't a version when there is also a `1.28.0`. After `1.27` in Git comes `1.28`, and never `1.28.0`.
+- **Dates.** A later date of the same form is a small step, such as `261223` after `240915`. A date never comes after a version. `2026.12.0` counts as a version, so a new year is a major step.
+- **A date with a commit.** For a tag such as `2026.12.22-3d7dbb6a3`, a project has a version after each change. The next one counts when it's a week newer.
+- **Tries.** `2.0.0-beta.1` never comes after a finished version. Whoever runs one gets the next try, and the finished version as an unclear step.
+- **Ids of commits.** A tag such as `git-e6b2915` says nothing about what came later, so nothing is offered. The number of a pull request doesn't either.
+- **Old tags with a high number.** Many images have some from another way to count, such as `14.3.9` and `20.04.1` next to `5.3.1`. A major step may leave out one number at most, or begin to count in years, such as `26.4`. Another count of numbers only counts when it begins with a first version, such as `12.0` after `10.11.11`.
 
-All new versions of one app are one update, because its images often belong together. A version waits until the registry has an image for the kind of processor that the machine has.
+Nothing is ever lower than what Git has. When a project takes a version back, nothing happens.
+
+`src/config/newer-tags.real.test.ts` has the expected answers for the real tags of more than 30 images.
+
+With a digest behind the tag, the digest follows. SnakeDen then also offers the same tag when it leads to another image, as with `version-4.0.20.3014` after a new build. That is the only thing it can find for a tag without a version, such as `stable`. Without a digest in Git, only the tag changes.
+
+All small steps of one app are one update, because its images often belong together. Its unclear steps are another one, and so are its major ones.
 
 ### How the machine looks
 
@@ -285,7 +296,9 @@ The agent asks about each image every six hours, and within five minutes when Gi
 - It asks each registry for one image after the other, and several registries at the same time. One that is down doesn't keep the others from answering.
 - When a registry wants fewer requests, the agent leaves it alone for as long as it says, or for an hour.
 - After another problem, it tries again an hour later. When that goes on for a day, the page of the app says why. "Check for updates" says it at once.
-- It asks for the digest of a version with `HEAD`, which Docker Hub doesn't count as a download, and reads what an image is made of once.
+- Lists of tags and digests don't count as downloads. The agent gets a digest with `HEAD`.
+- Before it offers a small step, it reads once whether the version has an image for the processor of the machine. A registry counts this as a download, and Docker Hub allows 100 of them in six hours without a sign-in, for your whole home. So the agent does this at most 30 times in six hours for each registry. The other new versions follow later. "Check for updates" says so.
+- It doesn't do this for unclear and major steps, because a person chooses those. If there is nothing for the processor of the machine, the update fails, and the app keeps the version that it has.
 
 What a registry answers comes from outside:
 
@@ -298,7 +311,7 @@ What a registry answers comes from outside:
 
 ### Release notes
 
-The den reads them from the releases on GitHub, when the image says in its label `org.opencontainers.image.source` which repo it comes from. They are all releases after the old version, up to the new one, and shown as text. `GITHUB_TOKEN` can read every public repo. For a private one, the page has a link and no notes, unless the token may also read its Contents.
+The den reads them from the releases on GitHub, when the image that is installed says in its label `org.opencontainers.image.source` which repo it comes from. They are all releases after the old version, up to the new one, and shown as text. `GITHUB_TOKEN` can read every public repo. For a private one, the page has a link and no notes, unless the token may also read its Contents.
 
 ### What an update does
 
@@ -318,8 +331,8 @@ The den takes a version back only when the machine has really tried it, or when 
 
 With `updates = "auto"` in its [`app.toml`](config-repo.md#apptoml), an app gets new versions by itself. The code is in `src/features/apps/automatic.ts`. It looks every 30 seconds, updates one app at a time on each machine, and takes the same path as a person. It leaves these to you:
 
-- major versions
-- versions that went wrong before
+- major steps, and those that are unclear
+- versions that contain an image that went wrong before. When several images changed at once, those with another tag count, and not one that was only built again
 - an app for which Git has other changes too
 - an app that doesn't run well at the moment, because nobody could tell afterwards what broke it
 
@@ -343,6 +356,8 @@ An update of SnakeDen itself ends the den in step 5. The agent goes on without i
 
 - The den doesn't follow `extends` and `include`, and changes only the `compose.yaml` of an app.
 - An image whose version is a variable, or that only a digest names, has no newer versions.
+- The version has to stand in the file as Compose uses it. If the same text also decides something else, the den doesn't change it, and says what to write.
+- An image can have a version whose name fits, although it isn't what comes next. The rules above leave out what is unclear, but no rule knows every project.
 
 ### Rejected alternatives
 

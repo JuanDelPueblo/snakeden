@@ -89,3 +89,15 @@ test("the question before an update says which version it installs", () => {
     "From 1.0 to 1.1. Git also has other changes for this app. They'll be installed too.",
   );
 });
+
+test("a version whose name says too little is explained before the update", () => {
+  const update = {
+    ...{ id: "x", commit: "c", url: "https://example.com", hasNotes: false },
+    changes: [{ service: "web", from: "12.4", to: "12.4.1" }],
+    ...{ major: false, unsure: true as const },
+  };
+  const wiki = { name: "Wiki" } as Parameters<typeof aboutUpdate>[0];
+  expect(aboutUpdate(wiki, update)).toBe(
+    "From 12.4 to 12.4.1. SnakeDen can't tell how much this version changes.",
+  );
+});

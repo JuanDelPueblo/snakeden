@@ -16,6 +16,7 @@ const start = (more: Partial<NewerImagesOptions> = {}) =>
   new NewerImages({
     ...{ folder, registry: registry.options, now: () => now },
     signIns: async () => new Map(),
+    sourceOf: async () => undefined,
     ...more,
   });
 beforeEach(() => {
@@ -28,20 +29,17 @@ afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
 test("the digest follows the version, where Git has one", async () => {
   const old = registry.publish(`${wiki}:v1.0.0`);
-  const digest = registry.publish(`${wiki}:v1.1.0`, {
-    source: "https://github.com/team/wiki",
-  });
+  const digest = registry.publish(`${wiki}:v1.1.0`);
   const major = registry.publish(`${wiki}:v2.0.0`);
   const [plain, exact] = [`${wiki}:v1.0.0`, `${wiki}:v1.0.0@${old}`];
   await images.look([plain, exact]);
-  const source = "https://github.com/team/wiki";
   expect(images.of(plain)).toEqual([
-    { image: plain, to: `${wiki}:v1.1.0`, source },
-    { image: plain, to: `${wiki}:v2.0.0`, isMajor: true },
+    { image: plain, to: `${wiki}:v1.1.0` },
+    { image: plain, to: `${wiki}:v2.0.0`, step: "major" },
   ]);
   expect(images.of(exact)).toEqual([
-    { image: exact, to: `${wiki}:v1.1.0@${digest}`, source },
-    { image: exact, to: `${wiki}:v2.0.0@${major}`, isMajor: true },
+    { image: exact, to: `${wiki}:v1.1.0@${digest}` },
+    { image: exact, to: `${wiki}:v2.0.0@${major}`, step: "major" },
   ]);
 });
 
@@ -208,16 +206,13 @@ test("an image that has nothing new costs no download", async () => {
 test("a version that can't be read doesn't hide the others", async () => {
   const digest = registry.publish(`${wiki}:1.0`);
   const image = `${wiki}:1.0@${digest}`;
-  registry.publish(`${wiki}:1.1`);
-  const major = registry.publish(`${wiki}:2.0`);
-  registry.contents.delete(major);
+  registry.contents.delete(registry.publish(`${wiki}:1.1`));
+  registry.publish(`${wiki}:2.0`);
   const { problems } = await images.look([image]);
   expect(problems).toHaveLength(1);
-  expect(images.of(image)).toMatchObject([
-    { to: expect.stringContaining(":1.1@") },
-  ]);
+  expect(images.of(image)).toMatchObject([{ step: "major" }]);
   // An hour later, all of it is there.
-  registry.publish(`${wiki}:2.0`);
+  registry.publish(`${wiki}:1.1`);
   now += hour;
   expect(await images.look([image])).toEqual({ hasNews: true, problems: [] });
   expect(images.of(image)).toHaveLength(2);
@@ -228,19 +223,86 @@ test("a version that its project has deleted still gets a newer one", async () =
   const image = `${wiki}:1.0@sha256:${"a".repeat(64)}`;
   const { problems } = await images.look([image]);
   expect(problems).toEqual([]);
-  expect(images.of(image)).toMatchObject([{ isMajor: true }]);
+  expect(images.of(image)).toMatchObject([{ step: "major" }]);
 });
 
 test("an odd address on an image is written in the usual way or left out", async () => {
-  const sourceOf = async (source: string) => {
-    registry.publish(`${wiki}:1.1`, { source });
-    await images.look([`${wiki}:1.0`], { again: true });
-    return images.of(`${wiki}:1.0`)[0]!.source;
-  };
   registry.publish(`${wiki}:1.0`);
+  registry.publish(`${wiki}:1.1`);
+  const sourceOf = async (source: string | undefined) => {
+    rmSync(join(folder, "newer-images.json"), { force: true });
+    const own = start({ sourceOf: async () => source });
+    await own.look([`${wiki}:1.0`]);
+    return own.of(`${wiki}:1.0`)[0]!.source;
+  };
   expect(await sourceOf(" https:github.com/team/wiki")).toBe(
     "https://github.com/team/wiki",
   );
   expect(await sourceOf("javascript:alert(1)")).toBeUndefined();
   expect(await sourceOf("team/wiki")).toBeUndefined();
+  expect(await sourceOf(undefined)).toBeUndefined();
+});
+
+const downloads = () =>
+  registry.requests.filter(({ what }) => /^GET .*\/manifests\//.test(what))
+    .length;
+
+test("most downloads of a registry stay for the apps", async () => {
+  const all = Array.from({ length: 40 }, (_, i) => `app${i}:1.0.0`);
+  for (const image of all) {
+    registry.publish(image);
+    registry.publish(image.replace("1.0.0", "1.1.0"));
+    registry.publish(image.replace("1.0.0", "2.0.0"));
+  }
+  const small = () =>
+    all.filter((image) => images.of(image).some(({ step }) => !step)).length;
+  const { problems } = await images.look(all, { again: true });
+  expect(downloads()).toBe(30);
+  expect(small()).toBe(30);
+  // A person looks at those first, so nobody needs to know more.
+  expect(
+    all.every((image) => images.of(image).at(-1)?.step === "major"),
+  ).toBeTrue();
+  expect(problems).toHaveLength(10);
+  expect(problems[0]).toStartWith("Many apps have new versions, and docker.io");
+
+  // The next process counts on.
+  now += 2 * hour;
+  images = start();
+  await images.look(all);
+  expect(downloads()).toBe(30);
+  now += 5 * hour;
+  await images.look(all);
+  expect(downloads()).toBe(40);
+  expect(small()).toBe(40);
+  // Nothing new costs nothing, however often somebody asks.
+  await images.look(all, { again: true });
+  expect(downloads()).toBe(40);
+});
+
+test("a version for other machines is only looked at once", async () => {
+  registry.publish(`${wiki}:1.0`);
+  registry.publish(`${wiki}:1.1`, { architectures: ["riscv64"] });
+  await images.look([`${wiki}:1.0`]);
+  await images.look([`${wiki}:1.0`], { again: true });
+  expect(downloads()).toBe(1);
+});
+
+test("a name that no registry can have costs only its own app", async () => {
+  registry.publish(`${wiki}:1.0`);
+  registry.publish(`${wiki}:1.1`);
+  const bad = ["ghcr.io:x/foo:1.0.0", "ghcr.io:99999/a:1.0"];
+  const { problems } = await images.look([...bad, `${wiki}:1.0`]);
+  expect(problems).toHaveLength(2);
+  expect(problems[0]).toContain("isn't the name of an image.");
+  expect(images.of(`${wiki}:1.0`)).toHaveLength(1);
+});
+
+test("a version that is unclear is told apart", async () => {
+  for (const tag of ["12.3", "12.4", "12.4.1"])
+    registry.publish(`${wiki}:${tag}`);
+  await images.look([`${wiki}:12.4`]);
+  expect(images.of(`${wiki}:12.4`)).toEqual([
+    { image: `${wiki}:12.4`, to: `${wiki}:12.4.1`, step: "unsure" },
+  ]);
 });

@@ -304,6 +304,8 @@ export type AppUpdate = {
   changes: { service: string; from: string; to: string }[];
   /** The first number of a version goes up, so the app may work differently afterwards. */
   major: boolean;
+  /** Its name doesn't tell enough, so only a person may choose it. */
+  unsure?: true;
   hasNotes: boolean;
   /** Git has it already, but the app doesn't run it. Updating then only does the rest. */
   accepted?: true;

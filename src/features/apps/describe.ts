@@ -59,7 +59,7 @@ function describeHeld(app: App): string | undefined {
 }
 
 function describeUpdate(update: AppUpdate): string | undefined {
-  const { changes, major, settings } = update;
+  const { changes, major, unsure, settings } = update;
   // The title of the question says it all.
   if (settings) return undefined;
   const [change, ...others] = changes;
@@ -68,10 +68,13 @@ function describeUpdate(update: AppUpdate): string | undefined {
     others.every(({ from, to }) => change.from === from && change.to === to)
       ? `From ${change.from} to ${change.to}.`
       : `${changes.map(({ service, to }) => `${service} to ${to}`).join(", ")}.`;
-  return major
-    ? `${step} This is a major version, so it can change how the app works.`
-    : step;
+  if (major) {
+    return `${step} This is a major version, so it can change how the app works.`;
+  }
+  return unsure ? `${step} ${unsureText}` : step;
 }
+
+export const unsureText = "SnakeDen can't tell how much this version changes.";
 
 /** An app that someone stopped on purpose is fine. */
 export function needsAttention({ state }: App): boolean {

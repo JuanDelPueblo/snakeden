@@ -11,7 +11,7 @@ import { Spinner } from "@/web/components/spinner.tsx";
 import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { parseDiff } from "@/web/diff.ts";
 import { settingsWords, useAppChange } from "./actions.ts";
-import { otherChangesText } from "./describe.ts";
+import { otherChangesText, unsureText } from "./describe.ts";
 
 /** The old and the new version, for example "10.11.4 → 10.11.5". */
 export function Versions({ update }: { update: AppUpdate }) {
@@ -184,7 +184,8 @@ function UpdateItem({
 }) {
   const { change, disabled } = useAppChange(app);
   const [open, setOpen] = useState(false);
-  const { changes, major, accepted, problem, hasNotes, url } = update;
+  const { changes, major, unsure, accepted, problem, hasNotes, url } = update;
+  const needsLook = major || unsure;
   const to = changes.map((one) => one.to).join(", ");
   return (
     <li className="flex flex-col gap-3 px-4 py-3">
@@ -196,12 +197,13 @@ function UpdateItem({
       ) : problem ? (
         <ProblemNote>{problem}</ProblemNote>
       ) : (
-        (update.failedBefore || major) && (
+        (update.failedBefore || needsLook) && (
           <p className="text-muted-foreground">
             {update.failedBefore &&
               "This version didn't work before, so the one from before came back. "}
-            {major && `It can change how ${app.name} works.`}
-            {major && hasNotes && " Read the release notes first."}
+            {major && `${app.name} may work differently afterwards.`}
+            {unsure && unsureText}
+            {needsLook && hasNotes && " Read the release notes first."}
           </p>
         )
       )}

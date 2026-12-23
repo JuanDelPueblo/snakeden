@@ -676,7 +676,7 @@ const appReport = object({
     list(
       object({
         ...{ image: sentences, to: sentences },
-        isMajor: optional(flag),
+        step: optional(oneOf("unsure", "major")),
         source: optional(webAddress),
       }),
       100,

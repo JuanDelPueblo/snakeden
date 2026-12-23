@@ -51,7 +51,7 @@ export const actionsOf = (app: App): AppAction[] =>
 /**
  * Changes an app. It asks first when the action interrupts an app that runs: stopping, restarting and
  * updating do. Starting never does, and neither does updating an app that is stopped. It also asks when
- * the new version is a major one or stays on hold, or when Git has more that comes along.
+ * the new version is a major one, an unclear one or stays on hold, or when Git has more that comes along.
  */
 export function useAppChange(app: App) {
   const plain = useAction(path);
@@ -72,7 +72,7 @@ export function useAppChange(app: App) {
         ? aboutUpdate(app, update)
         : otherChanges && "Git has changes for this app. They'll be installed.";
     const isPlain = update
-      ? !update.major && !otherChanges
+      ? !update.major && !update.unsure && !otherChanges
       : about === undefined;
     if (!interrupts(app, action) && isPlain) {
       void plain.run(body);

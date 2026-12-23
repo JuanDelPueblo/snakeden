@@ -37,21 +37,24 @@ export function describeReleases(
   to: string,
 ): { notes?: string; url?: string } {
   const [old, next] = [versionOf(from), versionOf(to)];
-  if (!old || !next) return {};
   const seen = new Set<string>();
+  const isLong = old && next && next.length > 1;
   const wanted = releases
     .flatMap((release) => {
-      const version = versionIn(release.tag_name);
-      if (!version || release.draft) return [];
-      // One number alone says too little, as in "22-alpine3.20" or "RELEASE.2026-04-22".
-      if (next.length === 1 && release.tag_name.replace(/^v/, "") !== to) {
-        return [];
+      const { tag_name: name, draft, prerelease } = release;
+      if (draft) return [];
+      // A date, or one number alone as in "22-alpine3.20", says too little to look for others.
+      if (!isLong) {
+        const isTo = name.replace(/^v/, "") === to;
+        return isTo ? [{ release, version: [], isTo }] : [];
       }
+      const version = versionIn(name);
+      if (!version) return [];
       const isTo = compareVersionNumbers(version, next) === 0;
       const isBetween =
         compareVersionNumbers(version, old) > 0 &&
         compareVersionNumbers(version, next) < 0;
-      if (!isTo && !(isBetween && !release.prerelease)) return [];
+      if (!isTo && !(isBetween && !prerelease)) return [];
       // An image can be released again with the same version of the program in it.
       const key = version.join(".");
       if (seen.has(key)) return [];

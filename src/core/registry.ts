@@ -157,7 +157,9 @@ export function registryClient({
 
   return (image: string, { auth, mayBeInside }: RegistryAccess = {}) => {
     const { host, path } = placeOf(image);
-    const home = new URL(`https://${host}`);
+    const found = URL.parse(`https://${host}`);
+    if (!found) throw new Problem(`${image} isn't the name of an image.`, 422);
+    const home: URL = found;
     let token: string | undefined;
 
     /** Follows a registry to where it keeps its files. What lets this in stays with the first host. */

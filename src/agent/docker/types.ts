@@ -171,6 +171,8 @@ export type Image = {
   volumes: string[];
   /** Who runs in it, for example "1000:1000". Root when it's empty. */
   user: string;
+  /** Where its code is, as it says itself. Anybody can write anything there. */
+  source?: string;
 };
 
 export type Usage = {
