@@ -44,7 +44,7 @@ const poolOf = (contents: Pool["contents"], usedBytes: number) =>
 
 test("each entry of a pool belongs to one part, and the rest are files", () => {
   const contents: Pool["contents"] = [
-    { label: "Old versions (snapshots)", bytes: 20, kind: "snapshots" },
+    { label: "Snapshots", bytes: 20, kind: "snapshots" },
     { label: "Jellyfin", bytes: 300, appId: "home/jellyfin" },
     { label: "Films", bytes: 100 },
     { label: "VM disks", bytes: 80, kind: "vms" },

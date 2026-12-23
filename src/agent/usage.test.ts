@@ -7,6 +7,8 @@ import { UsageReader } from "./usage.ts";
 const GiB = 2 ** 30;
 const kib = (bytes: number) => bytes / 1024;
 const id = "c".repeat(64);
+const mac = "02:00:00:12:34:56";
+const tap = "/sys/class/net/tap0a1b2c3d/statistics";
 const group = `/sys/fs/cgroup/system.slice/docker-${id}.scope`;
 
 let files: Record<string, string>;
@@ -56,6 +58,8 @@ function start({
     [`${group}/memory.current`]: `${3 * GiB}\n`,
     [`${group}/memory.stat`]: `anon 5\ninactive_file ${GiB / 2}\nactive_file ${GiB / 4}\nslab_reclaimable ${GiB / 4}\nslab 7\n`,
     "/proc/77/status": `VmRSS: 9 kB\nRssAnon:  ${kib(GiB)} kB\nRssFile:  999 kB\nRssShmem: ${kib(2 * GiB)} kB\nHugetlbPages: 0 kB\n`,
+    [`${tap}/rx_bytes`]: "1000\n",
+    [`${tap}/tx_bytes`]: "5000\n",
   };
   write();
   // More of the same app that use as much as the first one.
@@ -70,8 +74,14 @@ function start({
   const server = Bun.serve({
     unix: incusSocket,
     fetch(request) {
-      asked.push(new URL(request.url).pathname);
-      return Response.json({ type: "sync", metadata: { pid: 77 } });
+      const { pathname } = new URL(request.url);
+      asked.push(pathname);
+      const instance = {
+        config: { "volatile.lan.host_name": "tap0a1b2c3d" },
+        devices: { lan: { type: "nic", parent: "br0", hwaddr: mac } },
+      };
+      const metadata = pathname.endsWith("/state") ? { pid: 77 } : instance;
+      return Response.json({ type: "sync", metadata });
     },
   });
   stop = async () => {
@@ -113,10 +123,45 @@ test("tells how busy the machine is, and how much of that each app and VM is", a
       memory: { usedBytes: megabytes(10 * GiB), totalBytes: 32 * GiB },
     },
     apps: [{ app: "wiki", cores: 0.5, memoryBytes: megabytes(2 * GiB) }],
-    vms: [{ vm: "dev", cores: 1.2, memoryBytes: megabytes(3 * GiB) }],
+    vms: [
+      {
+        ...{ vm: "dev", cores: 1.2, memoryBytes: megabytes(3 * GiB) },
+        // What the machine sends into the cable is what the VM receives.
+        cards: [
+          {
+            ...{ mac, received: 5000, sent: 1000 },
+            ...{ receivedPerSecond: 0, sentPerSecond: 0 },
+          },
+        ],
+      },
+    ],
   });
   // Neither is asked again for what stays the same, nor about what isn't an app of this machine.
-  expect(asked).toEqual([id, "/1.0/instances/dev/state"]);
+  expect(asked.toSorted()).toEqual([
+    ...["/1.0/instances/dev", "/1.0/instances/dev/state", id],
+  ]);
+});
+
+test("the speed of a network card is over the time between two looks", async () => {
+  const reader = start();
+  const look = async (seconds: number, received: number, sent: number) => {
+    pass(seconds, { all: 1, app: 0, vm: 0 });
+    files[`${tap}/tx_bytes`] = `${received}\n`;
+    files[`${tap}/rx_bytes`] = `${sent}\n`;
+    return (await reader.read()).vms![0]!.cards![0];
+  };
+  const [first] = (await reader.read()).vms!;
+  expect(first!.cards).toEqual([{ mac, received: 5000, sent: 1000 }]);
+  expect(await look(10, 1_005_000, 1000)).toEqual({
+    ...{ mac, received: 1_005_000, sent: 1000 },
+    ...{ receivedPerSecond: 100_000, sentPerSecond: 0 },
+  });
+  // A machine that was too busy to look for a while doesn't make it faster.
+  expect((await look(20, 3_005_000, 1000))!.receivedPerSecond).toBe(100_000);
+  // After a long break, nobody knows how fast it is now.
+  expect(await look(3600, 9_005_000, 1000)).not.toHaveProperty(
+    "receivedPerSecond",
+  );
 });
 
 test("what Linux counts as free already isn't taken off twice", async () => {
@@ -190,7 +235,7 @@ test("what stops goes away, and what starts again is found anew", async () => {
   // Another process has the number of the VM now.
   files["/proc/77/stat"] = files["/proc/77/stat"]!.replace("5555", "6666");
   await reader.read();
-  expect(asked.filter((one) => one.includes("dev"))).toHaveLength(2);
+  expect(asked.filter((one) => one.endsWith("/state"))).toHaveLength(2);
 });
 
 test("a look after a long time says how it is now, and not on average since then", async () => {

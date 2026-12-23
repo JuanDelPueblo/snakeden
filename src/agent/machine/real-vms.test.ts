@@ -138,6 +138,21 @@ mac = "02:00:00:5d:0e:01"
       });
       await reached(address);
       expect(await inGuest(address, "hostname; sudo whoami")).toBe("web\nroot");
+      // The image has no program that tells Incus more, so this is what the machine sees by itself.
+      const { network } = await vm();
+      console.log(JSON.stringify(network));
+      const [card] = network!.cards;
+      expect(network!.cards).toHaveLength(1);
+      expect(card).toMatchObject({
+        ...{ mac: "02:00:00:5d:0e:01", network: bridge },
+        ...{ isHome: true, isUp: true },
+      });
+      expect(card!.addresses[0]).toBe(address);
+      expect(network!.hasTools).toBe(false);
+      const guest = "cat /sys/class/net/e*/address; hostname -I";
+      const [mac, addresses = ""] = (await inGuest(address, guest)).split("\n");
+      expect(card!.mac).toBe(mac!);
+      expect(addresses.split(" ")).toContain(address);
       expect(await largestDisk(address)).toBe(8 * 2 ** 30);
       expect((await settings().look()).problems).toEqual(
         expect.not.arrayContaining([expect.objectContaining({ topic: "vms" })]),
@@ -168,6 +183,14 @@ mac = "02:00:00:5d:0e:01"
       // Its GB, and a little for the program that plays the computer.
       expect(memoryBytes).toBeGreaterThan(300e6);
       expect(memoryBytes).toBeLessThan(1.3 * 2 ** 30);
+      // Ten megabytes in one direction, which the other one only confirms.
+      const moved = () => reader.read().then(({ vms: [one] = [] }) => one!);
+      const before = (await moved()).cards![0]!;
+      expect(before.mac).toBe("02:00:00:5d:0e:01");
+      await inGuest(address!, "head -c 10000000 /dev/zero");
+      const after = (await moved()).cards![0]!;
+      expect(after.sent - before.sent).toBeWithin(10e6, 13e6);
+      expect(after.received - before.received).toBeWithin(1, 3e6);
       expect(machine!.cores).toBeGreaterThanOrEqual(cores!);
       await inGuest(address!, "rm /dev/shm/x");
     },
@@ -236,7 +259,7 @@ mac = "02:00:00:5d:0e:01"
   );
 
   test(
-    "grows, goes back to an earlier state, and comes back from there",
+    "grows, goes back to a snapshot, and comes back from there",
     async () => {
       const { address } = await vm();
       await inGuest(address!, "echo before > note; sync");

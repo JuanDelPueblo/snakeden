@@ -177,7 +177,7 @@ export async function showVms(
   return answer(options, all.map(vmShape), () =>
     listOr(
       "There are no VMs.",
-      ["VM", "STATE", "CPUS", "MEMORY", ""],
+      ["VM", "STATE", "THREADS", "MEMORY", ""],
       all.map((vm) => [
         ...[vm.id, stateWords[vm.state], String(vm.cpus)],
         `${Number((vm.memoryBytes / 1024 ** 3).toFixed(1))} GiB`,

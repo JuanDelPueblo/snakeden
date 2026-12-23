@@ -168,8 +168,11 @@ export function readItemId(id: string): Item | undefined {
 }
 
 /** One folder can be there for several clients. */
-export const exportId = ({ path, client }: OwnState["exports"][number]) =>
-  `${path} ${client}`;
+export const exportId = ({
+  path,
+  client,
+  clients = [client],
+}: OwnState["exports"][number]) => [path, ...clients].join(" ");
 export const snapshotId = ({
   dataset,
   schedule,
@@ -236,11 +239,30 @@ export function systemOf(
   };
 }
 
-export const poolsOf = (machineId: string, { pools }: Report): Pool[] =>
+export const poolsOf = (
+  machineId: string,
+  { pools }: Report,
+  own?: Pick<OwnState, "vms" | "shares" | "exports">,
+): Pool[] =>
   pools.map((pool) => ({
     ...pool,
     id: `${machineId}/${pool.name}`,
     machineId,
+    contents: pool.contents.map(({ app, volume, folder, ...entry }) => {
+      const vm = volume && own?.vms.find(({ disk }) => disk === volume);
+      if (vm)
+        return { ...entry, label: vm.name, vmId: `${machineId}/${vm.name}` };
+      const path = folder && `/mnt/${folder}`;
+      const share = path && own?.shares.find((one) => one.path === path);
+      const nfs = path && own?.exports.find((one) => one.path === path);
+      return {
+        ...entry,
+        ...(app && { appId: `${machineId}/${app}` }),
+        ...(share && { shareId: `${machineId}/share ${share.name}` }),
+        ...(!share &&
+          nfs && { shareId: `${machineId}/export ${exportId(nfs)}` }),
+      };
+    }),
   }));
 
 export function loadOf(
@@ -254,8 +276,13 @@ export function loadOf(
     apps: unique(apps, ({ app }) => app).map(({ app, ...needs }) => ({
       ...{ id: idOf(app), ...needs },
     })),
-    vms: unique(vms, ({ vm }) => vm).map(({ vm, ...needs }) => ({
+    vms: unique(vms, ({ vm }) => vm).map(({ vm, cards, ...needs }) => ({
       ...{ id: idOf(vm), ...needs },
+      ...(cards && {
+        cards: cards.map(({ received, sent, ...card }) => ({
+          ...{ ...card, receivedBytes: received, sentBytes: sent },
+        })),
+      }),
     })),
   };
 }

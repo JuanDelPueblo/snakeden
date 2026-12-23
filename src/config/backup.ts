@@ -216,7 +216,7 @@ export function checkBackup(
   );
   findRepeated(
     targets,
-    (one) => (one.kind === "disk" ? one.uuid : one.path),
+    (one) => (one.kind === "disk" ? one.uuid.toLowerCase() : one.path),
     twice("Two backup targets use"),
   );
   findRepeated(folders, ({ path }) => path, twice("There is a backup of"));

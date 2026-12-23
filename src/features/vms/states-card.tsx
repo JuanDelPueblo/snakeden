@@ -23,22 +23,22 @@ export function StatesCard({
   const goBack = ({ id: state, at }: VmSavedState) =>
     confirm({
       title: `Take ${name} back to ${formatDate(at)}?`,
-      description: `What it has saved since then is gone from it. How it is now is saved first, so you can come back.${runs === "running" ? " It restarts." : ""}`,
+      description: `Everything saved since then is gone from ${name}. A snapshot of now is taken first, so you can come back.${runs === "running" ? ` ${name} restarts.` : ""}`,
       action: "Go back",
       destructive: true,
       run: () => send("/api/vms/undo", { id, state }),
     });
   const remove = ({ id: state, at }: VmSavedState) =>
     confirm({
-      title: `Delete the state of ${formatDate(at)}?`,
-      action: "Delete state",
+      title: `Delete the snapshot of ${formatDate(at)}?`,
+      action: "Delete snapshot",
       destructive: true,
       run: () => send("/api/vms/delete-state", { id, state }),
     });
 
   return (
     <SectionCard
-      title="Earlier states"
+      title="Snapshots"
       description="On the same disks, so they're no backup"
       padded={false}
       action={
@@ -50,14 +50,14 @@ export function StatesCard({
           onClick={() => save.run({ id })}
         >
           <SaveIcon />
-          Save now
+          Take snapshot
         </Button>
       }
     >
       {states.length === 0 ? (
-        <p className="px-4 pb-4 text-muted-foreground">Nothing saved yet</p>
+        <p className="px-4 pb-4 text-muted-foreground">No snapshots yet</p>
       ) : (
-        <ShowMore items={states} limit={3} what="states">
+        <ShowMore items={states} limit={3} what="snapshots">
           {(shown) => (
             <List>
               {shown.map((state) => (
@@ -83,7 +83,7 @@ export function StatesCard({
                         variant="ghost"
                         disabled={disabled}
                         focusableWhenDisabled
-                        aria-label={`Delete the state of ${formatDate(state.at)}`}
+                        aria-label={`Delete the snapshot of ${formatDate(state.at)}`}
                         onClick={() => remove(state)}
                       >
                         <Trash2Icon />

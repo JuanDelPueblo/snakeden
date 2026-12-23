@@ -1,6 +1,6 @@
 #!/bin/bash
 # A new virtual machine from the image of a system, as somebody adds it in the
-# app: its user, its address, its console, a larger disk, and earlier states.
+# app: its user, its address, its console, a larger disk, and snapshots.
 cd "$(dirname "$0")"; . ./lib.sh; . ./app.sh; . ./lan.sh; . ./agent.sh
 answers="$WORK/answers"; mkdir -p "$answers"
 make_agent
@@ -75,13 +75,17 @@ until address="$(agent state | jq -r '.vms[0].address // empty')"; [ -n "$addres
 done
 [ "$address" = "$guest" ] || fail "It has the address $guest and not $address"
 result "The agent knows its address without a program in it" yes
+card="$(agent state | jq -c '.vms[0].network.cards[0]')"
+[ "$(jq -r .mac <<< "$card")" = "$guest_mac" ] && [ "$(in_guest 'cat /sys/class/net/e*/address')" = "$guest_mac" ] || fail "The network card is $card"
+[ "$(jq -r '.addresses[0], .network, .isHome, .isUp' <<< "$card" | xargs)" = "$guest br0 true true" ] || fail "The network card is $card"
+result "Its network card, address and bridge are what the machine and the VM say" "$card"
 
 say "Its console"
 agent console web > "$answers/console.json"
 grep -q 'login: ' "$answers/console.json" || { cat "$answers/console.json"; fail "The console says nothing"; }
 result "Its text console asks who is there" yes
 
-say "An earlier state, and a larger disk"
+say "A snapshot, and a larger disk"
 in_guest 'echo before > note; sync'
 agent save web > /dev/null
 state="$(agent state | jq -r '.vms[0].states[0].id')"
@@ -94,9 +98,9 @@ in_guest 'df -BG --output=size / | tail -1' | tee "$answers/size.txt"
 [ "$(in_guest cat note)" = after ] || fail "A larger disk has lost something"
 start=$SECONDS
 agent undo web "$state" > /dev/null
-result "Going back to an earlier state" "takes $((SECONDS - start)) seconds"
-guest_answers "At the earlier state"
-[ "$(in_guest cat note)" = before ] || fail "This is not the earlier state"
+result "Going back to a snapshot" "takes $((SECONDS - start)) seconds"
+guest_answers "At the snapshot"
+[ "$(in_guest cat note)" = before ] || fail "This is not the snapshot"
 app_is_back 1
 
 say "How busy the machine is"

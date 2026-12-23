@@ -354,13 +354,44 @@ export type Vm = {
   startsWithMachine: boolean;
   /** Where it can be reached, as far as its machine has heard from it. */
   address?: string;
-  /** The earlier states of its disk, newest first. Undefined when it can't have any. */
+  /** Missing from an older agent. */
+  network?: VmNetwork;
+  /** The snapshots of its disk, newest first. Undefined when it can't have any. */
   states?: VmSavedState[];
   /** The path of a file, or the name of a volume such as "tank/vms/dev". */
   disk?: string;
   actions: VmAction[];
   /** Why it doesn't run or can't be changed, where the machine knows. */
   problem?: string;
+};
+export type VmNetwork = {
+  /** Each network card, the one into the network at home first. */
+  cards: {
+    name: string;
+    mac: string;
+    /** The bridge or network that it's connected to, such as "br0". */
+    network?: string;
+    /** That is the network at home, and not one inside of the machine. */
+    isHome?: true;
+    /** Missing while the VM is off. */
+    isUp?: boolean;
+    /** The one that is best to use comes first. */
+    addresses: string[];
+  }[];
+  /** What else the VM is connected with, such as Tailscale. */
+  others: { name: string; addresses: string[] }[];
+  /** Whether a program in the VM says all of this. Missing while the VM is off. */
+  hasTools?: boolean;
+  /** Where the VM was reached before. Only when it has no address now. */
+  lastAddress?: string;
+};
+/** Seen from the VM, since its start. */
+export type VmTraffic = {
+  receivedBytes: number;
+  sentBytes: number;
+  /** Over the last few seconds. Missing right after the start. */
+  receivedPerSecond?: number;
+  sentPerSecond?: number;
 };
 export type VmSavedState = {
   id: string;
@@ -396,6 +427,10 @@ export type Pool = {
     label: string;
     bytes: number;
     appId?: string;
+    /** For the disk of a VM. */
+    vmId?: string;
+    /** For a folder that is shared. */
+    shareId?: string;
     /** Unset for files, and for whatever nobody can name. */
     kind?: "apps" | "vms" | "snapshots" | "system" | "reserved";
   }[];
@@ -414,7 +449,7 @@ export type MachineLoad = {
   memory?: Usage;
   /** What its apps and VMs that run need of that. The system needs the rest. */
   apps: Needs[];
-  vms: Needs[];
+  vms: (Needs & { cards?: ({ mac: string } & VmTraffic)[] })[];
 };
 /** How busy a machine was in the last hour. */
 export type PastLoad = {
@@ -700,12 +735,19 @@ export type Connection = {
   state: "connecting" | "connected" | "failed";
   /** When it last answered, as an ISO date. What it said then stays on screen. */
   answeredAt?: string;
-  /** A sentence for people, set when the state is "failed". */
+  /**
+   * A sentence for people, always set when the state is "failed". Next to "connected", something about the
+   * connection needs a hand although it works.
+   */
   problem?: string;
   /** Next to `problem` when it only doesn't answer: what to do if that lasts. */
   advice?: string;
   /** When its tokens end, for those that do. */
   tokens?: TokenEnd[];
+  /** Only for a service that has a page of its own: what the den has it for. */
+  purpose?: string;
+  /** Set for the one that says whether its machine answers. */
+  isMachine?: true;
 };
 
 /** Everything that the browser shows live. The den sends whole keys, but for `StateMessage.changed`. */

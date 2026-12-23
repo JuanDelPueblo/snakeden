@@ -1,5 +1,5 @@
 import { ArchiveIcon, HardDriveIcon } from "lucide-react";
-import { EarlierStatesCard } from "./earlier-states-card.tsx";
+import { SnapshotsCard } from "./snapshots-card.tsx";
 import { PoolCard } from "./pool-card.tsx";
 import { SharesCard } from "./shares-card.tsx";
 import { lastBackup } from "./words.ts";
@@ -79,7 +79,7 @@ export default function StorageScreen() {
                   />
                 )}
                 {has(snapshots, id) && (
-                  <EarlierStatesCard
+                  <SnapshotsCard
                     schedules={snapshots.filter((one) => one.machineId === id)}
                     machine={isSingle ? undefined : name}
                   />

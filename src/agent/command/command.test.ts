@@ -308,7 +308,7 @@ mac = "02:00:00:12:34:56"
   await startService();
   const before = await snakeden("machine");
   expect(before.out).toContain('Git has changes for this machine. "snakeden');
-  expect(before.out).toContain("  Keep earlier states of tank/photos\n");
+  expect(before.out).toContain("  Keep snapshots of tank/photos\n");
   expect((await snakeden("check")).out).toStartWith("Git has ");
 
   const applied = await snakeden("apply");
@@ -318,14 +318,14 @@ mac = "02:00:00:12:34:56"
   expect(applied.error).toContain("Add the VM wiki");
   const { out } = await snakeden("machine");
   expect(out).toStartWith("This machine is as Git has it.");
-  expect(out).toContain("NFS    /mnt/tank/photos  192.0.2.20  On");
+  expect(out).toContain("photos  /mnt/tank/photos  NFS   192.0.2.20  On");
   expect(out).toContain("tank/photos   28     Never");
   expect((await snakeden("apply")).out).toBe("This machine is as Git has it.");
 
   // An app has the same name.
   const { out: vms } = await snakeden("vms");
   expect(vms.split("\n")[1]).toBe(
-    "wiki  Running  4     16 GiB  Starts with the machine",
+    "wiki  Running  4        16 GiB  Starts with the machine",
   );
   expect((await snakeden("vm stop wiki")).out).toBe("wiki is shut down.");
   expect(machine.instances.get("wiki")?.status).toBe("Stopped");

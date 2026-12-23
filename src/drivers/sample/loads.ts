@@ -1,6 +1,19 @@
 import { inLists, MinuteAverages, minuteMs } from "../../agent/past-usage.ts";
-import type { MachineLoad, Needs, PastLoad } from "../../core/types.ts";
-import { backup, cloud, garage, GiB, type Homelab, home } from "./homelab.ts";
+import type {
+  MachineLoad,
+  Needs,
+  PastLoad,
+  VmTraffic,
+} from "../../core/types.ts";
+import {
+  backup,
+  cloud,
+  garage,
+  GiB,
+  type Homelab,
+  home,
+  withVmActions,
+} from "./homelab.ts";
 
 const sizes = new Map([
   [home, { threads: 12, gib: 32 }],
@@ -36,6 +49,9 @@ export function sampleLoads(homelab: Homelab): MachineLoad[] {
           id: vm.id,
           memoryBytes: 0.7 * vm.memoryBytes,
           cores: hundredths(0.1 * vm.cpus * vary(0.5)),
+          cards: (withVmActions(vm).network?.cards ?? []).map(({ mac }) => ({
+            ...{ mac, ...sampleTraffic() },
+          })),
         }));
       const parts = [...apps, ...vms];
       const needed = parts.reduce((sum, one) => sum + one.memoryBytes, 0);
@@ -58,6 +74,17 @@ export function sampleLoads(homelab: Homelab): MachineLoad[] {
         },
       };
     });
+}
+
+/** More with each second, as it would be. */
+function sampleTraffic(): VmTraffic {
+  const seconds = performance.now() / 1000;
+  return {
+    receivedBytes: Math.round(18.4e9 + seconds * 42_000),
+    sentBytes: Math.round(6.2e9 + seconds * 11_000),
+    receivedPerSecond: Math.round(42_000 * vary(0.5)),
+    sentPerSecond: Math.round(11_000 * vary(0.5)),
+  };
 }
 
 const vary = (share: number) => 1 + (Math.random() * 2 - 1) * share;

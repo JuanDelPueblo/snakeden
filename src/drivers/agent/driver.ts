@@ -10,6 +10,7 @@ import {
 import { alertsOf, copiedProblem, withLevels } from "./alerts.ts";
 import { agentApps, agentDns } from "./apps-driver.ts";
 import { describeApps, type Place } from "./apps.ts";
+import { agentDetails } from "./connection.ts";
 import { agentBackups, describeBackups } from "./backups.ts";
 import type { Link } from "./link.ts";
 import { agentMachine, agentVms } from "./machines-driver.ts";
@@ -49,7 +50,7 @@ export function agentDriver(
     if (!report) return;
     heardAt = new Date().toISOString();
     place.hasDen = report.bootId === config.ownBootId;
-    const known = poolsOf(machineId, report);
+    const known = poolsOf(machineId, report, own);
     const pools = own
       ? [...missingPools(machineId, own, known), ...known]
       : known;
@@ -132,6 +133,8 @@ export function agentDriver(
     ...agentMachine(link, place, pace),
     id,
     name: `Apps and system of ${name}`,
+    isMachine: true,
+    details: agentDetails(link, findRelease, pace),
     run(tell, signal) {
       const { promise, resolve } = Promise.withResolvers<void>();
       const failLater = (ms: number) =>

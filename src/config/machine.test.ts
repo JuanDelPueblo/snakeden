@@ -136,6 +136,8 @@ test.each([
   ['groups = ["family"]', 'groups = ["work"]', "in the group work"],
   ['"192.0.2.10/24"', '"192.0.2.10"', "such as 192.0.2.10/24"],
   ['"192.0.2.1"', '"192.0.2.300"', '"gateway" isn\'t right'],
+  ['"192.0.2.20"', '["192.0.2.20", "*"]', '"*" in client isn\'t right'],
+  ['"192.0.2.20"', "[]", '"client" is empty'],
   ['"192.0.2.20"', '"*"', '[[export]] "/mnt/tank/projects": "client"'],
   ["uid = 1000", "uid = 0", '[[user]] "sam": "uid" isn\'t right'],
   ['"0 3 * * *"', '"daily"', "Write five fields"],
@@ -154,7 +156,7 @@ test.each([
   [
     "[[share]]",
     '[[snapshots]]\ndataset = "tank/photos"\nschedule = "0  3 * * *"\nkeep = 3\n[[share]]',
-    'There are two [[snapshots]] of tank/photos at "0 3 * * *".',
+    'Two [[snapshots]] are of tank/photos at "0 3 * * *".',
   ],
   ['name = "Photos"', 'name = "homes"', "Samba keeps global, homes"],
   ['path = "/mnt/tank/photos"', 'path = "/mnt/tank/%U"', '"path" isn\'t right'],
@@ -237,4 +239,26 @@ path = "https://backup.example.com/a\\nb"
 schedule = "0 2 * * *"
 `;
   expect(read(target).problems.join()).toContain(say);
+});
+
+test("a folder over NFS has each client once, and no more than the den hears of", () => {
+  const twice = `${full}
+[[export]]
+path = "/mnt/tank/projects"
+client = ["192.0.2.20/32"]
+user = "sam"
+writable = false
+`;
+  expect(read(twice).problems).toEqual([
+    "The folder /mnt/tank/projects is shared with 192.0.2.20 and 192.0.2.20/32, which are the same. Remove one.",
+  ]);
+  const many = (count: number) =>
+    full.replace(
+      '"192.0.2.20"',
+      JSON.stringify(
+        Array.from({ length: count }, (_, i) => `198.51.100.${i}`),
+      ),
+    );
+  expect(read(many(100)).problems).toEqual([]);
+  expect(read(many(101)).problems.join()).toContain("more than 100 addresses");
 });

@@ -91,7 +91,7 @@ users = ["sam"]
 
 [[export]]
 path = "/mnt/tank/media"
-client = "10.0.2.0/24"
+client = ["10.0.2.0/24", "100.64.0.7"]
 user = "sam"
 
 [[vm]]
@@ -129,6 +129,34 @@ shares_work() {
 shares_work "The first time"
 [ "$(on getenforce)" = Enforcing ] || fail "SELinux is not on"
 result "Shares over SMB and NFS 4.2 with SELinux, a dataset below included" yes
+
+say "The commands for a Linux desktop, as the app shows them"
+shown() { (cd ../.. && bun -e 'import { nfsMount } from "./src/features/storage/nfs-mount.ts"; console.log(nfsMount({ address: process.argv.at(-2), path: "/mnt/tank/media" })[process.argv.at(-1)])' "$VM_HOST" "$1"); }
+bash -e -c "$(shown once)" || { denials; fail "The command to open the folder does not work"; }
+# Another user than the one of the share, and not root.
+echo "from a desktop" > /mnt/media/desktop.txt || { ls -lan /mnt/media; fail "A person on a desktop cannot save a file"; }
+[ "$(on stat -c %u:%g /mnt/tank/media/desktop.txt)" = 1000:1000 ] || fail "A file from a desktop has the wrong owner"
+# The computers of GitHub have a line for /mnt with a disk that isn't there, and systemd opens nothing below it.
+findmnt /mnt > /dev/null || sudo sed -i -E '\#^\S+\s+/mnt\s#d' /etc/fstab
+shown desktop | sudo tee -a /etc/fstab
+bash -e -c "$(shown afterwards)" || fail "The line for a desktop does not work"
+[ "$(cat /mnt/media/films/film.txt)" = 'a film' ] || fail "The folder does not open by itself"
+sudo iptables -I OUTPUT -d "$VM_HOST" -p tcp --dport 2049 -j DROP
+start=$SECONDS
+if timeout 400 cat /mnt/media/desktop.txt; then fail "The machine is away, and its file is still there"; fi
+waited=$((SECONDS - start))
+[ "$waited" -lt 300 ] || fail "A program on a desktop hangs when the machine is away"
+# The first one waits longest. With the wrong options, a later one never ends.
+start=$SECONDS
+if timeout 400 cat /mnt/media/films/film.txt; then fail "The machine is away, and its file is still there"; fi
+second=$((SECONDS - start))
+[ "$second" -lt 300 ] || fail "The second program on a desktop hangs when the machine is away"
+sudo iptables -D OUTPUT -d "$VM_HOST" -p tcp --dport 2049 -j DROP
+limit=$((SECONDS + 120))
+until [ "$(timeout 60 cat /mnt/media/desktop.txt 2> /dev/null)" = 'from a desktop' ]; do [ "$SECONDS" -lt "$limit" ] || fail "The folder does not come back"; sleep 2; done
+sudo sed -i '\| /mnt/media nfs4 |d' /etc/fstab
+sudo systemctl stop mnt-media.automount; sudo umount /mnt/media 2> /dev/null || true; sudo systemctl daemon-reload
+result "A Linux desktop over NFS: opens the folder by itself, and gives up when the machine is away" "after $waited seconds, and the next program after $second"
 
 say "One person can write, the other can only read, and then the other way round"
 echo 'a note' > "$WORK/note.txt"

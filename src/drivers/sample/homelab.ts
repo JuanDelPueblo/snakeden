@@ -139,7 +139,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
     );
   for (const [i, app] of allApps.entries()) {
     app.installed = `installed-${i}`;
-    if (app.name !== "Caddy") app.canRemove = true;
+    if (!isNeeded(app)) app.canRemove = true;
     if (app.name === "Navidrome" || app.name === "Audiobookshelf") {
       app.updatesItself = true;
     }
@@ -270,6 +270,9 @@ export function setAppState(app: App, state: RunState): void {
   for (const service of app.services.slice(1)) service.state = "running";
 }
 
+/** SnakeDen itself, and what leads people to it. */
+const isNeeded = ({ name }: App) => name === "Caddy" || name === "SnakeDen";
+
 /** The app works again. */
 export function forgetTrouble(homelab: Homelab, { id }: App): void {
   homelab.alerts = homelab.alerts.filter(({ appId }) => appId !== id);
@@ -277,7 +280,6 @@ export function forgetTrouble(homelab: Homelab, { id }: App): void {
 
 /** What an app offers depends on its state, and on whether SnakeDen itself needs it. */
 export function withActions(app: App, proposals: Proposal[]): App {
-  const isNeeded = app.name === "Caddy";
   const isProposed = proposals.some(({ update }) =>
     update.files.includes(fileOf(app.id)),
   );
@@ -293,7 +295,7 @@ export function withActions(app: App, proposals: Proposal[]): App {
   return {
     ...app,
     actions: actions[app.state].filter(
-      (action) => !isNeeded || action !== "stop",
+      (action) => !isNeeded(app) || action !== "stop",
     ),
   };
 }
@@ -763,6 +765,14 @@ function apps(): App[] {
       { links: [] },
     ),
     app(
+      cloud,
+      "SnakeDen",
+      "System",
+      "Runs your homelab",
+      { snakeden: "ghcr.io/example/snakeden:1.0.0" },
+      { links: [] },
+    ),
+    app(
       workshop,
       "OctoPrint",
       "Workshop",
@@ -924,6 +934,65 @@ const sampleStates = (): Vm["states"] =>
     ...{ id: at.replace(/[-:]|\.\d+/g, ""), at },
   }));
 
+/** What a pretend VM says about its network. A new one says little, as a real one does at first. */
+function sampleNetwork({
+  name,
+  state,
+  address: given = "",
+}: Vm): Pick<Vm, "address" | "network"> {
+  const isOn = state === "running";
+  const known: Record<string, { mac: string; address: string }> = {
+    "Home Assistant": { mac: "02:00:00:00:00:01", address: "192.0.2.41" },
+    "Windows 11": { mac: "02:00:00:00:00:02", address: "192.0.2.42" },
+    "Linux test": { mac: "02:00:00:00:00:03", address: "" },
+    [stubbornVm]: { mac: "02:00:00:00:00:04", address: "192.0.2.44" },
+  };
+  const { mac, address } = known[name] ?? {
+    ...{ mac: "02:00:00:00:00:05", address: given },
+  };
+  const isHome = true as const;
+  const main = {
+    ...{ name: isOn ? "enp5s0" : "lan", mac, network: "br0", isHome },
+    ...(isOn && { isUp: true }),
+    addresses: isOn && address ? [address] : [],
+  };
+  if (!isOn) {
+    const inside = {
+      ...{ name: "lab", mac: "02:00:00:00:01:03", network: "incusbr0" },
+      addresses: [],
+    };
+    return {
+      network: {
+        cards: name === "Linux test" ? [main, inside] : [main],
+        others: [],
+        ...(address && { lastAddress: address }),
+      },
+    };
+  }
+  if (name !== "Home Assistant") {
+    // This one has no program that says more.
+    const cards = [{ ...main, name: "lan" }];
+    return {
+      ...(address && { address }),
+      network: { cards, others: [], hasTools: false },
+    };
+  }
+  const addresses = [address, "2001:db8:12::41"];
+  return {
+    address,
+    network: {
+      cards: [{ ...main, addresses }],
+      others: [
+        {
+          name: "tailscale0",
+          addresses: ["100.101.102.103", "fd7a:115c:a1e0::6601:6667"],
+        },
+      ],
+      hasTools: true,
+    },
+  };
+}
+
 function vms(): Vm[] {
   const vm = (
     name: string,
@@ -958,7 +1027,8 @@ export function withVmActions(vm: Vm): Vm {
       : vm.state === "stopped"
         ? ["start"]
         : [];
-  return { ...vm, actions };
+  const { address: _, ...rest } = vm;
+  return { ...rest, ...sampleNetwork(vm), actions };
 }
 
 function pools(): Pool[] {
@@ -996,13 +1066,10 @@ function pools(): Pool[] {
       contents: [
         { label: "Jellyfin", bytes: 7.4 * TB, appId: `${home}/jellyfin` },
         { label: "Immich", bytes: 2.1 * TB, appId: `${home}/immich` },
-        { label: "Computer backups", bytes: 0.9 * TB },
         { label: "Nextcloud", bytes: 640 * GB, appId: `${home}/nextcloud` },
-        {
-          label: "Old versions (snapshots)",
-          bytes: 400 * GB,
-          kind: "snapshots",
-        },
+        { label: "Computer backups", bytes: 0.5 * TB },
+        { label: "Photos", bytes: 0.4 * TB, shareId: `${home}/share Photos` },
+        { label: "Snapshots", bytes: 400 * GB, kind: "snapshots" },
         {
           label: "Audiobookshelf",
           bytes: 310 * GB,
@@ -1026,7 +1093,14 @@ function pools(): Pool[] {
       ],
       checkedAt: ago(3 * day),
       contents: [
-        { label: "VM disks", bytes: 258 * GB, kind: "vms" as const },
+        {
+          ...{ label: "home-assistant", bytes: 48 * GB, kind: "vms" as const },
+          vmId: `${home}/home-assistant`,
+        },
+        {
+          ...{ label: "windows-11", bytes: 210 * GB, kind: "vms" as const },
+          vmId: `${home}/windows-11`,
+        },
         { label: "Immich", bytes: 190 * GB, appId: `${home}/immich` },
         { label: "Syncthing", bytes: 170 * GB, appId: `${home}/syncthing` },
         {

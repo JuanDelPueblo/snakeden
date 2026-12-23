@@ -881,7 +881,7 @@ test.skipIf(!hasSops)(
     // From now on, the den decides again.
     for (let i = 0; i < 100; i++) {
       const access = readFileSync(joinPath(machine.root, "access.json"));
-      if (!access.includes("ByHand")) return;
+      if (!access.includes("oldToken")) return;
       await Bun.sleep(50);
     }
     throw new Error("The machine still doesn't listen to the den.");

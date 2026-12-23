@@ -1,10 +1,19 @@
 import { readFile } from "node:fs/promises";
 import type { Docker } from "./docker/types.ts";
-import { Incus } from "./machine/incus.ts";
+import { Incus, type Instance } from "./machine/incus.ts";
+import { cardsOnHost } from "./machine/vm-network.ts";
 import type { UsageReport } from "./protocol.ts";
 
 /** What something has used since it started, and what it holds now. */
 type Reading = { cpuSeconds: number; memoryBytes: number };
+
+/** What stays the same for as long as a VM runs. */
+type VmProcess = {
+  pid: number;
+  startedAt: string;
+  /** Its network cards, with the names of their other ends. */
+  cards: { mac: string; host: string }[];
+};
 
 export type UsageOptions = {
   docker: Pick<Docker, "listRunning" | "pidOf">;
@@ -31,17 +40,14 @@ const ticksPerSecond = 100;
 export class UsageReader {
   private readonly readText: (path: string) => Promise<string>;
   private readonly now: () => number;
-  /** The processor time that each part had used at the last look. */
+  /** The processor time that each part had used at the last look, and the bytes of each network card. */
   private before = new Map<string, number>();
   /** Where Linux counts for each container. */
   private readonly cgroups = new Map<string, string>();
   private last: { at: number; usage: UsageReport } | undefined;
   private looking: Promise<UsageReport> | undefined;
   /** The process of each VM, and when it started, because Linux gives numbers out again. */
-  private readonly processes = new Map<
-    string,
-    { pid: number; startedAt: string }
-  >();
+  private readonly processes = new Map<string, VmProcess>();
 
   constructor(private readonly options: UsageOptions) {
     this.readText = options.readText ?? ((path) => readFile(path, "utf8"));
@@ -78,7 +84,7 @@ export class UsageReader {
       Promise.all(
         this.options.vms().map(async (vm) => ({
           vm,
-          pid: await this.processOf(vm),
+          known: await this.processOf(vm),
         })),
       ),
     ]);
@@ -93,37 +99,59 @@ export class UsageReader {
         })),
       ),
       Promise.all(
-        vms.map(async ({ vm, pid }) => ({
-          ...{ key: `process ${vm} ${pid}`, vm },
-          found: pid === undefined ? undefined : await this.readProcess(pid),
+        vms.map(async ({ vm, known }) => ({
+          ...{ key: `process ${vm} ${known?.pid}`, vm },
+          found: known && (await this.readProcess(known.pid)),
+          cards: await this.readCards(known?.cards ?? []),
         })),
       ),
     ]);
 
     const seconds = this.last ? (at - this.last.at) / 1000 : 0;
     const used = new Map<string, number>();
-    const coresOf = (key: string, cpuSeconds: number): number | undefined => {
-      used.set(key, cpuSeconds);
+    const perSecond = (key: string, sum: number): number | undefined => {
+      used.set(key, sum);
       const before = this.before.get(key);
       if (before === undefined || seconds <= 0) return undefined;
-      return Math.max(0, cpuSeconds - before) / seconds;
+      return Math.max(0, sum - before) / seconds;
     };
     const apps = new Map<string, UsageReport["apps"][number]>();
     for (const { key, app, found } of ofContainers) {
       // It has stopped a moment ago.
       if (!found) continue;
-      const cores = coresOf(key, found.cpuSeconds);
+      const cores = perSecond(key, found.cpuSeconds);
       const entry = apps.get(app) ?? { app, memoryBytes: 0 };
       entry.memoryBytes += found.memoryBytes;
       if (cores !== undefined) entry.cores = (entry.cores ?? 0) + cores;
       apps.set(app, entry);
     }
-    const vmsNow = ofVms.flatMap(({ key, vm, found }) => {
+    const vmsNow = ofVms.flatMap(({ key, vm, found, cards }) => {
       if (!found) return [];
-      const cores = coresOf(key, found.cpuSeconds);
+      const cores = perSecond(key, found.cpuSeconds);
       const { memoryBytes } = found;
       return [
-        rounded({ vm, ...(cores !== undefined && { cores }), memoryBytes }),
+        {
+          ...rounded({
+            vm,
+            ...(cores !== undefined && { cores }),
+            memoryBytes,
+          }),
+          ...(cards.length > 0 && {
+            cards: cards.map(({ mac, received, sent }) => {
+              const card = `${key} card ${mac}`;
+              const receives = perSecond(`${card} received`, received);
+              const sends = perSecond(`${card} sent`, sent);
+              return {
+                ...{ mac, received, sent },
+                ...(receives !== undefined &&
+                  sends !== undefined && {
+                    receivedPerSecond: Math.round(receives),
+                    sentPerSecond: Math.round(sends),
+                  }),
+              };
+            }),
+          }),
+        },
       ];
     });
     const parts = { apps: [...apps.values()].map(rounded), vms: vmsNow };
@@ -134,7 +162,7 @@ export class UsageReader {
       memoryBytes: all.reduce((sum, one) => sum + one.memoryBytes, 0),
     });
     const { threads, totalBytes } = machine;
-    const cores = coresOf("machine", machine.cpuSeconds);
+    const cores = perSecond("machine", machine.cpuSeconds);
     const whole = rounded({
       ...(cores !== undefined && { cores: Math.max(cores, atLeast.cores) }),
       memoryBytes: Math.max(machine.memoryBytes, atLeast.memoryBytes),
@@ -261,24 +289,55 @@ export class UsageReader {
     }
   }
 
+  /** Linux counts at the end of the cable on this machine, so what comes in there is what the VM sends. */
+  private async readCards(
+    cards: VmProcess["cards"],
+  ): Promise<{ mac: string; received: number; sent: number }[]> {
+    const all = await Promise.all(
+      cards.map(async ({ mac, host }) => {
+        const read = async (name: string) =>
+          Number(
+            await this.readText(`/sys/class/net/${host}/statistics/${name}`),
+          );
+        try {
+          const [sent, received] = await Promise.all([
+            read("rx_bytes"),
+            read("tx_bytes"),
+          ]);
+          return { mac, received: received!, sent: sent! };
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+    return all.flatMap((one) => one ?? []);
+  }
+
   /** Asks Incus only when the VM has another process than before. */
-  private async processOf(vm: string): Promise<number | undefined> {
+  private async processOf(vm: string): Promise<VmProcess | undefined> {
     const startOf = async (pid: number) =>
       readStat(await this.readText(`/proc/${pid}/stat`)).startedAt;
     const known = this.processes.get(vm);
     if (known) {
       const startedAt = await startOf(known.pid).catch(() => undefined);
-      if (startedAt === known.startedAt) return known.pid;
+      if (startedAt === known.startedAt) return known;
       this.processes.delete(vm);
     }
     try {
-      const state = await new Incus(this.options.incusSocket).find<{
-        pid?: number;
-      }>(`/1.0/instances/${vm}/state`, 5_000);
+      const incus = new Incus(this.options.incusSocket);
+      const [state, instance] = await Promise.all([
+        incus.find<{ pid?: number }>(`/1.0/instances/${vm}/state`, 5_000),
+        incus
+          .find<Instance>(`/1.0/instances/${vm}`, 5_000)
+          .catch(() => undefined),
+      ]);
       const pid = state?.pid;
       if (!pid || pid <= 0) return undefined;
-      this.processes.set(vm, { pid, startedAt: await startOf(pid) });
-      return pid;
+      const cards = instance ? cardsOnHost(instance) : [];
+      const found = { pid, startedAt: await startOf(pid), cards };
+      // Without its cards, the next look asks again.
+      if (instance) this.processes.set(vm, found);
+      return found;
     } catch {
       return undefined;
     }

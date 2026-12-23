@@ -61,7 +61,7 @@ const abilities = {
 type Source = {
   driver: Driver;
   connection: Connection;
-  known: Omit<DriverUpdate, "connection">;
+  known: Omit<DriverUpdate, "connection" | "events">;
 };
 
 /** Receives a `StateMessage` as JSON. */
@@ -148,7 +148,7 @@ export class LiveState {
     }
     this.sources.set(driver.id, {
       driver,
-      connection: { id: driver.id, name: driver.name, state: "connecting" },
+      connection: { ...wordsOf(driver), state: "connecting" },
       known: {},
     });
   }
@@ -157,12 +157,11 @@ export class LiveState {
     const source = this.sources.get(driverId);
     if (!source) throw new Error(`Unknown driver ${driverId}.`);
 
-    const { connection, ...entries } = update;
+    const { connection, events: _, ...entries } = update;
     if (connection) {
       const { answeredAt } = source.connection;
       source.connection = {
-        id: driverId,
-        name: source.driver.name,
+        ...wordsOf(source.driver),
         answeredAt,
         ...connection,
       };
@@ -282,6 +281,11 @@ export class LiveState {
         "changeMachine" in driver ? [driver as MachinesDriver] : [],
       )
       .find((driver) => driver.hasMachine(machineId));
+  }
+
+  /** By the id of a connection. */
+  driver(id: string): Driver | undefined {
+    return this.sources.get(id)?.driver;
   }
 
   updatesDriver(): UpdatesDriver | undefined {
@@ -608,6 +612,12 @@ export class LiveState {
     return dataBytes === undefined ? app : { ...app, dataBytes };
   }
 }
+
+const wordsOf = ({ id, name, purpose, isMachine }: Driver) => ({
+  ...{ id, name },
+  ...(purpose !== undefined && { purpose }),
+  ...(isMachine && { isMachine }),
+});
 
 function savesFiles(
   source: Source,

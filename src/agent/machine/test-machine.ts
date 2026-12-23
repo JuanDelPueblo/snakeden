@@ -101,6 +101,8 @@ export class TestMachine {
   imageSize = 3 * 2 ** 30;
   /** Where each VM is, as its neighbours know. */
   addresses = new Map<string, string>();
+  /** Whether the agent of Incus runs in the VMs. */
+  hasTools = false;
   private readonly consoles = new Set<{ close(): void }>();
   /** What the consoles have heard. */
   typed: string[] = [];
@@ -860,12 +862,28 @@ export class TestMachine {
         const address = this.addresses.get(name);
         const { lan } = this.instances.get(name)?.devices ?? {};
         const one = { family: "inet", address, scope: "global" };
-        const own = { hwaddr: lan?.hwaddr, addresses: address ? [one] : [] };
+        const own = {
+          ...{ hwaddr: lan?.hwaddr, state: "up" },
+          addresses: address ? [one] : [],
+        };
+        // Without its agent in the VM, Incus only knows the card.
+        if (!this.hasTools) {
+          return sync({
+            // The process of the test stands for that of the VM.
+            ...{ pid: process.pid, processes: -1 },
+            network: { lan: own },
+          });
+        }
         const lo = { family: "inet", address: "127.0.0.1", scope: "local" };
+        const tailscale = {
+          addresses: [{ ...one, address: "100.101.102.103" }],
+        };
         return sync({
-          // The process of the test stands for that of the VM.
-          pid: process.pid,
-          network: { enp5s0: own, lo: { addresses: [lo] } },
+          ...{ pid: process.pid, processes: 90 },
+          network: {
+            tailscale0: tailscale,
+            ...{ enp5s0: own, lo: { addresses: [lo] } },
+          },
         });
       }
       const instance = this.instances.get(basename(pathname));
