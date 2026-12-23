@@ -209,6 +209,8 @@ function refuseImage(
   const { pathname } = new URL(request.url);
   const [kind, value] = request.headers.get("authorization")?.split(" ") ?? [];
   if (pathname === "/token") {
+    // Docker asks this way first, and with GET when it's refused.
+    if (request.method === "POST") return new Response(null, { status: 405 });
     const login = Buffer.from(`${images.user}:${images.password}`);
     if (!value) return Response.json({ token: "everybody" });
     return value === login.toString("base64")

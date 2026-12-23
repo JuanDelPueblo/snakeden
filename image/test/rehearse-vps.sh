@@ -6,7 +6,7 @@
 #   rehearse-vps.sh replace   over the running Debian
 #   rehearse-vps.sh rescue    from a rescue system, onto a disk that nobody uses
 #
-# Each does everything twice, with the same image and the same config repo.
+# Each does everything twice, with the same image and the same config repo: once with UEFI, once with BIOS.
 cd "$(dirname "$0")"; . ./lib.sh; . ./lan.sh; . ./rehearsal/world.sh
 way="$1"
 # Whoever waits for this sees in the statuses of the commit how far it is.
@@ -348,7 +348,9 @@ published first
 make_rescue
 
 for round in 1 2; do
-  say "ROUND $round, $way"
+  # Nobody knows beforehand which of both a rented server has.
+  export FIRMWARE=uefi; if [ "$round" = 2 ]; then FIRMWARE=bios; fi
+  say "ROUND $round, $way, $FIRMWARE"
   expected=('first note' 'a note with ünïcödé')
   MAY_CHANGE_WORKFLOWS=yes git -C "$pc" push -q --force origin "$first_commit:main"; git -C "$pc" reset -q --hard "$first_commit"
   sudo rm -rf "$world/backups/cloud"
