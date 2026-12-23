@@ -24,7 +24,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { world } from "./setup-world.ts";
+import { lostFile, world } from "./setup-world.ts";
 
 const domain = "example.org";
 const address = `den.${domain}`;
@@ -278,6 +278,8 @@ async function startEverything() {
     mount -t overlay overlay -o lowerdir=/etc,upperdir=${place("etc")},workdir=${place("etc-work")} /etc
     # These can be links to places outside of /etc, where a change would reach this computer.
     rm -f /etc/resolv.conf ${bundle} /etc/localtime
+    # Some runners of GitHub name their own name server there, which nothing in here can reach.
+    rm -f /etc/docker/daemon.json
     cp ${place("trust-all.pem")} ${bundle}
     echo nameserver ${world.address} > /etc/resolv.conf
     ln -sfn /usr/share/zoneinfo/Etc/UTC /etc/localtime
@@ -546,10 +548,30 @@ async function testAll() {
 
   say("Interrupted at each step");
   for (const [i, title] of titles.entries()) {
-    const { out, code } = await setup(["--yes"], (out) =>
-      out.includes(`\n${title}`),
-    );
+    const begun = performance.now();
+    const isFirstTry = title === "Get the certificate";
+    const { out, code } = await setup(["--yes"], (out) => {
+      // Traefik asks as soon as it runs.
+      if (isFirstTry && out.includes("\nStart Traefik")) {
+        writeFileSync(place(lostFile), "");
+      }
+      return out.includes(`\n${title}`);
+    });
     expect(`killed at "${title}"`, code !== 0 && out.includes(title), out);
+    if (isFirstTry) {
+      await waitFor("the first try of Traefik", async () =>
+        (await onMachine("snakeden logs traefik")).includes("Unable to obtain"),
+      );
+      rmSync(place(lostFile));
+    }
+    if (title === "Start SnakeDen") {
+      expect(
+        "it says why Traefik had no certificate, and asks again at once",
+        out.includes("Traefik can't look up names") &&
+          performance.now() - begun < 60_000,
+        out,
+      );
+    }
     // Some steps go on in the service, and come to an end or don't.
     await Bun.sleep(i % 2 ? 0 : 700);
   }
