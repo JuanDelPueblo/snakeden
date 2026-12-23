@@ -7,6 +7,7 @@ import type {
   Operation,
 } from "../../core/types.ts";
 import { Inbox, mostEntries } from "./inbox.ts";
+import { pushMessage } from "./message.ts";
 import { homeKey, Watcher } from "./watcher.ts";
 
 const home = "home-server";
@@ -132,11 +133,11 @@ test("an outage gives one notification, and one when it is over", () => {
   pass(minutes(10));
   expect(heard).toEqual([
     "Home server is offline",
-    "over: Home server is back online",
+    "over: Home server is back online after 1 hour",
   ]);
-  expect(page()).toMatchObject([
-    { text: "It was offline for 1 hour.", read: true },
-  ]);
+  expect(page()).toMatchObject([{ read: true }]);
+  // The title says it all, so there is no second line.
+  expect(page()[0]!.text).toBeUndefined();
   expect(page()[0]!.resolvedAt).toBeString();
 
   setOnline(false);
@@ -153,7 +154,9 @@ test("every change must last from its own beginning", () => {
   expect(heard).toHaveLength(1);
   pass(5);
   expect(heard).toHaveLength(2);
-  expect(page()).toMatchObject([{ text: "It was offline for 3 minutes." }]);
+  expect(page()).toMatchObject([
+    { title: "Home server is back online after 3 minutes" },
+  ]);
   setOnline(false);
   pass(minutes(3));
   expect(heard).toHaveLength(2);
@@ -188,7 +191,7 @@ test("a machine that is down speaks for everything on it", () => {
     "Home server is offline",
     "A pool needs you",
     // It was offline twice in a short time, so this waits until it stays online.
-    "over: Home server is back online",
+    "over: Home server is back online after 10 minutes",
   ]);
 });
 
@@ -232,7 +235,10 @@ describe("with a home den", () => {
     expect(inbox.openProblems().map(({ key }) => key)).toEqual([homeKey]);
     setLine(true);
     pass(10 * minutes);
-    expect(heard).toEqual(["Home is offline", "over: Home is back online"]);
+    expect(heard).toEqual([
+      "Home is offline",
+      "over: Home is back online after 10 minutes",
+    ]);
   });
 
   test("one machine that is off isn't the whole home, also without the home den", () => {
@@ -253,7 +259,7 @@ describe("with a home den", () => {
     expect(heard).toEqual([
       "Home server is offline",
       "Home is offline",
-      "over: Home is back online",
+      "over: Home is back online after 20 minutes",
     ]);
   });
 
@@ -300,7 +306,7 @@ describe("with a home den", () => {
     pass(10 * minutes);
     expect(heard).toEqual([
       "Home is offline",
-      "over: Home is back online",
+      "over: Home is back online after 10 minutes",
       "Garage server is offline",
     ]);
   });
@@ -315,7 +321,9 @@ test("a connection that keeps failing counts, also while it tries again", () => 
   expect(heard).toEqual(["Couldn't load apps"]);
   connection.state = "connected";
   pass(minutes(1));
-  expect(heard.slice(1)).toEqual(["(over: Loading apps works again)"]);
+  expect(heard.slice(1)).toEqual([
+    "(over: Loading apps works again after 5 minutes)",
+  ]);
 });
 
 test("an alert is news when it starts, when it gets worse and when it is over", () => {
@@ -326,10 +334,12 @@ test("an alert is news when it starts, when it gets worse and when it is over", 
   expect(heard).toEqual(["A pool needs you"]);
 
   inbox.markAllRead();
-  state.alerts = [alert({ text: "One disk failed." })];
+  // The page that it leads to has the text.
+  state.alerts = [alert({ title: "A pool lost a disk", text: "Disk sda." })];
   pass(20);
   expect(heard).toHaveLength(1);
-  expect(page()).toMatchObject([{ text: "One disk failed.", read: true }]);
+  expect(page()).toMatchObject([{ title: "A pool lost a disk", read: true }]);
+  expect(page()[0]!.text).toBeUndefined();
 
   state.alerts = [alert({ level: "critical", title: "A pool has failed" })];
   pass(5);
@@ -619,7 +629,7 @@ test("a machine that never stays online long enough is news, but not each time",
   flap(24);
   const told = [
     "Home server is offline",
-    "over: Home server is back online",
+    "over: Home server is back online after 2 minutes",
     "Home server is offline",
   ];
   expect(heard).toEqual(told);
@@ -629,7 +639,7 @@ test("a machine that never stays online long enough is news, but not each time",
   pass(minutes(20));
   expect(heard.slice(3)).toEqual([
     "A pool needs you",
-    "over: Home server is back online",
+    "over: Home server is back online after 23 hours 22 minutes",
   ]);
 });
 
@@ -709,9 +719,9 @@ test("the end of trouble that no device heard about stays in the inbox", () => {
   state.operations = [operation(app, "failed", 10)];
   state.alerts = [unhealthy];
   pass(minutes(5));
-  state.alerts = [{ ...unhealthy, text: "It still isn't." }];
+  state.alerts = [{ ...unhealthy, title: "Wiki is down" }];
   pass(minutes(1));
-  expect(page()[0]).toMatchObject({ text: "It still isn't." });
+  expect(page()[0]).toMatchObject({ title: "Wiki is down" });
   expect(page()[0]).not.toHaveProperty("isUntold");
   state.alerts = [];
   pass(minutes(1));
@@ -746,4 +756,35 @@ test("a failure that has no place in a full inbox changes nothing", () => {
   changes = 0;
   pass(minutes(5));
   expect(changes).toBe(0);
+});
+
+test("the end of an alert can have a title of its own, but no guess", () => {
+  const ends: string[] = [];
+  inbox = new Inbox(openTestDatabase(), {
+    changed: () => {},
+    push: (entry) => {
+      if (entry.resolvedAt) ends.push(pushMessage(entry, 0, true).title);
+    },
+  });
+  watcher = newWatcher();
+  const endTitle = "Home server is back on mains power";
+  const title = "Home server has 3 minutes left on battery";
+  const battery = alert({ id: "agent:home-server/ups/power", title, endTitle });
+  const ups = { isLow: false, needsNewBattery: false };
+  for (const [power, end] of [
+    ["outlet", endTitle],
+    // Its cable came off, so nobody knows whether there's power again.
+    ["unknown", `Resolved: ${title}`],
+  ] as const) {
+    state.machines[0]!.ups = { ...ups, power: "battery" };
+    state.alerts = [battery];
+    pass(minutes(1));
+    state.machines[0]!.ups = { ...ups, power };
+    state.alerts = [];
+    pass(minutes(40));
+    expect(ends.at(-1)).toBe(end);
+  }
+  expect(ends).toHaveLength(2);
+  expect(page()[0]).toMatchObject({ title, alertId: battery.id });
+  expect(page()[0]).not.toHaveProperty("endTitle");
 });

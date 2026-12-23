@@ -109,6 +109,9 @@ export function aboutBackups(
       ...{ key: `backup/${kind}/${name}`, ...shared },
       level: kind === "damaged" ? ("critical" as const) : ("warning" as const),
       ...{ title: titles[kind](name, machine), text },
+      ...(kind === "away" && {
+        endTitle: `${name} doesn't have to be plugged into ${machine} anymore`,
+      }),
     })),
   );
   if (problem) {

@@ -207,7 +207,10 @@ function Silence({ since, advice }: { since?: string; advice: string }) {
 }
 
 function ConnectionRow({ connection }: { connection: Connection }) {
-  const { name, state, problem, answeredAt, tokens = [] } = connection;
+  const { id, name, state, problem, answeredAt, tokens = [] } = connection;
+  const alerts = useDen("alerts")?.filter(
+    ({ source, machineId, text }) => source === id && !machineId && text,
+  );
   const failed = state === "failed";
   const isSilent = connection.advice !== undefined;
   return (
@@ -240,6 +243,11 @@ function ConnectionRow({ connection }: { connection: Connection }) {
             {tokens.map(({ name, endsAt }) => (
               <span key={name} className="block [overflow-wrap:anywhere]">
                 {name} ends on {formatFullDay(endsAt)}
+              </span>
+            ))}
+            {alerts?.map(({ id, text }) => (
+              <span key={id} className="block [overflow-wrap:anywhere]">
+                {text}
               </span>
             ))}
           </>

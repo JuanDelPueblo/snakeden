@@ -5,6 +5,5 @@ import { useProblems } from "@/web/problems.ts";
 export function AttentionList() {
   const problems = useProblems();
   if (problems.length === 0) return null;
-  // A problem without a page of its own leads here, which is where the person already is.
-  return <ProblemList problems={problems} here="/activity" />;
+  return <ProblemList problems={problems} />;
 }

@@ -79,7 +79,7 @@ function describeVm(machineId: string, vm: ReportedVm): Vm {
   const why =
     problem ??
     (state === "missing"
-      ? "This VM isn't on the machine anymore."
+      ? "This VM isn't on the machine anymore, but its disk is."
       : state === "failed"
         ? "This VM has stopped by itself because of an error."
         : undefined);
@@ -137,7 +137,7 @@ export function ownChanges({ look, failed }: OwnState): ConfigChange[] {
       title,
       ...(details && { details }),
       ...(warning && { warning }),
-      ...(before && { problem: `This went wrong before. ${before.problem}` }),
+      ...(before && { problem: `Went wrong before. ${before.problem}` }),
     };
   });
 }
