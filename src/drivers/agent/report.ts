@@ -1,5 +1,5 @@
 import type { MachineSystem, Pool } from "../../core/types.ts";
-import type { AppsState, Report } from "../../agent/protocol.ts";
+import type { AppsState, OwnState, Report } from "../../agent/protocol.ts";
 
 const earliest = Date.UTC(2000, 0);
 
@@ -48,16 +48,54 @@ function unique<T>(list: T[], keyOf: (one: T) => string): T[] {
     .reverse();
 }
 
-/** The same for the apps. The dates of automations that come next are about the future. */
-export function tidyApps(state: AppsState): AppsState {
+/** `move` is for dates of the past, and `moveNext` for those of what comes next. */
+function clockOf(date: string) {
   const now = Date.now();
-  const clockMs = now - Date.parse(state.now);
+  const clockMs = now - Date.parse(date);
   // The way of a message takes a moment, and that alone must not move every date.
   const byMs = Math.abs(clockMs) > 5000 ? clockMs : 0;
-  const move = (date: string) =>
-    new Date(
-      Math.min(now, Math.max(earliest, Date.parse(date) + byMs)),
-    ).toISOString();
+  return {
+    move: (date: string) =>
+      new Date(
+        Math.min(now, Math.max(earliest, Date.parse(date) + byMs)),
+      ).toISOString(),
+    moveNext: (date: string) => new Date(Date.parse(date) + byMs).toISOString(),
+  };
+}
+
+/** The same for what the machine says about itself. */
+export function tidyOwn(state: OwnState): OwnState {
+  const { look, failed, ups } = state;
+  const { move, moveNext } = clockOf(state.now);
+  return {
+    ...state,
+    look: look && { ...look, at: move(look.at) },
+    failed: failed && { ...failed, at: move(failed.at) },
+    ups: ups && { ...ups, since: ups.since && move(ups.since) },
+    missingPools: unique(state.missingPools, (name) => name),
+    shares: unique(state.shares, ({ name }) => name),
+    exports: unique(state.exports, exportId),
+    snapshots: unique(state.snapshots, snapshotId).map((one) => ({
+      ...one,
+      lastAt: one.lastAt && move(one.lastAt),
+      nextAt: one.nextAt && moveNext(one.nextAt),
+    })),
+    vms: unique(state.vms, ({ name }) => name),
+    news: state.news.map((one) => ({ ...one, at: move(one.at) })),
+  };
+}
+
+/** One folder can be there for several clients. */
+export const exportId = ({ path, client }: OwnState["exports"][number]) =>
+  `${path} ${client}`;
+export const snapshotId = ({
+  dataset,
+  schedule,
+}: OwnState["snapshots"][number]) => `${dataset} ${schedule}`;
+
+/** The same for the apps. */
+export function tidyApps(state: AppsState): AppsState {
+  const { move, moveNext } = clockOf(state.now);
   const moveIn = <T extends { at: string }>(one: T): T => ({
     ...one,
     at: move(one.at),
@@ -67,7 +105,7 @@ export function tidyApps(state: AppsState): AppsState {
     checkedAt: state.checkedAt && move(state.checkedAt),
     nextRuns: state.nextRuns.map((one) => ({
       ...one,
-      at: new Date(Date.parse(one.at) + byMs).toISOString(),
+      at: moveNext(one.at),
     })),
     apps: unique(state.apps, ({ id }) => id).map((app) => ({
       ...app,

@@ -8,7 +8,7 @@ SnakeDen is an operating system for homelab servers. It has three parts:
 
 This page explains the den, how the pieces fit together, and why.
 
-SnakeDen isn't ready to be installed yet. The agent reports the state of a machine, updates its system and runs its apps. It can't run VMs yet. The den and the app have everything for that already, and the sample system shows it.
+SnakeDen isn't ready to be installed yet. The agent makes a machine what its `machine.toml` says, updates its system, and runs its apps and VMs. The sample system shows all of it without a machine.
 
 ## The path of a change on screen
 
@@ -34,20 +34,21 @@ All other operations are interrupted when the den restarts, and it does not resu
 
 ## Folders
 
-| Folder                 | What it holds                                                                                      |
-| ---------------------- | -------------------------------------------------------------------------------------------------- |
-| `src/main.ts`          | Reads the settings and starts the den                                                              |
-| `src/start.ts`         | Puts the parts of the den together                                                                 |
-| `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.                                |
-| `src/drivers/<system>` | Everything that knows one system. `agent` speaks with machines, and `sample` is a pretend homelab. |
-| `src/agent`            | The program that runs on each machine. See [Machines](machines.md).                                |
-| `src/agent/apps`       | The part of it that runs apps. See [How the agent runs apps](apps.md).                             |
-| `src/agent/docker`     | All that the agent knows about Docker and Compose                                                  |
-| `src/agent/setup`      | Parts for a command that sets up the first machine. Nothing uses them yet.                         |
-| `src/config`           | Reads and checks the [config repo](config-repo.md). The agent, the den and a command use it.       |
-| `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                         |
-| `src/web`              | The app shell, the shared components, the live state and the service worker                        |
-| `e2e`                  | Tests in a real browser, run against the sample system                                             |
+| Folder                 | What it holds                                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`          | Reads the settings and starts the den                                                                                |
+| `src/start.ts`         | Puts the parts of the den together                                                                                   |
+| `src/core`             | Types, settings, login, SQLite, state, operations. Knows no vendor.                                                  |
+| `src/drivers/<system>` | Everything that knows one system. `agent` speaks with machines, and `sample` is a pretend homelab.                   |
+| `src/agent`            | The program that runs on each machine. See [Machines](machines.md).                                                  |
+| `src/agent/apps`       | The part of it that runs apps. See [How the agent runs apps](apps.md).                                               |
+| `src/agent/machine`    | The part that makes the machine what its `machine.toml` says. See [Machines](machines.md#the-settings-of-a-machine). |
+| `src/agent/docker`     | All that the agent knows about Docker and Compose                                                                    |
+| `src/agent/setup`      | Parts for a command that sets up the first machine. Nothing uses them yet.                                           |
+| `src/config`           | Reads and checks the [config repo](config-repo.md). The agent, the den and a command use it.                         |
+| `src/features/<name>`  | One feature: its API (`api.ts`), its screens and its tests                                                           |
+| `src/web`              | The app shell, the shared components, the live state and the service worker                                          |
+| `e2e`                  | Tests in a real browser, run against the sample system                                                               |
 
 Features may import from `src/core`, `src/config` and `src/web`, never from each other or from a driver. The one exception is the activity page, which shows the inbox of the notifications. The shell imports from the notifications too, for the settings page and the service worker. Code moves to a shared folder when a second feature needs it.
 
@@ -402,6 +403,7 @@ The tools under SnakeDen split things into many categories. SnakeDen merges them
 | Commits and files in the config repo  | Config changes             |
 | Timers and scheduled jobs             | Automations                |
 | Datasets, subvolumes and folders      | The space that an app uses |
+| Snapshots                             | Earlier states             |
 
 The words on the left never appear in the interface.
 

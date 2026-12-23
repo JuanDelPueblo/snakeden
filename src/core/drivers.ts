@@ -13,6 +13,8 @@ import type {
   Machine,
   OtherChanges,
   Pool,
+  Share,
+  SnapshotSchedule,
   Vm,
   VmAction,
 } from "./types.ts";
@@ -30,6 +32,8 @@ export type DriverUpdate = {
   bookmarks?: Bookmark[];
   vms?: Vm[];
   pools?: Pool[];
+  shares?: Share[];
+  snapshots?: SnapshotSchedule[];
   alerts?: Alert[];
   automations?: Automation[];
   configSources?: ConfigSource[];

@@ -3,7 +3,7 @@ import type { AppsState, ReportedApp } from "../../agent/protocol.ts";
 import { alertsOf } from "./alerts.ts";
 import { describeApps, type Place } from "./apps.ts";
 import { reportOf } from "./fake-agent.ts";
-import { describeSchedule } from "./schedule-words.ts";
+import { describeSchedule } from "../../config/schedule-words.ts";
 
 const place: Place = {
   machine: { id: "home", name: "Home" },

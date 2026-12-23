@@ -260,7 +260,7 @@ mac = "02:00:00:12:34:56"
 
 The passwords for it are in `secrets.env` next to `machine.toml`. `REGISTRY_PASSWORD_GHCR_IO` belongs to the registry `ghcr.io`, and `SHARE_PASSWORD_SAM` to the shares of `sam`.
 
-`src/config` reads and checks this file. So far, the agent uses only `docker_socket`, `system_access` and `[[registry]]`.
+A change here waits under "Config changes" until somebody applies it. [Machines](machines.md#the-settings-of-a-machine) explains what the agent does by itself.
 
 ## Checks
 

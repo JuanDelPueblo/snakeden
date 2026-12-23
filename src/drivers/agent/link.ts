@@ -7,11 +7,12 @@ import type {
   AgentMessage,
   Job,
   LogLine,
+  OwnState,
   Report,
   Request,
 } from "../../agent/protocol.ts";
 import type { Pace } from "./pace.ts";
-import { tidy, tidyApps } from "./report.ts";
+import { tidy, tidyApps, tidyOwn } from "./report.ts";
 
 /** One open connection to an agent that has proved who it is. */
 export type Line = {
@@ -55,7 +56,7 @@ type LogReader = {
   end: (problem?: Problem) => void;
 };
 
-export type LinkEvent = "report" | "apps" | "lost";
+export type LinkEvent = "report" | "apps" | "own" | "lost";
 
 /** An agent that fails over and over makes a new number each time. */
 const mostRuns = 100;
@@ -71,6 +72,8 @@ export class Link {
   report: Report | undefined;
   /** What the machine last said about its apps, on the clock of the den. */
   apps: AppsState | undefined;
+  /** What it last said about itself, on the clock of the den. */
+  own: OwnState | undefined;
   /** What each app that runs needed a moment ago. */
   usage: ReadonlyMap<string, { cores?: number; memoryBytes: number }> =
     new Map();
@@ -80,6 +83,8 @@ export class Link {
   readonly gone: AbortSignal;
   private readonly ending = new AbortController();
   private line: Line | undefined;
+  /** What the machine has said on this line already. The rest is from before it. */
+  private readonly fresh = new Set<"apps" | "own">();
   private boot: string | undefined;
   private clockMs = 0;
   private held: Report | undefined;
@@ -130,6 +135,7 @@ export class Link {
     if (before) this.detach(before);
     before?.close();
     this.line = line;
+    this.fresh.clear();
     if (!run) return;
     this.hearRun(run);
     line.send({ type: "config-access", ...this.access });
@@ -170,7 +176,14 @@ export class Link {
     }
     if (message.type === "apps") {
       this.apps = tidyApps(message.apps);
+      this.fresh.add("apps");
       this.tell("apps");
+      return;
+    }
+    if (message.type === "machine") {
+      this.own = tidyOwn(message.machine);
+      this.fresh.add("own");
+      this.tell("own");
       return;
     }
     if (message.type === "usage") {
@@ -348,14 +361,23 @@ export class Link {
     // The way of a message takes a moment, and dates that move with each report would only make noise.
     const apart = Date.now() - Date.parse(report.now);
     if (Math.abs(apart - this.clockMs) > 5000) this.clockMs = apart;
-    if (this.apps && this.report && this.report.bootId !== report.bootId) {
+    if (this.report && this.report.bootId !== report.bootId) {
       // The machine has restarted, so what it said about them before isn't true anymore.
-      const starting = this.apps.apps.map((app) =>
-        app.deployed && !app.stopped && app.state !== "missing"
-          ? { ...app, state: "starting" as const }
-          : app,
-      );
-      this.apps = { ...this.apps, apps: starting };
+      if (this.apps && !this.fresh.has("apps")) {
+        const starting = this.apps.apps.map((app) =>
+          app.deployed && !app.stopped && app.state !== "missing"
+            ? { ...app, state: "starting" as const }
+            : app,
+        );
+        this.apps = { ...this.apps, apps: starting };
+      }
+      if (this.own && !this.fresh.has("own")) {
+        const vms = this.own.vms.map((vm) => ({
+          ...vm,
+          state: "unknown" as const,
+        }));
+        this.own = { ...this.own, vms };
+      }
     }
     this.report = tidy(report, this.clockMs);
     this.isReady = true;

@@ -181,6 +181,10 @@ export async function wholeSystem(
       writeFileSync(file, "");
       return () => rmSync(file, { force: true });
     },
+    /** Changes the pretend pool, network and UPS of the machine. */
+    pretend(state: { ups?: string; hasPool?: boolean; isDenThere?: boolean }) {
+      writeFileSync(join(agentFolder, "pretend.json"), JSON.stringify(state));
+    },
     async join() {
       const invited = await post("/api/machines/invite", {
         name: "Home server",

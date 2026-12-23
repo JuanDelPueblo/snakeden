@@ -33,6 +33,31 @@ export type Machine = {
   };
   /** Its agent doesn't answer or lost its key, so another command can set it up again. */
   canSetUpAgain?: true;
+  /** The battery that keeps it running without power, when it looks after one. */
+  ups?: Ups;
+  /** What the last change of its settings couldn't do, for as long as it's still to do. */
+  failedChanges?: {
+    /** ISO date */
+    at: string;
+    changes: { title: string; problem: string }[];
+  };
+};
+
+export type Ups = {
+  /** For example "APC Back-UPS ES 700G". */
+  name?: string;
+  power: "outlet" | "battery" | "unknown";
+  /** ISO date, since when it runs on battery. */
+  since?: string;
+  isLow: boolean;
+  needsNewBattery: boolean;
+  /** In percent. */
+  charge?: number;
+  runtimeSeconds?: number;
+  /** How much of what it can give is used, in percent. */
+  load?: number;
+  /** Why nobody knows how it is. */
+  problem?: string;
 };
 
 /** What only a program on the machine itself can know. It stays as it was while that is silent. */
@@ -255,6 +280,8 @@ export type Vm = {
   memoryBytes: number;
   startsWithMachine: boolean;
   actions: VmAction[];
+  /** Why it doesn't run or can't be changed, where the machine knows. */
+  problem?: string;
 };
 export type VmAction = "start" | "stop" | "restart";
 
@@ -282,6 +309,40 @@ export type Pool = {
   contents: { label: string; bytes: number; appId?: string }[];
 };
 
+/** A folder that a machine shares with others. */
+export type Share = {
+  /** "<machine id>/<name>" */
+  id: string;
+  machineId: string;
+  /** Missing for one that has only its folder, because a single client uses it. */
+  name?: string;
+  path: string;
+  /** Those who can open it: users, or the address of a client. */
+  clients: string[];
+  /** The clients can also change what is in it. */
+  isWritable: boolean;
+  /** Why nobody can use it now. */
+  problem?: string;
+};
+
+/** When a machine saves how a folder was, so that older versions of files can come back. */
+export type SnapshotSchedule = {
+  /** "<machine id>/<folder>/<schedule>" */
+  id: string;
+  machineId: string;
+  /** For example "tank/photos". */
+  folder: string;
+  /** In words, for example "Every day at 04:00". */
+  schedule: string;
+  /** How many stay. */
+  keep: number;
+  /** ISO dates */
+  lastAt?: string;
+  nextAt?: string;
+  /** Why the last one failed. */
+  problem?: string;
+};
+
 export type Disk = {
   name: string;
   model?: string;
@@ -304,6 +365,8 @@ export type Alert = {
   poolId?: string;
   /** The disk that it is about, one of `MachineSystem.disks`. */
   diskId?: string;
+  /** The VM that it is about. */
+  vmId?: string;
   /** Set when it is about pools, disks or backups. */
   isAboutStorage?: boolean;
   source: ConnectionId;
@@ -337,9 +400,13 @@ export type Automation = {
 export type ConfigChange = {
   /** Names exactly this change, so that nobody agrees to another. */
   id: string;
-  kind: "add" | "change" | "remove";
-  /** What changes, for example "Jellyfin on Home server". */
+  /** "machine" is for its own settings, such as a share. The title then says what is done. */
+  kind: "add" | "change" | "remove" | "machine";
+  /** What changes, for example "Jellyfin on Home server", or "Add the user sam". */
   title: string;
+  details?: string[];
+  /** What stops for a moment, or can't be undone. */
+  warning?: string;
   /** Unified diff text. */
   diff?: string;
   /** What speaks against it, in words for people. */
@@ -355,7 +422,10 @@ export type ConfigSource = {
   /** When Git was last asked for news, as an ISO date, where the driver can tell. */
   checkedAt?: string;
   changes: ConfigChange[];
+  /** Why the changes can't be known. */
   problem?: string;
+  /** What a person has to do in Git or on the machine. Everything else can be applied without it. */
+  open?: string[];
 };
 
 /** For example "ntfy" or "agent:<machine id>". */
@@ -381,6 +451,8 @@ export type DenState = {
   bookmarks: Bookmark[];
   vms: Vm[];
   pools: Pool[];
+  shares: Share[];
+  snapshots: SnapshotSchedule[];
   alerts: Alert[];
   automations: Automation[];
   configSources: ConfigSource[];

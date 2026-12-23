@@ -1,0 +1,115 @@
+import type {
+  Alert,
+  ConfigChange,
+  Share,
+  SnapshotSchedule,
+  Ups,
+} from "../../core/types.ts";
+
+const minute = 60_000;
+const hour = 60 * minute;
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+/** The next full hour, or this hour of the day. */
+function nextAt(hours?: number): string {
+  const next = new Date();
+  if (hours === undefined) next.setHours(next.getHours() + 1, 0, 0, 0);
+  else {
+    next.setHours(hours, 0, 0, 0);
+    if (next.getTime() < Date.now()) next.setDate(next.getDate() + 1);
+  }
+  return next.toISOString();
+}
+
+export function sampleShares(machineId: string): Share[] {
+  const shared = (one: Omit<Share, "id" | "machineId">): Share => ({
+    ...{ id: `${machineId}/share ${one.name ?? one.path}`, machineId, ...one },
+  });
+  return [
+    shared({
+      ...{ name: "Photos", path: "/mnt/tank/photos" },
+      ...{ clients: ["sam", "ada"], isWritable: true },
+    }),
+    shared({
+      ...{ name: "Films", path: "/mnt/tank/media/films" },
+      ...{ clients: ["sam", "ada", "kids"], isWritable: false },
+    }),
+    shared({
+      ...{ name: "Scans", path: "/mnt/tank/scans" },
+      ...{ clients: ["sam"], isWritable: true },
+      problem: "The folder /mnt/tank/scans doesn't exist.",
+    }),
+    shared({
+      ...{ path: "/mnt/fast/projects", clients: ["192.0.2.20"] },
+      isWritable: true,
+    }),
+  ];
+}
+
+export function sampleSnapshots(machineId: string): SnapshotSchedule[] {
+  return [
+    {
+      id: `${machineId}/tank/photos daily`,
+      ...{ machineId, folder: "tank/photos", schedule: "Every day at 03:00" },
+      ...{ keep: 28, lastAt: ago(8 * hour), nextAt: nextAt(3) },
+    },
+    {
+      id: `${machineId}/tank/documents hourly`,
+      ...{ machineId, folder: "tank/documents", schedule: "Every hour" },
+      ...{ keep: 48, lastAt: ago(20 * minute), nextAt: nextAt() },
+    },
+    {
+      id: `${machineId}/fast/projects daily`,
+      ...{ machineId, folder: "fast/projects", schedule: "Every day at 03:00" },
+      ...{ keep: 14, lastAt: ago(8 * hour), nextAt: nextAt(3) },
+    },
+  ];
+}
+
+export const sampleUps = (): Ups => ({
+  ...{ name: "APC Back-UPS 700", power: "battery", since: ago(4 * minute) },
+  ...{ isLow: false, needsNewBattery: false },
+  ...{ charge: 86, runtimeSeconds: 25 * 60, load: 23 },
+});
+export const calmUps = (): Ups => ({
+  ...{ name: "APC Back-UPS 700", power: "outlet" },
+  ...{ isLow: false, needsNewBattery: false },
+  ...{ charge: 100, runtimeSeconds: 38 * 60, load: 19 },
+});
+
+export const folderAlerts = (machineId: string, source: string): Alert[] => [
+  {
+    ...{ id: `${source}/ups/power`, machineId, source, level: "warning" },
+    title: "Home server runs on battery",
+    text: "It lasts about 25 more minutes.",
+    since: ago(4 * minute),
+  },
+  {
+    ...{ id: `${source}/shares/scans`, machineId, source, level: "warning" },
+    isAboutStorage: true,
+    title: "Share Scans on Home server is off",
+    text: "The folder /mnt/tank/scans doesn't exist.",
+    since: ago(2 * hour),
+  },
+];
+
+/** What Git has for the machine itself. */
+export const machineChanges = (): ConfigChange[] => [
+  {
+    ...{ id: "look 0", kind: "machine", title: "Add the user grandma" },
+    details: ["It has the number 1004.", "It belongs to the group family."],
+  },
+  {
+    ...{
+      id: "look 1",
+      kind: "machine",
+      title: "Keep earlier states of fast/home",
+    },
+    details: ["Every day at 03:00. The newest 14 stay."],
+  },
+  {
+    ...{ id: "look 2", kind: "machine", title: "Change the VM linux-test" },
+    details: ["It gets 4 processors in place of 2."],
+    warning: "linux-test restarts.",
+  },
+];

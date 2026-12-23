@@ -46,6 +46,8 @@ beforeEach(() => {
     bookmarks: [],
     vms: [],
     pools: [],
+    shares: [],
+    snapshots: [],
     alerts: [],
     automations: [],
     configSources: [],
