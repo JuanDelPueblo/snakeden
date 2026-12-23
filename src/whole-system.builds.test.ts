@@ -335,8 +335,7 @@ ENTRYPOINT ["/bin/busybox", "sh", "/parts/program"]
         ),
       });
       const settings = (updates: "ask" | "auto") => `updates = "${updates}"
-owner = "1000:1000"
-
+${isReal ? 'owner = "1000:1000" # Only root can give files to somebody\n' : ""}
 [[build]]
 name = "Build it"
 image = "local/${id}"
