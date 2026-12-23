@@ -28,6 +28,8 @@ export type Machine = {
     nicOffload: boolean;
   };
   ups?: { shutdownAfter: number };
+  /** After how many days each disk tests itself again. 0 means never. */
+  diskTests: { short: number; long: number };
   /** Places with images that need a sign-in, such as private ones on ghcr.io. */
   registries: { host: string; user: string }[];
   groups: { name: string; gid: number }[];
@@ -96,6 +98,7 @@ const emptyMachine = (): Machine => ({
   systemAccess: [],
   ports: [],
   pools: [],
+  diskTests: { short: 7, long: 30 },
   registries: [],
   groups: [],
   users: [],
@@ -185,6 +188,10 @@ const ids = {
   is: (id: number) => id > 0 && id < 65534,
   hint: "Use a number from 1 to 65533.",
 };
+const testDays = {
+  is: (count: number) => count >= 0 && count <= 366,
+  hint: "Write a number of days up to 366, or 0 for no tests of this kind.",
+};
 const amounts = {
   is: (amount: number) => amount > 0,
   hint: "Use a number above 0.",
@@ -211,6 +218,16 @@ export function readMachine(text: string, report: Report): Machine {
     );
     ups.finish();
     if (shutdownAfter) machine.ups = { shutdownAfter };
+  }
+
+  const diskTests = file.table("disk_tests");
+  if (diskTests) {
+    const { short, long } = machine.diskTests;
+    machine.diskTests = {
+      short: diskTests.number("short_every", testDays) ?? short,
+      long: diskTests.number("long_every", testDays) ?? long,
+    };
+    diskTests.finish();
   }
 
   readAll(file, "registry", "host", machine.registries, (table) => {

@@ -21,6 +21,9 @@ dns = ["1.1.1.1"]
 bridge = "br0"
 nic_offload = false
 
+[disk_tests]
+long_every = 90
+
 [ups]
 shutdown_after = 300
 
@@ -78,6 +81,7 @@ test("reads everything about a machine", () => {
         bridge: "br0",
         nicOffload: false,
       },
+      diskTests: { short: 7, long: 90 },
       ups: { shutdownAfter: 300 },
       registries: [{ host: "ghcr.io", user: "octocat" }],
       groups: [{ name: "family", gid: 1000 }],

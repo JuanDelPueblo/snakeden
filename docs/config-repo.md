@@ -222,6 +222,7 @@ Everything is optional. What is missing stays as the system has it.
 | `ports`             | Ports of the machine itself that the firewall opens, such as `["22/tcp"]`. SnakeDen opens those for apps and shares by itself.                                                                                                                                                                                                                                                 |
 | `[network]`         | A fixed address: `address` with the size of the network, such as `"192.0.2.10/24"`, `gateway` and `dns`. `bridge` is the name of a bridge that holds the address. VMs need it. `nic_offload = false` lets Linux cut and join packets itself, for network cards that hang when they do it.                                                                                      |
 | `[ups]`             | `shutdown_after`: how many seconds on battery before the machine shuts down                                                                                                                                                                                                                                                                                                    |
+| `[disk_tests]`      | After how many days each disk tests itself again: `short_every`, which is 7 by default, and `long_every`, which is 30. 0 turns that test off. [Tests of disks](machines.md#tests-of-disks) says when they run.                                                                                                                                                                 |
 | `[[registry]]`      | A registry with private images: `host` and `user`                                                                                                                                                                                                                                                                                                                              |
 | `[[group]]`         | `name` and `gid`                                                                                                                                                                                                                                                                                                                                                               |
 | `[[user]]`          | `name`, `uid` and `groups`. The first group owns what the user makes.                                                                                                                                                                                                                                                                                                          |
@@ -249,6 +250,10 @@ bridge = "br0"
 
 [ups]
 shutdown_after = 300
+
+[disk_tests]
+short_every = 7
+long_every = 30
 
 [[registry]]
 host = "ghcr.io"

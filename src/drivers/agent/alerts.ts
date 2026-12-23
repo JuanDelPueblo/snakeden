@@ -19,6 +19,8 @@ import { aboutUpdates } from "./system-alerts.ts";
 
 const gigabyte = 1e9;
 const restartWaitsMs = 7 * 24 * 60 * 60 * 1000;
+/** Some apps refuse a sign-in when the clocks differ by more than this. */
+const clockMinutes = 5;
 const mostAlerts = 20;
 /** Each alert that is new or gets worse can ring a phone. A machine in wrong hands could make them up. */
 const mostNews = 40;
@@ -31,7 +33,7 @@ const order: Record<Level, number> = { critical: 0, warning: 1, info: 2 };
  */
 export function alertsOf(
   source: string,
-  machine: { id: string; name: string },
+  machine: { id: string; name: string; readonly clockOffMs?: number },
   /** In milliseconds. Unlike a clock, nobody can set it back. */
   uptime = () => performance.now(),
 ): (
@@ -93,6 +95,24 @@ export function alertsOf(
         level: "warning",
         title: copiedTitle(name),
         text: copiedAdvice,
+      });
+    }
+    if (report.memoryErrors) {
+      const count = report.memoryErrors;
+      found.push({
+        key: "memory",
+        level: "critical",
+        title: `The memory of ${name} has errors`,
+        text: `It couldn't correct ${count === 1 ? "one of them" : `${count} of them`}, so data can get damaged. Test the memory, and replace the part that is broken.`,
+      });
+    }
+    const minutes = Math.round(Math.abs(machine.clockOffMs ?? 0) / 60_000);
+    if (minutes > clockMinutes) {
+      found.push({
+        key: "clock",
+        level: "warning",
+        title: `The clock of ${name} is wrong`,
+        text: `It's ${minutes} minutes ${machine.clockOffMs! > 0 ? "behind" : "ahead of"} the one of SnakeDen, so schedules run at the wrong time. Check that the machine can reach a time server.`,
       });
     }
     for (const disk of report.disks) {

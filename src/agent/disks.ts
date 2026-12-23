@@ -392,7 +392,10 @@ function findProblem(reply: SmartReply, tests: SelfTest[]): string | undefined {
   );
   if (damaged >= worryingSectors) return `It has ${damaged} damaged sectors.`;
 
-  if (tests.find(({ passed }) => passed !== undefined)?.passed === false) {
+  // Only another long test can say that what a long one has found is over.
+  const ended = tests.filter(({ passed }) => passed !== undefined);
+  const newest = [ended[0], ended.find(({ length }) => length !== "short")];
+  if (newest.some((test) => test?.passed === false)) {
     return "Its last self-test found an error.";
   }
   if (failing.length > 0) return "It's past the limits that its maker set.";

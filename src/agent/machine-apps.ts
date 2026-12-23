@@ -160,6 +160,11 @@ export class MachineApps {
     }
   }
 
+  /** Whether `list` has all of them. It doesn't when Docker or the config repo is in trouble at the start. */
+  get isKnown(): boolean {
+    return !!this.engine || !this.options.access.repo();
+  }
+
   async list(): Promise<AppReport[]> {
     return (await this.engine?.list()) ?? [];
   }

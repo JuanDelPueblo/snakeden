@@ -72,6 +72,73 @@ test("a hot disk is judged by its own limit, and doesn't flap", () => {
   expect(levels({ hottestC: 0 }, 40)).toEqual([undefined]);
 });
 
+test("errors of the memory and a wrong clock are told", () => {
+  const find = finder();
+  expect(find({ memoryErrors: 0 })).toEqual([]);
+  expect(find({ memoryErrors: 3 })).toMatchObject([
+    { level: "critical", title: "The memory of Home server has errors" },
+  ]);
+  const clock = { ...machine, clockOffMs: 5 * 60_000 };
+  const look = alertsOf("agent:home-server", clock);
+  const texts = () => look(reportOf(), [], false).map(({ text }) => text);
+  expect(texts()).toEqual([]);
+  clock.clockOffMs = 90 * 60_000;
+  expect(texts()[0]).toStartWith("It's 90 minutes behind the one of SnakeDen");
+  clock.clockOffMs = -7 * 60_000;
+  expect(texts()[0]).toStartWith("It's 7 minutes ahead of the one of SnakeDen");
+});
+
+test("a disk that never manages its tests is named", () => {
+  const find = alertsOf("agent:home-server", machine);
+  const own = {
+    ...{ now: new Date().toISOString(), missingPools: [], shares: [] },
+    ...{ exports: [], snapshots: [], vms: [], news: [] },
+    untestedDisks: [{ id: "disk-1", name: "sda", problem: "It's too busy." }],
+  };
+  expect(find(reportOf(), [], false, [], own)).toMatchObject([
+    {
+      ...{ level: "warning", diskId: "disk-1", text: "It's too busy." },
+      title: "Disk sda in Home server hasn't tested itself for long",
+    },
+  ]);
+});
+
+test("after an outage, one alert says what came back", () => {
+  const find = alertsOf("agent:home-server", machine);
+  const at = new Date().toISOString();
+  const own = {
+    ...{ now: at, missingPools: [], shares: [], exports: [], snapshots: [] },
+    ...{ vms: [], news: [] },
+  };
+  const back = {
+    ...{ at, cause: "cut" as const, apps: 12, vms: 1 },
+    ...{ missingApps: [] as string[], missingVms: [] as string[] },
+  };
+  const look = (change: Partial<typeof back>) =>
+    find(reportOf(), [], false, [], {
+      ...own,
+      comeback: { ...back, ...change },
+    });
+  expect(look({})).toMatchObject([
+    {
+      ...{ level: "info", title: "Home server is back after an outage" },
+      text: "It had gone off without shutting down, for example because of a power cut. Everything runs again: 12 apps and 1 VM.",
+    },
+  ]);
+  expect(
+    look({ missingApps: ["Wiki", "Photos"], missingVms: ["dev"] }),
+  ).toMatchObject([
+    {
+      level: "warning",
+      title: "Not everything on Home server came back after an outage",
+      text: expect.stringContaining(" Wiki, Photos and the VM dev don't run."),
+    },
+  ]);
+  expect(look({ missingVms: ["dev"] })[0]?.text).toEndWith(
+    " The VM dev doesn't run.",
+  );
+});
+
 test("space runs out by share and by size, and doesn't flap", () => {
   const find = finder();
   const level = (freeGb: number, totalGb: number, path = "/") =>
