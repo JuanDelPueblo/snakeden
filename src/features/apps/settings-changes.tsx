@@ -134,7 +134,8 @@ export function ChangesCard({
           <OtherChangesNote changes={otherChanges} className="" />
         )}
         {isNew && (
-          <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3 border-t pt-4">
+          // On the left, but read after the text that says what the button does.
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t pt-4 sm:flex-row-reverse">
             <p className="min-w-0 grow basis-48 text-muted-foreground">
               {blocked ??
                 (isWrong

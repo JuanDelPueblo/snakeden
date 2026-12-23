@@ -20,13 +20,13 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { formatBytes, formatDate } from "@/web/format.ts";
 import { useRunningOperation } from "@/web/live.ts";
 import { restorePath } from "@/web/paths.ts";
-import type { Shown } from "./restore-screen.tsx";
+import { originOf, type Shown } from "./shown.ts";
 import { useLoaded } from "@/web/use-loaded.ts";
 import { targetName } from "./words.ts";
 
 /** What is in one folder of a backup. Each file and folder can be restored by itself. */
 export function BrowsePage({
-  shown: { machineId, item, name },
+  shown,
   target,
   backup,
   path,
@@ -38,6 +38,7 @@ export function BrowsePage({
   path: string;
   at?: string;
 }) {
+  const { machineId, item, name } = shown;
   const { value, problem, again } = useLoaded<{
     entries: BackupEntry[];
     isCut?: boolean;
@@ -45,11 +46,15 @@ export function BrowsePage({
   const running = useRunningOperation(`${target}/files`);
   const operation = useResult(`${target}/files`) ?? running;
   const parts = path ? path.split("/") : [];
+  const origin = originOf(shown);
   const placeOf = (path: string) =>
-    `${restorePath(machineId, item, { target, backup, path })}${at ? `&${new URLSearchParams({ at })}` : ""}`;
+    `${restorePath(machineId, item, { ...origin, target, backup, path })}${at ? `&${new URLSearchParams({ at })}` : ""}`;
   const back =
     parts.length === 0
-      ? { href: restorePath(machineId, item), label: `Backups of ${name}` }
+      ? {
+          href: restorePath(machineId, item, origin),
+          label: `Backups of ${name}`,
+        }
       : {
           href: placeOf(parts.slice(0, -1).join("/")),
           label: parts.at(-2) ?? name,

@@ -391,7 +391,7 @@ test("the keyboard keeps its place when a button goes away", async ({
   await remove("8096").press("Enter");
   await expect(remove("7359")).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "Add address" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Add port" })).toBeFocused();
 });
 
 test("the note about what to fix first goes away with the problem", async ({

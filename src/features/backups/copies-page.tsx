@@ -15,8 +15,8 @@ import { Button } from "@/web/components/ui/button.tsx";
 import { Switch } from "@/web/components/ui/switch.tsx";
 import { formatBytes, formatDate } from "@/web/format.ts";
 import { useDen, useRunningOperation } from "@/web/live.ts";
-import { backupsPath, restorePath } from "@/web/paths.ts";
-import type { Shown } from "./restore-screen.tsx";
+import { appPath, backupsPath, restorePath } from "@/web/paths.ts";
+import { originOf, type Shown } from "./shown.ts";
 import { useLoaded } from "@/web/use-loaded.ts";
 import { targetName } from "./words.ts";
 
@@ -28,7 +28,7 @@ type From = NonNullable<Operation["restores"]>;
 
 /** Every copy of an app or a folder, in all places, newest first. */
 export function CopiesPage({ shown }: { shown: Shown }) {
-  const { machineId, item, name, kind } = shown;
+  const { machineId, item, name, kind, fromAppId } = shown;
   const appId = `${machineId}/${item.slice("app:".length)}`;
   const { value, problem, again } = useLoaded<Listed>(
     `/api/backups/list?${new URLSearchParams({ machine: machineId, item })}`,
@@ -49,7 +49,11 @@ export function CopiesPage({ shown }: { shown: Shown }) {
     <>
       <PageHeader
         title={`Backups of ${name}`}
-        back={{ href: backupsPath, label: "Backups" }}
+        back={
+          fromAppId
+            ? { href: appPath(fromAppId), label: name }
+            : { href: backupsPath, label: "Backups" }
+        }
       />
       <div className="flex flex-col gap-4">
         {operation && (
@@ -135,7 +139,7 @@ export function CopiesPage({ shown }: { shown: Shown }) {
 
 function Row({
   backup: { id, target, at, bytes, files, isIncomplete, isFromFuture },
-  shown: { machineId, item, kind, name },
+  shown,
   disabled,
   restore,
 }: {
@@ -144,13 +148,14 @@ function Row({
   disabled: boolean;
   restore: (from: From) => Promise<void>;
 }) {
+  const { machineId, item, kind, name } = shown;
   const facts = [
     targetName(target),
     bytes !== undefined && formatBytes(bytes),
     files !== undefined &&
       `${files.toLocaleString("en")} ${files === 1 ? "file" : "files"}`,
   ];
-  const inside = `${restorePath(machineId, item, { target, backup: id, path: "" })}&${new URLSearchParams({ at })}`;
+  const inside = `${restorePath(machineId, item, { ...originOf(shown), target, backup: id, path: "" })}&${new URLSearchParams({ at })}`;
 
   function ask() {
     let version: From["version"] = "now";

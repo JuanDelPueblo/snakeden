@@ -96,3 +96,33 @@ test("the address from the terminal leads to the question", async ({
     state: "refused",
   });
 });
+
+test("how to set up a computer comes first until there is one", async ({
+  page,
+}) => {
+  const key = {
+    ...{ id: "one", name: "Laptop", rights: "look" },
+    addedAt: new Date().toISOString(),
+  };
+  let keys: object[] = [];
+  await page.route("**/api/keys", (route) =>
+    route.fulfill({
+      json: { keys, install: "curl example | sh", logIn: "snakeden login" },
+    }),
+  );
+  await logIn(page, "/settings/command-line");
+  const headings = page.getByRole("heading", { level: 2 });
+  const [setUp, logInOne, all] = [
+    "Set up a computer",
+    "Log in a computer",
+    "Computers",
+  ];
+  await expect(headings).toHaveText([setUp, logInOne, all]);
+  // Whoever has a code has the program.
+  await page.goto("/settings/command-line?code=bbbb-bbbb");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(headings).toHaveText([logInOne, all, setUp]);
+  keys = [key];
+  await page.goto("/settings/command-line");
+  await expect(headings).toHaveText([logInOne, all, setUp]);
+});

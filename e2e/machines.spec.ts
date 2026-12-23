@@ -370,7 +370,7 @@ test("while a machine is offline, its values stay and only removing works", asyn
   }
   await page.getByRole("button", { name: "Remove machine" }).click();
   await expect(question(page, "Remove Shed?")).toContainText(
-    "sudo snakeden leave",
+    "Its apps and their data stay on it",
   );
 });
 
@@ -400,15 +400,65 @@ test("a machine can be thrown out while its apps run", async ({ page }) => {
   await page.getByRole("button", { name: "Remove it anyway" }).click();
   const dialog = question(page, "Remove Shed anyway?");
   await expect(dialog).toContainText("Its apps keep running");
-  await expect(dialog).toContainText("replace its tokens for GitHub");
+  // What is left to do can wait until the machine is gone.
+  await expect(dialog).not.toContainText("tokens");
   const remove = dialog.getByRole("button", { name: "Remove machine" });
   await remove.click();
   await expect(dialog.getByRole("alert")).toContainText("Try again.");
   isRefused = false;
   await remove.click();
   await expect(page.getByText("Shed removed")).toBeVisible();
+  await expect(page.getByText("After removing Shed")).toHaveCount(0);
   await show({ machines: [], apps: [] });
   await expect(title(page, "Machines")).toBeVisible();
+  const command = page.getByText("sudo snakeden leave");
+  await expect(command).toBeVisible();
+  await expect(page.getByText("replace its tokens for GitHub")).toBeVisible();
+  await expect(page.getByText("the session key of this den")).toHaveCount(0);
+
+  // Reading it takes longer than one visit. It goes when somebody has read it, or with a log-out.
+  await page.reload();
+  await show({ machines: [], apps: [] });
+  await expect(command).toBeVisible();
+  await page.getByRole("button", { name: "Hide note about Shed" }).click();
+  await expect(command).toBeHidden();
+});
+
+test("a disk that its pool has given up is called the same as in the storage", async ({
+  page,
+}) => {
+  const disk = (name: string, condition: "healthy" | "failing") => ({
+    ...{ id: name, name, sizeBytes: 4e12, kind: "hdd" as const, condition },
+  });
+  const disks = [
+    ...[disk("good", "healthy"), disk("worn", "failing")],
+    disk("lost", "healthy"),
+  ];
+  const inPool = (name: string, condition: "healthy" | "failed") => ({
+    ...{ name, sizeBytes: 4e12, kind: "hdd" as const, condition },
+  });
+  const pool = {
+    ...{ id: "shed/tank", machineId: "shed", name: "tank" },
+    ...{ condition: "degraded" as const, toleratesFailures: 0, contents: [] },
+    usage: { usedBytes: 1e12, totalBytes: 4e12 },
+    disks: [inPool("lost", "failed"), inPool("worn", "healthy")],
+  };
+  // One with the same name in another machine is another one.
+  const other = {
+    ...{ ...pool, id: "attic/tank", machineId: "attic" },
+    disks: [inPool("good", "failed")],
+  };
+  await openShed(page, {
+    machines: [{ ...shed, system: { ...system, disks } }],
+    pools: [pool, other],
+  });
+  const rows = card(page, "Disks").getByRole("button");
+  await expect(rows).toHaveText([/worn.*Failing/, /lost.*Failed/, /good/]);
+  await expect(rows.last()).not.toContainText("Fail");
+  await rows.nth(1).click();
+  await expect(card(page, "Disks")).toContainText(
+    "Pool tank has stopped using it.",
+  );
 });
 
 test("a disk that is too hot is marked, and comes before healthy ones", async ({

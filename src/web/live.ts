@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from "react";
 import type { DenState, Operation } from "@/core/types.ts";
 import { toast } from "@/web/components/ui/toast.tsx";
-import { remember } from "@/web/storage.ts";
+import { remember, removedMachinesKey } from "@/web/storage.ts";
 
 export type Live = {
   /** "unknown" until the den has answered for the first time. */
@@ -117,6 +117,7 @@ export function endSession(isExpired = false) {
   // Other tabs only hear of a change, and there may be nothing stored yet.
   remember(storageKey, "");
   remember(storageKey);
+  remember(removedMachinesKey);
   toast.close();
   update({ session: "out", isExpired, connected: false, heardAt: undefined });
 }

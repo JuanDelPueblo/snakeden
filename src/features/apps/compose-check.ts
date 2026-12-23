@@ -318,15 +318,15 @@ function checkPorts(value: unknown, report: Report) {
   const at = "ports";
   if (value === undefined) return;
   if (!Array.isArray(value)) {
-    return report([at], notList(value, "addresses"));
+    return report([at], notList(value, "ports"));
   }
   for (const [index, entry] of value.entries()) {
     const path = [at, index];
     if (isData(entry)) {
       if (!("target" in entry)) {
-        report(path, "This address needs a target.");
+        report(path, "This port needs a target.");
       } else if (!/^\d+$|\$/.test(String(entry.target))) {
-        report(path, "The target of an address has to be a number.");
+        report(path, "The target of a port has to be a number.");
       }
       continue;
     }

@@ -132,16 +132,7 @@ export function Review({
           ))}
         </List>
       </SectionCard>
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button
-          variant="outline"
-          disabled={isPending}
-          focusableWhenDisabled
-          onClick={onBack}
-          className="max-sm:grow"
-        >
-          Back
-        </Button>
+      <div className="flex flex-wrap gap-2">
         <Button
           disabled={isPending}
           focusableWhenDisabled
@@ -150,6 +141,15 @@ export function Review({
         >
           {isPending && <Spinner />}
           <span className="truncate">Install {name}</span>
+        </Button>
+        <Button
+          variant="outline"
+          disabled={isPending}
+          focusableWhenDisabled
+          onClick={onBack}
+          className="max-sm:grow"
+        >
+          Back
         </Button>
       </div>
     </div>

@@ -10,6 +10,9 @@ export function recall(key: string): string | undefined {
   }
 }
 
+/** The machines that somebody has removed here, with what is left to do for each. */
+export const removedMachinesKey = "removed-machines";
+
 /** Without a value, it forgets the key. */
 export function remember(key: string, value?: string) {
   try {
