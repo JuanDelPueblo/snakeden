@@ -5,7 +5,9 @@ import {
   secretsFile,
   traefikFile,
 } from "./app.ts";
+import { backupFolder } from "./backup.ts";
 import { checkReadApp, checkRecipients, collide } from "./check-app.ts";
+import { checkBackupFiles } from "./check-backup.ts";
 import { sharedNamesOf, sharedNetwork } from "./compose.ts";
 import { type Files, filesIn, foldersIn, isName, nameRule } from "./files.ts";
 import { type Machine, readMachine, secretsOf } from "./machine.ts";
@@ -100,6 +102,13 @@ export function checkRepo(
       secretsCanWait,
       reportIn,
     );
+    checkBackupFiles(
+      files,
+      { id, machine, apps },
+      keys,
+      secretsCanWait,
+      reportIn,
+    );
     checkPortsTogether(machine, apps, reportIn);
     checkNamesTogether(apps, reportIn);
     checkRoutersTogether(apps, reportIn);
@@ -125,7 +134,8 @@ function checkFolders(files: Files, reportIn: ReportIn) {
       continue;
     }
     for (const name of foldersIn(inside)) {
-      if (inside.has(`${name}/${composeFile}`)) continue;
+      if (inside.has(`${name}/${composeFile}`) || name === backupFolder)
+        continue;
       const other = [...filesIn(inside, name).keys()].find((file) =>
         /^(docker-)?compose\.ya?ml$/.test(file),
       );
