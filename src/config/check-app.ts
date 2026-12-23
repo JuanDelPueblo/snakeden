@@ -596,15 +596,20 @@ function checkJobs(
   { services }: Compose,
   reportIn: ReportIn,
 ) {
-  for (const { name, service } of settings.jobs) {
+  for (const { name, service, command } of settings.jobs) {
     const found = services.find((one) => one.name === service);
     if (!found) {
       reportIn(settingsFile)(
         `The job "${name}" needs the service ${service}, which isn't in ${composeFile}.`,
       );
+    } else if (command !== undefined) {
+      if (!isJob(found)) continue;
+      reportIn(settingsFile)(
+        `The job "${name}" has a command for ${service}, which only runs for a job itself. Remove "command", or name a service that runs all the time.`,
+      );
     } else if (!isJob(found)) {
       reportIn(composeFile)(
-        `The job "${name}" starts ${service}. Add profiles: ["job"] to it, so that it doesn't start with the app.`,
+        `The job "${name}" starts ${service}. Add profiles: ["job"] to it, so that it doesn't start with the app. If the job should run in it while it runs, give the job a "command".`,
         { line: found.line },
       );
     }
@@ -619,7 +624,10 @@ function checkJobs(
       );
       continue;
     }
-    if (!settings.jobs.some((job) => job.service === name)) {
+    const isStarted = settings.jobs.some(
+      (job) => job.service === name && job.command === undefined,
+    );
+    if (!isStarted) {
       reportIn(composeFile)(
         `Nothing starts the service ${name}. Add a [[job]] for it to ${settingsFile}.`,
         { line: lineOf("profiles") },

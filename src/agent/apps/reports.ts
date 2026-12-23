@@ -267,6 +267,7 @@ export class Reports {
         built: await this.builtOf(app, state, compared?.images ?? []),
       }),
       ...(deployed && jobProblems.length > 0 && { jobProblems }),
+      ...(deployed && state.jobsSince && { jobsSince: state.jobsSince }),
     };
   }
 

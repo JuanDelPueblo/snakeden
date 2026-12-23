@@ -202,7 +202,7 @@ test("shows automations and logs", async () => {
   home.docker.codes.set("clean", 3);
   expect(await snakeden("run wiki clean")).toMatchObject({
     code: 1,
-    error: expect.stringContaining("exit code 3"),
+    error: expect.stringContaining("Exit code 3"),
   });
 
   expect((await snakeden("logs wiki")).out).toBe(

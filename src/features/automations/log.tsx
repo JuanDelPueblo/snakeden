@@ -80,7 +80,7 @@ export function RunLog({
   if (lines.length === 0) {
     return (
       <p className="text-muted-foreground">
-        {running ? "It hasn't said anything yet." : "There is no log."}
+        {running ? "No output yet" : "No output"}
       </p>
     );
   }

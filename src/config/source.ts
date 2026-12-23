@@ -36,6 +36,30 @@ export const buildIdOf = (image: string): string =>
   ["build", ...image.split("/").slice(2)].join(".");
 export const isBuildId = (id: string): boolean => /^build(\.|$)/.test(id);
 
+/**
+ * What an automation with a command of its own is called among those of its app, for example
+ * "run.clean-up". Its service can't be the name, because several can run in the same one.
+ */
+export const commandIdOf = (name: string): string => `run.${slugOf(name)}`;
+export const isCommandId = (id: string): boolean => id.startsWith("run.");
+
+/** A name in small letters and digits, for places where nothing else is allowed. */
+export function slugOf(name: string): string {
+  const slug = name
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 50)
+    .replace(/^-|-$/g, "");
+  // Letters of other scripts are gone, and two names can differ only in those.
+  const isWhole = !/[^\p{ASCII}\p{P}\p{S}\p{Z}\p{M}]/u.test(
+    name.normalize("NFKD"),
+  );
+  if (isWhole && slug) return slug;
+  return `${slug && `${slug}-`}${Bun.hash.crc32(name).toString(36)}`;
+}
+
 /** A version in numbers, or a date. Others, such as "v2.0-beta", are for people who want to try something. */
 const versionTag = /^(v?\d+(\.\d+){0,3}|\d{4}-\d\d-\d\d)$/;
 const numbersOf = (tag: string) =>
