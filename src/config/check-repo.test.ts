@@ -39,7 +39,7 @@ test("the machines and apps are found by their files", () => {
 
 test("a repo without machines says what to do", () => {
   const [problem] = checkRepo(new Map([["README.md", ""]]));
-  expect(problem?.text).toStartWith("There is no machine here.");
+  expect(problem?.text).toStartWith("No machine is here yet.");
 });
 
 test("folders that wouldn't count are reported", () => {
@@ -196,7 +196,7 @@ test(".sops.yaml has a key for every machine", () => {
     }).join(),
   ).toContain("No rule here is for the secrets of cloud");
   expect(problemsWith({ ".sops.yaml": undefined })).toEqual([
-    ".sops.yaml This file is missing. It says which key encrypts which secrets.",
+    ".sops.yaml This file is missing. SOPS needs it to know which key encrypts which secrets.",
   ]);
   expect(cloudKey).not.toBe(homeKey);
 });

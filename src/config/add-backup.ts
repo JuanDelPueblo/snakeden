@@ -60,13 +60,13 @@ export function readRemoteName(
   if (!name) {
     return {
       mistake:
-        'This isn\'t what rclone shows. It begins with a name in brackets, such as "[drive]".',
+        'Paste all that rclone shows. The first line is a name in brackets, such as "[drive]".',
     };
   }
   if (second) {
     return {
       mistake:
-        "This has more than one service in it. Paste only the part for this one.",
+        "The text has more than one service in it. Paste only the part for this one.",
     };
   }
   if (!/^[\w.+@-][\w.+@ -]*$/.test(name)) {
