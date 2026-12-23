@@ -154,6 +154,8 @@ podman run --rm --privileged --pid=host --network=host \
 
 A system can't erase the disk that it runs from. So this makes a small system in memory out of the image, and the machine goes on in it without a restart. That small system downloads the image, installs it and restarts. The keys that may log in as `root` stay the same. An address that doesn't come from DHCP is taken over, IPv4 only.
 
+In a rescue system, add `--rescue`. Without it, the program refuses a disk that the running system isn't on.
+
 Before anything changes, it checks the key, the name, the disk, the network card and whether the image can be fetched. It doesn't work with a RAID, LVM, an encrypted disk, or a network over a bond, a bridge or a VLAN. If the small system can't fetch the image, it restarts, and the old system is back.
 
 If the installation itself fails, the small system still answers over SSH. `journalctl -u snakeden-replace` has the reason. After a restart in that state, the machine may not start any more, so make sure first that the provider has a rescue system.
