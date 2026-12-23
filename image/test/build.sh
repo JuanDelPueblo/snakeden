@@ -23,6 +23,10 @@ if [ "$version" = second ]; then
     podman build --tag "$name:broken-start" -
   # An update that starts, but that nobody can log in to.
   printf 'FROM %s\nRUN systemctl mask sshd.service\n' "$name:$version" | podman build --tag "$name:broken-ssh" -
+  # An update that starts and then waits forever. The timer is shorter here.
+  printf 'FROM %s\nRUN mkdir -p /usr/lib/systemd/system/snakeden-give-up.timer.d && printf "[Timer]\\nOnBootSec=\\nOnBootSec=2min\\n" > /usr/lib/systemd/system/snakeden-give-up.timer.d/test.conf && printf "[Unit]\\nDefaultDependencies=no\\nBefore=sysinit.target\\n[Service]\\nType=oneshot\\nExecStart=/usr/bin/sleep infinity\\nTimeoutStartSec=infinity\\n[Install]\\nWantedBy=sysinit.target\\n" > /usr/lib/systemd/system/hang.service && systemctl enable hang.service\n' "$name:$version" |
+    podman build --tag "$name:broken-hang" -
+  podman push --quiet --tls-verify=false "$name:broken-hang"
   podman push --quiet --tls-verify=false "$name:broken-ssh"
   podman push --quiet --tls-verify=false "$name:broken-zfs"
   podman push --quiet --tls-verify=false "$name:broken-start"

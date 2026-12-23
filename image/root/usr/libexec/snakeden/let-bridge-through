@@ -1,0 +1,9 @@
+#!/bin/bash
+# Virtual machines are on the bridge br0, next to this machine in the network.
+# Their packets only pass through. But as soon as something loads br_netfilter,
+# they also go through the rules of Docker, which drop what isn't for an app.
+for program in iptables ip6tables; do
+  "$program" --wait --numeric --list DOCKER-USER > /dev/null 2>&1 || continue
+  rule=(DOCKER-USER --in-interface br0 --out-interface br0 --jump ACCEPT)
+  "$program" --wait --check "${rule[@]}" 2> /dev/null || "$program" --wait --insert "${rule[@]}"
+done

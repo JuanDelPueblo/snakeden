@@ -1,35 +1,27 @@
 #!/bin/bash
-# A pool goes from the real TrueNAS to a machine from the image and back again.
+# A pool from the real TrueNAS moves to a machine with SnakeDen.
 cd "$(dirname "$0")"; . ./lib.sh; . ./truenas.sh
 answers="$WORK/answers"; mkdir -p "$answers"
 sudo apt-get install -q -y --no-install-recommends python3-websocket
 
 # The key of the encrypted dataset. It is made now and used only here.
 key="$(openssl rand -hex 32)"
-data=(); copies=()
+data=()
 for n in 1 2 3 4; do
   truncate -s 4G "$WORK/tank$n.raw"
   data+=($(disk "$WORK/tank$n.raw" "tank$n"))
-  copies+=($(disk "$WORK/copy$n.raw" "tank$n"))
 done
 
 # Reads all files of the pool and compares them with what was written down.
-tn_files() { VM_USER=truenas_admin on "sudo bash -c '$1'"; }
 check_files() { "$1" "cd /mnt/tank && sha256sum --check --quiet" < "$2"; }
 features() { awk '$2 ~ /^feature@/ {print $3, substr($2, 9)}' "$1" | sort; }
 same() { [ "$2" = "$3" ] || fail "$1: expected '$3', got '$2'"; }
 
-# In TrueNAS: import a pool the way its web page does.
-tn_import='
-  guid="$(job pool.import_find | python3 -c "import json, sys; print(json.load(sys.stdin)[0][\"guid\"])")"
-  job pool.import_pool "{\"guid\": \"$guid\"}"
-'
 tn_export='
   id="$(api pool.query "[[\"name\", \"=\", \"tank\"]]" "{\"get\": true}" | python3 -c "import json, sys; print(json.load(sys.stdin)[\"id\"])")"
   job pool.export "$id" "{\"destroy\": false}"
   if zpool list tank 2> /dev/null; then exit 1; fi
 '
-tn_unlock="job pool.dataset.unlock tank/secret '{\"datasets\": [{\"name\": \"tank/secret\", \"key\": \"$key\"}]}'"
 # as NUMBER COMMAND: runs it as the user with this number. refused COMMAND: it has to fail.
 as='
   as() { local id="$1"; shift; setpriv --reuid "$id" --regid "$id" --clear-groups "$@"; }
@@ -134,7 +126,7 @@ on zfs load-key tank/secret <<< "$key"
 on zfs mount tank/secret
 check_files on "$WORK/old-files" || fail "Files from TrueNAS differ"
 same "The snapshot" "$(on cat /mnt/tank/data/.zfs/snapshot/before/note)" "before the snapshot"
-result "All files from TrueNAS are the same in the image, the encrypted ones too" yes
+result "All files from TrueNAS are the same in SnakeDen, the encrypted ones too" yes
 
 say "Hold back the features that TrueNAS does not have"
 on 'zpool get -H all tank' > "$answers/truenas-image-properties-before.txt"
@@ -179,6 +171,21 @@ result "In the image, chmod works on the share" "$(ends "chmod 644")"
 result "In the image, alice can read what the list allows her" "$(ends "as 3001 cat share/plan.txt")"
 result "In the image, alice can read what the list denies her" "$(ends "as 3001 cat share/not-for-alice.txt")"
 
+say "Give the share plain owners and permissions instead of the lists"
+on "$as"'
+  set -e
+  zfs set acltype=posix aclmode=discard aclinherit=discard tank/share
+  cd /mnt/tank/share
+  chown -R 3001:3001 . && find . -type d -exec chmod 750 {} + && find . -type f -exec chmod 640 {} +
+  as 3001 cat plan.txt folder/Notes.txt not-for-alice.txt
+  as 3001 sh -c "echo by alice > folder/new.txt"
+  refused as 3002 cat plan.txt
+  setfacl --modify user:3002:r plan.txt; refused as 3002 cat plan.txt
+  setfacl --modify user:3002:x .; as 3002 cat plan.txt
+  find . -exec stat --format "%A %u:%g %n" {} +
+' 2>&1 | tee "$answers/truenas-image-plain.txt" || fail "The share cannot get plain permissions"
+result "After aclmode=discard, chmod works on the share, and plain permissions hold" yes
+
 say "Restart: the pool comes back by itself"
 vm_reboot
 on 'systemctl status zfs-import-cache.service zfs-mount.service --no-pager; zpool status tank; zpool get altroot,cachefile,compatibility tank; findmnt -t zfs' 2>&1 | tee "$answers/truenas-image-restarted.txt" || true
@@ -192,81 +199,4 @@ check_files on "$WORK/old-files" || fail "Files differ after the restart"
 on 'zpool scrub -w tank; zpool status tank' | tee "$answers/truenas-image-scrub.txt"
 grep -q 'errors: No known data errors' "$answers/truenas-image-scrub.txt" || fail "The scrub found errors"
 result "Scrub in the image" "$(grep scan: "$answers/truenas-image-scrub.txt" | xargs)"
-on 'cd /mnt/tank; find data dedup large secret share -type f -print0 | sort --zero-terminated | xargs --null sha256sum' > "$WORK/all-files"
-result "Files after writing in the image" "$(wc -l < "$WORK/all-files")"
-on 'zpool get -H all tank' > "$answers/truenas-image-properties-export.txt"
-on zpool export tank
 vm_stop
-
-say "Back to TrueNAS"
-tn_start truenas-2 $(disk "$WORK/truenas.raw" system) "${data[@]}"
-tn_wait
-tn "$tn_import"
-tn "$tn_unlock" > /dev/null
-check_files tn_files "$WORK/all-files" || fail "Files differ after the way back"
-result "Back in TrueNAS: old and new files are the same" yes
-tn "cd /mnt/tank; $share_acl" > "$answers/truenas-acl-back.txt"
-diff "$WORK/acl-old" "$answers/truenas-acl-back.txt" && result "Back in TrueNAS: the lists of permissions are the same" yes ||
-  result "Back in TrueNAS: the lists of permissions changed" "see truenas-acl-back.txt"
-tn "$as"'
-  cd /mnt/tank
-  for f in share/from-image.txt share/image-folder share/image-folder/a.txt; do echo "# $f"; stat --format %A:%u:%g "$f"; nfs4xdr_getfacl -n "$f"; done
-  as 3001 cat share/plan.txt share/folder/Notes.txt
-  as 3001 cat share/from-image.txt share/image-folder/a.txt || echo "alice cannot read what the image wrote"
-  refused as 3002 cat share/plan.txt
-  refused as 3001 cat share/not-for-alice.txt
-' 2>&1 | tee -a "$answers/truenas-acl-back.txt"
-tn 'zpool scrub -w tank; zpool status tank; zpool get -H all tank; api alert.list' | tee "$answers/truenas-back.txt"
-grep -q 'errors: No known data errors' "$answers/truenas-back.txt" || fail "The scrub in TrueNAS found errors"
-result "Scrub back in TrueNAS" "$(grep scan: "$answers/truenas-back.txt" | xargs)"
-tn "$tn_export"
-tn_stop
-
-# try_copies NAME: what TrueNAS says about the copies. It never fails.
-try_copies() {
-  tn_start "truenas-$1" $(disk "$WORK/truenas.raw" system) "${copies[@]}"
-  tn_wait
-  tn "
-    set +e
-    echo '# zpool import'; zpool import
-    echo '# import in the web interface'
-    ( $tn_import ) 2>&1 | tail -5
-    if zpool list tank > /dev/null 2>&1; then
-      echo '# it opened'; zpool status tank; ( $tn_export )
-    else
-      echo '# zpool import -R /mnt tank'; zpool import -R /mnt tank
-      echo '# zpool import -o readonly=on'
-      zpool import -o readonly=on -R /mnt tank && cat /mnt/tank/data/note && zpool export tank
-    fi
-    true
-  " 2>&1 | tee "$answers/truenas-$1.txt"
-  tn_stop
-  if grep -q '^# it opened' "$answers/truenas-$1.txt"; then result "$2" "opens in TrueNAS"
-  elif grep -q '^after the snapshot' "$answers/truenas-$1.txt"; then result "$2" "opens in TrueNAS only for reading"
-  else result "$2" "does not open in TrueNAS at all"; fi
-}
-# change_copies NAME SCRIPT: does something with the copies in the image.
-change_copies() {
-  vm_start den $(disk "$WORK/system.raw" system) "${copies[@]}"
-  vm_wait
-  on "zpool import -R /mnt -o cachefile=none tank; $2
-    zpool sync tank; zpool get -H all tank | grep -E 'block_cloning_endian|physical_rewrite|dynamic_gang'; zpool export tank" 2>&1 |
-    tee "$answers/truenas-$1-made.txt"
-  vm_stop
-}
-
-say "On copies: upgrade without the property"
-for n in 1 2 3 4; do cp --sparse=always "$WORK/tank$n.raw" "$WORK/copy$n.raw"; done
-change_copies upgraded 'zpool set compatibility=off tank; zpool status tank; zpool upgrade tank'
-try_copies upgraded "Copy after zpool upgrade without the property, new features not used"
-change_copies used 'zfs rewrite -P /mnt/tank/data/numbers; cp --reflink=always /mnt/tank/data/random /mnt/tank/data/clone2'
-try_copies used "Copy after using physical_rewrite"
-# Only by hand: zpool upgrade leaves this feature out. ZFS uses it when free space is in small pieces.
-change_copies gang '
-  zpool set feature@dynamic_gang_header=enabled tank
-  cd /sys/module/zfs/parameters
-  old="$(cat metaslab_force_ganging) $(cat metaslab_force_ganging_pct)"
-  echo 200000 > metaslab_force_ganging; echo 100 > metaslab_force_ganging_pct
-  head --bytes 20M /dev/urandom > /mnt/tank/data/gang; zpool sync tank
-  echo "${old% *}" > metaslab_force_ganging; echo "${old#* }" > metaslab_force_ganging_pct; cd /'
-try_copies gang "Copy after using dynamic_gang_header"

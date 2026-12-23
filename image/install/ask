@@ -1,0 +1,85 @@
+#!/bin/bash
+# What a person sees after starting from the USB stick. It asks where to install,
+# or takes the answers from a second stick, and leaves the work to "install".
+set -uo pipefail
+install=/usr/libexec/snakeden/install
+source=containers-storage:localhost/snakeden-os:install
+target="$(cat /usr/share/snakeden/target)"
+keys=/run/keys-to-install
+
+say() { printf '%s\n' "$*"; }
+ask() { local answer; read -r -p "$1 " answer < /dev/tty; printf '%s' "$answer"; }
+stop() { say '' "$*" 'Press Enter to start again, or Ctrl+Alt+F2 for a command line.'; read -r < /dev/tty; exit 1; }
+
+# With a second stick, nobody has to be there.
+udevadm settle --timeout 30
+if [ -e /dev/disk/by-label/ANSWERS ]; then
+  mkdir --parents /run/answers
+  mount --options ro /dev/disk/by-label/ANSWERS /run/answers
+  # answer NAME: what the file says, without letting the file run anything.
+  answer() { sed -n "s/^$1=//p" /run/answers/answers.txt | tr -d '\r' | tail -1; }
+  answer key > "$keys"
+  options=(--disk "$(answer disk)")
+  case "$(answer data)" in
+    erase) options+=(--erase) ;;
+    keep) options+=(--keep) ;;
+  esac
+  if [ -s "$keys" ] && [ "$(cat "$keys")" != '' ]; then options+=(--key "$keys"); fi
+  if [ -n "$(answer name)" ] && [ "$(answer data)" != keep ]; then options+=(--name "$(answer name)"); fi
+  # Other parameters for the kernel, such as the console of a server.
+  for argument in $(answer kernel); do options+=(--karg "$argument"); done
+  say "Installing with the answers from the stick."
+  if "$install" --source "$source" --from "$target" "${options[@]}" 2>&1 | tee /dev/console; then
+    systemctl poweroff
+  else
+    say "Nothing more happens here. Correct the file and start again." | tee /dev/console
+  fi
+  exec sleep infinity
+fi
+
+clear
+say 'This installs SnakeDen on one disk of this machine.' '' 'The disks:' ''
+stick="$(lsblk --noheadings --output PKNAME "$(realpath /dev/disk/by-label/SNAKEDEN 2> /dev/null)" 2> /dev/null | head -1)"
+disks=()
+while read -r disk; do
+  [ "$disk" != "/dev/$stick" ] || continue
+  disks+=("$disk")
+  what="$(lsblk --noheadings --raw --output FSTYPE,LABEL,PARTLABEL "$disk")"
+  if grep --quiet snakeden-system <<< "$what"; then holds='SnakeDen'
+  elif grep --quiet zfs_member <<< "$what"; then holds="part of the ZFS pool $(awk '$1 == "zfs_member" { print $2; exit }' <<< "$what")"
+  elif [ -n "$(wipefs --noheadings "$disk")" ]; then holds='other data'
+  else holds='empty'; fi
+  printf '  %2s  %-9s %-34s %s\n' "${#disks[@]}" "$(lsblk --nodeps --noheadings --output SIZE "$disk" | xargs)" \
+    "$(lsblk --nodeps --noheadings --output MODEL,SERIAL "$disk" | xargs)" "$holds"
+done < <(lsblk --nodeps --noheadings --raw --output PATH,TYPE,RO | awk '$2 == "disk" && $3 == 0 && $1 !~ /zram|\/ram/ { print $1 }')
+[ "${#disks[@]}" -gt 0 ] || stop 'There is no disk to install on.'
+say ''
+number="$(ask 'Number of the disk for the system:')"
+[[ "$number" =~ ^[0-9]+$ ]] && [ "$number" -ge 1 ] && [ "$number" -le "${#disks[@]}" ] || stop 'There is no disk with this number.'
+disk="${disks[$((number - 1))]}"
+options=(--disk "$disk")
+
+if lsblk --noheadings --raw --output PARTLABEL "$disk" | grep --quiet snakeden-system &&
+  [[ "$(ask 'SnakeDen is on this disk. Keep the data of its apps and replace only the system? [Y/n]')" != [Nn]* ]]; then
+  options+=(--keep)
+else
+  name="$(ask 'Name of this machine, such as "server":')"
+  options+=(--name "$name")
+  say '' 'Nobody can log in with a password. Who may log in needs an SSH key.' \
+    'If your keys are on GitHub, this can fetch them from there.'
+  user="$(ask 'Your name on GitHub:')"
+  [[ "$user" =~ ^[A-Za-z0-9-]+$ ]] || stop 'This is no name on GitHub.'
+  curl --fail --silent --show-error --max-time 30 --output "$keys" "https://github.com/$user.keys" || stop 'GitHub does not answer. Is the network cable in?'
+  [ -s "$keys" ] || stop "There is no key of $user on GitHub."
+  options+=(--key "$keys")
+  if [ -n "$(wipefs --noheadings "$disk")" ]; then
+    say '' "Everything on this disk will be lost:" "$(lsblk --output NAME,SIZE,FSTYPE,LABEL "$disk")" ''
+    [ "$(ask 'To go on, type "erase":')" = erase ] || stop 'Nothing has changed.'
+    options+=(--erase)
+  fi
+fi
+say ''
+"$install" --source "$source" --from "$target" "${options[@]}" || stop 'This did not work.'
+say '' 'Take the stick out and press Enter. The machine then starts with SnakeDen.'
+read -r < /dev/tty
+systemctl reboot

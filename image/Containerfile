@@ -1,5 +1,5 @@
-# The system image for machines that SnakeDen looks after. docs/system-image.md
-# explains it. Build it from the root of the repository:
+# The system of SnakeDen. docs/system-image.md explains it. Build it from the
+# root of the repository:
 #
 #   podman build --file image/Containerfile --tag snakeden-os .
 #
@@ -66,6 +66,41 @@ RUN --mount=type=secret,id=module_key --mount=type=secret,id=module_cert \
     mkdir --parents /out/usr/share/snakeden; \
     openssl x509 -in "$cert" -outform DER -out /out/usr/share/snakeden/module-signing.der
 
+# Incus, for virtual machines, built from the source of a release with long
+# support. No distribution that this base can use has it. The release brings the
+# code of everything it is made of, so one checksum covers all of it. The two
+# libraries of its database become part of the program.
+FROM ${BASE} AS incus
+ARG INCUS_VERSION=7.0.2
+ARG INCUS_SHA256=627c69210d25d68e1a40d412c72bdaf1dd2cc48184639ffd11766fc5b069ba91
+RUN set -eux; \
+    dnf -y install epel-release; \
+    dnf -y --setopt=install_weak_deps=False install \
+      golang gcc make tar xz autoconf automake libtool lxc-devel \
+      libacl-devel libcap-devel libseccomp-devel libuv-devel lz4-devel sqlite-devel systemd-devel; \
+    curl -fsSL --retry 5 -o /tmp/incus.tar.xz \
+      "https://linuxcontainers.org/downloads/incus/incus-${INCUS_VERSION}.tar.xz"; \
+    echo "${INCUS_SHA256}  /tmp/incus.tar.xz" | sha256sum --check; \
+    mkdir /tmp/incus; \
+    tar --extract --xz --file /tmp/incus.tar.xz --directory /tmp/incus --strip-components 1
+WORKDIR /tmp/incus
+RUN set -eux; \
+    export PKG_CONFIG_PATH=/tmp/static/lib/pkgconfig; \
+    for part in raft cowsql; do \
+      (cd "vendor/$part"; autoreconf --install; \
+       ./configure --quiet --prefix=/tmp/static --disable-shared --enable-static; \
+       make --silent --jobs "$(nproc)" install); \
+    done
+RUN set -eux; \
+    export PKG_CONFIG_PATH=/tmp/static/lib/pkgconfig \
+      GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOPATH=/tmp/go GOCACHE=/tmp/go-cache \
+      CGO_CFLAGS=-I/tmp/static/include \
+      CGO_LDFLAGS='-L/tmp/static/lib -lcowsql -lraft -luv -llz4 -lsqlite3' \
+      CGO_LDFLAGS_ALLOW='(-Wl,-wrap,pthread_create)|(-Wl,-z,now)'; \
+    mkdir --parents /out/usr/libexec/incus /out/usr/bin; \
+    go build -tags libsqlite3 -ldflags '-s -w' -o /out/usr/libexec/incus/ ./cmd/incusd; \
+    go build -tags libsqlite3 -ldflags '-s -w' -o /out/usr/bin/ ./cmd/incus
+
 FROM ${BASE}
 # Docker's packages for version 10 only run on x86-64-v3, so these are the ones
 # for version 9. They hold the same programs, built for older processors too.
@@ -76,11 +111,21 @@ RUN set -eux; \
       curl -fsSL --retry 5 -O "$url"; \
       echo "$sum  ${url##*/}" | sha256sum --check; \
     done < /tmp/packages.sha256; \
+    # age, restic, rclone, nut and the library of Incus come from EPEL, which
+    # AlmaLinux builds again for these processors.
+    dnf -y install epel-release; \
     dnf -y --setopt=install_weak_deps=False install \
-      ./*.rpm greenboot smartmontools; \
+      ./*.rpm greenboot smartmontools \
+      git-core age restic rclone nut nut-client \
+      samba nfs-utils btrfs-progs zram-generator qemu-guest-agent \
+      lxc-libs squashfs-tools rsync attr tar xz gdisk \
+      qemu-kvm-core qemu-img edk2-ovmf qemu-kvm-ui-spice \
+      qemu-kvm-device-display-virtio-vga qemu-kvm-device-display-virtio-gpu-pci \
+      qemu-kvm-device-usb-host qemu-kvm-device-usb-redirect; \
     cd /; rm --recursive /tmp/packages /tmp/packages.sha256; \
     dnf clean all
 COPY --from=zfs /out/ /
+COPY --from=incus /out/ /
 COPY image/root/ /
 RUN set -eux; \
     kernel="$(ls /usr/lib/modules)"; \
@@ -89,17 +134,39 @@ RUN set -eux; \
     # SnakeDen decides when a machine updates, and nothing reports to others.
     systemctl mask bootc-fetch-apply-updates.timer rpm-ostreed-automatic.timer; \
     systemctl disable rpm-ostree-countme.timer fwupd-refresh.timer kdump.service bluetooth.service; \
+    systemctl mask dnf-makecache.timer; \
     systemctl enable docker.service containerd.service tailscaled.service smartd.service \
       snakeden-firewall.service snakeden-guard-pools.service \
-      snakeden-hostid.service snakeden-recall-pools.service snakeden-helper.service \
-      zfs-import-cache.service zfs-import.target \
+      snakeden-hostid.service snakeden-recall-pools.service snakeden-agent.service \
+      snakeden-zfs-memory.service snakeden-give-up.timer \
+      incus.socket incus-startup.service \
+      zfs-import-cache.service zfs-import.target zfs-volume-wait.service zfs-volumes.target \
       zfs-mount.service zfs-zed.service zfs.target \
       greenboot-healthcheck.service greenboot-set-rollback-trigger.service; \
-    echo '/var/lib/snakeden/bin(/.*)? system_u:object_r:bin_t:s0' \
+    ln --symbolic /var/lib/snakeden/bin/snakeden /usr/bin/snakeden; \
+    printf '%s\n' '/var/lib/snakeden/bin(/.*)? system_u:object_r:bin_t:s0' \
+      '/var/lib/snakeden/samba(/.*)? system_u:object_r:samba_var_t:s0' \
       >> /etc/selinux/targeted/contexts/files/file_contexts.local; \
     # When a key waits to be enrolled for Secure Boot, a new disk needs MokManager
     # next to the first bootloader. Without it the machine restarts forever.
     cp /usr/lib/bootupd/updates/EFI/almalinux/mmx64.efi /usr/lib/bootupd/updates/EFI/BOOT/; \
     # State belongs to the machine, not to the image.
     rm --recursive --force /var/log/* /var/cache/* /var/lib/dnf /var/lib/rpm-state /run/*; \
+    bootc container lint
+
+# The system's own name. What it is made of stays visible in ID_LIKE.
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="SnakeDen" \
+      org.opencontainers.image.description="The system for machines in SnakeDen" \
+      org.opencontainers.image.source="https://github.com/JuanDelPueblo/snakeden" \
+      org.opencontainers.image.version="${VERSION}"
+RUN set -eux; \
+    version="$VERSION"; . /usr/lib/os-release; \
+    printf '%s\n' 'NAME="SnakeDen"' "VERSION=\"${version}\"" 'ID=snakeden' "ID_LIKE=\"almalinux ${ID_LIKE}\"" \
+      "VERSION_ID=\"${version}\"" "PLATFORM_ID=\"${PLATFORM_ID}\"" "PRETTY_NAME=\"SnakeDen ${version}\"" \
+      'HOME_URL="https://github.com/JuanDelPueblo/snakeden"' \
+      'BUG_REPORT_URL="https://github.com/JuanDelPueblo/snakeden/issues"' \
+      > /tmp/os-release; \
+    printf '%s\n' 'NAME="SnakeDen"' "VERSION=\"${version}\"" "BASE=\"${NAME} ${VERSION_ID}\"" > /usr/share/snakeden/release; \
+    mv /tmp/os-release /usr/lib/os-release; \
     bootc container lint
