@@ -35,9 +35,9 @@ export class Incus {
   constructor(private readonly socket: string) {}
 
   /** Undefined when Incus says that there is no such thing. */
-  async find<T>(path: string): Promise<T | undefined> {
+  async find<T>(path: string, timeoutMs?: number): Promise<T | undefined> {
     try {
-      return (await this.ask("GET", path)) as T;
+      return (await this.ask("GET", path, undefined, timeoutMs)) as T;
     } catch (error) {
       if (error instanceof IncusError && error.code === 404) return undefined;
       throw error;
@@ -46,9 +46,9 @@ export class Incus {
 
   /** Waits until it is done, when Incus does it in the background. */
   async change(
-    method: "POST" | "PUT",
+    method: "POST" | "PUT" | "DELETE",
     path: string,
-    body: unknown,
+    body?: unknown,
     timeoutMs = 60_000,
   ): Promise<void> {
     await this.ask(method, path, body, timeoutMs);

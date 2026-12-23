@@ -1,14 +1,22 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { Machine } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
 import type { Step } from "../system.ts";
-import { type Dataset, readDatasets } from "./datasets.ts";
+import type { Dataset } from "./datasets.ts";
+import { writeSafely } from "../store.ts";
 import type { Paths } from "./files.ts";
 import { Incus, IncusError, type Instance } from "./incus.ts";
 import type { Memory } from "./memory.ts";
-import { ask, must } from "./programs.ts";
+import { must } from "./programs.ts";
+import { seedOf } from "./seed.ts";
+import {
+  describeWork,
+  type DiskTools,
+  type DiskWork,
+  lookAtDisk,
+  workOnDisk,
+} from "./vm-disks.ts";
 import {
   type Findings,
   MachineProblem,
@@ -27,23 +35,27 @@ const ownDisk = "16MiB";
 /** Tells the VMs of machine.toml from those that a person has made. */
 const mark = "user.snakeden";
 /** The devices that come from machine.toml. */
-const ownDevices = ["disk", "lan"];
+const ownDevices = ["disk", "lan", "seed", "iso"];
 /** How long a VM may take to do what it was asked to. Until then, it can still shut down by itself. */
 const patience = 30 * 60_000;
 
 /** The folder of a disk that is a file on a pool. */
 export const diskFolders = (vms: Vm[]) =>
-  vms.flatMap(({ disk }) => (disk.startsWith("/mnt/") ? [dirname(disk)] : []));
+  vms.flatMap(({ disk, iso }) =>
+    [disk, iso ?? ""].flatMap((path) =>
+      path.startsWith("/mnt/") ? [dirname(path)] : [],
+    ),
+  );
 const pathOf = ({ disk }: Pick<Vm, "disk">) =>
   disk.startsWith("/") ? disk : `/dev/zvol/${disk}`;
-/** Where that is on this machine, which is somewhere else in a test. */
-const placeOf = (vm: Vm, { dev }: Paths) =>
-  vm.disk.startsWith("/") ? vm.disk : join(dev, "zvol", vm.disk);
+/** What a new system reads at its first start. It stays, because Incus won't start a VM without it. */
+const seedPath = (name: string, { data }: Paths) =>
+  join(data, "seeds", `${name}.img`);
 
 const instancePath = (name: string) => `/1.0/instances/${name}`;
 
-function wantedInstance(vm: Vm, bridge: string) {
-  const { cpus, memory, mac, autostart } = vm;
+function wantedInstance(vm: Vm, bridge: string, paths: Paths) {
+  const { cpus, memory, mac, autostart, image, iso } = vm;
   return {
     config: {
       [mark]: "yes",
@@ -64,6 +76,19 @@ function wantedInstance(vm: Vm, bridge: string) {
         ...(!vm.disk.startsWith("/") && { "io.cache": "none" }),
       },
       lan: { type: "nic", nictype: "bridged", parent: bridge, hwaddr: mac },
+      ...(image && {
+        seed: {
+          ...{ type: "disk", source: seedPath(vm.name, paths) },
+          readonly: "true",
+        },
+      }),
+      // An empty disk can't start anything, so then it's the turn of this one.
+      ...(iso && {
+        iso: {
+          ...{ type: "disk", source: iso, readonly: "true" },
+          "boot.priority": "5",
+        },
+      }),
     } as Record<string, Record<string, string>>,
   };
 }
@@ -78,6 +103,8 @@ const differences = (now: Instance, { config, devices }: Wanted) => [
   ...Object.keys(devices).filter(
     (key) => !isSame(devices[key]!, now.devices[key]),
   ),
+  // Such as an ISO that has done its work.
+  ...ownDevices.filter((key) => now.devices[key] && !devices[key]),
 ];
 
 export async function lookAtVms(
@@ -85,10 +112,10 @@ export async function lookAtVms(
   datasets: Dataset[],
   /** Folders that can't be used now. */
   broken: ReadonlyMap<string, string>,
-  run: Run,
+  tools: DiskTools,
   memory: Memory,
-  paths: Paths,
 ): Promise<Findings> {
+  const { run, paths } = tools;
   const found: Findings = { changes: [], problems: [] };
   const { vms, network } = machine;
   if (vms.length === 0 && !memory.read().hasVms) return found;
@@ -107,7 +134,7 @@ export async function lookAtVms(
   const added: Planned[] = [];
   const changed: Changed[] = [];
   for (const vm of vms) {
-    const wanted = wantedInstance(vm, network?.bridge ?? "br0");
+    const wanted = wantedInstance(vm, network?.bridge ?? "br0", paths);
     const now = instances.find(({ name }) => name === vm.name);
     if (now && now.config[mark] !== "yes") {
       found.problems.push(
@@ -132,21 +159,25 @@ export async function lookAtVms(
         `The VM ${sharer.name}, which SnakeDen hasn't made, has the same disk as ${vm.name}. Delete it in Incus, or never run both.`,
       );
     }
-    const { clone, problem } = await lookAtDisk(vm, datasets, broken, run);
+    const { work, problem } = await lookAtDisk(vm, datasets, broken, run);
     if (problem) {
       found.problems.push(`The VM ${vm.name} can't start. ${problem}`);
       continue;
     }
     if (!now) {
-      added.push(addVm(vm, wanted, clone, incus, run, memory, paths));
+      const neighbour = network?.address.split("/")[0];
+      added.push(addVm(vm, wanted, work, neighbour, incus, tools, memory));
       continue;
     }
-    const different = differences(now, wanted);
+    const different = [
+      ...differences(now, wanted),
+      ...(work ? ["its disk"] : []),
+    ];
     if (different.length === 0) continue;
     changed.push({
       vm,
       wanted,
-      clone,
+      work,
       // Whether it starts by itself matters only at the next start.
       isInterrupted:
         now.status !== "Stopped" &&
@@ -176,8 +207,10 @@ export async function lookAtVms(
       title: `Change the ${group.length > 1 ? "VMs" : "VM"} ${group
         .map(({ vm }) => vm.name)
         .join(" and ")}`,
-      details: group.flatMap(({ vm }) =>
-        group.length > 1 ? [`${vm.name}:`, ...describe(vm)] : describe(vm),
+      details: group.flatMap(({ vm, work }) =>
+        group.length > 1
+          ? [`${vm.name}:`, ...describe(vm), ...describeWork(work)]
+          : [...describe(vm), ...describeWork(work)],
       ),
       ...(group.some(({ isInterrupted }) => isInterrupted) && {
         warning: `${group
@@ -187,8 +220,8 @@ export async function lookAtVms(
           )} ${group.length > 1 ? "shut down and start" : "shuts down and starts"} again.`,
         needsPerson: true as const,
       }),
-      exact: group.map(({ wanted, clone }) => ({ wanted, clone })),
-      make: () => changeVms(group, incus, run, memory, paths),
+      exact: group.map(({ wanted, work }) => ({ wanted, work })),
+      make: (step) => changeVms(group, incus, tools, memory, step),
     })),
     ...added,
   );
@@ -198,7 +231,7 @@ export async function lookAtVms(
 type Changed = {
   vm: Vm;
   wanted: Wanted;
-  clone?: Clone;
+  work?: DiskWork;
   /** It runs, and has to shut down for the change. */
   isInterrupted: boolean;
   /** The disk that it has until then. */
@@ -242,83 +275,30 @@ const describe = ({ cpus, memory, disk, autostart }: Vm) => [
     : "It doesn't start by itself.",
 ];
 
-// The disk
-
-type Clone = { from: string; to: string };
-
-async function lookAtDisk(
-  { name, disk, from }: Vm,
-  datasets: Dataset[],
-  broken: ReadonlyMap<string, string>,
-  run: Run,
-): Promise<{ clone?: Clone; problem?: string }> {
-  if (disk.startsWith("/")) {
-    const problem = broken.get(dirname(disk));
-    return problem ? { problem } : {};
-  }
-  const volume = datasets.find((dataset) => dataset.name === disk);
-  if (volume?.isLocked) return { problem: `Its disk ${disk} is locked.` };
-  if (volume) {
-    return volume.isVolume
-      ? {}
-      : {
-          problem: `${disk} is a dataset with files, and a VM needs a volume.`,
-        };
-  }
-  const poolName = disk.split("/")[0]!;
-  if (!datasets.some((dataset) => dataset.name === poolName)) {
-    return { problem: `The pool ${poolName} isn't open.` };
-  }
-  if (!from) return { problem: `Its disk ${disk} doesn't exist.` };
-  const command = ["zfs", "list", "-H", "-o", "name", "-t", "snapshot", from];
-  return (await ask(run, command))
-    ? { clone: { from, to: disk } }
-    : {
-        problem: `The snapshot ${from} for its disk doesn't exist. Take it with "zfs snapshot ${from}" after the old ${name} is shut down.`,
-      };
-}
-
-/** The volume that it comes from isn't touched, so the VM can go back to where it was. */
-async function makeDisk(vm: Vm, clone: Clone, run: Run, paths: Paths) {
-  const { from, to } = clone;
-  const isThere = (await readDatasets(run)).some(({ name }) => name === to);
-  if (!isThere) {
-    await must(
-      run,
-      ["zfs", "clone", "-p", from, to],
-      `Couldn't make the disk ${to}.`,
-    );
-  }
-  // udev makes the link to it a moment later.
-  for (let waited = 0; !existsSync(placeOf(vm, paths)); waited += 200) {
-    if (waited > 30_000) {
-      throw new MachineProblem(`The disk ${to} was made, but doesn't appear.`);
-    }
-    await sleep(200);
-  }
-}
-
 // Changing
 
 function addVm(
   vm: Vm,
   { config, devices }: Wanted,
-  clone: Clone | undefined,
+  work: DiskWork | undefined,
+  /** An address of the machine that the VM can see. */
+  neighbour: string | undefined,
   incus: Incus,
-  run: Run,
+  tools: DiskTools,
   memory: Memory,
-  paths: Paths,
 ): Planned {
   const { name } = vm;
-  const source = clone ? [`Its disk is made from ${clone.from}.`] : [];
+  const { login, sshKeys } = vm;
   return {
     title: `Add the VM ${name}`,
-    details: [...describe(vm), ...source],
-    exact: { config, devices, clone },
+    details: [...describe(vm), ...describeWork(work)],
+    exact: { config, devices, work, login, sshKeys },
     // When its disk is gone, a new clone would be an old state of it.
     needsPerson: true,
     make: async (step) => {
-      if (clone) await makeDisk(vm, clone, run, paths);
+      if (work) await workOnDisk(work, tools, step);
+      if (vm.image) writeSeed(vm, neighbour, tools.paths);
+      step(`Adding ${name}`);
       memory.update({ hasVms: true });
       const sentence = `Couldn't add the VM ${name}.`;
       if (!(await incus.find(`/1.0/storage-pools/${pool}`))) {
@@ -396,6 +376,15 @@ async function turnOff(
 ): Promise<void> {
   forget(name, memory);
   await stop(name, incus);
+  // Afterwards, nothing else would know which one it had.
+  const now = await incus.find<Instance>(instancePath(name));
+  const disk = now?.devices.disk?.source?.split("/dev/zvol/")[1];
+  if (disk) {
+    const others = (memory.read().leftDisks ?? []).filter(
+      (one) => one.vm !== name,
+    );
+    memory.update({ leftDisks: [...others, { vm: name, disk }].slice(-100) });
+  }
   const config = { "boot.autostart": "false" };
   await update(name, { config }, incus, ownDevices);
 }
@@ -403,15 +392,23 @@ async function turnOff(
 async function changeVms(
   group: Changed[],
   incus: Incus,
-  run: Run,
+  tools: DiskTools,
   memory: Memory,
-  paths: Paths,
+  step: Step,
 ): Promise<void> {
-  for (const { vm, clone } of group) {
-    if (clone) await makeDisk(vm, clone, run, paths);
+  for (const { vm, work } of group) {
+    if (work) await workOnDisk(work, tools, step);
+    // Its system has read it long ago, but Incus wants it to be there.
+    if (vm.image && !existsSync(seedPath(vm.name, tools.paths))) {
+      writeSeed(vm, undefined, tools.paths);
+    }
   }
   const changeAll = async () => {
-    for (const { vm, wanted } of group) await update(vm.name, wanted, incus);
+    for (const { vm, wanted } of group) {
+      const { devices } = wanted;
+      const gone = ownDevices.filter((device) => !devices[device]);
+      await update(vm.name, wanted, incus, gone);
+    }
   };
   const names = group
     .filter(({ isInterrupted }) => isInterrupted)
@@ -421,6 +418,12 @@ async function changeVms(
     for (const name of names) await stop(name, incus);
     await changeAll();
   });
+}
+
+function writeSeed(vm: Vm, neighbour: string | undefined, paths: Paths): void {
+  const path = seedPath(vm.name, paths);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeSafely(path, seedOf(vm, neighbour));
 }
 
 /** Changes only the settings that are named, and leaves what a person has added. */
@@ -470,6 +473,48 @@ async function setState(
       ),
   );
 }
+
+/**
+ * Deletes a VM that machine.toml doesn't have any more, for good. Its disk only goes when somebody has
+ * asked for that too, and only the one that the VM had last.
+ */
+export async function deleteVm(
+  name: string,
+  withDisk: boolean,
+  run: Run,
+  memory: Memory,
+  paths: Paths,
+): Promise<void> {
+  const incus = new Incus(paths.incus);
+  const now = await incus.find<Instance>(instancePath(name));
+  const disk = memory.read().leftDisks?.find((one) => one.vm === name)?.disk;
+  if (now) {
+    const isLeft =
+      now.config[mark] === "yes" &&
+      now.status === "Stopped" &&
+      !now.devices.disk;
+    if (!isLeft) {
+      throw new MachineProblem(
+        `${name} is still a VM of this machine, so it can't be deleted.`,
+      );
+    }
+    await attempt(`Couldn't delete the VM ${name}.`, () =>
+      incus.change("DELETE", instancePath(name)),
+    );
+  }
+  rmSync(seedPath(name, paths), { force: true });
+  if (withDisk && disk) {
+    // With its own snapshots. When something else was made from one of them, ZFS refuses.
+    await must(
+      run,
+      ["zfs", "destroy", "-r", disk],
+      `The VM ${name} is deleted, but its disk ${disk} is still there.`,
+    );
+  }
+  const others = memory.read().leftDisks?.filter((one) => one.vm !== name);
+  memory.update({ leftDisks: others });
+}
+
 /** Two systems that write to one disk destroy everything on it, and nothing in Incus prevents that. */
 async function checkDisks(vm: Instance, incus: Incus): Promise<void> {
   const own = disksOf(vm);
@@ -599,8 +644,25 @@ export async function readVms(vms: Vm[], paths: Paths): Promise<VmState[]> {
     }
     problem = "Incus, which runs the VMs, doesn't answer.";
   }
+  const running = new Set(
+    instances
+      ?.filter(({ status }) => status === "Running")
+      .map(({ name }) => name),
+  );
+  const addresses = new Map(
+    await Promise.all(
+      vms.map(async ({ name, mac }) => {
+        const found = running.has(name) && (await addressOf(name, mac, paths));
+        return [name, found || undefined] as const;
+      }),
+    ),
+  );
   return vms.map(({ name, cpus, memory, autostart }) => {
-    const base = { name, cpus, memory, autostart };
+    const address = addresses.get(name);
+    const base = {
+      ...{ name, cpus, memory, autostart },
+      ...(address && { address }),
+    };
     if (!instances) {
       return { ...base, state: "unknown", ...(problem && { problem }) };
     }
@@ -616,4 +678,32 @@ export async function readVms(vms: Vm[], paths: Paths): Promise<VmState[]> {
       state: status ? (states[status] ?? "unknown") : "missing",
     };
   });
+}
+
+type NetworkState = {
+  hwaddr?: string;
+  addresses?: { family: string; address: string; scope: string }[];
+};
+
+/** Incus knows it from a program in the VM, or because the VM has spoken with this machine. */
+async function addressOf(
+  name: string,
+  mac: string,
+  paths: Paths,
+): Promise<string | undefined> {
+  try {
+    const state = await new Incus(paths.incus).find<{
+      network?: Record<string, NetworkState> | null;
+    }>(`${instancePath(name)}/state`, 10_000);
+    const own = Object.values(state?.network ?? {})
+      .filter(({ hwaddr }) => !hwaddr || hwaddr.toLowerCase() === mac)
+      .flatMap(({ addresses = [] }) => addresses)
+      .filter(({ scope }) => scope === "global");
+    const found =
+      own.find(({ family }) => family === "inet") ?? own.find(() => true);
+    return found?.address;
+  } catch {
+    // It's only for people, and the rest is known without.
+    return undefined;
+  }
 }

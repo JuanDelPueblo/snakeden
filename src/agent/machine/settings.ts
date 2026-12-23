@@ -41,8 +41,10 @@ import {
   type UpsState,
 } from "./types.ts";
 import { lookAtUps, readUps } from "./ups.ts";
+import type { DiskTools } from "./vm-disks.ts";
 import {
   controlVm,
+  deleteVm,
   diskFolders,
   lookAtVms,
   readVms,
@@ -61,6 +63,8 @@ export type MachineSettingsOptions = NetworkOptions & {
   run?: Run;
   paths?: Partial<Paths>;
   now?: () => Date;
+  /** Only for tests, which can't download a whole system. */
+  getImage?: DiskTools["getImage"];
   /** How often `watch` looks at everything. */
   roundMs?: number;
   /**
@@ -155,8 +159,8 @@ export function createMachineSettings(
       network: () => lookAtNetwork(machine, run, memory, paths, options),
       vms: async () => {
         const { datasets, broken } = await storage;
-        const where = [datasets, broken, run, memory, paths] as const;
-        return await lookAtVms(machine, ...where);
+        const tools = { run, paths, getImage: options.getImage };
+        return await lookAtVms(machine, datasets, broken, tools, memory);
       },
     };
     const found = await Promise.all(
@@ -435,6 +439,8 @@ export function createMachineSettings(
 
     controlVm: (name, action, step = quiet) =>
       changes.run(() => controlVm(name, action, step, memory, paths)),
+    deleteVm: (name, withDisk) =>
+      changes.run(() => deleteVm(name, withDisk, run, memory, paths)),
   };
 }
 

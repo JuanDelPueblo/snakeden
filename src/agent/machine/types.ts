@@ -60,6 +60,8 @@ export interface MachineSettings {
     action: "start" | "stop" | "restart",
     step?: Step,
   ): Promise<void>;
+  /** Deletes a VM that machine.toml doesn't have any more. */
+  deleteVm(name: string, withDisk: boolean): Promise<void>;
 }
 
 export type MachineLook = {
@@ -142,6 +144,8 @@ export type VmState = {
   /** Starts with the machine. */
   autostart: boolean;
   state: "running" | "stopped" | "missing" | "failed" | "unknown";
+  /** Where it can be reached, as far as this machine has heard from it. */
+  address?: string;
   problem?: string;
 };
 

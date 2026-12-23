@@ -4,6 +4,7 @@ import { isName, nameRule } from "./files.ts";
 import { openPortRule, type OpenPort, readOpenPort } from "./ports.ts";
 import type { Report } from "./problem.ts";
 import { scheduleRule } from "./schedule.ts";
+import { findImage, vmImages } from "./vm-images.ts";
 import { findRepeated, readToml, type Table } from "./toml.ts";
 
 /** What machine.toml says. Whatever is missing stays as the system has it. */
@@ -72,6 +73,15 @@ export type Machine = {
      * as a clone of it, so the old disk stays as it is.
      */
     from?: string;
+    /** In GiB. A disk that isn't there yet is made with this size, and one that is smaller grows. */
+    size?: number;
+    /** What a new disk begins with, by its id in `vmImages`. */
+    image?: string;
+    /** The user that the image makes at its first start, and who may sign in as that. */
+    login?: string;
+    sshKeys?: string[];
+    /** The full path of a file to install a system from. It starts while the disk is empty. */
+    iso?: string;
     mac: string;
     /** Starts with the machine. */
     autostart: boolean;
@@ -131,6 +141,18 @@ const snapshots = {
     );
   },
   hint: "Write the snapshot of a ZFS volume, such as tank/vms/dev@move.",
+};
+const isos = {
+  is: (path: string) => folders.is(path) && /\.iso$/i.test(path),
+  hint: "Write the full path of an ISO file below /mnt, such as /mnt/tank/isos/debian.iso.",
+};
+export const sshKeys = {
+  // The rest of the line is a comment, and options before it could run programs.
+  is: (key: string) =>
+    /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]{40,}={0,3}( [^\p{Cc}]{0,200})?$/u.test(
+      key,
+    ),
+  hint: "Write a public key, such as ssh-ed25519 AAAA….",
 };
 const isPlain = (path: string) =>
   posix.normalize(path) === path && !path.endsWith("/");
@@ -308,6 +330,17 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
   );
   const disk = table.need("disk", table.text("disk", disks));
   const from = table.text("from", snapshots);
+  const size = table.text("size", {
+    is: (value) => /^[1-9]\d{0,5}(GiB|TiB)$/.test(value),
+    hint: 'Write it like "32GiB".',
+  });
+  const image = table.text("image", {
+    is: (value) => findImage(value) !== undefined,
+    hint: `These are known: ${vmImages.map(({ id }) => id).join(", ")}.`,
+  });
+  const login = table.text("login", accounts);
+  const keys = table.texts("ssh_keys", sshKeys);
+  const iso = table.text("iso", isos);
   const mac = table.need(
     "mac",
     table.text("mac", {
@@ -316,14 +349,37 @@ function readVm(table: Table): Machine["vms"][number] | undefined {
     }),
   );
   const autostart = table.boolean("autostart") ?? true;
+  if (image && !size) {
+    table.report('"size" is missing. A disk from an image needs one.');
+  }
+  if (image && (!login || keys.length === 0)) {
+    table.report(
+      'Nobody could sign in. Add "login" with a name, and "ssh_keys" with a public key.',
+    );
+  }
+  if (from && (image || iso)) {
+    table.report('"from" doesn\'t go together with "image" and "iso".');
+  }
+  if (disk?.startsWith("/") && (size || image)) {
+    table.report(
+      '"size" and "image" are only for a ZFS volume. Name one in "disk".',
+    );
+  }
   if (!name || !cpus || !memory || !disk || !mac) return undefined;
-  const size = Number.parseInt(memory);
+  const amount = Number.parseInt(memory);
   return {
     name,
     cpus,
-    memory: memory.endsWith("GiB") ? size * 1024 : size,
+    memory: memory.endsWith("GiB") ? amount * 1024 : amount,
     disk,
     ...(from && { from }),
+    ...(size && {
+      size: Number.parseInt(size) * (size.endsWith("TiB") ? 1024 : 1),
+    }),
+    ...(image && { image }),
+    ...(login && { login }),
+    ...(keys.length > 0 && { sshKeys: keys }),
+    ...(iso && { iso }),
     mac: mac.toLowerCase(),
     autostart,
   };
@@ -426,7 +482,7 @@ function checkTogether(machine: Machine, report: Report) {
   for (const { path } of [...shares, ...exports]) {
     needPool(`The folder ${path}`, poolOf(path));
   }
-  for (const { name, disk, from } of vms) {
+  for (const { name, disk, from, iso } of vms) {
     if (from) {
       const [volume = ""] = from.split("@");
       if (disk.startsWith("/") || disk.split("/")[0] !== from.split("/")[0]) {
@@ -439,6 +495,7 @@ function checkTogether(machine: Machine, report: Report) {
         );
       }
     }
+    if (iso) needPool(`The ISO of the VM ${name}`, poolOf(iso));
     needPool(
       `The disk of the VM ${name}`,
       disk.startsWith("/") ? poolOf(disk) : disk.split("/")[0],
