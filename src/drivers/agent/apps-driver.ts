@@ -76,6 +76,7 @@ export function agentApps(link: Link, place: Place, pace: Pace): Actions {
         last = title;
         progress.step(title, restartsDen ? { restartsDen } : undefined);
       },
+      onNote: (note: string) => progress.step(note),
       limitMs: pace.changeMs,
       late: `${machine} still hasn't finished. Check the app.`,
       awayMs: pace.awayMs,

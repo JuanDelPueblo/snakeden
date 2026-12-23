@@ -16,7 +16,7 @@ import type {
   SystemDisk,
   Vm,
 } from "../../core/types.ts";
-import { composeFilesOf, fileOf } from "./files.ts";
+import { fileOf, filesOf } from "./files.ts";
 
 /** Everything that the pretend homelab holds. The drivers change it in place. */
 export type Homelab = {
@@ -86,9 +86,31 @@ export function buildHomelab(kind: SampleKind): Homelab {
     };
   }
   const allApps = apps();
-  const files = new Map(
-    allApps.map((app) => [app.id, new Map(composeFilesOf(app))]),
-  );
+  const versionBefore = (image: string) =>
+    image.replace(/\d+(?=\D*$)/, (last) =>
+      String(Math.max(Number(last) - 1, 0)),
+    );
+  for (const [i, app] of allApps.entries()) {
+    app.installed = `installed-${i}`;
+    if (app.name !== "Caddy") app.canRemove = true;
+    if (app.name === "Navidrome" || app.name === "Audiobookshelf") {
+      app.updatesItself = true;
+    }
+    if (app.state === "unknown") continue;
+    app.earlier = [2 * day, 16 * day].map((age, step) => ({
+      id: `earlier-${step}`,
+      at: ago(age + i * hour),
+      before: "update",
+      images: app.services.map(({ name, image }) => ({
+        service: name,
+        image:
+          step === 0
+            ? versionBefore(image)
+            : versionBefore(versionBefore(image)),
+      })),
+    }));
+  }
+  const files = new Map(allApps.map((app) => [app.id, new Map(filesOf(app))]));
   const homelab: Homelab = {
     machines: machines(),
     systems: new Map([

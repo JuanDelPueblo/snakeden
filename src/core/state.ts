@@ -429,15 +429,22 @@ export class LiveState {
           ...update
         }) => update,
       );
+    const canUpdate = updates.some(({ problem }) => problem === undefined);
+    // A driver that knows what is installed also knows that there is nothing else.
+    const isCurrent =
+      updates.length === 0 || this.appFiles.get(app.id)?.images !== undefined;
+    if (!app.updateAvailable && !canUpdate && isCurrent) {
+      const actions = app.actions.filter((one) => one !== "update");
+      app = { ...app, actions };
+    }
     if (updates.length === 0) return app;
     // The first is the one that a single button accepts. A small step comes before a big one.
     const rank = ({ accepted, problem, major }: (typeof updates)[number]) =>
       accepted ? 0 : problem ? 3 : major ? 2 : 1;
     updates.sort((a, b) => rank(a) - rank(b));
-    const isReady = updates.some(({ problem }) => problem === undefined);
     return {
       ...app,
-      updateAvailable: app.updateAvailable || isReady,
+      updateAvailable: app.updateAvailable || canUpdate,
       updates,
       otherChanges: this.otherChangesFor(app),
     };

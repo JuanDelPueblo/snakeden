@@ -23,6 +23,8 @@ export type Line = {
 
 type Follow = {
   onStep?: (title: string) => void;
+  /** What else there is to know when it has worked. */
+  onNote?: (note: string) => void;
   /** How long to wait for the end, and what to say when it doesn't come. */
   limitMs: number;
   late: string;
@@ -368,7 +370,7 @@ export class Link {
     }
   }
 
-  private hearJob({ id, status, step, problem }: Job): void {
+  private hearJob({ id, status, step, problem, note }: Job): void {
     if (status === "failed") {
       const why = problem ?? `${this.name} can't do that.`;
       this.readers.get(id)?.end(new Problem(why));
@@ -377,7 +379,10 @@ export class Link {
     if (!waiting) return;
     waiting.known = true;
     if (step) waiting.options.onStep?.(step);
-    if (status === "succeeded") waiting.settle();
+    if (status === "succeeded") {
+      if (note) waiting.options.onNote?.(note);
+      waiting.settle();
+    }
     if (status === "failed") {
       waiting.settle(
         new Problem(problem ?? `${this.name} couldn't do that. Try again.`),
