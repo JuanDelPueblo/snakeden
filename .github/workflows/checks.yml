@@ -84,13 +84,14 @@ jobs:
           - part: life
             tests: real.test.ts docker.test.ts
           - part: disks
-            tests: real-targets.test.ts
-            only: a disk|full target|one at a time|while a long
+            tests: real-targets.test.ts real-oddities.test.ts
+            only: a disk|full target|one at a time|while a long|a small target
           - part: other targets
             tests: real-targets.test.ts
             only: ^(?!.*(a disk|full target|one at a time|while a long))
           - part: odd things
             tests: real-oddities.test.ts
+            only: ^odd things
           - part: kills between programs
             tests: real-interruption.test.ts
             only: before a program starts|of a restore
