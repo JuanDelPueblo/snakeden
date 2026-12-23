@@ -151,3 +151,25 @@ test("machines that are offline keep the legend of what is on their disks", asyn
   await expect(card.getByText("Offline")).toBeVisible();
   await expect(card.locator("ul[aria-hidden]")).toHaveCount(0);
 });
+
+test("the name of a part and its amount stay in one line", async ({ page }) => {
+  await logIn(page, "/machines/home-server");
+  for (const name of ["In use", "Storage"]) {
+    const parts = page
+      .getByRole("region", { name, exact: true })
+      .getByRole("listitem")
+      .filter({ hasText: /^(Apps|VMs|Files|Snapshots|System) [\d.]+ ?\S+$/ });
+    await expect(parts.first()).toBeVisible();
+    for (const part of await parts.all()) {
+      const { lines, isCut } = await part.evaluate((element) => ({
+        lines: Math.round(
+          element.getBoundingClientRect().height /
+            Number.parseFloat(getComputedStyle(element).lineHeight),
+        ),
+        // The next one begins where the column ends.
+        isCut: element.scrollWidth > element.clientWidth,
+      }));
+      expect({ lines, isCut }).toEqual({ lines: 1, isCut: false });
+    }
+  }
+});

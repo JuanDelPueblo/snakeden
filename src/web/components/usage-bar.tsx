@@ -146,7 +146,7 @@ export function PartsBar({
           className={
             // Columns of a fixed width, or a longer number would move the page.
             withAmounts
-              ? "mt-2 grid grid-cols-[repeat(auto-fill,8.75rem)] gap-x-4 gap-y-1"
+              ? "mt-2 grid grid-cols-[repeat(auto-fill,10rem)] gap-x-4 gap-y-1 whitespace-nowrap"
               : "sr-only"
           }
         >
