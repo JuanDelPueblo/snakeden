@@ -125,8 +125,9 @@ export class HomeDns {
     const { names, closed } = address
       ? homeNames(files, { machine, address })
       : { names: new Map<string, string>(), closed: [] };
+    // Without a copy of the config repo, nobody knows which names are gone.
     const problem = address
-      ? await this.write(app, names)
+      ? this.known && (await this.write(app, names))
       : "Nobody knows the address of this machine at home. Write it into [network] in machine.toml.";
     const place = address?.split("/")[0] ?? "127.0.0.1";
     const { answers, missing } = await this.check(place, names);
@@ -172,7 +173,7 @@ export class HomeDns {
       this.isRestartDue ||= hasChanged;
     }
     const hosts = all.map(([name, address]) => `${address} ${name}\n`).join("");
-    await writeInside(
+    const isNew = await writeInside(
       ...([data, `${own}/hosts`, "snakeden.list", header + hosts] as const),
     );
     if (this.isRestartDue) {
@@ -180,6 +181,8 @@ export class HomeDns {
       const answer = await this.ask(app, "POST", "/api/action/restartdns");
       this.isRestartDue = answer === undefined;
     }
+    // Otherwise the look that follows would miss the names that Pi-hole is just reading.
+    if (isNew) await Bun.sleep(this.options.settleMs ?? 3_000);
     return undefined;
   }
 
@@ -211,7 +214,7 @@ export class HomeDns {
     const until = Date.now() + Number(timer) * 1000;
     return {
       blocks: blocking === "enabled",
-      // To the minute, or it would be another one at each look.
+      // Rounded, or it would be another one at each look.
       ...(isPaused && {
         pausedUntil: new Date(Math.ceil(until / 10_000) * 10_000).toISOString(),
       }),
@@ -230,8 +233,14 @@ export class HomeDns {
   ): Promise<unknown> {
     const { root, docker } = this.options;
     const containers = await docker.containers(app.id).catch(() => []);
+    // Something else can run next to it, such as a DNS server that it asks.
+    const main = app.compose?.services.find(({ mounts }) =>
+      mounts.some((one) => isAt(one.target, ownFolder)),
+    );
     const address = containers
-      .filter(({ state }) => state === "running")
+      .filter(
+        ({ state, service }) => state === "running" && service === main?.name,
+      )
       .flatMap(({ networks }) => networks)[0]?.address;
     if (!address) return undefined;
     const send = async (
@@ -299,12 +308,14 @@ export class HomeDns {
   }
 }
 
+const isAt = (target: string, place: string) =>
+  target.replace(/\/$/, "") === place;
+
 /** The part of the data of an app that is mounted at a place in its container. */
 function folderAt({ compose }: App, place: string): string | undefined {
   const mounts = compose?.services.flatMap(({ mounts }) => mounts) ?? [];
   const source = mounts.find(
-    ({ type, target }) =>
-      type === "bind" && target?.replace(/\/$/, "") === place,
+    ({ type, target }) => type === "bind" && isAt(target, place),
   )?.source;
   const [, path] = /^\$\{?APP_DATA\}?(?:\/(.*))?$/.exec(source ?? "") ?? [];
   return source?.includes("APP_DATA") ? (path ?? "") : undefined;
@@ -410,6 +421,7 @@ export type HomeDnsOptions = {
   // The rest is for tests.
   everyMs?: number;
   patienceMs?: number;
+  settleMs?: number;
   resolve?: (server: string, name: string) => Promise<string[] | undefined>;
   nameServers?: () => string[];
 };

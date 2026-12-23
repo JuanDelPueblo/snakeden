@@ -97,11 +97,11 @@ afterEach(async () => {
 
 const start = (options: Partial<HomeDnsOptions> = {}) =>
   new HomeDns({
-    ...{ run, root: home.root, machine: "home", patienceMs: 0 },
+    ...{ run, root: home.root, machine: "home", patienceMs: 0, settleMs: 0 },
     docker: {
       containers: async () => [
         {
-          state: "running",
+          ...{ state: "running", service: "web" },
           networks: [{ address: `127.0.0.1:${server.port}` }],
         } as unknown as Container,
       ],
@@ -272,4 +272,17 @@ test("without Pi-hole there is nothing to say", async () => {
   await dns.look();
   expect(dns.state()).toBeUndefined();
   await expect(dns.pause(true)).rejects.toThrow("has no Pi-hole");
+});
+
+test("names stay while there's no copy of the config repo", async () => {
+  await save("films", {
+    "compose.yaml": compose("films"),
+    "traefik.yaml": web("films.example.com"),
+  });
+  rmSync(home.layout.repo, { recursive: true });
+  dns = start();
+  await dns.look();
+  expect(read("data/hosts/snakeden.list")).toEqual([
+    "192.0.2.10 films.example.com",
+  ]);
 });

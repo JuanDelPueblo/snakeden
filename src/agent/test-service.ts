@@ -216,7 +216,12 @@ await runAgent(
       apps: { tellMs: 20 },
       ...{ usageMs: 200, disksMs: 50, holdMs: 100 },
       dns: {
-        ...{ everyMs: 100, patienceMs: 300, nameServers: () => [] },
+        ...{
+          everyMs: 100,
+          patienceMs: 300,
+          settleMs: 0,
+          nameServers: () => [],
+        },
         // Pi-hole that knows only what the agent has written for it.
         async resolve(_, name) {
           const file = inFolder("apps/pihole/hosts/snakeden.list");
