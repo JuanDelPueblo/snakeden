@@ -23,6 +23,7 @@ Open http://localhost:4400 and log in with the password `snakeden`.
 - [Architecture](docs/architecture.md): how it works, and every setting.
 - [Setting up SnakeDen](docs/setup.md): from a new machine to SnakeDen in your browser.
 - [Installing apps](docs/installing.md): from the catalog, or from a Compose file.
+- [A login and DNS for your apps](docs/services.md): who can open an app, and how its name works at home.
 - [Writing a template](docs/templates.md): how an app gets into the catalog.
 - [Machines](docs/machines.md): the program on each server, and how a server joins.
 - [The command line](docs/command-line.md): what you can do in a terminal, on a server itself and from another computer.

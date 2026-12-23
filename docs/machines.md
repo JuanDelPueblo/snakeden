@@ -136,10 +136,11 @@ These are about apps. Each names the app by its folder in the config repo:
 
 These are about the machine itself:
 
-| Request         | Arguments                                      | What the agent does                                                                                          |
-| --------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `apply-machine` | The id of the differences that the person saw  | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes |
-| `control-vm`    | The name of a VM, `start`, `stop` or `restart` | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                      |
+| Request          | Arguments                                      | What the agent does                                                                                          |
+| ---------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `apply-machine`  | The id of the differences that the person saw  | Compares the machine with its `machine.toml` again, refuses if something else differs, and makes the changes |
+| `control-vm`     | The name of a VM, `start`, `stop` or `restart` | Does that, for a VM that SnakeDen has made. A VM that doesn't shut down stays as it is.                      |
+| `pause-blocking` | Whether to pause                               | Lets [Pi-hole](services.md#pause-blocking) on this machine answer everything for five minutes, or ends that  |
 
 These are about [backups](backups.md). Each names a target as `machine.toml` does, except the last three:
 
@@ -182,7 +183,7 @@ The agent runs the automations of `app.toml` itself, by the clock of the machine
 
 ### Reports about the machine itself
 
-One more message says what differs from `machine.toml`, and what the machine does for others: its shares, the earlier states of folders that it keeps, its UPS and its VMs. It also has the pools that are missing, and what ZFS and the disks have written to the journal. The agent looks at all of this once a minute and sends it only when something is different. What doesn't fit into a message is cut, and says so.
+One more message says what differs from `machine.toml`, and what the machine does for others: its shares, the earlier states of folders that it keeps, its UPS and its VMs. If Pi-hole runs here, it says whether that answers and which names it lacks. It also has the pools that are missing, and what ZFS and the disks have written to the journal. The agent looks at all of this once a minute and sends it only when something is different. What doesn't fit into a message is cut, and says so.
 
 ### Reports about backups
 

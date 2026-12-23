@@ -20,6 +20,9 @@ access_control:
       policy: one_factor
 
 session:
+  # After this long without any app, or this long at all, it asks again. "Remember me" lasts a month.
+  inactivity: 2 hours
+  expiration: 12 hours
   cookies:
     - domain: "{{domain}}"
       authelia_url: "{{url}}"
