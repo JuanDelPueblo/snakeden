@@ -449,6 +449,8 @@ test("no update of the system interrupts somebody who restores files", async () 
   await requests.receive("files", restore, fresh);
   await requests.receive("update", update, fresh);
   expect(last("update")?.problem).toContain("still busy");
+  await requests.receive("network", apply("network"), fresh);
+  expect(last("network")?.problem).toContain("being restored");
   changing.usb.resolve();
   await until(() => last("files")?.status === "succeeded");
 });

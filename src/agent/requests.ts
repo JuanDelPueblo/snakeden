@@ -410,6 +410,10 @@ export class Requests {
     if (isBusy) {
       return "This app is still busy with another change. Try again when it's done.";
     }
+    // It can take hours, and nobody wants to begin it again.
+    if (stopsApps && own.some(({ kind }) => kind.startsWith("restore-"))) {
+      return "Something is being restored on this machine. Try again when that's done.";
+    }
     if (stopsApps && this.apps.size > 0) {
       return "Apps are being changed on this machine. Try again when that's done.";
     }
