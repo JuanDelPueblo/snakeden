@@ -12,6 +12,7 @@ import {
   protocolVersion,
   type Report,
   type Request,
+  sharedProtocol,
 } from "./protocol.ts";
 import {
   hashOf,
@@ -92,8 +93,11 @@ export function openLine(options: {
   );
 
   function greet(message: unknown) {
-    const { nonce: denNonce } = parseHello(message);
+    const { nonce: denNonce, protocol: theirs } = parseHello(message);
+    // The den refuses one that it can't speak, and says what to do.
+    const protocol = sharedProtocol(theirs) ?? protocolVersion;
     signed = {
+      protocol,
       kind: greeting.kind,
       denNonce,
       agentNonce,
@@ -108,7 +112,7 @@ export function openLine(options: {
       keys.publicKey,
       transcript(signed, "agent"),
     );
-    const shared = { protocol: protocolVersion, nonce: agentNonce, signature };
+    const shared = { protocol, nonce: agentNonce, signature };
     socket.send(
       JSON.stringify(
         greeting.kind === "join"
@@ -318,6 +322,11 @@ export class Connection {
     // Another one has overtaken it with a newer look for updates.
     if (!findUpdates && looks !== this.looks) return;
     if (findUpdates) this.looks++;
+    this.sendRead(report);
+  }
+
+  /** Sends one that was read for more than this den. */
+  sendRead(report: Report): void {
     const { line } = this;
     if (!line) return;
     line.send(parseAgentMessage({ type: "report", report }));
@@ -439,7 +448,7 @@ export class Connection {
 }
 
 export type ConnectionOptions = {
-  store: Store;
+  store: Pick<Store, "read" | "saveAddresses">;
   readReport(findUpdates: boolean): Promise<Report>;
   receive(id: string, request: Request, arrival: { fresh: boolean }): void;
   /** Everything from the den that isn't a request and needs no answer. */

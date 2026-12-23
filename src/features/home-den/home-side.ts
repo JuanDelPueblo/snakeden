@@ -1,0 +1,304 @@
+import {
+  chmodSync,
+  existsSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import type { Den } from "../../core/den.ts";
+import { type HomeKey, tokenOf } from "../../core/home-key.ts";
+import type { Keys } from "../../core/keys.ts";
+import { hideInLog, logError } from "../../core/log.ts";
+import type { LoginSecret } from "../../core/login-secret.ts";
+import type { MachineCare } from "../../core/machine-care.ts";
+import type { Notifications } from "../notifications/notifications.ts";
+import {
+  aliveMs,
+  alivePath,
+  type SharedWithHome,
+  sharedPath,
+} from "./shared.ts";
+
+const second = 1000;
+const defaultTiming = {
+  aliveMs,
+  /** The main den says something every 20 seconds. */
+  silenceMs: 45 * second,
+  firstWaitMs: second,
+  longestWaitMs: 15 * second,
+  /** An update of the main den or a restart of its machine is over by then. */
+  outageMs: 4 * 60 * second,
+  /** The main den has to answer for this long before it counts as back. */
+  steadyMs: 30 * second,
+  lookMs: 5 * second,
+};
+export type HomeTiming = typeof defaultTiming;
+
+const fileName = "shared.json";
+/** The same as in the main den, so that a device shows one message for one outage. */
+export const outageKey = "dens";
+
+/**
+ * The home den's side: it follows the main den, keeps what that shares on its own disk, and says so when
+ * the main den is gone.
+ */
+export class HomeSide {
+  private shared: SharedWithHome | undefined;
+  private readonly timing: HomeTiming;
+  private answeredAt: number | undefined;
+  /** Since when it answers, or doesn't. */
+  private since = Date.now();
+  private isAnswering = false;
+  private apply = (_: SharedWithHome) => {};
+
+  constructor(
+    private readonly options: {
+      folder: string;
+      /** Without a path. */
+      mainUrl: string;
+      key: HomeKey;
+      /** Whether anything outside of the home answers. */
+      isOutsideThere: () => Promise<boolean>;
+      timing?: Partial<HomeTiming>;
+    },
+  ) {
+    this.timing = { ...defaultTiming, ...options.timing };
+    this.shared = this.readFile();
+    if (this.shared) hideShared(this.shared);
+  }
+
+  login(): LoginSecret | undefined {
+    return this.shared?.login;
+  }
+  get repo(): string | undefined {
+    return this.shared?.repo;
+  }
+
+  start(
+    {
+      care,
+      keys,
+      notifications,
+      den,
+    }: {
+      care: MachineCare;
+      keys: Keys;
+      notifications: Notifications;
+      den: Den;
+    },
+    signal: AbortSignal,
+  ): void {
+    this.apply = (shared) => {
+      // One part that doesn't work must not keep the others away.
+      const parts: [string, () => void][] = [
+        ["machines", () => care.follow(shared.machines)],
+        ["keys for the command line", () => keys.replace(shared.keys)],
+        ["devices", () => notifications.takeOver(shared.push)],
+        ["name", () => den.state.setProfile({ name: shared.name })],
+      ];
+      for (const [what, take] of parts) {
+        try {
+          take();
+        } catch (error) {
+          logError(`Couldn't take over the ${what} of the main den`, error);
+        }
+      }
+    };
+    if (this.shared) this.apply(this.shared);
+    const show = () =>
+      den.state.setDens({
+        role: "home",
+        main: {
+          url: this.options.mainUrl,
+          answers: this.isAnswering,
+          ...(this.answeredAt !== undefined &&
+            !this.isAnswering && {
+              answeredAt: new Date(this.answeredAt).toISOString(),
+            }),
+        },
+      });
+    show();
+    this.setAnswering = (answers) => {
+      const now = Date.now();
+      if (answers) this.answeredAt = now;
+      if (answers === this.isAnswering) return;
+      this.isAnswering = answers;
+      this.since = now;
+      show();
+    };
+    void this.follow(signal);
+    void this.sayAlive(signal);
+    void this.watch(notifications, signal);
+  }
+
+  private setAnswering = (_: boolean) => {};
+
+  private get headers() {
+    return {
+      Authorization: `Bearer ${tokenOf(this.options.key)}`,
+      Origin: this.options.mainUrl,
+    };
+  }
+
+  private async follow(signal: AbortSignal): Promise<void> {
+    const { firstWaitMs, longestWaitMs } = this.timing;
+    let failures = 0;
+    while (!signal.aborted) {
+      try {
+        await this.listen(signal, () => (failures = 0));
+      } catch (error) {
+        if (failures === 0 && !signal.aborted) {
+          console.error(
+            `The main den doesn't answer: ${(error as Error).message}`,
+          );
+        }
+      }
+      this.setAnswering(false);
+      if (signal.aborted) return;
+      await Bun.sleep(Math.min(longestWaitMs, firstWaitMs * 2 ** failures++));
+    }
+  }
+
+  /** Until the line ends. */
+  private async listen(signal: AbortSignal, heard: () => void) {
+    const silence = new AbortController();
+    let timer: Timer | undefined;
+    const wait = () => {
+      clearTimeout(timer);
+      timer = setTimeout(
+        () => silence.abort(new Error("It has gone silent.")),
+        this.timing.silenceMs,
+      );
+    };
+    try {
+      wait();
+      const response = await fetch(this.options.mainUrl + sharedPath, {
+        headers: this.headers,
+        // The key goes to no other address.
+        redirect: "manual",
+        signal: AbortSignal.any([signal, silence.signal]),
+      });
+      if (!response.ok) {
+        const reply = Object(await response.json().catch(() => undefined));
+        throw new Error(reply.problem ?? `It answers with ${response.status}.`);
+      }
+      const decoder = new TextDecoder();
+      let rest = "";
+      for await (const part of response.body!) {
+        wait();
+        heard();
+        this.setAnswering(true);
+        const events = (rest + decoder.decode(part, { stream: true })).split(
+          "\n\n",
+        );
+        rest = events.pop()!;
+        for (const event of events) {
+          const [, data] = /^event: shared\ndata: (.*)$/.exec(event) ?? [];
+          if (data) this.receive(data);
+        }
+      }
+      throw new Error("It has closed the connection.");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private receive(json: string): void {
+    const shared = JSON.parse(json) as SharedWithHome;
+    hideShared(shared);
+    this.shared = shared;
+    const path = this.path;
+    const draft = `${path}.tmp`;
+    try {
+      writeFileSync(draft, json, { mode: 0o600, flush: true });
+      chmodSync(draft, 0o600);
+      renameSync(draft, path);
+    } catch (error) {
+      logError("Couldn't save what the main den shares", error);
+    }
+    this.apply(shared);
+  }
+
+  private get path(): string {
+    return join(this.options.folder, fileName);
+  }
+
+  private readFile(): SharedWithHome | undefined {
+    if (!existsSync(this.path)) return undefined;
+    try {
+      return JSON.parse(readFileSync(this.path, "utf8")) as SharedWithHome;
+    } catch (error) {
+      // The main den sends all of it again.
+      logError("What the main den has shared is damaged", error);
+      return undefined;
+    }
+  }
+
+  /** The stream alone could look open to the main den long after this den is gone. */
+  private async sayAlive(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted) {
+      if (this.isAnswering) {
+        await fetch(this.options.mainUrl + alivePath, {
+          method: "POST",
+          headers: this.headers,
+          redirect: "manual",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(10 * second)]),
+        }).catch(() => {});
+      }
+      await Bun.sleep(this.timing.aliveMs);
+    }
+  }
+
+  /** Tells once that the main den is gone, and once that it's back. */
+  private async watch(
+    { inbox }: Notifications,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { lookMs, outageMs, steadyMs } = this.timing;
+    while (!signal.aborted) {
+      await Bun.sleep(lookMs);
+      if (signal.aborted) return;
+      try {
+        const lasted = Date.now() - this.since;
+        const open = inbox
+          .openProblems()
+          .find(({ key }) => key === outageKey);
+        if (!this.isAnswering && !open && lasted >= outageMs) {
+          // Without a way out of the home, the main den is likely fine, and says so itself.
+          if (!(await this.options.isOutsideThere()) || this.isAnswering) {
+            continue;
+          }
+          const name = this.shared?.mainMachine;
+          inbox.save(
+            {
+              key: outageKey,
+              source: "machines",
+              level: "critical",
+              title: name ? `${name} is down` : "The main den is down",
+              text: "Its den and its apps can't be reached. The home den still works.",
+              url: "/",
+              at: this.since,
+            },
+            "loud",
+          );
+        } else if (this.isAnswering && open && lasted >= steadyMs) {
+          inbox.resolve(outageKey, Date.now(), "loud", {
+            title: open.title.replace(/ is down$/, " is back"),
+            text: "The main den answers again.",
+          });
+        }
+      } catch (error) {
+        logError("Couldn't look after the main den", error);
+      }
+    }
+  }
+}
+
+function hideShared({ login, push }: SharedWithHome): void {
+  hideInLog(
+    [login?.sessions, login?.password, push?.keys?.privateKey].filter(
+      (one) => one !== undefined,
+    ),
+  );
+}

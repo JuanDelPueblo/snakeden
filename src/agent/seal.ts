@@ -92,11 +92,13 @@ export function transcript(
     subject: string;
     /** The `run` of "connect", or empty in "join". */
     run: string;
+    /** What both speak, when it's an older one than usual. */
+    protocol?: number;
   },
   signer: "agent" | "den",
 ): string {
   return [
-    `snakeden machine ${protocolVersion}`,
+    `snakeden machine ${parts.protocol ?? protocolVersion}`,
     signer,
     parts.kind,
     parts.denNonce,

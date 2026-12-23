@@ -46,6 +46,8 @@ const parseState = object({
   machineId: text(100),
   denKey: text(43),
   keys: keyPair,
+  /** The den at home, when the main den has named one. */
+  home: optional(object({ url: text(300), denKey: text(43) })),
 });
 export type State = ReturnType<typeof parseState>;
 
@@ -96,6 +98,17 @@ export class Store {
     ) {
       this.save({ ...state, addresses });
     }
+  }
+
+  /** Trusts another den too, or none anymore. Answers whether that is new. */
+  saveHome(home: State["home"]): boolean {
+    const state = this.read();
+    if (!state || JSON.stringify(state.home) === JSON.stringify(home)) {
+      return false;
+    }
+    const { home: _, ...rest } = state;
+    this.save({ ...rest, ...(home && { home }) });
+    return true;
   }
 
   /**
@@ -149,6 +162,8 @@ const parseStoredJob = object({
   asks: optional(text(500)),
   /** Missing in one from an older version. */
   startedAt: optional(date),
+  endedAt: optional(date),
+  den: optional(oneOf("main", "home")),
 });
 type StoredJob = ReturnType<typeof parseStoredJob>;
 type JobChange = Partial<
@@ -169,12 +184,20 @@ export class JobStore {
   }
 
   /** False when this request was here before. */
-  add(id: string, request: Request, begun: boolean): boolean {
+  add(
+    id: string,
+    request: Request,
+    begun: boolean,
+    den?: Job["den"],
+  ): boolean {
     if (existsSync(this.path(id))) return false;
     const all = this.all();
     const number = Math.max(0, ...all.map(({ job }) => job.number)) + 1;
     const startedAt = new Date().toISOString();
-    this.write(id, { number, begun, request, status: "running", startedAt });
+    this.write(id, {
+      ...{ number, begun, request, status: "running", startedAt },
+      ...(den && { den }),
+    });
     const done = all.filter(({ job }) => job.status !== "running");
     const tooMany = all.length + 1 - keptJobs;
     for (const old of done.slice(0, Math.max(0, tooMany))) {
@@ -221,6 +244,9 @@ export class JobStore {
       ...(step && { step: shorten(step, 100) }),
       ...(problem && { problem: shorten(problem, 1500) }),
       ...(note && { note: shorten(note, 500) }),
+      ...(rest.status !== "running" && {
+        endedAt: rest.endedAt ?? new Date().toISOString(),
+      }),
     };
     this.write(id, next);
     return toJob(id, next);
@@ -263,7 +289,7 @@ export class JobStore {
 
 function toJob(
   id: string,
-  { request, status, step, problem, note, asks }: StoredJob,
+  { request, status, step, problem, note, asks, ...about }: StoredJob,
 ): Job {
   return {
     id,
@@ -275,6 +301,9 @@ function toJob(
     ...(asks && { asks }),
     ...("app" in request && { app: request.app }),
     ...(request.kind === "run-job" && { job: request.job }),
+    ...(about.den && { den: about.den }),
+    ...(about.startedAt && { startedAt: about.startedAt }),
+    ...(about.endedAt && { endedAt: about.endedAt }),
   };
 }
 

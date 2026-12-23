@@ -12,6 +12,7 @@ import {
 import type {
   App,
   Connection,
+  Dens,
   DenState,
   Machine,
   NotificationCount,
@@ -101,6 +102,7 @@ export class LiveState {
       operations: [],
       notifications: { unread: 0, revision: 0 },
       profile: {},
+      dens: { role: "main" },
     };
     for (const key of Object.keys(this.current) as (keyof DenState)[]) {
       this.sent.set(key, JSON.stringify(this.current[key]));
@@ -182,6 +184,10 @@ export class LiveState {
 
   setNotifications(notifications: NotificationCount): void {
     this.set("notifications", notifications);
+  }
+
+  setDens(dens: Dens): void {
+    this.set("dens", dens);
   }
 
   setProfile(profile: Profile): void {

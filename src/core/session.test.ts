@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
+import { loginSecret } from "./login-secret.ts";
 import { Sessions } from "./session.ts";
 
 const day = 24 * 60 * 60 * 1000;
@@ -8,9 +9,11 @@ const settings = {
   password: "correct horse battery",
   sessionKey: "k".repeat(32),
 };
-const sessions = new Sessions(settings);
+const make = (options: typeof settings, shared?: string) =>
+  new Sessions(options.url, () => loginSecret(options), () => shared);
+const sessions = make(settings);
 
-const tokenOf = (setCookie: string) => setCookie.split(";")[0]!;
+const tokenOf = ([setCookie = ""]: string[]) => setCookie.split(";")[0]!;
 const withCookie = (cookie: string) =>
   new Request("https://den.example.com/", { headers: { cookie } });
 
@@ -38,7 +41,7 @@ test("a session ends 180 days after the login, however much it is used", () => {
     cookie = session.renewal ?? cookie;
     // The browser must not keep the cookie for longer than the session.
     const maxAge = Number(
-      /Max-Age=(\d+)/.exec(session.renewal ?? "")?.[1] ?? 0,
+      /Max-Age=(\d+)/.exec(session.renewal?.[0] ?? "")?.[1] ?? 0,
     );
     expect(now + maxAge * 1000).toBeLessThanOrEqual(start + 180 * day);
   }
@@ -81,13 +84,13 @@ test("a new password or a new key ends every session", () => {
     { password: "another long password" },
     { sessionKey: "x".repeat(32) },
   ]) {
-    const changed = new Sessions({ ...settings, ...change });
+    const changed = make({ ...settings, ...change });
     expect(changed.read(request)).toBeUndefined();
   }
 });
 
 test("a second den with the same key accepts the session, also next to a stranger's cookie", () => {
-  const second = new Sessions({
+  const second = make({
     ...settings,
     url: new URL("https://home.den.example.com"),
   });
@@ -96,12 +99,34 @@ test("a second den with the same key accepts the session, also next to a strange
   expect(second.read(withCookie(cookies))).toBeDefined();
 });
 
+test("with a home den, one cookie is good for both and goes with one logout", () => {
+  const shared = "den.example.com";
+  const main = make(settings, shared);
+  const home = make(
+    { ...settings, url: new URL("https://home.den.example.com") },
+    shared,
+  );
+  const [cookie = "", old = ""] = main.create();
+  expect(cookie).toContain("; Domain=den.example.com;");
+  expect(old).toStartWith("snakeden_session=; Max-Age=0; Path=/");
+  const request = withCookie(tokenOf([cookie]));
+  expect(home.read(request)?.renewal).toBeUndefined();
+  expect(home.clear().join("\n")).toContain(
+    "snakeden_shared=; Max-Age=0; Domain=den.example.com;",
+  );
+
+  // Whoever was logged in before gets the new cookie, and the old one once the home den is gone.
+  const before = withCookie(tokenOf(sessions.create()));
+  expect(main.read(before)?.renewal?.[0]).toStartWith("snakeden_shared=");
+  expect(sessions.read(request)?.renewal?.[0]).toStartWith("snakeden_session=");
+});
+
 test("the cookie goes back to the den's own host and to no other", () => {
-  const attributes = (setCookie: string) =>
+  const attributes = ([setCookie = ""]: string[]) =>
     setCookie.toLowerCase().split("; ").slice(1);
   // At the top of a domain, a cookie for the whole domain would reach every app on it.
   for (const url of ["https://example.com", "https://den.example.com"]) {
-    const dens = new Sessions({ ...settings, url: new URL(url) });
+    const dens = make({ ...settings, url: new URL(url) });
     for (const cookie of [dens.create(), dens.clear()]) {
       expect(attributes(cookie).join()).not.toContain("domain");
       expect(attributes(cookie)).toContain("httponly");
@@ -110,6 +135,6 @@ test("the cookie goes back to the den's own host and to no other", () => {
     }
   }
   const local = new URL("http://localhost:4400");
-  const cookie = new Sessions({ ...settings, url: local }).create();
+  const cookie = make({ ...settings, url: local }).create();
   expect(attributes(cookie)).not.toContain("secure");
 });

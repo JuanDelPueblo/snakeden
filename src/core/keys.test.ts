@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { migrate } from "./database.ts";
 import { hashOf, newKey } from "./key-text.ts";
 import { isOpenTo, keyIn, Keys } from "./keys.ts";
+import { loginSecret } from "./login-secret.ts";
 
 const minute = 60_000;
 const settings = { password: "a long password", sessionKey: "k".repeat(32) };
@@ -12,7 +13,11 @@ function setUp() {
   migrate(database);
   let now = Date.parse("2026-12-23T08:00:00Z");
   const open = (password = settings.password) =>
-    new Keys(database, { ...settings, password }, () => now);
+    new Keys(
+      database,
+      () => loginSecret({ ...settings, password }),
+      () => now,
+    );
   return { database, open, keys: open(), pass: (ms: number) => (now += ms) };
 }
 const withKey = (key: string) =>

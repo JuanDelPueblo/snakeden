@@ -26,6 +26,13 @@ import {
 
 /** Goes up when a den and an agent of different versions can't understand each other anymore. */
 export const protocolVersion = 1;
+/** The den at home is updated after the main one, so for a while an agent has one of each version. */
+export const oldestProtocol = 1;
+/** What two of these versions speak with each other. Undefined when they can't. */
+export function sharedProtocol(other: number): number | undefined {
+  const lower = Math.min(other, protocolVersion);
+  return lower >= oldestProtocol ? lower : undefined;
+}
 /** Raise it with every change to the agent. Otherwise no machine gets the change. */
 export const agentVersion = 1;
 
@@ -64,6 +71,7 @@ export const isRepoAddress = (url: string) => repoAddress.test(url);
 
 // The greeting. docs/machines.md explains the order.
 
+const denUrl = text(300, /^https?:\/\/[a-z0-9.:[\]-]+$/i);
 const hello = object({
   type: oneOf("hello"),
   protocol: whole(1),
@@ -91,7 +99,7 @@ const welcome = object({
   machineId,
   denKey: bytes32,
   /** Where the den can be reached now. */
-  url: text(300, /^https?:\/\/[a-z0-9.:[\]-]+$/i),
+  url: denUrl,
   signature,
 });
 const refused = object({ type: oneOf("refused"), problem: words });
@@ -306,8 +314,25 @@ const job = object({
   note: optional(words),
   /** It failed before anything changed, and works when somebody agrees to this. */
   asks: optional(words),
+  /** Which den has asked for it. Missing for one from the machine itself. */
+  den: optional(oneOf("main", "home")),
+  startedAt: optional(date),
+  endedAt: optional(date),
 });
 export type Job = ReturnType<typeof job>;
+
+/** Leaves out what a newer version says and this one can't know. A home den can be one version behind. */
+function knownOnes<T>(shape: Shape<T>, longest: number): Shape<T[]> {
+  return (value) =>
+    list((one) => {
+      try {
+        return [shape(one)];
+      } catch (error) {
+        if (error instanceof ShapeError) return [];
+        throw error;
+      }
+    }, longest)(value).flat();
+}
 
 const selfTest = object({
   length: oneOf("short", "long", "other"),
@@ -404,7 +429,7 @@ export const parseReport = object({
   /** The system before the last update, when the machine can go back to it. */
   previous: optional(object({ id, name: text(200) })),
   /** Newest last. */
-  jobs: list(job, 20),
+  jobs: knownOnes(job, 20),
 });
 export type Report = ReturnType<typeof parseReport>;
 
@@ -698,6 +723,15 @@ const agentMessages = {
 export type AgentMessage = ReturnType<
   (typeof agentMessages)[keyof typeof agentMessages]
 >;
+/** Whether a newer version of the agent says something that this den doesn't know yet. */
+export function isNewKind(value: unknown): boolean {
+  const type = typeOf(value);
+  return (
+    typeof type === "string" &&
+    /^[a-z-]{1,40}$/.test(type) &&
+    !Object.hasOwn(agentMessages, type)
+  );
+}
 export function parseAgentMessage(value: unknown): AgentMessage {
   const type = oneOf(
     ...(Object.keys(agentMessages) as (keyof typeof agentMessages)[]),
@@ -733,12 +767,23 @@ const denMessages = {
       }),
     ),
   }),
+  /**
+   * The den at home, which the machine then trusts too. The main den says this at the start of each
+   * connection and when it changes. Without one, a den at home from before is forgotten.
+   */
+  "home-den": object({
+    type: oneOf("home-den"),
+    den: optional(object({ url: denUrl, denKey: bytes32 })),
+  }),
   /** The den has read everything until here, so the line works. */
   heard: object({ type: oneOf("heard") }),
 };
 export type ConfigAccess = Omit<
   ReturnType<(typeof denMessages)["config-access"]>,
   "type"
+>;
+export type HomeDen = NonNullable<
+  ReturnType<(typeof denMessages)["home-den"]>["den"]
 >;
 export type DenMessage = ReturnType<
   (typeof denMessages)[keyof typeof denMessages]
