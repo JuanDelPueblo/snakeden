@@ -10,7 +10,7 @@ import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { composeFile, settingsFile } from "../../config/app.ts";
-import { differOnlyInAutomations } from "../../config/change-automations.ts";
+import { differOnlyInAutomations } from "../../config/only-automations.ts";
 import { isName } from "../../config/files.ts";
 import { readImage } from "../../config/image.ts";
 import type { Build } from "../../config/app-settings.ts";

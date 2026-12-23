@@ -1,17 +1,19 @@
 import { expect, test } from "bun:test";
 import {
   addAutomation,
-  type AutomationFiles,
   changeAutomation,
   type ChangedFiles,
   describeAutomation,
-  differOnlyInAutomations,
   type NewAutomation,
   partsOf,
   removeAutomation,
   switchAutomation,
 } from "./change-automations.ts";
 import { checkApp } from "./check-app.ts";
+import {
+  type AutomationFiles,
+  differOnlyInAutomations,
+} from "./only-automations.ts";
 
 const compose = `# The photos of the family
 services:
@@ -289,6 +291,13 @@ test("knows whether the app itself stays the same", () => {
   expect(isSame({ settings: 'name = "Photo"' })).toBe(false);
   expect(isSame({ settings: 'name = "Photos"\nports = []' })).toBe(false);
   expect(isSame({ settings: "broken" })).toBe(false);
+  expect(isSame({ settings: `${settings}\n[secret_files]\na = "1:1"` })).toBe(
+    false,
+  );
+  expect(isSame({ settings: 'name = "Photos#"' })).toBe(false);
+  // Inside of a text, the start of a table means nothing.
+  expect(isSame({ settings: `${settings}\n# """` })).toBe(false);
+  expect(isSame({ compose: "broken: [" })).toBe(false);
   expect(isSame({ compose: compose.replace("022", "077") })).toBe(false);
   expect(isSame({ compose: compose.replace("# not", "# never") })).toBe(true);
   expect(isSame({ compose: `${compose}x-more: 1\n` })).toBe(true);

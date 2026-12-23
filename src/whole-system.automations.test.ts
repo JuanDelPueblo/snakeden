@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { contentId } from "./core/content-id.ts";
+import type { AppSettings } from "./features/apps/settings-api.ts";
 import type { AutomationForm } from "./config/change-automations.ts";
 import type {
   AutomationOptions,
@@ -222,7 +224,28 @@ test("nothing changes while it runs, or while Git has something else", async () 
   await system.change("/api/apps/action", { id: app, action: "stop" });
   expect(await remove()).toMatchObject({ status: "succeeded" });
   expect(await find(id)).toBeUndefined();
-  expect(system.app("wiki")(await system.read())?.state).toBe("stopped");
+  const stateNow = async () => system.app("wiki")(await system.read())?.state;
+  expect(await stateNow()).toBe("stopped");
+  // The same when somebody writes one into the file.
+  const { files: inForm } = await system.get<AppSettings>(
+    `/api/apps/settings?id=${app}`,
+  );
+  const { file, version, text } = inForm.find(({ path }) =>
+    path.endsWith("/app.toml"),
+  )!;
+  const saveText = (seen: string, text: string) =>
+    system.change("/api/apps/settings", {
+      ...{ id: app, files: [{ file, seen, text }] },
+    });
+  const written = `${text}\n[[job]]\nname = "More"\nservice = "web"\ncommand = "true"\n`;
+  expect(await saveText(version, written)).toMatchObject({
+    status: "succeeded",
+  });
+  expect(await find(`${app}/run.more`)).toBeDefined();
+  expect(await stateNow()).toBe("stopped");
+  // Anything else still starts it.
+  await saveText(contentId(written), `name = "Wiki"\n${written}`);
+  expect(await stateNow()).toBe("running");
 
   await system.github.push("main", {
     [`${app}/compose.yaml`]: files["compose.yaml"].replace("always", "yes"),

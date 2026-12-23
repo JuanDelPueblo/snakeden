@@ -11,6 +11,7 @@ import {
   removeTable,
   type Values,
 } from "./edit-toml.ts";
+import type { AutomationFiles } from "./only-automations.ts";
 import { hasErrors, type Problem, reportTo } from "./problem.ts";
 import { scheduleRule } from "./schedule.ts";
 import {
@@ -22,8 +23,6 @@ import {
   slugOf,
 } from "./source.ts";
 
-/** The two files of an app that automations are in. An app without settings has an empty text. */
-export type AutomationFiles = { settings: string; compose: string };
 export type ChangedFiles =
   AutomationFiles | Extract<Changed, { mistake: string }>;
 
@@ -251,40 +250,6 @@ export function describeAutomation(
           }
         : {}),
   };
-}
-
-/**
- * Whether two versions of an app differ only in what runs now and then. Then the parts that run all the
- * time don't have to stop for the new one.
- */
-export function differOnlyInAutomations(
-  before: AutomationFiles,
-  after: AutomationFiles,
-): boolean {
-  const lasting = ({ settings, compose }: AutomationFiles) => {
-    let read: Data;
-    try {
-      read = Bun.TOML.parse(settings) as Data;
-    } catch {
-      return undefined;
-    }
-    const yaml = readYaml(compose);
-    if ("mistake" in yaml) return undefined;
-    const { job: _, build: __, ...rest } = read;
-    const services = Object.entries(asData(yaml.data.services)).filter(
-      ([, value]) => !asList(asData(value).profiles).includes("job"),
-    );
-    const isMine = ([key]: [string, unknown]) => !key.startsWith("x-");
-    return {
-      rest,
-      ...{ ...Object.fromEntries(Object.entries(yaml.data).filter(isMine)) },
-      services: Object.fromEntries(services),
-      // An empty list closes the firewall, and only the text tells it from none.
-      isClosed: settingsIn(settings).settings.isClosed,
-    };
-  };
-  const old = lasting(before);
-  return old !== undefined && Bun.deepEquals(old, lasting(after));
 }
 
 function mistakeIn(name: string, when: When): string | undefined {

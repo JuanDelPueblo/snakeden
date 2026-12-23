@@ -3,6 +3,7 @@ import type { Den } from "../../core/den.ts";
 import { changedInGit, moreChanges, Problem } from "../../core/drivers.ts";
 import { type Api, readBody, textField } from "../../core/http.ts";
 import { type AccessInfo, readAccess } from "./access.ts";
+import { keepsRunning } from "./keeps-running.ts";
 import {
   checkNewFiles,
   findAppInGit,
@@ -134,11 +135,21 @@ export function settingsApi(den: Den): Api {
         });
         checkNewFiles(den, found, { before, after });
         const words = settingsWords(app.name);
+        const isCalm = keepsRunning(
+          app,
+          changes.map(({ file, text }) => ({
+            path: file,
+            before: before.find((one) => one.file === file)?.text ?? "",
+            after: text,
+          })),
+          secrets,
+        );
         const operation = saveNewFiles(
           den,
           found,
           { before, after, changes },
           words,
+          isCalm ? { leavesStopped: true } : {},
         );
         return Response.json(operation);
       },

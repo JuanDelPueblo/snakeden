@@ -2,7 +2,6 @@ import { jobIdOf, readAppSettings } from "../../config/app-settings.ts";
 import { composeFile, settingsFile } from "../../config/app.ts";
 import {
   addAutomation,
-  type AutomationFiles,
   type AutomationForm,
   changeAutomation,
   type ChangedFiles,
@@ -13,6 +12,7 @@ import {
   type When,
   type Work,
 } from "../../config/change-automations.ts";
+import type { AutomationFiles } from "../../config/only-automations.ts";
 import { isSchedule } from "../../config/schedule.ts";
 import { isLocalImage } from "../../config/source.ts";
 import { contentId } from "../../core/content-id.ts";
