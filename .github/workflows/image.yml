@@ -47,7 +47,11 @@ jobs:
           den="$(skopeo list-tags docker://ghcr.io/juandelpueblo/snakeden | jq -r '.Tags[]' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort --version-sort | tail -1 || true)"
           echo "- Newest den: ${den:-none}" >> "$GITHUB_STEP_SUMMARY"
           echo "den=$den" >> "$GITHUB_OUTPUT"
-          echo "number=$(date --utc +%Y.%-m.%-d)" >> "$GITHUB_OUTPUT"
+          # The day, such as 20261223, and 20261223.1 for the next one on the same day.
+          number="$(date --utc +%Y%m%d)"
+          last="$(skopeo list-tags docker://ghcr.io/juandelpueblo/snakeden-os 2> /dev/null | jq -r '.Tags[]' | grep -E "^$number(\.[0-9]+)?$" | sort --version-sort | tail -1 || true)"
+          if [ "$last" = "$number" ]; then number="$number.1"; elif [ -n "$last" ]; then number="$number.$((${last##*.} + 1))"; fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build (${{ matrix.version }})

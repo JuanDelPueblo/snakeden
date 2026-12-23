@@ -18,7 +18,7 @@ with_key() {
   sudo podman build --quiet --tag "$REGISTRY/$NAME:$2" "$WORK/keyed"
   sudo podman push --quiet --tls-verify=false "$REGISTRY/$NAME:$2"
 }
-with_key first keyed-first
+with_key first signed-old
 with_key second unsigned
 with_key second signed-wrong
 with_key second signed-right
@@ -26,14 +26,15 @@ with_key second signed-right
 sudo ip address add 10.0.2.2/32 dev lo
 sudo mkdir -p /etc/containers/registries.d
 printf 'docker:\n  %s:\n    use-sigstore-attachments: true\n' "$name" | sudo tee /etc/containers/registries.d/test.yaml
+# sign VERSION [KEY]
 sign() {
   skopeo copy --quiet --src-tls-verify=false --dest-tls-verify=false --preserve-digests \
-    --sign-by-sigstore-private-key "$WORK/$1.private" --sign-passphrase-file "$WORK/password" "docker://$name:signed-$1" "docker://$name:signed-$1"
+    --sign-by-sigstore-private-key "$WORK/${2:-$1}.private" --sign-passphrase-file "$WORK/password" "docker://$name:signed-$1" "docker://$name:signed-$1"
 }
-sign wrong; sign right
+sign wrong; sign right; sign old right
 sudo ip address delete 10.0.2.2/32 dev lo
 
-install_disk keyed-first "$WORK/system.raw"
+install_disk signed-old "$WORK/system.raw"
 # shellcheck disable=SC2086
 vm_start den $system
 vm_wait
@@ -46,12 +47,47 @@ for version in unsigned signed-wrong; do
   [ "$(on bootc status --json | jq -r .status.staged)" = null ] || fail "The update that is $version waits for the next start"
   result "Update that is $version" "refused: $(tail -1 "$answers/$version.txt" | cut -c1-200)"
 done
+
+say "Only download an update, and restart for another reason"
 old="$(on uname -r)"
 tag signed-right
-on bootc upgrade 2>&1 | tail -3
+on bootc upgrade --download-only 2>&1 | tail -2
+status downloaded-only
+[ "$(jq .status.staged.downloadOnly "$answers/downloaded-only.json")" = true ] || fail "Nothing waits as only downloaded"
+vm_reboot; vm_settled
+[ "$(on uname -r)" = "$old" ] || fail "An update that was only downloaded has started"
+status after-download-only
+on 'grub2-editenv - list; journalctl -b -1 -o cat --no-pager -u greenboot-set-rollback-trigger -u ostree-finalize-staged; journalctl -b -o cat --no-pager -u greenboot-healthcheck' | tee "$answers/after-download-only.txt"
+if on 'grub2-editenv - list' | grep -E '^(boot_counter|greenboot_next_deployment_id)='; then fail "The bootloader counts starts without an update"; fi
+result "An update that is only downloaded, after a restart" "the same version runs, nothing is counted, and it is $(jq -r 'if .status.staged then "still there" else "no longer waiting" end' "$answers/after-download-only.json")"
+before="$(received)"
+on bootc upgrade --from-downloaded 2>&1 | tail -2 | tee "$answers/from-downloaded-after-restart.txt" || true
+on bootc upgrade --download-only 2>&1 | tail -2
+result "Downloading the same update again after the restart" "$((($(received) - before) / 1000000)) MB"
+on bootc upgrade --from-downloaded 2>&1 | tail -2
+status from-downloaded
+[ "$(jq .status.staged.downloadOnly "$answers/from-downloaded.json")" = false ] || fail "The downloaded update does not wait for the next start"
 vm_reboot; vm_settled
 [ "$(on uname -r)" != "$old" ] || fail "The signed update did not start"
-result "Update that is signed with the right key" "installed and started"
+result "Update that is signed with the right key" "downloaded, then installed and started"
+
+say "Go back to a dated version by its digest, and return"
+digest_of() { skopeo inspect --tls-verify=false --format '{{.Digest}}' "docker://$REGISTRY/$NAME:$1"; }
+new="$(on uname -r)"
+if on bootc switch --quiet "$name@$(digest_of unsigned)" > "$answers/switch-unsigned.txt" 2>&1; then fail "The machine switches to an image without a signature"; fi
+tail -1 "$answers/switch-unsigned.txt"
+result "Switching to an image without a signature" "refused: $(tail -1 "$answers/switch-unsigned.txt" | cut -c1-200)"
+on bootc switch --quiet "$name@$(digest_of signed-old)"
+status switched-to-digest-staged
+vm_reboot; vm_settled
+status switched-to-digest
+[ "$(on uname -r)" = "$old" ] || fail "The dated version does not run"
+on bootc switch --quiet "$name:stable"
+vm_reboot; vm_settled
+status switched-back
+[ "$(on uname -r)" = "$new" ] || fail "The machine does not come back to stable"
+[ "$(jq -r .status.booted.image.image.image "$answers/switched-back.json")" = "$name:stable" ] || fail "The machine follows something else"
+result "To a dated version by its digest and back to stable, with signatures" yes
 vm_stop
 
 say "Publish, as the workflow does after all proofs"

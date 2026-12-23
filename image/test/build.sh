@@ -27,10 +27,33 @@ echo "- $version: built in $((SECONDS - start)) seconds" >> "$summary"
 # the packages that change together in one layer, so that a machine downloads only
 # what is different. What isn't from a package gets a layer by its name.
 start=$SECONDS
-labels=()
+created="$(date --utc +%Y-%m-%dT%H:%M:%SZ)"
+labels=(--label "org.opencontainers.image.created=$created")
 for label in org.opencontainers.image.{title,description,source,version}; do
   labels+=(--label "$label=$(sudo podman inspect --format "{{index .Config.Labels \"$label\"}}" localhost/built)")
 done
+in_image() { sudo podman run --rm --entrypoint /bin/bash "$1" -c "$2"; }
+# shellcheck disable=SC2016
+labels+=(--label "org.snakeden.kernel=$(in_image localhost/built 'ls /usr/lib/modules')"
+  --label "org.snakeden.zfs=$(in_image localhost/built 'modinfo -k "$(ls /usr/lib/modules)" -F version zfs')")
+
+# When this was built, if it closes a serious security hole that is open in the
+# published image, and otherwise what the published image says. So a machine knows
+# whether it needs an update soon, also when it has skipped some. Only AlmaLinux
+# tells how serious a hole is. Docker, Tailscale, ZFS and Incus aren't in here.
+published="${PUBLISHED:-ghcr.io/juandelpueblo/snakeden-os:stable}"
+fixes() { in_image "$1" 'dnf --quiet --refresh updateinfo list --installed --security' | awk '/ (Critical|Important)\// { print $1 }' | sort --unique; }
+security="$created"
+if [ "$version" = second ] && skopeo inspect "docker://$published" > /tmp/published.json 2> /dev/null; then
+  sudo podman pull --quiet "$published" > /dev/null
+  fixes localhost/built > /tmp/fixes-now; fixes "$published" > /tmp/fixes-before
+  [ -s /tmp/fixes-now ]
+  if [ -z "$(comm -23 /tmp/fixes-now /tmp/fixes-before)" ]; then
+    security="$(jq -r '.Labels["org.snakeden.security"] // empty' /tmp/published.json)"
+  fi
+  sudo podman rmi "$published" > /dev/null
+fi
+labels+=(--label "org.snakeden.security=${security:-$created}")
 # shellcheck disable=SC2016
 pack='set -eu; cd /target
   layer() { name="$1"; shift; setfattr --name user.component --value "$name" "$@"; }

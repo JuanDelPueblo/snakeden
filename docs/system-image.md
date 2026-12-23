@@ -178,6 +178,8 @@ SnakeDen decides when a machine updates. The timer of bootc that updates and res
 
 `image/fixtures/` has real answers for all of these states. `bootc upgrade --check` doesn't tell with its exit code whether there is an update. After going back, `cachedUpdate` still names the version that the machine just left, so the agent must remember which one that was.
 
+To go to a certain version, run `bootc switch ghcr.io/juandelpueblo/snakeden-os@sha256:...` with its digest. The machine stays on it until `bootc switch ghcr.io/juandelpueblo/snakeden-os:stable`.
+
 ### An update that doesn't work
 
 greenboot checks the first start of a new version: ZFS loads, SSH, the firewall and Docker each run, and every pool that was there before is there again. If that fails three times, or if the version can't start at all, the machine goes back to the version before by itself. `status.rollback` then names the broken version, and nothing is staged. The journal has the reason, unless the version couldn't start.
@@ -317,7 +319,17 @@ ZFS is not part of Linux, so its module has to be built for each kernel. That ha
 
 ### Every night
 
-The workflow runs every night. It takes the newest image of AlmaLinux, builds the system, and runs all proofs below in virtual machines. Only when all of them have passed, `image/publish.sh` signs the image and pushes it to `ghcr.io/juandelpueblo/snakeden-os`, once with the date as its tag, such as `2026.12.23`, and once as `stable`. When neither a package nor `image/` has changed since the last one, nothing is published. The program in the image names the newest version of the den, which `snakeden setup` installs, so there must be a published one. When a run fails, GitHub sends a mail to the person who last changed the schedule. Somebody has to react within days, because until then no machine gets security fixes.
+The workflow runs every night. It takes the newest image of AlmaLinux, builds the system, and runs all proofs below in virtual machines. Only when all of them have passed, `image/publish.sh` signs the image and pushes it to `ghcr.io/juandelpueblo/snakeden-os`, once with the date as its tag, such as `20261223` or `20261223.1` for a second one on that day, and once as `stable`, which the machines follow. Old ones are never deleted. When neither a package nor `image/` has changed since the last one, nothing is published. The program in the image names the newest version of the den, which `snakeden setup` installs, so there must be a published one. When a run fails, GitHub sends a mail to the person who last changed the schedule. Somebody has to react within days, because until then no machine gets security fixes.
+
+The image has these labels:
+
+| Label                              | What it says                                                                                                                                            |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `org.opencontainers.image.version` | The version, the same as its tag                                                                                                                        |
+| `org.opencontainers.image.created` | When it was built                                                                                                                                       |
+| `org.snakeden.kernel`              | The version of the kernel                                                                                                                               |
+| `org.snakeden.zfs`                 | The version of ZFS                                                                                                                                      |
+| `org.snakeden.security`            | When the newest image was built that closed a hole which AlmaLinux calls critical or important. It doesn't know about Docker, Tailscale, ZFS and Incus. |
 
 ### Keys
 

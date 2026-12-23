@@ -27,6 +27,9 @@ on bootc status > "$answers/installed.txt"
 on 'cat /usr/share/snakeden/release /etc/os-release' | tee "$answers/release.txt"
 grep -q '^NAME="SnakeDen"' "$answers/release.txt" || fail "The system has another name"
 
+say "What the first start changes in /etc"
+on 'ostree admin config-diff | sort' | tee "$answers/changed-in-etc.txt"
+
 say "The disk"
 on 'lsblk -o NAME,SIZE,FSTYPE,LABEL,PARTLABEL,MOUNTPOINTS; cat /proc/cmdline /etc/fstab; findmnt --real; btrfs filesystem usage /var/lib/snakeden; ls -laZ /var/lib/snakeden; docker info' | tee "$answers/disk.txt"
 [ "$(on findmnt -n -o FSTYPE /sysroot)" = btrfs ] || fail "The system is not on btrfs"

@@ -5,7 +5,13 @@
 # start. A start with a good result removes it. The bootloader tries the update
 # three times and then starts the version before, which greenboot makes permanent.
 set -eu
-if grub2-editenv - list | grep -q '^greenboot_next_deployment_id='; then
+if grub2-editenv - list | grep --quiet '^greenboot_next_deployment_id='; then
   mount -o remount,rw /boot || true
-  grub2-editenv - set boot_counter=2
+  # An update that is only downloaded doesn't start next, but greenboot notes it
+  # all the same. The next start is an ordinary one then.
+  if [ "$(bootc status --format json | jq '.status.staged.downloadOnly')" = true ]; then
+    grub2-editenv - unset greenboot_next_deployment_id
+  else
+    grub2-editenv - set boot_counter=2
+  fi
 fi
