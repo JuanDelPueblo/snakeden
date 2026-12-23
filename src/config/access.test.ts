@@ -1,0 +1,164 @@
+import { describe, expect, test } from "bun:test";
+import {
+  type Access,
+  type AccessContext,
+  accessOf,
+  canAskForLogin,
+  withAccess,
+} from "./access.ts";
+
+const context: AccessContext = {
+  app: "photos",
+  login: {
+    ...{ app: "authelia", name: "Authelia", middleware: "authelia" },
+    domain: "example.com",
+  },
+  middlewares: [
+    { name: "authelia", kind: "forwardAuth" },
+    { name: "safe-headers", kind: "headers" },
+    { name: "password", kind: "basicAuth" },
+  ],
+};
+
+const plain = `# The web address
+http:
+  routers:
+    photos: # the only one
+      rule: Host(\`photos.example.com\`) # people know it
+      entryPoints:
+        - websecure
+      service: photos
+  services:
+    photos: { loadBalancer: { servers: [{ url: "http://photos:3000" }] } }
+`;
+const withList = (list: string) =>
+  plain.replace("      service: photos\n", `      service: photos\n${list}`);
+const block = withList(
+  "      middlewares:\n        # Keep this\n        - safe-headers\n",
+);
+
+const files: Record<string, string> = {
+  plain,
+  "a list": block,
+  "a short list": withList("      middlewares: ['safe-headers@file']\n"),
+  "an indented dash": withList(
+    "      middlewares:\n      -   safe-headers # so\n",
+  ),
+  "all in one line": `http: 
+  routers: { photos: { rule: "Host(\`photos.example.com\`)", service: photos } }
+  services: {}`,
+  "several addresses": plain.replace(
+    "  services:",
+    "    more:\n      service: photos\n      rule: Host(`p.example.com`)\n  services:",
+  ),
+  "own middlewares": `${plain}  middlewares:
+    # Mine
+    photos-headers: { headers: { frameDeny: true } }
+`,
+  "breaks of Windows": plain.replaceAll("\n", "\r\n"),
+  "no break at the end": plain.trimEnd(),
+};
+const all: Exclude<Access, "by-hand">[] = ["everyone", "login", "tailscale"];
+
+describe.each(Object.entries(files))("%s", (_, text) => {
+  test("goes from each access to each other one, and back to the same text", () => {
+    expect(accessOf(text, context)).toBe("everyone");
+    for (const first of all) {
+      const one = withAccess(text, first, context)!;
+      expect(accessOf(one, context)).toBe(first);
+      for (const second of all) {
+        const other = withAccess(one, second, context)!;
+        expect(accessOf(other, context)).toBe(second);
+        expect(withAccess(other, "everyone", context)).toBe(text);
+      }
+    }
+  });
+
+  test("keeps everything else", () => {
+    const lines = text.split(/\r?\n/);
+    const after = withAccess(text, "login", context)!.split(/\r?\n/);
+    const isRewritten = (line: string) =>
+      /middlewares: \[|routers: \{/.test(line);
+    for (const line of lines) {
+      if (!isRewritten(line)) expect(after).toContain(line);
+    }
+  });
+});
+
+test("the login comes before what else happens to a request", () => {
+  expect(withAccess(block, "login", context)).toBe(
+    block.replace(
+      "        - safe-headers",
+      "        - authelia\n        - safe-headers",
+    ),
+  );
+  expect(withAccess(plain, "login", context)).toBe(
+    plain.replace(
+      "# people know it\n",
+      "# people know it\n      middlewares: [authelia]\n",
+    ),
+  );
+  expect(withAccess(plain, "tailscale", context)).toBe(
+    `# The web address
+http:
+  middlewares:
+    photos-tailscale:
+      ipAllowList:
+        sourceRange:
+          - 100.64.0.0/10
+          - fd7a:115c:a1e0::/48
+${plain
+  .replace("# The web address\nhttp:\n", "")
+  .replace(
+    "# people know it\n",
+    "# people know it\n      middlewares: [photos-tailscale]\n",
+  )}`,
+  );
+});
+
+test.each([
+  ["a password of Traefik", withList("      middlewares: [password]\n")],
+  ["something unknown", withList("      middlewares: [strange]\n")],
+  ["both", withList("      middlewares: [authelia, password]\n")],
+  [
+    "only some addresses",
+    files["several addresses"]!.replace(
+      "      service: photos\n",
+      "      service: photos\n      middlewares: [authelia]\n",
+    ),
+  ],
+  [
+    "a rule about visitors",
+    plain.replace("`) #", "`) && ClientIP(`192.0.2.1`) #"),
+  ],
+  [
+    "an address without the web",
+    `${plain}tcp:
+  routers:
+    mail: { rule: "HostSNI(\`*\`)", service: mail }
+`,
+  ],
+  [
+    "other ranges",
+    withList("      middlewares: [office]\n") +
+      "  middlewares: { office: { ipAllowList: { sourceRange: [192.0.2.0/24] } } }\n",
+  ],
+])("%s is set by hand, and nothing here changes it", (_, text) => {
+  expect(accessOf(text, context)).toBe("by-hand");
+  for (const access of all) {
+    expect(withAccess(text, access, context)).toBeUndefined();
+  }
+});
+
+test("without a web address there's nothing to choose", () => {
+  expect(accessOf("http: { middlewares: {} }", context)).toBeUndefined();
+  expect(accessOf("http: [", context)).toBeUndefined();
+});
+
+test("a login is only for names below its own domain, and not for itself", () => {
+  expect(canAskForLogin(plain, context)).toBe(true);
+  const other = plain.replace("photos.example.com", "photos.example.org");
+  expect(canAskForLogin(other, context)).toBe(false);
+  expect(canAskForLogin(plain, { ...context, app: "authelia" })).toBe(false);
+  expect(canAskForLogin(plain, { ...context, login: undefined })).toBe(false);
+});
