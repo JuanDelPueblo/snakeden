@@ -43,6 +43,7 @@ test("a VM gets the disk that is there, and only an empty one from Incus", async
       disk: {
         type: "disk",
         source: "/dev/zvol/tank/vms/dev",
+        "io.cache": "none",
         "boot.priority": "10",
       },
       lan: {

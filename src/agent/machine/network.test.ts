@@ -155,8 +155,8 @@ test("a restart right after the new settings were written keeps them", async () 
   machine.toml = toml("192.0.2.20");
   const settings = machine.settings();
   const { id } = await settings.look();
-  // Remember, load, connect twice, forget what was remembered, and read the files again.
-  const death = machine.killAtChange(5, "before");
+  // Remember, load, connect twice, tell Docker, forget what was remembered, and read the files again.
+  const death = machine.killAtChange(6, "before");
   void settings.apply(id);
   await death;
   expect(machine.calls.at(-1)).toBe("nmcli connection reload");

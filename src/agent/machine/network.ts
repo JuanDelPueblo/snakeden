@@ -306,6 +306,8 @@ async function tryNetwork(
       sentence,
     );
     await activate(profiles, run, sentence);
+    // Docker drops the packets of VMs on a bridge that it hasn't been told about.
+    await ask(run, ["/usr/libexec/snakeden/let-bridge-through"]);
     step("Waiting until SnakeDen answers");
     const deadline = performance.now() + patienceMs;
     while (!(await reachDen().catch(() => false))) {

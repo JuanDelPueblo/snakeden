@@ -264,6 +264,7 @@ export class TestMachine {
         return good();
       case "systemctl":
         return this.systemctl(rest);
+      case "/usr/libexec/snakeden/let-bridge-through":
       case "nft":
       case "smbcontrol":
         return good();

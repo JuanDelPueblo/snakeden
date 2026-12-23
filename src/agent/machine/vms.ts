@@ -52,7 +52,13 @@ function wantedInstance(vm: Vm, bridge: string) {
     } as Record<string, string>,
     devices: {
       root: { type: "disk", path: "/", pool, size: ownDisk },
-      disk: { type: "disk", source: pathOf(vm), "boot.priority": "10" },
+      disk: {
+        type: "disk",
+        source: pathOf(vm),
+        "boot.priority": "10",
+        // For a volume, Incus otherwise ignores it when the VM wants its files to be safe on the disk.
+        ...(!vm.disk.startsWith("/") && { "io.cache": "none" }),
+      },
       lan: { type: "nic", nictype: "bridged", parent: bridge, hwaddr: mac },
     } as Record<string, Record<string, string>>,
   };
