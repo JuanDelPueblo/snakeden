@@ -284,3 +284,8 @@ export function restartedWithout(machine: string, apps: string[]): string {
 
 export const upperFirst = (text: string) =>
   text.charAt(0).toUpperCase() + text.slice(1);
+
+/** Why a new version waits for a person. */
+export const aboutUnsure = (
+  why: string[] = ["SnakeDen can't tell how much this version changes."],
+): string => why.join(" ");

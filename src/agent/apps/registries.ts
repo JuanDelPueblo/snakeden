@@ -80,6 +80,22 @@ export class Registries {
     );
   }
 
+  /** The same by the name of the registry, of those whose password is there. */
+  async knownAuths(
+    registries: Machine["registries"],
+    encrypted: string | undefined,
+  ): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
+    if (registries.length === 0) return found;
+    const passwords = await this.decrypt(encrypted);
+    for (const { host, user } of registries) {
+      const password = passwords[registrySecretOf(host)];
+      if (typeof password !== "string" || !password) continue;
+      found.set(host, Buffer.from(`${user}:${password}`).toString("base64"));
+    }
+    return found;
+  }
+
   /** Forgets the passwords that came from machine.toml, when the machine leaves its den. */
   static signOut({ layout, home }: Omit<RegistriesOptions, "secrets">): void {
     const record = join(layout.root, "registries.json");

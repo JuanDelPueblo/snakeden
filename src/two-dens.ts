@@ -155,7 +155,7 @@ export async function twoDens(files: Record<string, string>) {
           drivers: [
             githubDriver(
               {
-                ...{ repo, token, bot: "renovate[bot]", database },
+                ...{ repo, token, database },
                 api: github.api,
               },
               ...([5, 300] as const),

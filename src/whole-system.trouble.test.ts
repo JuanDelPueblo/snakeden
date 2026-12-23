@@ -185,8 +185,8 @@ test.each([
       `version ${left}`,
     );
 
-    // The same with a version that Renovate has proposed.
-    const next = version.replace("2.", "3.");
+    // The same with a version from a registry.
+    const next = "3.0.0";
     await system.github.push("main", app("den", "snakeden:1.0.0"));
     if (status === "succeeded") await installAll();
     else {
@@ -197,7 +197,10 @@ test.each([
         "the look at Git",
       );
     }
-    await system.github.propose(1, { files: app("den", `snakeden:${next}`) });
+    system.publish(
+      `snakeden:${next}`,
+      status === "failed" ? "crashes" : undefined,
+    );
     const request = await system.update("den", next);
     const hold = system.holdDocker();
     const update = await system.begin("/api/apps/action", request);
@@ -265,7 +268,7 @@ test("an update by itself waits for an automation of the app", async () => {
     (state) => system.app("wiki")(state)?.isBusy,
     "the automation",
   );
-  await system.github.propose(1, { files: app("wiki", "wiki:1.1.0", jobs) });
+  system.publish("wiki:1.1.0");
   // Somebody who asks for it learns why it can't be, before anything is in Git.
   const refused = await system.change(
     "/api/apps/action",
@@ -287,7 +290,7 @@ test("an update by itself waits for an automation of the app", async () => {
   expect(done.status).toBe("succeeded");
 }, 40_000);
 
-test("what somebody pushes while GitHub merges isn't installed unseen", async () => {
+test("what somebody pushes while the den writes a version isn't installed unseen", async () => {
   const more = "    cap_add: [CHOWN]\n";
   await startWith(
     app(
@@ -298,11 +301,13 @@ test("what somebody pushes while GitHub merges isn't installed unseen", async ()
   );
   const rest =
     '    environment: { A: "1" }\n    init: true\n    tty: true\n    stdin_open: true\n';
-  await system.github.propose(1, { files: app("wiki", "wiki:2.0.0", rest) });
+  system.publish("wiki:2.0.0");
   const request = await system.update("wiki", "2.0.0");
+  let isFirst = true;
   system.github.intercept((name, go) =>
-    name.endsWith("/merge")
+    name.startsWith("PATCH /git/refs") && isFirst
       ? (async () => {
+          isFirst = false;
           await system.github.push(
             "main",
             app("wiki", "wiki:1.0.0", rest + more),
@@ -340,11 +345,12 @@ test.each([
   async (_, laterMs) => {
     // The den waits for a machine that is lost, for longer than this test does.
     await startWith(app("wiki", "wiki:1.0.0"), { graceMs: 1000, awayMs: 1000 });
-    await system.github.propose(1, { files: app("wiki", "wiki:2.0.0") });
+    system.publish("wiki:2.0.0");
     const first = await system.update("wiki", "2.0.0");
-    // The machine is gone right after the merge.
+    // The machine is gone as soon as Git has it.
+    let versionsLeft = 1;
     system.github.intercept((name, go) =>
-      name.endsWith("/1/merge")
+      name.startsWith("PATCH /git/refs") && versionsLeft-- > 0
         ? (async () => {
             const answer = await go();
             if (laterMs) setTimeout(() => void system.killAgent(), laterMs);
@@ -363,10 +369,8 @@ test.each([
         machines[0]!.online && one!.changes.length > 0,
       "the machine",
     );
-    await system.github.propose(2, {
-      files: app("wiki", "wiki:3.0.0-crashes"),
-    });
-    const second = await system.update("wiki", "3.0.0-crashes");
+    system.publish("wiki:3.0.0", "crashes");
+    const second = await system.update("wiki", "3.0.0");
     const failed = await system.change("/api/apps/action", second);
     expect(failed.problem).toEndWith("Git has the version before again too.");
     expect(versionOf(await now("wiki"))).toBe("1.0.0");

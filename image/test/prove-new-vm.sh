@@ -81,6 +81,24 @@ agent console web > "$answers/console.json"
 grep -q 'login: ' "$answers/console.json" || { cat "$answers/console.json"; fail "The console says nothing"; }
 result "Its text console asks who is there" yes
 
+say "An earlier state, and a larger disk"
+in_guest 'echo before > note; sync'
+agent save web > /dev/null
+state="$(agent state | jq -r '.vms[0].states[0].id')"
+in_guest 'echo after > note; sync'
+toml "$base${web/6GB/8GB}"
+apply "A larger disk"
+guest_answers "With a larger disk"
+in_guest 'df -BG --output=size / | tail -1' | tee "$answers/size.txt"
+[ "$(tr -dc 0-9 < "$answers/size.txt")" -ge 7 ] || fail "The files have no more room than before"
+[ "$(in_guest cat note)" = after ] || fail "A larger disk has lost something"
+start=$SECONDS
+agent undo web "$state" > /dev/null
+result "Going back to an earlier state" "takes $((SECONDS - start)) seconds"
+guest_answers "At the earlier state"
+[ "$(in_guest cat note)" = before ] || fail "This is not the earlier state"
+app_is_back 1
+
 say "How busy the machine is"
 image="$(on docker inspect --format '{{.Config.Image}}' notes-db-1)"
 # usage NAME: what the agent says, next to what the system says about the same 20 seconds.
@@ -98,6 +116,8 @@ number() { jq -r "$2" "$answers/usage-$1.json"; }
 within() {
   awk -v n="$2" -v a="$3" -v b="$4" 'BEGIN { exit !(n != "" && n != "null" && n >= a && n <= b) }' || fail "$1 is $2, and not between $3 and $4"
 }
+# It has just started, and has more to do for a while.
+sleep 90
 usage idle
 within "What the idle virtual machine keeps busy" "$(number idle '.vms[0].cores')" 0 0.5
 # A container with one full thread, 300 MB of memory, and 200 MB of files that Linux only keeps for the
@@ -149,24 +169,6 @@ within "What the agent counts more" "$((many - small))" -100000000 "$(($(used_by
 result "With 400,000 small files, of which ZFS holds $((known / 1000000)) MB" "the machine uses $((many / 1000000)) MB, and $(($(used_by_linux many) / 1000000)) MB for Linux"
 on 'docker rm --force busy; rm -r /mnt/tank/notes/large /mnt/tank/notes/many; echo 0 > /sys/module/zfs/parameters/zfs_arc_dnode_limit'
 in_guest 'kill "$(cat busy)"; rm busy /dev/shm/x'
-
-say "An earlier state, and a larger disk"
-in_guest 'echo before > note; sync'
-agent save web > /dev/null
-state="$(agent state | jq -r '.vms[0].states[0].id')"
-in_guest 'echo after > note; sync'
-toml "$base${web/6GB/8GB}"
-apply "A larger disk"
-guest_answers "With a larger disk"
-in_guest 'df -BG --output=size / | tail -1' | tee "$answers/size.txt"
-[ "$(tr -dc 0-9 < "$answers/size.txt")" -ge 7 ] || fail "The files have no more room than before"
-[ "$(in_guest cat note)" = after ] || fail "A larger disk has lost something"
-start=$SECONDS
-agent undo web "$state" > /dev/null
-result "Going back to an earlier state" "takes $((SECONDS - start)) seconds"
-guest_answers "At the earlier state"
-[ "$(in_guest cat note)" = before ] || fail "This is not the earlier state"
-app_is_back 1
 
 say "Remove it"
 toml "$base"

@@ -198,7 +198,9 @@ test("an automation can use another image, and says what is missing", async ({
   await field(page, "Image").fill("rclone/missing");
   await page.getByText("By hand").click();
   await page.getByRole("button", { name: "Add automation" }).click();
-  await expect(page.getByRole("alert")).toContainText("no such version");
+  await expect(page.getByRole("alert")).toContainText(
+    "The registry doesn't have",
+  );
   await field(page, "Image").fill("rclone/rclone:1.72");
   await page.getByRole("button", { name: "Changes in Git" }).click();
   await expect(page.getByText("immich-copy-photos:").first()).toBeVisible();

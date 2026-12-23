@@ -167,6 +167,11 @@ function AppPage({ app }: { app: App }) {
             />
             <UnfinishedSettings app={app} />
             <UpdatesCard app={app} />
+            {app.versionsProblem && (
+              <ProblemNote title="Couldn't check for new versions">
+                {app.versionsProblem}
+              </ProblemNote>
+            )}
             {showsServices && (
               <ServicesCard rows={rows} isOffline={isOffline} />
             )}

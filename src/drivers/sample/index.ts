@@ -530,6 +530,8 @@ function appsDriver(
       }));
     },
 
+    findVersions: () => wait(1200),
+
     async checkConfig(sourceId) {
       await wait(1200);
       const source = homelab.configSources.find((one) => one.id === sourceId);

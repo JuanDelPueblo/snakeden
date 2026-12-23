@@ -67,8 +67,9 @@ export const appShape = (app: App, state: Pick<DenState, "loads">) =>
       ...{ name, image, state },
     })),
     updateAvailable: app.updateAvailable,
-    updates: (app.updates ?? []).map(({ changes, major, problem }) =>
-      known({ changes, major, problem }),
+    updates: (app.updates ?? []).map(
+      ({ changes, major, unsure, why, highest, problem }) =>
+        known({ changes, major, unsure, why, highest, problem }),
     ),
     updatesItself: app.updatesItself === true,
     memoryBytes: needsOf(state, app)?.memoryBytes,
