@@ -184,12 +184,7 @@ export class JobStore {
   }
 
   /** False when this request was here before. */
-  add(
-    id: string,
-    request: Request,
-    begun: boolean,
-    den?: Job["den"],
-  ): boolean {
+  add(id: string, request: Request, begun: boolean, den?: Job["den"]): boolean {
     if (existsSync(this.path(id))) return false;
     const all = this.all();
     const number = Math.max(0, ...all.map(({ job }) => job.number)) + 1;
@@ -301,6 +296,7 @@ function toJob(
     ...(asks && { asks }),
     ...("app" in request && { app: request.app }),
     ...(request.kind === "run-job" && { job: request.job }),
+    ...(request.kind === "app-action" && { action: request.action }),
     ...(about.den && { den: about.den }),
     ...(about.startedAt && { startedAt: about.startedAt }),
     ...(about.endedAt && { endedAt: about.endedAt }),

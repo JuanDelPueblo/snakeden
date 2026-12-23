@@ -11,6 +11,7 @@ import {
 } from "../../core/machine-list.ts";
 import type {
   ConfigAccess,
+  HomeDen,
   Job,
   Report,
   Request,
@@ -21,6 +22,7 @@ import type { Doorman } from "./door.ts";
 import { copiedAdvice, copiedProblem } from "./alerts.ts";
 import { agentDriver } from "./driver.ts";
 import { type Followed, Link } from "./link.ts";
+import { adoptJobs } from "./other-den.ts";
 import type { Pace } from "./pace.ts";
 import type { FindRelease } from "./releases.ts";
 import type { MachineStore, Refusal, Restarting } from "./store.ts";
@@ -41,10 +43,12 @@ export type CareOptions = {
   findRelease: FindRelease;
   /** Names this run of the machine that the den is on. */
   ownBootId?: string;
-  /** The config repo on GitHub, as "owner/name". */
-  repo?: string;
+  /** The config repo on GitHub, as "owner/name". A home den only hears of it later. */
+  repo?: string | (() => string | undefined);
   /** What machines need to read it, and to download private images. */
   access?: ConfigAccess;
+  /** Set for a den at home, which gets its machines from the main den. */
+  isHome?: boolean;
   pace: Pace;
   /** In milliseconds. Only tests set another clock. */
   now: () => number;
@@ -92,6 +96,8 @@ export function agentCare(options: CareOptions): {
   /** Ends the changes on a machine when it's expelled. */
   const endings = new Map<string, PromiseWithResolvers<never>>();
   let started: { den: Den; signal: AbortSignal } | undefined;
+  /** Whom the machines may trust besides this den. */
+  let home: { den: HomeDen; uses: (id: string) => boolean } | undefined;
 
   const running = () => {
     if (!started) throw new Error("The den hasn't started yet.");
@@ -102,13 +108,20 @@ export function agentCare(options: CareOptions): {
     const known = kept.get(id);
     if (known) return known.link;
     const { den, signal } = running();
-    const link = new Link(id, name, pace, signal, options.access);
+    const link = new Link(id, name, pace, signal, options.access, () =>
+      options.isHome ? "no say" : home?.uses(id) ? home.den : undefined,
+    );
+    adoptJobs(link, den, options.isHome ? "home" : "main");
     const takeOut = den.addDriver(
       agentDriver(
         link,
         findRelease,
         pace,
-        { repo: options.repo, ownBootId: options.ownBootId },
+        {
+          repo:
+            typeof options.repo === "function" ? options.repo() : options.repo,
+          ownBootId: options.ownBootId,
+        },
         (answers) => machines.setCanSetUpAgain(id, !answers),
       ),
     );
@@ -611,6 +624,41 @@ export function agentCare(options: CareOptions): {
         leaving.delete(id);
       }
     }),
+
+    ownMachine: () =>
+      [...kept].find(
+        ([, { link }]) =>
+          options.ownBootId !== undefined &&
+          link.report?.bootId === options.ownBootId,
+      )?.[0],
+
+    trusted: () =>
+      store
+        .machines()
+        .flatMap(({ id, name, agentKey }) =>
+          agentKey ? [{ id, name, agentKey }] : [],
+        ),
+
+    trustHome(den, uses) {
+      home = den && { den, uses };
+      for (const { link } of kept.values()) link.introduce();
+    },
+
+    follow(wanted) {
+      const ids = new Set(wanted.map(({ id }) => id));
+      for (const machine of [...machines.entries]) {
+        if (!ids.has(machine.id)) forget(machine);
+      }
+      for (const { id, name, agentKey } of wanted) {
+        if (store.keyOf(id) !== agentKey) {
+          const before = machines.find(id);
+          if (before) forget(before);
+          store.admit({ id, name, agentKey }, now());
+        }
+        if (!machines.find(id)) machines.add({ id, name });
+        keep(machines.find(id)!);
+      }
+    },
 
     expel(id) {
       const machine = known(id);

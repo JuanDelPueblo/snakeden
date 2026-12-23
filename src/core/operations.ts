@@ -17,6 +17,10 @@ export type NewOperation = Pick<
 > & {
   /** After this long, the operation tells people that something may be wrong. It still goes on. */
   timeoutMs: number;
+  /** Set for one that has begun elsewhere and is in the history once. */
+  id?: string;
+  /** Who has asked for it, when that isn't known from the request. */
+  from?: string;
   /** What another den has to know to go on with it, besides what the driver tells it. */
   context?: Record<string, string>;
   restores?: Operation["restores"];
@@ -94,6 +98,8 @@ export class Operations {
       automatic,
       restores,
       context = {},
+      id = Bun.randomUUIDv7(),
+      from = automatic ? undefined : asker.getStore(),
     }: NewOperation,
     run: (progress: Progress) => Promise<void>,
   ): Operation {
@@ -106,10 +112,9 @@ export class Operations {
       );
     }
 
-    const from = automatic ? undefined : asker.getStore();
     const operation: Kept = {
       // These ids sort by time, which is how the history is ordered.
-      id: Bun.randomUUIDv7(),
+      id,
       action,
       title,
       target,
@@ -123,6 +128,24 @@ export class Operations {
     this.save(operation);
     this.carryOut(operation, run, timeoutMs, context);
     return withoutNote(structuredClone(operation));
+  }
+
+  /** Adds one that has ended elsewhere, unless the history knows its end already. */
+  record(ended: Omit<Operation, "steps">): void {
+    const { id } = ended;
+    if (this.running.values().some((one) => one.id === id)) return;
+    const known = this.database
+      .query<{ status: string }, [string]>(
+        "SELECT status FROM operations WHERE id = ?",
+      )
+      .get(id);
+    if (known && !["running", "interrupted"].includes(known.status)) return;
+    const operation: Operation = { ...ended, steps: [] };
+    this.save(operation);
+    this.recent = [operation, ...this.recent.filter((one) => one.id !== id)]
+      .sort((a, b) => (a.id < b.id ? 1 : -1))
+      .slice(0, recentCount);
+    this.publish();
   }
 
   /** What the den before this one couldn't see the end of. */

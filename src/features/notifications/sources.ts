@@ -39,6 +39,13 @@ export class Sources {
       .get(id);
   }
 
+  muted(): string[] {
+    return this.database
+      .query<{ id: string }, []>("SELECT id FROM muted_sources ORDER BY id")
+      .all()
+      .map(({ id }) => id);
+  }
+
   setPush(id: string, push: boolean): void {
     this.database
       .query(

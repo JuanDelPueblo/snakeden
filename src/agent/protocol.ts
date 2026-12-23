@@ -310,6 +310,8 @@ const job = object({
   app: optional(appName),
   /** The automation of the app that it runs. */
   job: optional(service),
+  /** What an `app-action` does. */
+  action: optional(oneOf("start", "stop", "restart")),
   /** What else there is to know about a success. */
   note: optional(words),
   /** It failed before anything changed, and works when somebody agrees to this. */
@@ -729,7 +731,9 @@ export function isNewKind(value: unknown): boolean {
   return (
     typeof type === "string" &&
     /^[a-z-]{1,40}$/.test(type) &&
-    !Object.hasOwn(agentMessages, type)
+    !Object.hasOwn(agentMessages, type) &&
+    // What only the den says never comes from an agent.
+    !Object.hasOwn(denMessages, type)
   );
 }
 export function parseAgentMessage(value: unknown): AgentMessage {

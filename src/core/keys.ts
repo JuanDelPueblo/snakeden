@@ -1,9 +1,5 @@
 import type { Database } from "bun:sqlite";
-import {
-  randomInt,
-  randomUUID,
-  timingSafeEqual,
-} from "node:crypto";
+import { randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { Problem } from "./drivers.ts";
 import { hashOf, type KeyAnswer, type KeyRights } from "./key-text.ts";
 import { LoginLimit } from "./login-limit.ts";

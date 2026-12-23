@@ -249,10 +249,11 @@ export interface UpdatesDriver extends Driver {
   readFiles(files: string[]): Promise<FileInGit[]>;
   /**
    * Changes files that belong to no app, all in one commit. `change` gets the text of the file, or nothing
-   * when it isn't there, and may be called again when somebody else was faster.
+   * when it isn't there, and may be called again when somebody else was faster. A file for which it
+   * answers undefined goes away.
    */
   changeFiles(
-    files: { file: string; change: (text: string) => string }[],
+    files: { file: string; change: (text: string) => string | undefined }[],
     message: string,
   ): Promise<void>;
   /**

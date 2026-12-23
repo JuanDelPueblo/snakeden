@@ -69,7 +69,10 @@ export class Sessions {
   /** The `Set-Cookie` values that end a session in one browser. */
   clear(): string[] {
     const shared = this.shared();
-    return [this.empty(cookieName), ...(shared ? [this.empty(sharedName)] : [])];
+    return [
+      this.empty(cookieName),
+      ...(shared ? [this.empty(sharedName)] : []),
+    ];
   }
 
   private empty(name: string): string {

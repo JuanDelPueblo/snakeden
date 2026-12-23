@@ -6,7 +6,9 @@ import { startDen } from "./core/den.ts";
 import type { TopicEvent } from "./core/drivers.ts";
 import { Keys } from "./core/keys.ts";
 import { logError } from "./core/log.ts";
+import { loginSecret } from "./core/login-secret.ts";
 import { type App, serveDen } from "./core/server.ts";
+import { Sessions } from "./core/session.ts";
 import type { Settings } from "./core/settings.ts";
 import type { Systems } from "./drivers/index.ts";
 import { activityApi } from "./features/activity/api.ts";
@@ -18,6 +20,17 @@ import { automationsApi } from "./features/automations/api.ts";
 import { commandLineApi } from "./features/command-line/api.ts";
 import { commandPrograms } from "./features/command-line/programs.ts";
 import { configApi } from "./features/config/api.ts";
+import { homeDenApi } from "./features/home-den/api.ts";
+import { whyClosedAtHome } from "./features/home-den/closed.ts";
+import { homeUrlOf } from "./features/home-den/files.ts";
+import { HomeSide, type HomeTiming } from "./features/home-den/home-side.ts";
+import { keepHomeUpdated } from "./features/home-den/keep-up.ts";
+import { MainSide, type MainTiming } from "./features/home-den/main-side.ts";
+import { isOutsideThere } from "./features/home-den/outside.ts";
+import {
+  type SetUpTiming,
+  defaultTiming as setUpTiming,
+} from "./features/home-den/set-up.ts";
 import { machinesApi } from "./features/machines/api.ts";
 import { notificationsApi } from "./features/notifications/api.ts";
 import { Notifications } from "./features/notifications/notifications.ts";
@@ -33,14 +46,32 @@ export function start(
   connect: (
     database: Database,
     receive: (event: TopicEvent) => void,
+    /** The config repo of the main den, once a home den knows it. */
+    homeRepo: () => string | undefined,
   ) => Systems,
   app: App,
   /** Only tests change these. */
   {
     updates,
+    home: homeTiming = {},
+    isPushService,
     // Next to the program, like the web app. `src` has only the script and no programs.
     programs = join(dirname(Bun.main), "agent"),
-  }: { updates?: Parameters<typeof updateByItself>[2]; programs?: string } = {},
+  }: {
+    updates?: Parameters<typeof updateByItself>[2];
+    programs?: string;
+    /** For both sides of a home den. */
+    home?: {
+      main?: Partial<MainTiming>;
+      home?: Partial<HomeTiming>;
+      setUp?: Partial<SetUpTiming>;
+      keepUp?: Parameters<typeof keepHomeUpdated>[2];
+      isOutsideThere?: () => Promise<boolean>;
+      /** Where it is, in place of the name below that of the main den. */
+      url?: string;
+    };
+    isPushService?: (endpoint: string) => boolean;
+  } = {},
 ): { server: Server<undefined>; stop: () => Promise<void> } {
   const database = openDatabase(settings.dataFolder);
   const backUp = () => {
@@ -58,20 +89,60 @@ export function start(
     database,
     folder: settings.dataFolder,
     url: settings.url,
+    isPushService,
   });
+  const { signal } = stopping;
+  const homeSide =
+    settings.home &&
+    new HomeSide({
+      ...{ ...settings.home, folder: settings.dataFolder },
+      isOutsideThere:
+        homeTiming.isOutsideThere ??
+        (() => isOutsideThere(notifications.push.endpoints())),
+      timing: homeTiming.home,
+    });
   const {
     topics = [],
     care,
     door,
+    repo = settings.github?.repo,
+    homeDen,
     ...systems
-  } = connect(database, (event) => notifications.receive(event));
-  const den = startDen({ ...systems, database }, stopping.signal);
-  notifications.start(den, topics, stopping.signal);
-  care.start(den, stopping.signal);
+  } = connect(
+    database,
+    (event) => notifications.receive(event),
+    () => homeSide?.repo,
+  );
+  const den = startDen({ ...systems, database }, signal);
+  // Everything that a den does by itself is for the main one. Otherwise it would be done twice.
+  notifications.start(den, topics, signal, { isWatching: !homeSide });
+  care.start(den, signal);
+  const secret = settings.home ? undefined : loginSecret(settings);
+  const login = () => homeSide?.login() ?? secret;
+  const keys = new Keys(database, login);
+  const main =
+    homeSide || settings.sample
+      ? undefined
+      : new MainSide({
+          ...{ database, care, den, timing: homeTiming.main },
+          read: () => ({
+            login: secret!,
+            push: notifications.export(),
+            keys: keys.export(),
+            repo,
+            name: den.state.read().profile.name,
+          }),
+        });
+  main?.start(signal);
   resumeChanges(den);
   den.operations.interruptRest();
-  updateByItself(den, stopping.signal, updates);
-  const keys = new Keys(database, settings);
+  const homeOptions = main && {
+    ...{ den, care, main, repo, url: settings.url },
+    homeUrl: homeTiming.url ?? homeUrlOf(settings.url),
+    timing: { ...setUpTiming, ...homeTiming.setUp },
+  };
+  if (!homeSide) updateByItself(den, signal, updates);
+  if (homeOptions) keepHomeUpdated(homeOptions, signal, homeTiming.keepUp);
   const features = [
     appsApi,
     settingsApi,
@@ -87,11 +158,25 @@ export function start(
   const server = serveDen(
     den,
     settings,
-    [...features.map((api) => api(den)), notificationsApi(notifications)],
+    [
+      ...features.map((api) => api(den)),
+      notificationsApi(notifications),
+      homeOptions ? homeDenApi(homeOptions) : {},
+      homeDen?.(den, settings.url) ?? {},
+    ],
     { ...app, ...commandPrograms(programs, settings.url) },
     door,
-    keys,
+    {
+      keys,
+      sessions: new Sessions(settings.url, login, () =>
+        homeSide || main?.get()
+          ? new URL(settings.home?.mainUrl ?? settings.url).hostname
+          : undefined,
+      ),
+      whyClosed: settings.home && whyClosedAtHome(settings.home.mainUrl),
+    },
   );
+  homeSide?.start({ care, keys, notifications, den }, signal);
 
   return {
     server,

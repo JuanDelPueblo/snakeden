@@ -109,8 +109,8 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
       for (const { file, change } of files) {
         const [now] = isOfMachine(file) ? await this.readFiles([file]) : [];
         const next = change(now?.text ?? "");
-        if (isOfMachine(file)) ofMachines.set(file, next);
-        text += next;
+        if (isOfMachine(file)) ofMachines.set(file, next ?? "");
+        text += next ?? "";
       }
       for (const machine of homelab.machines) {
         const { publicKey } = machine.missingKey ?? {};

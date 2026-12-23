@@ -1,6 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { dirname, join } from "node:path";
+import type { Den } from "../core/den.ts";
 import type { Driver, TopicEvent } from "../core/drivers.ts";
+import type { Api } from "../core/http.ts";
 import type { MachineCare } from "../core/machine-care.ts";
 import { MachineList } from "../core/machine-list.ts";
 import type { MachineDoor } from "../core/server.ts";
@@ -20,6 +22,10 @@ export type Systems = {
   door?: MachineDoor;
   /** The topics whose messages arrive through `receive`. */
   topics?: string[];
+  /** The config repo, as "owner/name". */
+  repo?: string;
+  /** The pretend one of the sample system. */
+  homeDen?: (den: Den, url: URL) => Api;
 };
 
 /** The machines to show and the drivers that read them. This is the only place that knows them all. */
@@ -27,6 +33,8 @@ export function connectSystems(
   settings: Settings,
   database: Database,
   receive: (event: TopicEvent) => void,
+  /** The config repo of the main den, for a home den. */
+  homeRepo: () => string | undefined = () => undefined,
 ): Systems {
   if (settings.sample) {
     if (settings.sample !== "empty") {
@@ -37,7 +45,7 @@ export function connectSystems(
     return sampleHomelab(settings.sample, 1, receive);
   }
 
-  const { ntfy, github } = settings;
+  const { ntfy, github, home } = settings;
   const machines = new MachineList();
   return {
     machines,
@@ -48,7 +56,8 @@ export function connectSystems(
       machines,
       // Next to the program, like the web app. `src` has only the script and no programs.
       agentFolder: join(dirname(Bun.main), "agent"),
-      repo: github?.repo,
+      repo: home ? homeRepo : github?.repo,
+      homeKey: home?.key,
       access: {
         ...(github && {
           repo: {

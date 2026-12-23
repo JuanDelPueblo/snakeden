@@ -190,6 +190,7 @@ test("a machine that makes up new alerts all the time rings only so often", () =
       machines: [],
       operations: [],
       automations: [],
+      dens: { role: "main" },
       alerts,
     } as unknown as DenState;
     for (let i = 0; i < looks; i++) watcher.look(state, (now += 5000));

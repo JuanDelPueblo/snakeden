@@ -490,6 +490,11 @@ export class LiveState {
     return isKnown || isSaved ? undefined : changes;
   }
 
+  private isHomeDen({ id }: App): boolean {
+    const { dens } = this.current;
+    return dens.role === "main" && dens.home?.appId === id;
+  }
+
   /**
    * The versions that change a file of this app. What one says about itself doesn't count: it belongs to
    * an app only because of its files, and it can be accepted only if it changes nothing else.
@@ -511,7 +516,9 @@ export class LiveState {
       }
       const problem = owned.some((apps) => apps.size > 1 || !apps.has(app.id))
         ? "It changes more than this app, so it can't be accepted here."
-        : update.problem;
+        : this.isHomeDen(app)
+          ? "The home den gets each version from the main den, once that works."
+          : update.problem;
       if (problem === update.problem) return [update];
       return [{ ...update, problem, waiting: undefined }];
     });

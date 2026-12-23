@@ -159,6 +159,10 @@ setInterval(() => {
     home.datasets.clear();
   }
 }, 20);
+/** Several machines can be on one computer in a test. */
+const readText = async (path: string) =>
+  (path.endsWith("/boot_id") && process.env.BOOT_ID) ||
+  readFileSync(path, "utf8");
 const stopping = new AbortController();
 process.once("SIGTERM", () => stopping.abort());
 await runAgent(
@@ -175,7 +179,7 @@ await runAgent(
       leave: async () => {},
     },
     runner: { start: async () => {}, isRunning: async () => false },
-    reporter: createReporter(updater),
+    reporter: createReporter(updater, { readText }),
     architecture: "x64",
     makeEngine: (machine) => (repo) =>
       createAppEngine({
@@ -211,7 +215,7 @@ await runAgent(
     changed: (address) =>
       writeFileSync(inFolder("connected"), address === undefined ? "" : "yes"),
     timing: {
-      connection: { firstWaitMs: 50, longestWaitMs: 100 },
+      connection: { firstWaitMs: 50, longestWaitMs: 100, refusedMs: 300 },
       apps: { tellMs: 20 },
       ...{ usageMs: 200, disksMs: 50, holdMs: 100 },
     },

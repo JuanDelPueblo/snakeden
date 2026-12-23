@@ -255,17 +255,18 @@ export function settingsFiles(
 
     /** Changes files of one branch in one commit, so that nobody ever sees only a part of it. */
     async changeFiles(
-      files: { file: string; change: (text: string) => string }[],
+      files: { file: string; change: (text: string) => string | undefined }[],
       message: string,
     ): Promise<void> {
       const { branch } = placeOf(files[0]!.file);
       for (let tries = 1; ; tries++) {
         const onto = await client.head(branch);
-        const changed: { path: string; text: string }[] = [];
+        const changed: { path: string; text: string | undefined }[] = [];
         for (const { file, change } of files) {
           const { text, version } = await read(file, true, onto);
           const next = change(text);
           if (next === text && version) continue;
+          if (next === undefined && !version) continue;
           changed.push({ path: placeOf(file).path, text: next });
         }
         if (changed.length === 0) return;

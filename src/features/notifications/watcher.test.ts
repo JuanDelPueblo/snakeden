@@ -55,6 +55,7 @@ beforeEach(() => {
     operations: [],
     notifications: { unread: 0, revision: 0 },
     profile: {},
+    dens: { role: "main" },
   };
   const database = openTestDatabase();
   inbox = new Inbox(database, {

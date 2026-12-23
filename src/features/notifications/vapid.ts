@@ -1,5 +1,5 @@
 import { createECDH } from "node:crypto";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { generateVAPIDKeys } from "web-push";
 
@@ -35,6 +35,16 @@ export function vapidKeys(folder: string): VapidKeys {
     );
   }
   return { publicKey, privateKey };
+}
+
+/** Takes over the pair of the main den, to which the devices are tied. */
+export function saveVapidKeys(folder: string, keys: VapidKeys): void {
+  if (keys.publicKey !== publicKeyOf(keys.privateKey)) {
+    throw new Error("The keys for notifications don't fit together.");
+  }
+  const path = join(folder, "vapid.json");
+  writeFileSync(`${path}.tmp`, `${JSON.stringify(keys)}\n`, { mode: 0o600 });
+  renameSync(`${path}.tmp`, path);
 }
 
 function parse(json: string): Record<string, unknown> {

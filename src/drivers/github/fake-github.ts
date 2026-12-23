@@ -297,8 +297,12 @@ export async function fakeGithub(
       for (const { path, mode, content } of body.tree as {
         path: string;
         mode: string;
-        content: string;
+        content?: string;
       }[]) {
+        if (content === undefined) {
+          await inIndex("update-index", "--force-remove", path);
+          continue;
+        }
         const blob =
           await $`git hash-object -w --stdin < ${Buffer.from(content)}`
             .cwd(folder)

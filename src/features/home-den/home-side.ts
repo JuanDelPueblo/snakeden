@@ -13,6 +13,7 @@ import { hideInLog, logError } from "../../core/log.ts";
 import type { LoginSecret } from "../../core/login-secret.ts";
 import type { MachineCare } from "../../core/machine-care.ts";
 import type { Notifications } from "../notifications/notifications.ts";
+import { homeKey } from "../notifications/watcher.ts";
 import {
   aliveMs,
   alivePath,
@@ -36,9 +37,6 @@ const defaultTiming = {
 export type HomeTiming = typeof defaultTiming;
 
 const fileName = "shared.json";
-/** The same as in the main den, so that a device shows one message for one outage. */
-export const outageKey = "dens";
-
 /**
  * The home den's side: it follows the main den, keeps what that shares on its own disk, and says so when
  * the main den is gone.
@@ -261,9 +259,7 @@ export class HomeSide {
       if (signal.aborted) return;
       try {
         const lasted = Date.now() - this.since;
-        const open = inbox
-          .openProblems()
-          .find(({ key }) => key === outageKey);
+        const open = inbox.openProblems().find(({ key }) => key === homeKey);
         if (!this.isAnswering && !open && lasted >= outageMs) {
           // Without a way out of the home, the main den is likely fine, and says so itself.
           if (!(await this.options.isOutsideThere()) || this.isAnswering) {
@@ -272,7 +268,7 @@ export class HomeSide {
           const name = this.shared?.mainMachine;
           inbox.save(
             {
-              key: outageKey,
+              key: homeKey,
               source: "machines",
               level: "critical",
               title: name ? `${name} is down` : "The main den is down",
@@ -283,7 +279,7 @@ export class HomeSide {
             "loud",
           );
         } else if (this.isAnswering && open && lasted >= steadyMs) {
-          inbox.resolve(outageKey, Date.now(), "loud", {
+          inbox.resolve(homeKey, Date.now(), "loud", {
             title: open.title.replace(/ is down$/, " is back"),
             text: "The main den answers again.",
           });

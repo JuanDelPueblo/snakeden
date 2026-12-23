@@ -144,9 +144,7 @@ export class MainSide {
     const machine = den.state.read().machines.find(({ id }) => id === own);
     return JSON.stringify({
       ...read(),
-      machines: care
-        .trusted()
-        .filter(({ id }) => !saved.without.includes(id)),
+      machines: care.trusted().filter(({ id }) => !saved.without.includes(id)),
       ...(machine && { mainMachine: machine.name }),
     } satisfies SharedWithHome);
   }

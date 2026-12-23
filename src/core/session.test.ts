@@ -10,7 +10,11 @@ const settings = {
   sessionKey: "k".repeat(32),
 };
 const make = (options: typeof settings, shared?: string) =>
-  new Sessions(options.url, () => loginSecret(options), () => shared);
+  new Sessions(
+    options.url,
+    () => loginSecret(options),
+    () => shared,
+  );
 const sessions = make(settings);
 
 const tokenOf = ([setCookie = ""]: string[]) => setCookie.split(";")[0]!;
