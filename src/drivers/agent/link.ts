@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { Problem } from "../../core/drivers.ts";
 import type {
+  AppsState,
+  ConfigAccess,
   DenMessage,
   AgentMessage,
   Job,
+  LogLine,
   Report,
   Request,
 } from "../../agent/protocol.ts";
 import type { Pace } from "./pace.ts";
-import { tidy } from "./report.ts";
+import { tidy, tidyApps } from "./report.ts";
 
 /** One open connection to an agent that has proved who it is. */
 export type Line = {
@@ -43,6 +46,15 @@ type Waiting = {
   settle: (problem?: Problem) => void;
 };
 
+/** Lines that wait for a browser which is slower than the app that writes them. */
+const mostLines = 20_000;
+type LogReader = {
+  tell: (lines: LogLine[]) => void;
+  end: (problem?: Problem) => void;
+};
+
+export type LinkEvent = "report" | "apps" | "lost";
+
 /** An agent that fails over and over makes a new number each time. */
 const mostRuns = 100;
 /** As many as a report can have. */
@@ -55,6 +67,8 @@ const mostJobs = 20;
 export class Link {
   /** The last one, also while the line is lost. Its dates are on the clock of the den. */
   report: Report | undefined;
+  /** What the machine last said about its apps, on the clock of the den. */
+  apps: AppsState | undefined;
   /** Whether there is a line on which a report has arrived. */
   isReady = false;
   /** Aborted when the machine was removed. */
@@ -66,7 +80,13 @@ export class Link {
   private held: Report | undefined;
   private pause: Timer | undefined;
   private readonly waiting = new Map<string, Waiting>();
-  private readonly listeners = new Set<(event: "report" | "lost") => void>();
+  private readonly readers = new Map<string, LogReader>();
+  /** Those who wait for an encrypted file. */
+  private readonly sealed = new Map<
+    string,
+    (answer: { file: string; text: string }) => void
+  >();
+  private readonly listeners = new Set<(event: LinkEvent) => void>();
   /** The processes of the agent that have connected, the last one at the end. */
   private runs: string[] = [];
   /** When the machine was last heard from another process than before, while it counts as copied. */
@@ -77,12 +97,13 @@ export class Link {
     readonly name: string,
     private readonly pace: Pace,
     signal: AbortSignal,
+    private readonly access: ConfigAccess = {},
   ) {
     this.gone = this.ending.signal;
     signal.addEventListener("abort", () => this.stop(), { once: true });
   }
 
-  listen(listener: (event: "report" | "lost") => void): () => void {
+  listen(listener: (event: LinkEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
@@ -107,7 +128,9 @@ export class Link {
     if (before) this.detach(before);
     before?.close();
     this.line = line;
-    if (run) this.hearRun(run);
+    if (!run) return;
+    this.hearRun(run);
+    line.send({ type: "config-access", ...this.access });
   }
 
   detach(line: Line): void {
@@ -118,6 +141,10 @@ export class Link {
     if (!this.isReady) return;
     this.isReady = false;
     for (const one of this.waiting.values()) this.waitForLine(one);
+    for (const { end } of [...this.readers.values()]) {
+      const problem = `The connection to ${this.name} was lost. Load the logs again.`;
+      end(new Problem(problem, 503));
+    }
     this.tell("lost");
   }
 
@@ -135,6 +162,22 @@ export class Link {
         this.take(line, this.held);
       }
       this.hearJob(job);
+      return;
+    }
+    if (message.type === "apps") {
+      this.apps = tidyApps(message.apps);
+      this.tell("apps");
+      return;
+    }
+    if (message.type === "log" || message.type === "log-end") {
+      const reader = this.readers.get(message.id);
+      if (message.type === "log") reader?.tell(message.lines);
+      else
+        reader?.end(message.problem ? new Problem(message.problem) : undefined);
+      return;
+    }
+    if (message.type === "sealed") {
+      this.sealed.get(message.id)?.(message);
       return;
     }
     const { report } = message;
@@ -158,6 +201,71 @@ export class Link {
     const followed = this.follow(id, options, line);
     line.send({ type: "request", id, after: line.received(), request });
     return followed;
+  }
+
+  /** The last lines of an app, and then each new one until `signal` aborts. */
+  async *followLogs(
+    app: string,
+    lines: number,
+    signal: AbortSignal,
+  ): AsyncGenerator<LogLine[]> {
+    const { line } = this;
+    if (!line || !this.isReady) throw this.silent();
+    const id = randomUUID();
+    let waiting: LogLine[] = [];
+    let isOver = false;
+    let problem: Problem | undefined;
+    let changed = Promise.withResolvers<void>();
+    const end = (why?: Problem) => {
+      isOver = true;
+      problem = why;
+      changed.resolve();
+    };
+    this.readers.set(id, {
+      tell(more) {
+        waiting = [...waiting, ...more].slice(-mostLines);
+        changed.resolve();
+      },
+      end,
+    });
+    const leave = () => end();
+    signal.addEventListener("abort", leave, { once: true });
+    try {
+      const after = line.received();
+      const request = { kind: "follow-logs" as const, app, lines };
+      line.send({ type: "request", id, after, request });
+      while (!signal.aborted) {
+        const batch = waiting;
+        waiting = [];
+        if (batch.length > 0) yield batch;
+        if (waiting.length > 0) continue;
+        if (problem) throw problem;
+        if (isOver) return;
+        await changed.promise;
+        changed = Promise.withResolvers();
+      }
+    } finally {
+      signal.removeEventListener("abort", leave);
+      this.readers.delete(id);
+      if (this.line === line) line.send({ type: "stop-logs", id });
+    }
+  }
+
+  /** The machine puts secrets into a file, because only it can open the ones that are there. */
+  async seal(
+    request: Extract<Request, { kind: "seal-secrets" }>,
+    options: Follow,
+  ): Promise<{ file: string; text: string }> {
+    const id = randomUUID();
+    let answer: { file: string; text: string } | undefined;
+    this.sealed.set(id, (given) => (answer = given));
+    try {
+      await this.request(request, options, id).done;
+    } finally {
+      this.sealed.delete(id);
+    }
+    if (!answer) throw new Problem(options.late, 502);
+    return answer;
   }
 
   /** Waits for the end of a request. Without a line, another den has sent it. */
@@ -203,6 +311,7 @@ export class Link {
     line?.close();
     const gone = new Problem(`${this.name} was removed.`, 404);
     for (const one of [...this.waiting.values()]) one.settle(gone);
+    for (const { end } of [...this.readers.values()]) end(gone);
   }
 
   private stop(): void {
@@ -216,7 +325,7 @@ export class Link {
     this.isReady = false;
   }
 
-  private tell(event: "report" | "lost"): void {
+  private tell(event: LinkEvent): void {
     for (const listener of this.listeners) listener(event);
   }
 
@@ -258,6 +367,10 @@ export class Link {
   }
 
   private hearJob({ id, status, step, problem }: Job): void {
+    if (status === "failed") {
+      const why = problem ?? `${this.name} can't do that.`;
+      this.readers.get(id)?.end(new Problem(why));
+    }
     const waiting = this.waiting.get(id);
     if (!waiting) return;
     waiting.known = true;

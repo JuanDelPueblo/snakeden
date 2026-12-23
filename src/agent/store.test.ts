@@ -113,6 +113,6 @@ test("a job begins only once, and long texts are cut to what the den accepts", (
     status: "failed",
     problem: "x".repeat(2000),
   });
-  expect(job.problem).toHaveLength(500);
+  expect(job.problem).toHaveLength(1500);
   expect(() => jobs.read("../state")).toThrow();
 });

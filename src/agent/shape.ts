@@ -23,6 +23,25 @@ export const text =
         value.replace(/[\p{Cc}\p{Cf}]/gu, "")
       : fail(`a text of ${longest} characters or fewer`);
 
+/** Text in several lines, such as a diff. */
+export const lines =
+  (longest: number): Shape<string> =>
+  (value) =>
+    typeof value === "string" && value.length <= longest && value.isWellFormed()
+      ? value.replace(/(?![\n\t])[\p{Cc}\p{Cf}]/gu, "")
+      : fail(`a text of ${longest} characters or fewer`);
+
+/** Taken exactly as it is, because nobody may change a secret without a word. */
+export const exactly =
+  (longest: number): Shape<string> =>
+  (value) =>
+    typeof value === "string" &&
+    value.length <= longest &&
+    value.isWellFormed() &&
+    !value.includes("\0")
+      ? value
+      : fail(`a text of ${longest} characters or fewer`);
+
 export const number =
   (low = 0, high = Number.MAX_SAFE_INTEGER): Shape<number> =>
   (value) =>

@@ -1,0 +1,77 @@
+import type { AppReport } from "./apps/types.ts";
+import type { AppsState } from "./protocol.ts";
+
+/** An automation that couldn't start for this long, for example during a long update, is left out. */
+const longestWaitMs = 60 * 60_000;
+
+type Scheduled = Pick<AppReport, "id" | "about" | "deployed" | "stopped">;
+
+/** Runs the automations whose time has come, by the clock of the machine. */
+export class Schedules {
+  /** Everything until here was looked at. */
+  private lookedAt: number;
+  private readonly due = new Map<
+    string,
+    { app: string; job: string; since: number }
+  >();
+  private isBusy = false;
+
+  constructor(
+    private readonly start: (app: string, job: string) => Promise<boolean>,
+    private readonly now: () => number = Date.now,
+  ) {
+    this.lookedAt = now();
+  }
+
+  async run(apps: Scheduled[]): Promise<void> {
+    if (this.isBusy) return;
+    this.isBusy = true;
+    try {
+      const now = this.now();
+      // The clock was corrected, or the machine has slept. What was missed long ago stays missed.
+      const from = Math.min(now, Math.max(this.lookedAt, now - longestWaitMs));
+      this.lookedAt = now;
+      const known = new Set<string>();
+      for (const { app, job, schedule } of schedulesOf(apps)) {
+        const key = `${app} ${job}`;
+        known.add(key);
+        const next = nextTime(schedule, from);
+        if (next !== undefined && next <= now) {
+          this.due.set(key, { app, job, since: now });
+        }
+      }
+      for (const [key, { app, job, since }] of this.due) {
+        const isOver = !known.has(key) || now - since > longestWaitMs;
+        if (isOver || (await this.start(app, job))) this.due.delete(key);
+      }
+    } finally {
+      this.isBusy = false;
+    }
+  }
+
+  next(apps: Scheduled[]): AppsState["nextRuns"] {
+    return schedulesOf(apps).flatMap(({ app, job, schedule }) => {
+      const at = nextTime(schedule, this.now());
+      return at === undefined
+        ? []
+        : [{ app, job, at: new Date(at).toISOString() }];
+    });
+  }
+}
+
+const schedulesOf = (apps: Scheduled[]) =>
+  apps
+    .filter(({ deployed, stopped }) => deployed && !stopped)
+    .flatMap(({ id: app, about }) =>
+      about.jobs.flatMap(({ service: job, schedule }) =>
+        schedule ? [{ app, job, schedule }] : [],
+      ),
+    );
+
+function nextTime(schedule: string, after: number): number | undefined {
+  try {
+    return Bun.cron.parse(schedule, new Date(after))?.getTime();
+  } catch {
+    return undefined;
+  }
+}

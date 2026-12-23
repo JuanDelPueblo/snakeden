@@ -9,6 +9,7 @@ import {
   statSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import type { Access } from "./access.ts";
 import { sleep } from "./connection.ts";
 import {
   programBefore,
@@ -27,7 +28,8 @@ const unitFolder = "/etc/systemd/system";
 /** Part of SnakeDen's system. It does nothing until the program is there. */
 const service = "snakeden-agent.service";
 const trialService = "snakeden-agent-trial.service";
-const statusPath = "/run/snakeden/status.json";
+export const runtimeFolder = "/run/snakeden";
+const statusPath = join(runtimeFolder, "status.json");
 /** The service ends with it when starting it again can't help. */
 export const cannotRun = 78;
 
@@ -127,7 +129,7 @@ export async function installService(): Promise<void> {
 }
 
 /** Ends the service, and deletes the program and the keys. Goes on when a part fails, and says whether all went well. */
-export async function leave(store: Store): Promise<boolean> {
+export async function leave(store: Store, access: Access): Promise<boolean> {
   let complete = true;
   const attempt = async (what: string, action: () => unknown) => {
     try {
@@ -144,6 +146,7 @@ export async function leave(store: Store): Promise<boolean> {
     const folder = dirname(programPath);
     for (const name of readdirSync(folder)) rmSync(join(folder, name));
   });
+  await attempt("delete the passwords", () => access.forget());
   await attempt("delete the keys", () => store.forget());
   return complete;
 }

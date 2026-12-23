@@ -1,0 +1,118 @@
+import { parseArgs, type ParseArgsConfig } from "node:util";
+import { Usage } from "../join.ts";
+import {
+  changeApp,
+  checkGit,
+  type Options,
+  runAppJob,
+  showApps,
+  showJobs,
+  showLogs,
+  undoApp,
+  updateApp,
+} from "./apps.ts";
+
+type Flags = NonNullable<ParseArgsConfig["options"]>;
+type Values = Record<string, string | boolean | undefined>;
+type Command = {
+  /** What follows the name. One in brackets can be left out. */
+  takes: string[];
+  flags?: Flags;
+  run(options: Options, names: string[], flags: Values): Promise<number>;
+};
+
+/** The commands about apps, which the service answers. */
+const commands: Record<string, Command> = {
+  apps: { takes: [], run: showApps },
+  start: {
+    takes: ["app"],
+    run: (options, [app = ""]) => changeApp(options, "start", app),
+  },
+  stop: {
+    takes: ["app"],
+    run: (options, [app = ""]) => changeApp(options, "stop", app),
+  },
+  restart: {
+    takes: ["app"],
+    run: (options, [app = ""]) => changeApp(options, "restart", app),
+  },
+  update: {
+    takes: ["app"],
+    run: (options, [app = ""]) => updateApp(options, app),
+  },
+  undo: {
+    takes: ["app", "[id]"],
+    run: (options, [app = "", id]) => undoApp(options, app, id),
+  },
+  jobs: { takes: [], run: showJobs },
+  run: {
+    takes: ["app", "job"],
+    run: (options, [app = "", job = ""]) => runAppJob(options, app, job),
+  },
+  check: { takes: [], run: checkGit },
+  logs: {
+    takes: ["app", "[service]"],
+    flags: {
+      follow: { type: "boolean", short: "f" },
+      lines: { type: "string", short: "n" },
+      failed: { type: "boolean" },
+      job: { type: "string" },
+    },
+    run(options, [app = "", service], { follow, lines = "200", failed, job }) {
+      const count = Number(lines);
+      if (!Number.isInteger(count) || count < 1 || count > 5000) {
+        throw new Usage("-n takes a number from 1 to 5000.");
+      }
+      if ([follow, failed, job].filter(Boolean).length > 1) {
+        throw new Usage("Use only one of -f, --failed and --job.");
+      }
+      return showLogs(options, app, {
+        lines: String(count),
+        ...(service && { service }),
+        ...(follow && { follow: "1" }),
+        ...(failed && { failed: "1" }),
+        ...(typeof job === "string" && { job }),
+      });
+    },
+  },
+};
+
+export const isAppCommand = (name: string) => Object.hasOwn(commands, name);
+
+/** Answers with the exit code, and throws `Usage` for a wrong command. */
+export async function runAppCommand(
+  name: string,
+  values: string[],
+  options: Omit<Options, "json">,
+): Promise<number> {
+  const { takes, flags = {}, run } = commands[name]!;
+  const { names, given } = readCommand(name, values, takes, flags);
+  return await run({ ...options, json: given.json === true }, names, given);
+}
+
+/** Takes what follows a command apart. Every command knows `--json`. */
+export function readCommand(
+  name: string,
+  values: string[],
+  takes: string[],
+  flags: Flags = {},
+): { names: string[]; given: Values } {
+  const usage = `Usage: snakeden ${[name, ...takes.map((one) => (one.startsWith("[") ? one : `<${one}>`))].join(" ")}`;
+  let parsed: { values: Values; positionals: string[] };
+  try {
+    parsed = parseArgs({
+      args: values,
+      options: { ...flags, json: { type: "boolean" } },
+      allowPositionals: true,
+    }) as typeof parsed;
+  } catch (error) {
+    const [problem = ""] = (error as Error).message.split(". ");
+    throw new Usage(`${problem.replace(/\.$/, "")}.\n${usage}`);
+  }
+  const { positionals: names, values: given } = parsed;
+  const least = takes.filter((one) => !one.startsWith("[")).length;
+  if (names.length < least || names.length > takes.length) {
+    throw new Usage(usage);
+  }
+  return { names, given };
+}

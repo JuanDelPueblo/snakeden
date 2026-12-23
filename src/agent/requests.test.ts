@@ -17,12 +17,17 @@ let jobs: JobStore;
 let done: string[];
 let updater: SystemUpdater;
 let machine: Machine;
+let held: string[];
+/** Apps whose change waits for the test. */
+let changing: Record<string, PromiseWithResolvers<void>>;
 const stops: (() => Promise<void>)[] = [];
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "agent-jobs-"));
   jobs = new JobStore(folder);
   done = [];
+  held = [];
+  changing = {};
   updater = {
     findUpdates: async () => ({}),
     async install(seen, step) {
@@ -41,6 +46,25 @@ beforeEach(() => {
     restart: async () => void done.push("restart"),
     replaceProgram: async () => void done.push("replace"),
     leave: async () => void done.push("leave"),
+    tellSealed: (id, text) => void done.push(`sealed ${id} ${text}`),
+    apps: {
+      check: async () => void done.push("check"),
+      change: async (request, step) => {
+        step(`Changing ${request.app}`);
+        done.push(`change ${request.app}`);
+        await changing[request.app]?.promise;
+        return `${request.app} is new`;
+      },
+      hold: async () => {
+        held.push("hold");
+        return () => void held.push("let go");
+      },
+      seal: async ({ values }) => `${values[0]!.name}=ENC[]`,
+      endingOf: async ({ app }) =>
+        app === "wiki"
+          ? { status: "succeeded", note: "It went well." }
+          : { status: "failed", problem: "The version before runs again." },
+    },
   };
 });
 afterEach(async () => {
@@ -65,6 +89,7 @@ function service(
     finished: finished && (() => finished(told)),
     timing: { farewellMs: 30, watchMs: 2, lostMs: 40, reportMs: 100 },
   });
+  void requests.settle();
   const stopping = new AbortController();
   const watching = requests.watch(stopping.signal);
   const stop = async () => {
@@ -147,6 +172,7 @@ test("changes one thing at a time, and still reports meanwhile", async () => {
   expect(last("look")?.status).toBe("succeeded");
   await runJob("one", { jobs, machine });
   await requests.receive("three", { kind: "restart", bootId }, fresh);
+  await until(() => done.length === 3);
   expect(done).toEqual(["report false", "install next", "restart"]);
 });
 
@@ -173,6 +199,7 @@ test("tells the den before it restarts, and only restarts the start that was see
   await requests.receive("two", update, fresh);
   expect(last("two")?.status).toBe("failed");
   await ending;
+  await until(() => done.length > 0);
   expect(done).toEqual(["restart"]);
 
   const other = service();
@@ -224,4 +251,80 @@ test("passes on why it failed, but no details of a surprise", async () => {
   await runJob("two", { jobs, machine });
   expect(jobs.read("two")?.problem).toContain("unexpected");
   error.mockRestore();
+});
+
+const change = (app: string): Request & { kind: "app-action" } => ({
+  ...{ kind: "app-action", app, action: "restart" },
+});
+
+test("several apps change at the same time, but each only once", async () => {
+  const { requests, last, told } = service();
+  for (const app of ["a", "b", "c", "d", "e"]) {
+    changing[app] = Promise.withResolvers();
+    await requests.receive(app, change(app), fresh);
+  }
+  await until(() => last("e")?.step === "Waiting until other apps are done");
+  expect(done).toEqual(["change a", "change b", "change c", "change d"]);
+  expect(await requests.receive("again", change("a"), fresh)).toBe(false);
+  expect(last("again")?.problem).toStartWith("This app is still busy");
+  expect(await requests.receive("system", update, fresh)).toBe(false);
+  expect(last("system")?.problem).toStartWith("Apps are being changed");
+
+  changing.b!.resolve();
+  await until(() => done.includes("change e"));
+  await until(() => last("b")?.status === "succeeded");
+  expect(last("b")).toMatchObject({ app: "b", note: "b is new" });
+  for (const app of ["a", "c", "d", "e"]) changing[app]!.resolve();
+  await until(() => last("e")?.status === "succeeded");
+  expect(told.filter(({ id }) => id === "again")).toHaveLength(1);
+});
+
+test("no app changes while the machine does, also after a restart of the service", async () => {
+  const first = service();
+  await first.requests.receive("one", update, fresh);
+  await until(() => first.running.has("one"));
+  await first.requests.receive("two", change("wiki"), fresh);
+  expect(first.last("two")?.problem).toStartWith("This machine is still busy");
+  expect(held).toEqual(["hold"]);
+  await first.stop();
+
+  const second = service(first.running);
+  await until(() => held.length === 2);
+  expect(held).toEqual(["hold", "hold"]);
+  await runJob("one", { jobs, machine });
+  second.running.delete("one");
+  await until(() => held.includes("let go"));
+  await second.requests.receive("three", change("wiki"), fresh);
+  await until(() => second.last("three")?.status === "succeeded");
+});
+
+test("tells how a change of an app ended that a restart has interrupted", async () => {
+  jobs.add("one", change("wiki"), true);
+  jobs.add("two", change("photos"), true);
+  const { last, requests } = service();
+  await until(() => last("two")?.status === "failed");
+  expect(last("one")).toMatchObject({
+    status: "succeeded",
+    note: "It went well.",
+  });
+  expect(last("two")?.problem).toBe("The version before runs again.");
+  expect(done).toEqual([]);
+  expect(requests.list().map(({ status }) => status)).toEqual([
+    "succeeded",
+    "failed",
+  ]);
+});
+
+test("a secret is in no record", async () => {
+  const { requests, told } = service();
+  const seal: Request = {
+    ...{ kind: "seal-secrets", app: "wiki", commit: "a".repeat(40) },
+    values: [{ name: "PASSWORD", value: "hunter2 hunter2" }],
+  };
+  await requests.receive("one", seal, fresh);
+  expect(done).toEqual(["sealed one PASSWORD=ENC[]"]);
+  expect(told.at(-1)?.status).toBe("succeeded");
+  expect(JSON.stringify([told, requests.list(), jobs.list()])).not.toContain(
+    "hunter2",
+  );
 });

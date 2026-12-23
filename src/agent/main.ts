@@ -1,13 +1,27 @@
 import { readFileSync } from "node:fs";
+import { Access } from "./access.ts";
+import {
+  type AgeKey,
+  ageKeyOf,
+  keyFileIn,
+  newAgeKey,
+  readAgeKey,
+  saveAgeKey,
+} from "./age-key.ts";
+import { runAgent } from "./agent-process.ts";
+import { createAppEngine } from "./apps/engine.ts";
 import { bootcUpdater } from "./bootc.ts";
-import { Connection, denAddress } from "./connection.ts";
+import { countStates } from "./command/apps.ts";
+import { Client } from "./command/client.ts";
+import { runCompose } from "./command/compose.ts";
+import { isAppCommand, readCommand, runAppCommand } from "./command/index.ts";
+import { denAddress } from "./connection.ts";
 import { join, Usage } from "./join.ts";
 import {
   type Architecture,
   architectures,
-  type DiskReport,
   agentVersion,
-  parseReport,
+  isRepoAddress,
 } from "./protocol.ts";
 import { releaseKey } from "./release-key.ts";
 import {
@@ -17,7 +31,8 @@ import {
   wentBack,
 } from "./release.ts";
 import { createReporter } from "./report.ts";
-import { type Machine, Requests, runJob } from "./requests.ts";
+import { type Machine, runJob } from "./requests.ts";
+import { run } from "./run.ts";
 import {
   cannotRun,
   installService,
@@ -27,6 +42,7 @@ import {
   restartMachine,
   restartService,
   runsSnakeDen,
+  runtimeFolder,
   runTrial,
   serviceIsRunning,
   stopService,
@@ -34,20 +50,49 @@ import {
   waitForConnection,
   writeStatus,
 } from "./service.ts";
-import { addressesOf, JobStore, Store } from "./store.ts";
+import { askOnTerminal } from "./terminal.ts";
+import { readApp } from "./read-app.ts";
+import { addressesOf, dataFolder, JobStore, Store } from "./store.ts";
 import { AgentProblem } from "./system.ts";
 
-// Exit codes: 1 when it failed, 2 for a wrong command.
+// Exit codes: 1 when it failed, 2 for a wrong command. `compose` ends with that of Docker Compose.
 const usage = `Usage: snakeden <command>
 
-  join <address> <key>  Join a den, with the key from "Add machine"
-  status                Show whether this machine is connected
-  address <address>     Use another address of the same den
-  leave                 Leave the den and remove this program
-  version               Show the version of this program`;
+Apps
+  apps                       List the apps of this machine
+  start <app>                Start an app
+  stop <app>                 Stop an app. It stays stopped after a restart
+  restart <app>              Restart an app
+  update <app>               Install what Git has for an app
+  check                      Show what Git has that isn't installed
+  undo <app> [id]            Go back to an earlier state, or list them
+  logs <app> [service]       Show logs. -f follows them, -n sets how many lines
+                             --failed: of the last update that failed
+                             --job <job>: of the last run of a job
+  jobs                       List the automations
+  run <app> <job>            Run an automation now
+  compose <app> <command>    Use Docker Compose with the files of an app
+
+Machine
+  status                     Show how this machine is
+  join <address> <key>       Join a den, with the key from "Add machine"
+                             --key: give this machine its old key for secrets
+  address <address>          Use another address of the same den
+  repo [address]             Show the config repo, or use another one
+  key                        Show the public key for secrets
+  leave                      Leave the den and remove this program
+  version                    Show the version of this program
+
+--json gives an answer for programs.`;
 
 const store = new Store();
 const jobs = new JobStore();
+const access = new Access(dataFolder);
+const client = new Client(runtimeFolder);
+const terminal = {
+  out: (text: string) => void process.stdout.write(`${text}\n`),
+  error: (text: string) => void process.stderr.write(`${text}\n`),
+};
 const architecture = architectures.find((one) => one === process.arch) as
   Architecture | undefined;
 
@@ -62,13 +107,16 @@ const machine: Machine = {
   updater,
   report: onlyInService,
   testDisk: onlyInService,
+  tellSealed: onlyInService,
+  apps: {
+    ...{ check: onlyInService, change: onlyInService, hold: onlyInService },
+    ...{ seal: onlyInService, endingOf: onlyInService },
+  },
   restart: restartMachine,
   async replaceProgram(program, step) {
-    const state = store.read();
-    if (!state) throw new AgentProblem("This machine hasn't joined a den.");
     const options = {
       path: programPath,
-      addresses: addressesOf(state),
+      addresses: addressesOf(requireJoined()),
       releaseKey,
       version: agentVersion,
       architecture: architecture!,
@@ -77,9 +125,17 @@ const machine: Machine = {
     await updateProgram(program, options, step);
   },
   async leave() {
-    if (!(await leave(store))) throw new Error("Something is still here.");
+    if (!(await leave(store, access))) {
+      throw new Error("Something is still here.");
+    }
   },
 };
+
+function requireJoined() {
+  const state = store.read();
+  if (!state) throw new AgentProblem("This machine hasn't joined a den.");
+  return state;
+}
 
 async function runService(): Promise<number> {
   const stopping = new AbortController();
@@ -90,59 +146,29 @@ async function runService(): Promise<number> {
   process.on("unhandledRejection", (error) =>
     console.error("An error was not handled:", error),
   );
-
-  /** What the den may name. Only the ids that come from here go on to the disks. */
-  let disks = new Map<string, DiskReport>();
-  /** One for all reports, because it remembers what the disks said. */
-  const reporter = createReporter(updater);
-  const connection = new Connection({
-    store,
-    async readReport(findUpdates) {
-      const found = await reporter.read({ findUpdates });
-      disks = new Map(found.disks.map((disk) => [disk.id, disk]));
-      return parseReport({
-        ...found,
-        agentVersion,
-        architecture,
-        jobs: requests.list(),
-      });
-    },
-    receive: (id, request, arrival) =>
-      void requests.receive(id, request, arrival),
-    changed(address) {
-      try {
-        const connected = address !== undefined;
-        writeStatus({ version: agentVersion, connected, address });
-      } catch (error) {
-        console.error("Couldn't write down the state of the line:", error);
-      }
-    },
-  });
-  const requests = new Requests({
-    jobs,
-    runner: jobRunner,
-    machine: {
-      ...machine,
-      report: (findUpdates) => connection.sendReport(findUpdates),
-      async testDisk(id, length) {
-        const disk = disks.get(id);
-        if (!disk) {
-          throw new AgentProblem("This disk isn't in the machine anymore.");
-        }
-        await reporter.startDiskTest(disk.id, length);
-      },
-    },
-    tell: (job) => connection.sendJob(job),
-    finished: () =>
-      connection
-        .sendReport(false)
-        .catch((error) => console.error("Couldn't report:", error)),
-  });
-
   try {
-    const watching = requests.watch(stopping.signal);
-    await connection.keep(stopping.signal);
-    await watching;
+    await runAgent(
+      {
+        ...{ store, jobs, access, machine, run, runner: jobRunner },
+        ...{ architecture: architecture!, folder: dataFolder, runtimeFolder },
+        reporter: createReporter(updater),
+        ageKey: () => readAgeKey(dataFolder),
+        makeEngine: (machine) => (repo) =>
+          createAppEngine({
+            ...{ machine, repo, readApp, root: dataFolder },
+            keyFile: keyFileIn(dataFolder),
+          }),
+        changed(address) {
+          try {
+            const connected = address !== undefined;
+            writeStatus({ version: agentVersion, connected, address });
+          } catch (error) {
+            console.error("Couldn't write down the state of the line:", error);
+          }
+        },
+      },
+      stopping.signal,
+    );
     return 0;
   } catch (error) {
     if (!(error instanceof AgentProblem)) throw error;
@@ -166,13 +192,27 @@ async function finishUpdate(version: number): Promise<number> {
   return 0;
 }
 
-function joinHere(address: string, secret: string): Promise<number> {
+async function joinHere(
+  address: string,
+  secret: string,
+  asksForKey: boolean,
+): Promise<number> {
   if (!runsSnakeDen()) {
     throw new AgentProblem(
       "This machine doesn't run SnakeDen's system. Install that first.",
     );
   }
-  return join(address, secret, {
+  const given = asksForKey ? await askForKey() : undefined;
+  const code = await join(address, secret, {
+    // The service needs it from its first moment on.
+    beforeStart() {
+      if (given) saveAgeKey(dataFolder, given);
+      else if (!readAgeKey(dataFolder)) {
+        const key = newAgeKey();
+        saveAgeKey(dataFolder, key);
+        showKey(key);
+      }
+    },
     store,
     service: {
       stop: stopService,
@@ -181,6 +221,64 @@ function joinHere(address: string, secret: string): Promise<number> {
       isConnected: async () => (await waitForConnection(30_000)) !== undefined,
     },
   });
+  return code;
+}
+
+/** The key that this machine had before it was installed anew. */
+async function askForKey(): Promise<AgeKey> {
+  for (;;) {
+    const text = await askOnTerminal(
+      "The key for secrets that you saved, which starts with AGE-SECRET-KEY-1 (what you type stays invisible):",
+    );
+    const key = ageKeyOf(text);
+    if (key) return key;
+    console.log("That isn't a whole key.");
+  }
+}
+
+function showKey({ publicKey, privateKey }: AgeKey): void {
+  console.log(`
+This key opens the secrets of this machine in the config repo:
+
+  ${privateKey}
+
+Save it in your password manager now, because it isn't shown again. You need it
+when you install this machine anew.
+
+Its public key encrypts the secrets. Put it into .sops.yaml for this machine:
+
+  ${publicKey}
+`);
+}
+
+function showPublicKey(json: boolean): number {
+  const publicKey = readAgeKey(dataFolder)?.publicKey;
+  if (!publicKey) {
+    throw new AgentProblem("This machine has no key for secrets yet.");
+  }
+  terminal.out(json ? JSON.stringify({ publicKey }) : publicKey);
+  return 0;
+}
+
+async function chooseRepo(address: string | undefined, json: boolean) {
+  requireJoined();
+  if (address === undefined) {
+    const url = access.repo()?.url;
+    if (!url && !json) throw new AgentProblem("It isn't known yet.");
+    terminal.out(json ? JSON.stringify({ url }) : url!);
+    return 0;
+  }
+  if (!isRepoAddress(address)) {
+    throw new Usage(
+      "Write the address like https://github.com/owner/name.git, without a password in it.",
+    );
+  }
+  access.chooseRepo(address);
+  await restartService();
+  terminal.out(
+    "Saved. SnakeDen uses it as soon as the settings of the den name the same one.",
+  );
+  return 0;
 }
 
 async function changeAddress(address: string): Promise<number> {
@@ -190,8 +288,7 @@ async function changeAddress(address: string): Promise<number> {
       "The address must start with https:// and have nothing after the name.",
     );
   }
-  const state = store.read();
-  if (!state) throw new AgentProblem("This machine hasn't joined a den.");
+  const state = requireJoined();
   const before = state.addresses.find((one) => one !== given);
   store.save({
     ...state,
@@ -210,45 +307,70 @@ async function changeAddress(address: string): Promise<number> {
   return 1;
 }
 
-async function showStatus(): Promise<number> {
+async function showStatus(json: boolean): Promise<number> {
   const state = store.read();
   if (!state) {
-    console.log("This machine hasn't joined a den.");
+    if (json) terminal.out(JSON.stringify({ joined: false }));
+    else terminal.out("This machine hasn't joined a den.");
     return 1;
   }
   const status = (await serviceIsRunning()) ? readStatus() : undefined;
-  console.log(`Machine: ${state.machineId}`);
-  console.log(`Den: ${addressesOf(state).join(", ")}`);
-  console.log(`Version: ${status?.version ?? agentVersion}`);
-  console.log(
-    status?.connected
-      ? `Connected to ${status.address}`
-      : 'Not connected. See "journalctl -u snakeden-agent".',
-  );
-  for (const job of jobs.list()) {
-    if (job.status === "running") {
-      console.log(`Running: ${job.kind}${job.step ? `, ${job.step}` : ""}`);
-    }
+  const connected = status?.connected ?? false;
+  // The service can be too old, or in trouble. The rest is still true then.
+  const local = await client.state().catch(() => undefined);
+  const running = jobs.list().filter((job) => job.status === "running");
+  const version = status?.version ?? agentVersion;
+  if (json) {
+    terminal.out(
+      JSON.stringify({
+        ...{ joined: true, machine: state.machineId, version, connected },
+        ...{ den: addressesOf(state), running, apps: local?.apps },
+      }),
+    );
+    return connected ? 0 : 1;
   }
-  return status?.connected ? 0 : 1;
+  const facts = [
+    ["Machine", state.machineId],
+    ["Den", addressesOf(state).join(", ")],
+    [
+      "Connection",
+      connected
+        ? `Connected to ${status!.address}`
+        : 'Not connected. See "journalctl -u snakeden-agent"',
+    ],
+    ["Version", `${version}`],
+    ...(local ? [["Apps", countStates(local.apps)]] : []),
+    ...(local?.apps.problem ? [["Problem", local.apps.problem]] : []),
+    ...running.map(({ kind, app, step }) => [
+      "Running",
+      [kind, app, step].filter(Boolean).join(", "),
+    ]),
+  ];
+  for (const [name, value] of facts) {
+    terminal.out(`${name!.padEnd(12)}${value}`);
+  }
+  return connected ? 0 : 1;
 }
 
 async function main([command = "", ...values]: string[]): Promise<number> {
-  const [first = "", second = ""] = values;
-  const expected: Record<string, number> = {
-    agent: 0,
-    join: 2,
-    job: 1,
-    trial: 1,
-    address: 1,
-    leave: 0,
-    status: 0,
-    version: 0,
+  if (["help", "--help", "-h"].includes(command)) {
+    terminal.out(usage);
+    return 0;
+  }
+  const expected: Record<string, string[]> = {
+    agent: [],
+    join: ["address", "key"],
+    job: ["id"],
+    trial: ["version"],
+    address: ["address"],
+    repo: ["[address]"],
+    key: [],
+    leave: [],
+    status: [],
+    version: [],
   };
-  if (
-    !Object.hasOwn(expected, command) ||
-    values.length !== expected[command]
-  ) {
+  const isKnown = Object.hasOwn(expected, command);
+  if (!isKnown && !isAppCommand(command) && command !== "compose") {
     throw new Usage(usage);
   }
   if (!architecture) {
@@ -259,24 +381,41 @@ async function main([command = "", ...values]: string[]): Promise<number> {
     return 0;
   }
   if (process.getuid?.() !== 0) {
-    throw new AgentProblem(`Run this as root: sudo snakeden ${command}`);
+    throw new AgentProblem(
+      `Run this as root: sudo snakeden ${[command, ...values].join(" ")}`,
+    );
   }
+  if (command === "compose") return await compose(values);
+  if (!isKnown) {
+    return await runAppCommand(command, values, { client, terminal });
+  }
+  const flags: Record<string, { type: "boolean" }> =
+    command === "join" ? { key: { type: "boolean" } } : {};
+  const { names, given } = readCommand(
+    ...([command, values, expected[command]!, flags] as const),
+  );
+  const [first = "", second = ""] = names;
+  const json = given.json === true;
   switch (command) {
     case "agent":
       return await runService();
     case "join":
-      return await joinHere(first, second);
+      return await joinHere(first, second, given.key === true);
     case "job":
       return (await runJob(first, { jobs, machine })) ? 0 : 1;
     case "trial":
       return await finishUpdate(Number(first));
     case "address":
       return await changeAddress(first);
+    case "repo":
+      return await chooseRepo(names[0], json);
+    case "key":
+      return showPublicKey(json);
     case "status":
-      return await showStatus();
+      return await showStatus(json);
     default: {
       // When this fails, everything stays, so that the same command can be run again.
-      const complete = await leave(store);
+      const complete = await leave(store, access);
       console.log(
         complete
           ? "This machine has left the den. If it's still in SnakeDen, remove it there as well."
@@ -285,6 +424,18 @@ async function main([command = "", ...values]: string[]): Promise<number> {
       return complete ? 0 : 1;
     }
   }
+}
+
+function compose([app, ...command]: string[]): Promise<number> {
+  if (!app || app.startsWith("-") || command.length === 0) {
+    throw new Usage("Usage: snakeden compose <app> <command>");
+  }
+  const { machineId } = requireJoined();
+  const environment = process.env;
+  return runCompose(
+    { root: dataFolder, machine: machineId, environment },
+    ...([app, command] as const),
+  );
 }
 
 try {
