@@ -70,7 +70,7 @@ guest_answers
 result "A virtual machine from the clone of an existing disk answers in the network, Incus $(on incus version | tail -1)" "yes, after $((SECONDS - start)) seconds"
 on 'incus list; incus config show devbox; ps -eo user,label,args | grep [q]emu-kvm; ps -eo label,args | grep [i]ncusd; free -m' | tee "$answers/vms-running.txt"
 # O_DIRECT: what a virtual machine has saved is on the pool, also when the power goes.
-on 'pid="$(pgrep -f "qemu-kvm.*devbox")"; for fd in /proc/$pid/fd/*; do case "$(readlink "$fd")" in /dev/zd*) awk "/^flags/ { print \$2 }" "/proc/$pid/fdinfo/${fd##*/}" ;; esac; done' | tee "$answers/vms-disk-flags.txt"
+on 'pid="$(pgrep -x qemu-kvm)"; for fd in /proc/$pid/fd/*; do case "$(readlink "$fd")" in /dev/zd*) awk "/^flags/ { print \$2 }" "/proc/$pid/fdinfo/${fd##*/}" ;; esac; done; ls -l "/proc/$pid/fd" >&2' | tee "$answers/vms-disk-flags.txt"
 flags="$(tail -1 "$answers/vms-disk-flags.txt")"
 [ -n "$flags" ] && [ $((8#$flags & 8#40000)) != 0 ] || fail "The virtual machine writes to its disk through a cache"
 in_guest 'cloud-init status --wait > /dev/null; ip -br address; ip -br link; mokutil --sb-state 2>&1; lsblk; cat /proc/cmdline' | tee "$answers/vms-guest.txt"
