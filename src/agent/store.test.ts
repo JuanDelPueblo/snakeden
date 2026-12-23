@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import {
   chmodSync,
   mkdirSync,
@@ -10,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { newKeyPair } from "./seal.ts";
-import { JobStore, type State, Store } from "./store.ts";
+import { JobStore, type State, Store, writeSafely } from "./store.ts";
 
 let folder: string;
 beforeEach(() => {
@@ -115,4 +116,32 @@ test("a job begins only once, and long texts are cut to what the den accepts", (
   });
   expect(job.problem).toHaveLength(500);
   expect(() => jobs.read("../state")).toThrow();
+});
+
+test("a disk that takes only a part of a file doesn't damage the old one", () => {
+  const path = join(folder, "file");
+  writeSafely(path, "old");
+  const { writeSync } = fs;
+  // This is how Linux writes to a disk that is almost full.
+  const write = spyOn(fs, "writeSync").mockImplementation(((
+    file: number,
+    bytes: Buffer,
+    offset: number,
+  ) =>
+    writeSync(
+      file,
+      bytes,
+      offset,
+      Math.min(2, bytes.length - offset),
+    )) as never);
+  try {
+    writeSafely(path, "all of it, é");
+    expect(fs.readFileSync(path, "utf8")).toBe("all of it, é");
+    write.mockImplementation((() => 0) as never);
+    expect(() => writeSafely(path, "more")).toThrow("Can't write all");
+    expect(fs.readFileSync(path, "utf8")).toBe("all of it, é");
+    expect(fs.readdirSync(folder)).toEqual(["file"]);
+  } finally {
+    write.mockRestore();
+  }
 });

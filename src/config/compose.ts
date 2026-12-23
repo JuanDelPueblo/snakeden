@@ -10,6 +10,7 @@ import {
 } from "./data.ts";
 import type { OpenPort, Protocol, Range } from "./ports.ts";
 import { readRange } from "./ports.ts";
+import { borrowingKeys, powersOf } from "./rights.ts";
 
 export type Mount = {
   type: "bind" | "volume" | "tmpfs" | "other";
@@ -47,8 +48,11 @@ export type Service = {
   restart?: string;
   /** Files that it takes variables from. */
   envFiles: string[];
-  /** Keys that the checks look at, such as "build". */
   keys: string[];
+  /** What would let it out of its container. */
+  powers: ReturnType<typeof powersOf>;
+  /** Keys that name a container of somebody else. */
+  borrowing: string[];
   line: number;
   lineOf: (key: string) => number;
 };
@@ -165,6 +169,8 @@ function readService(name: string, service: Data, { lineOf }: Lines): Service {
       return isText(path) ? [path] : [];
     }),
     keys: Object.keys(service),
+    powers: powersOf(service),
+    borrowing: borrowingKeys(service),
     line: at(),
     lineOf: (key) => at(key),
   };

@@ -108,30 +108,48 @@ test("Docker's socket is only for apps that machine.toml lists", () => {
   for (const folder of [
     "/var/run/docker.sock",
     "/run/docker.sock",
-    "/var/run/",
-    "/run",
-    "/",
     "/run/containerd/containerd.sock",
   ]) {
     const files = {
       "compose.yaml": compose(`volumes: ["${folder}:/x:ro"]`),
     };
-    const [problem] = problemsOf(files);
-    expect(problem).toContain('add "app" to docker_socket in machine.toml');
+    for (const rights of [{}, { mayUseSystem: true }]) {
+      expect(problemsOf(files, rights)[0]).toContain(
+        'add "app" to docker_socket in machine.toml',
+      );
+    }
+    expect(problemsOf(files, { mayUseDocker: true })).toEqual([]);
   }
-  const files = {
-    "compose.yaml": compose('volumes: ["/var/run/docker.sock:/x"]'),
-  };
-  expect(problemsOf(files, { mayUseDocker: true })).toEqual([]);
   expect(inCompose("use_api_socket: true")).toHaveLength(1);
+});
+
+test("folders of the system are only for apps that machine.toml lists", () => {
+  const mount = (folder: string) => ({
+    "compose.yaml": compose(`volumes: ["${folder}:/x:ro"]`),
+  });
+  for (const folder of [
+    ...["/", "/etc", "/etc/shadow", "/root/.ssh", "/run", "/var/run/"],
+    ...["/var", "/var/lib/", "/var/lib/docker/volumes", "/run/dbus"],
+    ...["/proc/1/root/etc", "/sys/fs/cgroup", "/dev", "/dev/sda", "/boot"],
+    ...["/sysroot/ostree", "/ostree/repo"],
+  ]) {
+    expect(problemsOf(mount(folder))[0], folder).toContain(
+      'add "app" to system_access in machine.toml',
+    );
+    expect(problemsOf(mount(folder), { mayUseSystem: true })).toEqual([]);
+  }
+  for (const folder of ["/etc/localtime", "/etc/timezone", "/srv/x"]) {
+    expect(problemsOf(mount(folder))).toEqual([]);
+  }
+  // What belongs to other apps is for nobody.
+  const other = mount("/var/lib/snakeden/apps/other");
+  expect(problemsOf(other, { mayUseSystem: true })).toHaveLength(1);
 });
 
 test("an app gets no folder of another app or of the agent", () => {
   for (const folder of [
     "/var/lib/snakeden",
     "/var/lib/snakeden/apps/other",
-    "/var/lib",
-    "/var/lib/docker/volumes/x",
     "/run/snakeden/agent.sock",
     "/mnt/../var/lib/snakeden",
     "${APP_DATA}/../other",
@@ -155,7 +173,7 @@ test("an app gets no folder of another app or of the agent", () => {
 });
 
 test("files next to the Compose file must be in Git", () => {
-  const service = "volumes: [./settings.yaml:/s, ./more:/m, ./:/all]";
+  const service = "volumes: [./settings.yaml:/s:ro, ./more:/m:ro, ./:/all:ro]";
   expect(
     inCompose(service, "", { "settings.yaml": "", "more/a.txt": "" }),
   ).toEqual([]);
@@ -462,4 +480,70 @@ test("the owner of a secret file is a number", () => {
   });
   expect(inCompose("", "", files("1000:1000"))).toEqual([]);
   expect(inCompose("", "", files("tony"))[0]).toContain('such as "1000:1000"');
+});
+
+test("a service that could leave its container needs a line in machine.toml", () => {
+  for (const service of [
+    ...["privileged: true", "privileged: ${X:-true}", "pid: host"],
+    ...["ipc: host", "uts: host", "userns_mode: host", "cgroup: host"],
+    ...["cap_add: [SYS_ADMIN]", "cap_add: [cap_dac_read_search]"],
+    ...["cap_add: [ALL]", "network_mode: host\ncap_add: [NET_ADMIN]"],
+    ...["devices: [/dev/sda]", "devices: [/dev/zfs:/dev/zfs]"],
+    ...['devices: [{ source: "/dev/nvme0n1", target: /disk }]'],
+    ...['device_cgroup_rules: ["b *:* rwm"]'],
+    ...["security_opt: [systempaths=unconfined]"],
+    ...["post_start: [{ command: id, privileged: true }]"],
+  ]) {
+    const files = { "compose.yaml": compose(service) };
+    const problems = problemsOf(files);
+    expect(problems, service).toHaveLength(1);
+    expect(problems[0]).toContain('add "app" to system_access');
+    expect(problemsOf(files, { mayUseSystem: true })).toEqual([]);
+  }
+  for (const service of [
+    ...["devices: [/dev/dri:/dev/dri, /dev/ttyUSB0, nvidia.com/gpu=all]"],
+    ...["cap_add: [NET_ADMIN, SYS_NICE]", "privileged: false"],
+    ...["security_opt: [no-new-privileges:true, seccomp=unconfined]"],
+    ...["network_mode: host", "pre_stop: [{ command: save }]", "x-mine: 1"],
+  ]) {
+    expect(inCompose(service), service).toEqual([]);
+  }
+});
+
+test("what the checks don't know is refused for everybody", () => {
+  const rights = { mayUseDocker: true, mayUseSystem: true };
+  for (const [service, why] of [
+    ["provider: { type: /bin/sh }", `don't know "provider"`],
+    ["label_file: [/x]", `don't know "label_file"`],
+    ['volumes_from: ["container:other"]', '"volumes:"'],
+    ["network_mode: container:other", "a container that this file doesn't"],
+    ["pid: container:other", "a container that this file doesn't"],
+    ["ipc: ${OTHER:-container:x}", "a container that this file doesn't"],
+  ] as const) {
+    const files = { "compose.yaml": compose(service) };
+    expect(problemsOf(files, rights)[0], service).toContain(why);
+  }
+  expect(inCompose("", "models: { a: { model: b } }\n")[0]).toContain(
+    `don't know "models"`,
+  );
+});
+
+test("an app can't change what Compose reads as root, or its files from Git", () => {
+  const files = { "settings.yaml": "", "secrets/a.txt": encryptedFile() };
+  expect(inCompose("volumes: [./settings.yaml:/s]", "", files)[0]).toContain(
+    'Add ":ro"',
+  );
+  const secret = "volumes: ['${APP_SECRETS}/a.txt:/s']";
+  expect(inCompose(secret, "", files)[0]).toContain('Add ":ro"');
+  expect(inCompose('env_file: "${APP_DATA}/x.env"')[0]).toContain(
+    "Put the file into Git",
+  );
+  const top = 'configs:\n  a:\n    file: "${APP_CACHE}/x"\n';
+  expect(inCompose("configs: [a]", top)[0]).toContain("Put the file into Git");
+  expect(
+    inCompose('volumes: ["${APP_DATA}:/a", "${APP_DATA}/b:/b:ro"]')[0],
+  ).toContain("Mount two folders next to each other");
+  expect(
+    inCompose('volumes: ["${APP_DATA}/a:/a", "${APP_DATA}/b:/b"]'),
+  ).toEqual([]);
 });

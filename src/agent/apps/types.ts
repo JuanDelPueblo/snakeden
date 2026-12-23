@@ -1,3 +1,4 @@
+import type { About } from "../../config/plan.ts";
 import { AgentProblem, type Step } from "../system.ts";
 
 /** An error whose message is written for the person who uses SnakeDen. It never holds a secret. */
@@ -44,7 +45,10 @@ export interface AppEngine {
     step?: Step,
   ): Promise<AppResult>;
   start(app: string, step?: Step): Promise<AppResult>;
-  /** It then stays stopped, also after a restart of the machine and after an update. */
+  /**
+   * It then stays stopped, also after a restart of the machine and after an update. An automation that
+   * runs is ended.
+   */
   stop(app: string, step?: Step): Promise<AppResult>;
   restart(app: string, step?: Step): Promise<AppResult>;
   /** With `keepData`, its data is moved aside, and the result says where. */
@@ -58,6 +62,25 @@ export interface AppEngine {
    * snapshot first, so this can be undone too.
    */
   undo(app: string, snapshot: string, step?: Step): Promise<AppResult>;
+  /**
+   * Puts other data in the place of the app's, for example from a backup, and starts the app with it. When
+   * it doesn't work then, everything goes back. The data of now gets a snapshot first, so `undo` takes it
+   * back too. When the app isn't deployed, it gets deployed with this data, and data that was there is
+   * moved aside.
+   */
+  restoreData(
+    app: string,
+    input: {
+      /**
+       * A folder on the same file system. When this throws and the folder is still there, it still belongs
+       * to whoever has called. Otherwise the engine has taken it over.
+       */
+      data: string;
+      /** The version to run with it, from the main branch. Missing for the one that is deployed. */
+      commit?: string;
+    },
+    step?: Step,
+  ): Promise<AppResult>;
   /** Runs an automation of the app, by the name of its Compose service, and waits for its end. */
   runJob(app: string, service: string, step?: Step): Promise<AppResult>;
 
@@ -72,13 +95,21 @@ export interface AppEngine {
 
   /**
    * Waits for the changes that run, and refuses new ones until the answer is called. For an update or a
-   * restart of the system.
+   * restart of the system. After 15 minutes, unless something else is said, it gives up with an
+   * `AppProblem`, and changes are allowed again.
    */
-  hold(): Promise<() => void>;
+  hold(options?: { limitMs?: number }): Promise<() => void>;
 }
 
 export type AppAction =
-  "deploy" | "start" | "stop" | "restart" | "remove" | "undo" | "job";
+  | "deploy"
+  | "start"
+  | "stop"
+  | "restart"
+  | "remove"
+  | "undo"
+  | "restore"
+  | "job";
 
 /** How a change ended. The machine remembers the last ones of each app. */
 export type AppResult = {
@@ -117,7 +148,7 @@ export type AppReport = {
   /** The name of its folder and of its Compose project. */
   id: string;
   /** What the app's files say about it, as deployed, else as in Git. */
-  about: AppAbout;
+  about: About;
   state: RunState;
   services: ServiceReport[];
   /** Missing when it isn't deployed. */
@@ -132,6 +163,11 @@ export type AppReport = {
   changes?: AppChanges;
   /** Git doesn't have it any more. It runs until somebody removes it. */
   goneFromGit?: true;
+  /**
+   * The paths of the files in its folder in Git, or in the deployed folder when Git doesn't have it any
+   * more. Sorted, and 200 at the most.
+   */
+  files: string[];
   /** Newest first. */
   snapshots: SnapshotReport[];
   /** How much space its data takes. It can be a day old. */
@@ -179,7 +215,7 @@ export type SnapshotReport = {
   /** ISO date */
   at: string;
   /** What came after it. */
-  before: "deploy" | "undo";
+  before: "deploy" | "undo" | "restore";
   /** The version that ran at that time. */
   commit: string;
   images: { service: string; image: string }[];
@@ -208,44 +244,3 @@ export type AppLogLine = {
   stream: "stdout" | "stderr";
   text: string;
 };
-
-/** What the files of an app say that Compose doesn't know. */
-export type AppPlan = {
-  about: AppAbout;
-  /** Why it must not be deployed, in words for people. */
-  problems: string[];
-  /** Mount points without which it must not start. */
-  needs: string[];
-  /** What the firewall lets in: the ports that the containers listen on. */
-  ports: { from: number; to: number; protocol: "tcp" | "udp" }[];
-  /** Where Traefik must reach it when it is healthy, and which server Traefik asks then. */
-  addresses: { host: string; path: string; server?: string }[];
-  /** The image of each service, as the Compose file has it. */
-  images: { service: string; image: string }[];
-  /** Who owns a file from secrets/. Root, for one that isn't here. */
-  secretOwners: Record<string, { user: number; group: number }>;
-};
-
-/** What the files say about the app for people and for the den. */
-export type AppAbout = {
-  name: string;
-  description?: string;
-  /** The address of a picture. */
-  icon?: string;
-  group?: string;
-  links: { label: string; url: string }[];
-  /** Whether a new version waits for a person. */
-  updates: "ask" | "auto";
-  jobs: { name: string; service: string; schedule?: string }[];
-};
-
-/** Reads and checks the files of one app. The engine gets it from outside, and it must not throw. */
-export type ReadApp = (input: {
-  app: string;
-  machine: string;
-  /** The text of each file in its folder, by its path there. */
-  files: ReadonlyMap<string, string>;
-  /** Of the same commit, when the repo has them. */
-  machineToml?: string;
-  sopsYaml?: string;
-}) => AppPlan;

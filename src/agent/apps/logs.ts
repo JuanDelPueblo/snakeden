@@ -6,6 +6,29 @@ import type { Layout } from "./layout.ts";
 import type { AppLogLine, LogOptions } from "./types.ts";
 
 const keptLines = 1_000;
+const longestLine = 16 * 1024;
+const longestLog = 2 * 1024 * 1024;
+
+/** The last lines of something that may talk for hours. */
+export class LastLines {
+  readonly kept: AppLogLine[] = [];
+  private readonly service: string;
+  private length = 0;
+
+  constructor(service: string) {
+    this.service = service;
+  }
+
+  readonly add = (line: string): void => {
+    const text = line.slice(0, longestLine);
+    const at = new Date().toISOString();
+    this.kept.push({ at, service: this.service, stream: "stdout", text });
+    this.length += text.length;
+    while (this.length > longestLog / 2 || this.kept.length > 2_000) {
+      this.length -= this.kept.shift()!.text.length;
+    }
+  };
+}
 
 /**
  * What containers said before they were removed. "last" is from the last time that the app was stopped,
@@ -19,8 +42,16 @@ export class KeptLogs {
   }
 
   save(app: string, name: string, lines: AppLogLine[]): void {
-    const json = lines.map((line) => `${JSON.stringify(line)}\n`).join("");
-    writeSafely(this.path(app, name), json);
+    const kept: string[] = [];
+    let length = 0;
+    // The end says the most.
+    for (const line of lines.toReversed()) {
+      const json = `${JSON.stringify(line)}\n`;
+      length += json.length;
+      if (length > longestLog) break;
+      kept.push(json);
+    }
+    writeSafely(this.path(app, name), kept.reverse().join(""));
   }
 
   /** Never fails, because no log is worth more than the change that needs the containers gone. */
@@ -80,7 +111,8 @@ async function readContainers(
     ({ service }) => !options.service || service === options.service,
   );
   const all = await Promise.all(
-    containers.map((one) => docker.logs(one, options)),
+    // Some containers keep no log, because their Compose file says so.
+    containers.map((one) => docker.logs(one, options).catch(() => [])),
   );
   return all.flat().sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
 }

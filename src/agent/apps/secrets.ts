@@ -1,10 +1,12 @@
 import { chmod, chown, lstat, mkdir, readdir, rm } from "node:fs/promises";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isFreeName, readEnv, writeEnv } from "../docker/env-file.ts";
+import { readEnv, writeEnv } from "../docker/env-file.ts";
 import type { Run } from "../run.ts";
-import { envFile, secretsFile, secretsFolder } from "./layout.ts";
-import { type AppPlan, AppProblem } from "./types.ts";
+import { envFile } from "./layout.ts";
+import { isFreeName, secretsFile, secretsFolder } from "../../config/app.ts";
+import type { Plan } from "../../config/plan.ts";
+import { AppProblem } from "./types.ts";
 
 /** Decrypts the secrets of an app with the key of this machine. */
 export class Secrets {
@@ -21,16 +23,17 @@ export class Secrets {
   async decrypt(
     from: string,
     to: string,
-    owners: AppPlan["secretOwners"],
+    owners: Plan["secretOwners"],
     given: string[],
   ): Promise<void> {
     await rm(to, { recursive: true, force: true });
     await mkdir(to, { recursive: true, mode: 0o700 });
     const values = existsSync(join(from, secretsFile))
-      ? await this.values(join(from, secretsFile))
+      ? await this.values(join(from, secretsFile), secretsFile)
       : {};
     for (const [name, value] of Object.entries(values)) {
-      if (!isFreeName(name) || given.includes(name)) {
+      const isName = /^[A-Za-z_]\w*$/.test(name);
+      if (!isName || !isFreeName(name) || given.includes(name)) {
         throw new AppProblem(
           `${secretsFile} can't have a value with the name ${name}. Choose another name.`,
         );
@@ -64,9 +67,10 @@ export class Secrets {
     }
   }
 
-  private async values(file: string): Promise<Record<string, unknown>> {
+  /** The values in an encrypted file. The name is how messages call it. */
+  async values(file: string, name: string): Promise<Record<string, unknown>> {
     const types = ["--input-type", "dotenv", "--output-type", "json"];
-    return JSON.parse(await this.sops(secretsFile, [...types, file]));
+    return JSON.parse(await this.sops(name, [...types, file]));
   }
 
   private async sops(name: string, command: string[]): Promise<string> {

@@ -1,6 +1,6 @@
 # The config repo
 
-One private repository on GitHub says what runs on which machine. SnakeDen installs what is on its branch `main`, and nothing else. This page describes the folders and files in it, every setting, and what the checks refuse. `src/config` reads and checks them.
+One private repository on GitHub says what runs on which machine. SnakeDen installs what is on its branch `main`, and nothing else. [How the agent runs apps](apps.md) explains what happens on the machine. This page describes the folders and files in it, every setting, and what the checks refuse. `src/config` reads and checks them.
 
 ## Folders
 
@@ -192,6 +192,7 @@ Everything is optional. What is missing stays as the system has it.
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pools`         | ZFS pools that have to be open before apps start, such as `["tank"]`. Each one is at `/mnt/<name>`.                                                                                                                                                                                                            |
 | `docker_socket` | Apps that may control Docker. Whoever controls Docker controls the machine.                                                                                                                                                                                                                                    |
+| `system_access` | Apps that may reach out of their containers: into folders such as `/` or `/etc`, to a disk, or with `privileged`. Whoever controls such an app controls the machine. An app in `docker_socket` may do that too.                                                                                                |
 | `ports`         | Ports of the machine itself that the firewall opens, such as `["22/tcp"]`. SnakeDen opens those for apps and shares by itself.                                                                                                                                                                                 |
 | `[network]`     | A fixed address: `address` with the size of the network, such as `"192.0.2.10/24"`, `gateway` and `dns`. `bridge` is the name of a bridge that holds the address. VMs need it. `nic_offload = false` lets Linux cut and join packets itself, for network cards that hang when they do it.                      |
 | `[ups]`         | `shutdown_after`: how many seconds on battery before the machine shuts down                                                                                                                                                                                                                                    |
@@ -207,6 +208,7 @@ An example with all of them:
 
 ```toml
 docker_socket = ["watcher"]
+system_access = ["monitor"]
 ports = ["22/tcp"]
 pools = ["tank"]
 
@@ -258,7 +260,7 @@ mac = "02:00:00:12:34:56"
 
 The passwords for it are in `secrets.env` next to `machine.toml`. `REGISTRY_PASSWORD_GHCR_IO` belongs to the registry `ghcr.io`, and `SHARE_PASSWORD_SAM` to the shares of `sam`.
 
-`src/config` reads and checks this file. Nothing applies it to a machine yet, except `docker_socket`.
+`src/config` reads and checks this file. So far, the agent uses only `docker_socket`, `system_access` and `[[registry]]`.
 
 ## Checks
 
@@ -275,8 +277,12 @@ The agent runs the same checks again before it changes an app, and refuses one w
 - a build on the machine, because then no two machines are sure to have the same image. Build in GitHub Actions
 - volumes that Docker manages, because they are in no snapshot and no backup, and a reinstall deletes them
 - an image without an exact version or a digest
-- Docker's socket, or a folder with it, for an app that isn't in `docker_socket`
-- folders of SnakeDen, Docker or other apps, and paths with `..`
+- Docker's socket for an app that isn't in `docker_socket`
+- for an app that isn't in `system_access`: folders of the system such as `/`, `/etc`, `/var` and `/proc`, `privileged`, rights such as `SYS_ADMIN`, `pid: host`, and devices that could be a disk. Graphics cards, USB sticks for radio, cameras and the like are fine, and so are `/etc/localtime` and `/etc/timezone`
+- a key of Compose that the checks don't know, such as `provider`, which would run a program on the machine as root
+- `volumes_from`, and `container:` in `network_mode`, `pid` or `ipc`, because they lead to other apps
+- a mount of `./` or `${APP_SECRETS}` without `:ro`, and a file from `${APP_DATA}` that Compose itself would read
+- folders of SnakeDen and other apps, and paths with `..`
 - a published port that isn't in `ports`, and one in `ports` that no service publishes
 - a file, a secret or a variable that the app uses and that isn't there
 - secrets that aren't encrypted, or that are encrypted for another machine

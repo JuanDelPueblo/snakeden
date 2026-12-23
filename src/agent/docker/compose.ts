@@ -34,7 +34,7 @@ export class Compose {
     await this.run(project, command, { timeoutMs: 60 * minute });
   }
 
-  async down(project: string): Promise<void> {
+  async down(project: Project | string): Promise<void> {
     await this.run(project, ["down", "--remove-orphans"], {
       timeoutMs: 30 * minute,
     });
@@ -69,7 +69,7 @@ export class Compose {
     command: string[],
     options: { timeoutMs?: number; onLine?: (line: string) => void },
   ) {
-    const { run, socket, emptyFolder, path, mark } = this.options;
+    const { run, socket, emptyFolder, path, mark, home } = this.options;
     const name = typeof project === "string" ? project : project.name;
     const variables = typeof project === "string" ? {} : project.variables;
     const files =
@@ -84,7 +84,7 @@ export class Compose {
         // Compose prefers what is in its environment to the file with the secrets, so it gets only this.
         // Without a file, it would also look for one in the folder where it starts.
         ...["env", "--ignore-environment", `--chdir=${emptyFolder}`],
-        ...[`PATH=${path}`, "HOME=/root", "LC_ALL=C"],
+        ...[`PATH=${path}`, `HOME=${home}`, "LC_ALL=C"],
         ...[`DOCKER_HOST=unix://${socket}`, mark],
         ...Object.entries(variables).map(([key, value]) => `${key}=${value}`),
         ...["docker", "compose", "--ansi", "never", "--project-name", name],
@@ -103,6 +103,8 @@ export type ComposeOptions = {
   emptyFolder: string;
   /** Where the programs are. */
   path: string;
+  /** Docker's sign-ins are in there. */
+  home: string;
   /** Something for its environment, such as "NAME=value", by which its process can be found. */
   mark: string;
 };

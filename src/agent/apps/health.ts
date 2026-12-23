@@ -200,16 +200,22 @@ function ask(
       },
       (response) => {
         const status = response.statusCode ?? 0;
+        if (status !== 404) {
+          // The rest may never end, for example in a stream of events.
+          response.destroy();
+          resolve({ status, isUnknown: false });
+          return;
+        }
         let body = "";
         response.setEncoding("utf8");
         response.on("data", (part: string) => {
           body += part;
-          if (status !== 404 || body.length > 100) response.destroy();
+          if (body.length > 100) response.destroy();
         });
         const end = () =>
           resolve({
             status,
-            isUnknown: status === 404 && body === "404 page not found\n",
+            isUnknown: body === "404 page not found\n",
           });
         response.on("close", end);
         response.on("error", end);
@@ -235,8 +241,28 @@ export function isStoppedByHand(containers: Container[]): boolean {
   const lasting = containers.filter(
     ({ comesBack, isOneOff }) => comesBack && !isOneOff,
   );
-  return lasting.length > 0 && lasting.every(({ state }) => state === "exited");
+  return (
+    lasting.length > 0 &&
+    lasting.every(({ state, hasFailed }) => state === "exited" && !hasFailed)
+  );
 }
+
+/** Whether all that should run does, healthy or not. */
+export const isRunning = (
+  services: Version["services"],
+  containers: Container[],
+): boolean =>
+  services
+    .filter(({ role }) => role === "service")
+    .every(({ name }) => {
+      const own = containersOf(name, containers);
+      return own.length > 0 && own.every(({ state }) => state === "running");
+    });
+
+export const isHealthy = (
+  services: Version["services"],
+  containers: Container[],
+): boolean => judge(services, containers, 0, defaultTiming).is === "good";
 
 /** How a service is now, for the report. */
 export function stateOf(
