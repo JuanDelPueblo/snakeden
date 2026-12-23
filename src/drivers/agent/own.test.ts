@@ -1,4 +1,12 @@
-import { loadOf, poolsOf } from "./report.ts";
+import { PastHour } from "../../agent/past-usage.ts";
+import {
+  hearPast,
+  loadOf,
+  loadsOf,
+  noteNow,
+  poolsOf,
+  withParts,
+} from "./report.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { OwnState, Report } from "../../agent/protocol.ts";
 import type { Pool } from "../../core/types.ts";
@@ -248,6 +256,72 @@ test("tells how busy a machine is, also with an agent that only knows its apps",
     memory: { usedBytes: 2e9, totalBytes: 2e9 },
     vms: [{ id: "shed/dev", memoryBytes: 1e9 }],
   });
+});
+
+test("the last hour stays over a restart of the machine, with a gap", () => {
+  const past = new PastHour();
+  const minute = Math.floor(Date.now() / 60_000);
+  const minutesAgo = (minutes: number) =>
+    // The clock of this machine is a day late.
+    new Date((minute - minutes) * 60_000 - 86_400_000).toISOString();
+  const now = new Date(Date.now() - 86_400_000).toISOString();
+  const lists = (...shares: (number | null)[]) => ({
+    ...{ processor: shares, memory: shares },
+  });
+  hearPast(past, {
+    ...{ now, endedAt: minutesAgo(5), ...lists(0.1, null, 0.2) },
+    peaks: lists(0.1, null, 0.7),
+  });
+  hearPast(past, {
+    ...{ now, endedAt: minutesAgo(1), ...lists(0.9), peaks: lists(0.9) },
+  });
+  const shares = lists(0.1, null, 0.2, null, null, null, 0.9);
+  const pastOf = () => loadsOf("shed", { usage: undefined, past }).pastLoads;
+  expect(pastOf()).toEqual([
+    { machineId: "shed", ...shares, highest: { processor: 0.9, memory: 0.9 } },
+  ]);
+  // A moment counts before its minute is over, and stays when the machine is calm again.
+  const usage = (cores: number) => ({
+    machine: { threads: 4, cores, memory: { usedBytes: 1, totalBytes: 2 } },
+    apps: [],
+  });
+  noteNow(past, usage(3.8));
+  noteNow(past, usage(0.1));
+  expect(pastOf()).toEqual([
+    { machineId: "shed", ...shares, highest: { processor: 0.95, memory: 0.9 } },
+  ]);
+});
+
+test("says what apps and VMs take of a file system", () => {
+  const usage = { usedBytes: 100e9, totalBytes: 500e9 };
+  const disks = [
+    { path: "/", usage },
+    { path: "/srv", usage },
+  ];
+  const apps = [{ data: { bytes: 30e9 } }, {}, { data: { bytes: 5e9 } }];
+  const vms = [
+    { disk: "/srv/vms/dev.raw", fileBytes: 20e9 },
+    { disk: "tank/vms/web" },
+  ];
+  const parts = (...given: unknown[]) =>
+    withParts(
+      disks,
+      ...(given as [Parameters<typeof withParts>[1], undefined]),
+    );
+  expect(parts(apps, vms)).toEqual([
+    { path: "/", usage, appBytes: 35e9 },
+    { path: "/srv", usage, vmBytes: 20e9 },
+  ]);
+  // Copies of the same files can take less than all of them together.
+  const large = [{ data: { bytes: 90e9 } }, { data: { bytes: 90e9 } }];
+  const own = [{ disk: "/vms/dev.raw", fileBytes: 20e9 }];
+  expect(parts(large, own)[0]).toEqual({
+    ...{ path: "/", usage, appBytes: 100e9, vmBytes: 0 },
+  });
+  expect(parts([{}], undefined)).toEqual(disks);
+  // Whatever an app takes that hasn't been counted yet isn't the system.
+  const [main] = parts([...apps, { deployed: {} }], undefined);
+  expect(main).toEqual({ ...disks[0]!, appBytes: 35e9, isUncounted: true });
 });
 
 test("what takes the space of a pool leads to its VM, app or share", () => {

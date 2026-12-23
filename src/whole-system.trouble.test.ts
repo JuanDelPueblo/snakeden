@@ -406,6 +406,16 @@ test("too many secrets at once are refused with a reason", async () => {
   expect(threads).toBeGreaterThan(0);
   expect(cores).toBeGreaterThanOrEqual(apps[0]!.cores!);
   expect(memory!.usedBytes).toBeLessThan(memory!.totalBytes);
+  const past = await system.until(
+    ({ pastLoads = [] }) =>
+      pastLoads.find(({ processor }) => processor.length > 1),
+    "the last minutes",
+  );
+  expect(past.machineId).toBe(machineId);
+  expect(past.memory.at(-1)).toBeCloseTo(
+    memory!.usedBytes / memory!.totalBytes,
+    0,
+  );
 }, 40_000);
 
 test("a test that waits in vain says for what, and a busy disk isn't a reason", async () => {

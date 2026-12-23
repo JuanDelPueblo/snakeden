@@ -18,7 +18,7 @@ import { agentMachine, agentVms } from "./machines-driver.ts";
 import type { Pace } from "./pace.ts";
 import type { FindRelease } from "./releases.ts";
 import { describeOwn, describeSelf, missingPools } from "./own.ts";
-import { loadOf, poolsOf, systemOf } from "./report.ts";
+import { loadsOf, poolsOf, systemOf, withParts } from "./report.ts";
 
 type MachinePart = NonNullable<DriverUpdate["machines"]>[number];
 
@@ -96,7 +96,11 @@ export function agentDriver(
           agentUpdate: findRelease(report) && true,
           problem: isCopied ? copiedProblem(name) : undefined,
         }),
-        fileSystems: withLevels(report, alerts),
+        fileSystems: withParts(
+          withLevels(report, alerts),
+          link.apps?.apps,
+          own?.vms,
+        ),
       },
     };
     tell({
@@ -120,9 +124,7 @@ export function agentDriver(
         ],
       }),
       ...(link.apps && describeApps(place, link.apps, report.jobs, own)),
-      ...(link.usage && {
-        loads: [loadOf(machineId, link.usage)],
-      }),
+      ...loadsOf(machineId, link),
     });
     onAnswer(true);
   }
@@ -163,7 +165,7 @@ export function agentDriver(
         if (event === "lost") failing = failLater(pace.graceMs);
         else if (event === "usage") {
           // Nothing else has changed, and this comes every few seconds.
-          tell({ loads: [loadOf(machineId, link.usage!)] });
+          tell(loadsOf(machineId, link));
         } else show(tell);
       });
       const end = () => {

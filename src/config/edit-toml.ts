@@ -308,7 +308,8 @@ type Scanned = {
   join: (lines: string[]) => string;
 };
 
-const bare = /^\s*([\w-]+)\s*=\s*/;
+/** Quotes are for names with a dot, such as "push.json". */
+const keyStart = /^\s*(?:([\w-]+)|"([^"\\]*)"|'([^']*)')\s*=\s*/;
 const header =
   /^\s*(\[\[|\[)\s*([\w-]+(?:\s*\.\s*[\w-]+)*)\s*(\]\]|\])\s*(#.*)?$/;
 
@@ -339,7 +340,7 @@ export function tomlLines(
   };
 }
 
-/** Undefined for a file with something in it that isn't plain, such as a key in quotes. */
+/** Undefined for a file with something in it that isn't plain, such as a key with a dot. */
 function scan(text: string): Scanned | undefined {
   const newLine = text.includes("\r\n") ? "\r\n" : "\n";
   // Two kinds in one file would mean to change lines that nobody has asked for.
@@ -361,12 +362,12 @@ function scan(text: string): Scanned | undefined {
       tables.push({ key, index, isList, at, keys: [] });
       continue;
     }
-    const found = bare.exec(line);
+    const found = keyStart.exec(line);
     if (!found) return undefined;
     const end = endOfValue(lines, at, found[0].length);
     if (!end) return undefined;
     (tables.at(-1)?.keys ?? keys).push({
-      key: found[1]!,
+      key: found[1] ?? found[2] ?? found[3]!,
       ...{ from: at, to: end.line, valueStart: found[0].length },
       valueEnd: end.column,
     });

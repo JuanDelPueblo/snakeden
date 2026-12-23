@@ -1,7 +1,10 @@
 import { CloudOffIcon, ServerIcon } from "lucide-react";
 import type { Machine } from "@/core/types.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
-import { MachineUsage } from "@/web/components/machine-usage.tsx";
+import {
+  MachineUsage,
+  MachineUsageLegend,
+} from "@/web/components/machine-usage.tsx";
 import { EmptyState } from "@/web/components/notes.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { ListSkeleton } from "@/web/components/skeletons.tsx";
@@ -12,6 +15,10 @@ export function MachineList() {
   const machines = useDen("machines");
   return (
     <SectionCard title="Machines" padded={false}>
+      <MachineUsageLegend
+        machines={(machines ?? []).filter(({ online }) => online !== false)}
+        className="px-4 pb-2"
+      />
       {!machines && <ListSkeleton rows={2} />}
       {machines?.length === 0 && (
         <EmptyState icon={<ServerIcon />} title="No machines" />

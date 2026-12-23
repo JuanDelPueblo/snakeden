@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Machine } from "../../config/machine.ts";
 import type { Run } from "../run.ts";
@@ -886,11 +886,13 @@ export async function readVms(
     const network = networks.get(name)!;
     const address = mainAddress(network);
     const lastAddress = address ? undefined : lasts.get(name);
+    const fileBytes = sizeOfFile(disk);
     const base = {
       ...{ name, cpus, memory: size, autostart },
       ...(address && { address }),
       network: { ...network, ...(lastAddress && { lastAddress }) },
       ...{ states: saved.get(disk), disk },
+      ...(fileBytes !== undefined && { fileBytes }),
     };
     if (isGoingBack(name, memory)) {
       const isNow = busy.get(memory)?.has(name);
@@ -912,6 +914,17 @@ export async function readVms(
       state: status ? (states[status] ?? "unknown") : "missing",
     };
   });
+}
+
+/** What it takes and not how large it looks, in steps, because each change is told. */
+function sizeOfFile(disk: string): number | undefined {
+  // Other files can be on a pool that doesn't answer.
+  if (!disk.startsWith("/") || disk.startsWith("/mnt/")) return undefined;
+  try {
+    return Math.round((statSync(disk).blocks * 512) / 1e8) * 1e8;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The address that each VM had last, for as long as it has the same network card. */

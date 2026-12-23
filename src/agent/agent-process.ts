@@ -28,6 +28,7 @@ import { readMachineFiles } from "./machine-files.ts";
 import { busyPools } from "./machine/pools.ts";
 import type { MachineSettings } from "./machine/types.ts";
 import { OwnMachine, type OwnMachineOptions } from "./own-machine.ts";
+import { inLists, MinuteAverages, minuteMs } from "./past-usage.ts";
 import { densToReach, MainLine, placeOf, reachDen } from "./reach.ts";
 import {
   type AgentMessage,
@@ -174,7 +175,8 @@ export async function runAgent(
           tellBackups(true),
         ]);
         // What the den has is from before the line broke.
-        void tellUsage("known");
+        void tellKnownUsage();
+        tellPast();
       },
       changed(address) {
         if (address === undefined) {
@@ -412,6 +414,8 @@ export async function runAgent(
     if (!/^(seal|machine|changes)-/.test(name)) continue;
     rmSync(join(runtimeFolder, name), { recursive: true, force: true });
   }
+  const { clock: now = Date.now } = options.timing ?? {};
+  const averages = new MinuteAverages();
   const usage = new UsageReader({
     ...{ docker: options.docker, incusSocket: options.incusSocket },
     apps: () => apps.names(),
@@ -468,15 +472,39 @@ export async function runAgent(
     options.timing?.spaceMs ?? 10 * 60_000,
   );
   const clock = setInterval(() => {
-    // Nobody else wants to know it all the time.
-    if (!lines().some(({ connection }) => connection.isOpen)) return;
-    void tellUsage("new");
+    // Without a den too, because it shows the last hour later.
+    void usage
+      .read()
+      .then((found) => {
+        tell({ type: "usage", ...found });
+        const { cores, threads, memory } = found.machine ?? {};
+        if (cores === undefined || !threads || !memory) return;
+        const busy = {
+          processor: cores / threads,
+          memory: memory.usedBytes / memory.totalBytes,
+        };
+        if (averages.add(busy, now())) tellPast();
+      })
+      .catch(report("tell how busy the machine is"));
   }, options.timing?.usageMs ?? 10_000);
   /** A look right after another one would only see a moment, so a new line gets what is known. */
-  async function tellUsage(which: "new" | "known") {
-    await (which === "new" ? usage.read() : usage.readOnce())
+  async function tellKnownUsage() {
+    await usage
+      .readOnce()
       .then((found) => tell({ type: "usage", ...found }))
       .catch(report("tell how busy the machine is"));
+  }
+  function tellPast() {
+    const past = averages.past.read(now());
+    if (!past) return;
+    const { newest, averages: minutes, peaks } = past;
+    tell({
+      type: "past-usage",
+      now: new Date(now()).toISOString(),
+      endedAt: new Date(newest * minuteMs).toISOString(),
+      ...inLists(minutes),
+      peaks: inLists(peaks),
+    });
   }
   try {
     const watching = requests.watch(signal);
@@ -570,6 +598,8 @@ export type AgentOptions = {
     connection?: ConnectionOptions["timing"];
     apps?: MachineAppsOptions["timing"];
     usageMs?: number;
+    /** For the minutes of the last hour. */
+    clock?: () => number;
     usage?: Pick<UsageOptions, "readText" | "firstLookMs">;
     spaceMs?: number;
     system?: Pick<SystemCareOptions, "now" | "delay" | "roundMs">;

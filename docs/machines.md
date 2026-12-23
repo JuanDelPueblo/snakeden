@@ -209,7 +209,7 @@ The agent runs the automations of `app.toml` itself, by the clock of the machine
 
 ### How busy the machine is
 
-Every ten seconds, the agent sends how many threads of the processor are busy and how much memory is in use, for the machine and for each app and VM that runs. It does so only while a den is connected. `src/agent/usage.ts` reads all of it from files of Linux and starts no program:
+Every ten seconds, the agent sends how many threads of the processor are busy and how much memory is in use, for the machine and for each app and VM that runs. `src/agent/usage.ts` reads all of it from files of Linux and starts no program:
 
 | Part    | Processor                                  | Memory                                                                                                    |
 | ------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
@@ -221,9 +221,13 @@ A part of that cache, such as what ZFS knows about files, is in lists of Linux, 
 
 Docker lists the containers that run each time. For their cgroups, and for the process of each VM, the agent asks Docker and Incus only once, until they start again. Whatever belongs to no app and no VM of the machine is the share of the system, also a container that somebody has started by hand. The parts never add up to more than the machine.
 
-The den keeps the last values in memory and never in its database. In the live state they are in `loads`, apart from machines and apps. An open browser gets the news of five seconds together, and only the machines that have changed. With five machines that have twelve apps and a VM each, that makes 30 kB a minute, or 3 kB as they go over the line with gzip. An agent from before December 2026 only tells what each app needs.
+The agent also makes an average of each minute and keeps the last 60 in memory, so that a restart of the den loses none of them. It sends them with each new connection and whenever a minute ends. The den keeps what it has heard, because a restart of the machine loses the past there. A minute that nobody has measured stays a gap. Only after both have restarted at the same time does the hour begin anew, and the page of the machine says how far back it goes. The chart shows the averages. The highest moment of each minute is kept too, so that "Highest" knows a spike of a few seconds.
+
+The den keeps the last values in memory and never in its database. In the live state they are in `loads`, and the last hour is in `pastLoads`, apart from machines and apps. An open browser gets the news of five seconds together, and only the machines that have changed. With five machines that have twelve apps and a VM each, that makes 33 kB a minute, or 4 kB as they go over the line with gzip. An agent from before December 2026 only tells what each app needs.
 
 For a pool of ZFS, the report also says which entries of its contents belong to apps, VMs, snapshots, the system or space that is only reserved. The rest are files. An entry for an app, for the disk of a VM or for one dataset names it. The den compares that with the apps, VMs and shares of the machine, so the entry leads to the right page.
+
+For the disk of the system, the den adds up the data of the apps, which the agent measures once a day, and the files that are disks of VMs. The rest belongs to the system, also Docker's images and the earlier states of apps. Btrfs could only count those with quotas, which slow it down.
 
 ### Reports about the machine itself
 
