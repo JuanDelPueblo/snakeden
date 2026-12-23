@@ -17,6 +17,7 @@ import { Memory } from "./memory.ts";
 import {
   lookAtNetwork,
   type NetworkOptions,
+  networkTitle,
   recoverNetwork,
 } from "./network.ts";
 import { readNews } from "./news.ts";
@@ -50,7 +51,6 @@ import {
 } from "./vms.ts";
 
 const mostNews = 100;
-const roundMs = 60_000;
 /** How many rounds lie between two looks at everything. */
 const roundsToRepair = 5;
 const scrubPauseMs = 60 * 60_000;
@@ -62,6 +62,13 @@ export type MachineSettingsOptions = NetworkOptions & {
   run?: Run;
   paths?: Partial<Paths>;
   now?: () => Date;
+  /** How often `watch` looks at everything. */
+  roundMs?: number;
+  /**
+   * For everybody who changes the files of the firewall. systemd takes a second wish to read them again
+   * for the first one while that is still being carried out, and would miss a file that came in between.
+   */
+  firewallChanges?: Queue;
 };
 
 /** Everything that differs, with how to change it. */
@@ -76,6 +83,7 @@ export function createMachineSettings(
   options: MachineSettingsOptions,
 ): MachineSettings {
   const { readConfig, run = runProgram, now = () => new Date() } = options;
+  const { roundMs = 60_000, firewallChanges = new Queue() } = options;
   const paths: Paths = { ...systemPaths, ...options.paths };
   const memory = new Memory(paths.data);
   const changes = new Queue();
@@ -141,7 +149,7 @@ export function createMachineSettings(
           ...([machine, datasets, broken, run, memory, paths] as const),
         );
       },
-      ports: () => lookAtPorts(machine, run, memory, paths),
+      ports: () => lookAtPorts(machine, run, memory, paths, firewallChanges),
       ups: () => lookAtUps(machine, run, memory, paths),
       network: () => lookAtNetwork(machine, run, memory, paths, options),
       vms: async () => {
@@ -216,7 +224,11 @@ export function createMachineSettings(
   async function findRepairs(): Promise<Plan["steps"]> {
     const agreed = memory.agreed();
     const git = await readConfig().catch((error: unknown) => {
-      console.error("Couldn't read machine.toml:", error);
+      const isKnown = error instanceof MachineProblem;
+      console.error(
+        "Couldn't read machine.toml:",
+        isKnown ? error.message : error,
+      );
       return undefined;
     });
     let inGit: Set<string> | undefined;
@@ -308,13 +320,17 @@ export function createMachineSettings(
         typeof storage === "string" ? storage : storage.broken.get(path);
       return problem ? { problem } : {};
     };
+    const isOpen = (pool: string) =>
+      typeof storage === "string" ||
+      storage.datasets.some(({ name }) => name === pool);
     return {
-      shares: machine.shares.map(({ name, path }) => ({
-        ...{ name, path },
+      missingPools: machine.pools.filter((pool) => !isOpen(pool)),
+      shares: machine.shares.map(({ name, path, users, isWritable }) => ({
+        ...{ name, path, users, isWritable },
         ...withProblem(path),
       })),
-      exports: machine.exports.map(({ path, client }) => ({
-        ...{ path, client },
+      exports: machine.exports.map(({ path, client, user }) => ({
+        ...{ path, client, user },
         ...withProblem(path),
       })),
       snapshots: snapshotStates(
@@ -358,9 +374,14 @@ export function createMachineSettings(
 
     recover: (step = quiet) =>
       changes.run(async () => {
-        await recoverNetwork(run, memory, paths, options);
+        const network = await recoverNetwork(run, memory, paths, options);
         const machine = agreedMachine();
         const failed: MachineResult["failed"] = [];
+        if (network === "back") {
+          const problem =
+            "This was interrupted before the new settings had proven to work, so the old ones are back.";
+          failed.push({ topic: "network", title: networkTitle, problem });
+        }
         let opened: string[] = [];
         if (machine && machine.pools.length > 0) {
           try {
@@ -368,20 +389,21 @@ export function createMachineSettings(
             const result = await unlockAll(machine, datasets, run, paths);
             opened = result.opened;
             for (const { name, problem } of result.failed) {
-              const title = `Unlock the dataset ${name}`;
+              const title = `Unlock the folder ${name}`;
               failed.push({ topic: "pools", title, problem });
             }
           } catch (error) {
             if (!(error instanceof MachineProblem)) throw error;
             const problem = error.message;
-            failed.push({ topic: "pools", title: "Unlock datasets", problem });
+            failed.push({ topic: "pools", title: "Unlock folders", problem });
           }
         }
         startLater(machine?.vms ?? [], opened, memory);
         const result = await repair(step);
         return {
           done: [
-            ...opened.map((name) => `Unlock the dataset ${name}`),
+            ...(network === "kept" ? [networkTitle] : []),
+            ...opened.map((name) => `Unlock the folder ${name}`),
             ...result.done,
           ],
           failed: [...failed, ...result.failed],
@@ -417,7 +439,14 @@ export function createMachineSettings(
 }
 
 const emptyState: MachineState = {
-  ...{ shares: [], exports: [], snapshots: [], vms: [], news: [] },
+  ...{
+    missingPools: [],
+    shares: [],
+    exports: [],
+    snapshots: [],
+    vms: [],
+    news: [],
+  },
 };
 
 /** Everything that somebody agrees to with a change. */
