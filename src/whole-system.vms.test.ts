@@ -172,6 +172,11 @@ test("a VM gets other settings, and its disk only grows", async () => {
       .replace('"20GiB"', '"40GiB"')
       .replace(/(mac = .*\n)/, "$1autostart = false\n"),
   );
+  // Saving the same again is done at once.
+  const same = { ...smaller, size: 40, autostart: false };
+  expect(await system.change("/api/vms/settings", same)).toMatchObject({
+    ...{ status: "succeeded", steps: [] },
+  });
   expect((await system.read()).vms[0]).toMatchObject({
     ...{ state: "running", startsWithMachine: false },
     memoryBytes: 2 * 2 ** 30,
@@ -245,6 +250,25 @@ test("a VM that the machine can't make is taken back, and hides nothing", async 
   expect(configSources[0]!.changes).toEqual([]);
   rmSync(place, { recursive: true });
   expect((await system.change("/api/vms/add", db)).status).toBe("succeeded");
+}, 40_000);
+
+test("two changes of one machine wait for each other", async () => {
+  const settings = (name: string, cpus: number) => ({
+    ...{ id: `${machineId}/${name}`, cpus, memory: 1.5, size: 20 },
+    autostart: true,
+  });
+  await system.change("/api/vms/add", { ...wanted, name: "mail" });
+  const both = await Promise.all([
+    system.change("/api/vms/settings", settings("db", 3)),
+    system.change("/api/vms/settings", settings("mail", 4)),
+  ]);
+  expect(both.map(({ status }) => status)).toEqual(["succeeded", "succeeded"]);
+  const { vms } = await system.read();
+  expect(vms.map(({ name, cpus }) => [name, cpus])).toEqual([
+    ["db", 3],
+    ["mail", 4],
+  ]);
+  await system.change("/api/vms/remove", { id: `${machineId}/mail` });
 }, 40_000);
 
 test("what somebody else pushes in between is never applied unseen", async () => {

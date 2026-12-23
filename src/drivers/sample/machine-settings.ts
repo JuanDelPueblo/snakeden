@@ -4,6 +4,7 @@ import {
   Problem,
   type Progress,
 } from "../../core/drivers.ts";
+import { Queue } from "../../agent/apps/queue.ts";
 import { contentId } from "../../core/content-id.ts";
 import type { Share, Vm } from "../../core/types.ts";
 import { read } from "../../config/change-machine.ts";
@@ -124,6 +125,7 @@ export function sampleMachine(
 ): Methods {
   /** The folders that were made since the start. */
   const made = new Set<string>();
+  const changes = new Queue();
 
   async function apply(text: string, progress: Progress): Promise<void> {
     const found = read(text);
@@ -209,7 +211,9 @@ export function sampleMachine(
     return vm;
   }
   function save(vm: Vm, isBeforeUndo?: true) {
-    const at = new Date().toISOString();
+    // Two can be saved in one second.
+    const last = Date.parse(vm.states?.[0]?.at ?? "") || 0;
+    const at = new Date(Math.max(Date.now(), last + 1000)).toISOString();
     const id = at.replace(/[-:]|\.\d+/g, "");
     const state = { id, at, ...(isBeforeUndo && { isBeforeUndo }) };
     vm.states = [state, ...(vm.states ?? [])];
@@ -260,13 +264,14 @@ export function sampleMachine(
       };
     },
 
-    async changeMachine(_, save, progress) {
-      const now = homelab.machineFiles.get(machineFile(home)) ?? "";
-      const text = await save(contentId(now));
-      progress.step("Waiting until Home server has it");
-      await wait(1200);
-      await apply(text, progress);
-    },
+    changeMachine: (_, save, progress) =>
+      changes.run(async () => {
+        const now = homelab.machineFiles.get(machineFile(home)) ?? "";
+        const text = await save(contentId(now));
+        progress.step("Waiting until Home server has it");
+        await wait(1200);
+        await apply(text, progress);
+      }),
 
     async saveVm(vmId, progress) {
       progress.step("Saving how it is now");

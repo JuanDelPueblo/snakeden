@@ -66,6 +66,9 @@ export class MachineSettings {
     progress: Progress,
     secrets: Secret[] = [],
   ): Promise<void> {
+    const now = await this.read();
+    // Nothing would arrive on the machine, however long somebody waits.
+    if (secrets.length === 0 && orProblem(edit(now)) === now) return;
     const saved: Saved = {};
     try {
       await this.save(edit, message, progress, secrets, saved);

@@ -8,6 +8,7 @@ import {
   type Progress,
   type VmsDriver,
 } from "../../core/drivers.ts";
+import { Queue } from "../../agent/apps/queue.ts";
 import type { Request } from "../../agent/protocol.ts";
 import { requireSingle } from "./alerts.ts";
 import type { Place } from "./apps.ts";
@@ -139,6 +140,49 @@ export function agentMachine(
     await follow(link, pace, request, progress, { late });
   }
 
+  /** Two people can change something else about the same machine. The second one waits. */
+  const changes = new Queue();
+  async function changeMachine(
+    save: (seen: string) => Promise<string>,
+    progress: Progress,
+    isTakenBack?: true,
+  ): Promise<void> {
+    requireSingle(link);
+
+    const before = await askGit();
+    if (before.look.changes.length > 0 && !isTakenBack) {
+      throw new Problem(
+        `Other changes are waiting for ${machine}. Apply those first, under "Config changes".`,
+        409,
+      );
+    }
+    const file = contentId(await save(before.look.file!));
+    progress.step(`Waiting until ${machine} has it`);
+    const end = performance.now() + pace.arrivalMs;
+    let now: typeof before;
+    for (;;) {
+      now = await askGit();
+      // With only a new password, the file is the same as before.
+      if (now.look.file === file && now.commit !== before.commit) break;
+      if (performance.now() > end) {
+        throw new Problem(
+          `Git has the new settings, but ${machine} doesn't see them yet. Look under "Config changes" in a few minutes.`,
+          504,
+        );
+      }
+      await Bun.sleep(pace.askMs);
+    }
+    if (now.look.changes.length > 0) {
+      await applyToMachine(link, pace, now.look.id, progress, false);
+    }
+    const news = now.look.problems.filter(
+      (one) => !before.look.problems.includes(one),
+    );
+    if (news.length > 0 && !isTakenBack) {
+      throw new Problem(news.join(" "), 409);
+    }
+  }
+
   return {
     hasMachine: (id) => id === link.id,
     machineFile: () => machineFile(place),
@@ -162,41 +206,7 @@ export function agentMachine(
       return { file: inGit(place, secretsFile), seen, text };
     },
 
-    async changeMachine(_, save, progress, isTakenBack) {
-      requireSingle(link);
-      const before = await askGit();
-      if (before.look.changes.length > 0 && !isTakenBack) {
-        throw new Problem(
-          `Other changes are waiting for ${machine}. Apply those first, under "Config changes".`,
-          409,
-        );
-      }
-      const file = contentId(await save(before.look.file!));
-      progress.step(`Waiting until ${machine} has it`);
-      const end = performance.now() + pace.arrivalMs;
-      let now: typeof before;
-      for (;;) {
-        now = await askGit();
-        // With only a new password, the file is the same as before.
-        if (now.look.file === file && now.commit !== before.commit) break;
-        if (performance.now() > end) {
-          throw new Problem(
-            `Git has the new settings, but ${machine} doesn't see them yet. Look under "Config changes" in a few minutes.`,
-            504,
-          );
-        }
-        await Bun.sleep(pace.askMs);
-      }
-      if (now.look.changes.length > 0) {
-        await applyToMachine(link, pace, now.look.id, progress, false);
-      }
-      const news = now.look.problems.filter(
-        (one) => !before.look.problems.includes(one),
-      );
-      if (news.length > 0 && !isTakenBack) {
-        throw new Problem(news.join(" "), 409);
-      }
-    },
+    changeMachine: (_, ...given) => changes.run(() => changeMachine(...given)),
 
     async saveVm(vmId, progress) {
       const vm = findVm(link, vmId);
