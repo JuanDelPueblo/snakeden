@@ -66,7 +66,7 @@ export class Reports {
   async watch(
     tell: (apps: AppReport[]) => void,
     signal: AbortSignal,
-    lookAfter: () => Promise<void>,
+    lookAfter: () => void,
   ): Promise<void> {
     const stopped = new Promise<void>((resolve) => {
       if (signal.aborted) resolve();
@@ -74,11 +74,11 @@ export class Reports {
     });
     void this.listen(signal);
     const clock = setInterval(() => {
-      void lookAfter();
+      lookAfter();
       // A line to Docker can be silent for another reason than that nothing happens.
       this.wake();
     }, lookAfterMs);
-    void lookAfter();
+    lookAfter();
     let told = "";
     let containers: Map<string, Container[]> | undefined;
     this.wake();

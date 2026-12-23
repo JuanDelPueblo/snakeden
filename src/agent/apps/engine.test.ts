@@ -385,7 +385,7 @@ test("an undo brings back data and version, and can be undone", async () => {
 });
 
 test("keeps a few snapshots and the image from before", async () => {
-  home.start({ keep: { snapshots: { count: 2, days: 14 } } });
+  home.start({ keepSnapshots: { count: 2, days: 14 } });
   for (const tag of ["1", "2", "3", "4"]) await deploy(tag);
   const images = (await report()).snapshots.map(({ images }) => images[0]);
   expect(images).toMatchObject([{ image: "wiki:3" }, { image: "wiki:2" }]);
@@ -394,7 +394,7 @@ test("keeps a few snapshots and the image from before", async () => {
   ]);
 
   // The last one stays, however old it is.
-  home.start({ keep: { snapshots: { count: 2, days: -1 } } });
+  home.start({ keepSnapshots: { count: 2, days: -1 } });
   await deploy("5");
   expect((await report()).snapshots).toHaveLength(1);
   // An image from before is downloaded again when it is needed.

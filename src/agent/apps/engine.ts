@@ -53,9 +53,7 @@ export type EngineOptions = {
   /** The socket of Docker. */
   socket?: string;
   traefik?: Traefik;
-  keep?: {
-    snapshots: { count: number; days: number };
-  };
+  keepSnapshots?: { count: number; days: number };
   /** With less than this on the disk, nothing new is installed. */
   leastFreeBytes?: number;
   // The rest is for tests.
@@ -106,6 +104,7 @@ class Engine implements AppEngine {
       socket = "/var/run/docker.sock",
       traefik = { host: "127.0.0.1", port: 443 },
     } = options;
+    if (!isName(options.machine)) throw new Error("A machine needs a name.");
     this.layout = layoutOf(root);
     const run = withMark(options.run ?? runProgram, root);
     this.docker =
@@ -148,7 +147,7 @@ class Engine implements AppEngine {
     this.changes = new Changes({
       ...{ layout, docker, repo, states, volumes, snapshots, atPoint },
       runner: this.runner,
-      keep: options.keep?.snapshots ?? { count: 5, days: 14 },
+      keep: options.keepSnapshots ?? { count: 5, days: 14 },
     });
     this.reports = new Reports({
       ...this.preparing,
@@ -196,7 +195,11 @@ class Engine implements AppEngine {
     tell: (apps: AppReport[]) => void,
     signal: AbortSignal,
   ): Promise<void> {
-    await this.reports.watch(tell, signal, () => this.lookAfter());
+    await this.reports.watch(tell, signal, () => {
+      this.lookAfter().catch((error) =>
+        console.error("Couldn't look after the apps:", error),
+      );
+    });
   }
 
   async deploy(
@@ -232,6 +235,7 @@ class Engine implements AppEngine {
           );
         }
         step("Checking the new version");
+        await this.volumes.requireWhole(this.layout.app(app).data);
         if (!deployed && (await this.docker.containers(app)).length > 0) {
           throw new AppProblem(
             `This machine already runs containers of a project called ${app}, and they aren't from here. Remove them first.`,
@@ -266,6 +270,7 @@ class Engine implements AppEngine {
       }
       begun.commit = version.commit;
       this.runner.requireMounts(version);
+      await this.volumes.requireWhole(this.layout.app(app).data);
       requireSpace(this.layout.root, this.preparing.leastFreeBytes);
       step("Downloading images");
       const { folder, secrets } = this.snapshots.contents(app, snapshot);

@@ -340,6 +340,24 @@ networks: { proxy: { external: true } }
       expect(isThere()).not.toContain(otherImage.split("@")[1]!);
     }, 60_000);
 
+    test("data that a snapshot wouldn't have is never at risk", async () => {
+      const { data } = layoutOf(root).app(app);
+      const place = join(data, "own/films");
+      mkdirSync(place);
+      must("mount", "-t", "tmpfs", "none", place);
+      writeFileSync(join(place, "film"), "");
+      const why = `Something is mounted at ${place}`;
+      await expect(deploy({ number: 3 })).rejects.toThrow(why);
+      expect(allIn(place)).toEqual(["film"]);
+      must("umount", place);
+      if (kind === "btrfs") {
+        must("btrfs", "subvolume", "create", join(place, "deep"));
+        await expect(deploy({ number: 3 })).rejects.toThrow("subvolumes in");
+        must("btrfs", "subvolume", "delete", join(place, "deep"));
+      }
+      expect(await ask("/version")).toBe("2\n");
+    }, 60_000);
+
     test("logs, an automation, use and what changes outside", async () => {
       const lines = await engine.logs(app, { service: "web", lines: 5 });
       expect(lines).toMatchObject([
