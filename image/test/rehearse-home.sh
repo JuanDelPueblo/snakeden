@@ -5,6 +5,7 @@
 #
 #   rehearse-home.sh back      only TrueNAS, and the way back to it after its disk was wiped
 #   rehearse-home.sh day [N]   everything, N times with the same image and the same config repo
+#   rehearse-home.sh disk      the same once, and a disk of the mirror dies and gets replaced after the move
 cd "$(dirname "$0")"; . ./lib.sh; . ./lan.sh; . ./guest.sh; . ./app.sh; . ./rehearsal/world.sh; . ./rehearsal/den.sh
 TN_ISO=https://download.truenas.com/TrueNAS-SCALE-Goldeye/25.10.8/TrueNAS-SCALE-25.10.8.iso
 TN_SHA256=af5c8cea73d6258429aa0cad4b1a30732bd85db36b1ce9ce14a55be8f419d7bc
@@ -69,12 +70,16 @@ for round in $(seq "${2:-1}"); do
   try settings_from_git
   install_apps
   everything_at_home_works "After the move"
-  result "Restart of the server at home" "$(vm_reboot 400)"
-  everything_at_home_works "After a restart"
-  try power_cut
-  everything_at_home_works "After a power cut"
-  try ups_shutdown
-  everything_at_home_works "After the UPS"
+  if [ "$part" = disk ]; then
+    replace_disk
+  else
+    result "Restart of the server at home" "$(vm_reboot 400)"
+    everything_at_home_works "After a restart"
+    try power_cut
+    everything_at_home_works "After a power cut"
+    try ups_shutdown
+    everything_at_home_works "After the UPS"
+  fi
   at_cloud; vm_stop
   at_home; vm_stop
   back_to_truenas

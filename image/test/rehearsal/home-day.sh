@@ -278,3 +278,34 @@ ups_shutdown() {
   vm_start home $boot $pools; vm_wait
   on 'sed -i "s/ups.status: OB/ups.status: OL/" /etc/ups/auto; systemctl restart nut.target; journalctl -b -1 --no-pager -o cat | grep -E "on battery|power-fail|Journal stopped" | tail -3'
 }
+
+# replace_disk: one disk of the mirror dies, and the owner puts a new one of the same size in its place.
+replace_disk() {
+  say "A disk of the mirror dies"
+  local with="$pools" old
+  vm_stop
+  pools="$(disk "$WORK/ignis.raw" ignis) $(disk "$WORK/terra1.raw" terra1)"
+  # shellcheck disable=SC2086
+  vm_start home $boot $pools; vm_wait
+  on 'zpool status terra' | tee "$answers/pool-without-disk.txt"
+  everything_at_home_works "With one disk of two"
+  try den_shows '[.pools[] | select(.name == "terra") | .condition] == ["degraded"]' 180
+  den_state | jq '.pools[] | select(.name == "terra") | {condition, problem, advice, disks}' | tee "$answers/den-without-disk.json"
+
+  say "A new disk in its place"
+  vm_stop
+  truncate -s 0 "$WORK/terra3.raw"; truncate -s 12G "$WORK/terra3.raw"
+  pools="$pools $(disk "$WORK/terra3.raw" terra3)"
+  # shellcheck disable=SC2086
+  vm_start home $boot $pools; vm_wait
+  old="$(on 'zpool status terra' | awk '/UNAVAIL|FAULTED|REMOVED/ && / was / { print $1 }')"
+  [ -n "$old" ] || fail "The pool does not say which disk is gone"
+  on "zpool replace terra $old /dev/disk/by-id/virtio-terra3" || fail "The new disk is not taken"
+  on 'zpool wait -t resilver,replace terra; zpool scrub -w terra; zpool status terra; zpool get -H compatibility terra' | tee "$answers/pool-new-disk.txt"
+  grep -q 'state: ONLINE' "$answers/pool-new-disk.txt" || fail "The pool is not whole again"
+  grep -q 'errors: No known data errors' "$answers/pool-new-disk.txt" || fail "The pool has errors with the new disk"
+  try den_shows '[.pools[] | select(.name == "terra") | .condition] == ["healthy"]' 180
+  everything_at_home_works "With the new disk"
+  [ "$pools" != "$with" ] || fail "The new disk is not in use"
+  result "A disk of the mirror replaced" yes
+}

@@ -15,11 +15,11 @@ while not os.path.exists(sys.argv[2]):
 print(f"slowest read {worst:.2f} s")
 P
 one() {
-  local name="$1" file="$2" pid i verdict='?'
+  local name="$1" file="$2" pid i verdict='?'; shift 2
   cp /usr/share/OVMF/OVMF_VARS_4M.fd "$WORK/$name.vars"
   mkdir "$WORK/$name"; python3 "$WORK/slowest.py" "$iso" "$WORK/$name/stop" > "$WORK/$name/slowest" & local reader=$!
   vm_start "$name" -nodefaults -vga std $(disk "$WORK/boot.raw" system) -device qemu-xhci -drive "if=none,id=iso,format=raw,readonly=on,file=$file" \
-    -device usb-storage,drive=iso,removable=on,bootindex=0
+    -device usb-storage,drive=iso,removable=on,bootindex=0 "$@"
   for i in $(seq 180); do
     if sudo grep -qa 'Install SnakeDen' "$WORK/$name.log"; then verdict=fine; break; fi
     if sudo grep -qaE 'returned|failed to|Shell' "$WORK/$name.log"; then verdict=BAD; break; fi
@@ -27,16 +27,22 @@ one() {
   done
   touch "$WORK/$name/stop"; pid="$(sudo cat "$WORK/pid")"; sudo kill -9 "$pid"; wait "$reader"
   echo "STICK $name $verdict after $((i / 2)) s, $(cat "$WORK/$name/slowest")"
+  [ "$verdict" = fine ] || { sudo tail -n 150 "$WORK/$name.trace"; } || true
+  [ "$verdict" = fine ] && [ -f "$WORK/$name.trace" ] && sudo truncate -s 0 "$WORK/$name.trace"
   [ "$verdict" = fine ] || sudo cat "$WORK/$name.log" | sed 's/\x1b\[[0-9;=?]*[A-Za-z]//g' | tr -d '\r' | cut -c1-200 | head -30
 }
-export VM_MEMORY=2048
-truncate -s 1G "$WORK/boot.raw"
-for i in $(seq 25); do one "cached-$i" "$iso"; done
-for i in $(seq 25); do echo 3 | sudo tee /proc/sys/vm/drop_caches > /dev/null; one "cold-$i" "$iso"; done
-for i in $(seq 40); do
-  echo 3 | sudo tee /proc/sys/vm/drop_caches > /dev/null
-  # As in the rehearsal: large files were written just before, and others are read.
-  dd if=/dev/urandom of="$WORK/a.raw" bs=1M count=6000 conv=notrunc status=none & writer=$!
-  sleep 3; one "busy-$i" "$iso"; kill "$writer" 2> /dev/null || true; wait "$writer" 2> /dev/null || true
+# Now as on the day: two sticks, the disks of the server, much memory, and another machine that is busy.
+truncate -s 8M "$WORK/answers.img"; mkfs.vfat -n ANSWERS "$WORK/answers.img" > /dev/null
+for file in boot:20 ignis:24 terra1:12 terra2:12; do truncate -s "${file#*:}G" "$WORK/${file%:*}.raw"; done
+export VM_MEMORY=6144
+VM_SLOT=-other VM_MEMORY=3072 vm_start other -nodefaults -vga std -device qemu-xhci -drive "if=none,id=iso,format=raw,readonly=on,file=$iso" -device usb-storage,drive=iso,removable=on,bootindex=0
+for i in $(seq 200); do
+  # Memory runs short, and what the last machine wrote is still on its way to the disk.
+  dd if=/dev/zero of="$WORK/a.raw" bs=1M count=4000 conv=notrunc status=none & writer=$!
+  one "day-$i" "$iso" $(disk "$WORK/ignis.raw" ignis) $(disk "$WORK/terra1.raw" terra1) $(disk "$WORK/terra2.raw" terra2) \
+    -drive "if=none,id=answers,format=raw,file=$WORK/answers.img" -device usb-storage,drive=answers \
+    -msg timestamp=on -trace "enable=usb_msd*" -trace "enable=usb_xhci_port_reset" -D "$WORK/day-$i.trace"
+  wait "$writer" 2> /dev/null || true
 done
+sudo kill "$(sudo cat "$WORK/pid-other")"
 [ "$(sha256sum < "$iso")" = "$sha" ] || echo "STICK the file itself has changed"
