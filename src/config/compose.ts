@@ -36,7 +36,7 @@ export type Service = {
   image?: string;
   containerName?: string;
   /** By the key of the network in this file, with the other names that the service has there. */
-  networks: { key: string; aliases: string[] }[];
+  networks: { key: string; aliases: string[]; address?: string }[];
   /** Such as "host". */
   networkMode?: string;
   mounts: Mount[];
@@ -183,6 +183,9 @@ function readNetworks({ networks, network_mode }: Data): Service["networks"] {
     : Object.entries(asData(networks)).map(([key, value]) => ({
         key,
         aliases: asList(asData(value).aliases).map(String),
+        ...(isText(asData(value).ipv4_address) && {
+          address: String(asData(value).ipv4_address),
+        }),
       }));
   return list.length > 0 ? list : [{ key: "default", aliases: [] }];
 }
@@ -292,21 +295,43 @@ export const sharedNetworkRange = {
   traefik: "172.30.255.2",
 };
 
-/** The key of the shared network in this file, when the file has it. */
-export const sharedNetworkKey = ({ networks }: Compose) =>
-  networks.find(({ key, name = key }) => name === sharedNetwork)?.key;
+/**
+ * The network of a den, with nobody else than Traefik in it. Traefik speaks to the den without
+ * encryption, and in a network that they share, any app could pose as the den to Traefik and read the
+ * password.
+ */
+export const denNetwork = "den";
+export const denNetworkRange = {
+  subnet: "172.30.254.0/24",
+  gateway: "172.30.254.1",
+  range: "172.30.254.128/25",
+  /** The den believes what Traefik says about its visitors only from here. */
+  traefik: "172.30.254.2",
+};
 
-/** The names that other apps on the machine reach this service by. */
+/** Those that the agent makes. */
+export const isOwnNetwork = (name: string) =>
+  name === sharedNetwork || name === denNetwork;
+
+/** The place of a service in one of them, when it's in there. */
+export function placeIn(name: string, { networks }: Compose, service: Service) {
+  const found = networks.find((one) => (one.name ?? one.key) === name);
+  return service.networks.find(({ key }) => key === found?.key);
+}
+
+/** The names that Traefik and other apps on the machine reach this service by. */
 export function sharedNamesOf(compose: Compose, service: Service): string[] {
-  const key = sharedNetworkKey(compose);
-  const network = service.networks.find((one) => one.key === key);
-  if (!network) return [];
+  // Traefik is in both networks, so a name in one of them also counts in the other.
+  const places = [sharedNetwork, denNetwork].flatMap(
+    (name) => placeIn(name, compose, service) ?? [],
+  );
+  if (places.length === 0) return [];
   const { name, containerName } = service;
   return [
     ...new Set([
       name,
       ...(containerName ? [containerName] : []),
-      ...network.aliases,
+      ...places.flatMap(({ aliases }) => aliases),
     ]),
   ];
 }

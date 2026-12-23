@@ -3,6 +3,7 @@ import {
   homeFiles,
   homeUrlOf,
   imageIn,
+  inOwnNetwork,
   siteBelow,
   withImage,
 } from "./files.ts";
@@ -49,8 +50,8 @@ test("a den at the top of a domain would share its login with other sites", () =
 
 test("a new version changes one line, whatever else somebody has written there", () => {
   const before = files["compose.yaml"]!.replace(
-    "    networks: [proxy]",
-    "    networks: [proxy]\n    cpus: 2 # Slow machine",
+    "    networks: [den]",
+    "    networks: [den]\n    cpus: 2 # Slow machine",
   );
   const after = withImage(before, "ghcr.io/example/snakeden:1.3.0");
   expect(imageIn(after)).toBe("ghcr.io/example/snakeden:1.3.0");
@@ -58,4 +59,17 @@ test("a new version changes one line, whatever else somebody has written there",
   const other = "services:\n  web:\n    image: wiki:1.0.0\n";
   expect(withImage(other, image)).toBe(other);
   expect(imageIn(other)).toBeUndefined();
+});
+
+test("a home den from before leaves the network of the apps", () => {
+  const before = files["compose.yaml"]!.replace(
+    "networks: [den]",
+    "networks: [proxy]",
+  ).replace(/networks:\n.*\n {2}den:/, "networks:\n  proxy:");
+  const { networks } = Bun.YAML.parse(before) as { networks: object };
+  expect(networks).toEqual({ proxy: { external: true } });
+  const after = inOwnNetwork(before);
+  expect(after).not.toContain("proxy");
+  expect(Bun.YAML.parse(after)).toEqual(Bun.YAML.parse(files["compose.yaml"]!));
+  expect(inOwnNetwork(after)).toBe(after);
 });

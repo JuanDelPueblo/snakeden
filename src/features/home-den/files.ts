@@ -52,7 +52,7 @@ services:
       ${homeSecret}: \${${homeSecret}}
     volumes:
       - \${APP_DATA}:/data
-    networks: [proxy]
+    networks: [den]
     labels:
       homepage.group: System
       homepage.name: Home den
@@ -61,7 +61,8 @@ services:
       homepage.description: Works at home while the main den is away
 
 networks:
-  proxy:
+  # Only Traefik and SnakeDen are in here.
+  den:
     external: true
 `,
     "app.toml": `updates = "ask"  # The main den updates it.
@@ -105,5 +106,12 @@ export function withImage(compose: string, image: string): string {
     (_, start: string) => `${start}${image}`,
   );
 }
+
+/** The first home dens were in the network of all apps, where one of them could listen in. */
+export const inOwnNetwork = (compose: string): string =>
+  compose
+    .replace(/^( +networks: )\[proxy\]$/m, "$1[den]")
+    .replace(/^networks:\n {2}proxy:\n/m, "networks:\n  den:\n");
+
 export const imageIn = (compose: string): string | undefined =>
   /^\s+image:\s*["']?((?:\S*\/)?snakeden[:@][^\s"']+)/m.exec(compose)?.[1];

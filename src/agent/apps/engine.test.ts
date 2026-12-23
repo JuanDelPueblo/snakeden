@@ -80,7 +80,8 @@ test("installs an app and then a new version of it", async () => {
     "Waiting until it works",
   ]);
   expectVersion("1");
-  expect(home.docker.networks).toContain("proxy");
+  // The one of the den is only for a machine that has Traefik or the den.
+  expect([...home.docker.networks]).toEqual(["proxy"]);
   expect(await report()).toMatchObject({
     about: { name: "Wiki" },
     state: "running",

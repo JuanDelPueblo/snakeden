@@ -6,7 +6,7 @@ You need these things:
 
 - The main den is an app in your config repo, and has [access to GitHub](architecture.md#new-versions-from-git).
 - The main den has a name of its own, such as `den.example.com`, with nothing else below it. [What both share](#what-both-share) says why.
-- Another machine that is always on and runs [Traefik as setup makes it](setup.md).
+- Another machine that is always on and runs [Traefik as setup makes it](setup.md), also in [the network `den`](config-repo.md#the-network-den).
 
 ## Add it
 

@@ -19,6 +19,7 @@ import {
   homeFiles,
   homeSecret,
   imageIn,
+  inOwnNetwork,
   siteBelow,
   withImage,
 } from "./files.ts";
@@ -156,7 +157,7 @@ export async function addHome(
           before === ""
             ? text
             : path === "compose.yaml"
-              ? withImage(before, image)
+              ? inOwnNetwork(withImage(before, image))
               : before,
       })),
       { file: sealed.file, change: () => sealed.text },
@@ -252,7 +253,7 @@ export async function updateHome(
       {
         file,
         change(text) {
-          const next = withImage(text, image);
+          const next = inOwnNetwork(withImage(text, image));
           if (imageIn(next) === image) return next;
           throw new Problem(
             `SnakeDen can't change the version in ${app.id}/compose.yaml. Write ${image} there yourself.`,

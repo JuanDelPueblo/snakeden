@@ -13,10 +13,17 @@ import {
   checkReadApp,
   checkRecipients,
   collide,
+  denNetworkHelp,
 } from "./check-app.ts";
 import { checkBackupFiles } from "./check-backup.ts";
-import { sharedNamesOf, sharedNetwork } from "./compose.ts";
+import {
+  denNetwork,
+  placeIn,
+  sharedNamesOf,
+  sharedNetwork,
+} from "./compose.ts";
 import { type Files, filesIn, foldersIn, isName, nameRule } from "./files.ts";
+import { isImageOf } from "./image.ts";
 import { type Machine, readMachine, rightsOf, secretsOf } from "./machine.ts";
 import { overlaps, portText } from "./ports.ts";
 import { type Problem, reportTo } from "./problem.ts";
@@ -123,6 +130,7 @@ export function checkRepo(
     );
     checkPortsTogether(machine, apps, reportIn);
     checkNamesTogether(apps, reportIn);
+    checkDenTogether(apps, reportIn);
     checkRoutersTogether(apps, reportIn);
     checkServices({ id, machine, apps }, reportIn);
   }
@@ -313,22 +321,25 @@ function checkPortsTogether(machine: Machine, apps: App[], reportIn: ReportIn) {
 
 /** Docker would send a request to any of the services that share a name. */
 function checkNamesTogether(apps: App[], reportIn: ReportIn) {
-  const shared = new Map<string, App>();
+  const shared = new Map<string, { app: App; network: string }>();
   const containers = new Map<string, App>();
   for (const app of apps) {
     const { compose } = app;
     if (!compose) continue;
     for (const service of compose.services) {
       const report = reportIn(`${app.folder}/${composeFile}`);
+      const network = placeIn(sharedNetwork, compose, service)
+        ? sharedNetwork
+        : denNetwork;
       for (const name of sharedNamesOf(compose, service)) {
         const other = shared.get(name);
-        if (other && other !== app) {
+        if (other && other.app !== app) {
           report(
-            `The app ${other.id} also has "${name}" in the network ${sharedNetwork}, so requests would reach either of them. Rename the service, or take it out of the network if only its own app needs it.`,
+            `The app ${other.app.id} also has "${name}" in the network ${other.network}, so requests would reach either of them. Rename the service, or take it out of the network if only its own app needs it.`,
             { line: service.line },
           );
         }
-        shared.set(name, app);
+        shared.set(name, { app, network });
       }
       const { containerName } = service;
       if (containerName === undefined) continue;
@@ -341,6 +352,29 @@ function checkNamesTogether(apps: App[], reportIn: ReportIn) {
       }
       containers.set(containerName, app);
     }
+  }
+}
+
+/** Without Traefik in its network, nobody could open the den. */
+function checkDenTogether(apps: App[], reportIn: ReportIn) {
+  const inDen = (image: string) =>
+    apps.flatMap((app) =>
+      (app.compose?.services ?? [])
+        .filter((one) => one.image && isImageOf(one.image, image))
+        .map((service) => ({
+          app,
+          service,
+          isInside: placeIn(denNetwork, app.compose!, service) !== undefined,
+        })),
+    );
+  const [traefik, ...others] = inDen("traefik");
+  if (!traefik || [traefik, ...others].some(({ isInside }) => isInside)) return;
+  for (const { app, service, isInside } of inDen("snakeden")) {
+    if (!isInside) continue;
+    reportIn(`${app.folder}/${composeFile}`)(
+      `Traefik isn't in the network ${denNetwork}, so nobody could open SnakeDen. Add the network to ${traefik.app.folder}/${composeFile}. ${denNetworkHelp}`,
+      { line: service.lineOf("networks") },
+    );
   }
 }
 

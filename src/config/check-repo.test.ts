@@ -93,6 +93,35 @@ test("two apps can't have the same name in the shared network", () => {
   expect(problemsWith(named)[0]).toContain("Remove container_name");
 });
 
+test("Traefik is with the den, and knows only one app by its name", () => {
+  const both =
+    "networks: { proxy: { external: true }, den: { external: true } }\n";
+  const den = `services:
+  snakeden: { image: "ghcr.io/example/snakeden:1.0.0", networks: [den] }
+${both}`;
+  const files = { "home/snakeden/compose.yaml": den };
+  expect(problemsWith(files)).toEqual([
+    expect.stringContaining("Traefik isn't in the network den, so nobody"),
+  ]);
+  const traefik = goodRepo()
+    .get("home/traefik/compose.yaml")!
+    .replace("172.30.255.2\n", "$&      den: { ipv4_address: 172.30.254.2 }\n")
+    .replace(/$/, "  den: { external: true }\n");
+  const right = { ...files, "home/traefik/compose.yaml": traefik };
+  expect(problemsWith(right)).toEqual([]);
+  // Traefik would send some of the passwords there.
+  expect(
+    problemsWith({
+      ...right,
+      "home/wiki/compose.yaml": app(
+        "networks: { proxy: { aliases: [snakeden] } }",
+      ),
+    }),
+  ).toEqual([
+    expect.stringContaining('The app snakeden also has "snakeden" in the net'),
+  ]);
+});
+
 const route = (name: string, host: string, more = "") => `http:
   routers:
     ${name}:

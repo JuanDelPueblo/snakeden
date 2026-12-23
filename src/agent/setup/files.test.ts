@@ -47,6 +47,19 @@ test("what is there stays as it is", async () => {
     "attic/traefik/traefik.yaml",
     "http: { middlewares: { tailnet-only: { ipAllowList: { sourceRange: ['100.64.0.0/10'] } } } }\n",
   );
+  // Nobody could open a den without Traefik in its network.
+  await expect(make(files)).rejects.toThrow(
+    "Traefik isn't in the network den, so nobody could open SnakeDen. Add the network to attic/traefik/compose.yaml.",
+  );
+  files.set(
+    "attic/traefik/compose.yaml",
+    `services:
+  traefik:
+    image: traefik:v3.0.0
+    networks: { proxy: {}, den: { ipv4_address: 172.30.254.2 } }
+networks: { proxy: { external: true }, den: { external: true } }
+`,
+  );
   const next = (await make(files)) as Record<string, string>;
   expect(Object.keys(next).sort()).toEqual([
     ...[".github/workflows/checks.yaml", ".sops.yaml"],
