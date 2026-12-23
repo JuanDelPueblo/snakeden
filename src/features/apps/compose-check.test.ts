@@ -56,7 +56,7 @@ const bad: [string, number | undefined, RegExp][] = [
   [app("volumes:\n  - other:/b"), 5, /neither/],
   [app("volumes:\n  - /a:/b:ro:x"), 5, /look like/],
   [app("depends_on: [db]"), 4, /No service has the name "db"/],
-  [app("networks:\n  web:"), 5, /no network "web"/],
+  [app("networks:\n  web:"), 5, /No network has the name "web"/],
   ["services:\n  app:\n    restart: always", 2, /needs an image/],
   ["services:\n  app:", 2, /needs an image/],
   ["services: [a]", 1, /list of services/],
