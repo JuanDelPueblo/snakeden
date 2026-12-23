@@ -44,6 +44,8 @@ export class MainSide {
       login: LoginSecret;
       /** Everything but the machines, which depend on the home den. */
       read: () => Omit<SharedWithHome, "login" | "machines" | "mainMachine">;
+      /** Makes everything new that a home den without trust still has, besides the login. */
+      lockOut: () => void;
       timing?: Partial<MainTiming>;
     },
   ) {
@@ -69,6 +71,10 @@ export class MainSide {
       !machines.some(({ id }) => id === this.saved!.machineId)
     ) {
       this.save(undefined);
+    }
+    if (this.saved && !this.trusted && !this.saved.isLockedOut) {
+      this.lockOut();
+      this.save({ ...this.saved, isLockedOut: true });
     }
     this.introduce();
     this.show();
@@ -131,6 +137,7 @@ export class MainSide {
   save(saved: SavedHome | undefined): void {
     const { database } = this.options;
     const isOther = saved?.tokenHash !== this.saved?.tokenHash;
+    if (isOther) this.lockOut();
     if (saved) {
       database
         .query(
@@ -149,6 +156,12 @@ export class MainSide {
     }
     this.introduce();
     this.show();
+  }
+
+  private lockOut(): void {
+    const { hasAnswered, isLockedOut } = this.saved ?? {};
+    // One that has never asked for anything has no keys.
+    if (hasAnswered && !isLockedOut) this.options.lockOut();
   }
 
   private readonly ends = new Set<() => void>();

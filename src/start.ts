@@ -135,6 +135,7 @@ export function start(
       : new MainSide({
           ...{ database, care, den, timing: homeTiming.main },
           login: secret!,
+          lockOut: () => notifications.renewKeys(),
           read: () => ({
             push: notifications.export(),
             keys: keys.export(),

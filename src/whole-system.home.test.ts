@@ -409,6 +409,7 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     const before = await calm(pushes);
     const page = await home.watch();
     const token = world.homeToken();
+    const oldKey = await notificationKey();
     await Bun.sleep(100);
     expect(page.isOver()).toBe(false);
     await world.stopMain();
@@ -417,6 +418,9 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     expect(await main.logIn()).toBe(200);
     // Somebody may have changed it because this key was stolen.
     expect(await askWith(token)).toBe(401);
+    // Nor may whoever has it send notifications in the name of this den.
+    const renewed = await notificationKey();
+    expect(renewed).not.toBe(oldKey);
     while (!page.isOver()) await Bun.sleep(20);
     while (machines.some(world.trustsHome)) await Bun.sleep(20);
     expect(await home.read()).toBeUndefined();
@@ -431,6 +435,8 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
         .slice(before)
         .some(({ message }) => message.title.startsWith("The home den has to"));
     while (!isTold()) await Bun.sleep(20);
+    // Once is enough. After every change, each device has to subscribe again.
+    expect(await notificationKey()).toBe(renewed);
 
     const again = await main.change("/api/home-den/add", { machine: "home" });
     expect(again).toMatchObject({ status: "succeeded" });
@@ -499,7 +505,10 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     expect(await home.read()).toBeUndefined();
     expect(await home.logIn()).not.toBe(200);
     await Bun.sleep(1200);
-    expect(pushes.deliveries).toHaveLength(before);
+    const told = pushes.deliveries.slice(before).map(({ message }) => message);
+    expect([...new Set(told.map(({ title }) => title))]).toEqual([
+      "Open SnakeDen on this device",
+    ]);
     goOn();
     expect((await main.endOf(id)).status).toBe("succeeded");
     // It can come back, with a new key.
@@ -560,13 +569,22 @@ describe.skipIf(!canRun)("a main den and a home den", () => {
     expect(done).toMatchObject({ status: "succeeded" });
     while (!world.trustsHome("garage")) await Bun.sleep(20);
     const token = world.homeToken();
+    const oldKey = await notificationKey();
     expect(
       (await main.post("/api/machines/expel", { id: "home" })).status,
     ).toBe(204);
     await main.until(({ dens }) => !("home" in dens), "no home den");
     expect(await askWith(token)).toBe(401);
     while (world.trustsHome("garage")) await Bun.sleep(20);
+    expect(await notificationKey()).not.toBe(oldKey);
   }, 60_000);
+
+  async function notificationKey(): Promise<string> {
+    const answer = await fetch(`${world.main.at}/api/notifications/key`, {
+      headers: { cookie: world.main.cookie() },
+    });
+    return ((await answer.json()) as { key: string }).key;
+  }
 
   /** What the main den answers to whoever has this token. */
   async function askWith(token: string): Promise<number> {

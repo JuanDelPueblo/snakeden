@@ -94,6 +94,31 @@ export async function turnOn(): Promise<PushDevice | undefined> {
   return send<PushDevice>(`${path}/change`, { id: device.id, push: true });
 }
 
+/**
+ * Subscribes again when the den has another key than the one that this browser knows, and tells the den
+ * about a subscription that it may have missed. It asks nobody, because the person has agreed before.
+ */
+export async function keepSubscribed(): Promise<void> {
+  const before = await readSubscription();
+  if (!before) return;
+  const { key } = await load<{ key: string }>("/api/notifications/key");
+  const replaces = readLastId() ?? (await deviceId(before.endpoint));
+  const known = before.options.applicationServerKey;
+  const isRight = !known || toText(known) === key;
+  if (isRight && (await deviceId(before.endpoint)) === replaces) return;
+  const subscription = isRight ? before : await subscribe(key);
+  const device = await send<PushDevice>("/api/notifications/devices", {
+    ...{ subscription: subscription.toJSON(), replaces, isRenewal: true },
+  } satisfies NewDevice);
+  await rememberId(device.id);
+}
+
+const toText = (bytes: ArrayBuffer) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+
 async function subscribe(key: string): Promise<PushSubscription> {
   const { pushManager } = await navigator.serviceWorker.ready;
   const options = { userVisibleOnly: true, applicationServerKey: key };
