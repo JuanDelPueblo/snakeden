@@ -8,6 +8,7 @@ import type { Step } from "../system.ts";
 import { isVersion6 } from "./addresses.ts";
 import {
   header,
+  inOneLine,
   isAsWanted,
   isOurs,
   type Paths,
@@ -121,7 +122,7 @@ function profile(name: string, rows: string[]): Profile {
   const uuid = hash
     .slice(0, 32)
     .replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12})$/, "$1-$2-8$3-8$4-$5");
-  const [first = "", ...rest] = rows;
+  const [first = "", ...rest] = rows.map(inOneLine);
   const content = [first, `uuid=${uuid}`, ...rest].join("\n").trimEnd();
   return { name, uuid, content: `${header}${content}\n` };
 }
