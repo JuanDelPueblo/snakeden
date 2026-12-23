@@ -72,6 +72,37 @@ test("a hot disk is judged by its own limit, and doesn't flap", () => {
   expect(levels({ hottestC: 0 }, 40)).toEqual([undefined]);
 });
 
+test("errors of the memory and a wrong clock are told", () => {
+  const find = finder();
+  expect(find({ memoryErrors: 0 })).toEqual([]);
+  expect(find({ memoryErrors: 3 })).toMatchObject([
+    { level: "critical", title: "The memory of Home server has errors" },
+  ]);
+  const clock = { ...machine, clockOffMs: 5 * 60_000 };
+  const look = alertsOf("agent:home-server", clock);
+  const texts = () => look(reportOf(), [], false).map(({ text }) => text);
+  expect(texts()).toEqual([]);
+  clock.clockOffMs = 90 * 60_000;
+  expect(texts()[0]).toStartWith("It's 90 minutes behind the one of SnakeDen");
+  clock.clockOffMs = -7 * 60_000;
+  expect(texts()[0]).toStartWith("It's 7 minutes ahead of the one of SnakeDen");
+});
+
+test("a disk that never manages its tests is named", () => {
+  const find = alertsOf("agent:home-server", machine);
+  const own = {
+    ...{ now: new Date().toISOString(), missingPools: [], shares: [] },
+    ...{ exports: [], snapshots: [], vms: [], news: [] },
+    untestedDisks: [{ id: "disk-1", name: "sda", problem: "It's too busy." }],
+  };
+  expect(find(reportOf(), [], false, [], own)).toMatchObject([
+    {
+      ...{ level: "warning", diskId: "disk-1", text: "It's too busy." },
+      title: "Disk sda in Home server hasn't tested itself for long",
+    },
+  ]);
+});
+
 test("space runs out by share and by size, and doesn't flap", () => {
   const find = finder();
   const level = (freeGb: number, totalGb: number, path = "/") =>

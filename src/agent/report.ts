@@ -6,6 +6,7 @@ import {
   readBlocks,
 } from "./disks.ts";
 import { type FileSystemsOptions, readFileSystems } from "./file-systems.ts";
+import { readMemoryErrors } from "./memory-errors.ts";
 import { parseReport, type Report } from "./protocol.ts";
 import { type Run, run as runProgram } from "./run.ts";
 import type { SystemUpdater } from "./system.ts";
@@ -22,6 +23,7 @@ export type ReporterOptions = {
   readText?: (path: string) => Promise<string>;
   /** How long one part may keep the others waiting. */
   patienceMs?: number;
+  readMemory?: () => Promise<number | undefined>;
 } & Pick<DisksOptions, "readLimit"> &
   Pick<PoolsOptions, "resolve"> &
   Pick<FileSystemsOptions, "readMounts">;
@@ -42,6 +44,7 @@ export function createReporter(
     now = Date.now,
     readText = (path) => readFile(path, "utf8"),
     patienceMs = 60_000,
+    readMemory = () => readMemoryErrors(),
   } = options;
   const disks = createDisks({
     run,
@@ -113,13 +116,15 @@ export function createReporter(
     }: {
       findUpdates: boolean;
     }): Promise<MachineReport> {
-      const [bootId, uptime, release, storage, system] = await Promise.all([
-        readText("/proc/sys/kernel/random/boot_id"),
-        readText("/proc/uptime"),
-        part("the name of the system", () => readText("/etc/os-release")),
-        readStorage(),
-        readSystem(findUpdates),
-      ]);
+      const [bootId, uptime, release, storage, system, memoryErrors] =
+        await Promise.all([
+          readText("/proc/sys/kernel/random/boot_id"),
+          readText("/proc/uptime"),
+          part("the name of the system", () => readText("/etc/os-release")),
+          readStorage(),
+          readSystem(findUpdates),
+          part("the errors of the memory", readMemory),
+        ]);
       const time = now();
       const seconds = Number.parseFloat(uptime);
       return fit({
@@ -132,6 +137,7 @@ export function createReporter(
         system: systemName(release ?? ""),
         ...storage,
         ...system,
+        memoryErrors,
       });
     },
 
@@ -169,6 +175,7 @@ export function fit(report: MachineReport): MachineReport {
     updates: undefined,
     restartNeededSince: undefined,
     previous: undefined,
+    memoryErrors: undefined,
   };
   function check(part: Partial<MachineReport>): MachineReport | undefined {
     try {
@@ -206,6 +213,7 @@ export function fit(report: MachineReport): MachineReport {
     restartNeededSince: check({ restartNeededSince: whole.restartNeededSince })
       ?.restartNeededSince,
     previous: check({ previous: whole.previous })?.previous,
+    memoryErrors: check({ memoryErrors: whole.memoryErrors })?.memoryErrors,
   };
   // Only a machine with thousands of folders in dozens of pools gets here. The disks matter more.
   if (sizeOf(fitting) > largestReport) {

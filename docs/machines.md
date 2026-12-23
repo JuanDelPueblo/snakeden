@@ -264,6 +264,35 @@ If the den runs on the same machine, it always answers. The agent then also asks
 
 The service begins with the machine: it takes a change of the network back that was interrupted, unlocks folders and mounts them, and starts the VMs that were waiting for them. Then it finishes the changes of apps that were interrupted, and clears away what an interrupted backup has left. Only after that does it accept new ones.
 
+## Alerts compared with TrueNAS
+
+TrueNAS 25.10 has almost 150 kinds of alerts. They are in `src/middlewared/middlewared/alert/source` of its source. This is what becomes of those that matter at home:
+
+| TrueNAS warns about                             | In SnakeDen                                                                                                                                                                        |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A pool that isn't healthy, or almost full       | Yes. Almost full begins at 90 %, and gets urgent at 96 %.                                                                                                                          |
+| The disk that the system is on                  | Yes, like every other disk and folder                                                                                                                                              |
+| Errors of disks, failed tests, no spare sectors | Yes. SnakeDen also says when a disk doesn't manage its tests.                                                                                                                      |
+| A disk that is too hot                          | Yes, by the limit that the disk names                                                                                                                                              |
+| Snapshots, replications and rsync that fail     | Yes, for the earlier states of folders, for backups and for copies of VMs. SnakeDen also says when a backup is late or damaged, or when a test of it fails. A success is no alert. |
+| Shares that can't be used, or are locked        | Yes, with the reason                                                                                                                                                               |
+| The UPS: on battery, low, silent, worn out      | Yes                                                                                                                                                                                |
+| Apps that can't start                           | Yes, also apps that are down, unhealthy or only partly running, and Docker itself                                                                                                  |
+| Errors that the memory can't correct            | Yes. TrueNAS only does that on its own hardware.                                                                                                                                   |
+| A clock that is wrong                           | Yes, from five minutes on. On the machine that the den runs on, nobody notices.                                                                                                    |
+| Updates of the system                           | Only when one has waited for a week, closes a serious hole, was refused or didn't work                                                                                             |
+| Updates of apps, new features of a pool         | No alert. "Updates" lists those of apps.                                                                                                                                           |
+| Changed files of the system                     | No alert. The page of the machine lists them.                                                                                                                                      |
+| Certificates that end soon                      | Not yet. Traefik renews them by itself, but nobody is told when that fails.                                                                                                        |
+| Failed sign-ins over SSH                        | No. SSH only takes keys, never a password, and on a server that the internet reaches, the tries never stop. The den itself slows down whoever guesses its password.                |
+| Old SMB protocols and weak passwords for shares | Not needed. Samba refuses them.                                                                                                                                                    |
+| Too many snapshots, full quotas                 | No. SnakeDen deletes old snapshots itself, and sets no quotas.                                                                                                                     |
+| The wear of an SSD                              | No. Most SSDs work long after the number that their maker names. The alert comes when the spare memory runs out.                                                                   |
+| iSCSI, Active Directory, KMIP, FIPS, VMware     | No, because SnakeDen has none of these                                                                                                                                             |
+| Two controllers, enclosures, licenses, support  | No. These are about the hardware and the contracts of the company behind TrueNAS.                                                                                                  |
+
+SnakeDen also warns about a machine that is offline, a VM that has failed or is gone, a DNS server at home that doesn't answer, and two copies of a machine.
+
 ## What an attacker could do
 
 | Attack                                                 | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |

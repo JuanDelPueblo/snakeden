@@ -532,6 +532,8 @@ export const parseReport = object({
   restartNeededSince: optional(date),
   /** The system before the last update, when the machine can go back to it. */
   previous: optional(object({ id, name: text(200) })),
+  /** Errors since the start that the memory couldn't correct. Undefined when it can't notice them. */
+  memoryErrors: optional(whole()),
   /** What somebody has changed by hand. Undefined when it couldn't be found out. */
   changedFiles: optional(
     object({ files: list(changedFile, 200), isCut: optional(flag) }),

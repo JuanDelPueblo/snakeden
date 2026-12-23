@@ -65,6 +65,7 @@ function reporter(answers: Answers = {}, options: ReporterOptions = {}) {
     readMounts: async () => fixture("findmnt/vm.mountinfo"),
     readLimit: async () => undefined,
     resolve: followLinks("zfs/links.out"),
+    readMemory: async () => 2,
     ...options,
   });
 }
@@ -82,6 +83,7 @@ test("a report has everything that the den shows", async () => {
     updates: { available: { id: "image-3" } },
     restartNeededSince: "2026-05-01T08:00:00.000Z",
     previous: { id: "image-1" },
+    memoryErrors: 2,
   });
   expect(report.disks).toHaveLength(18);
   expect(report.pools.map(({ name }) => name)).toEqual(["tank"]);
