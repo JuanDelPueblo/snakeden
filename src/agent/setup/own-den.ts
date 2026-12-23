@@ -14,8 +14,6 @@ import { isKeyPair, type KeyPair, newKeyPair } from "../seal.ts";
 import { type State, type Store, writeSafely } from "../store.ts";
 import type { Step } from "./steps.ts";
 
-/** The user in the image of the den. */
-const denUser = 1000;
 const keyFile = "den-key.json";
 
 export type OwnDenOptions = {
@@ -30,6 +28,8 @@ export type OwnDenOptions = {
   url: string;
   machine: string;
   name: string;
+  /** The user in the image of the den. */
+  denUser?: number;
 };
 
 /**
@@ -38,6 +38,7 @@ export type OwnDenOptions = {
  */
 export function ownDenStep(options: OwnDenOptions): Step {
   const { run, root, store, service, app, url, machine, name } = options;
+  const { denUser = 1000 } = options;
   const { data } = layoutOf(root).app(app);
   return {
     title: "Introduce this machine to its den",
@@ -61,7 +62,7 @@ export function ownDenStep(options: OwnDenOptions): Step {
       let den = readKeys(data);
       if (!den) {
         den = newKeyPair();
-        writeForDen(join(data, keyFile), JSON.stringify(den));
+        writeFor(denUser, join(data, keyFile), JSON.stringify(den));
       }
       const state = readState(store);
       // The same ones after an interruption.
@@ -70,7 +71,8 @@ export function ownDenStep(options: OwnDenOptions): Step {
           ? state.keys
           : store.keysFor(`own den ${den.publicKey}`);
       const { publicKey } = keys;
-      writeForDen(
+      writeFor(
+        denUser,
         join(data, ownMachineFile),
         JSON.stringify({ id: machine, name, publicKey }),
       );
@@ -86,10 +88,10 @@ export function ownDenStep(options: OwnDenOptions): Step {
 /** Whether the den has yet to read who this machine is. */
 export const hasNote = (data: string) => existsSync(join(data, ownMachineFile));
 
-function writeForDen(path: string, text: string): void {
+function writeFor(user: number, path: string, text: string): void {
   mkdirSync(join(path, ".."), { recursive: true });
   writeSafely(path, `${text}\n`);
-  chownSync(path, denUser, denUser);
+  chownSync(path, user, user);
 }
 
 /** Damaged keys are none, because they get replaced anyway. */

@@ -15,7 +15,7 @@ import { asData, readYaml } from "../../config/data.ts";
 import { type Files, foldersIn } from "../../config/files.ts";
 import { Answers, invitationIn } from "./answers.ts";
 import { appStep, installApp, readApp } from "./apps.ts";
-import { certificateStep } from "./certificate.ts";
+import { certificateStep, type IsTrusted } from "./certificate.ts";
 import { checkDisk, checkDocker, checkInternet, checkPorts } from "./checks.ts";
 import { Cloudflare } from "./cloudflare.ts";
 import { checksCommit, denImage } from "./build.ts";
@@ -29,7 +29,7 @@ import {
   proxyApp,
   type Wanted,
 } from "./files.ts";
-import { urlOf } from "./github.ts";
+import { type Hosts, urlOf } from "./github.ts";
 import { hasNote, ownDenStep } from "./own-den.ts";
 import {
   askFirstMachine,
@@ -65,6 +65,16 @@ export type SetupOptions = {
   yes: boolean;
   /** Whether this machine ran SnakeDen before. */
   again: boolean;
+  forTests?: {
+    hosts?: Hosts;
+    cloudflareApi?: string;
+    image?: string;
+    /** The user of the den's image. */
+    denUser?: number;
+    /** What is wrong with the machine. */
+    check?: () => Promise<string[]>;
+    isTrusted?: IsTrusted;
+  };
 };
 
 /** Makes this the first machine with a den, or brings it back after an installation. Returns the exit code. */
@@ -91,13 +101,17 @@ tokens. You can stop at any time with Ctrl+C and run "snakeden setup" again: you
 are kept in a file that only root can read, and deleted at the end.`,
   );
   say("\nChecking this machine");
-  await requireFit(run, root);
+  const { forTests = {} } = options;
+  const check = forTests.check ?? (() => problemsOf(run, root));
+  const problems = await check();
+  if (problems.length > 0) throw new AgentProblem(problems.join("\n"));
   const tailscale = await signInToTailscale(run, say);
   say("Everything is fine.");
 
   const asking: Asking = {
     ...{ run, say, ask: options.ask, answers },
     ...{ address: tailscale.address, ageKey: readAgeKey(root) },
+    ...{ hosts: forTests.hosts, cloudflareApi: forTests.cloudflareApi },
   };
   if (options.again) answers.keep("SNAKEDEN_BEFORE", "yes");
   const isKnown =
@@ -140,8 +154,9 @@ type Work = {
   finish: (madePassword?: string) => Promise<number>;
 };
 
-async function requireFit(run: Run, root: string): Promise<void> {
-  const problems = [
+/** Why SnakeDen can't run here. */
+async function problemsOf(run: Run, root: string): Promise<string[]> {
+  return [
     ...checkDisk(root),
     ...(await checkDocker(run)),
     // Traefik itself uses them later.
@@ -150,7 +165,6 @@ async function requireFit(run: Run, root: string): Promise<void> {
       : await checkPorts()),
     ...(await checkInternet()),
   ];
-  if (problems.length > 0) throw new AgentProblem(problems.join("\n"));
 }
 
 async function firstMachine(
@@ -158,7 +172,7 @@ async function firstMachine(
   asking: Asking,
 ): Promise<Work> {
   const { run, runtimeFolder, root } = options;
-  const image = denImage;
+  const image = options.forTests?.image ?? denImage;
   if (!image) {
     throw new AgentProblem(
       "This program doesn't know which version of SnakeDen belongs to it. Name its image in SNAKEDEN_IMAGE.",
@@ -227,14 +241,16 @@ function ownDen(
     access: ConfigAccess;
   },
 ): Step[] {
-  const { run, root, store, service, client } = options;
+  const { run, root, store, service, client, forTests = {} } = options;
   const { data } = layoutOf(root).app(app);
+  const { denUser, isTrusted } = forTests;
+  const names = { app, url, machine, name };
   return [
-    ownDenStep({ run, root, store, service, app, url, machine, name }),
+    ownDenStep({ run, root, store, service, denUser, ...names }),
     accessStep(options, access),
     serviceStep(options),
     appStep(client, proxyApp, "Traefik"),
-    certificateStep(new URL(url).hostname),
+    certificateStep(new URL(url).hostname, isTrusted),
     appStep(client, app, "SnakeDen", () => hasNote(data)),
     {
       title: "Connect this machine to SnakeDen",

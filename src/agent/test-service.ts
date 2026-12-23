@@ -57,7 +57,19 @@ class LastingDocker extends FakeDocker {
   }
 }
 
-const store = new Store(folder);
+/** Finds a den whose address only exists in the settings. */
+class TestStore extends Store {
+  override read() {
+    const state = super.read();
+    const at = process.env.DEN_AT;
+    return state && at ? { ...state, addresses: [at], given: at } : state;
+  }
+  override saveAddresses(...values: Parameters<Store["saveAddresses"]>) {
+    if (!process.env.DEN_AT) super.saveAddresses(...values);
+  }
+}
+
+const store = new TestStore(folder);
 const updater: SystemUpdater = {
   findUpdates: async () => ({}),
   install: async () => {},
@@ -113,6 +125,8 @@ await runAgent(
         ...{ keyFile: keyFileIn(folder), leastFreeBytes: 0, ...options },
       }),
     ...{ run, folder, runtimeFolder: inFolder("run") },
+    changed: (address) =>
+      writeFileSync(inFolder("connected"), address === undefined ? "" : "yes"),
     timing: {
       connection: { firstWaitMs: 50, longestWaitMs: 100 },
       apps: { tellMs: 20 },
