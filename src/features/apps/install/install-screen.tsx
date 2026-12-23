@@ -72,7 +72,7 @@ export default function InstallScreen() {
       <Waiting>
         <Card>
           <EmptyState
-            title="There's no machine for apps yet"
+            title="No machine for apps yet"
             action={
               <Link href={addMachinePath} className={buttonVariants()}>
                 Add machine
@@ -533,7 +533,7 @@ function Questions({
           />
           {own && (
             <SelectField
-              label="What people open"
+              label="Service that people open"
               value={fields.service}
               onChange={(service) => onChange({ service, port: undefined })}
               options={[
@@ -577,7 +577,7 @@ function Questions({
         </div>
       </SectionCard>
       {questions.length > 0 && (
-        <SectionCard title={own ? "What the file leaves open" : "Settings"}>
+        <SectionCard title={own ? "Open questions" : "Settings"}>
           <div className="flex flex-col gap-4">
             {questions.map((question) => {
               const { id, orFolder } = question;
@@ -586,7 +586,7 @@ function Questions({
                 <Fragment key={id}>
                   {orFolder && (
                     <SelectField
-                      label={`What ${orFolder} is`}
+                      label={`Type of ${orFolder}`}
                       hint="The Compose file doesn't say it."
                       value={fields.answers[isWhat]!}
                       onChange={(value) => onAnswer(isWhat, value)}

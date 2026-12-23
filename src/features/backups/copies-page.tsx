@@ -162,7 +162,7 @@ function Row({
     confirm({
       title: `Restore ${name} from ${formatDate(at)}?`,
       description:
-        "What it has saved since is gone from the app, but you can come back to now under Earlier states.",
+        "Everything saved since then is gone from the app. You can come back to now under Earlier states.",
       details: (
         <OldVersion onChange={(isOld) => (version = isOld ? "then" : "now")} />
       ),

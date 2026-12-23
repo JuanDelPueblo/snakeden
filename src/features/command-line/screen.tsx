@@ -45,8 +45,8 @@ export default function CommandLineScreen() {
   const [state, setState] = useState<CommandLine>();
   const [problem, setProblem] = useState<string>();
   const [search] = useSearchParams();
-  // A code comes from a computer that has the program already.
-  const hasCode = search.has("code");
+  // A code comes from a computer that has the program already. It leaves the address before the visit ends.
+  const [hasCode] = useState(() => search.has("code"));
   const isNew = state?.keys.length === 0 && !hasCode;
   const setUp = state && <SetUpCard commandLine={state} />;
 
@@ -274,7 +274,7 @@ function Agreement({
           {code}
         </p>
         <fieldset className="grid gap-2 @lg:grid-cols-2">
-          <legend className="mb-1.5 font-medium">What it can do</legend>
+          <legend className="mb-1.5 font-medium">Rights</legend>
           {(Object.keys(rightsWords) as KeyRights[]).map((one) => (
             <label
               key={one}

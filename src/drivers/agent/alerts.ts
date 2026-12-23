@@ -117,7 +117,7 @@ export function alertsOf(
     }
     for (const disk of report.disks) {
       if (disk.condition === "failing") {
-        // The alert about the pool says the same then, and in the same words.
+        // Its pool doesn't use it anymore.
         const isLost = pools.some(({ disks }) =>
           disks.some(
             ({ name, condition }) =>
