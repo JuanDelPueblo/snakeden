@@ -77,6 +77,7 @@ SnakeDen doesn't know about changes that you make with it. The next update or re
 | `snakeden setup`                | Makes this the first machine, or brings it back after a new installation. [Setting up SnakeDen](setup.md) is the guide.                 |
 | `snakeden machine`              | Asks Git, and shows what differs from `machine.toml`. Also shows the shares, the snapshots and the UPS.                                 |
 | `snakeden apply`                | Shows the same and makes the changes. Look at `snakeden machine` first, because it doesn't ask.                                         |
+| `snakeden changes`              | Lists the files of the system that somebody has [changed by hand](machines.md#what-somebody-has-changed-by-hand)                        |
 | `snakeden vms`                  | Lists the VMs                                                                                                                           |
 | `snakeden vm start <vm>`        | Starts a VM. `stop` shuts it down, and `restart` does both.                                                                             |
 | `snakeden join <address> <key>` | Joins a den, with the key from "Add machine". `--key` asks for the [key for secrets](#the-key-for-secrets) that the machine had before. |

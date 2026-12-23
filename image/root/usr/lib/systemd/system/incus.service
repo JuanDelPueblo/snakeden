@@ -1,0 +1,21 @@
+[Unit]
+Description=Incus, which runs virtual machines
+Documentation=https://linuxcontainers.org/incus/docs/main/
+After=network-online.target incus.socket zfs.target zfs-mount.service
+Requires=network-online.target incus.socket
+RequiresMountsFor=/var/lib/incus
+
+[Service]
+Environment=INCUS_EDK2_PATH=/usr/share/edk2/ovmf
+Environment=INCUS_SOCKET=/run/incus/unix.socket
+ExecStart=/usr/libexec/incus/incusd --group incus-admin
+ExecStartPost=/usr/libexec/incus/incusd waitready --timeout=600
+# The virtual machines go on when only Incus starts again.
+KillMode=process
+TimeoutStartSec=600s
+TimeoutStopSec=30s
+Restart=on-failure
+Delegate=yes
+LimitNOFILE=1048576
+LimitNPROC=infinity
+TasksMax=infinity

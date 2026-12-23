@@ -103,6 +103,8 @@ export type MachineSystem = {
   restartNeededSince?: string;
   /** The system before the last update, when the machine can go back to it. */
   previous?: { id: string; name: string };
+  /** What somebody has changed in the files of the system by hand. Undefined when nobody knows. */
+  changedFiles?: { files: ChangedFile[]; isCut?: boolean };
   /** The den has a newer agent for it. */
   agentUpdate?: true;
   /** Set while it can't be changed here, for example because two machines use its key. */
@@ -114,11 +116,48 @@ export type SystemUpdates = {
   checkedAt?: string;
   /** Why the last look for updates failed. */
   problem?: string;
+  /** That is because the update isn't signed by whoever makes the system. */
+  isRefused?: boolean;
+  /** The version that runs. `describeVersion` puts its name into words. */
+  runs?: { name: string; builtAt?: string };
   /**
    * The new version of the system that waits. It gets ready while the machine runs, and starts with a
    * restart. The `id` names exactly this one, so that nobody agrees to another.
    */
-  available?: { id: string; from?: string; to: string };
+  available?: {
+    id: string;
+    from?: string;
+    to: string;
+    /** Since when there has been an update, maybe an earlier one. ISO date */
+    since?: string;
+    /** It's on the disk of the machine, which can start it at any time. */
+    isDownloaded?: boolean;
+    /** It closes a serious security hole that the version that runs has. */
+    isUrgent?: boolean;
+    /** When this machine first heard of that. ISO date */
+    urgentSince?: string;
+    /** The machine has tried it, and went back by itself. */
+    failedBefore?: boolean;
+    /** Why it couldn't be downloaded. */
+    problem?: string;
+  };
+  /** Since when the machine stays with an older version, as an ISO date. */
+  pausedAt?: string;
+  /** The version that somebody has chosen, and that the machine went back from by itself. */
+  wentBackFrom?: string;
+  /** The versions that it can go to, newest first. */
+  versions?: string[];
+};
+
+export type ChangedFile = {
+  id: string;
+  /** For example "/etc/hosts". */
+  path: string;
+  kind: "added" | "changed" | "removed";
+  /** What is different, where only a part of it counts. */
+  note?: string;
+  /** Whether it surely holds no secret, so that its difference can be shown. */
+  canShow?: boolean;
 };
 
 /** A disk as the machine sees it, whether or not it is part of a pool. */

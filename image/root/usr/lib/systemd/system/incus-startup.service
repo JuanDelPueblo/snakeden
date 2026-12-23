@@ -1,0 +1,17 @@
+[Unit]
+Description=Start and stop the virtual machines
+# Virtual machines have disks on pools, so the pools come first and go last.
+After=incus.socket incus.service zfs.target zfs-mount.service zfs-volumes.target
+Requires=incus.socket
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# This wakes Incus only when there is something to start.
+ExecStart=/usr/libexec/incus/incusd activateifneeded
+ExecStop=/usr/libexec/snakeden/stop-virtual-machines
+TimeoutStartSec=600s
+TimeoutStopSec=600s
+
+[Install]
+WantedBy=multi-user.target

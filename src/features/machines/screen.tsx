@@ -41,6 +41,7 @@ import {
   useProblems,
 } from "@/web/problems.ts";
 import { thrownOut } from "./changes.ts";
+import { ChangedFilesCard } from "./changed-files-card.tsx";
 import { DisksCard } from "./disks-card.tsx";
 import { DnsCard } from "./dns-card.tsx";
 import { KeyNote } from "./key-note.tsx";
@@ -171,6 +172,11 @@ export default function MachineScreen() {
               )}
               {machine.ups && <UpsCard ups={machine.ups} seen={seen} />}
               <Apps apps={apps?.filter(isHere)} isOffline={isOffline} />
+              <ChangedFilesCard
+                machine={machine}
+                changed={system?.changedFiles}
+                seen={seen}
+              />
               <RecentChanges kind="machine" id={id} />
             </div>
           </div>

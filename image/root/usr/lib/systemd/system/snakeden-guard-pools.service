@@ -1,7 +1,8 @@
 [Unit]
 Description=Keep apps out of the folders of pools that are not there
 After=zfs-mount.service zfs.target
-Before=docker.service
+RequiresMountsFor=/var/lib/snakeden
+Before=docker.service smb.service nfs-server.service
 
 [Service]
 Type=oneshot

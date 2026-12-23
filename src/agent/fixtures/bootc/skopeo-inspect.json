@@ -1,0 +1,43 @@
+{
+  "Name": "quay.io/almalinuxorg/almalinux-bootc",
+  "Digest": "sha256:4e08a4270ac242591df4d319069f977938a2f387f9d62f34f4f3dac7c43d10e2",
+  "RepoTags": [],
+  "Created": "2026-12-22T03:17:40Z",
+  "DockerVersion": "",
+  "Labels": {
+    "build-date": "2026-12-22T03:13:12+00:00",
+    "containers.bootc": "1",
+    "io.buildah.version": "1.42.1",
+    "org.opencontainers.image.created": "2026-12-22T03:13:12+00:00",
+    "org.opencontainers.image.description": "AlmaLinux Bootable Container Image",
+    "org.opencontainers.image.source": "git://github.com/AlmaLinux/bootc-images.git",
+    "org.opencontainers.image.title": "almalinux-bootc",
+    "org.opencontainers.image.url": "https://github.com/AlmaLinux/bootc-images",
+    "org.opencontainers.image.vendor": "AlmaLinux OS Foundation",
+    "org.opencontainers.image.version": "10.3.20261222.0",
+    "ostree.bootable": "1",
+    "ostree.commit": "55321ad72ba8a0aec5eb80866292be9ce56fd562b969fe75b8cc4b3316f84368",
+    "ostree.final-diffid": "sha256:12787d84fa137cd5649a9005efe98ec9d05ea46245fdc50aecb7dd007f2035b1",
+    "redhat.id": "almalinux",
+    "redhat.version-id": "10.3",
+    "release": "10.3",
+    "version": "10.3"
+  },
+  "Architecture": "amd64",
+  "Os": "linux",
+  "Layers": [
+    "sha256:964f6cb13fca721682a611592609957b1e213aa9f3047d6c6d67125b945791e5"
+  ],
+  "LayersData": [
+    {
+      "MIMEType": "application/vnd.oci.image.layer.v1.tar+gzip",
+      "Digest": "sha256:964f6cb13fca721682a611592609957b1e213aa9f3047d6c6d67125b945791e5",
+      "Size": 1984558,
+      "Annotations": null
+    }
+  ],
+  "Env": [
+    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "container=oci"
+  ]
+}

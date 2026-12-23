@@ -24,6 +24,32 @@ if on journalctl -b --no-pager | grep 'ordering cycle'; then fail "Services wait
 allow_test_registry
 status installed
 on bootc status > "$answers/installed.txt"
+on 'cat /usr/share/snakeden/release /etc/os-release' | tee "$answers/release.txt"
+grep -q '^NAME="SnakeDen"' "$answers/release.txt" || fail "The system has another name"
+
+say "What the first start changes in /etc"
+on 'ostree admin config-diff | sort' | tee "$answers/changed-in-etc.txt"
+
+say "The disk"
+on 'lsblk -o NAME,SIZE,FSTYPE,LABEL,PARTLABEL,MOUNTPOINTS; cat /proc/cmdline /etc/fstab; findmnt --real; btrfs filesystem usage /var/lib/snakeden; ls -laZ /var/lib/snakeden; docker info' | tee "$answers/disk.txt"
+[ "$(on findmnt -n -o FSTYPE /sysroot)" = btrfs ] || fail "The system is not on btrfs"
+[ "$(on findmnt -n -o FSTYPE /boot)" = ext4 ] || fail "/boot is not on ext4"
+[ "$(on findmnt -n -o OPTIONS /var/lib/snakeden | grep -o 'subvol=[^,]*')" = subvol=/snakeden ] || fail "The data of the apps has no place of its own"
+grep -q 'Storage Driver: overlayfs' "$answers/disk.txt" || fail "Docker uses $(grep 'Storage Driver' "$answers/disk.txt")"
+result "System and apps on btrfs, /boot on ext4, Docker's images on" "$(grep -m1 'Storage Driver' "$answers/disk.txt" | xargs)"
+
+say "Memory"
+on 'free -m; swapon --show; zramctl; cat /sys/module/zfs/parameters/zfs_arc_max; awk "/^c_max/" /proc/spl/kstat/zfs/arcstats' | tee "$answers/memory.txt"
+arc() { on "awk '\$1 == \"c_max\" { print int(\$3 / 1048576) }' /proc/spl/kstat/zfs/arcstats"; }
+all="$(on "awk '/^MemTotal/ { print int(\$2 / 1024) }' /proc/meminfo")"; quarter="$(arc)"
+[ $((quarter * 4)) -le $((all + 8)) ] && [ $((quarter * 5)) -gt "$all" ] || fail "ZFS may use $quarter MiB of $all MiB"
+on 'swapon --show --noheadings' | grep -q zram0 || fail "There is no swap in compressed memory"
+on 'echo 700 > /etc/snakeden/zfs-memory; systemctl reload snakeden-zfs-memory'
+[ "$(arc)" = 700 ] || fail "The limit of this machine is ignored"
+result "Memory that ZFS may use for its cache" "$quarter of $all MiB, and 700 MiB when a file on the machine says so"
+
+say "The tools for the agent"
+on 'set -e; git --version; sops --version; age --version; restic version; rclone version | head -1; btrfs --version; upsd -V; smartctl --version | head -1; incus --version; smbd --version; qemu-ga --version; systemctl is-enabled qemu-guest-agent' 2>&1 | tee "$answers/tools.txt"
 
 make_pool_and_app
 
@@ -45,14 +71,43 @@ if reach; then fail "A mistake in one file opens everything"; fi
 on 'rm /etc/snakeden/firewall.d/mistake.nft'
 result "Firewall closes the port of an app until a file on the machine opens it" yes
 
-say "The place for the helper, and Periphery as the helper starts it"
-on 'printf "#!/bin/bash\nid -Z > /run/helper-ran; exec sleep infinity\n" > /var/lib/snakeden/bin/snakeden-helper && chmod 700 /var/lib/snakeden/bin/snakeden-helper && systemctl start snakeden-helper && sleep 2 && systemctl is-active snakeden-helper && cat /run/helper-ran' ||
-  { on 'ls -laZ /var/lib/snakeden/bin; journalctl -b -u snakeden-helper --no-pager'; fail "The helper cannot start"; }
-on docker run --detach --name periphery --restart unless-stopped --volume /var/run/docker.sock:/var/run/docker.sock \
-  --volume /proc:/proc ghcr.io/moghtech/komodo-periphery:2.4.0@sha256:f7bc1821f469c3e689411467685d210a785e6a76cc51337113dbced26a5ddef3
-sleep 5
-on docker exec periphery docker ps --format '{{.Names}}' | grep -q notes-db-1 || { on docker logs periphery; fail "Periphery cannot use Docker"; }
-result "A helper from /var/lib/snakeden/bin and Periphery in a container run with SELinux" "$(on getenforce)"
+say "The program of SnakeDen"
+on 'snakeden version; ls -lZ /usr/lib/snakeden/snakeden /var/lib/snakeden/bin/snakeden; systemctl is-active snakeden-agent' 2>&1 | tee "$answers/program.txt" || true
+[ "$(grep -c ':bin_t:' "$answers/program.txt")" = 2 ] || fail "The program is missing, or has the wrong label"
+grep -qx inactive "$answers/program.txt" || fail "The agent runs on a machine that has not joined"
+on 'mv /var/lib/snakeden/bin/snakeden /var/lib/snakeden/program; touch /var/lib/snakeden/state.json; printf "#!/bin/bash\necho \"\$1 \$(id -Z)\" > /run/snakeden/ran; exec sleep infinity\n" > /var/lib/snakeden/bin/snakeden && chmod 700 /usr/bin/snakeden && systemctl start snakeden-agent && sleep 2 && systemctl is-active snakeden-agent && cat /run/snakeden/ran' | tee "$answers/agent.txt" ||
+  { on 'ls -laZ /var/lib/snakeden/bin; journalctl -b -u snakeden-agent --no-pager'; fail "The agent cannot start"; }
+on 'systemctl stop snakeden-agent; rm /var/lib/snakeden/state.json; mv /var/lib/snakeden/program /var/lib/snakeden/bin/snakeden; restorecon /var/lib/snakeden/bin/snakeden; snakeden version > /dev/null'
+grep -q '^agent ' "$answers/agent.txt" || fail "The agent does not start as \"snakeden agent\""
+result "A program in /var/lib/snakeden/bin runs as the agent, with SELinux" "$(on getenforce)"
+
+say "An app on the system disk, a snapshot of its data, and the app started from the snapshot"
+folder=/var/lib/snakeden/apps/diary
+on "mkdir -p /var/lib/snakeden/apps /var/lib/snakeden/snapshots && btrfs subvolume create $folder && mkdir $folder/compose && cat > $folder/compose/compose.yaml" <<'YAML'
+name: diary
+services:
+  db:
+    image: mirror.gcr.io/library/postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    restart: unless-stopped
+    environment: { POSTGRES_HOST_AUTH_METHOD: trust }
+    volumes: ["/var/lib/snakeden/apps/diary/data:/var/lib/postgresql"]
+YAML
+diary() { on docker exec diary-db-1 psql -U postgres -tAqc "'$1'"; }
+diary_up() {
+  on "docker compose --progress quiet -f $folder/compose/compose.yaml up -d --wait 2>&1 | tail -3"
+  for _ in $(seq 60); do diary 'select 1' > /dev/null 2>&1 && return; sleep 1; done
+  fail "The app on the system disk does not start"
+}
+diary_up
+diary 'create table notes (text varchar)'; diary 'insert into notes values ($$before$$)'
+# While the app runs, as for a backup.
+on "btrfs subvolume snapshot -r $folder /var/lib/snakeden/snapshots/diary-1"
+diary 'insert into notes values ($$after$$)'
+on "cd $folder/compose && docker compose down 2>&1 | tail -1; cd /; btrfs subvolume delete $folder && btrfs subvolume snapshot /var/lib/snakeden/snapshots/diary-1 $folder"
+diary_up
+[ "$(diary 'select * from notes')" = before ] || fail "The app does not have the data of the snapshot"
+result "An app starts from a snapshot that was made while it ran" yes
+denials
 
 say "Update to the second version"
 old_kernel="$(kernel)"; old_digest="$(booted)"
@@ -77,7 +132,7 @@ on zpool create -R /mnt -o cachefile=/etc/zfs/zpool.cache -O mountpoint=/late la
 on bootc rollback; status rollback-queued
 write_note; vm_reboot; healthy 3
 [ "$(booted)" = "$old_digest" ] || fail "It did not go back"
-on mountpoint /mnt/late || fail "The machine has forgotten a pool"
+on mountpoint /mnt/late || { on 'journalctl -b -1 --no-pager -u snakeden-guard-pools | tail -5; journalctl -b --no-pager -u snakeden-recall-pools -u zfs-import-cache -u zfs-mount; ls -la --time-style=full-iso /etc/zfs /var/lib/snakeden; zpool list'; fail "The machine has forgotten a pool"; }
 status rolled-back
 result "Proof 5a, going back by hand" yes
 on bootc upgrade 2>&1 | tail -3; vm_reboot; healthy 3
@@ -90,10 +145,39 @@ vm_wait; healthy 3
 on lsattr -d /mnt/late | grep -q -- '-i-' || fail "The folder of the missing pool is not protected"
 result "A second pool survives going back, and its folder is protected when it is missing" yes
 
-say "Throw the system disk away and install again"
+say "Install the system again on the same disk"
+identity() { on 'hostname; cat /etc/hostid /etc/machine-id | sha256sum; cat /etc/ssh/ssh_host_*_key.pub'; }
+identity > "$WORK/identity"
+on 'btrfs subvolume list -o /var/lib/snakeden; echo 900 > /etc/snakeden/zfs-memory' | tee "$answers/subvolumes-before.txt"
+vm_stop
+pools_before="$(sudo sha256sum "$WORK/one.raw" "$WORK/two.raw")"
+start=$SECONDS
+install_disk second "$WORK/system.raw" --keep
+result "System installed again on the same disk" "$((SECONDS - start)) seconds"
+[ "$(sudo sha256sum "$WORK/one.raw" "$WORK/two.raw")" = "$pools_before" ] || fail "Installing has changed another disk"
+rm -f "$WORK/den.vars"
+start=$SECONDS
+# shellcheck disable=SC2086
+vm_start den $system $data
+vm_wait
+allow_test_registry
+on 'btrfs subvolume list /sysroot; docker ps -a; zpool status; journalctl -b -u greenboot-healthcheck --no-pager' | tee "$answers/installed-again.txt"
+identity | diff "$WORK/identity" - || fail "The machine is another one now"
+[ "$(arc)" = 900 ] || fail "The settings of the machine are gone"
+[ -z "$(on docker ps -aq)" ] || fail "The old system is still there"
+diary_up
+[ "$(diary 'select * from notes')" = before ] || fail "The app on the system disk has lost its data"
+on test -f /var/lib/snakeden/snapshots/diary-1/data/18/docker/PG_VERSION || on 'find /var/lib/snakeden/snapshots/diary-1 -name PG_VERSION | grep -q .' || fail "The snapshot is gone"
+on 'docker compose --progress quiet -f /mnt/tank/notes/compose.yaml up -d 2>&1 | tail -3'
+app_is_back 3
+result "After installing again on the same disk: data and snapshots of apps, name, keys and pool are there" "yes, $((SECONDS - start)) seconds after the start"
+vm_reboot; healthy 3
+
+say "Throw the system disk away and install on a new one"
 vm_stop
 install_disk second "$WORK/system.raw"
 rm -f "$WORK/den.vars"
+start=$SECONDS
 # shellcheck disable=SC2086
 vm_start den $system $data
 vm_wait
@@ -105,6 +189,15 @@ on 'docker compose --progress quiet -f /mnt/tank/notes/compose.yaml up -d 2>&1 |
 app_is_back 3
 result "Proof 6, the pool and the app are back on a new system disk" "yes, $((SECONDS - start)) seconds after the start"
 vm_reboot; healthy 3
+
+say "Start without the data of the apps"
+on 'sed -i "s|subvol=snakeden,|subvol=gone,|" /etc/fstab'
+vm_reboot
+on 'systemctl is-active docker; findmnt /var/lib/snakeden' | tee "$answers/without-data.txt" || true
+grep -qx active "$answers/without-data.txt" && fail "Docker runs without the data of the apps"
+on 'sed -i "s|subvol=gone,|subvol=snakeden,|" /etc/fstab'
+vm_reboot; healthy 3
+result "Without the data of the apps, the machine answers and Docker waits" yes
 
 say "Start without the disks of the pool"
 vm_stop

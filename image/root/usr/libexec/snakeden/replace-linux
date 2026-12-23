@@ -1,0 +1,119 @@
+#!/bin/bash
+# Puts SnakeDen in place of the Linux that runs on this machine now, for a rented
+# one without a screen or a stick. docs/system-image.md explains it.
+#
+#   podman run --rm --privileged --pid=host --network=host IMAGE \
+#     /usr/libexec/snakeden/replace-linux --disk DISK [--name NAME] [--from IMAGE] [--karg ARGUMENT]...
+#
+# A system can't erase the disk that it runs from. So this makes a small system
+# in memory out of the image, and lets the machine go on in it, without starting
+# the kernel again. That one runs "install" and restarts the machine.
+#
+# The keys that may log in as root now may do so afterwards, and an address that
+# doesn't come from DHCP is taken over.
+set -euo pipefail
+fail() { echo "$*" >&2; exit 1; }
+# The files of the machine, as its first process sees them.
+host=/proc/1/root
+in_host() { nsenter --target 1 --mount --uts --ipc --net --pid -- "$@"; }
+
+[ -d "$host/run/systemd/system" ] || fail "This needs --privileged and --pid=host, and a machine with systemd"
+version="$(in_host systemctl --version | awk 'NR == 1 { print $2 }')"
+[ "$version" -ge 254 ] || fail "This Linux is too old for this: it has systemd $version, and this needs 254"
+[ -s "$host/root/.ssh/authorized_keys" ] || fail "Nobody may log in as root with a key on this machine"
+[ "$(awk '$1 == "MemAvailable:" { print int($2 / 1024) }' /proc/meminfo)" -ge 1400 ] || fail "This needs 1400 MiB of free memory"
+
+name="$(in_host hostname --short | tr '[:upper:]' '[:lower:]')"
+from=ghcr.io/juandelpueblo/snakeden-os:stable
+disk=''; options=()
+while [ $# -ge 2 ]; do
+  case "$1" in
+    --disk) disk="$2" ;;
+    --name) name="$2" ;;
+    --from) from="$2" ;;
+    --karg) options+=(--karg "$2") ;;
+    *) fail "Unknown: $1" ;;
+  esac
+  shift 2
+done
+[ -n "$disk" ] || fail "Name the disk with --disk"
+in_host test -b "$disk" || fail "$disk is no disk"
+
+# These are outside of what the old system closes when it stops.
+memory="$host/run/initramfs/snakeden"
+if mountpoint --quiet "$host/run/nextroot"; then umount "$host/run/nextroot"; fi
+if mountpoint --quiet "$memory"; then umount --recursive "$memory"; fi
+mkdir --parents "$memory" "$host/run/nextroot"
+in_host mount --types tmpfs --options size=90%,mode=700 snakeden /run/initramfs/snakeden
+mkdir "$memory/system" "$memory/changes" "$memory/work"
+
+echo "Making a small system in memory"
+mksquashfs / "$memory/system.squashfs" -quiet -no-progress -comp zstd -one-file-system -no-xattrs \
+  -wildcards -e 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*' 'var/lib/containers/*' \
+  'sysroot/*' 'usr/lib/firmware/*' 'usr/lib/modules/*' 'usr/share/doc/*' 'usr/share/man/*' 'usr/share/locale/*' \
+  'usr/share/selinux/*' 'usr/libexec/incus/*' 'usr/libexec/qemu*' 'usr/bin/docker*' 'usr/bin/containerd*' > /dev/null
+echo "It takes $(($(stat --format %s "$memory/system.squashfs") / 1000000)) MB"
+
+# The kernel goes on, and finds no modules later.
+for module in loop squashfs overlay btrfs ext4 vfat nls_cp437 nls_ascii nls_iso8859-1; do in_host modprobe "$module" 2> /dev/null || true; done
+in_host mount --options loop,ro /run/initramfs/snakeden/system.squashfs /run/initramfs/snakeden/system
+in_host mount --types overlay --options lowerdir=/run/initramfs/snakeden/system,upperdir=/run/initramfs/snakeden/changes,workdir=/run/initramfs/snakeden/work \
+  snakeden /run/nextroot
+root="$host/run/nextroot"
+
+# What the machine keeps: who may log in, its keys, and its place in the network.
+mkdir --parents "$root/etc/snakeden/replace" "$root/var/roothome/.ssh" "$root/etc/NetworkManager/system-connections"
+cp "$host/root/.ssh/authorized_keys" "$root/etc/snakeden/replace/keys"
+install --mode 600 "$host/root/.ssh/authorized_keys" "$root/var/roothome/.ssh/authorized_keys"
+cp "$host"/etc/ssh/ssh_host_* "$root/etc/ssh/" 2> /dev/null || true
+cp --recursive "$host/etc/containers/registries.conf.d/." "$root/etc/containers/registries.conf.d/" 2> /dev/null || true
+echo "$name" > "$root/etc/hostname"
+card="$(in_host ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')"
+if [ -n "$card" ] && ! in_host ip -4 address show dev "$card" | grep --quiet dynamic; then
+  gateway="$(in_host ip -4 route show default | awk '{ print $3; exit }')"
+  names="$(awk '$1 == "nameserver" && $2 !~ /^127\./ { printf "%s;", $2 }' "$host/run/systemd/resolve/resolv.conf" "$host/etc/resolv.conf" 2> /dev/null || true)"
+  file="$root/etc/NetworkManager/system-connections/fixed.nmconnection"
+  options+=(--network /etc/NetworkManager/system-connections/fixed.nmconnection)
+  {
+    printf '[connection]\nid=fixed\ntype=ethernet\nautoconnect-priority=5\n\n[ethernet]\nmac-address=%s\n\n[ipv4]\nmethod=manual\n' "$(cat "/sys/class/net/$card/address")"
+    in_host ip -4 -oneline address show dev "$card" scope global | awk '{ printf "address%d=%s\n", NR, $4 }'
+    printf 'gateway=%s\ndns=%s\n' "$gateway" "${names:-1.1.1.1;9.9.9.9;}"
+    # Some providers put the router outside of the network of the address.
+    printf 'route1=%s/32\nroute2=0.0.0.0/0,%s\n\n[ipv6]\nmethod=auto\n' "$gateway" "$gateway"
+  } > "$file"
+  chmod 600 "$file"
+  echo "The address $(in_host ip -4 -oneline address show dev "$card" scope global | awk '{ print $4 }' | xargs) is taken over"
+fi
+
+printf '%q ' /usr/libexec/snakeden/install --disk "$disk" --erase --name "$name" --from "$from" \
+  --key /etc/snakeden/replace/keys --source "docker://$from" "${options[@]}" > "$root/etc/snakeden/replace/command"
+cat > "$root/usr/lib/systemd/system/snakeden-replace.service" <<'UNIT'
+[Unit]
+Description=Put SnakeDen on the disk
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /etc/snakeden/replace/command
+ExecStartPost=/usr/bin/systemctl --no-block reboot
+StandardOutput=journal+console
+StandardError=journal+console
+UNIT
+cat > "$root/usr/lib/systemd/system/snakeden-replace.target" <<'UNIT'
+[Unit]
+Description=A small system in memory
+Requires=basic.target
+Wants=NetworkManager.service sshd.service snakeden-replace.service
+After=basic.target
+AllowIsolate=yes
+UNIT
+# The kernel of the old system may know nothing of SELinux, and then "enforcing"
+# would be the end. "disabled" is wrong too: "bootc install" wants the rules.
+sed -i 's/^SELINUX=.*/SELINUX=permissive/' "$root/etc/selinux/config"
+ln --symbolic --force /usr/lib/systemd/system/snakeden-replace.target "$root/etc/systemd/system/default.target"
+rm --force "$root/usr/lib/systemd/system-generators/systemd-gpt-auto-generator" "$root/usr/lib/systemd/zram-generator.conf"
+
+echo "The machine goes on in memory now, writes SnakeDen on $disk and restarts. That takes some minutes."
+in_host systemd-run --quiet --collect --on-active=2 systemctl soft-reboot

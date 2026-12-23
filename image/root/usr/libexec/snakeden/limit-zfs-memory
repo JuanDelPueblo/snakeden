@@ -1,0 +1,13 @@
+#!/bin/bash
+# ZFS would keep nearly all memory for its cache and give it back too slowly when
+# an app or a virtual machine wants it. It gets a quarter. To give it more or
+# less, write a number of MiB into this file and reload the service.
+set -eu
+own=/etc/snakeden/zfs-memory
+limit=$(($(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo) / 4096))
+if [ -s "$own" ]; then
+  number="$(tr -d '[:space:]' < "$own")"
+  if [[ "$number" =~ ^[1-9][0-9]{2,7}$ ]]; then limit="$number"; else echo "Ignoring $own: it isn't a number of MiB"; fi
+fi
+echo "$((limit * 1024 * 1024))" > /sys/module/zfs/parameters/zfs_arc_max
+echo "The cache of ZFS may use $limit MiB"

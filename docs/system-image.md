@@ -1,166 +1,163 @@
-# A system image for machines
+# SnakeDen's system
 
-This page is about an experiment: a system of its own for machines that SnakeDen looks after, made with [bootc](https://bootc.dev/). It explains how the image works, why it is built this way, what was tested, and what the project takes on by having it. The files are in `image/`, and `.github/workflows/image.yml` builds and tests them.
+Every machine in SnakeDen runs the same system. It is an image made with [bootc](https://bootc.dev/): a whole Linux that is built, tested and downloaded like a container image. A machine downloads the next version while it runs, restarts into it, and keeps the version before. Nobody installs packages on a machine.
 
-With bootc, a whole system is a container image. A machine downloads the next version while it runs, restarts into it, and keeps the version before. Nobody installs packages on the machine.
+This page explains what is in the system, how to install and update it, how it is built, and what was tested. The files are in `image/`, and `.github/workflows/image.yml` builds and tests them.
 
-## Recommendation
+## What is in it
 
-**The image works. Don't make it the standard yet.** Keep Debian as the system for machines now, with the protections below in the helper. Keep the image as an experiment, and offer it for new machines at home once the conditions are met.
+| Part                 | Choice                                                                                                                |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Base                 | AlmaLinux 10.3 (`almalinux-bootc`), pinned by digest, in the variant for x86-64-v2                                    |
+| ZFS                  | OpenZFS 2.4.5, built from the released source for the kernel of the base                                              |
+| Apps                 | Docker 29 with Compose and Buildx                                                                                     |
+| Virtual machines     | Incus 7.0.2 (long-term support), built from the released source, with QEMU 10.1 and UEFI from AlmaLinux               |
+| Shares               | Samba 4.24 and the NFS server of the kernel. Both are off until a machine has shares.                                 |
+| Network              | Tailscale, and a firewall with one table of nftables rules                                                            |
+| Secrets and backups  | git, sops, age, restic and rclone                                                                                     |
+| Hardware             | smartmontools, NUT for a UPS on USB, and the QEMU guest agent for when the machine itself is a virtual one            |
+| Going back by itself | greenboot, with a check of ZFS, the pools, SSH, the firewall and Docker                                               |
+| SnakeDen             | The program `snakeden`, and `snakeden-agent.service`, which starts `snakeden agent` once the machine has joined a den |
 
-Everything that was asked of it was seen to work in virtual machines: ZFS, a pool from the real TrueNAS 25.10 and back, an update to another kernel, going back by hand and by itself, a new system disk, and Secure Boot.
+The program can update itself without a restart of the machine. So the image brings it as `/usr/lib/snakeden/snakeden`, and the first start copies it to `/var/lib/snakeden/bin/snakeden`, where it runs from. A newer image leaves that copy alone. `/usr/bin/snakeden` links to it. `/usr/share/snakeden/release` has the name and version of the system, and `/etc/os-release` says the same. `ID_LIKE` there names AlmaLinux and what it comes from.
 
-What the image does better than Debian:
-
-- ZFS is built once, by the project, and tested before a machine gets it. On Debian, each machine builds it during the update, which took about two minutes in the test.
-- A version that doesn't work goes back by itself in one to two minutes. In the same test, Debian stayed without its pool, or didn't start at all, until a person chose the older kernel. Debian can be set up to come back from a kernel that can't start, see below, but not from a missing ZFS.
-- All machines are the same, and a new system disk is ready in about a minute.
-
-Why it isn't enough yet:
-
-- The project would become the one that delivers security fixes for whole systems, about two kernels a week, and a mistake there reaches every machine. Today Debian does that work for nothing.
-- Many faults were found only because everything was tested. greenboot as AlmaLinux ships it never went back by itself. Two units that waited for each other let an app start before its pool. A check of three services was content with one. AlmaLinux calls these images experimental, and more of this kind has to be expected.
-- Nothing has run on a real computer, or for longer than an hour.
-
-Most of the safety can be had on Debian for little work:
-
-1. Before a restart, check that ZFS is there for the new kernel: `modinfo -k VERSION zfs`. If not, don't restart.
-2. Make the folders of missing pools immutable before Docker starts, as `image/root/usr/libexec/snakeden/guard-pools` does. When the headers for the new kernel were taken away in the test, an app on Debian began anew with an empty database. This protection was tested in the image, not on Debian.
-3. Set `compatibility` on each pool that arrives from TrueNAS.
-4. Start a new kernel once with `grub-reboot` and `panic=10`, and make it the default only when the machine is healthy. In the test, Debian came back from a kernel that can't start in 47 seconds that way.
-
-The conditions for offering the image:
-
-1. A build every night that publishes only after all proofs have passed, and tells somebody when it fails. Somebody has to react within days.
-2. One lasting key for the module, and a signature on the image that the machines check.
-3. One real machine that runs it for two months, with data that exists elsewhere too.
-
-The helper hides the difference between the two kinds of systems, so this decision can wait without blocking anything.
-
-## What is in the image
-
-| Part                 | Choice                                                                                                                 |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Base                 | AlmaLinux 10.3 (`almalinux-bootc`), pinned by digest, in the variant for x86-64-v2                                     |
-| ZFS                  | OpenZFS 2.4.5, built from the released source for the kernel of the base                                               |
-| Apps                 | Docker 29 with Compose and Buildx                                                                                      |
-| Network              | Tailscale, and a firewall with one table of nftables rules                                                             |
-| Disks                | smartmontools                                                                                                          |
-| Going back by itself | greenboot, with a check of ZFS, the pools, SSH, the firewall and Docker                                                |
-| Helper               | A systemd unit that starts `/var/lib/snakeden/bin/snakeden-helper` when it exists. The program itself is not included. |
-
-The image holds no names, keys or passwords. `image/packages.sha256` names every package that doesn't come from AlmaLinux, with its checksum. The base is pinned. greenboot, smartmontools and the tools for the build come from AlmaLinux as they are on that day.
-
-Periphery is not in the image. Its version has to be that of Komodo's Core, so with Periphery inside, every update of Komodo would need a restart of all machines. The helper starts it as a container, like on Debian.
+The image holds no names, keys or passwords.
 
 ### What can change on a machine
 
-| Folder                                | On a running machine | After an update          | After going back            |
-| ------------------------------------- | -------------------- | ------------------------ | --------------------------- |
-| `/usr`, and everything else in `/`    | Read-only            | As in the new image      | As in the old image         |
-| `/etc`                                | Can be changed       | Changes are carried over | As it was before the update |
-| `/var`, with `/home`, `/root`, `/mnt` | Can be changed       | Stays                    | Stays                       |
+| Folder                                | On a running machine | After an update          | After going back            | After installing again |
+| ------------------------------------- | -------------------- | ------------------------ | --------------------------- | ---------------------- |
+| `/usr`, and everything else in `/`    | Read-only            | As in the new image      | As in the old image         | As in the new image    |
+| `/etc`                                | Can be changed       | Changes are carried over | As it was before the update | New, see below         |
+| `/var`, with `/home`, `/root`, `/mnt` | Can be changed       | Stays                    | Stays                       | New                    |
+| `/var/lib/snakeden`                   | Can be changed       | Stays                    | Stays                       | Stays                  |
 
-A change in `/etc` that was made after an update is missing after going back. State of the helper therefore belongs in `/var/lib/snakeden`.
+A change in `/etc` that was made after an update is missing after going back. What must not be lost belongs in `/var/lib/snakeden`.
+
+### SELinux
 
 SELinux is on. It stops systemd from starting programs in most of `/var`, so the image gives `/var/lib/snakeden/bin` the type of `/usr/bin`. A program that is written into that folder gets the right type. One that is moved there from another folder keeps its old type, and needs `restorecon`.
 
+Containers aren't confined by SELinux, because Docker's option for that is off. So don't add `:z` or `:Z` to the volumes of an app. Those options change the labels of all files in a folder, and a folder that is shared has to work for Samba and NFS too. Samba may use every folder that its configuration names. What Samba keeps, passwords included, is in `/var/lib/snakeden/samba`.
+
+### The disk of the system
+
+| Partition | File system | Size         | What it is for                                                                                                       |
+| --------- | ----------- | ------------ | -------------------------------------------------------------------------------------------------------------------- |
+| 1         | None        | 1 MB         | The bootloader for BIOS                                                                                              |
+| 2         | FAT         | 512 MB       | The bootloader for UEFI                                                                                              |
+| 3         | ext4        | 2 GB         | `/boot`. The bootloader counts failed starts in a file here. GRUB can't write to btrfs, so this can't be part of it. |
+| 4         | btrfs       | All the rest | The subvolume `system` with the system and `/var`, and the subvolume `snakeden` as `/var/lib/snakeden`               |
+
+An app keeps its data in a subvolume of its own in `/var/lib/snakeden/apps`, so that it can have snapshots of its own. The files of Docker's images are on the same btrfs, but Docker uses overlayfs for them and not its driver for btrfs. They belong to `system`: after installing again, Docker downloads them again.
+
+AlmaLinux builds the module for btrfs into its kernel package. Red Hat doesn't.
+
+If this disk's data can't be mounted, the machine still starts and answers over SSH, without Docker.
+
+### Memory
+
+Without a limit, the cache of ZFS takes nearly all memory and gives it back too slowly when an app or a virtual machine wants it. It may use a quarter: 1 GB of 4 GB, 16 GB of 64 GB. To change that on one machine, write a number of MiB into a file:
+
+```bash
+echo 24576 > /etc/snakeden/zfs-memory
+systemctl reload snakeden-zfs-memory
+```
+
+There is no swap on a disk. Instead, up to half of the memory, 4 GB at most, can hold compressed memory (zram).
+
 ### The firewall
 
-From other networks, only SSH and Tailscale's own port are open. Everything is open over Tailscale. Ports that containers publish are closed too, which is different from Docker on Debian. To open one, put a rule on the machine:
+From other networks, only SSH and Tailscale's own port are open. Everything is open over Tailscale. Ports that containers publish and the ports of shares are closed too. To open one, put a rule on the machine:
 
 ```bash
 echo 'add rule inet snakeden allowed udp dport 53 accept' > /etc/snakeden/firewall.d/dns.nft
 systemctl reload snakeden-firewall
 ```
 
-Docker replaces the port before the firewall sees it. For a container, name the port that the program in the container listens on.
+Docker replaces the port before the firewall sees it. For a container, name the port that the program in the container listens on. For shares, open 445 for Samba and 2049 for NFS, both TCP.
 
-## How ZFS and the kernel stay together
+### Starting and stopping
 
-ZFS is not part of Linux, so its module has to be built for each kernel. On Debian, DKMS does that on the machine itself during an update. If the build fails, apt reports it and the machine stays on the kernel before. If the headers of the new kernel are missing, DKMS skips the build, apt reports success, and the machine starts without its pools.
+Pools come first at the start, and last at the end:
 
-Here it happens while the image is built. The `Containerfile` reads the version of the kernel from the base, installs the headers of exactly that version, and builds ZFS. If one of these steps fails, there is no new image, and the machines stay on the version that works.
+1. ZFS opens the pools and mounts them.
+2. Docker, Incus, Samba and NFS start. Virtual machines with `boot.autostart` start.
+3. At a shutdown, Incus asks each virtual machine to shut down, and waits as long as its `boot.host_shutdown_timeout` says. Docker stops each app and waits as long as its `stop_grace_period` says. Together, Docker gets up to 5 minutes and Incus up to 10.
+4. The pools are closed.
 
-## Pools from TrueNAS
+Docker's option `live-restore` is off on purpose. With it, Docker leaves the containers running when it stops, and at a shutdown they would lose their pools before they have stopped.
 
-TrueNAS 25.10 has OpenZFS 2.3.4 up to 25.10.6 and 2.3.9 since 25.10.7. It switches on all features of its version and doesn't set the property `compatibility`. OpenZFS 2.4 opens such a pool without changing its features. It has three new ones. `zpool upgrade` switches on the first two. The third is on only in pools that were made with 2.4, or when somebody switches it on by name:
+If a pool is missing, a unit makes the folder where it belongs immutable. An app that has its data there then fails to start, instead of making an empty folder and beginning anew. The other apps start. When the pool is back, start the app again, because Docker doesn't try again by itself. If another pool was open in the meantime, ZFS has forgotten the missing one, and it has to be imported again by name.
 
-| Feature                | When it starts to matter, once it is enabled                              | An older ZFS then      |
-| ---------------------- | ------------------------------------------------------------------------- | ---------------------- |
-| `block_cloning_endian` | By itself, with the first cloned block of a pool that has none yet        | Can only read the pool |
-| `physical_rewrite`     | Only after `zfs rewrite -P`                                               | Can only read the pool |
-| `dynamic_gang_header`  | By itself, when a pool is so fragmented that it needs a large gang header | Cannot open the pool   |
+The list of pools that ZFS keeps is in `/etc`, which goes back together with the system. The image therefore saves a copy in `/var/lib/snakeden` at each shutdown, and uses it when it's newer. It also notes the names of the pools there. After an update, the new version must open all of them. A pool that was imported without `-o cachefile=/etc/zfs/zpool.cache` is open only until the next restart, and isn't missed then.
 
-Set the property as soon as a pool arrives, so that nobody enables them by accident:
+SSH waits until the pools are open. A pool that takes minutes to open keeps the machine away for that long.
 
-```bash
-zpool import -R /mnt -o cachefile=/etc/zfs/zpool.cache tank
-zpool set compatibility=openzfs-2.3-linux tank
-```
-
-The property is stored in the pool and stays with it on other systems. `zpool upgrade` then adds only what the file of that name allows, and `zpool status` stops suggesting an upgrade. When the owner decides to stay, set it to `off` and run `zpool upgrade`. There is no way back from that.
-
-`-R /mnt` is needed. A pool from TrueNAS says that it belongs at `/tank`, and TrueNAS puts `/mnt` in front of that. Here, `/` is read-only, so `/tank` can't be made. The unit that opens the pools at the start does the same.
-
-### Permissions of shares
-
-This matters for every Linux without TrueNAS's own ZFS, Debian included. Folders that TrueNAS shares with Windows or uses for apps have NFSv4 access lists. The ZFS of TrueNAS obeys them. OpenZFS on Linux doesn't: it uses only the plain owner, group and mode. The lists stay on the disk, but no program can see them.
-
-In the test, a user whom a list allowed to read a file was refused. A user whom a list denied could read the file, because its mode allowed it. `chmod` on such files fails with "Operation not permitted". The lists were unchanged when the pool was back in TrueNAS, and files written in between had inherited the right ones.
-
-Before a pool moves, look for shares whose access lists deny somebody something, and set plain owners and modes. This is work for a person, and SnakeDen has to say so.
-
-### Encrypted datasets
-
-TrueNAS keeps the keys in its own settings and not in the pool. Export them there before the machine is replaced. The image opens the pool without its encrypted datasets after each start, until `zfs load-key` and `zfs mount -a` have run. Nothing in the image does that yet. Until then, the folder of a locked dataset inside an open pool is an ordinary, empty folder, and an app that has its data there would begin anew. The helper has to hold such apps back.
+The image itself doesn't start a scrub, which finds silent damage on the disks. The agent does, once a month for each pool in `machine.toml`. It also reads what smartd and the event daemon of ZFS write to the journal, and tells the den about it. What they said in the last 24 hours stays known when the agent restarts.
 
 ## Installing
 
-What belongs to one machine arrives with the installation: the key for SSH, the name, and the address that updates come from. Replace `ghcr.io/example/snakeden-os:stable` in these commands with the published image. There is none yet.
+What belongs to one machine arrives with the installation: who may log in, the name, and the address that updates come from. One program does the work in all cases, `/usr/libexec/snakeden/install` in the image. It touches only the disk that you name.
+
+There is no password. You log in as `root` with an SSH key.
+
+These commands need a published image. There is none yet, see [Keys](#keys). To try the system before that, [build it](#how-it-is-built) and use the name of your own image.
 
 ### From a USB stick
 
-Build the ISO as root on a computer with podman. It holds the whole system, so the installation needs no network.
+Build the ISO as root on a computer with podman. It holds the whole system, so the installation needs the network only to fetch your public keys.
 
 ```bash
-sudo image/install/build-iso.sh snakeden-os ghcr.io/example/snakeden-os:stable .
+sudo podman pull ghcr.io/juandelpueblo/snakeden-os:stable
+sudo image/install/build-iso.sh ghcr.io/juandelpueblo/snakeden-os:stable ghcr.io/juandelpueblo/snakeden-os:stable .
 ```
 
-Without more, the installer opens a window. It chooses no disk by itself and can't begin until a person has chosen one.
+Start the machine from the stick. It lists the disks and what is on them, and asks for the disk, the name of the machine, and your name on GitHub or a web address with your public keys. Whoever has one of these keys may then log in. If there is something on the disk, it asks you to confirm.
 
-To install without a screen, copy `image/install/ks.cfg` as `ks.cfg` to a second stick whose file system has the label `OEMDRV`. Fill in the disk, the key and the name first. The installer looks at that one disk only and erases it. The others stay as they are.
-
-Don't use bootc-image-builder's type `anaconda-iso` in its place. Without settings, it erases every disk without a question, pools included.
+To install without a screen, copy `image/install/answers.txt` to a second stick whose file system has the label `ANSWERS`, and fill in the disk, the name and the key first. The machine installs itself and switches itself off.
 
 ### On a disk, from another Linux
+
+This also works from the rescue system that many providers have.
 
 ```bash
 sudo podman run --rm --privileged --pid=host --security-opt label=type:unconfined_t \
   --volume /dev:/dev --volume /var/lib/containers:/var/lib/containers --volume "$PWD/key.pub:/key.pub:ro" \
-  ghcr.io/example/snakeden-os:stable bootc install to-disk --generic-image \
-  --root-ssh-authorized-keys /key.pub \
-  --target-imgref ghcr.io/example/snakeden-os:stable /dev/disk/by-id/DISK
+  ghcr.io/juandelpueblo/snakeden-os:stable \
+  /usr/libexec/snakeden/install --disk /dev/disk/by-id/DISK --key /key.pub --name server
 ```
 
-### In place of a running Debian
+It refuses a disk that isn't empty. Add `--erase` to lose what is on it.
 
-This replaces the system of a machine without a screen or a stick, for example a rented one. It wipes `/boot`, and there is no way back.
+### In place of a running Linux
+
+This is for a rented machine without a screen or a stick. It replaces the system that runs, and everything on its disk is lost. It was tested on Debian 13 only. It needs systemd 254 or newer, 1.4 GB of free memory, and a key that may log in as `root`.
 
 ```bash
 apt install podman
-podman run --rm --privileged --pid=host --security-opt label=type:unconfined_t \
-  --volume /dev:/dev --volume /var/lib/containers:/var/lib/containers --volume /:/target \
-  ghcr.io/example/snakeden-os:stable bootc install to-existing-root --acknowledge-destructive \
-  --root-ssh-authorized-keys /target/root/.ssh/authorized_keys \
-  --target-imgref ghcr.io/example/snakeden-os:stable
-mkdir -p /boot/efi/EFI
-systemctl reboot
+podman run --rm --privileged --pid=host --network=host \
+  ghcr.io/juandelpueblo/snakeden-os:stable \
+  /usr/libexec/snakeden/replace-linux --disk /dev/disk/by-id/DISK --name server
 ```
 
-The files of Debian are then in `/sysroot`. Network settings are not taken over: the machine asks for an address with DHCP. A provider that needs a fixed address would lose the machine.
+A system can't erase the disk that it runs from. So this makes a small system in memory out of the image, and the machine goes on in it without a restart. That small system downloads the image, installs it and restarts. The keys that may log in as `root` stay the same. An address that doesn't come from DHCP is taken over, IPv4 only.
 
-### After a new installation
+If the installation fails, the small system still answers over SSH. `journalctl -u snakeden-replace` has the reason. After a restart in that state, the machine may not start any more, so make sure first that the provider has a rescue system.
+
+### Installing again
+
+To repair a system or to start over without losing apps, install again on the same disk with `--keep`, or answer "yes" when the stick asks whether to keep the data:
+
+```bash
+/usr/libexec/snakeden/install --disk /dev/disk/by-id/DISK --keep
+```
+
+It replaces the system and leaves `/var/lib/snakeden` as it is, with the data of the apps and their snapshots. It also takes over what makes the machine itself: its name, its keys for SSH and Tailscale, who may log in, its network settings and `/etc/snakeden`. Pools open by themselves at the next start.
+
+Everything else on the system disk is gone, such as Docker's images and containers, the definitions of virtual machines and users for shares. The agent makes them again from the config repo.
+
+### A new system disk
 
 Pools aren't opened by themselves on a new system disk, because the machine doesn't know them. `zpool import` lists them. `-f` is needed when the old system didn't close the pool:
 
@@ -168,35 +165,29 @@ Pools aren't opened by themselves on a new system disk, because the machine does
 zpool import -f -R /mnt -o cachefile=/etc/zfs/zpool.cache tank
 ```
 
-After that, they open at each start. The apps have to be started once, by Komodo or with `docker compose up`. What was only on the system disk is gone, Docker's own volumes included. Apps should keep everything on the pool.
+After that, they open at each start. What was only on the old system disk has to come from a backup.
 
 ## Updating and going back
 
 SnakeDen decides when a machine updates. The timer of bootc that updates and restarts by itself is off.
 
-| Command                         | What it does                                                                                     |
-| ------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `bootc upgrade --check`         | Asks the registry. `bootc status --json` then has the update in `status.booted.cachedUpdate`.    |
-| `bootc upgrade`                 | Downloads the update, which runs after the next restart, whatever the reason for that restart is |
-| `bootc upgrade --download-only` | Downloads it, but a restart doesn't start it until `bootc upgrade --from-downloaded` has run     |
-| `bootc rollback`                | Makes the version before run after the next restart                                              |
-| `bootc status --json`           | Shows what runs, what waits and what was before                                                  |
+| Command                         | What it does                                                                                                                                                                                                             |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `bootc upgrade --check`         | Asks the registry. `bootc status --json` then has the update in `status.booted.cachedUpdate`.                                                                                                                            |
+| `bootc upgrade`                 | Downloads the update, which runs after the next restart, whatever the reason for that restart is                                                                                                                         |
+| `bootc upgrade --download-only` | Downloads it, but a restart doesn't start it until `bootc upgrade --from-downloaded` has run. A restart for another reason loses it. Run it again then: the files are still there, so there is nothing left to download. |
+| `bootc rollback`                | Makes the version before run after the next restart                                                                                                                                                                      |
+| `bootc status --json`           | Shows what runs, what waits and what was before                                                                                                                                                                          |
 
-`image/fixtures/` has real answers for all of these states. `bootc upgrade --check` doesn't tell with its exit code whether there is an update. After going back, `cachedUpdate` still names the version that the machine just left, so the helper must remember which one that was.
+`image/fixtures/` has real answers for all of these states. `bootc upgrade --check` doesn't tell with its exit code whether there is an update. After going back, `cachedUpdate` still names the version that the machine just left, so the agent must remember which one that was.
 
-### Apps and pools at the start
-
-Docker starts after the pools are mounted. If a pool is missing, a unit makes the folder where it belongs immutable. An app that has its data there then fails to start, instead of making an empty folder and beginning anew. The other apps start. When the pool is back, start the app again, because Docker doesn't try again by itself. If another pool was open in the meantime, ZFS has forgotten the missing one, and it has to be imported again by name.
-
-The list of pools that ZFS keeps is in `/etc`, which goes back together with the system. The image therefore saves a copy in `/var/lib/snakeden` at each shutdown, and uses it when it's newer. It also notes the names of the pools there. After an update, the new version must open all of them. A pool that was imported without `-o cachefile=/etc/zfs/zpool.cache` is open only until the next restart, and isn't missed then.
-
-SSH waits until the pools are open. That order comes from OpenZFS and is the same on Debian. A pool that takes minutes to open keeps the machine away for that long.
-
-The image itself doesn't start a scrub, which finds silent damage on the disks. The agent does, once a month for each pool in `machine.toml`. It also reads what smartd and the event daemon of ZFS write to the journal, and tells the den about it. What they said in the last 24 hours stays known when the agent restarts.
+To go to a certain version, run `bootc switch ghcr.io/juandelpueblo/snakeden-os@sha256:...` with its digest. The machine stays on it until `bootc switch ghcr.io/juandelpueblo/snakeden-os:stable`.
 
 ### An update that doesn't work
 
 greenboot checks the first start of a new version: ZFS loads, SSH, the firewall and Docker each run, and every pool that was there before is there again. If that fails three times, or if the version can't start at all, the machine goes back to the version before by itself. `status.rollback` then names the broken version, and nothing is staged. The journal has the reason, unless the version couldn't start.
+
+A version that hangs before the check is restarted after 20 minutes, which counts as a failed start.
 
 The check judges only a version that has never been healthy on the machine. Otherwise a broken data disk would make a good system restart again and again.
 
@@ -205,9 +196,101 @@ As AlmaLinux ships greenboot 0.16.6, it never goes back. Its bootloader part is 
 - greenboot notes at a shutdown that an update comes next, but nothing made it do so. Version 0.16.7 corrects this.
 - greenboot counts failed starts only after its check has failed once. A version with a kernel that can't start never gets that far, so the machine would try it forever. The image sets the counter before the first start.
 
-One case is left: a version that starts but hangs before the check runs. It waits for a person.
-
 `/etc` goes back too, to how it was before the update. `/var` and the pools stay as they are. An app that changed its database after the update still has the changed one.
+
+## Virtual machines
+
+Incus runs virtual machines only. Containers of Incus aren't set up. Incus starts when something talks to it or when a virtual machine has to start with the machine. SELinux lets it run without additions, because AlmaLinux's rules for containers know Incus. A virtual machine runs as the user `incus`, not as `root`. Incus also has an option that gives each virtual machine its own label of SELinux (`INCUS_SECURITY_SELINUX`). AlmaLinux's rules don't fit it: with the option on, no virtual machine starts. So it is off.
+
+Three things are left out: the program that lets Incus run commands inside a virtual machine, folders of the machine inside a virtual machine, and a network of Incus's own with DHCP.
+
+### A bridge to the network
+
+A virtual machine is next to the machine in the network when the network card is part of a bridge. `bridge = "br0"` under `[network]` in `machine.toml` does that. The bridge takes over the hardware address of the card, so the machine keeps its address.
+
+Docker drops packets that aren't for its containers. Packets from a bridge normally don't pass Docker's rules, but they do as soon as something loads the module `br_netfilter`, and then the virtual machine is cut off. `/usr/libexec/snakeden/let-bridge-through` puts a rule for each bridge with a network card into Docker's chain `DOCKER-USER`. It runs after each start of Docker, and the agent runs it when it makes a bridge.
+
+### A virtual machine with a disk that exists
+
+A `[[vm]]` in `machine.toml` with `from` does all of this. By hand, attach a disk on a pool (zvol) by its path. Try the move with a clone, which leaves the original as it is:
+
+```bash
+zfs snapshot tank/devbox@try
+zfs clone tank/devbox@try tank/devbox-try
+incus create --empty --vm devbox -c limits.cpu=4 -c limits.memory=8GiB \
+  -c security.secureboot=false -c boot.autostart=true -c boot.host_shutdown_timeout=120
+incus config device add devbox disk disk source=/dev/zvol/tank/devbox-try boot.priority=10 io.cache=none
+incus config device add devbox network nic nictype=bridged parent=br0 hwaddr=52:54:00:12:34:56
+incus start devbox
+```
+
+- Without `io.cache=none`, Incus runs a zvol with a cache that ignores when the virtual machine asks for its data to be written. A power cut could then damage the file systems on it.
+- Incus always wants a small disk of its own for each virtual machine. It stays empty.
+- `security.secureboot=false` is needed for a system that starts without Secure Boot now, or whose bootloader isn't signed by Microsoft.
+- The network card can have another name inside than before, `enp5s0` or `enp4s0` depending on the other devices. A system that has settings for a card by name is without a network then. Before the move, change them to the hardware address.
+- `incus console devbox` opens the serial console, and `incus console devbox --type=vga` the screen, for which your computer needs `remote-viewer`.
+
+## Shares
+
+`[[share]]` and `[[export]]` in `machine.toml` do this. Underneath, Samba reads `/etc/samba/shares.conf`, and NFS `/etc/exports.d/snakeden.exports`. By hand, this shares a folder of a pool with a user `alice` over Samba, and with one network over NFS:
+
+```bash
+useradd --uid 1000 --no-create-home --shell /sbin/nologin alice
+smbpasswd -a alice
+printf '[media]\n  path = /mnt/tank/media\n  read only = no\n  valid users = alice\n' >> /etc/samba/shares.conf
+echo '/mnt/tank/media 192.0.2.0/24(rw,all_squash,anonuid=1000,anongid=1000)' > /etc/exports.d/snakeden.exports
+systemctl enable --now smb nfs-server
+```
+
+- Samba checks a password. NFS doesn't: whoever has an address in that network can read and write everything in the folder. `all_squash` makes every client the user with the number `anonuid`.
+- Use the same number for the user in an app, so that all of them can change each other's files.
+- The paths for NFS begin in `/var`, where `/mnt` is too, because a client begins at the root and the kernel can't share the one of this system. `/mnt/tank/media` works as it is written, for clients as well.
+- Samba offers SMB 2.1 and newer on port 445 only, and never opens a share to a guest. NFS offers version 4 only.
+- Machines don't show up by themselves in Windows Explorer or Finder. Type the address, such as `\\server\media`.
+
+## Pools from TrueNAS
+
+TrueNAS 25.10 has OpenZFS 2.3.4 up to 25.10.6 and 2.3.9 since 25.10.7. It switches on all features of its version and doesn't set the property `compatibility`. OpenZFS 2.4 opens such a pool without changing its features. It has three new ones, and once they are in use, TrueNAS 25.10 can only read the pool or can't open it at all:
+
+| Feature                | When it starts to matter, once it is enabled                              | An older ZFS then      |
+| ---------------------- | ------------------------------------------------------------------------- | ---------------------- |
+| `block_cloning_endian` | By itself, with the first cloned block of a pool that has none yet        | Can only read the pool |
+| `physical_rewrite`     | Only after `zfs rewrite -P`                                               | Can only read the pool |
+| `dynamic_gang_header`  | By itself, when a pool is so fragmented that it needs a large gang header | Cannot open the pool   |
+
+`zpool upgrade` switches on the first two. The third is on only in pools that were made with 2.4, or when somebody switches it on by name.
+
+To keep the way back open until everything works, set the property as soon as a pool arrives:
+
+```bash
+zpool import -R /mnt -o cachefile=/etc/zfs/zpool.cache tank
+zpool set compatibility=openzfs-2.3-linux tank
+```
+
+The property is stored in the pool and stays with it on other systems. `zpool upgrade` then adds only what the file of that name allows, and `zpool status` stops suggesting an upgrade. When you decide to stay, set it to `off` and run `zpool upgrade`. There is no way back from that.
+
+`-R /mnt` is needed. A pool from TrueNAS says that it belongs at `/tank`, and TrueNAS puts `/mnt` in front of that. Here, `/` is read-only, so `/tank` can't be made. The unit that opens the pools at the start does the same.
+
+### Permissions of shares
+
+Folders that TrueNAS shares with Windows or uses for apps have NFSv4 access lists. The ZFS of TrueNAS obeys them. OpenZFS on Linux doesn't: it uses only the plain owner, group and mode. The lists stay on the disk, but no program can see them.
+
+In the test, a user whom a list allowed to read a file was refused. A user whom a list denied could read the file, because its mode allowed it. `chmod` on such files fails with "Operation not permitted".
+
+Before a pool moves, look for shares whose access lists deny somebody something. After the move, throw the lists away and give each share plain owners and permissions:
+
+```bash
+zfs set acltype=posix aclmode=discard aclinherit=discard tank/media
+chown -R 1000:1000 /mnt/tank/media
+find /mnt/tank/media -type d -exec chmod 750 {} +
+find /mnt/tank/media -type f -exec chmod 640 {} +
+```
+
+There is no way back to the lists from that, except to a snapshot from before.
+
+### Encrypted datasets
+
+TrueNAS keeps the keys in its own settings and not in the pool. Export them there before the machine is replaced. Put the key of `tank/private` into `/var/lib/snakeden/machine/keys/tank/private.key`, readable only for root, and the agent unlocks the dataset after each start. ZFS itself opens a pool without its encrypted datasets. Until they are unlocked, the folder of a locked dataset is an ordinary, empty folder, so an app that has its data there must not start before.
 
 ## Secure Boot
 
@@ -221,51 +304,68 @@ A person has to do this once per machine, with a screen and a keyboard on it:
 
 This also works before the installation, from any Linux that runs on the machine. Do it before the first update, because an update without a working ZFS counts as broken and the machine goes back. Without Secure Boot, none of this is needed.
 
-An update that is signed with the same key loads ZFS without anybody. One that is signed with another key goes back by itself. So the project needs one key that lasts for years. To make one:
+An update that is signed with the same key loads ZFS without anybody. One that is signed with another key goes back by itself. So the project needs one key that lasts for years.
+
+## How it is built
+
+`image/Containerfile` starts from a dated image of AlmaLinux and adds the rest. `image/packages.sha256` names every package that comes from its maker instead of AlmaLinux, with its checksum: Docker, Tailscale and sops. The sources of ZFS and Incus are in the `Containerfile` with their checksums. SnakeDen's own program is built from the same commit. Everything else comes from AlmaLinux as it is on that day. That includes packages of EPEL, which AlmaLinux builds again for older processors.
 
 ```bash
-openssl req -new -x509 -newkey rsa:3072 -noenc -days 7300 -subj '/CN=SnakeDen modules/' \
-  -addext basicConstraints=critical,CA:FALSE -addext keyUsage=digitalSignature \
-  -addext extendedKeyUsage=codeSigning,1.3.6.1.4.1.2312.16.1.2 \
-  -keyout module.key -out module.pem
+podman build --file image/Containerfile --tag snakeden-os .
 ```
 
-Build with `--build-arg MODULE_KEY=lasting --secret id=module_key,src=module.key --secret id=module_cert,src=module.pem`. Without that argument, the build makes a key that nobody keeps. Whoever has the key can load code into the kernel of every machine that knows it. Keep it out of the repository and in a secret that only the build of a release can read.
+Afterwards `rpm-ostree compose build-chunked-oci` packs the same files anew, so that packages that change together are in one layer. Without that, every layer of a build counts as new, and a machine downloads nearly everything for each update. `image/test/build.sh` has the command.
 
-## Numbers
+### ZFS and the kernel stay together
 
-Measured in virtual machines with four processors and 6 GB of memory on GitHub's computers. The registry was on the same computer, so the time for a download says little about a real one.
+ZFS is not part of Linux, so its module has to be built for each kernel. That happens while the image is built. The `Containerfile` reads the version of the kernel from the base, installs the headers of exactly that version, and builds ZFS. If one of these steps fails, there is no new image, and the machines stay on the version that works.
 
-| What                                                     | Result                                                    |
-| -------------------------------------------------------- | --------------------------------------------------------- |
-| Build of the image                                       | About 7 minutes, half of it for ZFS                       |
-| Size of the image, compressed                            | 1.1 GB, of which the base is 0.9 GB                       |
-| Used on the system disk with one version                 | 2.1 GB                                                    |
-| Download for an update after a week, with another kernel | 646 MB, of which about 410 MB are changes in the base     |
-| Restart until SSH answers                                | 11 to 21 seconds, once 125 seconds without a known reason |
-| Restart into an update until SSH answers                 | 16 to 22 seconds                                          |
-| Installation on an empty disk                            | 45 to 81 seconds                                          |
-| Pool and app back on a new system disk                   | 6 to 9 seconds after `zpool import`, with two commands    |
-| Back from an update without ZFS, by itself               | 59 to 78 seconds, and 78 without SSH                      |
-| Back from an update that can't start, by itself          | 125 to 131 seconds                                        |
-| ISO                                                      | 1.9 GB, built in 6 to 8 minutes, installed in 2 minutes   |
-| Running Debian replaced by the image                     | 68 to 133 seconds, download and restart included          |
+### Every night
 
-An update is large because every layer that was built again counts as new, even with the same content. The layer with Docker and Tailscale is one of them. `rpm-ostree compose build-chunked-oci` could make it smaller. That was not tried.
+The workflow runs every night. It takes the newest image of AlmaLinux, builds the system, and runs all proofs below in virtual machines. Only when all of them have passed, `image/publish.sh` signs the image and pushes it to `ghcr.io/juandelpueblo/snakeden-os`, once with the date as its tag, such as `20261223` or `20261223.1` for a second one on that day, and once as `stable`, which the machines follow. Old ones are never deleted. When neither a package nor `image/` has changed since the last one, nothing is published. The program in the image names the newest version of the den, which `snakeden setup` installs, so there must be a published one. When a run fails, GitHub sends a mail to the person who last changed the schedule. Somebody has to react within days, because until then no machine gets security fixes.
 
-The same test with Debian 13, on the same computers:
+The image has these labels:
 
-| What                                             | Result                                                                                           |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| ZFS 2.3.9 and Docker added to a new Debian       | 155 to 242 seconds, 237 MB                                                                       |
-| Update of the kernel                             | 144 to 221 seconds and about 130 MB, of which ZFS took about two minutes                         |
-| Restart until SSH answers                        | 11 to 15 seconds                                                                                 |
-| Used on the system disk                          | 2.0 GB                                                                                           |
-| Kernel without a ZFS module, its headers missing | apt reports no error. No pool, and the app starts with empty data                                |
-| ZFS doesn't build for the new kernel             | apt reports an error. The machine keeps the kernel before, with pool and app                     |
-| Kernel that can't start                          | Nothing goes back. With `panic=10` and `grub-reboot` set up before, back by itself in 47 seconds |
+| Label                              | What it says                                                                                                                                            |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `org.opencontainers.image.version` | The version, the same as its tag                                                                                                                        |
+| `org.opencontainers.image.created` | When it was built                                                                                                                                       |
+| `org.snakeden.kernel`              | The version of the kernel                                                                                                                               |
+| `org.snakeden.zfs`                 | The version of ZFS                                                                                                                                      |
+| `org.snakeden.security`            | When the newest image was built that closed a hole which AlmaLinux calls critical or important. It doesn't know about Docker, Tailscale, ZFS and Incus. |
 
-## Why AlmaLinux 10
+### Keys
+
+Publishing is off. It needs two keys, which the owner of the repository has to make. Whoever has the first can load code into the kernel of every machine that knows it. Whoever has the second, and can write to the registry, controls every machine. Make them on a computer that you trust, keep a copy offline, and never put the private halves into the repository.
+
+1. The key for the ZFS module, for Secure Boot:
+
+   ```bash
+   openssl req -new -x509 -newkey rsa:3072 -noenc -days 7300 -subj '/CN=SnakeDen modules/' \
+     -addext basicConstraints=critical,CA:FALSE -addext keyUsage=digitalSignature \
+     -addext extendedKeyUsage=codeSigning,1.3.6.1.4.1.2312.16.1.2 \
+     -keyout module.key -out module.pem
+   ```
+
+2. The key for the image:
+
+   ```bash
+   skopeo generate-sigstore-key --output-prefix image
+   ```
+
+3. In the repository on GitHub, open "Settings", "Secrets and variables", "Actions", and save them as secrets: `IMAGE_MODULE_KEY` (`module.key`), `IMAGE_MODULE_CERT` (`module.pem`), `IMAGE_SIGNING_KEY` (`image.private`) and `IMAGE_SIGNING_PASSWORD`.
+4. Commit `image.pub` as `image/root/usr/share/snakeden/image-signing.pub`. From then on, the image contains a rule that accepts updates from `ghcr.io/juandelpueblo/snakeden-os` only with this signature.
+5. On the same page as the secrets, open "Variables" and add `PUBLISH_IMAGE` with the value `true`. Without it, the workflow only builds and tests.
+6. Start the workflow "System image" on `main`, or wait for the night. It takes about 45 minutes.
+7. After the first time, open the package `snakeden-os` on GitHub, and under "Package settings" change its visibility to "Public". Until then, no machine can download it.
+
+If the key for the image is lost, no machine takes an update any more until a person changes `/etc/containers/policy.json` on it. If the key for the module is lost, a person has to go to each machine with Secure Boot.
+
+The rule for signatures protects updates. The first installation trusts whoever hands over the image.
+
+## Why it is made this way
+
+### AlmaLinux 10
 
 ZFS needs a kernel that it supports. Three bases with bootc were compared, with data from 2026-12-22:
 
@@ -284,56 +384,73 @@ AlmaLinux also builds a variant for older processors. The normal version 10, lik
 
 AlmaLinux calls its bootc images experimental.
 
-## What was rejected
+### Incus from its source
+
+Incus isn't in AlmaLinux or EPEL. One person builds it for version 10 in a repository on Fedora's Copr, with version 7.0.0 when this was decided and 7.0.2 already out. Copr deletes old builds, so a checksum there stops working some day. The packages that the Incus project recommends are only for Debian and Ubuntu.
+
+The released source of Incus contains the code of everything it needs, so one checksum covers all of it. It builds in about two minutes with the compiler of AlmaLinux. The long-term version gets fixes for years without new functions. QEMU and the UEFI for virtual machines come from AlmaLinux, which also has the option for the screen that Red Hat leaves out.
+
+### What was rejected
 
 - **uCore from Universal Blue.** It is Fedora CoreOS with ZFS, Docker and Tailscale, and it is maintained. It has the problem of Fedora: in August 2026 its builds with ZFS failed for a while after the kernel moved to 7.1, and security fixes had to wait. It also decides on its own what is in it.
-- **ZFS modules from Universal Blue for version 10.** They were dropped in October 2026.
-- **Ready-made modules from OpenZFS.** They exist for AlmaLinux and work with every kernel of one minor release. They aren't signed, so Secure Boot refuses them. They are the way out if building from source should fail one day.
-- **bootc on Debian.** bootc isn't part of Debian. The projects that combine them compile bootc themselves, one of them with changes of its own, and none has ZFS.
+- **Ready-made ZFS modules from OpenZFS.** They exist for AlmaLinux and work with every kernel of one minor release. They aren't signed, so Secure Boot refuses them. They are the way out if building from source should fail one day.
+- **Debian with packages.** Each machine builds ZFS itself during an update, and there is no way back when that goes wrong. In a test, a kernel without its headers left the machine without its pools, and an app began anew with an empty database.
 - **IncusOS.** It is Debian with ZFS and safe updates, made for running Incus. It has no shell, needs x86-64-v3, Secure Boot or a TPM, and no documented way to run Docker on it.
-- **Debian with ZFS for the system disk too.** A snapshot before each update would make going back possible without any image. It keeps DKMS on the machine, and starting from ZFS with Secure Boot has to be arranged by hand. It was only read about.
-- **Periphery and the helper inside the image.** Both have to follow Komodo and the den, not the system.
+- **XFS for the system disk,** the default of AlmaLinux. It has no snapshots.
+- **Anaconda, the installer of AlmaLinux.** Its window can't make this layout of the disk, and it doesn't know how to keep the data of apps. bootc-image-builder's type `anaconda-iso` even erases every disk without a question when it has no settings.
 
-## What the project takes on
+### What the project takes on
 
-- **Somebody has to build.** Until now, Debian built every security fix and each machine fetched it. With an image, a fix reaches a machine only after this project has built and published it. AlmaLinux published 50 kernels in six months, about two in a week, and new base images on most days. A build that nobody looks at for a month leaves all machines a month behind.
-- **How fast.** AlmaLinux ships a fix, the base image follows on most days within a day, the build takes about seven minutes and all proofs about half an hour. A workflow can do that every night. It is only as good as the proofs, because the result reaches every machine.
+- **Somebody has to build.** AlmaLinux published 50 kernels in six months, about two in a week, and new base images on most days. A fix reaches a machine only after this project has built and published it.
 - **When ZFS lags behind.** Within a minor release of AlmaLinux, the kernel interfaces stay the same and no wait is expected. A new minor release comes every six months. OpenZFS had its own packages ready one to nine days after the last three. If a build fails, nothing is published and the machines stay on the version before, without security fixes until it works again.
 - **How long a base lives.** AlmaLinux 10 gets updates until 2035. The change to version 11 would be an update of the same kind, but nobody has tried one.
-- **Things that come from elsewhere.** Docker, Tailscale and ZFS are pinned with checksums. Somebody or a bot has to raise the versions. Docker's packages for version 9 on version 10 are a combination that only this project tests.
-- **A registry.** Every machine downloads its system from there. Whoever can write to it controls all machines. The image isn't signed yet, and a release would need that.
-- **A signing key**, if machines use Secure Boot. When it's lost, a person has to go to each machine.
-- **Two kinds of machines.** Rented servers and existing machines stay on Debian, so everything has to work on both.
+- **Things that come from elsewhere.** Docker, Tailscale, sops, ZFS and Incus are pinned with checksums. Somebody or a bot has to raise the versions, and Incus and QEMU matter for security when strangers can use a virtual machine.
 
-## Virtual machines later
+## Numbers
 
-QEMU is part of AlmaLinux and adds 19 MB to the download. Incus isn't in AlmaLinux or EPEL. One person builds Incus 7 for version 10 in a repository on Fedora's Copr, which adds about 35 MB, and its packages can be installed on this base. Whether they work was not tested. The packages that the Incus project recommends are only for Debian and Ubuntu. So Incus would mean trusting that one person, or building it here as well.
+Measured in virtual machines with four processors and 6 GB of memory on GitHub's computers. The registry was on the same computer, so the time for a download says little about a real one.
 
-libvirt comes with AlmaLinux and adds 106 MB together with QEMU. On Debian 13, Incus is part of the system.
+| What                                                      | Result                                                                                       |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Build of the image                                        | About 12 minutes, with packing it anew                                                       |
+| Size of the image, compressed                             | 1.4 GB, of which the base is 0.9 GB                                                          |
+| Used on the system disk with one version                  | 3.0 GB                                                                                       |
+| Download for an update after a week, with another kernel  | 393 MB, and 928 MB before the image was packed anew                                          |
+| Restart until SSH answers                                 | 14 to 16 seconds                                                                             |
+| Restart into an update until SSH answers                  | 16 to 23 seconds                                                                             |
+| Installation on an empty disk                             | 82 to 96 seconds                                                                             |
+| System installed again, data kept                         | 92 to 113 seconds                                                                            |
+| Back from an update without ZFS or without SSH, by itself | 60 to 84 seconds                                                                             |
+| Back from an update that can't start, by itself           | 126 to 132 seconds                                                                           |
+| Back from an update that hangs, by itself                 | Three times the wait of 20 minutes. With a wait of 2 minutes in the test, 395 to 401 seconds |
+| ISO                                                       | 1.9 GB, built in 5 to 7 minutes, asks its first question after about 30 seconds              |
+| Running Debian replaced                                   | 3 to 5 minutes, download and restart included                                                |
+| Restart with a virtual machine until SSH answers          | 25 to 26 seconds                                                                             |
 
 ## What was tested, and what wasn't
 
-`.github/workflows/image.yml` builds two versions of the image from two base images a week apart and runs one job for each part. Each job has real virtual machines, with KVM. The scripts are `image/test/prove-*.sh`. The workflow runs every Monday and by hand, which GitHub allows only once the file is on the main branch. It takes about half an hour and publishes nothing. `FIRST` and `SECOND` in the workflow and `BASE` in the `Containerfile` name the bases. Raise them together to test a newer one. All seven jobs passed their proofs on 2026-12-22 with the image of commit `13a2c3d` (run 51177036289). The job `debian` was marked as failed there, because a picture could not be uploaded afterwards.
+`.github/workflows/image.yml` builds two versions of the image from two base images a week apart and runs one job for each part. Each job has real virtual machines, with KVM. The scripts are `image/test/prove-*.sh`. All of it takes about 40 minutes. By hand, start the workflow on any branch. It then publishes nothing.
 
-| Job          | What it proves                                                                                                  |
-| ------------ | --------------------------------------------------------------------------------------------------------------- |
-| `life`       | ZFS, app and pool, firewall, update, going back by hand, new system disk, missing pool, a processor without AVX |
-| `broken`     | Going back by itself, from an update without ZFS, one without SSH and one that can't start                      |
-| `truenas`    | A pool from an installed TrueNAS 25.10.10, used in the image, and back in TrueNAS                               |
-| `secureboot` | Refused and enrolled keys, driven through the screen of MokManager                                              |
-| `iso`        | Installation from the ISO, with UEFI and BIOS                                                                   |
-| `takeover`   | A running Debian replaced by the image, with UEFI and BIOS                                                      |
-| `debian`     | The same life with Debian and packages                                                                          |
+| Job            | What it proves                                                                                                                                                                                                            |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `life`         | The layout of the disk, memory, firewall, app and pool, an app from the snapshot of its data, update, going back by hand, installing again with the data kept, a new system disk, a missing pool, a processor without AVX |
+| `broken`       | Going back by itself, from an update without ZFS, one without SSH, one that can't start and one that hangs                                                                                                                |
+| `vms`          | A virtual machine from the clone of a zvol, on a bridge, next to an app and shares, over a restart of the machine, with Docker's rules active for bridges                                                                 |
+| `shares`       | One folder that an app, SMB and NFS read and write, a wrong password, guests and SMB 1 refused, over a restart and an installation                                                                                        |
+| `machine`      | What the agent makes of `machine.toml`: users, shares, exports, snapshots, network, virtual machines, an encrypted dataset, a missing pool and a UPS                                                                      |
+| `truenas-pool` | A pool from an installed TrueNAS 25.10.10, with an encrypted dataset and access lists                                                                                                                                     |
+| `secureboot`   | Refused and enrolled keys, driven through the screen of MokManager                                                                                                                                                        |
+| `signed`       | Updates without a signature and with the wrong one are refused, and one with the right one is taken. The script that publishes, against a registry in the test                                                            |
+| `iso`          | Installation from the ISO, by answering the questions on the screen and with a second stick, and installing again with the data kept, with UEFI and BIOS                                                                  |
+| `replace`      | A running Debian replaced, with UEFI and an address from DHCP, and with BIOS and a fixed address                                                                                                                          |
 
 Not tested:
 
-- Real computers, and disks with real errors.
+- Real computers, disks with real errors, and a real UPS.
 - A pool of realistic size. Opening it can take minutes, and that counts towards the start.
-- Shares through Samba or NFS. The image has neither.
+- Windows and macOS as clients of shares, and Windows in a virtual machine.
+- The screen of a virtual machine (`--type=vga`), and a USB device or a graphics card handed to one.
 - Tailscale with an account. Only its service and its network device were checked.
-- Periphery with a Core, and the real helper.
-- An update to a new minor release of AlmaLinux, or months of updates.
-- A registry on the internet, and signed images.
-- Virtual machines on it.
-- A version that starts and then hangs.
-- Choosing the disk by hand in the window of the installer.
+- An update to a new minor release of AlmaLinux, months of updates, and a new version of Incus over an old one.
+- A registry on the internet. Nothing has been published yet, so the label `org.snakeden.security` has never been compared with a published image either.
+- Loss of power while the system writes or updates.

@@ -1,0 +1,170 @@
+#!/bin/bash
+# Installs SnakeDen on one disk. docs/system-image.md explains it.
+#
+#   install --disk DISK --key FILE [--name NAME] [--network FILE] [--from IMAGE] [--karg ARGUMENT]... [--erase]
+#   install --disk DISK --keep [--from IMAGE] [--karg ARGUMENT]...
+#
+# --keep replaces only the system. /var/lib/snakeden, with the data of the apps,
+# stays, and so does what makes this machine itself: its name, keys and network.
+# Without it, everything on the disk is lost. No other disk is ever touched.
+#
+# It runs in a container of the image that it installs, or on the USB stick:
+#   podman run --rm --privileged --pid=host --security-opt label=type:unconfined_t \
+#     --volume /dev:/dev --volume /var/lib/containers:/var/lib/containers IMAGE \
+#     /usr/libexec/snakeden/install ...
+#
+# The disk gets a place for the bootloader, for UEFI and for BIOS, /boot on ext4,
+# where the bootloader counts failed starts, and one btrfs for everything else:
+#   system     the system and /var. A new installation replaces it.
+#   snakeden   /var/lib/snakeden. A new installation leaves it as it is.
+set -euo pipefail
+
+fail() { echo "$*" >&2; exit 1; }
+
+disk=''; key=''; name=''; network=''; from=ghcr.io/juandelpueblo/snakeden-os:stable; keep=''; erase=''
+arguments=(); source=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --keep) keep=yes; shift; continue ;;
+    --erase) erase=yes; shift; continue ;;
+  esac
+  [ $# -ge 2 ] || fail "There is no value for $1"
+  case "$1" in
+    --disk) disk="$2" ;;
+    --key) key="$2" ;;
+    --name) name="$2" ;;
+    --from) from="$2" ;;
+    # A file with a fixed address, as NetworkManager keeps it.
+    --network) network="$2" ;;
+    --karg) arguments+=(--karg "$2") ;;
+    # For the USB stick, which has the image in a folder.
+    --source) source=(--source-imgref "$2") ;;
+    *) fail "Unknown: $1" ;;
+  esac
+  shift 2
+done
+
+[ -n "$disk" ] || fail "Name the disk with --disk"
+[ -b "$disk" ] || fail "$disk is no disk"
+disk="$(realpath "$disk")"
+case "$(lsblk --nodeps --noheadings --output TYPE "$disk")" in
+  disk | loop) ;;
+  *) fail "$disk is no whole disk" ;;
+esac
+[ -z "$(lsblk --noheadings --raw --output MOUNTPOINTS "$disk" | tr -d '[:space:]')" ] || fail "$disk is in use"
+[ -z "$name" ] || [[ "$name" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]] || fail "This is no name for a machine: $name"
+[ -z "$key" ] || ssh-keygen -l -f "$key" > /dev/null || fail "There is no key in $key"
+
+# part NAME: the partition with this name on this disk. In a container, only blkid
+# reads names from the disk itself.
+part() {
+  local path
+  while read -r path; do
+    if [ "$(blkid --probe --match-tag PART_ENTRY_NAME --output value "$path")" = "$1" ]; then echo "$path"; fi
+  done < <(lsblk --noheadings --raw --output PATH,TYPE "$disk" | awk '$2 == "part" { print $1 }')
+}
+# "bootc install" hides /tmp from itself.
+mkdir --parents /var/mnt
+work="$(mktemp --directory --tmpdir=/var/mnt)"; top="$work/top"; root="$work/root"; saved="$work/saved"
+mkdir "$top" "$root"
+clean() { umount --recursive --quiet "$root" "$top" || true; }
+trap clean EXIT
+
+if [ -n "$keep" ]; then
+  for wanted in snakeden-efi snakeden-boot snakeden-system; do
+    [ -b "$(part "$wanted")" ] || fail "There is no SnakeDen on $disk"
+  done
+  mount --options subvolid=5 "$(part snakeden-system)" "$top"
+  [ -d "$top/snakeden" ] || fail "There is no data of SnakeDen on $disk"
+
+  # What makes this machine itself. It is saved first and deleted last, so that
+  # this can start again when it was interrupted.
+  saved="$top/saved"
+  origin="$(find "$top"/system/ostree/deploy/default/deploy -maxdepth 1 -name '*.origin' -printf '%T@ %p\n' 2> /dev/null | sort --numeric-sort | tail -1 | cut -d' ' -f2-)"
+  if [ -n "$origin" ] && [ ! -d "$saved" ]; then
+    etc="${origin%.origin}/etc"; var="$top/system/ostree/deploy/default/var"
+    rm --recursive --force "$saved.new"; mkdir --parents "$saved.new/etc/ssh" "$saved.new/var/lib"
+    for file in hostname hostid machine-id snakeden NetworkManager/system-connections; do
+      if [ -e "$etc/$file" ]; then mkdir --parents "$saved.new/etc/$(dirname "$file")"; cp --archive "$etc/$file" "$saved.new/etc/$file"; fi
+    done
+    if [ -e "$etc/fstab" ]; then cp "$etc/fstab" "$saved.new/fstab"; fi
+    find "$etc/ssh" -maxdepth 1 -name 'ssh_host_*' -exec cp --archive {} "$saved.new/etc/ssh/" \;
+    if [ -d "$var/lib/tailscale" ]; then cp --archive "$var/lib/tailscale" "$saved.new/var/lib/"; fi
+    cat "$var/roothome/.ssh/authorized_keys" > "$saved.new/keys" 2> /dev/null || true
+    sync --file-system "$top"
+    mv "$saved.new" "$saved"
+  fi
+  if [ ! -d "$saved" ]; then
+    [ -n "$key" ] || fail "The system on $disk is too broken to know who this machine is. Name a key with --key and a name with --name. The data of the apps then still stays."
+    mkdir --parents "$saved/etc"
+  fi
+  if [ -z "$key" ]; then
+    [ -s "$saved/keys" ] || fail "The old system knows no key. Name one with --key"
+    key="$saved/keys"
+  fi
+  if [ -d "$top/system" ]; then btrfs --quiet subvolume delete --commit-after --recursive "$top/system"; fi
+  # The new system has never worked here, and has no version to go back to.
+  rm --force "$top/snakeden/healthy-versions"
+else
+  [ -n "$key" ] || fail "Name the key that may log in with --key"
+  if [ -z "$erase" ] && [ -n "$(wipefs --noheadings "$disk")" ]; then
+    lsblk --output NAME,SIZE,FSTYPE,LABEL "$disk" >&2
+    fail "There is something on $disk. To lose it, add --erase. To keep the data of SnakeDen, add --keep"
+  fi
+  lsblk --noheadings --raw --output PATH "$disk" | tac | xargs --max-args 1 wipefs --all --quiet
+  sfdisk --quiet --wipe always --label gpt "$disk" <<'PARTS'
+size=1MiB, type=21686148-6449-6E6F-744E-656564454649, name=snakeden-bios
+size=512MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=snakeden-efi
+size=2GiB, type=BC13C2FF-59E6-4262-A352-B275FD6F7172, name=snakeden-boot
+type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=snakeden-system
+PARTS
+  udevadm settle --timeout 30 || true
+  for _ in $(seq 30); do [ -b "$(part snakeden-system)" ] && break; sleep 1; done
+  mkfs.btrfs --quiet --force --label snakeden "$(part snakeden-system)"
+  mount --options subvolid=5 "$(part snakeden-system)" "$top"
+  btrfs --quiet subvolume create "$top/snakeden"
+  chmod 700 "$top/snakeden"
+fi
+
+btrfs --quiet subvolume create "$top/system"
+mkfs.vfat -F 32 -n EFI "$(part snakeden-efi)" > /dev/null
+# The bootloader cannot read these two features of ext4.
+mkfs.ext4 -q -F -L boot -O ^orphan_file,^metadata_csum_seed "$(part snakeden-boot)"
+mount --options subvol=system "$(part snakeden-system)" "$root"
+mkdir "$root/boot"; mount "$(part snakeden-boot)" "$root/boot"
+mkdir "$root/boot/efi"; mount "$(part snakeden-efi)" "$root/boot/efi"
+
+bootc install to-filesystem --generic-image --skip-finalize --skip-fetch-check "${source[@]}" "${arguments[@]}" \
+  --root-ssh-authorized-keys "$key" --target-imgref "$from" "$root"
+
+etc="$(echo "$root"/ostree/deploy/default/deploy/*.0/etc)"; var="$root/ostree/deploy/default/var"
+uuid="$(blkid --match-tag UUID --output value "$(part snakeden-system)")"
+# With "nofail", somebody can still log in when it can't be mounted.
+line="UUID=$uuid /var/lib/snakeden btrfs subvol=snakeden,noatime,nofail 0 0"
+if [ -n "$keep" ]; then
+  # Other disks stay in the list. The lines for this one are new.
+  if [ -e "$saved/fstab" ]; then
+    awk '$1 !~ /^#/ && NF && $2 !~ /^(\/|\/boot(\/efi)?|\/var\/lib\/snakeden)$/' "$saved/fstab" >> "$etc/fstab"
+  fi
+  cp --archive "$saved/etc/." "$etc/"
+  if [ -d "$saved/var/lib/tailscale" ]; then cp --archive "$saved/var/lib/tailscale" "$var/lib/"; fi
+fi
+echo "$line" >> "$etc/fstab"
+mkdir --parents "$var/lib/snakeden"
+if [ -n "$name" ]; then echo "$name" > "$etc/hostname"; fi
+if [ -n "$network" ]; then install --mode 600 "$network" "$etc/NetworkManager/system-connections/"; fi
+
+# Without the right labels, nobody could log in.
+labels="$etc/selinux/targeted/contexts/files/file_contexts"
+deployment="$(realpath "$etc/..")"
+setfiles -F -r "$deployment" "$labels" "$etc"
+setfiles -F -r "$(realpath "$root")" "$labels" "$root/boot"
+if [ -d "$var/lib/tailscale" ]; then setfiles -F -r "$(realpath "$var/..")" "$labels" "$var/lib/tailscale"; fi
+setfattr --name security.selinux --value system_u:object_r:var_lib_t:s0 "$top/snakeden" "$var/lib/snakeden"
+
+rm --recursive --force "$top/saved"
+sync
+fstrim "$top" 2> /dev/null || true
+fstrim "$root/boot" 2> /dev/null || true
+umount --recursive "$root"; umount "$top"
+echo "SnakeDen is on $disk"

@@ -4,3 +4,4 @@ c4392ef7647211a1d99df11888ba064c38d11e660d074b7b91bb0396dcb47a45 https://downloa
 60703a2314d9718563c6d04ed1f56d095ab175bc041f101a4a7aeda7946f4b55 https://download.docker.com/linux/centos/9/x86_64/stable/Packages/docker-ce-cli-29.10.2-1.el9.x86_64.rpm
 e414e5cb354de6e5af11e68e09616e7471c15442db911bc58aac37bd4cae4418 https://download.docker.com/linux/centos/9/x86_64/stable/Packages/docker-compose-plugin-5.8.1-1.el9.x86_64.rpm
 06ef147b7b0da725a531d97c9b4d8f704480bc9d42dada194177a4ad328c0fe2 https://pkgs.tailscale.com/stable/centos/10/x86_64/tailscale_1.106.6_x86_64.rpm
+f362eabc5b17b84894952fc57737eccf26ef8a4321453c165f4b1205b5544123 https://github.com/getsops/sops/releases/download/v3.13.3/sops-3.13.3-1.x86_64.rpm
