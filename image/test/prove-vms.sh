@@ -1,15 +1,10 @@
 #!/bin/bash
 # A virtual machine runs next to an app, over a restart of the machine. Its disk
 # is the clone of a disk that existed before, as when it moves from elsewhere.
-cd "$(dirname "$0")"; . ./lib.sh; . ./app.sh; . ./lan.sh; . ./shares.sh
+cd "$(dirname "$0")"; . ./lib.sh; . ./app.sh; . ./lan.sh; . ./shares.sh; . ./guest.sh
 answers="$WORK/answers"; mkdir -p "$answers"
 sudo apt-get install -q -y --no-install-recommends smbclient > /dev/null
-debian=https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2
-sum=95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42
-curl -fsSL --retry 5 -o "$WORK/debian.qcow2" "$debian"
-echo "$sum  $WORK/debian.qcow2" | sha512sum --check
-printf '#cloud-config\ndisable_root: false\nssh_authorized_keys:\n  - %s\n' "$(cat "$WORK/key.pub")" > "$WORK/user-data"
-cloud-localds "$WORK/seed.img" "$WORK/user-data"
+make_guest
 
 lan_start
 tag second
@@ -20,17 +15,6 @@ export VM_MEMORY=9216
 vm_start den $system $data
 vm_wait
 allow_test_registry
-in_guest() { VM_HOST="$guest" on "$@"; }
-guest_answers() {
-  local limit=$((SECONDS + ${1:-420}))
-  until in_guest true 2> /dev/null; do
-    [ "$SECONDS" -lt "$limit" ] || {
-      on 'incus list; incus info --show-log devbox; incus config show --expanded devbox; journalctl -b -u incus --no-pager | tail -50; tail -c 3000 /var/log/incus/devbox/console.log; ip -br address; bridge link; nft list ruleset; iptables -S FORWARD; iptables -S DOCKER-USER' | tee "$answers/vms-silent.txt" || true
-      denials; fail "The virtual machine does not answer"; }
-    sleep 2
-  done
-}
-
 say "Put the network card behind a bridge"
 on 'ip -br address; nmcli connection show; ls -l /dev/kvm' | tee "$answers/vms-before-bridge.txt"
 on 'cat > /var/tmp/make-bridge && chmod 755 /var/tmp/make-bridge' < ./make-bridge
@@ -45,9 +29,8 @@ result "The machine keeps its address behind the bridge br0" yes
 make_pool_and_app
 make_shares
 say "A disk that existed before: a zvol with Debian on it"
-on 'zfs create -s -V 12G tank/devbox && udevadm settle && cat > /var/tmp/debian.qcow2' < "$WORK/debian.qcow2"
-on 'cat > /var/lib/snakeden/seed.img' < "$WORK/seed.img"
-on 'qemu-img convert -n -O raw /var/tmp/debian.qcow2 /dev/zvol/tank/devbox && rm /var/tmp/debian.qcow2 && sync && zpool sync tank
+on 'zfs create -s -V 12G tank/devbox && udevadm settle && cat > /var/tmp/guest.qcow2' < "$WORK/guest.qcow2"
+on 'qemu-img convert -n -O raw /var/tmp/guest.qcow2 /dev/zvol/tank/devbox && rm /var/tmp/guest.qcow2 && sync && zpool sync tank
   sha256sum /dev/zvol/tank/devbox > /var/tmp/disk-before; zfs snapshot tank/devbox@try && zfs create tank/vms && zfs clone tank/devbox@try tank/vms/devbox && udevadm settle; zfs list -t all'
 
 say "Start a virtual machine from the clone"
@@ -61,12 +44,11 @@ profiles:
       root: { type: disk, path: /, pool: default, size: 16MiB }
 YAML
 on "set -eux
-  incus create --empty --vm devbox -c limits.cpu=2 -c limits.memory=1536MiB -c security.secureboot=false -c boot.autostart=true -c boot.host_shutdown_timeout=120
+  incus create --empty --vm devbox -c limits.cpu=1 -c limits.memory=1536MiB -c security.secureboot=false -c boot.autostart=true -c boot.host_shutdown_timeout=120
   incus config device add devbox disk disk source=/dev/zvol/tank/vms/devbox boot.priority=10 io.cache=none
-  incus config device add devbox seed disk source=/var/lib/snakeden/seed.img readonly=true
   incus config device add devbox network nic nictype=bridged parent=br0 hwaddr=$guest_mac
   incus start devbox" || { on 'incus info --show-log devbox; journalctl -b -u incus --no-pager | tail -60'; denials; fail "The virtual machine does not start"; }
-guest_answers
+guest_answers "The first start"
 result "A virtual machine from the clone of an existing disk answers in the network, Incus $(on incus version | tail -1)" "yes, after $((SECONDS - start)) seconds"
 on 'incus list; incus config show devbox; ps -eo user,label,args | grep [q]emu-kvm; ps -eo label,args | grep [i]ncusd; free -m' | tee "$answers/vms-running.txt"
 # O_DIRECT: what a virtual machine has saved is on the pool, also when the power goes.
@@ -101,7 +83,7 @@ write_note
 in_guest 'echo "written before the restart" > /root/file'
 result "Restart with a virtual machine until SSH answers" "$(vm_reboot 600)"
 start=$SECONDS
-guest_answers
+guest_answers "After the restart"
 result "The virtual machine is back by itself" "yes, $((SECONDS - start)) seconds after the machine"
 [ "$(in_guest cat /root/file)" = "written before the restart" ] || fail "The virtual machine has lost a file"
 in_guest 'journalctl --list-boots --no-pager; journalctl -b -1 -o short-precise --no-pager | tail -15' | tee "$answers/vms-guest-stopped.txt"

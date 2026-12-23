@@ -1,25 +1,11 @@
 #!/bin/bash
 # The part of the agent that makes a machine what its machine.toml says, on a real
 # one: users, shares, snapshots, the network, virtual machines and the UPS.
-cd "$(dirname "$0")"; . ./lib.sh; . ./app.sh; . ./lan.sh
+cd "$(dirname "$0")"; . ./lib.sh; . ./app.sh; . ./lan.sh; . ./guest.sh
 answers="$WORK/answers"; mkdir -p "$answers"
 sudo apt-get install -q -y --no-install-recommends smbclient nfs-common > /dev/null
 (cd ../.. && bun build --compile --target=bun-linux-x64-baseline image/test/machine.ts --outfile "$WORK/machine" > /dev/null)
-debian=https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2
-sum=95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42
-
-say "A system for the virtual machines that this key opens"
-curl -fsSL --retry 5 -o "$WORK/debian.qcow2" "$debian"
-echo "$sum  $WORK/debian.qcow2" | sha512sum --check
-qemu-img convert -O raw "$WORK/debian.qcow2" "$WORK/debian.raw"
-loop="$(sudo losetup --find --show --partscan "$WORK/debian.raw")"; sleep 2
-mkdir -p "$WORK/debian"; sudo mount "${loop}p1" "$WORK/debian"
-sudo mkdir -p "$WORK/debian/var/lib/cloud/seed/nocloud"
-echo 'instance-id: guest' | sudo tee "$WORK/debian/var/lib/cloud/seed/nocloud/meta-data" > /dev/null
-printf '#cloud-config\ndisable_root: false\nssh_authorized_keys:\n  - %s\n' "$(cat "$WORK/key.pub")" | sudo tee "$WORK/debian/var/lib/cloud/seed/nocloud/user-data" > /dev/null
-sudo umount "$WORK/debian"; sudo losetup --detach "$loop"
-qemu-img convert -c -O qcow2 "$WORK/debian.raw" "$WORK/guest.qcow2"; rm "$WORK/debian.raw"
-
+make_guest
 lan_start
 tag second
 install_disk second "$WORK/system.raw"
@@ -32,7 +18,6 @@ start_den() {
 }
 start_den
 allow_test_registry
-in_guest() { VM_HOST="$guest" on "$@"; }
 
 say "What is on the machine before"
 make_pool_and_app
@@ -79,14 +64,6 @@ apply() {
 }
 toml() { on 'cat > /root/config/machine.toml' <<< "$1"; }
 smb() { smbclient --user "sam%$password" "//$VM_HOST/$1" --command "$2"; }
-guest_answers() {
-  local limit=$((SECONDS + 800))
-  until in_guest true 2> /dev/null; do
-    [ "$SECONDS" -lt "$limit" ] || { on 'incus list; for vm in dev private; do echo "--- $vm"; incus console "$vm" --show-log | tail -c 3000; incus info "$vm" | head -20; done; ls -la /var/log/incus/*; top -b -n 1 | head -15; zpool status; journalctl -b -u incus --no-pager | tail -10; iptables -S DOCKER-USER; bridge link'; denials; fail "$1: the virtual machine does not answer"; }
-    sleep 2
-  done
-}
-
 config='ports = ["22/tcp"]
 pools = ["tank"]
 
@@ -128,7 +105,7 @@ user = "sam"
 
 [[vm]]
 name = "dev"
-cpus = 2
+cpus = 1
 memory = "1GiB"
 disk = "tank/vms/dev"
 from = "tank/old/dev@move"
@@ -137,7 +114,7 @@ mac = "'"$guest_mac"'"'
 private_vm='
 [[vm]]
 name = "private"
-cpus = 2
+cpus = 1
 memory = "1GiB"
 disk = "tank/private/vm"
 mac = "'"$guest_mac"'"'
