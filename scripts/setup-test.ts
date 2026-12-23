@@ -510,6 +510,7 @@ async function testAll() {
   expect(
     "it showed the link of Tailscale",
     first.shown.includes("https://login.tailscale.com/a/pretend"),
+    first.shown,
   );
   for (const secret of [write, read, images, cloudflare, password]) {
     expect("it doesn't show what was typed", !first.shown.includes(secret));
@@ -670,7 +671,8 @@ if (process.argv[2] === "way-out") {
       const text = await Bun.file(place(name))
         .text()
         .catch(() => "");
-      console.log(`--- ${name}\n${text.split("\n").slice(-60).join("\n")}`);
+      const lines = text.split("\n").filter((line) => !/level=info/.test(line));
+      console.log(`--- ${name}\n${lines.slice(-60).join("\n")}`);
     }
   }
   await onMachine(
