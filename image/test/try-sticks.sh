@@ -36,6 +36,7 @@ one() {
 truncate -s 8M "$WORK/answers.img"; mkfs.vfat -n ANSWERS "$WORK/answers.img" > /dev/null
 for file in boot:20 ignis:24 terra1:12 terra2:12; do truncate -s "${file#*:}G" "$WORK/${file%:*}.raw"; done
 export VM_MEMORY=6144
+lan=(-nic none)
 VM_SLOT=-other VM_MEMORY=3072 vm_start other -nodefaults -vga std -device qemu-xhci -drive "if=none,id=iso,format=raw,readonly=on,file=$iso" -device usb-storage,drive=iso,removable=on,bootindex=0
 for i in $(seq 200); do
   # Memory runs short, and what the last machine wrote is still on its way to the disk.
