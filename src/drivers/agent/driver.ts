@@ -78,6 +78,7 @@ export function agentDriver(
           },
         }),
       startedAt: report.startedAt,
+      ...(report.tellsUsage && { tellsLoad: true }),
       capabilities: [
         ...(link.apps ? (["apps"] as const) : []),
         ...(hasStorage ? (["storage"] as const) : []),
@@ -139,6 +140,7 @@ export function agentDriver(
       const { promise, resolve } = Promise.withResolvers<void>();
       const failLater = (ms: number) =>
         setTimeout(() => {
+          link.usage = undefined;
           tell({
             connection: {
               state: "failed",
@@ -146,6 +148,8 @@ export function agentDriver(
               advice: "Restart the machine.",
             },
             machines: [{ ...last, online: false, offlineSince: heardAt }],
+            // When it's back, the numbers from before say nothing.
+            loads: [],
           });
           onAnswer(false);
         }, ms);

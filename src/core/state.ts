@@ -89,6 +89,8 @@ export class LiveState {
   /** The JSON of each key as the browsers have it. */
   private readonly sent = new Map<keyof DenState, string>();
   private readonly touched = new Set<keyof DenState>();
+  /** Of the lists by machine, those with a machine that no browser has heard of yet. */
+  private readonly urgent = new Set<keyof DenState>();
   private timer: Timer | undefined;
   private lateTimer: Timer | undefined;
 
@@ -351,7 +353,10 @@ export class LiveState {
   private set<K extends keyof DenState>(key: K, value: DenState[K]): void {
     this.current[key] = value;
     this.touched.add(key);
-    if (byMachine.has(key)) {
+    if (byMachine.has(key) && hasNewMachine(this.sent.get(key), value)) {
+      // Whoever looks waits for these numbers.
+      this.urgent.add(key);
+    } else if (byMachine.has(key)) {
       this.lateTimer ??= setTimeout(() => {
         this.lateTimer = undefined;
         this.flush([...byMachine]);
@@ -360,7 +365,11 @@ export class LiveState {
     }
     this.timer ??= setTimeout(() => {
       this.timer = undefined;
-      this.flush([...this.touched].filter((one) => !byMachine.has(one)));
+      this.flush(
+        [...this.touched].filter(
+          (one) => !byMachine.has(one) || this.urgent.has(one),
+        ),
+      );
     }, burstMs);
   }
 
@@ -369,6 +378,7 @@ export class LiveState {
     const parts: string[] = [];
     for (const key of keys) {
       this.touched.delete(key);
+      this.urgent.delete(key);
       const json = JSON.stringify(this.current[key]);
       if (json === this.sent.get(key)) continue;
       const changed = byMachine.has(key) && changedIn(this.sent.get(key), json);
@@ -633,6 +643,15 @@ function withRealApps(pool: Pool, appIds: Set<string>): Pool {
       appId && appIds.has(appId) ? { ...rest, appId } : rest,
     ),
   };
+}
+
+function hasNewMachine(before = "[]", after: unknown): boolean {
+  const known = new Set(
+    (JSON.parse(before) as { machineId: string }[]).map((one) => one.machineId),
+  );
+  return (after as { machineId: string }[]).some(
+    ({ machineId }) => !known.has(machineId),
+  );
 }
 
 /** The entries that have changed. Undefined when there are others than before, so that all have to be sent. */

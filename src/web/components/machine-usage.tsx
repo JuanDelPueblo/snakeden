@@ -2,7 +2,8 @@ import { cn } from "cn";
 import type { Machine } from "@/core/types.ts";
 import { UsageBar, UsageLegend } from "@/web/components/usage-bar.tsx";
 import { share } from "@/web/format.ts";
-import { useDen, useLoad } from "@/web/live.ts";
+import { busyOf, useBusy } from "@/web/busy.ts";
+import { useDen } from "@/web/live.ts";
 import {
   memoryParts,
   type PartKind,
@@ -22,11 +23,9 @@ export function MachineUsage({
   machine: Machine;
   className?: string;
 }) {
-  const load = useLoad(machine.id);
+  const busy = useBusy(machine);
   const storage = storageOf(machine, useDen("pools") ?? [], true);
-  // How busy a machine was before it went offline says nothing.
-  const busy = machine.online === false ? undefined : load;
-  if (storage.length === 0 && !busy?.memory) return null;
+  if (storage.length === 0 && !busy) return null;
   return (
     <div
       className={cn(
@@ -34,19 +33,21 @@ export function MachineUsage({
         className,
       )}
     >
-      {busy?.cores !== undefined && busy.threads && (
-        <UsageBar
-          label="Processor"
-          value={busy.cores / busy.threads}
-          parts={processorParts(busy)}
-        />
-      )}
-      {busy?.memory && (
-        <UsageBar
-          label="Memory"
-          memory={busy.memory}
-          parts={memoryParts(busy)}
-        />
+      {busy && (
+        <>
+          <UsageBar
+            label="Processor"
+            value={busy.cores / busy.threads}
+            parts={processorParts(busy)}
+            isPending={busy.isPending}
+          />
+          <UsageBar
+            label="Memory"
+            memory={busy.memory}
+            parts={memoryParts(busy)}
+            isPending={busy.isPending}
+          />
+        </>
       )}
       {storage.map((one) => (
         <StorageBar key={one.name} storage={one} />
@@ -80,14 +81,13 @@ export function MachineUsageLegend({
 }) {
   const loads = useDen("loads") ?? [];
   const pools = useDen("pools") ?? [];
+  const [apps, vms] = [useDen("apps"), useDen("vms")];
   const kinds = new Set<PartKind>(
     machines.flatMap((machine) => {
-      const load =
-        machine.online === false
-          ? undefined
-          : loads.find(({ machineId }) => machineId === machine.id);
+      const load = loads.find(({ machineId }) => machineId === machine.id);
+      const busy = busyOf(machine, load, { apps, vms });
       return [
-        ...(load ? [...processorParts(load), ...memoryParts(load)] : []),
+        ...(busy ? [...processorParts(busy), ...memoryParts(busy)] : []),
         ...storageOf(machine, pools, true).flatMap(({ parts = [] }) => parts),
       ].map(({ kind }) => kind);
     }),

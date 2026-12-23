@@ -118,6 +118,7 @@ export function sampleCare(
         name,
         online: true,
         capabilities: ["apps"],
+        tellsLoad: true,
         startedAt: new Date(Date.now() - 20 * minute).toISOString(),
         missingKey: {
           file: "example/homelab@main:.sops.yaml",
