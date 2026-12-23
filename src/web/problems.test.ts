@@ -256,6 +256,24 @@ test("a problem without a page of its own leads to its place on the page of its 
   ]);
 });
 
+test("an app that is being changed isn't a problem while its parts come and go", () => {
+  const operation = (status: Operation["status"], kind: "app" | "vm") => ({
+    ...{ id: "1", title: "Update one", action: "update", steps: [], status },
+    startedAt: "2026-05-02T00:00:00.000Z",
+    target: { kind, id: "home/one", name: "one" },
+  });
+  const about = (one: Operation) =>
+    titles({
+      ...{ machines: [machine("home", true)], operations: [one] },
+      apps: [app("home", "one", "partial")],
+    });
+  expect(about(operation("running", "app"))).toEqual([]);
+  // A VM can have the same id.
+  const still = ["one is only partly running"];
+  expect(about(operation("running", "vm"))).toEqual(still);
+  expect(about(operation("succeeded", "app"))).toEqual(still);
+});
+
 test("a full disk of the den is a problem", () => {
   const notifications = { unread: 0, revision: 1 };
   expect(titles({ notifications })).toEqual([]);

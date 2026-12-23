@@ -833,6 +833,18 @@ test("more about a problem is on the page that it leads to", async ({
 test("an address with a broken place still opens the page", async ({
   page,
 }) => {
-  await logIn(page, "/machines/garage-server#%");
-  await expect(title(page, "Garage server")).toBeVisible();
+  await logIn(page);
+  for (const [path, name] of [
+    ["/machines/garage-server", "Garage server"],
+    ["/storage", "Storage"],
+    ["/storage/backups", "Backups"],
+    ["/settings", "Settings"],
+  ] as const) {
+    await page.goto(`${path}#%`);
+    await expect(title(page, name)).toBeVisible();
+    // The place counts only when everything is there, so a fault would show late.
+    await expect(page.getByText("Loading")).toHaveCount(0);
+    await page.waitForTimeout(300);
+    await expect(title(page, name)).toBeVisible();
+  }
 });

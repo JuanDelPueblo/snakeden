@@ -81,6 +81,7 @@ export function TileMenu({
   const { change, operation, disabled } = useAppChange(app);
   const machine = useDen("machines")?.find(({ id }) => id === app.machineId);
   const isOld = useAreAppsOutdated();
+  const sheet = useRef<HTMLDivElement>(null);
   /** Waits until the sheet is gone, so that a question gets the focus and gives it back to the tile. */
   const chosen = useRef<AppAction>(undefined);
   useCloseOnBack(isPressed, onClose);
@@ -182,8 +183,11 @@ export function TileMenu({
       >
         <SheetContent
           side="bottom"
+          ref={sheet}
+          // A finger has opened it, so no entry gets the ring that shows the place of the keyboard.
+          initialFocus={sheet}
           finalFocus={() => focusAfter() ?? true}
-          className="max-h-[85dvh] gap-0 rounded-t-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))] select-none md:mx-auto md:max-w-md"
+          className="max-h-[85dvh] outline-none gap-0 rounded-t-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))] select-none md:mx-auto md:max-w-md"
         >
           <SheetHeader className="flex-row items-center gap-3 pr-14 pb-3">
             <AppIcon name={name} src={icon} framed />
