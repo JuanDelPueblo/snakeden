@@ -1,49 +1,36 @@
-# The system that runs from the USB stick and installs a machine. It is Anaconda,
-# the installer of AlmaLinux, on the same base as the system image, so that it
-# also starts on processors without AVX2. build-iso.sh makes an ISO from it.
+# The system that runs from the USB stick and installs a machine, on the same
+# base as SnakeDen itself, so that it also starts on processors without AVX2.
+# build-iso.sh makes an ISO from it.
 #
 # Nothing here belongs to one machine, and nothing here chooses a disk: without
-# a file from the person, the installer opens its window and waits for answers.
+# the answers of a person it only asks.
 FROM quay.io/almalinuxorg/almalinux-bootc@sha256:3b15423d220f156b292151470c0c3da16fdd4779bd0698d406ea67f0bfa55a9f
 
 # The base keeps /boot empty, but the ISO needs the bootloader there: installing
-# shim and GRUB again puts it back.
+# shim and GRUB again puts it back. The part of Anaconda for dracut finds the
+# system on the stick. Anaconda itself isn't here.
 RUN set -eux; \
     dnf -y reinstall shim-x64 grub2-efi-x64; \
-    dnf -y install anaconda anaconda-install-img-deps anaconda-dracut \
-      dracut-config-generic dracut-network grub2-efi-x64-cdboot grub2-pc-modules \
-      default-fonts-core-sans xorriso isomd5sum squashfs-tools fuse-overlayfs jq; \
+    dnf -y --setopt=install_weak_deps=False install anaconda-dracut dracut-config-generic dracut-network \
+      grub2-efi-x64-cdboot grub2-pc-modules xorriso isomd5sum squashfs-tools fuse-overlayfs jq; \
     dnf clean all
 
-# What the installer puts on the disk, and where the machine asks for updates.
+# Where the machine asks for updates.
 ARG TARGET
 COPY image/install/iso.yaml /usr/lib/image-builder/bootc/iso.yaml
-COPY image/install/snakeden.ks /usr/share/anaconda/snakeden.ks
+COPY image/install/ask image/root/usr/libexec/snakeden/install /usr/libexec/snakeden/
+COPY image/install/snakeden-installer.service /usr/lib/systemd/system/
 RUN set -eux; \
     test -n "$TARGET"; \
-    sed -i "s|TARGET|$TARGET|" /usr/share/anaconda/snakeden.ks; \
-    cp /usr/share/anaconda/snakeden.ks /usr/share/anaconda/interactive-defaults.ks; \
-    printf '[Main]\nProduct=SnakeDen OS\nVersion=10\nIsFinal=True\n' > /.buildstamp
-
-# The rest is what Anaconda needs to be the only program of a system. The link to
-# anaconda.target has to be written exactly like this: a program compares it.
-# https://osbuild.org/docs/developer-guide/projects/image-builder/advanced/bootc/isos/
-RUN set -eux; \
-    echo 'install:x:0:0:root:/root:/usr/libexec/anaconda/run-anaconda' >> /etc/passwd; \
-    echo 'install::14438:0:99999:7:::' >> /etc/shadow; \
+    mkdir --parents /usr/share/snakeden; \
+    echo "$TARGET" > /usr/share/snakeden/target; \
     passwd -d root; \
     mkdir --parents "$(realpath /root)"; \
-    mv /usr/share/anaconda/list-harddrives-stub /usr/bin/list-harddrives; \
-    mv /etc/yum.repos.d /etc/anaconda.repos.d; \
-    ln -sf /lib/systemd/system/anaconda.target /etc/systemd/system/default.target; \
-    ln -sf /usr/lib/systemd/system/anaconda-shell@.service /usr/lib/systemd/system/autovt@.service; \
+    ln --symbolic --force /usr/lib/systemd/system/multi-user.target /etc/systemd/system/default.target; \
+    systemctl enable snakeden-installer.service; \
+    systemctl mask getty@tty1.service bootc-fetch-apply-updates.timer bootc-generic-growpart.service \
+      sshd.service bootloader-update.service; \
     rm /usr/lib/systemd/system-generators/systemd-gpt-auto-generator; \
-    systemctl mask bootc-fetch-apply-updates.timer bootc-generic-growpart.service; \
-    mkdir --parents /usr/lib/systemd/logind.conf.d \
-      /etc/systemd/user/pipewire.service.d /etc/systemd/user/pipewire.socket.d; \
-    printf '[Login]\nReserveVT=2\n' > /usr/lib/systemd/logind.conf.d/anaconda-shell.conf; \
-    printf '[Unit]\nConditionUser=\n' | tee /etc/systemd/user/pipewire.service.d/allowroot.conf \
-      > /etc/systemd/user/pipewire.socket.d/allowroot.conf; \
     kernel="$(ls /usr/lib/modules)"; \
     DRACUT_NO_XATTR=1 dracut --force --zstd --reproducible --no-hostonly --add 'anaconda lvm' \
       "/usr/lib/modules/$kernel/initramfs.img" "$kernel"

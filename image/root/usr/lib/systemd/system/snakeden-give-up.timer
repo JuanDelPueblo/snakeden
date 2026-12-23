@@ -1,0 +1,12 @@
+[Unit]
+Description=Wait for an update to finish starting
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Timer]
+# A pool can take minutes to open.
+OnBootSec=20min
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,12 @@
+#!/bin/bash
+# require-signature NAME: runs while the image is built, once the project has a
+# key to sign with. From then on, a machine takes an image with this name only
+# when it is signed with the key that belongs to this one.
+set -eu
+key=/usr/share/snakeden/image-signing.pub
+grep --quiet 'BEGIN PUBLIC KEY' "$key"
+mkdir --parents /etc/containers/registries.d
+jq --arg name "$1" --arg key "$key" \
+  '.transports.docker[$name] = [{ type: "sigstoreSigned", keyPath: $key, signedIdentity: { type: "matchRepository" } }]' \
+  /usr/share/containers/policy.json > /etc/containers/policy.json
+printf 'docker:\n  %s:\n    use-sigstore-attachments: true\n' "$1" > /etc/containers/registries.d/snakeden.yaml
