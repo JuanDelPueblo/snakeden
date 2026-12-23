@@ -17,6 +17,8 @@ export type Machine = {
   /** SnakeDen can add VMs and shares to it, and change them. */
   canChange?: true;
   // What follows stays as it was when a machine goes offline.
+  /** It says how busy it is, so an entry in `loads` comes while it's online. */
+  tellsLoad?: true;
   /** When the machine started, as an ISO date. */
   startedAt?: string;
   /** Set while it's offline and somebody knows, as an ISO date. */

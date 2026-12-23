@@ -30,8 +30,18 @@ type UsageBarProps = {
   parts?: Part[];
   /** Says the name and amount of each part below the bar. Without it, a `UsageLegend` has to be near. */
   withAmounts?: boolean;
+  /** The numbers are on their way. Until then, all of it stands without them. */
+  isPending?: boolean;
   className?: string;
 } & Amount;
+
+/** In the place of a number that is on its way. */
+const Pending = () => (
+  <>
+    <span aria-hidden>–</span>
+    <span className="sr-only">not known yet</span>
+  </>
+);
 
 /** How much of something is in use, always with the numbers next to the bar. */
 export function UsageBar({ className, ...props }: UsageBarProps) {
@@ -58,8 +68,12 @@ function levelOf(amount: Amount): "warning" | "critical" | undefined {
 }
 
 /** What it is and how much of it is in use, for a bar or a chart below. */
-export function UsageHead({ label, ...amount }: { label: string } & Amount) {
-  const bytes = amount.usage ?? amount.memory;
+export function UsageHead({
+  label,
+  isPending = false,
+  ...amount
+}: { label: string; isPending?: boolean } & Amount) {
+  const bytes = isPending ? undefined : (amount.usage ?? amount.memory);
   const format = amount.memory ? formatMemory : formatBytes;
   const level = levelOf(amount);
   return (
@@ -85,7 +99,7 @@ export function UsageHead({ label, ...amount }: { label: string } & Amount) {
           )}
         >
           {level && <LevelIcon level={level} />}
-          {formatPercent(valueOf(amount))}
+          {isPending ? <Pending /> : formatPercent(valueOf(amount))}
           {level && " full"}
         </span>
       </span>
@@ -96,10 +110,11 @@ export function UsageHead({ label, ...amount }: { label: string } & Amount) {
 export function PartsBar({
   parts = [],
   withAmounts = false,
+  isPending = false,
   ...amount
-}: Pick<UsageBarProps, "parts" | "withAmounts"> & Amount) {
+}: Pick<UsageBarProps, "parts" | "withAmounts" | "isPending"> & Amount) {
   const level = levelOf(amount);
-  const drawn = visibleParts(parts, valueOf(amount));
+  const drawn = isPending ? [] : visibleParts(parts, valueOf(amount));
   const total = drawn.reduce((sum, one) => sum + one.amount, 0) || 1;
   const format = amount.usage
     ? formatBytes
@@ -156,7 +171,7 @@ export function PartsBar({
               <span className="text-muted-foreground">
                 {partKinds[kind].name}
               </span>{" "}
-              {format(amount)}
+              {isPending ? <Pending /> : format(amount)}
             </li>
           ))}
         </ul>

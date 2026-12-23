@@ -95,6 +95,7 @@ export async function runAgent(
         ...found,
         ...(changed && { changedFiles: changed }),
         agentVersion,
+        tellsUsage: true,
         architecture: options.architecture,
         jobs: requests.list(),
       });
