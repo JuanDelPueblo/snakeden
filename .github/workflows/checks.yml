@@ -126,6 +126,9 @@ jobs:
           sudo systemctl stop smbd nmbd nut-server nut-monitor || true
       - name: Share folders, change the network and run out of battery
         run: sudo env "PATH=$PATH" MACHINE_TEST=1 bun test --timeout 60000 src/agent/machine/real.test.ts
+      - name: Open a folder over NFS with the commands that the app shows
+        if: always()
+        run: sudo env "PATH=$PATH" MACHINE_TEST=1 bun test --timeout 60000 src/features/storage/real-nfs-mount.test.ts
 
   vms:
     name: A real VM
