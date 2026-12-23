@@ -332,7 +332,8 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
         },
         "rw",
       );
-      writeFileSync(data("large-0"), randomBytes(150_000_000));
+      // Too much even after the old backups are gone.
+      writeFileSync(data("large-0"), randomBytes(400_000_000));
       const answer = await backUp();
       expect(answer).toMatchObject({
         status: "failed",
@@ -395,16 +396,6 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
 
 /** What a person does with it on another computer. */
 function repairElsewhere(part: string) {
-  const { stdout: seen } = Bun.spawnSync(["fsck.exfat", "-n", part]);
-  const [, at] = / at (0x[0-9a-f]+)/.exec(seen.toString()) ?? [];
-  if (at)
-    console.log(
-      sh([
-        "sh",
-        "-c",
-        `dd if=${part} bs=1 skip=$((${at})) count=256 2>/dev/null | od -A x -t x1z`,
-      ]),
-    );
   const { exitCode, stdout } = Bun.spawnSync(["fsck.exfat", "-p", part]);
   console.log(stdout.toString());
   // It has repaired something.
