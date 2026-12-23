@@ -152,11 +152,15 @@ function Notes({
 function Summary({ updates }: { updates: SystemUpdates }) {
   const { available, checkedAt, pausedAt, runs } = updates;
   if (pausedAt) {
+    const place = [
+      runs && `At the version of ${describeVersion(runs.name)}.`,
+      available && `The newest is of ${describeVersion(available.to)}.`,
+    ];
     return (
       <State
         icon={CirclePauseIcon}
         title="Updates are paused"
-        detail={runs && `At the version of ${describeVersion(runs.name)}`}
+        detail={place.filter(Boolean).join(" ")}
       />
     );
   }
