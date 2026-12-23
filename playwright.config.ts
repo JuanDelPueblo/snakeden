@@ -3,7 +3,8 @@ import { defineConfig, devices } from "@playwright/test";
 /** Not the ports that `bun dev` and `bun start` use, so that tests can run next to them. */
 const builtPort = Number(process.env.E2E_PORT ?? 4500);
 const sourcePort = builtPort + 1;
-const demoPort = builtPort + 2;
+// The ones right after belong to `installed.spec.ts`, one for each worker.
+const demoPort = builtPort + 10;
 
 const sample = (port: number) => ({
   PORT: String(port),
