@@ -13,6 +13,8 @@ export type Machine = {
   /** Null until the first answer arrives. */
   online: boolean | null;
   capabilities: Capability[];
+  /** SnakeDen can add VMs and shares to it, and change them. */
+  canChange?: true;
   // What follows stays as it was when a machine goes offline.
   /** From 0 to 1. */
   cpuUse?: number;
@@ -35,12 +37,35 @@ export type Machine = {
   canSetUpAgain?: true;
   /** The battery that keeps it running without power, when it looks after one. */
   ups?: Ups;
+  /** The app on it that answers for the names at home. */
+  dns?: HomeDns;
   /** What the last change of its settings couldn't do, for as long as it's still to do. */
   failedChanges?: {
     /** ISO date */
     at: string;
     changes: { title: string; problem: string }[];
   };
+};
+
+export type HomeDns = {
+  appId: string;
+  /** For example "Pi-hole". */
+  name: string;
+  answers: boolean;
+  /** How many addresses of apps it gets from SnakeDen. */
+  names: number;
+  /** Those that it doesn't know, although it should. */
+  missing: string[];
+  /** Machines whose addresses only open over Tailscale, by their id. Pi-hole doesn't get their names. */
+  closed?: string[];
+  /** Why it can't get them. */
+  problem?: string;
+  /** The machine asks its own app for names, so it couldn't repair it. */
+  asksItself?: true;
+  /** Whether it blocks ads now. Missing when nobody knows. */
+  blocks?: boolean;
+  /** ISO date, when it blocks again by itself. */
+  pausedUntil?: string;
 };
 
 export type Ups = {
@@ -318,9 +343,22 @@ export type Vm = {
   cpus: number;
   memoryBytes: number;
   startsWithMachine: boolean;
+  /** Where it can be reached, as far as its machine has heard from it. */
+  address?: string;
+  /** The earlier states of its disk, newest first. Undefined when it can't have any. */
+  states?: VmSavedState[];
+  /** The path of a file, or the name of a volume such as "tank/vms/dev". */
+  disk?: string;
   actions: VmAction[];
   /** Why it doesn't run or can't be changed, where the machine knows. */
   problem?: string;
+};
+export type VmSavedState = {
+  id: string;
+  /** ISO date */
+  at: string;
+  /** Saved by itself, before the VM went back to an older one. */
+  isBeforeUndo?: true;
 };
 export type VmAction = "start" | "stop" | "restart";
 

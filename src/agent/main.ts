@@ -17,6 +17,9 @@ import {
 } from "./age-key.ts";
 import { runAgent } from "./agent-process.ts";
 import { createAppEngine } from "./apps/engine.ts";
+import { layoutOf } from "./apps/layout.ts";
+import { markOf } from "./apps/leftovers.ts";
+import { connectDocker } from "./docker/docker.ts";
 import { createFirewall } from "./apps/firewall.ts";
 import { Queue } from "./apps/queue.ts";
 import { createBackups } from "./backups/backups.ts";
@@ -33,6 +36,7 @@ import {
   runServiceCommand,
 } from "./command/index.ts";
 import { denAddress } from "./address.ts";
+import { systemPaths } from "./machine/files.ts";
 import { createMachineSettings } from "./machine/settings.ts";
 import { join, Usage } from "./join.ts";
 import {
@@ -152,6 +156,7 @@ const machine: Machine = {
   tellSealedBackup: onlyInService,
   tellJobLog: onlyInService,
   tellFileChange: onlyInService,
+  tellPlaces: onlyInService,
   showFile: onlyInService,
   downloads: { run: onlyInService, hold: onlyInService },
   backups: {
@@ -163,9 +168,10 @@ const machine: Machine = {
     ...{ seal: onlyInService, endingOf: onlyInService },
     ...{ stopJob: onlyInService, readJobLog: onlyInService },
   },
+  dns: { pause: onlyInService },
   own: {
     ...{ change: onlyInService, changesNetwork: onlyInService },
-    endingOf: onlyInService,
+    ...{ endingOf: onlyInService, findPlaces: onlyInService },
   },
   restart: restartMachine,
   async replaceProgram(program, step) {
@@ -246,6 +252,13 @@ async function runService(): Promise<number> {
       {
         ...{ store, jobs, access, machine, run, runner: jobRunner },
         ...{ architecture: architecture!, folder: dataFolder, runtimeFolder },
+        incusSocket: systemPaths.incus,
+        docker: connectDocker({
+          ...{ run, socket: "/var/run/docker.sock", home: "/root" },
+          emptyFolder: layoutOf(dataFolder).empty,
+          builderFolder: `${layoutOf(dataFolder).builds}/builder`,
+          mark: markOf(dataFolder),
+        }),
         reporter: createReporter(updater),
         makeChangedFiles: (options) => new ChangedFiles(options),
         ageKey: () => readAgeKey(dataFolder),

@@ -1,0 +1,33 @@
+website = "https://www.authelia.com"
+service = "authelia"
+port = 9091
+first_step = "Open an app and choose \"After a login\" in its settings. For a second factor, first change one_factor to two_factor in configuration.yml, which is in the settings of Authelia here."
+
+[[question]]
+id = "user"
+kind = "text"
+format = "name"
+label = "Your user name"
+default = "admin"
+
+[[question]]
+id = "email"
+kind = "text"
+format = "email"
+label = "Your email address"
+hint = "Authelia needs one for each user. It doesn't send anything there."
+
+[[question]]
+id = "password"
+kind = "password"
+label = "Your password"
+hint = "You log in with it in front of every app that asks for it. Git only gets a hash of it."
+hash = "argon2id"
+
+[[secret]]
+name = "SESSION_SECRET"
+length = 64
+
+[[secret]]
+name = "STORAGE_KEY"
+length = 64

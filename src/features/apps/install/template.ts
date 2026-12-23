@@ -1,3 +1,5 @@
+import { isIPv4 } from "node:net";
+import { isPrivateAddress } from "../../../config/private-address.ts";
 import { identify } from "../../../config/identity.ts";
 import { readApp } from "../../../config/app.ts";
 import { variablesIn } from "../../../config/data.ts";
@@ -31,6 +33,12 @@ export type Template = {
   settings: string;
   /** What the app reads from files next to its Compose file, by their path. */
   files: Record<string, string>;
+  /** Files of the template itself for the same place, with placeholders. */
+  texts: Record<string, string>;
+  /** Middlewares of Traefik that other apps use, as a file of its own. */
+  middlewares?: string;
+  /** What wouldn't work behind a login, in a sentence. */
+  loginHint?: string;
 };
 
 export type Secret = {
@@ -39,6 +47,8 @@ export type Secret = {
   length: number;
   /** When there is one already. */
   value?: string;
+  /** Only a hash of the value is kept. */
+  hash?: "argon2id";
 };
 
 /** A password is kept in the secrets under this name. */
@@ -48,11 +58,17 @@ type Data = Record<string, unknown>;
 const isData = (value: unknown): value is Data =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+export type TemplateFiles = {
+  toml: string;
+  compose: string;
+  settings?: string;
+  traefik?: string;
+  /** By their name. */
+  texts?: Record<string, string>;
+};
+
 /** Throws an error with a sentence for the author of the template. */
-export function parseTemplate(
-  id: string,
-  files: { toml: string; compose: string; settings?: string },
-): Template {
+export function parseTemplate(id: string, files: TemplateFiles): Template {
   try {
     return readTemplate(id, files);
   } catch (error) {
@@ -67,11 +83,7 @@ function must(condition: unknown, text: string): asserts condition {
 
 function readTemplate(
   id: string,
-  {
-    toml,
-    compose,
-    settings = "",
-  }: { toml: string; compose: string; settings?: string },
+  { toml, compose, settings = "", traefik, texts = {} }: TemplateFiles,
 ): Template {
   const file = reader(Bun.TOML.parse(toml), "template.toml");
   const { app } = readApp(`any/${id}`, new Map([["compose.yaml", compose]]));
@@ -80,6 +92,7 @@ function readTemplate(
     description && group && icon,
     "compose.yaml needs the labels homepage.name, homepage.description, homepage.group and homepage.icon.",
   );
+  const loginHint = file.optionalText("login_hint");
   const template: Template = {
     ...{ id, name, description, group, icon },
     website: file.text("website"),
@@ -96,7 +109,9 @@ function readTemplate(
       secret.end();
       return read;
     }),
-    ...{ compose, settings, files: {} },
+    ...{ compose, settings, files: {}, texts },
+    ...(traefik && { middlewares: traefik }),
+    ...(loginHint && { loginHint }),
   };
   file.end();
   checkTemplate(template);
@@ -179,6 +194,8 @@ function readQuestion(entry: unknown): Question {
   const hint = table.optionalText("hint");
   const proposed = table.optionalText("default");
   const example = table.optionalText("example");
+  const format = table.optionalText("format") as Question["format"];
+  const hash = table.optionalText("hash") as Question["hash"];
   const question: Question = {
     ...{ id: table.text("id"), kind, label: table.text("label") },
     ...(hint && { hint }),
@@ -186,8 +203,18 @@ function readQuestion(entry: unknown): Question {
     ...(options.length > 0 && { options }),
     ...(isOptional && { optional: true }),
     ...(example && { example }),
+    ...(format && { format }),
+    ...(hash && { hash }),
   };
   table.end();
+  must(
+    !format || (kind === "text" && Object.hasOwn(formats, format)),
+    `A text can have the format ${Object.keys(formats).join(", ")}. Change ${place}.`,
+  );
+  must(
+    !hash || (kind === "password" && hash === "argon2id"),
+    `A password can have the hash argon2id. Change ${place}.`,
+  );
   must(
     (kind === "folder") === (example !== undefined) &&
       /^[a-z-]*$/.test(example ?? ""),
@@ -203,15 +230,15 @@ function readQuestion(entry: unknown): Question {
     kind !== "password" || (!isOptional && proposed === undefined),
     `A password is always needed and can't have a default. Change ${place}.`,
   );
-  if (proposed !== undefined) {
+  if (proposed !== undefined && proposed !== "{{lan}}") {
     const problem = problemWith(question, proposed, []);
     must(!problem, `The default of ${place} isn't allowed. ${problem}`);
   }
   return question;
 }
 
-/** The den fills these in itself. */
-const ownPlaceholders = ["url", "host"];
+/** The den fills these in itself. "domain" is what comes after the first name of the address. */
+const ownPlaceholders = ["url", "host", "domain"];
 /** The agent does that with these. */
 const givenVariables = [
   "APP_DATA",
@@ -230,6 +257,7 @@ function checkTemplate({
   id,
   website = "",
   description = "",
+  texts,
 }: Template) {
   must(!description.endsWith("."), `The description can't end with a period.`);
   must(
@@ -268,6 +296,16 @@ function checkTemplate({
       one.kind === "password"
         ? `{{${one.id}}} is a password. Write \${${passwordName(one.id)}} instead, so that it stays out of the file.`
         : `The question "${one.id}" isn't used in compose.yaml.`,
+    );
+  }
+  for (const [path, text] of Object.entries(texts)) {
+    // These are written without a look at YAML, which an answer of a person could break.
+    const other = placeholdersIn(text).find(
+      (name) => !ownPlaceholders.includes(name),
+    );
+    must(
+      other === undefined,
+      `{{${other}}} can't be in ${path}. Only ${ownPlaceholders.map((one) => `{{${one}}}`).join(", ")} can.`,
     );
   }
   for (const name of used) {
@@ -319,8 +357,27 @@ export function checkAnswers(
   });
 }
 
+const formats: Record<
+  NonNullable<Question["format"]>,
+  { is: (text: string) => boolean; hint: string }
+> = {
+  name: {
+    is: (text) => /^[a-z0-9][a-z0-9._-]*$/i.test(text),
+    hint: "Use only letters, digits, dots, dashes and underscores.",
+  },
+  email: {
+    is: (text) => /^[\w.+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(text),
+    hint: "Write an email address, such as you@example.com.",
+  },
+  // On an address on the internet, anybody could use what answers there.
+  lan: {
+    is: (text) => isIPv4(text) && isPrivateAddress(text),
+    hint: "Write an address of your network at home. It begins with 192.168., 10., or 172.16. to 172.31.",
+  },
+};
+
 function problemWith(
-  { kind, options, optional, canBeEmpty, example }: Question,
+  { kind, options, optional, canBeEmpty, example, format }: Question,
   answer: string,
   pools: string[],
 ): string | undefined {
@@ -345,7 +402,9 @@ function problemWith(
   if (kind === "choice" && !options?.some(({ value }) => value === answer)) {
     return "Choose one of the options.";
   }
-  return undefined;
+  return format && !formats[format].is(answer)
+    ? formats[format].hint
+    : undefined;
 }
 
 function problemWithFolder(
@@ -373,6 +432,26 @@ function problemWithFolder(
     : undefined;
 }
 
+export type Address = { url: string; host: string; domain: string };
+
+export function addressOf(host: string): Address {
+  const domain = host.slice(host.indexOf(".") + 1);
+  return { url: host && `https://${host}`, host, domain };
+}
+
+/** The files of the template itself, with the address of the app in them. */
+export const fillTexts = (
+  { texts }: Pick<Template, "texts">,
+  address: Address,
+): [path: string, text: string][] =>
+  Object.entries(texts).map(([path, text]) => [
+    path,
+    text.replace(
+      /\{\{(\w+)\}\}/g,
+      (_, name: string) => address[name as keyof Address],
+    ),
+  ]);
+
 /** The Compose file with the answers in it. */
 export function fillTemplate(
   {
@@ -382,7 +461,7 @@ export function fillTemplate(
   }: Pick<Template, "compose" | "questions" | "files">,
   answers: Record<string, string>,
   /** Only for the catalog. In a file from elsewhere, {{url}} is a text like any other. */
-  address?: { url: string; host: string },
+  address?: Address,
 ): string {
   const plain: Record<string, string> = { ...address };
   const raw: Record<string, string> = {};

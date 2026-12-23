@@ -208,6 +208,7 @@ await runAgent(
       replaceProgram: async () => {},
       leave: async () => {},
     },
+    docker: options.docker ?? { containers: async () => [] },
     runner: {
       // The real one starts a process of its own.
       async start(id) {
@@ -239,6 +240,12 @@ await runAgent(
     makeSettings: (readConfig) => {
       const settings = home.settings({
         ...{ readConfig, roundMs: 200, now: () => new Date() },
+        // The real one is a whole system from the internet.
+        async getImage({ name }, _, step) {
+          step(`Downloading ${name}`);
+          writeFileSync(inFolder("image.qcow2"), name);
+          return inFolder("image.qcow2");
+        },
       });
       const held = async () => {
         while (existsSync(inFolder("machine-waits"))) await Bun.sleep(10);
@@ -256,12 +263,33 @@ await runAgent(
       };
     },
     ...{ run, folder, runtimeFolder: inFolder("run") },
+    incusSocket: home.paths.incus,
     changed: (address) =>
       writeFileSync(inFolder("connected"), address === undefined ? "" : "yes"),
     timing: {
       connection: { firstWaitMs: 50, longestWaitMs: 100, refusedMs: 300 },
       apps: { tellMs: 20, ...(projectsAt && { watchMs: 200 }) },
       ...{ usageMs: 200, disksMs: 50, holdMs: 100 },
+      dns: {
+        ...{
+          everyMs: 100,
+          patienceMs: 300,
+          settleMs: 0,
+          nameServers: () => [],
+        },
+        // Pi-hole that knows only what the agent has written for it.
+        async resolve(_, name) {
+          const file = inFolder("apps/pihole/hosts/snakeden.list");
+          if (existsSync(inFolder("dns-is-silent"))) return undefined;
+          if (!existsSync(file)) return [];
+          return readFileSync(file, "utf8")
+            .split("\n")
+            .flatMap((line) => {
+              const [address = "", one] = line.split(" ");
+              return one === name ? [address] : [];
+            });
+        },
+      },
     },
   },
   stopping.signal,

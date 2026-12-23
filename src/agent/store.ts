@@ -320,7 +320,7 @@ export function readJson<T>(path: string, shape: Shape<T>): T | undefined {
 /** Afterwards the whole text is on the disk, or the file is as before, even if the power fails. */
 export function writeSafely(
   path: string,
-  content: string,
+  content: string | Uint8Array,
   mode = 0o600,
   /** The number of the group that it belongs to. */
   group?: number,
@@ -332,7 +332,8 @@ export function writeSafely(
     const file = openSync(draft, "w", mode);
     try {
       // On a disk that is almost full, one call can write less than all of it, without an error.
-      const bytes = Buffer.from(content);
+      const bytes =
+        typeof content === "string" ? Buffer.from(content) : content;
       for (let done = 0; done < bytes.length;) {
         const written = writeSync(file, bytes, done);
         if (written === 0) throw new Error(`Can't write all of ${path}.`);

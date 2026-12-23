@@ -1,10 +1,10 @@
 #!/bin/bash
 # The part of the agent that makes a machine what its machine.toml says, on a real
 # one: users, shares, snapshots, the network, virtual machines and the UPS.
-cd "$(dirname "$0")"; . ./lib.sh; . ./app.sh; . ./lan.sh; . ./guest.sh
+cd "$(dirname "$0")"; . ./lib.sh; . ./app.sh; . ./lan.sh; . ./guest.sh; . ./agent.sh
 answers="$WORK/answers"; mkdir -p "$answers"
 sudo apt-get install -q -y --no-install-recommends smbclient nfs-common > /dev/null
-(cd ../.. && bun build --compile --target=bun-linux-x64-baseline image/test/machine.ts --outfile "$WORK/machine" > /dev/null)
+make_agent
 make_guest
 lan_start
 tag second
@@ -32,24 +32,9 @@ on "set -e
 on 'cat > /var/tmp/guest.qcow2' < "$WORK/guest.qcow2"
 on 'set -e; for disk in old/dev private/vm; do qemu-img convert -n -O raw /var/tmp/guest.qcow2 "/dev/zvol/tank/$disk"; done; rm /var/tmp/guest.qcow2; sync; zpool sync tank
   zfs snapshot tank/old/dev@move; sha256sum /dev/zvol/tank/old/dev > /var/tmp/old-disk; mkdir -p /root/config'
-on 'cat > /var/lib/snakeden/bin/machine && chmod 700 /var/lib/snakeden/bin/machine' < "$WORK/machine"
+put_agent
 echo "SHARE_PASSWORD_SAM=$password" | on 'umask 077; cat > /root/config/secrets.env'
 
-# agent COMMAND [ROUTER]: runs it like systemd runs the agent, also when the
-# network goes away meanwhile, and prints what it answered.
-agent() {
-  local name="agent-$1-$SECONDS" limit=$((SECONDS + 900))
-  on "systemd-run --quiet --unit $name -p StandardOutput=file:/run/$name.json -p StandardError=file:/run/$name.err /var/lib/snakeden/bin/machine $*"
-  while :; do
-    case "$(on systemctl is-active "$name" 2> /dev/null || true)" in
-      inactive | failed) break ;;
-    esac
-    [ "$SECONDS" -lt "$limit" ] || { on "cat /run/$name.err"; fail "The agent does not finish: $1"; }
-    sleep 2
-  done
-  on "cat /run/$name.err" >&2
-  on "cat /run/$name.json" | tee "$answers/$name.json"
-}
 nothing_differs() {
   local found; found="$(agent look)"
   [ "$(jq -c '[.changes, .problems]' <<< "$found")" = '[[],[]]' ] || { echo "$found"; denials; fail "$1: something still differs"; }

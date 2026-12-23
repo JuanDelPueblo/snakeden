@@ -4,10 +4,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { newKey } from "./core/key-text.ts";
 import { loginSecret } from "./core/login-secret.ts";
 import { Sessions } from "./core/session.ts";
 import { type Settings, readSettings } from "./core/settings.ts";
 import type { DenState, LogLine, Operation } from "./core/types.ts";
+import { TestAuthenticator } from "./core/test-authenticator.ts";
 import { builtApp } from "./core/web-files.ts";
 import { sampleHomelab } from "./drivers/sample/index.ts";
 import type {
@@ -203,6 +205,154 @@ test("a client that keeps guessing has to wait, and others don't", async () => {
   expect(blocked.status).toBe(429);
   expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
   expect((await guess(password, "203.0.113.10")).status).toBe(200);
+});
+
+/** The console of a VM, once it has said something. */
+async function openConsole(cookie: string): Promise<WebSocket> {
+  const { vms = [] } = await until((state) =>
+    Boolean(state.vms?.some(({ state }) => state === "running")),
+  );
+  const { id } = vms.find(({ state }) => state === "running")!;
+  const url = new URL("/api/vms/console", den.server.url);
+  url.protocol = "ws:";
+  url.search = String(new URLSearchParams({ id, columns: "80", rows: "24" }));
+  const socket = new WebSocket(url, {
+    headers: { origin, cookie },
+  } as unknown as string[]);
+  await new Promise((resolve, reject) => {
+    socket.onmessage = resolve;
+    socket.onclose = reject;
+  });
+  return socket;
+}
+
+/** An answer as the app sends it. */
+const inText = (answer: Record<string, string | Buffer>) =>
+  Object.fromEntries(
+    Object.entries(answer).map(([name, value]) => [
+      name,
+      typeof value === "string" ? value : value.toString("base64url"),
+    ]),
+  );
+
+test("a passkey needs the password once, and then opens the den without it", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  const device = new TestAuthenticator();
+  const begin = async () =>
+    (await (await post("/api/login/passkey/begin", {}, { cookie: "" })).json())
+      .request;
+  expect(await begin()).toBeUndefined();
+
+  const name = "Phone";
+  const wrong = await post("/api/passkeys/begin", { password: "wrong", name });
+  // With 401, the app would think that the session has ended.
+  expect(wrong.status).toBe(403);
+  const request = await (
+    await post("/api/passkeys/begin", { password, name })
+  ).json();
+  const { id } = await (
+    await post("/api/passkeys/add", {
+      name: "Phone",
+      ...inText(device.make(request.challenge)),
+    })
+  ).json();
+  const list = async () =>
+    (await (await get("/api/passkeys")).json()).passkeys as object[];
+  expect(await list()).toMatchObject([{ id, name: "Phone" }]);
+
+  const logIn = async (change = {}, address = "203.0.113.20") => {
+    const answer = device.use((await begin()).challenge);
+    return await post(
+      "/api/login/passkey",
+      { ...inText(answer), ...change },
+      { cookie: "", "x-forwarded-for": address },
+    );
+  };
+  const login = await logIn();
+  expect(login.status).toBe(200);
+  const own = login.headers.get("set-cookie")!.split(";")[0]!;
+  const isIn = async (cookie: string) =>
+    (await (await get("/api/session", { cookie })).json()).loggedIn;
+  expect(await isIn(own)).toBeTrue();
+  expect(await (await get("/api/passkeys", { cookie: own })).json()).toEqual({
+    passkeys: [expect.objectContaining({ id, isOwn: true })],
+  });
+  expect((await list())[0]).not.toHaveProperty("isOwn");
+
+  // Wrong ones count together with wrong passwords.
+  const statuses: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    const guess = { password: "wrong" };
+    const headers = { cookie: "", "x-forwarded-for": "203.0.113.21" };
+    statuses.push((await post("/api/login", guess, headers)).status);
+    statuses.push((await logIn({ signature: "AAAA" }, "203.0.113.21")).status);
+  }
+  expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
+  expect((await logIn({}, "203.0.113.21")).status).toBe(429);
+  expect((await logIn({ signature: "no bytes" })).status).toBe(400);
+
+  /** Whether an open stream is over a moment later. */
+  const watch = async (cookie: string) => {
+    const stopping = new AbortController();
+    const { body } = await fetch(new URL("/api/events", den.server.url), {
+      headers: { cookie },
+      signal: stopping.signal,
+    });
+    const end = (async () => {
+      for await (const _ of body!);
+      return true;
+    })().catch(() => false);
+    return () =>
+      Promise.race([end, Bun.sleep(300).then(() => false)]).finally(() =>
+        stopping.abort(),
+      );
+  };
+  const [ofPasskey, ofPassword] = [await watch(own), await watch(cookie)];
+  const [console1, console2] = [
+    await openConsole(own),
+    await openConsole(cookie),
+  ];
+  // The browser that asks for it can be the one that has used it.
+  const removed = await post("/api/passkeys/remove", { id }, { cookie: own });
+  expect(removed.status).toBe(204);
+  expect(await list()).toEqual([]);
+  expect(await ofPasskey()).toBeTrue();
+  expect(await ofPassword()).toBeFalse();
+  expect(console1.readyState).toBe(WebSocket.CLOSED);
+  expect(console2.readyState).toBe(WebSocket.OPEN);
+  console2.close();
+  expect(await isIn(own)).toBeFalse();
+  expect(await isIn(cookie)).toBeTrue();
+  expect(
+    (await post("/api/profile", { name: "A" }, { cookie: own })).status,
+  ).toBe(401);
+  expect(await begin()).toBeUndefined();
+  log.mockRestore();
+});
+
+test("a key of the command line can't touch the passkeys, and neither can a stranger", async () => {
+  const authorization = `Bearer ${newKey()}`;
+  const headers = { cookie: "", authorization };
+  const { code } = await (
+    await post("/api/keys/ask", { name: "Laptop" }, headers)
+  ).json();
+  await post("/api/keys/allow", { code, rights: "change" });
+  expect((await get("/api/operations", { authorization })).status).toBe(200);
+
+  const paths = ["begin", "add", "rename", "remove"].map(
+    (name) => `/api/passkeys/${name}`,
+  );
+  for (const path of paths) {
+    const body = { id: "a", name: "b", password };
+    expect((await post(path, body, headers)).status).toBe(403);
+    // The cookie next to a key doesn't count.
+    const both = await post(path, body, { cookie, authorization });
+    expect(both.status).toBe(403);
+    expect((await post(path, body, { cookie: "" })).status).toBe(401);
+  }
+  expect((await get("/api/passkeys", { authorization })).status).toBe(403);
+  expect((await get("/api/passkeys", {})).status).toBe(401);
+  expect((await post("/api/login/passkey", {}, headers)).status).toBe(403);
 });
 
 test("every address shows the app, except unknown requests and old scripts", async () => {

@@ -13,6 +13,7 @@ import type { Keys } from "../../core/keys.ts";
 import { hideInLog, logError } from "../../core/log.ts";
 import type { LoginSecret } from "../../core/login-secret.ts";
 import type { MachineCare } from "../../core/machine-care.ts";
+import type { Passkeys } from "../../core/passkeys.ts";
 import type { Notifications } from "../notifications/notifications.ts";
 import { homeKey } from "../notifications/watcher.ts";
 import {
@@ -79,12 +80,14 @@ export class HomeSide {
     {
       care,
       keys,
+      passkeys,
       notifications,
       den,
       endSessions,
     }: {
       care: MachineCare;
       keys: Keys;
+      passkeys: Passkeys;
       notifications: Notifications;
       den: Den;
       /** Ends every stream that was opened with a login. */
@@ -97,6 +100,7 @@ export class HomeSide {
       const parts: [string, () => void][] = [
         ["machines", () => care.follow(shared.machines)],
         ["keys for the command line", () => keys.replace(shared.keys)],
+        ["passkeys", () => passkeys.replace(shared.passkeys ?? [])],
         ["devices", () => notifications.takeOver(shared.push)],
         ["name", () => den.state.setProfile({ name: shared.name })],
       ];
@@ -112,6 +116,7 @@ export class HomeSide {
     this.release = () => {
       care.follow([]);
       keys.replace([]);
+      passkeys.replace([]);
       notifications.push.replace([]);
     };
     if (this.shared) this.apply(this.shared);

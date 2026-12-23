@@ -33,6 +33,44 @@ test("the form proposes what is still free, and follows the name", () => {
   });
 });
 
+test("a login is proposed wherever it works", () => {
+  const login = { name: "Authelia", domain: "example.com" };
+  const accessFor = (
+    more: Partial<CatalogEntry> = {},
+    typed: { address?: string } = {},
+    around: InstallSite = { ...site, login },
+  ) =>
+    fillIn(
+      { ...typed, answers: {} },
+      { template: { ...template, ...more } },
+      around,
+      den,
+    ).access;
+  expect(accessFor()).toBe("login");
+  // Otherwise somebody has to choose, because everyone can be the whole internet.
+  expect(accessFor({ loginHint: "Phones can't." })).toBe("");
+  expect(accessFor({ isLogin: true })).toBe("");
+  expect(accessFor({}, { address: "notes.example.org" })).toBe("");
+  expect(accessFor({}, {}, site)).toBe("");
+  const closed: InstallSite = { ...site, reach: "tailscale" };
+  expect(accessFor({}, {}, closed)).toBe("everyone");
+});
+
+test("the address of the machine stands in for its placeholder", () => {
+  const questions = [
+    { id: "at", kind: "text", label: "At", default: "{{lan}}" } as const,
+  ];
+  const at = (around: InstallSite) =>
+    fillIn(
+      { answers: {} },
+      { template: { ...template, questions } },
+      around,
+      den,
+    ).answers.at;
+  expect(at({ ...site, lan: "10.20.30.40" })).toBe("10.20.30.40");
+  expect(at(site)).toBe("");
+});
+
 test("the address of the den stands in when no app has one", () => {
   const { domain: _, ...without } = site;
   const fields = fillIn({ answers: {} }, { template }, without, den);

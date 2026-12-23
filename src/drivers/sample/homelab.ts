@@ -36,6 +36,11 @@ import {
   sampleSnapshots,
   sampleUps,
 } from "./folders.ts";
+import {
+  machineFile,
+  samplePasswords,
+  sampleSettings,
+} from "./machine-settings.ts";
 
 /** Everything that the pretend homelab holds. The drivers change it in place. */
 export type Homelab = {
@@ -59,6 +64,8 @@ export type Homelab = {
   undeployed: Map<string, Undeployed>;
   /** What Git has, by the id of the app and then by the name of the file. */
   files: Map<string, Map<string, string>>;
+  /** The settings and secrets of the machines themselves in Git, by the name of the file. */
+  machineFiles: Map<string, string>;
   /** How often each app was started from its files. That stands for the commit that it runs. */
   starts: Map<string, number>;
 };
@@ -93,7 +100,8 @@ export function buildHomelab(kind: SampleKind): Homelab {
     return {
       machines: machines()
         .filter(({ id }) => id === home)
-        .map(({ ups: _, ...machine }) => machine),
+        // Without GitHub, nothing about it can change.
+        .map(({ ups: _, dns: __, canChange: ___, ...machine }) => machine),
       systems: new Map([[home, homeSystem()]]),
       apps: [],
       bookmarks: [],
@@ -111,6 +119,7 @@ export function buildHomelab(kind: SampleKind): Homelab {
       proposals: [],
       undeployed: new Map(),
       files: new Map(),
+      machineFiles: new Map(),
       starts: new Map(),
     };
   }
@@ -181,6 +190,10 @@ export function buildHomelab(kind: SampleKind): Homelab {
     proposals: proposals(),
     undeployed: new Map([[nextcloud, memoryChange(files)]]),
     files,
+    machineFiles: new Map([
+      [machineFile(home), sampleSettings],
+      samplePasswords(home),
+    ]),
     starts: new Map(),
   };
   return kind === "calm" ? calm(homelab) : homelab;
@@ -281,10 +294,15 @@ function machines(): Machine[] {
       name: "Home server",
       online: true,
       capabilities: ["apps", "storage", "vms"],
+      canChange: true,
       cpuUse: 0.18,
       memory: { usedBytes: 21 * GiB, totalBytes: 32 * GiB },
       startedAt: ago(41 * day),
       ups: sampleUps(),
+      dns: {
+        ...{ appId: `${home}/pi-hole`, name: "Pi-hole", answers: true },
+        ...{ names: 14, missing: [], blocks: true },
+      },
     },
     {
       id: cloud,
@@ -679,6 +697,12 @@ function apps(): App[] {
     app(home, "Stirling PDF", "Files", "Splits, joins and signs documents", {
       "stirling-pdf": "stirlingtools/stirling-pdf:2.1.4",
     }),
+    app(home, "Pi-hole", "Network", "Blocks ads, and knows your apps", {
+      pihole: "pihole/pihole:2026.12.0",
+    }),
+    app(home, "Authelia", "Network", "One login in front of other apps", {
+      authelia: "authelia/authelia:4.39.28",
+    }),
     app(
       cloud,
       "Vaultwarden",
@@ -875,6 +899,11 @@ function mediaApp(): App {
   };
 }
 
+const sampleStates = (): Vm["states"] =>
+  [ago(3 * day), ago(20 * day)].map((at) => ({
+    ...{ id: at.replace(/[-:]|\.\d+/g, ""), at },
+  }));
+
 function vms(): Vm[] {
   const vm = (
     name: string,
@@ -891,6 +920,8 @@ function vms(): Vm[] {
     memoryBytes: memory * GiB,
     startsWithMachine,
     actions: [],
+    states: name === "Home Assistant" ? sampleStates() : [],
+    disk: `fast/vms/${name.toLowerCase().replaceAll(" ", "-")}`,
   });
   return [
     vm("Home Assistant", "running", 2, 4, true),

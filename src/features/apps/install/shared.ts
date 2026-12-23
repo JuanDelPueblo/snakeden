@@ -1,3 +1,5 @@
+import type { Access, Reach } from "../../../config/access.ts";
+
 /** What the browser and the den say to each other about installing. */
 
 export type CatalogEntry = {
@@ -10,6 +12,10 @@ export type CatalogEntry = {
   icon?: string;
   website: string;
   questions: Question[];
+  /** What wouldn't work behind a login, in a sentence. */
+  loginHint?: string;
+  /** It stands in front of the others itself, so nothing can stand in front of it. */
+  isLogin?: true;
 };
 
 export type Question = {
@@ -17,7 +23,12 @@ export type Question = {
   kind: "folder" | "text" | "password" | "choice" | "file";
   label: string;
   hint?: string;
+  /** "{{lan}}" stands for the address of the machine at home. */
   default?: string;
+  /** What a text has to look like. */
+  format?: "name" | "email" | "lan";
+  /** Only a hash of this password is kept. */
+  hash?: "argon2id";
   options?: { value: string; label: string }[];
   /** Without an answer, the app does without what it is about. */
   optional?: true;
@@ -49,6 +60,12 @@ export type InstallSite = {
   domain?: string;
   /** The names of its pools. */
   pools: string[];
+  /** The app that can ask for a login first, at addresses below its domain. */
+  login?: { name: string; domain: string };
+  /** Who gets to Traefik, whatever an app chooses. */
+  reach?: Reach;
+  /** The address of the machine at home. */
+  lan?: string;
 };
 
 /** A Compose file that somebody has pasted, once the den has read it. */
@@ -81,7 +98,11 @@ export type InstallRequest = {
   /** Only for a pasted file: the service behind the address, and where it listens. */
   opens?: { service: string; port: number };
   updatesItself: boolean;
+  /** Who can open it. Missing when nobody has chosen, and then somebody has to. */
+  access?: ChosenAccess;
 };
+
+export type ChosenAccess = Exclude<Access, "by-hand">;
 
 export type InstallPlan = {
   /** Names exactly this plan. */
@@ -89,6 +110,7 @@ export type InstallPlan = {
   appId: string;
   name: string;
   url?: string;
+  access?: ChosenAccess;
   /** Folders on the pools of the machine that the app uses. */
   folders: string[];
   /** Ports that the machine opens, such as "53/udp". */

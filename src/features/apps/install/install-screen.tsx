@@ -32,6 +32,7 @@ import {
   installPath,
   machinePath,
 } from "@/web/paths.ts";
+import { AccessField } from "../access-field.tsx";
 import { QuestionField, SelectField, TextField } from "./fields.tsx";
 import { FirstStepNote } from "./first-step.tsx";
 import {
@@ -50,6 +51,7 @@ import {
   type CatalogEntry,
   type InstallPlan,
   type InstallRequest,
+  type InstallSite,
   kindOf,
   type OwnApp,
 } from "./shared.ts";
@@ -214,6 +216,7 @@ function InstallPage({
     forget(
       ...Object.keys(next),
       ...("name" in next ? ["address"] : []),
+      ...("address" in next ? ["access"] : []),
       ...(isOpens ? ["opens"] : []),
       "app",
     );
@@ -314,7 +317,7 @@ function InstallPage({
   const mistakeAt = (field: string) =>
     mistakes.find((one) => one.field === field)?.text;
   const shown = new Set([
-    ...["name", "address", "opens"],
+    ...["name", "address", "access", "opens"],
     ...questionsOf(subject).map(({ id }) => id),
     // The page with the file shows all of them itself.
     ...(isPasting ? mistakes.map(({ field }) => field) : []),
@@ -393,7 +396,7 @@ function InstallPage({
                 <Questions
                   subject={subject}
                   fields={fields}
-                  pool={site.pools[0] ?? "tank"}
+                  site={site}
                   mistakeAt={mistakeAt}
                   onChange={change}
                   onAnswer={answer}
@@ -501,18 +504,19 @@ function Header({ template }: { template?: CatalogEntry }) {
 function Questions({
   subject,
   fields,
-  pool,
+  site,
   mistakeAt,
   onChange,
   onAnswer,
 }: {
   subject: Subject;
   fields: Fields;
-  pool: string;
+  site: InstallSite;
   mistakeAt: (field: string) => string | undefined;
   onChange: (next: Partial<Omit<Fields, "answers">>) => void;
   onAnswer: (id: string, value: string) => void;
 }) {
+  const pool = site.pools[0] ?? "tank";
   const questions = questionsOf(subject);
   const { own, template } = subject;
   const isOpened = template !== undefined || fields.service !== "";
@@ -547,6 +551,16 @@ function Questions({
               value={fields.address}
               mistake={mistakeAt("address")}
               onChange={(address) => onChange({ address })}
+            />
+          )}
+          {isOpened && !template?.isLogin && (
+            <AccessField
+              value={fields.access}
+              login={site.login?.name}
+              clients={template?.loginHint}
+              reach={site.reach}
+              mistake={mistakeAt("access")}
+              onChange={(access) => onChange({ access })}
             />
           )}
           {own && isOpened && (
