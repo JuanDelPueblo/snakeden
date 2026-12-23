@@ -93,7 +93,7 @@ async function planOwn(
   });
   if ("mistakes" in read) throw new Error(JSON.stringify(read.mistakes));
   const { template: _, ...rest } = request({ name: "Own", ...more });
-  return planInstall(read.template, rest, around, read.changes);
+  return planInstall(read.template, rest, around, read);
 }
 
 test("a new app gets an address in the way of its neighbours", () => {

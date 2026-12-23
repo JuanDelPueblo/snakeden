@@ -445,3 +445,23 @@ devices: ["/dev/dri:/dev/dri"]`),
     "Folder for /data",
   ]);
 });
+
+test("a password in a command is pointed out", async () => {
+  const warningsFor = async (command: string) =>
+    (await accept(service(`command: ${command}`), "PASS=x")).warnings;
+  for (const one of [
+    "redis-server --requirepass hunter2",
+    '["redis-server", "--requirepass", "hunter2"]',
+    "run --db-password=hunter2",
+    "run token:hunter2",
+  ]) {
+    expect(await warningsFor(one)).toHaveLength(1);
+  }
+  for (const one of [
+    "redis-server --requirepass ${PASS}",
+    '["run", "--password", "--verbose"]',
+    "run --no-password",
+  ]) {
+    expect(await warningsFor(one)).toEqual([]);
+  }
+});

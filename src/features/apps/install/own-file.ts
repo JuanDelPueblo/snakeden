@@ -38,6 +38,8 @@ export type OwnFile = {
   services: OwnApp["services"];
   address?: string;
   changes: Change[];
+  /** What SnakeDen can't change by itself. */
+  warnings: string[];
 };
 
 type Options = {
@@ -216,6 +218,13 @@ class Reading {
       services,
       ...(address && { address }),
       changes: this.changes,
+      warnings: this.services.flatMap(({ name, service }) =>
+        hasTypedPassword(service)
+          ? [
+              `The command of ${name} may have a password in it, which everybody who can open the repository could read. Write a name such as \${PASSWORD} in its place, and its value into .env.`,
+            ]
+          : [],
+      ),
     };
   }
 
@@ -894,6 +903,17 @@ const ownVariables = ["TZ"];
 /** `$$`, `$NAME` and `${NAME:-value}`, also with another variable in the value. */
 const variable =
   /\$(?:\$|([A-Za-z_]\w*)|\{([A-Za-z_]\w*)(?:(:?[-+?])((?:[^{}]|\{[^{}]*\})*))?\})/g;
+
+/** Outside of the settings, nobody can tell for sure what is a password. */
+function hasTypedPassword(service: YAMLMap): boolean {
+  return ["command", "entrypoint"].some((key) => {
+    const node = service.get(key, true) as unknown;
+    const words = isSeq(node) ? node.items : [node];
+    return /pass(word|wd)?\b[\s=:]+(?![\s$-])\S{3}|(secret|token|api-?key)[=:](?!\$)\S{3}/i.test(
+      words.map((one) => textOf(one) ?? "").join(" "),
+    );
+  });
+}
 
 const mostNamed = 5;
 /** Long lists say nothing. */

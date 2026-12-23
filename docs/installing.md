@@ -56,6 +56,8 @@ Use this for an app that isn't in the catalog. Its makers often have a Compose f
 | Networks that have to exist already                       | Left out                                                                                    |
 | A service without `restart`                               | `restart: unless-stopped`, unless another service waits for its end                         |
 
+SnakeDen finds passwords by the names of settings. It can't change one in a command, so the review warns you about it. Look at the files once yourself before you install.
+
 A file can't be installed when it builds an image, takes settings from other files with `extends` or `include`, or uses `secrets` or `configs` from a file. The page then says what to change.
 
 ## Remove an app

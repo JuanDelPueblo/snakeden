@@ -82,7 +82,7 @@ test("a password is typed or made up, and never comes back", async ({
   const password = page.getByLabel("Your password", { exact: true });
   await expect(password).toBeFocused();
   await expect(password).toHaveAttribute("type", "password");
-  await button(page, "Make up Your password").click();
+  await button(page, "Make one up for Your password").click();
   await expect(password).toHaveAttribute("type", "text");
   const value = await password.inputValue();
   expect(value.length).toBeGreaterThanOrEqual(16);

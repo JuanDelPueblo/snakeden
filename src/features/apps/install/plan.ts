@@ -140,7 +140,7 @@ export function planInstall(
   template: Template,
   request: InstallRequest,
   surroundings: Surroundings,
-  ownChanges: Change[] = [],
+  own: { changes?: Change[]; warnings?: string[] } = {},
 ): Planned | { mistakes: AnswerMistake[] } {
   const { machine, repo } = surroundings;
   const site = siteOf(surroundings);
@@ -183,12 +183,12 @@ export function planInstall(
   if (mistakes.length > 0) return { mistakes };
 
   const { machines } = readRepo(repo);
-  const own = machines.find((one) => one.id === machine.id)!;
+  const neighbours = machines.find((one) => one.id === machine.id)!;
   const url = opens && `https://${host}`;
   let compose = fillTemplate(template, request.answers, {
     ...{ url: url ?? "", host },
   });
-  const changes = [...ownChanges];
+  const changes = [...(own.changes ?? [])];
   let isInHostNetwork = false;
   if (isOwn) {
     const exposed = exposeOwn(compose, { name, opens });
@@ -197,7 +197,7 @@ export function planInstall(
   }
   const isOpened = opens !== undefined && !isInHostNetwork;
   let service = opens?.service ?? "";
-  if (isOpened && isNameTaken(own.apps, service)) {
+  if (isOpened && isNameTaken(neighbours.apps, service)) {
     const before = service;
     service = services.includes(id) ? `${id}-web` : id;
     compose = renameService(compose, before, service);
@@ -210,7 +210,7 @@ export function planInstall(
   }
 
   const { traefik, warning } = isOpened
-    ? addressFile(own, { id, host, service, port: opens.port })
+    ? addressFile(neighbours, { id, host, service, port: opens.port })
     : {};
   const hostPorts = isInHostNetwork && opens ? [`${opens.port}/tcp`] : [];
   const { shown, listed } = portsIn(compose);
@@ -277,6 +277,7 @@ export function planInstall(
     ...{ folders, ports, updatesItself, changes },
     secrets: secrets.map((one) => one.name),
     warnings: [
+      ...(own.warnings ?? []),
       ...(isOpened && site.warning ? [site.warning] : []),
       ...(warning ? [warning] : []),
       ...(isInHostNetwork

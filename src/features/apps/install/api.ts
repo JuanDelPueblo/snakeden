@@ -122,8 +122,8 @@ export const installApi =
       const { pools } = siteOf(surroundings);
       const found = await findTemplate(request, pools);
       if ("mistakes" in found) return found;
-      const { template, changes } = found;
-      const planned = planInstall(template, request, surroundings, changes);
+      const { template } = found;
+      const planned = planInstall(template, request, surroundings, found);
       if ("mistakes" in planned) return planned;
       return { planned, template, surroundings, connected };
     }

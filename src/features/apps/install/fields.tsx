@@ -145,7 +145,7 @@ export function PasswordField({ value, onChange, ...about }: Control) {
           </Button>
           <Button
             variant="outline"
-            aria-label={`Make up ${about.label}`}
+            aria-label={`Make one up for ${about.label}`}
             onClick={() => {
               onChange(makePassword());
               // Whoever hasn't chosen it has to see it once.
