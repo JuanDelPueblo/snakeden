@@ -281,11 +281,19 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
       async () => {
         const backups = await listed("app:wiki");
         // Its link would be gone for a moment after every change.
-        const part = realpathSync(linkOf(uuid));
-        const exfat = new Exfat(part);
-        exfat.breakRecord(damaged);
-        exfat.leaveOpen();
+        let part = realpathSync(linkOf(uuid));
+        new Exfat(part).breakRecord(damaged);
+        new Exfat(part).leaveOpen();
         const before = hashOf(part);
+        const since = new Date().toISOString();
+        await usb.pullOut();
+        await settled("no disk", ({ disk }) => !disk?.isThere);
+        part = `${await usb.plugIn()}1`;
+        const { last } = await settled(
+          "an answer about it",
+          ({ last }) => last && last.at > since,
+        );
+        expect(last!.message).toBe(hasErrors);
         expect(await backUp()).toMatchObject({
           status: "failed",
           problem: hasErrors,
@@ -302,7 +310,7 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
         }
         expect(hashOf(part)).toBe(before);
         // Somebody repairs it.
-        exfat.breakRecord(damaged);
+        new Exfat(part).breakRecord(damaged);
         expect(await backUp()).toMatchObject({ status: "succeeded" });
         await expectForeign();
       },
@@ -387,6 +395,16 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
 
 /** What a person does with it on another computer. */
 function repairElsewhere(part: string) {
+  const { stdout: seen } = Bun.spawnSync(["fsck.exfat", "-n", part]);
+  const [, at] = / at (0x[0-9a-f]+)/.exec(seen.toString()) ?? [];
+  if (at)
+    console.log(
+      sh([
+        "sh",
+        "-c",
+        `dd if=${part} bs=1 skip=$((${at})) count=256 2>/dev/null | od -A x -t x1z`,
+      ]),
+    );
   const { exitCode, stdout } = Bun.spawnSync(["fsck.exfat", "-p", part]);
   console.log(stdout.toString());
   // It has repaired something.

@@ -117,7 +117,10 @@ export class Disks {
     // It may still be there from before it was pulled out.
     await this.letGo(folder);
     const device = realpathSync(link);
-    const health = await this.look(uuid, device, opening);
+    const exfat = await readExfat(device);
+    const health = exfat
+      ? await this.look(uuid, device, exfat.isLeftOpen, opening)
+      : "good";
     if (mayWrite && health === "errors") throw errorsOn(name);
     if (mayWrite && health === "unknown") {
       throw new TargetProblem(
@@ -129,9 +132,15 @@ export class Disks {
     // Whatever happens from here on, the next one has to look at the disk first.
     if (!isReadOnly) this.note(uuid);
     await mkdir(folder, { recursive: true, mode: 0o700 });
-    const options = `nosuid,nodev,noexec,noatime${isReadOnly ? ",ro" : ""}`;
+    const options = [
+      ...["nosuid", "nodev", "noexec", "noatime"],
+      ...(isReadOnly ? ["ro"] : []),
+      // The driver for exFAT otherwise writes the new name of a file first, and what makes it valid half
+      // a minute later. A disk that is pulled out then has errors.
+      ...(exfat ? ["dirsync"] : []),
+    ];
     const { code, error } = await this.run(
-      ["mount", "-o", options, device, folder],
+      ["mount", "-o", options.join(","), device, folder],
       { timeoutMs: 10 * 60_000 },
     );
     if (code === 0) {
@@ -151,12 +160,11 @@ export class Disks {
   private async look(
     uuid: string,
     device: string,
+    isLeftOpen: boolean,
     { mayWrite, signal, onCheck }: Opening,
   ): Promise<Health> {
-    const exfat = await readExfat(device);
-    if (!exfat) return "good";
     // Another computer can have taken the note on the disk away.
-    if (!exfat.isLeftOpen && !existsSync(this.noteOf(uuid))) return "good";
+    if (!isLeftOpen && !existsSync(this.noteOf(uuid))) return "good";
     const since = this.pluggedInAt(uuid);
     const known = this.known.get(uuid);
     // Somebody may have repaired it in the meantime.
