@@ -5,7 +5,7 @@ import type {
   Pool,
   Usage,
 } from "../../core/types.ts";
-import type { DiskReport, Report } from "../../agent/protocol.ts";
+import type { DiskReport, Report, ReportedApp } from "../../agent/protocol.ts";
 
 type Found = Omit<Alert, "id" | "source" | "machineId" | "since"> & {
   key: string;
@@ -29,7 +29,12 @@ export function alertsOf(
   machine: { id: string; name: string },
   /** In milliseconds. Unlike a clock, nobody can set it back. */
   uptime = () => performance.now(),
-): (report: Report, pools: Pool[], isCopied: boolean) => Alert[] {
+): (
+  report: Report,
+  pools: Pool[],
+  isCopied: boolean,
+  apps?: ReportedApp[],
+) => Alert[] {
   let before = new Map<string, { level: Level; since: string }>();
   /** The alerts that the den shows, by key. */
   let shown = new Map<string, Level>();
@@ -69,7 +74,7 @@ export function alertsOf(
     ];
   }
 
-  return (report, pools, isCopied) => {
+  return (report, pools, isCopied, apps = []) => {
     const now = new Date();
     const levelBefore = (key: string) => before.get(key)?.level;
     const { name } = machine;
@@ -148,6 +153,8 @@ export function alertsOf(
       });
     }
 
+    found.push(...aboutApps(machine, apps));
+
     // `since` belongs to the problem, also when it gets worse.
     const known = before;
     const sinceOf = ({ key, since }: Found) =>
@@ -166,6 +173,51 @@ export function alertsOf(
       since: alert.since ?? before.get(key)!.since,
     }));
   };
+}
+
+const noDocker = "Docker doesn't answer on this machine.";
+
+/** Nothing is wrong with an app that somebody has stopped, or that is just being changed. */
+function aboutApps(
+  { id: machineId, name: machine }: { id: string; name: string },
+  apps: ReportedApp[],
+): Found[] {
+  if (apps.some(({ problem }) => problem === noDocker)) {
+    return [
+      {
+        key: "docker",
+        level: "critical",
+        title: `Docker doesn't run on ${machine}`,
+        text: "None of its apps can run without it. Restart the machine.",
+      },
+    ];
+  }
+  return apps.flatMap(({ id, about, state, stopped, busy, problem }) => {
+    if (busy) return [];
+    const shared = {
+      ...{ key: `app/${id}`, level: "warning" as const },
+      appId: `${machineId}/${id}`,
+    };
+    const { name } = about;
+    if (problem) {
+      const [, path] = /^Nothing is mounted at (\S+),/.exec(problem) ?? [];
+      const title = path
+        ? `${name} can't start, because ${path} isn't there`
+        : `${name} needs a look`;
+      return { ...shared, title, text: problem };
+    }
+    if (stopped) return [];
+    switch (state) {
+      case "stopped":
+        return { ...shared, title: `${name} is down` };
+      case "partial":
+        return { ...shared, title: `${name} is only partly running` };
+      case "unhealthy":
+        return { ...shared, title: `${name} isn't healthy` };
+      default:
+        return [];
+    }
+  });
 }
 
 /** The level of the alert about each file system, so that its bar has the same colour. */
@@ -187,6 +239,8 @@ export function withLevels(
 
 export const copiedTitle = (name: string) =>
   `Two copies of ${name} are running`;
+export const copiedProblem = (name: string) =>
+  `Nothing can be changed while two copies of ${name} are running.`;
 export const copiedAdvice = "Add the copy as a new machine, with another name.";
 
 function heatLevel(

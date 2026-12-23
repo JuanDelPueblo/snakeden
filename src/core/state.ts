@@ -231,6 +231,17 @@ export class LiveState {
     return undefined;
   }
 
+  /** The drivers of a kind, for what doesn't start with an entry of the state. */
+  appsDrivers(): AppsDriver[] {
+    return [...this.sources.values()].flatMap(({ driver }) =>
+      "changeApp" in driver ? [driver as AppsDriver] : [],
+    );
+  }
+
+  updatesDriver(): UpdatesDriver | undefined {
+    return this.sources.values().find(savesFiles)?.driver;
+  }
+
   /** The files in Git behind an app, if they can be changed. `others` are apps that use a file too. */
   findFiles(app: App):
     | {
@@ -447,7 +458,7 @@ export class LiveState {
       images &&
       Object.entries(images).every(
         ([service, image]) =>
-          runs(app, { images: { [service]: image } }) ||
+          this.runs(app, { images: { [service]: image } }) ||
           accepted.some((update) => update.images[service] === image),
       );
     // Whatever these files had besides the settings was shown to the person who saved them.
@@ -473,7 +484,7 @@ export class LiveState {
         // `checkSettings` finds out and changes `replaces`.
         const isDone = update.settings
           ? commit !== undefined && commit !== update.replaces
-          : runs(app, update);
+          : this.runs(app, update);
         return isDone ? [] : [update];
       }
       const problem = owned.some((apps) => apps.size > 1 || !apps.has(app.id))
@@ -482,6 +493,17 @@ export class LiveState {
       if (problem === update.problem) return [update];
       return [{ ...update, problem, waiting: undefined }];
     });
+  }
+
+  private runs(app: App, { images }: Pick<ProposedUpdate, "images">): boolean {
+    const own = this.appFiles.get(app.id)?.images;
+    return Object.entries(images).every(([service, image]) =>
+      own
+        ? own[service] === image
+        : app.services.some(
+            (one) => one.name === service && one.image === image,
+          ),
+    );
   }
 
   /** The driver that knows an app often can't see the storage below it, so the pools fill that in. */
@@ -503,12 +525,6 @@ function savesFiles(
   source: Source,
 ): source is Source & { driver: UpdatesDriver } {
   return "saveSettings" in source.driver;
-}
-
-function runs(app: App, { images }: Pick<ProposedUpdate, "images">): boolean {
-  return Object.entries(images).every(([service, image]) =>
-    app.services.some((one) => one.name === service && one.image === image),
-  );
 }
 
 /** A storage driver guesses the app from a folder's name, and only the den knows whether it exists. */

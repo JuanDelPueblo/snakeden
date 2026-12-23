@@ -61,7 +61,7 @@ export function sampleCare(
     };
     const driver: Driver = {
       id: `sample-system:${id}`,
-      name: `Disks and updates on ${name}`,
+      name: `Apps and system of ${name}`,
       async run(answer, signal) {
         await wait(600);
         send = answer;

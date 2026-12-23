@@ -125,12 +125,13 @@ export function connect(api: string, repo: string, token: string) {
           await request(`${contents(path)}?${new URLSearchParams({ ref })}`)
         ).json(),
       )) as Content,
-    /** Answers with the id of the new commit. */
+    /** Answers with the id of the new commit. Without `sha`, GitHub refuses when the file is there. */
     save: async (
       path: string,
       change: { message: string; branch: string; sha: string; text: string },
     ) => {
-      const { text, ...rest } = change;
+      const { text, sha, ...others } = change;
+      const rest = { ...others, ...(sha && { sha }) };
       const content = Buffer.from(text).toString("base64");
       const response = await request(contents(path), {
         method: "PUT",

@@ -37,7 +37,7 @@ export function connectSystems(
     return sampleHomelab(settings.sample, 1, receive);
   }
 
-  const { ntfy, github } = settings;
+  const { ntfy, github, registry } = settings;
   const machines = new MachineList();
   return {
     machines,
@@ -48,6 +48,16 @@ export function connectSystems(
       machines,
       // Next to the program, like the web app. `src` has only the script and no programs.
       agentFolder: join(dirname(Bun.main), "agent"),
+      repo: github?.repo,
+      access: {
+        ...(github && {
+          repo: {
+            url: `https://github.com/${github.repo}.git`,
+            token: github.machinesToken,
+          },
+        }),
+        registry,
+      },
     }),
     drivers: [
       ...(github ? [githubDriver({ ...github, database })] : []),

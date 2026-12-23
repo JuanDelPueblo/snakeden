@@ -9,7 +9,9 @@ import type { Settings } from "./core/settings.ts";
 import type { Systems } from "./drivers/index.ts";
 import { activityApi } from "./features/activity/api.ts";
 import { appsApi } from "./features/apps/api.ts";
+import { updateByItself } from "./features/apps/automatic.ts";
 import { settingsApi } from "./features/apps/settings-api.ts";
+import { resumeAppChanges } from "./features/apps/update-app.ts";
 import { automationsApi } from "./features/automations/api.ts";
 import { configApi } from "./features/config/api.ts";
 import { machinesApi } from "./features/machines/api.ts";
@@ -28,6 +30,8 @@ export function start(
     receive: (event: TopicEvent) => void,
   ) => Systems,
   app: App,
+  /** Only tests change these. */
+  forTests: { updates?: Parameters<typeof updateByItself>[2] } = {},
 ): { server: Server<undefined>; stop: () => Promise<void> } {
   const database = openDatabase(settings.dataFolder);
   const backUp = () => {
@@ -55,6 +59,9 @@ export function start(
   const den = startDen({ ...systems, database }, stopping.signal);
   notifications.start(den, topics, stopping.signal);
   care.start(den, stopping.signal);
+  resumeAppChanges(den);
+  den.operations.interruptRest();
+  updateByItself(den, stopping.signal, forTests.updates);
   const features = [
     appsApi,
     settingsApi,

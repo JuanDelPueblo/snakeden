@@ -10,6 +10,7 @@ import {
   type MachineList,
 } from "../../core/machine-list.ts";
 import type {
+  ConfigAccess,
   Job,
   Report,
   Request,
@@ -17,8 +18,8 @@ import type {
 } from "../../agent/protocol.ts";
 import { hashOf, type KeyPair } from "../../agent/seal.ts";
 import type { Doorman } from "./door.ts";
-import { copiedAdvice } from "./alerts.ts";
-import { copiedProblem, agentDriver } from "./driver.ts";
+import { copiedAdvice, copiedProblem } from "./alerts.ts";
+import { agentDriver } from "./driver.ts";
 import { type Followed, Link } from "./link.ts";
 import type { Pace } from "./pace.ts";
 import type { FindRelease } from "./releases.ts";
@@ -40,6 +41,10 @@ export type CareOptions = {
   findRelease: FindRelease;
   /** Names this run of the machine that the den is on. */
   ownBootId?: string;
+  /** The config repo on GitHub, as "owner/name". */
+  repo?: string;
+  /** What machines need to read it, and to download private images. */
+  access?: ConfigAccess;
   pace: Pace;
   /** In milliseconds. Only tests set another clock. */
   now: () => number;
@@ -52,6 +57,11 @@ const refusals: Record<Refusal, string> = {
   "key-taken":
     "This machine is in SnakeDen under another name. Remove that one first.",
 };
+
+/** Requests that something else can happen next to. */
+const harmless: RequestKind[] = [
+  ...(["report", "test-disk", "check-apps", "seal-secrets"] as const),
+];
 
 /** What a job that another den began is called. Requests without an entry end soon. */
 const jobs: Partial<Record<RequestKind, { title: string; timeoutMs: number }>> =
@@ -92,10 +102,14 @@ export function agentCare(options: CareOptions): {
     const known = kept.get(id);
     if (known) return known.link;
     const { den, signal } = running();
-    const link = new Link(id, name, pace, signal);
+    const link = new Link(id, name, pace, signal, options.access);
     const takeOut = den.addDriver(
-      agentDriver(link, findRelease, pace, (answers) =>
-        machines.setCanSetUpAgain(id, !answers),
+      agentDriver(
+        link,
+        findRelease,
+        pace,
+        { repo: options.repo, ownBootId: options.ownBootId },
+        (answers) => machines.setCanSetUpAgain(id, !answers),
       ),
     );
     kept.set(id, { link, takeOut });
@@ -194,11 +208,19 @@ export function agentCare(options: CareOptions): {
     if (link.isCopied) {
       throw new Problem(`${copiedProblem(link.name)} ${copiedAdvice}`, 409);
     }
-    const isBusy = report.jobs.some(
-      ({ status, kind }) =>
-        status === "running" && kind !== "report" && kind !== "test-disk",
+    const running = report.jobs.filter(
+      ({ status, kind }) => status === "running" && !harmless.includes(kind),
     );
-    if (isBusy) {
+    const app = link.apps?.apps.find((one) =>
+      running.some((job) => job.app === one.id),
+    );
+    if (app) {
+      throw new Problem(
+        `${app.about.name} is still being changed. Try again when that's done.`,
+        409,
+      );
+    }
+    if (running.length > 0) {
       throw new Problem(
         `${link.name} is still busy with another change. Try again when it's done.`,
         409,

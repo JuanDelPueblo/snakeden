@@ -29,7 +29,11 @@ export type Settings = {
     /** The account of the bot. */
     bot: string;
     token: string;
+    /** Can only read the repository. Every machine gets it. */
+    machinesToken?: string;
   };
+  /** A registry with private images. Every machine signs in to it. */
+  registry?: { host: string; user: string; token: string };
 };
 
 type Environment = Record<string, string | undefined>;
@@ -145,7 +149,8 @@ export function readSettings(
           .filter(Boolean),
       };
     }
-    if (["GITHUB_REPO", "GITHUB_BOT", "GITHUB_TOKEN"].some(read)) {
+    const github = ["REPO", "BOT", "TOKEN", "MACHINES_TOKEN"];
+    if (github.some((name) => read(`GITHUB_${name}`))) {
       const repo = need(
         "GITHUB_REPO",
         'Set it to the repository with the config of your apps, like "owner/name".',
@@ -159,6 +164,31 @@ export function readSettings(
         token: need(
           "GITHUB_TOKEN",
           "Create a token on GitHub that can use this repository.",
+        ),
+      };
+      const machinesToken = read("GITHUB_MACHINES_TOKEN");
+      if (machinesToken) {
+        settings.github.machinesToken = machinesToken;
+        if (machinesToken === settings.github.token) {
+          mistakes.push(
+            "GITHUB_MACHINES_TOKEN is the same as GITHUB_TOKEN. Create another one that can only read, because every machine gets it.",
+          );
+        }
+      }
+    }
+    if (["REGISTRY", "REGISTRY_USER", "REGISTRY_TOKEN"].some(read)) {
+      const host = need("REGISTRY", "Set it to a name such as ghcr.io.");
+      if (host !== "" && !/^[\w.-]+(:\d+)?$/.test(host)) {
+        mistakes.push(
+          "REGISTRY isn't the name of a registry. Write it like ghcr.io, without https:// in front.",
+        );
+      }
+      settings.registry = {
+        host,
+        user: need("REGISTRY_USER", "Set it to your user name there."),
+        token: need(
+          "REGISTRY_TOKEN",
+          "Create a token there that can only read packages.",
         ),
       };
     }
@@ -247,6 +277,8 @@ export function secretsOf(settings: Settings): string[] {
     settings.sessionKey,
     settings.ntfy?.token,
     settings.github?.token,
+    settings.github?.machinesToken,
+    settings.registry?.token,
   ].filter((value) => value !== undefined);
 }
 

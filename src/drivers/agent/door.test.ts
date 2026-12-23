@@ -81,7 +81,7 @@ test("a machine joins, connects and shows its state", async () => {
     system: { name: "AlmaLinux 10.3" },
   });
   expect(den.connection("cloud-server")?.name).toBe(
-    "Disks and updates on Cloud server",
+    "Apps and system of Cloud server",
   );
 });
 

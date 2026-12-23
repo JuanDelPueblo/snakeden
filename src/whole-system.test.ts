@@ -1,0 +1,298 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  type Files,
+  machineId,
+  versionOf,
+  wholeSystem,
+  type WholeSystem,
+} from "./whole-system.ts";
+
+/** The fake Docker lets each version write its number into the data, and go no lower than that. */
+const wiki = (version: string, more: Files = {}): Files => ({
+  [`${machineId}/wiki/compose.yaml`]: `services:
+  web:
+    image: wiki:${version}
+    restart: unless-stopped
+    volumes: ["\${APP_DATA}/db:/data"]
+    labels:
+      homepage.name: Wiki
+  clean:
+    image: cleaner:1.0.0
+    profiles: ["job"]
+`,
+  ...more,
+});
+const settings = (text = "") => ({
+  [`${machineId}/wiki/app.toml`]: `${text}
+[[job]]
+name = "Clean up"
+service = "clean"
+schedule = "0 4 * * *"
+`,
+});
+const wikiId = `${machineId}/wiki`;
+
+let system: WholeSystem;
+beforeAll(async () => {
+  system = await wholeSystem({
+    [`${machineId}/machine.toml`]: "",
+    ...wiki("1.0.0", settings()),
+  });
+});
+afterAll(() => system.stop());
+
+const appNow = async () => system.app("wiki")(await system.read());
+const dataOfWiki = () => {
+  const path = join(system.agentFolder, "apps/wiki/db/written-by");
+  return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+};
+
+/** Accepts the version that the page of the app shows. */
+async function update(image: string) {
+  const app = await system.until((state) => {
+    const one = system.app("wiki")(state);
+    return one?.updates?.some(
+      ({ changes, problem }) =>
+        !problem && changes.some(({ to }) => to === image),
+    )
+      ? one
+      : undefined;
+  }, `the proposal of ${image}`);
+  const [next] = app.updates!;
+  return {
+    id: app.id,
+    action: "update",
+    update: { id: next!.id, commit: next!.commit },
+    otherChanges: app.otherChanges?.id,
+  };
+}
+
+test("a machine joins, and the first app is installed from Git", async () => {
+  await system.join();
+  system.startAgent();
+  const app = await system.until(system.app("wiki"), "the app in Git");
+  expect(app).toMatchObject({
+    name: "Wiki",
+    state: "stopped",
+    actions: ["start"],
+    startInstalls: true,
+  });
+  const [source] = (await system.read()).configSources;
+  expect(source).toMatchObject({
+    name: "Config of Home server",
+    commit: { message: "Start" },
+    changes: [{ kind: "add", title: "Wiki on Home server" }],
+  });
+
+  const seen = source!.changes.map(({ id, kind }) => ({ id, kind }));
+  const applied = await system.change("/api/config/apply", {
+    ...{ id: source!.id, commit: source!.commit!.id, seen },
+  });
+  expect(applied).toMatchObject({ status: "succeeded" });
+  const now = await appNow();
+  expect(now).toMatchObject({
+    state: "running",
+    services: [{ name: "web", image: "wiki:1.0.0", state: "running" }],
+    canRemove: true,
+  });
+  const { automations, configSources } = await system.read();
+  expect(configSources[0]!.changes).toEqual([]);
+  expect(automations).toMatchObject([
+    { name: "Clean up in Wiki", schedule: "Every day at 04:00" },
+  ]);
+  expect(automations[0]!.nextRunAt).toBeString();
+}, 30_000);
+
+test("a version that Renovate proposes is merged and installed", async () => {
+  await system.github.propose(1, { files: wiki("2.0.0") });
+  const done = await system.change("/api/apps/action", await update("2.0.0"));
+  expect(done).toMatchObject({ status: "succeeded" });
+  expect(done.title).toBe("Update Wiki to 2.0.0");
+  expect(done.steps.map(({ title }) => title)).toEqual([
+    "Checking the new version",
+    "Accepting the new version",
+    "Waiting until the new version arrives",
+    "Getting the new version from Git",
+    "Checking the new version",
+    "Downloading images",
+    "Stopping the app",
+    "Saving its data",
+    "Installing the new version",
+    "Starting the app",
+    "Waiting until it works",
+  ]);
+  expect(versionOf(await appNow())).toBe("2.0.0");
+  expect(dataOfWiki()).toBe("1\n2\n");
+  await system.until(
+    (state) => !system.app("wiki")(state)?.updates,
+    "the end of the proposal",
+  );
+}, 30_000);
+
+test("the logs of an app reach the browser", async () => {
+  expect(await system.logs(wikiId)).toMatchObject([
+    { service: "web", text: "wiki:2.0.0 says hello" },
+  ]);
+});
+
+test("a version that doesn't work is taken back, on the machine and in Git", async () => {
+  await system.github.propose(2, { files: wiki("3.0.0-crashes") });
+  const failed = await system.change(
+    "/api/apps/action",
+    await update("3.0.0-crashes"),
+  );
+  expect(failed.status).toBe("failed");
+  expect(failed.problem).toContain("ends again and again");
+  expect(failed.problem).toEndWith("Git has the version before again too.");
+  expect(versionOf(await appNow())).toBe("2.0.0");
+  expect((await appNow())?.state).toBe("running");
+  expect(dataOfWiki()).toBe("1\n2\n");
+  const file = `${machineId}/wiki/compose.yaml`;
+  expect(await system.github.file(file)).toBe(wiki("2.0.0")[file]!);
+  expect((await system.github.log())[0]).toBe(
+    "Go back to the last version of Wiki that worked",
+  );
+  // The machine sees that too, so nothing is left to install.
+  await system.post("/api/config/check", { id: `agent:${machineId}` });
+  await system.until(
+    ({ configSources }) => configSources[0]!.changes.length === 0,
+    "the look at Git",
+  );
+}, 30_000);
+
+test("a den that restarts in the middle of an update sees its end", async () => {
+  await system.github.propose(3, { files: wiki("4.0.0") });
+  const request = await update("4.0.0");
+  const goOn = system.holdDocker();
+  const id = await system.begin("/api/apps/action", request);
+  await system.until(
+    ({ operations }) =>
+      operations
+        .find((one) => one.id === id)
+        ?.steps.some(({ title }) => title === "Starting the app"),
+    "the start of the app",
+  );
+  await system.stopDen();
+  await system.startDen();
+  await system.until(
+    ({ operations }) =>
+      operations.some((one) => one.id === id && one.status === "running"),
+    "the change that goes on",
+  );
+  goOn();
+  expect(await system.endOf(id)).toMatchObject({ status: "succeeded" });
+  expect(versionOf(await appNow())).toBe("4.0.0");
+}, 30_000);
+
+test("an agent that is killed in the middle of an update takes it back and says so", async () => {
+  await system.github.propose(4, { files: wiki("5.0.0") });
+  const request = await update("5.0.0");
+  const goOn = system.holdDocker();
+  const id = await system.begin("/api/apps/action", request);
+  await system.until(
+    ({ operations }) =>
+      operations
+        .find((one) => one.id === id)
+        ?.steps.some(({ title }) => title === "Starting the app"),
+    "the start of the app",
+  );
+  await system.killAgent();
+  goOn();
+  system.startAgent();
+  const failed = await system.endOf(id);
+  expect(failed.status).toBe("failed");
+  expect(failed.problem).toContain("This stopped before it was done.");
+  expect(failed.problem).toContain("The version before runs again");
+  expect(versionOf(await appNow())).toBe("4.0.0");
+}, 30_000);
+
+test("an automation runs", async () => {
+  const [automation] = (await system.read()).automations;
+  const done = await system.change("/api/automations/run", {
+    id: automation!.id,
+  });
+  expect(done).toMatchObject({ status: "succeeded" });
+  const [after] = (await system.read()).automations;
+  expect(after).toMatchObject({ running: false, lastRun: { succeeded: true } });
+}, 30_000);
+
+test("somebody goes back to an earlier state, with its data", async () => {
+  const app = await appNow();
+  const earlier = app!.earlier!.find(({ images }) =>
+    images.some(({ image }) => image === "wiki:1.0.0"),
+  );
+  const done = await system.change("/api/apps/undo", {
+    ...{ id: app!.id, earlier: earlier!.id, installed: app!.installed },
+  });
+  expect(done).toMatchObject({ status: "succeeded" });
+  expect(versionOf(await appNow())).toBe("1.0.0");
+  expect(dataOfWiki()).toBe("1\n");
+}, 30_000);
+
+test("an app that updates by itself gets a new version without anybody", async () => {
+  await system.github.push("main", {
+    ...wiki("1.0.0"),
+    ...settings('updates = "auto"'),
+  });
+  await system.post("/api/config/check", { id: `agent:${machineId}` });
+  const source = await system.until(
+    ({ configSources: [one] }) =>
+      one!.changes.some(({ diff }) => diff?.includes("auto")) && one,
+    "the new setting",
+  );
+  const seen = source!.changes.map(({ id, kind }) => ({ id, kind }));
+  await system.change("/api/config/apply", {
+    ...{ id: source!.id, commit: source!.commit!.id, seen },
+  });
+  expect((await appNow())?.updatesItself).toBe(true);
+
+  await system.github.propose(6, {
+    files: wiki("1.1.0"),
+  });
+  const good = await system.until(
+    ({ operations }) =>
+      operations.find((one) => one.automatic && one.status === "succeeded"),
+    "the update by itself",
+  );
+  expect(good.title).toBe("Update Wiki to 1.1.0");
+
+  await system.github.propose(7, { files: wiki("1.2.0-sick") });
+  const bad = await system.until(
+    ({ operations }) =>
+      operations.find((one) => one.automatic && one.status === "failed"),
+    "the update that fails",
+  );
+  expect(bad.problem).toEndWith("Git has the version before again too.");
+  // The bot proposes the same again, and nobody installs it.
+  await system.github.propose(8, { files: wiki("1.2.0-sick") });
+  await system.until(
+    (state) =>
+      system
+        .app("wiki")(state)
+        ?.updates?.some((one) => one.failedBefore),
+    "the proposal that is known already",
+  );
+  await Bun.sleep(300);
+  const { operations } = await system.read();
+  expect(operations.filter(({ automatic }) => automatic)).toHaveLength(2);
+  expect(versionOf(await appNow())).toBe("1.1.0");
+}, 60_000);
+
+test("an app is removed, and its data stays when somebody wants that", async () => {
+  const app = await appNow();
+  const wrong = await system.post("/api/apps/remove", {
+    ...{ id: app!.id, installed: "another", keepData: true },
+  });
+  expect(wrong.status).toBe(409);
+  const done = await system.change("/api/apps/remove", {
+    ...{ id: app!.id, installed: app!.installed, keepData: true },
+  });
+  expect(done).toMatchObject({ status: "succeeded" });
+  expect(await appNow()).toMatchObject({
+    state: "stopped",
+    startInstalls: true,
+  });
+  expect(dataOfWiki()).toBeUndefined();
+}, 30_000);

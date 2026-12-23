@@ -122,7 +122,8 @@ export class MachineApps {
           : "The config repo can't be read. The log of the machine has the details.";
       throw error;
     } finally {
-      this.tellSoon();
+      // Whoever hears that the look is over also knows what it has found.
+      this.tell();
     }
   }
 

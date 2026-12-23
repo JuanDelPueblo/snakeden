@@ -69,6 +69,15 @@ export function updatesDriver(homelab: Homelab, wait: Wait): UpdatesDriver {
       reportUpdates();
     },
 
+    async takeBackUpdate(id) {
+      const proposal = find(id);
+      if (!proposal) return;
+      await wait(500);
+      const { accepted: _, ...update } = proposal.update;
+      proposal.update = { ...update, failedBefore: true };
+      reportUpdates();
+    },
+
     updateNotes: (id) => find(id)?.notes,
 
     async readFiles(files) {

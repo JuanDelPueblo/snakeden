@@ -212,7 +212,9 @@ export class Requests {
         const wait = () =>
           jobs.change(id, { step: "Waiting until other apps are done" });
         await this.turns.take(wait);
-        await carryOut(id, request, this.options).finally(() =>
+        // Some steps are over before the next look.
+        const onStep = () => this.added.resolve();
+        await carryOut(id, request, this.options, onStep).finally(() =>
           this.turns.giveBack(),
         );
         return;
@@ -367,9 +369,10 @@ export class Requests {
       } catch (error) {
         console.error("Couldn't look after the jobs:", error);
       }
-      await (busy
-        ? sleep(this.timing.watchMs, signal)
-        : Promise.race([this.added.promise, stopped]));
+      await Promise.race([
+        ...[this.added.promise, stopped],
+        ...(busy ? [sleep(this.timing.watchMs, signal)] : []),
+      ]);
     }
   }
 
@@ -432,12 +435,16 @@ async function carryOut(
   id: string,
   request: HandledRequest,
   { jobs, machine }: { jobs: JobStore; machine: Machine },
+  onStep?: () => void,
 ): Promise<Farewell | undefined> {
   try {
     const result = await handlerOf(request).run(
       request as never,
       machine,
-      (step) => void jobs.change(id, { step }),
+      (step) => {
+        jobs.change(id, { step });
+        onStep?.();
+      },
       id,
     );
     const note = typeof result === "string" ? result : undefined;

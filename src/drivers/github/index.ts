@@ -70,8 +70,9 @@ const newerVersion = () =>
 
 export function githubDriver(
   options: GithubOptions,
-  /** How long to wait between two tries of the same thing. Only tests change this. */
+  /** How long to wait between two tries of the same thing. Only tests change this and the next one. */
   pause = 2000,
+  readEvery = readInterval,
 ): UpdatesDriver {
   const { repo, bot, api = "https://api.github.com" } = options;
   const client = connect(api, repo, options.token);
@@ -148,8 +149,14 @@ export function githubDriver(
       ? await findObjection(client, pull, botName, committedAt)
       : { problem: "It changes more than versions, so look at it first." };
     const notes = releaseNotes(pull.body);
+    const images = Object.fromEntries(
+      changes.map(({ service, image }) => [service, image]),
+    );
     return {
       notes,
+      images: changes.map(({ service, before, image }) => ({
+        ...{ service, before, image },
+      })),
       update: {
         id: idOf(pull.number),
         commit: pull.head.sha,
@@ -162,9 +169,8 @@ export function githubDriver(
         major: changes.some(({ major }) => major),
         hasNotes: notes !== undefined,
         files,
-        images: Object.fromEntries(
-          changes.map(({ service, image }) => [service, image]),
-        ),
+        images,
+        ...(accepted.hasFailed({ files, images }) && { failedBefore: true }),
         ...objection,
       },
     };
@@ -378,7 +384,7 @@ export function githubDriver(
       if (current().size > 0) reportUpdates();
       let wait = 5000;
       while (!signal.aborted) {
-        let next = readInterval;
+        let next = readEvery;
         isDue = false;
         try {
           await read();
@@ -387,7 +393,7 @@ export function githubDriver(
           reportUpdates();
           wait = 5000;
           if ([...proposals.values()].some(({ update }) => update.waiting)) {
-            next = waitingInterval;
+            next = Math.min(next, waitingInterval);
           }
         } catch (error) {
           if (signal.aborted) return;
@@ -436,6 +442,22 @@ export function githubDriver(
         logError("Couldn't forget a version that has arrived", error);
       }
       reportUpdates();
+    },
+
+    async takeBackUpdate(id, message) {
+      const found = accepted.get(id);
+      if (!found?.images || found.update.settings) return;
+      accepted.rememberFailure(found.update);
+      try {
+        const { update, images } = found;
+        await settings.takeBack(update.files, images, message);
+        accepted.remove(id);
+      } catch (error) {
+        throw requestProblem(error, repo);
+      } finally {
+        reportUpdates();
+        readSoon();
+      }
     },
 
     updateNotes: (id) => current().get(id)?.notes,

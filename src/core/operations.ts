@@ -5,9 +5,24 @@ import { logError } from "./log.ts";
 import type { LiveState } from "./state.ts";
 import type { Operation, TargetKind } from "./types.ts";
 
-export type NewOperation = Pick<Operation, "title" | "action" | "target"> & {
+export type NewOperation = Pick<
+  Operation,
+  "title" | "action" | "target" | "automatic"
+> & {
   /** After this long, the operation tells people that something may be wrong. It still goes on. */
   timeoutMs: number;
+  /** What another den has to know to go on with it, besides what the driver tells it. */
+  context?: Record<string, string>;
+};
+
+/** An operation of an earlier den that may still go on. */
+export type Unfinished = Pick<Operation, "id" | "action" | "target"> & {
+  /** As the driver gave it to `Progress.continues`. */
+  job: string;
+  context: Record<string, string>;
+};
+type Kept = Operation & {
+  continuation?: Pick<Unfinished, "job" | "context">;
 };
 
 type Row = { operation: string };
@@ -19,11 +34,13 @@ const mostSteps = 50;
 
 /** Runs every change that SnakeDen makes, one at a time per target, and remembers them. */
 export class Operations {
-  private readonly running = new Map<string, Operation>();
+  private readonly running = new Map<string, Kept>();
+  /** Those of the den before this one, until somebody goes on with them. */
+  private unfinished: Kept[] = [];
   /** Finished ones, newest first. */
   private recent: Operation[];
   /** Those whose newest state isn't in the database yet. */
-  private readonly unsaved = new Set<Operation>();
+  private readonly unsaved = new Set<Kept>();
   private saveTimer: Timer | undefined;
 
   constructor(
@@ -34,7 +51,8 @@ export class Operations {
   ) {
     const ended = new Map(this.markInterrupted().map((one) => [one.id, one]));
     const newest = this.page({})
-      .operations.slice(0, recentCount)
+      .operations.filter(({ status }) => status !== "running")
+      .slice(0, recentCount)
       .map((one) => ended.get(one.id) ?? one);
     // The end of a change is news, however many newer ones there are.
     this.recent = [...new Set([...newest, ...ended.values()])];
@@ -43,10 +61,10 @@ export class Operations {
 
   /** Returns at once. The operation goes on by itself and never rejects. */
   start(
-    { title, action, target, timeoutMs }: NewOperation,
+    { title, action, target, timeoutMs, automatic, context = {} }: NewOperation,
     run: (progress: Progress) => Promise<void>,
   ): Operation {
-    const lock = `${target.kind} ${target.id}`;
+    const lock = lockOf({ target });
     const other = this.running.get(lock);
     if (other) {
       throw new Problem(
@@ -55,7 +73,7 @@ export class Operations {
       );
     }
 
-    const operation: Operation = {
+    const operation: Kept = {
       // These ids sort by time, which is how the history is ordered.
       id: Bun.randomUUIDv7(),
       action,
@@ -64,12 +82,60 @@ export class Operations {
       status: "running",
       steps: [],
       startedAt: new Date().toISOString(),
+      ...(automatic && { automatic }),
     };
     this.save(operation);
+    this.carryOut(operation, run, timeoutMs, context);
+    return withoutNote(structuredClone(operation));
+  }
+
+  /** What the den before this one couldn't see the end of. */
+  listUnfinished(): Unfinished[] {
+    return this.unfinished.map(({ id, action, target, continuation }) => ({
+      ...{ id, action, target },
+      ...continuation!,
+    }));
+  }
+
+  /** Goes on with one of them, as if this den had started it. */
+  resume(
+    id: string,
+    run: (progress: Progress) => Promise<void>,
+    timeoutMs: number,
+  ): void {
+    const operation = this.unfinished.find((one) => one.id === id);
+    if (!operation) return;
+    this.unfinished = this.unfinished.filter((one) => one !== operation);
+    const context = operation.continuation!.context;
+    this.carryOut(operation, run, timeoutMs, context);
+  }
+
+  /** Ends those that nobody could go on with. */
+  interruptRest(): void {
+    for (const operation of this.unfinished) {
+      this.running.delete(lockOf(operation));
+      this.interrupt(operation);
+      this.recent = [operation, ...this.recent].slice(0, recentCount);
+    }
+    this.unfinished = [];
+    this.publish();
+  }
+
+  private carryOut(
+    operation: Kept,
+    run: (progress: Progress) => Promise<void>,
+    timeoutMs: number,
+    context: Record<string, string>,
+  ): void {
+    const lock = lockOf(operation);
     this.running.set(lock, operation);
     this.publish();
-
     const progress: Progress = {
+      continues: (job) => {
+        if (operation.status !== "running") return;
+        operation.continuation = { job, context };
+        this.save(operation);
+      },
       step: (stepTitle, { restartsDen } = {}) => {
         if (operation.status !== "running") return;
         finishStep(operation, "succeeded");
@@ -88,7 +154,6 @@ export class Operations {
       this.recent = [operation, ...this.recent].slice(0, recentCount);
       this.publish();
     });
-    return structuredClone(operation);
   }
 
   /** Newest first. `before` is the id of the last operation that the reader already has. */
@@ -121,7 +186,7 @@ export class Operations {
         limit: pageSize + 1,
       });
     return {
-      operations: rows.slice(0, pageSize).map(parse),
+      operations: rows.slice(0, pageSize).map(parse).map(withoutNote),
       more: rows.length > pageSize,
     };
   }
@@ -158,6 +223,7 @@ export class Operations {
     }
     clearTimeout(timer);
     operation.finishedAt = new Date().toISOString();
+    delete (operation as Kept).continuation;
     this.save(operation);
   }
 
@@ -169,22 +235,31 @@ export class Operations {
       )
       .all()
       .map(parse);
-    for (const operation of rows) {
-      if (operation.steps.at(-1)?.restartsDen) {
-        // It may say that it takes too long.
-        delete operation.problem;
-        finishStep(operation, "succeeded");
-        operation.status = "succeeded";
-        operation.finishedAt = new Date().toISOString();
-        this.save(operation);
-        continue;
-      }
-      finishStep(operation, "failed");
-      operation.status = "interrupted";
-      operation.problem = `SnakeDen restarted in the middle of this. Check ${operation.target.name} before you try again.`;
-      this.save(operation);
+    this.unfinished = rows.filter(({ continuation }) => continuation);
+    for (const operation of this.unfinished) {
+      // Nobody else may change the same thing until it's known how this ended.
+      this.running.set(lockOf(operation), operation);
     }
-    return rows;
+    const ended = rows.filter(({ continuation }) => !continuation);
+    for (const operation of ended) this.interrupt(operation);
+    return ended;
+  }
+
+  private interrupt(operation: Kept): void {
+    delete operation.continuation;
+    if (operation.steps.at(-1)?.restartsDen) {
+      // It may say that it takes too long.
+      delete operation.problem;
+      finishStep(operation, "succeeded");
+      operation.status = "succeeded";
+      operation.finishedAt = new Date().toISOString();
+      this.save(operation);
+      return;
+    }
+    finishStep(operation, "failed");
+    operation.status = "interrupted";
+    operation.problem = `SnakeDen restarted in the middle of this. Check ${operation.target.name} before you try again.`;
+    this.save(operation);
   }
 
   /**
@@ -220,15 +295,23 @@ export class Operations {
 
   private publish(): void {
     this.state.setOperations(
-      [...this.running.values(), ...this.recent].sort((a, b) =>
-        a.id < b.id ? 1 : -1,
-      ),
+      [...this.running.values(), ...this.recent]
+        .sort((a, b) => (a.id < b.id ? 1 : -1))
+        .map(withoutNote),
     );
   }
 }
 
-function parse(row: Row): Operation {
-  return JSON.parse(row.operation) as Operation;
+function parse(row: Row): Kept {
+  return JSON.parse(row.operation) as Kept;
+}
+
+const lockOf = ({ target }: Pick<Operation, "target">) =>
+  `${target.kind} ${target.id}`;
+
+/** What is only for the next den isn't for browsers. */
+function withoutNote({ continuation: _, ...operation }: Kept): Operation {
+  return operation;
 }
 
 function finishStep(
