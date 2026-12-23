@@ -1,0 +1,34 @@
+# Everything that isn't here has its default: https://www.authelia.com/configuration
+theme: auto
+
+authentication_backend:
+  # The users are in compose.yaml, and their passwords in secrets.env. Authelia can't change them there.
+  password_reset:
+    disable: true
+  password_change:
+    disable: true
+  file:
+    path: /config/users.yml
+
+access_control:
+  default_policy: deny
+  rules:
+    # Rules for single apps go above this one. The first that fits counts.
+    - domain:
+        - "{{domain}}"
+        - "*.{{domain}}"
+      policy: one_factor
+
+session:
+  cookies:
+    - domain: "{{domain}}"
+      authelia_url: "{{url}}"
+
+storage:
+  local:
+    path: /data/db.sqlite3
+
+# Authelia writes a code here before it lets anyone add a second factor. The log of "codes" shows it.
+notifier:
+  filesystem:
+    filename: /data/notification.txt

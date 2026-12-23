@@ -22,6 +22,24 @@ export type Access =
   /** The file does something that these words don't fit. */
   | "by-hand";
 
+export const accessLabels: Record<Access, string> = {
+  everyone: "Everyone",
+  login: "After a login",
+  tailscale: "Only over Tailscale",
+  "by-hand": "Set by hand",
+};
+
+/** What each one means for the person who chooses it. */
+export const accessHints = (login = "Another app"): Record<Access, string> => ({
+  everyone:
+    "Everyone who can reach the address sees the app. Only its own login protects it.",
+  login: `${login} asks for a login first.`,
+  tailscale:
+    "Only devices in your Tailscale network can open it. The address has to lead to the Tailscale address of the machine.",
+  "by-hand":
+    "Its traefik.yaml does something else. Change it there, so that nothing gets lost.",
+});
+
 /** What the other apps of the machine have to do with it. */
 export type AccessContext = {
   /** The name of its folder. */

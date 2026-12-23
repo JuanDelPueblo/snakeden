@@ -1,0 +1,27 @@
+website = "https://pi-hole.net"
+service = "pihole"
+port = 80
+first_step = "Set the address of this machine as the DNS server in your router, so that every device at home asks Pi-hole."
+
+[[question]]
+id = "lan"
+kind = "text"
+format = "ipv4"
+label = "The address of this machine at home"
+default = "{{lan}}"
+hint = "Pi-hole answers only there. The machine has to keep this address."
+
+[[question]]
+id = "upstream"
+kind = "choice"
+label = "Who answers for names on the internet"
+options = [
+  { value = "9.9.9.9;149.112.112.112", label = "Quad9" },
+  { value = "1.1.1.1;1.0.0.1", label = "Cloudflare" },
+  { value = "8.8.8.8;8.8.4.4", label = "Google" },
+]
+
+[[question]]
+id = "web_password"
+kind = "password"
+label = "Your password for Pi-hole"

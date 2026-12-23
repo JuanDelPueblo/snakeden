@@ -20,7 +20,7 @@ export function filesOf(app: App): [file: string, text: string][] {
     [fileOf(app.id), text],
     [
       fileNamed(app.id, "app.toml"),
-      `name = "${app.name}"\nupdates = "${app.updatesItself ? "auto" : "ask"}"\n`,
+      `name = "${app.name}"\nupdates = "${app.updatesItself ? "auto" : "ask"}"\n${provides[app.name] ?? ""}`,
     ],
     ...(link
       ? [
@@ -47,14 +47,25 @@ function traefik(app: App, url: string): string {
   routers:
     ${name}:
       rule: Host(\`${new URL(url).host}\`)
-      service: ${name}
+      service: ${name}${behindLogin.has(app.name) ? "\n      middlewares: [authelia]" : ""}
   services:
     ${name}:
       loadBalancer:
         servers:
           - url: http://${name}
-`;
+${app.name === "Authelia" ? middleware : ""}`;
 }
+
+const provides: Record<string, string> = {
+  "Pi-hole": 'provides = "dns"\n',
+  Authelia: 'provides = "login"\nmiddleware = "authelia"\n',
+};
+const behindLogin = new Set(["Grafana", "Homebox"]);
+const middleware = `  middlewares:
+    authelia:
+      forwardAuth:
+        address: http://authelia:9091/api/authz/forward-auth
+`;
 
 /** Stands for the keys of all machines. Nothing here is ever really encrypted. */
 export const sampleKey = `age1${"q".repeat(58)}`;

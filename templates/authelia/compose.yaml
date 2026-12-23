@@ -1,0 +1,51 @@
+services:
+  authelia:
+    image: authelia/authelia:4.39.28
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      AUTHELIA_SESSION_SECRET: ${SESSION_SECRET}
+      AUTHELIA_STORAGE_ENCRYPTION_KEY: ${STORAGE_KEY}
+    volumes:
+      - ./configuration.yml:/config/configuration.yml:ro
+      - ${APP_DATA}/data:/data
+    configs:
+      - source: users
+        target: /config/users.yml
+    networks: [proxy]
+    labels:
+      homepage.name: Authelia
+      homepage.group: Network
+      homepage.icon: authelia.png
+      homepage.description: One login in front of your other apps
+    healthcheck:
+      test: ["CMD", "/app/healthcheck.sh"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 1m
+      start_interval: 1s
+
+  # Shows the codes in the log of the app, where you can read them without a way into the machine.
+  codes:
+    image: authelia/authelia:4.39.28
+    restart: unless-stopped
+    entrypoint: ["tail", "-n", "0", "-F", "/data/notification.txt"]
+    network_mode: none
+    volumes:
+      - ${APP_DATA}/data:/data:ro
+    healthcheck:
+      disable: true
+
+configs:
+  users:
+    content: |
+      users:
+        "{{user}}":
+          displayname: "{{user}}"
+          email: "{{email}}"
+          password: "${PASSWORD}"
+
+networks:
+  proxy:
+    external: true

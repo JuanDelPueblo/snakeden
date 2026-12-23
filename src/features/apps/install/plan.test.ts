@@ -354,3 +354,70 @@ test("an example fits the question", () => {
     "such as /mnt/tank/music.",
   );
 });
+
+const authelia = {
+  "home/authelia/compose.yaml": `services:
+  authelia:
+    image: authelia/authelia:4.39.28
+    networks: [proxy]
+    labels: { homepage.name: Authelia }
+networks: { proxy: { external: true } }
+`,
+  "home/authelia/app.toml": 'provides = "login"\nmiddleware = "authelia"\n',
+  "home/authelia/traefik.yaml": `http:
+  routers:
+    authelia:
+      rule: Host(\`auth.example.com\`)
+      service: authelia
+  services:
+    authelia: { loadBalancer: { servers: [{ url: "http://authelia:9091" }] } }
+  middlewares:
+    authelia: { forwardAuth: { address: "http://authelia:9091/" } }
+`,
+};
+
+test("a person chooses who can open the new app", () => {
+  const around = surroundings(authelia);
+  expect(siteOf(around).login).toEqual({
+    ...{ name: "Authelia", domain: "example.com" },
+  });
+  const traefikOf = (access: InstallRequest["access"]) => {
+    const { plan, files } = accept({ access }, around);
+    expect(plan.access).toBe(access);
+    return files.get("traefik.yaml");
+  };
+  expect(traefikOf("login")).toContain("middlewares: [authelia]");
+  expect(traefikOf("tailscale")).toContain("- 100.64.0.0/10");
+  expect(traefikOf("everyone")).not.toContain("middlewares");
+  expect(accept({}, around).plan.access).toBe("everyone");
+
+  expect(
+    refuse({ access: "login", address: "music.example.org" }, around),
+  ).toEqual([
+    "access: Authelia can only ask for a login at addresses that end with example.com.",
+  ]);
+  expect(refuse({ access: "login" })).toEqual([
+    "access: No app on Home server can ask for a login. Install Authelia first.",
+  ]);
+});
+
+test("Authelia needs a name in front of the domain", () => {
+  const template = catalog.find(({ id }) => id === "authelia")!;
+  const answers = { user: "sam", email: "a@example.com", password: "long one" };
+  const planned = planInstall(
+    template,
+    request({
+      ...{ template: "authelia", name: "Authelia", address: "example.com" },
+      answers,
+    }),
+    surroundings(),
+  );
+  expect(planned).toEqual({
+    mistakes: [
+      {
+        field: "address",
+        text: "Authelia needs a name in front of your domain, such as authelia.example.com.",
+      },
+    ],
+  });
+});

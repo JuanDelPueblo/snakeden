@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { useParams } from "wouter";
+import { accessOf } from "@/config/access.ts";
 import { Problem } from "@/core/drivers.ts";
 import type { App, Operation } from "@/core/types.ts";
 import { load, send } from "@/web/api.ts";
@@ -28,6 +29,8 @@ import { leaveTo, useLeaveQuestion } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { appPath, appSettingsPath } from "@/web/paths.ts";
 import { findSilent, useAppsOutdated } from "@/web/problems.ts";
+import type { AccessInfo } from "./access.ts";
+import { AccessCard } from "./access-card.tsx";
 import type { Mistake } from "./compose-check.ts";
 import {
   type Draft,
@@ -144,6 +147,7 @@ function useDrafts(appId: string) {
   /** The names of the secrets. Undefined when they can't be changed here. */
   const [secrets, setSecrets] = useState<string[]>();
   const [secretsVersion, setSecretsVersion] = useState<string>();
+  const [access, setAccess] = useState<AccessInfo>();
   /** Until then nobody knows whether what was typed is in Git by now. */
   const [isLoading, setLoading] = useState(true);
   const latest = useRef(drafts);
@@ -154,9 +158,10 @@ function useDrafts(appId: string) {
     setProblem(undefined);
     setLoading(true);
     try {
-      const { files, secrets, secretsVersion } = await load<AppSettings>(
-        `/api/apps/settings?${new URLSearchParams({ id: appId })}`,
-      );
+      const { files, secrets, secretsVersion, access } =
+        await load<AppSettings>(
+          `/api/apps/settings?${new URLSearchParams({ id: appId })}`,
+        );
       const conflicts: Record<string, SettingsFile> = {};
       const next = files.map((file) => {
         const mine = latest.current?.find(({ git }) => git.file === file.file);
@@ -172,6 +177,7 @@ function useDrafts(appId: string) {
       setDrafts(next);
       setSecrets(secrets);
       setSecretsVersion(secretsVersion);
+      setAccess(access);
       setNewer(conflicts);
       return !next.some(isChanged);
     } catch (error) {
@@ -204,7 +210,7 @@ function useDrafts(appId: string) {
     );
   };
   return {
-    ...{ drafts, newer, problem, secrets, secretsVersion },
+    ...{ drafts, newer, problem, secrets, secretsVersion, access },
     ...{ isLoading, reload, change },
   };
 }
@@ -216,6 +222,7 @@ function Editor({
   problem: loadProblem,
   secrets,
   secretsVersion,
+  access,
   isLoading,
   reload,
   change: changeDraft,
@@ -264,6 +271,7 @@ function Editor({
   const fields = useRef(new Map<string, HTMLTextAreaElement>());
   const isBusy = running !== undefined || isSaving || isLoading;
   const above = appPath(app.id);
+  const address = drafts.find(({ git }) => isAddressFile(git));
 
   useLeaveQuestion(isDirty && !isBusy, above, (leave) =>
     confirm({
@@ -292,10 +300,25 @@ function Editor({
     const { exposed, missing, mistakes } = reviewOf(drafts);
     const isWrong = secretProblems(secretDrafts, secrets ?? []).length > 0;
     if (isWrong || missing.length > 0 || mistakes.length > 0) return;
+    const isOpening = access !== undefined && opensToEveryone(drafts, access);
+    const readable = `Anyone with access to Git can read ${exposed.length === 1 ? "it" : "them"}, even after you change ${exposed.length === 1 ? "it" : "them"} later.`;
+    if (isOpening) {
+      return confirm({
+        title: `Open ${app.name} to everyone?`,
+        description: [
+          `Nothing in front of ${app.name} keeps strangers out anymore. Only its own login protects it, if it has one.`,
+          ...(exposed.length > 0
+            ? [`This also saves ${joinNames(exposed)} to Git. ${readable}`]
+            : []),
+        ].join(" "),
+        action: "Open to everyone",
+        run: save,
+      });
+    }
     if (exposed.length === 0) return void save().catch(() => {});
     confirm({
       title: `Save ${joinNames(exposed)} to Git?`,
-      description: `Anyone with access to Git can read ${exposed.length === 1 ? "it" : "them"}, even after you change ${exposed.length === 1 ? "it" : "them"} later.`,
+      description: readable,
       action: "Save changes",
       run: save,
     });
@@ -317,6 +340,9 @@ function Editor({
       <UnfinishedSettings app={app} />
       {loadProblem && <LoadProblem problem={loadProblem} onTryAgain={reload} />}
       <fieldset disabled={isBusy} className="contents">
+        {access && address && (
+          <AccessCard draft={address} info={access} onChange={change} />
+        )}
         {drafts
           .filter(({ git }) => isCompose(git))
           .map((draft) => {
@@ -363,6 +389,20 @@ function Editor({
         onGoToMistake={goToMistake}
       />
     </div>
+  );
+}
+
+const isAddressFile = ({ path }: SettingsFile) =>
+  fileName(path) === "traefik.yaml";
+
+/** Whether strangers get to an app that something in front of it protects now. */
+function opensToEveryone(drafts: Draft[], { context }: AccessInfo): boolean {
+  const draft = drafts.find(({ git }) => isAddressFile(git));
+  const after = draft && textOf(draft);
+  return (
+    after !== undefined &&
+    accessOf(after, context) === "everyone" &&
+    (accessOf(draft!.git.text, context) ?? "everyone") !== "everyone"
   );
 }
 

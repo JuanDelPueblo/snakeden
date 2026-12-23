@@ -9,6 +9,7 @@ import {
 import type { NewOperation } from "../../../core/operations.ts";
 import { catalog } from "./catalog.ts";
 import {
+  finalValue,
   makePassword,
   type PlanAgain,
   resumeInstall,
@@ -189,6 +190,14 @@ test("an install that never reached Git ends with the next den", async () => {
   await expect(
     resumeInstall(unfinished, {} as AppsDriver, git, { step() {} }),
   ).rejects.toThrow("so nothing was installed");
+});
+
+test("only a hash of some passwords is kept", async () => {
+  const about = { name: "PASSWORD", length: 0, value: "correct horse" };
+  expect(await finalValue(about)).toBe("correct horse");
+  const hashed = await finalValue({ ...about, hash: "argon2id" });
+  expect(hashed).toStartWith("$argon2id$");
+  expect(await Bun.password.verify("correct horse", hashed)).toBe(true);
 });
 
 test("made up passwords have the wanted length and are never the same", () => {

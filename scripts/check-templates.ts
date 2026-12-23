@@ -9,7 +9,9 @@ import { asData, asList, readYaml } from "../src/config/data.ts";
 import { describeImages } from "../src/drivers/registry/index.ts";
 import { catalog } from "../src/features/apps/install/catalog.ts";
 import {
+  addressOf,
   fillTemplate,
+  fillTexts,
   passwordName,
   type Template,
 } from "../src/features/apps/install/template.ts";
@@ -23,10 +25,14 @@ const fill = (template: Template) =>
     Object.fromEntries(
       template.questions.map(({ id, kind, options }) => [
         id,
-        kind === "folder" ? `/mnt/tank/${id}` : (options?.[0]?.value ?? "test"),
+        kind === "folder"
+          ? `/mnt/tank/${id}`
+          : id === "lan"
+            ? "192.0.2.10"
+            : (options?.[0]?.value ?? "test"),
       ]),
     ),
-    { url: "https://app.example.com", host: "app.example.com" },
+    addressOf("app.example.com"),
   );
 
 async function findProblems(template: Template): Promise<string[]> {
@@ -35,6 +41,12 @@ async function findProblems(template: Template): Promise<string[]> {
   const folder = mkdtempSync(join(tmpdir(), "template-"));
   try {
     await Bun.write(join(folder, "compose.yaml"), text);
+    for (const [path, own] of fillTexts(
+      template,
+      addressOf("app.example.com"),
+    )) {
+      await Bun.write(join(folder, path), own);
+    }
     const names = [
       ...template.secrets.map(({ name }) => name),
       ...template.questions

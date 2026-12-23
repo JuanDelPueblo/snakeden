@@ -35,12 +35,33 @@ export type Machine = {
   canSetUpAgain?: true;
   /** The battery that keeps it running without power, when it looks after one. */
   ups?: Ups;
+  /** The app on it that answers for the names at home. */
+  dns?: HomeDns;
   /** What the last change of its settings couldn't do, for as long as it's still to do. */
   failedChanges?: {
     /** ISO date */
     at: string;
     changes: { title: string; problem: string }[];
   };
+};
+
+export type HomeDns = {
+  appId: string;
+  /** For example "Pi-hole". */
+  name: string;
+  answers: boolean;
+  /** How many addresses of apps it gets from SnakeDen. */
+  names: number;
+  /** Those that it doesn't know, although it should. */
+  missing: string[];
+  /** Why it can't get them. */
+  problem?: string;
+  /** The machine asks its own app for names, so it couldn't repair it. */
+  asksItself?: true;
+  /** Whether it blocks ads now. Missing when nobody knows. */
+  blocks?: boolean;
+  /** ISO date, when it blocks again by itself. */
+  pausedUntil?: string;
 };
 
 export type Ups = {

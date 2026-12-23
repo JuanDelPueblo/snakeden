@@ -33,6 +33,41 @@ test("the form proposes what is still free, and follows the name", () => {
   });
 });
 
+test("a login is proposed wherever it works", () => {
+  const login = { name: "Authelia", domain: "example.com" };
+  const accessFor = (
+    more: Partial<CatalogEntry> = {},
+    typed: { address?: string } = {},
+    around: InstallSite = { ...site, login },
+  ) =>
+    fillIn(
+      { ...typed, answers: {} },
+      { template: { ...template, ...more } },
+      around,
+      den,
+    ).access;
+  expect(accessFor()).toBe("login");
+  expect(accessFor({ loginHint: "Phones can't." })).toBe("everyone");
+  expect(accessFor({ isLogin: true })).toBe("everyone");
+  expect(accessFor({}, { address: "notes.example.org" })).toBe("everyone");
+  expect(accessFor({}, {}, site)).toBe("everyone");
+});
+
+test("the address of the machine stands in for its placeholder", () => {
+  const questions = [
+    { id: "at", kind: "text", label: "At", default: "{{lan}}" } as const,
+  ];
+  const at = (around: InstallSite) =>
+    fillIn(
+      { answers: {} },
+      { template: { ...template, questions } },
+      around,
+      den,
+    ).answers.at;
+  expect(at({ ...site, lan: "192.0.2.10" })).toBe("192.0.2.10");
+  expect(at(site)).toBe("");
+});
+
 test("the address of the den stands in when no app has one", () => {
   const { domain: _, ...without } = site;
   const fields = fillIn({ answers: {} }, { template }, without, den);
@@ -53,7 +88,7 @@ test("a pasted file proposes its own address and the service to open", () => {
   expect(requestOf("home", { own }, fields, pasted)).toEqual({
     ...{ machine: "home", name: "Web", address: "web.example.com" },
     ...{ opens: { service: "web", port: 3000 }, answers: {} },
-    ...{ updatesItself: false, ...pasted },
+    ...{ updatesItself: false, access: "everyone", ...pasted },
   });
   const hidden = fillIn({ service: "", answers: {} }, { own }, site, den);
   expect(requestOf("home", { own }, hidden, pasted)).not.toHaveProperty(

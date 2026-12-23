@@ -42,6 +42,7 @@ import {
 } from "@/web/problems.ts";
 import { thrownOut } from "./changes.ts";
 import { DisksCard } from "./disks-card.tsx";
+import { DnsCard } from "./dns-card.tsx";
 import { KeyNote } from "./key-note.tsx";
 import { RemoveCard } from "./remove-card.tsx";
 import { MachineSummary, offlineProblem } from "./summary.tsx";
@@ -165,6 +166,9 @@ export default function MachineScreen() {
             </div>
             <div className="flex min-w-0 flex-col gap-4">
               <InUse machine={machine} isRestarting={isRestarting} />
+              {machine.dns && (
+                <DnsCard machine={machine} dns={machine.dns} seen={seen} />
+              )}
               {machine.ups && <UpsCard ups={machine.ups} seen={seen} />}
               <Apps apps={apps?.filter(isHere)} isOffline={isOffline} />
               <RecentChanges kind="machine" id={id} />

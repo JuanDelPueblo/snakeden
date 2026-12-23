@@ -25,13 +25,15 @@ beforeEach(async () => {
 });
 afterEach(() => stop.abort());
 
-async function read(id: string): Promise<SettingsFile[]> {
+const read = async (id: string) => (await readAll(id)).files;
+
+async function readAll(id: string): Promise<AppSettings> {
   const request = new Request(`http://den?id=${id}`);
   const answer = await settingsApi(den)["/api/apps/settings"]!.GET!(
     request,
     undefined as never,
   );
-  return ((await answer.json()) as { files: SettingsFile[] }).files;
+  return (await answer.json()) as AppSettings;
 }
 
 /** Resolves to the finished change, or to why it was refused. */

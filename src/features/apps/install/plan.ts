@@ -28,6 +28,13 @@ import { readImage } from "../../../config/image.ts";
 import { identify } from "../../../config/identity.ts";
 import { portText } from "../../../config/ports.ts";
 import { readSopsRules, recipientsFor } from "../../../config/sops.ts";
+import {
+  accessOf,
+  canAskForLogin,
+  withAccess,
+} from "../../../config/access.ts";
+import { readAppSettings } from "../../../config/app-settings.ts";
+import { accessContext, loginOf } from "../../../config/services.ts";
 import { exposeOwn } from "./expose.ts";
 import {
   type AnswerMistake,
@@ -39,8 +46,10 @@ import {
 } from "./shared.ts";
 import { holds, isWeak, seemsToHavePassword } from "./own-secrets.ts";
 import {
+  addressOf,
   checkAnswers,
   fillTemplate,
+  fillTexts,
   isFolderInstead,
   passwordName,
   type Secret,
@@ -100,6 +109,8 @@ export function siteOf({
   const { machines } = readRepo(repo);
   const own = machines.find(({ id }) => id === machine.id);
   const hosts = hostsOf(machines.flatMap(({ apps }) => apps));
+  const login = own && loginOf(own.apps);
+  const address = own?.machine.network?.address;
   const ownHosts = own ? hostsOf(own.apps) : [];
   const domain = mostCommon(
     (ownHosts.length > 0 ? ownHosts : hosts).flatMap((host) => {
@@ -123,6 +134,10 @@ export function siteOf({
     hosts,
     ...(domain && { domain }),
     pools: [...new Set([...pools, ...(own?.machine.pools ?? [])])],
+    ...(login?.domain && {
+      login: { name: login.name, domain: login.domain },
+    }),
+    ...(address && { lan: address.split("/")[0]! }),
   };
 }
 
@@ -175,6 +190,16 @@ export function planInstall(
   } else if (opens && site.hosts.includes(host)) {
     wrong("address", "Another app already has this address.");
   }
+  const address = addressOf(host);
+  const isBelowDomain =
+    address.domain.includes(".") ||
+    !JSON.stringify(template).includes("{{domain}}");
+  if (opens && isHost(host) && !isBelowDomain) {
+    wrong(
+      "address",
+      `${template.name} needs a name in front of your domain, such as ${id || "login"}.${host}.`,
+    );
+  }
   mistakes.push(...checkAnswers(template, request.answers, site.pools));
   const isKnown = readCompose(template.compose);
   const services =
@@ -191,11 +216,11 @@ export function planInstall(
 
   const { machines } = readRepo(repo);
   const neighbours = machines.find((one) => one.id === machine.id)!;
-  const url = opens && `https://${host}`;
+  const url = opens && address.url;
   let compose = fillTemplate(
     template,
     request.answers,
-    isOwn ? undefined : { url: url ?? "", host },
+    isOwn ? undefined : address,
   );
   const changes = [...(own.changes ?? [])];
   let isInHostNetwork = false;
@@ -220,8 +245,10 @@ export function planInstall(
   }
   const isOpened = opens !== undefined && !isInHostNetwork;
   let service = opens?.service ?? "";
+  let renamedFrom: string | undefined;
   if (isOpened && isNameTaken(neighbours.apps, service)) {
     const before = service;
+    renamedFrom = before;
     service = services.includes(id) ? `${id}-web` : id;
     compose = renameService(compose, before, service);
     if (isOwn) {
@@ -232,9 +259,41 @@ export function planInstall(
     }
   }
 
-  const { traefik, warning } = isOpened
+  const made: ReturnType<typeof addressFile> | undefined = isOpened
     ? addressFile(neighbours, { id, host, service, port: opens.port })
-    : {};
+    : undefined;
+  const { warning } = made ?? {};
+  let { traefik } = made ?? {};
+  if (traefik && template.middlewares) {
+    const own = template.middlewares.replace(/^http:\n/, "");
+    traefik += own.replaceAll(`//${renamedFrom}:`, `//${service}:`);
+  }
+  const { provides } = readAppSettings(template.settings, () => {});
+  const isLogin = provides?.kind === "login";
+  const access =
+    isLogin || !isOpened ? undefined : (request.access ?? "everyone");
+  if (traefik && access) {
+    const context = accessContext(neighbours.apps, id);
+    if (access === "login" && !canAskForLogin(traefik, context)) {
+      const { login } = site;
+      wrong(
+        "access",
+        login
+          ? `${login.name} can only ask for a login at addresses that end with ${login.domain}.`
+          : `No app on ${machine.name} can ask for a login. Install Authelia first.`,
+      );
+      return { mistakes };
+    }
+    const written = withAccess(traefik, access, context);
+    if (written === undefined || accessOf(written, context) !== access) {
+      wrong(
+        "access",
+        "This can't be set here. Choose Everyone, and change traefik.yaml in the settings of the app later.",
+      );
+      return { mistakes };
+    }
+    traefik = written;
+  }
   const hostPorts = isInHostNetwork && opens ? [`${opens.port}/tcp`] : [];
   const { shown, listed } = portsIn(compose);
   const ports = [...new Set([...shown, ...hostPorts])];
@@ -251,6 +310,7 @@ export function planInstall(
     [composeFile, compose],
     [settingsFile, `${settings.join("\n")}\n${template.settings}`],
     ...(traefik ? [[traefikFile, traefik] as const] : []),
+    ...fillTexts(template, address),
     ...Object.entries(template.files).flatMap(([path, id]) => {
       const question = template.questions.find((one) => one.id === id)!;
       return isFolderInstead(question, request.answers)
@@ -268,6 +328,7 @@ export function planInstall(
       .map((question) => ({
         ...{ name: passwordName(question.id), length: 0 },
         value: request.answers[question.id]!,
+        ...(question.hash && { hash: question.hash }),
       })),
   ];
   for (const { name: secret, value } of secrets) {
@@ -305,6 +366,7 @@ export function planInstall(
   const known = {
     ...{ appId: `${machine.id}/${id}`, name },
     ...(url && isOpened && { url }),
+    ...(access && { access }),
     ...{ folders, ports, updatesItself, changes },
     secrets: secrets.map((one) => one.name),
     warnings: [
@@ -454,8 +516,12 @@ function addressFile(
     },
   });
   // Something like a login in front of all apps would be missed.
+  const ofLogin = loginOf(apps)?.middleware;
   const middlewares = routers.map(({ middlewares: list }) =>
-    asList(list).map(String),
+    asList(list)
+      .map(String)
+      // Who can open the app is a question of its own.
+      .filter((one) => one.replace(/@file$/, "") !== ofLogin),
   );
   const shared =
     middlewares.length > 1
