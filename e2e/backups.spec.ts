@@ -62,7 +62,7 @@ test("an app gets its data back from a backup, after a question", async ({
   await incomplete.getByRole("button", { name: "Restore" }).click();
   const question = page.getByRole("alertdialog", { name: `Restore ${name}` });
   await expect(question).toContainText("Also go back to its version from then");
-  await expect(question).toContainText("What it has saved since is gone");
+  await expect(question).toContainText("Everything saved since then is gone");
   await question.getByRole("button", { name: "Restore app" }).click();
   await expect(
     page.getByRole("button", { name: "Restore anyway" }),
@@ -221,4 +221,40 @@ test("without any backups, the page says so and offers them", async ({
   await page.getByText("USB disk", { exact: true }).click();
   await expect(page.getByText("Plug the disk into Attic")).toBeVisible();
   await expect(page.getByText("exFAT, ext4 and XFS work")).toBeVisible();
+});
+
+test("the way back from the backups of an app leads to where somebody came from", async ({
+  page,
+}) => {
+  const path = "/apps/home-server/jellyfin";
+  const copies = title(page, "Backups of Jellyfin");
+  const back = (name: string) =>
+    page.getByRole("main").getByRole("link", { name, exact: true }).first();
+  await logIn(page, path);
+  await page.getByRole("link", { name: "Restore data" }).click();
+  await expect(copies).toBeFocused();
+  // Through a backup and a reload, it's still known.
+  await page
+    .getByRole("list", { name: "Backups of Jellyfin" })
+    .getByRole("link")
+    .first()
+    .click();
+  await page.reload();
+  await back("Backups of Jellyfin").click();
+  await expect(copies).toBeVisible();
+  await back("Jellyfin").click();
+  await expect(page).toHaveURL(new RegExp(`${path}$`));
+
+  await page.goto("/storage/backups");
+  await page.getByRole("link", { name: "Jellyfin" }).click();
+  await expect(copies).toBeVisible();
+  await page.reload();
+  await back("Backups").click();
+  await expect(title(page, "Backups")).toBeVisible();
+
+  // An address for an app that is gone leads to the list.
+  await page.goto(
+    "/storage/backups/restore?machine=home-server&item=app:gone&from=app",
+  );
+  await expect(back("Backups")).toBeVisible();
 });
