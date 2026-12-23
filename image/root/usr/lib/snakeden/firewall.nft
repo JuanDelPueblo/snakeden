@@ -32,4 +32,10 @@ table inet snakeden {
     ct status dnat jump allowed
     ct status dnat drop
   }
+  # Tailscale gives everything that it passes on the address of this machine. That is for the way into other
+  # networks. An app must see who visits it, or one that is only for Tailscale would let nobody in.
+  chain postrouting {
+    type filter hook postrouting priority srcnat - 10; policy accept;
+    iifname "tailscale0" ct status dnat meta mark set meta mark & 0xff00ffff
+  }
 }

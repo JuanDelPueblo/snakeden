@@ -102,6 +102,17 @@ What belongs to one machine arrives with the installation: who may log in, the n
 
 There is no password. You log in as `root` with an SSH key.
 
+Name the disk as `/dev/disk/by-id` has it. A name such as `/dev/sda` can mean another disk after the next start. This lists the disks with their serial numbers, and then the names, which contain these numbers:
+
+```bash
+lsblk --nodeps -o NAME,SIZE,MODEL,SERIAL
+ls -l /dev/disk/by-id
+```
+
+If the machine has a system that works now, such as TrueNAS, and room for one more disk, install on another disk and unplug the old one. It's the best way back: plug it in again, and everything is as before.
+
+After the installation, the old system can still start instead, because the mainboard remembers it as the first choice (UEFI). Choose the disk with SnakeDen in the boot menu of the mainboard, and put it first in the settings.
+
 These commands need a published image. There is none yet, see [Keys](#keys). To try the system before that, [build it](#how-it-is-built) and use the name of your own image.
 
 ### From a USB stick
@@ -115,11 +126,11 @@ sudo image/install/build-iso.sh ghcr.io/juandelpueblo/snakeden-os:stable ghcr.io
 
 Start the machine from the stick. It lists the disks and what is on them, and asks for the disk, the name of the machine, and your name on GitHub or a web address with your public keys. Whoever has one of these keys may then log in. If there is something on the disk, it asks you to confirm.
 
-To install without a screen, copy `image/install/answers.txt` to a second stick whose file system has the label `ANSWERS`, and fill in the disk, the name and the key first. The machine installs itself and switches itself off.
+To install without a screen, copy `image/install/answers.txt` to a second stick whose file system has the label `ANSWERS`, and fill in the disk, the name and the key first. The machine installs itself and switches itself off. Then take both sticks out. If they stay in, the machine starts from them again. It then says that SnakeDen is on the disk already and changes nothing, unless the file says `data=keep`.
 
 ### On a disk, from another Linux
 
-This also works from the rescue system that many providers have.
+This also works from the rescue system that many providers have, when it has enough memory for the image. For one with less, see [In place of a running Linux](#in-place-of-a-running-linux).
 
 ```bash
 sudo podman run --rm --privileged --pid=host --security-opt label=type:unconfined_t \
@@ -128,11 +139,11 @@ sudo podman run --rm --privileged --pid=host --security-opt label=type:unconfine
   /usr/libexec/snakeden/install --disk /dev/disk/by-id/DISK --key /key.pub --name server
 ```
 
-It refuses a disk that isn't empty. Add `--erase` to lose what is on it.
+It refuses a disk that isn't empty. Add `--erase` to lose what is on it. It always refuses a disk that is in use, and one that belongs to a RAID, to LVM or to an encrypted disk that is open, because other disks may depend on that. `--pid=host` lets it see what the machine has mounted.
 
 ### In place of a running Linux
 
-This is for a rented machine without a screen or a stick. It replaces the system that runs, and everything on its disk is lost. It was tested on Debian 13 only. It needs systemd 254 or newer, 1.4 GB of free memory, and a key that may log in as `root`.
+This is for a rented machine without a screen or a stick. It replaces the system that runs, and everything on its disk is lost. It was tested on Debian 13 only. It needs systemd 254 or newer, 1.4 GB of free memory, and a key that may log in as `root`. At many providers, only a user such as `debian` may log in. Then add your public key to `/root/.ssh/authorized_keys` first, on a line of its own. Lines there that begin with a command (`command="..."`) aren't taken over.
 
 ```bash
 apt install podman
@@ -143,7 +154,25 @@ podman run --rm --privileged --pid=host --network=host \
 
 A system can't erase the disk that it runs from. So this makes a small system in memory out of the image, and the machine goes on in it without a restart. That small system downloads the image, installs it and restarts. The keys that may log in as `root` stay the same. An address that doesn't come from DHCP is taken over, IPv4 only.
 
-If the installation fails, the small system still answers over SSH. `journalctl -u snakeden-replace` has the reason. After a restart in that state, the machine may not start any more, so make sure first that the provider has a rescue system.
+In a rescue system, add `--rescue`. Without it, the program refuses a disk that the running system isn't on.
+
+A rescue system keeps everything in memory, and the image takes more than 4 GB there. Let podman use the disk that gets erased anyway. This deletes everything on `/dev/vda`:
+
+```bash
+lsblk # nothing of the disk may be mounted
+wipefs --all /dev/vda
+mkfs.ext4 -F /dev/vda
+mkdir -p /var/lib/containers && mount /dev/vda /var/lib/containers
+podman run --rm --privileged --pid=host --network=host \
+  ghcr.io/juandelpueblo/snakeden-os:stable \
+  /usr/libexec/snakeden/replace-linux --disk /dev/vda --name server --rescue
+```
+
+There is no old system then that could come back. Tell the provider's panel to start from the disk again before the machine restarts.
+
+Before anything changes, it checks the key, the name, the disk, the network card and whether the image can be fetched. It doesn't work with a RAID, LVM, an encrypted disk, or a network over a bond, a bridge or a VLAN. If the small system can't fetch the image, it restarts, and the old system is back.
+
+If the installation itself fails, the small system still answers over SSH. `journalctl -u snakeden-replace` has the reason. After a restart in that state, the machine may not start any more, so make sure first that the provider has a rescue system.
 
 ### Installing again
 
@@ -153,7 +182,7 @@ To repair a system or to start over without losing apps, install again on the sa
 /usr/libexec/snakeden/install --disk /dev/disk/by-id/DISK --keep
 ```
 
-It replaces the system and leaves `/var/lib/snakeden` as it is, with the data of the apps and their snapshots. It also takes over what makes the machine itself: its name, its keys for SSH and Tailscale, who may log in, its network settings and `/etc/snakeden`. Pools open by themselves at the next start.
+It replaces the system and leaves `/var/lib/snakeden` as it is, with the data of the apps and their snapshots. It also takes over what makes the machine itself: its name, its keys for SSH and Tailscale, who may log in, its network settings, `/etc/snakeden` and the list of its pools. If the machine has gone back to an older version, the settings are those of that version. A key that you name is added to the keys from before. Pools open by themselves at the next start.
 
 Everything else on the system disk is gone, such as Docker's images and containers, the definitions of virtual machines and users for shares. The agent makes them again from the config repo.
 
@@ -185,7 +214,7 @@ To go to a certain version, run `bootc switch ghcr.io/juandelpueblo/snakeden-os@
 
 ### An update that doesn't work
 
-greenboot checks the first start of a new version: ZFS loads, SSH, the firewall and Docker each run, and every pool that was there before is there again. If that fails three times, or if the version can't start at all, the machine goes back to the version before by itself. `status.rollback` then names the broken version, and nothing is staged. The journal has the reason, unless the version couldn't start.
+greenboot checks the first start of a new version: ZFS loads, SSH, the firewall and Docker each run, and every pool that was there before is there again. A pool whose first dataset isn't mounted by choice (`canmount=off` or another `mountpoint`) only has to be open. If that fails three times, or if the version can't start at all, the machine goes back to the version before by itself. `status.rollback` then names the broken version, and nothing is staged. The journal has the reason, unless the version couldn't start.
 
 A version that hangs before the check is restarted after 20 minutes, which counts as a failed start.
 
@@ -277,16 +306,17 @@ Folders that TrueNAS shares with Windows or uses for apps have NFSv4 access list
 
 In the test, a user whom a list allowed to read a file was refused. A user whom a list denied could read the file, because its mode allowed it. `chmod` on such files fails with "Operation not permitted".
 
-Before a pool moves, look for shares whose access lists deny somebody something. After the move, throw the lists away and give each share plain owners and permissions:
+Before a pool moves, look for shares whose access lists deny somebody something. After the move, make a snapshot, throw the lists away and give each share plain owners and permissions:
 
 ```bash
+zfs snapshot -r tank/media@before-permissions
 zfs set acltype=posix aclmode=discard aclinherit=discard tank/media
 chown -R 1000:1000 /mnt/tank/media
 find /mnt/tank/media -type d -exec chmod 750 {} +
 find /mnt/tank/media -type f -exec chmod 640 {} +
 ```
 
-There is no way back to the lists from that, except to a snapshot from before.
+Only the snapshot has the lists after that. To get them back, run `zfs rollback tank/media@before-permissions`. It also undoes every change to the files since then.
 
 ### Encrypted datasets
 
@@ -323,6 +353,10 @@ ZFS is not part of Linux, so its module has to be built for each kernel. That ha
 ### Every night
 
 The workflow runs every night. It takes the newest image of AlmaLinux, builds the system, and runs all proofs below in virtual machines. Only when all of them have passed, `image/publish.sh` signs the image and pushes it to `ghcr.io/juandelpueblo/snakeden-os`, once with the date as its tag, such as `20261223` or `20261223.1` for a second one on that day, and once as `stable`, which the machines follow. Old ones are never deleted. When neither a package nor `image/` has changed since the last one, nothing is published. The program in the image names the newest version of the den, which `snakeden setup` installs, so there must be a published one. When a run fails, GitHub sends a mail to the person who last changed the schedule. Somebody has to react within days, because until then no machine gets security fixes.
+
+The proofs go from one version to the next. On `main`, both are built from the same files, on the two newest images of the same release of AlmaLinux. The job `update` also goes from the published version to the new one, as real machines do.
+
+On other branches and for a build by hand, the images of AlmaLinux are pinned in `image/Containerfile`, `image/install/Containerfile` and the workflow. An old one can't be built any more once AlmaLinux has a new minor release, because the packages come from the newest. `renovate.json` lets [Renovate](https://github.com/apps/renovate) open a pull request with newer ones every week, once the owner has installed it for this repository.
 
 The image has these labels:
 
@@ -429,21 +463,22 @@ Measured in virtual machines with four processors and 6 GB of memory on GitHub's
 
 ## What was tested, and what wasn't
 
-`.github/workflows/image.yml` builds two versions of the image from two base images a week apart and runs one job for each part. Each job has real virtual machines, with KVM. The scripts are `image/test/prove-*.sh`. All of it takes about 40 minutes. By hand, start the workflow on any branch. It then publishes nothing.
+`.github/workflows/image.yml` builds two versions of the image from two images of AlmaLinux and runs one job for each part. Each job has real virtual machines, with KVM. The scripts are `image/test/prove-*.sh`. All of it takes about 40 minutes. By hand, start the workflow on any branch. It then publishes nothing.
 
-| Job            | What it proves                                                                                                                                                                                                            |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `life`         | The layout of the disk, memory, firewall, app and pool, an app from the snapshot of its data, update, going back by hand, installing again with the data kept, a new system disk, a missing pool, a processor without AVX |
-| `broken`       | Going back by itself, from an update without ZFS, one without SSH, one that can't start and one that hangs. What the agent says about such a version                                                                      |
-| `vms`          | A virtual machine from the clone of a zvol, on a bridge, next to an app and shares, over a restart of the machine, with Docker's rules active for bridges                                                                 |
-| `shares`       | One folder that an app, SMB and NFS read and write, a wrong password, guests and SMB 1 refused, over a restart and an installation                                                                                        |
-| `machine`      | What the agent makes of `machine.toml`: users, shares, exports, snapshots, network, virtual machines, an encrypted dataset, a missing pool and a UPS                                                                      |
-| `new-vm`       | A new virtual machine from the image of Debian, as the app adds it: its user, address and console, a larger disk, an earlier state, and removing it                                                                       |
-| `truenas-pool` | A pool from an installed TrueNAS 25.10.10, with an encrypted dataset and access lists                                                                                                                                     |
-| `secureboot`   | Refused and enrolled keys, driven through the screen of MokManager                                                                                                                                                        |
-| `signed`       | Updates without a signature and with the wrong one are refused, and one with the right one is taken. The script that publishes, against a registry in the test                                                            |
-| `iso`          | Installation from the ISO, by answering the questions on the screen and with a second stick, and installing again with the data kept, with UEFI and BIOS                                                                  |
-| `replace`      | A running Debian replaced, with UEFI and an address from DHCP, and with BIOS and a fixed address                                                                                                                          |
+| Job            | What it proves                                                                                                                                                                                                                                                                                     |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `life`         | The layout of the disk, memory, firewall, app and pool, an app from the snapshot of its data, update, going back by hand, installing again with the data kept, a new system disk, a missing pool, one whose first dataset has no folder, disks that the installer refuses, a processor without AVX |
+| `update`       | From the published version to the new one and back, with an app and its pool. It says "not tested" as long as nothing is published                                                                                                                                                                 |
+| `broken`       | Going back by itself, from an update without ZFS, one without SSH, one that can't start and one that hangs. What the agent says about such a version                                                                                                                                               |
+| `vms`          | A virtual machine from the clone of a zvol, on a bridge, next to an app and shares, over a restart of the machine, with Docker's rules active for bridges                                                                                                                                          |
+| `shares`       | One folder that an app, SMB and NFS read and write, a wrong password, guests and SMB 1 refused, over a restart and an installation                                                                                                                                                                 |
+| `machine`      | What the agent makes of `machine.toml`: users, shares, exports, snapshots, network, virtual machines, an encrypted dataset, a missing pool and a UPS                                                                                                                                               |
+| `new-vm`       | A new virtual machine from the image of Debian, as the app adds it: its user, address and console, a larger disk, an earlier state, and removing it                                                                                                                                                |
+| `truenas-pool` | A pool from an installed TrueNAS 25.10.10, with an encrypted dataset and access lists                                                                                                                                                                                                              |
+| `secureboot`   | Refused and enrolled keys, driven through the screen of MokManager                                                                                                                                                                                                                                 |
+| `signed`       | Updates without a signature and with the wrong one are refused, and one with the right one is taken. The script that publishes, against a registry in the test                                                                                                                                     |
+| `iso`          | Installation from the ISO, by answering the questions on the screen and with a second stick, installing again with the data kept, and sticks that nobody took out, with UEFI and BIOS                                                                                                              |
+| `replace`      | A running Debian replaced, with UEFI and an address from DHCP, and with BIOS and a fixed address. What it refuses before anything changes                                                                                                                                                          |
 
 Not tested:
 

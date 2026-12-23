@@ -1,0 +1,4 @@
+#!/bin/bash
+# is-mountable POOL: whether the first dataset of an open pool belongs at /mnt/POOL.
+# Some people keep their files only in the datasets below it.
+[ "$(zfs get -H -o value canmount "$1")" = on ] && [ "$(zfs get -H -o value mountpoint "$1")" = "/mnt/$1" ]
