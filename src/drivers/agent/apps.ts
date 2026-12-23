@@ -389,8 +389,15 @@ function automationsOf(
   { nextRuns }: AppsState,
   jobs: Job[],
 ): Automation[] {
-  if (!deployed) return [];
-  return about.jobs.map((job) => {
+  const { building } = app;
+  const known = deployed ? about.jobs : [];
+  // The version that is installed may not have the build yet, or there is none.
+  const isNew =
+    building && !known.some(({ service }) => service === building.service);
+  const all: ReportedApp["about"]["jobs"] = isNew
+    ? [...known, building]
+    : known;
+  return all.map((job) => {
     const { name, service, schedule, source, builds, isOff } = job;
     const isOwn = (one: { app?: string; job?: string }) =>
       one.app === id && one.job === service;
@@ -404,20 +411,22 @@ function automationsOf(
       ...{ name: `${name} in ${about.name}`, shortName: name },
       ...{ appId: appIdOf(place, { id }), canStop: true, hasLog: true },
       ...(source && { waitsFor: source }),
-      ...(builds && {
+      ...((builds || building?.service === service) && {
         builds: {
           ...(newest && { newest }),
-          ...(isRecipe(builds) && { folder: builds.folder }),
+          ...(builds && isRecipe(builds) && { folder: builds.folder }),
         },
       }),
       ...(since && { since }),
       ...(isOff && { isOff }),
       // Nobody looks there while it's off.
       ...(problem && !isOff && { problem }),
-      running: jobs.some(
-        (one) =>
-          one.status === "running" && one.kind === "run-job" && isOwn(one),
-      ),
+      running:
+        building?.service === service ||
+        jobs.some(
+          (one) =>
+            one.status === "running" && one.kind === "run-job" && isOwn(one),
+        ),
       ...(schedule && { schedule: describeSchedule(schedule) }),
       ...(nextRunAt && { nextRunAt }),
       ...(last && {

@@ -231,6 +231,8 @@ export type App = {
   updates?: AppUpdate[];
   /** Why nobody knows whether there are others, in words for people. */
   versionsProblem?: string;
+  /** Why Git still names another version than the one that runs, in words for people. */
+  unsavedVersion?: string;
   /** Only next to `updates`: what else Git has for this app. Every update installs it too. */
   otherChanges?: OtherChanges;
   /**

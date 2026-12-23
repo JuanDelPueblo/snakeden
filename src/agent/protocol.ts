@@ -732,6 +732,11 @@ const appReport = object({
       100,
     ),
   ),
+  /**
+   * The automation that builds an image for the change of the app that goes on now. `about` may not have it,
+   * because the change can be the one that brings it.
+   */
+  building: optional(object({ service, name: text(300) })),
   /** Images that run in the place of those that Git names. The den writes them there. */
   renewed: optional(
     list(object({ service, before: sentences, image: sentences })),

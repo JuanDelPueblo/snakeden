@@ -334,6 +334,26 @@ test("an image from a folder of the app is a version like any other", () => {
   expect(told.automations![0]!.waitsFor).toBeUndefined();
 });
 
+test("a build runs while a change of its app waits for the image, also before the app is there", async () => {
+  const now = (more: Partial<ReportedApp>) =>
+    describe(fromFolder(more)).automations!.map(({ id, running, canStop }) => ({
+      ...{ id, running, canStop },
+    }));
+  const build = { id: "home/wiki/build", canStop: true };
+  const building = { service: "build", name: "Build Wiki" };
+  expect(now({})).toMatchObject([{ ...build, running: false }]);
+  expect(now({ building })).toMatchObject([{ ...build, running: true }]);
+  const missing = { state: "missing" as const, deployed: undefined };
+  expect(now(missing)).toEqual([]);
+  expect(now({ ...missing, building })).toMatchObject([
+    { ...build, running: true },
+  ]);
+  // The version before may come from a registry.
+  const { about } = app();
+  expect(now({ about })).toEqual([]);
+  expect(now({ about, building })).toMatchObject([{ ...build, running: true }]);
+});
+
 test("only images that a machine can have built end up in Git", () => {
   const image = "local/wiki:20261227.1";
   const right = { service: "web", before: "local/wiki:0", image };

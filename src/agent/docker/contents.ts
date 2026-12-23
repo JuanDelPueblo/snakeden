@@ -8,14 +8,30 @@ export type ImageContents = {
   packages: Map<string, string>;
 };
 
-/** Files that say something else after each build, although nothing in the image is new. */
+/**
+ * Files that say something else after each build, although nothing in the image is new. Each rule names what
+ * one program writes, and none a whole folder where others could keep something: a browser that Playwright
+ * has downloaded is in `.cache` too. An update without anything new is annoying, and one that nobody hears of
+ * can leave a hole open.
+ */
 const noise = [
   // What Docker itself puts into a container.
   /^(dev|proc|sys)\/|^\.dockerenv$|^etc\/(hosts|hostname|resolv\.conf|mtab)$/,
-  /^(tmp|run|var\/(tmp|run|log|cache))\//,
-  /(^|\/)(\.cache|\.npm|__pycache__)\//,
-  // Lists of what could be installed, and journals of what was.
-  /^var\/lib\/(apt\/lists|dnf|rpm|pacman)\/|^usr\/lib\/sysimage\//,
+  // Journals of what was installed.
+  /^var\/log\/(apt\/.*|(dpkg|alternatives|bootstrap|fontconfig|apk|pacman|hawkey|yum|dnf[\w.]*)\.log)$/,
+  /^var\/log\/(lastlog|faillog|tallylog|btmp|wtmp)$/,
+  // Lists of what could be installed, and what packages were made of. The files of packages count.
+  /^var\/lib\/(apt\/lists|dnf|rpm|pacman)\/|^usr\/lib\/sysimage\/(rpm|libdnf5)\//,
+  /^var\/cache\/(apt|debconf|dnf|libdnf5|yum|apk|pacman|fontconfig|ldconfig|man)\//,
+  // Python writes the time of the file next to it into these.
+  /(^|\/)__pycache__\/[^/]+\.pyc$/,
+  /(^|\/)\.cache\/(pip|fontconfig)\//,
+  /(^|\/)\.npm\/(_logs|_cacache)\/|(^|\/)\.npm\/_update-notifier-last-checked$/,
+  /^tmp\/(node-compile-cache|v8-compile-cache-\d+|hsperfdata_\w+)\//,
+  /(^|\/)node_modules\/(\.modules\.yaml|\.pnpm-workspace-state(-v\d+)?\.json)$/,
+  /(^|\/)pnpm\/store\/v\d+\/(index\/|projects\/|index\.db)/,
+  /(^|\/)extensions\/.*\/(gem_make\.out|mkmf\.log)$/,
+  /(^|\/)\.?cargo\/\.global-cache$/,
   /^var\/lib\/dpkg\/[\w-]+-old$|^etc\/(passwd|group|shadow|gshadow|subuid|subgid)-$/,
   // Made at random for each machine.
   /^(etc|var\/lib\/dbus)\/machine-id$|^etc\/ssh\/ssh_host_/,

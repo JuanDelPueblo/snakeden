@@ -30,6 +30,8 @@ export interface Docker {
   tidyBuilder(isNeeded: boolean): Promise<void>;
   /** The versions of an image that are on this machine. */
   versionsOf(image: string): Promise<string[]>;
+  /** The bytes that each of them takes on the disk, the newest first. */
+  sizesOf(image: string): Promise<number[]>;
   /** Does nothing when a container uses it, or it isn't there. */
   removeImage(reference: string): Promise<void>;
   /** The containers of all projects that run now. */

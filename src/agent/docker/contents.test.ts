@@ -116,26 +116,61 @@ test("rights, links and long names count too", async () => {
   );
 });
 
-test("what differs after every build isn't new", async () => {
-  const after = (n: number) => ({
-    ...usual,
-    "var/log/apt/history.log": `Start ${n}`,
-    "var/cache/ldconfig/aux-cache": `${n}`,
-    "var/lib/apt/lists/index": `${n}`,
-    "etc/machine-id": `${n}`,
-    "etc/shadow": `root:*:${20_000 + n}:0:99999:7:::\napp:!:${20_000 + n}::::::\n`,
-    "usr/lib/python3/__pycache__/os.pyc": `${n}`,
-    "root/.cache/pip/x": `${n}`,
-    ".dockerenv": "",
-  });
-  const [one, other] = [await contentsOf(after(1)), await contentsOf(after(2))];
-  expect(newsIn(one, other)).toEqual([]);
+const changing = (paths: string[], more: (n: number) => object = () => ({})) =>
+  Promise.all(
+    [1, 2].map((n) =>
+      contentsOf({
+        ...usual,
+        ...Object.fromEntries(paths.map((path) => [path, `${n}`])),
+        ...more(n),
+      }),
+    ),
+  );
+
+test("what programs write after every build isn't new", async () => {
+  const [one, other] = await changing(
+    [
+      ...["var/log/apt/history.log", "var/log/dpkg.log", "var/log/lastlog"],
+      ...["var/cache/ldconfig/aux-cache", "var/lib/apt/lists/index"],
+      ...["etc/machine-id", "etc/ssh/ssh_host_rsa_key"],
+      "usr/lib/python3/__pycache__/os.cpython-313.pyc",
+      ...["root/.cache/pip/selfcheck/a", "root/.npm/_cacache/index-v5/a"],
+      ...["home/app/.npm/_logs/a.log", "tmp/node-compile-cache/v24/a"],
+      ...["app/node_modules/.modules.yaml", ".dockerenv"],
+      "app/node_modules/.pnpm-workspace-state-v1.json",
+      "root/.local/share/pnpm/store/v10/index/00/a.json",
+      "usr/local/bundle/extensions/x/3.4/bcrypt-3/gem_make.out",
+      "usr/local/bundle/extensions/x/3.4/bcrypt-3/mkmf.log",
+    ],
+    (n) => ({
+      "etc/shadow": `root:*:${20_000 + n}:0:99999:7:::\napp:!:${20_000 + n}::::::\n`,
+    }),
+  );
+  expect(newsIn(one!, other!)).toEqual([]);
   // A password itself counts.
   const changed = await contentsOf({
-    ...after(3),
+    ...usual,
     "etc/shadow": "root:other:20003:0:99999:7:::\napp:!:20003::::::\n",
   });
-  expect(newsIn(one, changed)).toEqual(["/etc/shadow is different"]);
+  expect(newsIn(one!, changed)).toContain("/etc/shadow is different");
+});
+
+test("what somebody has downloaded into such folders is new", async () => {
+  const paths = [
+    "root/.cache/ms-playwright/chromium_headless_shell-1194/chrome-linux/headless_shell",
+    "root/.cache/puppeteer/chrome/linux-140/chrome",
+    ...["root/.cache/huggingface/hub/model", "root/.cache/uv/a"],
+    "root/.npm/_npx/a/node_modules/playwright/index.js",
+    ...["root/.cache/node/corepack/v1/pnpm/10.0.0/pnpm.cjs", "tmp/tool"],
+    ...["var/cache/models/a", "run/tool", "var/tmp/a", "var/log/app/a"],
+    ...["app/node_modules/a/index.js", "app/__pycache__/tool"],
+    "root/.local/share/pnpm/store/v10/files/00/a",
+    "usr/local/bundle/extensions/x/3.4/bcrypt-3/bcrypt.so",
+  ];
+  const [one, other] = await changing(paths);
+  expect(newsIn(one!, other!)).toEqual(
+    paths.map((path) => `/${path} is different`).sort(),
+  );
 });
 
 test("settings count, and long lists end", async () => {

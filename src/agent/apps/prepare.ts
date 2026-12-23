@@ -117,7 +117,7 @@ export async function prepare(
   step: Step,
   /** Only a person can want a version whose images are gone, and not the one after it. */
   { isExact = false }: { isExact?: boolean } = {},
-): Promise<Version> {
+): Promise<{ version: Version; renewed: Renewed[] }> {
   const { layout, docker, repo, secrets } = options;
   const paths = layout.app(app);
   requireSpace(layout.root, options.leastFreeBytes);
@@ -143,8 +143,7 @@ export async function prepare(
   });
   if (renewed.length > 0) {
     putInto(paths.nextFolder, renewed);
-    options.standIns.remember(app, renewed);
-    folder = await options.standIns.folderFor(app, folder);
+    folder = await options.standIns.folderWith(folder, renewed);
     resolved = await docker.resolve(project);
   }
   const references = imagesNow();
@@ -154,7 +153,7 @@ export async function prepare(
   await docker.pull(project);
   const images = await imagesOf(docker, resolved);
   checkImages(resolved, images);
-  return {
+  const version: Version = {
     commit,
     folder,
     at: new Date().toISOString(),
@@ -173,6 +172,7 @@ export async function prepare(
       ports.some(({ port }) => port === options.traefik.port),
     ),
   };
+  return { version, renewed };
 }
 
 /** Changes the images in the Compose file of a folder on this machine. */
@@ -229,12 +229,20 @@ export function projectOf(
   };
 }
 
-export function requireSpace(root: string, leastFreeBytes: number): void {
+export function freeBytesIn(root: string): number {
   const { bavail, bsize } = statfsSync(root);
-  if (bavail * bsize >= leastFreeBytes) return;
-  const free = (bavail * bsize) / 1024 ** 3;
+  return bavail * bsize;
+}
+
+export function requireSpace(
+  root: string,
+  leastFreeBytes: number,
+  freeBytes = () => freeBytesIn(root),
+): void {
+  const free = freeBytes();
+  if (free >= leastFreeBytes) return;
   throw new AppProblem(
-    `The disk of this machine has only ${free.toFixed(1)} GB left. Free some space first.`,
+    `The disk of this machine has only ${(free / 1024 ** 3).toFixed(1)} GB left. Free some space first.`,
   );
 }
 

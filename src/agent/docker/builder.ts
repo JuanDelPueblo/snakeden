@@ -112,7 +112,7 @@ export class Builder {
       }
     } finally {
       this.writeSettings({});
-      await this.tidy();
+      await this.tidy(signal.aborted);
     }
   }
 
@@ -289,8 +289,14 @@ export class Builder {
   }
 
   /** Nobody waits for a build most of the time, so its container ends, and its disk space has a limit. */
-  private async tidy(): Promise<void> {
+  private async tidy(isStopped: boolean): Promise<void> {
     try {
+      if (isStopped) {
+        // Somebody waits for the end now. The build after the next one makes room again.
+        const stop = ["container", "stop", "--time", "2", this.container];
+        await this.docker(stop, { timeoutMs: minute });
+        return;
+      }
       const most = ["--max-used-space", String(cacheBytes)];
       await this.start(["prune", "--builder", this.name, "--force", ...most], {
         timeoutMs: 5 * minute,

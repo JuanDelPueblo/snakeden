@@ -275,6 +275,23 @@ describe.skipIf(process.env.DOCKER_TEST !== "1")("with a real Docker", () => {
     }
   }, 300_000);
 
+  test("a build ends within seconds after somebody stops it", async () => {
+    const stopping = new AbortController();
+    const docker = connect(run);
+    const endless = make("endless-one", shell("/busybox sleep 600"));
+    let at = 0;
+    const onLine = (line: string) => {
+      if (at > 0 || !line.includes("RUN")) return;
+      at = performance.now();
+      setTimeout(() => stopping.abort(), 500);
+    };
+    const { signal } = stopping;
+    await expect(build(docker, endless, { onLine, signal })).rejects.toThrow();
+    expect(at).toBeGreaterThan(0);
+    expect(performance.now() - at).toBeLessThan(8000);
+    await build(docker, make("after-that", shell("/busybox true")));
+  }, 120_000);
+
   test("the same steps run again for a fresh build, and only what they change is new", async () => {
     const docker = connect(run);
     const signal = new AbortController().signal;
@@ -282,7 +299,7 @@ describe.skipIf(process.env.DOCKER_TEST !== "1")("with a real Docker", () => {
       make(
         "weekly",
         shell(
-          "/busybox mkdir -p /var/log /etc && /busybox date +%s%N > /var/log/time && echo app:x:$(/busybox date +%N):1::: > /etc/shadow",
+          "/busybox mkdir -p /var/log /etc && /busybox date +%s%N > /var/log/dpkg.log && echo app:x:$(/busybox date +%N):1::: > /etc/shadow",
         ),
         shell(command),
         "ENV COLOR=red\nUSER 1000\n",
@@ -291,7 +308,7 @@ describe.skipIf(process.env.DOCKER_TEST !== "1")("with a real Docker", () => {
       await build(docker, day(command), { isFresh });
       const log = join(folder, `time-${crypto.randomUUID()}`);
       const from = ask("create", image, "nothing");
-      ask("cp", `${from}:/var/log/time`, log);
+      ask("cp", `${from}:/var/log/dpkg.log`, log);
       ask("rm", from);
       const found = await docker.contentsOf(image, signal);
       return { time: read(log), found: found! };

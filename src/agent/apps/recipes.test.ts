@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { DockerError } from "../docker/types.ts";
 import { dirname, join } from "node:path";
 import {
   allIn,
@@ -157,17 +158,29 @@ test("a commit that changes the folder starts a build, and others don't", async 
   }
 });
 
-test("files that the app mounts from the folder are changes of the app", async () => {
+test("files that the app itself reads in the folder are changes of the app", async () => {
   await deploy();
-  const mounted = compose(await tagNow()).replace(
-    "volumes: [",
-    'volumes: ["./image/start:/start:ro", ',
-  );
-  await deploy({ "compose.yaml": mounted });
-  save({ "image/start": "other" });
-  await home.engine.check();
-  const { changes } = await report();
-  expect(changes!.files.map(({ path }) => path)).toEqual(["image/start"]);
+  const plain = compose(await tagNow());
+  let n = 0;
+  for (const [lines, isUsed] of [
+    ['volumes: ["./image/start:/start:ro"]', true],
+    ['volumes: ["./image/:/files:ro"]', true],
+    ["env_file: image/start", true],
+    ["env_file: [{ path: ./image/start }]", true],
+    ['volumes: ["./:/all:ro"]', true],
+    ['volumes: ["./image/other:/other:ro"]', false],
+    ["environment: { FOLDER: imagery, EMPTY: '' }", false],
+  ] as const) {
+    const text = plain.replace(/volumes: .*/, lines);
+    await deploy({ "compose.yaml": text, "image/other": "1" });
+    save({ "image/start": `other ${++n}` });
+    await home.engine.check();
+    const { changes } = await report();
+    expect([lines, changes?.files.map(({ path }) => path)]).toEqual([
+      lines,
+      isUsed ? ["image/start"] : undefined,
+    ]);
+  }
 });
 
 /** Everything that Docker had is gone. */
@@ -354,6 +367,230 @@ test("a kill right after the new image is there needs no second one", async () =
   expect(calls("build")).toHaveLength(2);
   await writeRenewed();
   expect((await report()).changes).toBeUndefined();
+});
+
+test("a repaired folder gives another image, also for an app that had one of a registry before", async () => {
+  const plain = compose("0").replace("local/tool:0 ", "tool:1.0 ");
+  const old = { ...files(), "compose.yaml": plain, "app.toml": "" };
+  await deploy(old);
+  const broken = (n: number) => ({ "image/crashes": "", "image/try": `${n}` });
+  for (const n of [1, 2]) {
+    await expect(deploy({ ...files(), ...broken(n) })).rejects.toThrow(
+      "The version before runs again",
+    );
+    expect(await imageNow()).toBe("tool:1.0");
+    expect((await report()).renewed).toBeUndefined();
+    // Nobody has to look at the same mistake as if it were new.
+    expect((await report()).changes!.failedBefore).toBeDefined();
+    expect(calls("build")).toHaveLength(n);
+  }
+  // The same files again, for example because of something that they download.
+  await expect(deploy({})).rejects.toThrow("The version before runs again");
+  expect(calls("build")).toHaveLength(3);
+  await deploy({ "image/crashes": undefined });
+  expect(calls("build")).toHaveLength(4);
+  expect(await report()).toMatchObject({
+    state: "running",
+    renewed: [{ before: "local/tool:0" }],
+  });
+});
+
+test("an image is used again only for the same folder and the same settings", async () => {
+  // Something after the build goes wrong, and says nothing about the image.
+  const { docker } = home;
+  docker.pull = async () => {
+    throw new DockerError("no connection");
+  };
+  await expect(deploy()).rejects.toThrow("no connection");
+  Reflect.deleteProperty(docker, "pull");
+  await deploy({ "notes.txt": "1" });
+  expect(calls("build")).toHaveLength(1);
+  await writeRenewed();
+
+  docker.images.clear();
+  docker.running.clear();
+  await home.engine.start("tool");
+  expect(calls("build")).toHaveLength(2);
+  const tag = await tagNow();
+  await writeRenewed();
+  // Other settings make another image from the same files.
+  const other = files(tag, 'dockerfile = "Other"\n', {
+    "image/Other": "FROM alpine\n",
+  });
+  save(other);
+  await home.engine.check();
+  // It waits until somebody has installed the settings.
+  expect(await home.engine.findDue()).toEqual([]);
+  expect((await report()).changes).toBeDefined();
+  await deploy({});
+  expect(await home.engine.findDue()).toEqual(due);
+  await build();
+  expect(await logOf()).toContain("FROM alpine");
+  expect(await home.engine.findDue()).toEqual([]);
+});
+
+test("a build that failed gets another chance with other settings, once they are installed", async () => {
+  await deploy();
+  const tag = await tagNow();
+  await writeRenewed();
+  save({ "image/broken": "" });
+  await home.engine.check();
+  expect(await home.engine.findDue()).toEqual(due);
+  await expect(build()).rejects.toThrow("failed to solve");
+  expect(await home.engine.findDue()).toEqual([]);
+  save(files(tag, 'memory = "3GiB"\n'));
+  await home.engine.check();
+  expect(await home.engine.findDue()).toEqual([]);
+  await deploy({});
+  expect(await home.engine.findDue()).toEqual(due);
+  // One that has worked stays. Its memory says nothing about the image.
+  await deploy({ "image/broken": undefined });
+  await home.engine.check();
+  await build();
+  await deploy(files(tag, 'memory = "4GiB"\n'));
+  expect(await home.engine.findDue()).toEqual([]);
+});
+
+test("a folder that needs new settings is built with them, and until then as it was", async () => {
+  await deploy();
+  const tag = await tagNow();
+  await writeRenewed();
+  save({
+    ...files(tag, 'dockerfile = "New"\n'),
+    ...{ "image/Containerfile": undefined, "image/New": "FROM new\n" },
+  });
+  await home.engine.check();
+  expect(await home.engine.findDue()).toEqual([]);
+  // On its schedule, the machine still builds what is installed.
+  expect(await build()).toContain("Nothing in the image is new");
+  await deploy({});
+  expect(await home.engine.findDue()).toEqual(due);
+  await build();
+  expect(await logOf()).toContain("FROM new");
+});
+
+const until = async (isSo: () => boolean) => {
+  for (let i = 0; !isSo(); i++) {
+    if (i > 400) throw new Error("It never happened.");
+    await Bun.sleep(5);
+  }
+};
+
+test("whoever stops a build ends what waits for it, whatever that is", async () => {
+  // A first install.
+  const commit = save(files("0", "", { "image/endless": "" }));
+  const first = home.engine.deploy("tool", commit).catch(String);
+  await until(() => calls("build").length === 1);
+  expect((await report()).building).toEqual({
+    ...{ service: "build", name: "Build Tool" },
+  });
+  expect(await logOf()).toContain("building FROM debian");
+  await home.engine.stopJob("tool", "build");
+  expect(await first).toContain("Somebody stopped the build.");
+  expect((await report()).deployed).toBeUndefined();
+  expect((await report()).building).toBeUndefined();
+
+  // A start by itself. It isn't tried again a few minutes later.
+  await deploy({ "image/endless": undefined });
+  await writeRenewed();
+  save({ "image/endless": "" });
+  await home.engine.check();
+  await deploy({ "notes.txt": "1" });
+  loseImages();
+  home.start();
+  await home.engine.recover();
+  const again = home.engine.start("tool").catch(String);
+  await until(() => calls("build").length === 3);
+  await home.engine.stopJob("tool", "build");
+  expect(await again).toContain("Somebody stopped the build.");
+  expect((await report()).problem).toContain("Somebody stopped the build.");
+  await home.engine.recover();
+  expect(calls("build")).toHaveLength(3);
+});
+
+test("a comparison ends as fast as a build, and no app waits for the build of another one", async () => {
+  await deploy();
+  const other = Object.fromEntries(
+    Object.entries(files()).map(([path, text]) => [
+      path,
+      text!.replaceAll("local/tool", "local/other"),
+    ]),
+  );
+  await home.engine.deploy("other", home.repo.save("other", other));
+  home.docker.isSlowToRead = true;
+  const steps: string[] = [];
+  const first = home.engine
+    .runJob("tool", "build", {}, (step) => steps.push(step))
+    .catch(String);
+  await until(() => steps.some((one) => one.startsWith("Comparing")));
+  expect(home.engine.mustWait("build")).toBeTrue();
+  expect(home.engine.mustWait("run.sync")).toBeFalse();
+  const second = home.engine
+    .runJob("other", "build", {}, (step) => steps.push(step))
+    .catch(String);
+  await until(() => steps.includes("Waiting until another build is done"));
+  expect(home.engine.isWaiting("other")).toBeTrue();
+  // Meanwhile, somebody uses the app as always.
+  await home.engine.restart("other");
+  const all = await home.engine.list();
+  expect(all.find(({ id }) => id === "other")!.busy).toBeUndefined();
+  const at = performance.now();
+  await home.engine.stopJob("tool", "build");
+  expect(await first).toContain("Somebody stopped it");
+  expect(performance.now() - at).toBeLessThan(2000);
+  home.docker.isSlowToRead = false;
+  // Now it's the turn of the other one.
+  expect(await second).toMatchObject({ succeeded: true });
+  expect(home.engine.isWaiting("other")).toBeFalse();
+});
+
+test("nobody is offered to go back to an image that is gone", async () => {
+  await deploy();
+  const tag = await tagNow();
+  await writeRenewed();
+  home.docker.downloads = () => "2";
+  await build();
+  const [next] = (await report()).built!;
+  await deploy({ "compose.yaml": compose(next!.tag) });
+  const [snapshot] = (await report()).snapshots;
+  expect(snapshot!.images[0]!.image).toBe(`local/tool:${tag}`);
+  home.docker.images.delete(`local/tool:${tag}`);
+  expect((await report()).snapshots).toEqual([]);
+  await expect(home.engine.undo("tool", snapshot!.id)).rejects.toThrow(
+    "can't be made exactly the same again",
+  );
+});
+
+test("a build needs room for twice its last image, and ends before the disk is full", async () => {
+  const gigabyte = 1024 ** 3;
+  let free = 100 * gigabyte;
+  const start = () =>
+    home.start({ leastFreeBytes: gigabyte, freeBytes: () => free });
+  start();
+  await deploy();
+  const tag = await tagNow();
+  await writeRenewed();
+  home.docker.bytes = 5 * gigabyte;
+  free = 9 * gigabyte;
+  await expect(build()).rejects.toThrow("only 9.0 GB left");
+  home.docker.bytes = 1;
+  free = 3.9 * gigabyte;
+  await expect(build()).rejects.toThrow("only 3.9 GB left");
+  free = 4.1 * gigabyte;
+  expect(await build()).toContain("Nothing in the image is new");
+
+  save({ "image/endless": "" });
+  await home.engine.check();
+  const running = build().catch(String);
+  await until(() => calls("build").length === 3);
+  free = 0.4 * gigabyte;
+  expect(await running).toContain(
+    "The build ended, because the disk got full. Free some space, and try again.",
+  );
+  // Nothing of it stays, and the app goes on.
+  expect(calls("remove builder")).toHaveLength(1);
+  expect(await home.docker.versionsOf("local/tool")).toEqual([tag]);
+  expect((await report()).state).toBe("running");
 });
 
 test("an image that doesn't work leaves Git alone, until one does", async () => {

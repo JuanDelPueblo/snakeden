@@ -8,6 +8,7 @@ import {
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Build } from "../../config/app-settings.ts";
+import { localImagesIn, whyNotLocal } from "../../config/dockerfile.ts";
 import { readImage } from "../../config/image.ts";
 import {
   buildIdOf,
@@ -17,7 +18,6 @@ import {
   isRecipe,
   newestOf,
   newestTag,
-  type Recipe,
   recipeFiles,
   type Source,
   tagOf,
@@ -36,7 +36,7 @@ import { envFile, isIn, type Layout } from "./layout.ts";
 import { LastLines } from "./logs.ts";
 import { requireSpace } from "./prepare.ts";
 import { Queue } from "./queue.ts";
-import type { RecipeBuild, Recipes } from "./recipes.ts";
+import { madeFromLabel, type RecipeBuild, type Recipes } from "./recipes.ts";
 import { AppProblem } from "./types.ts";
 
 const minute = 60_000;
@@ -45,11 +45,14 @@ const limitMs = 90 * minute;
 /** What a build needs besides what always has to stay free. */
 const buildBytes = 3 * 1024 ** 3;
 
-/**
- * One version of a project or a folder. `tag` is what its image is called. For a folder, `commit` is Git's
- * name for what it holds.
- */
-export type SourceVersion = { tag: string; commit: string };
+/** One version of a project or a folder. `tag` is what its image is called. */
+export type SourceVersion = {
+  tag: string;
+  /** For a folder, it names what `Recipes.look` does. */
+  commit: string;
+  /** Git's name for the folder to build from. */
+  folder?: string;
+};
 
 type CodeBuild = Build & { source: Source };
 const isOfCode = (build: Build): build is CodeBuild => !isRecipe(build.source);
@@ -65,6 +68,13 @@ type BuildsOptions = {
   recipes: Recipes;
   run: Run;
   leastFreeBytes: number;
+  freeBytes: () => number;
+  /**
+   * Hears of a build that somebody or something needs before it can go on, as a deploy does. Whoever stops
+   * the build aborts the signal.
+   */
+  begins(app: string, build: Build, lines: LastLines): AbortSignal;
+  ends(app: string): void;
   /** The versions of an image that the app has or had. */
   knownTags(app: string, image: string): string[];
   /** Hears of an image from a folder that was built because an app needs one. */
@@ -87,14 +97,19 @@ type Work = {
   signal?: AbortSignal;
   /** Nobody has asked for it now, so what didn't work a short time ago isn't tried again. */
   byItself?: boolean;
+  /** The version to compare the new one with. */
+  before?: string;
 };
+
+/** Somebody has ended a build early, and with it what needed the image. */
+export class StoppedBuild extends AppProblem {}
 
 /** Builds the images that the config repo names, from the code of projects and from folders of the apps. */
 export class Builds {
   private readonly options: BuildsOptions;
   /** Two at once would only make both slower. */
   private readonly queue = new Queue();
-  private isBuilding = false;
+  isBuilding = false;
   /** While the engine starts, nothing may take an hour. */
   mayBuild = true;
 
@@ -108,10 +123,10 @@ export class Builds {
    */
   async look(
     app: string,
-    source: Source | Recipe,
+    source: Source | RecipeBuild,
     token?: { name?: string; secrets: string },
   ): Promise<string> {
-    if (isRecipe(source)) return await this.options.recipes.look(app, source);
+    if ("source" in source) return await this.options.recipes.look(app, source);
     const { repo, ref } = source;
     const wanted =
       ref === newestTag
@@ -195,15 +210,17 @@ export class Builds {
         );
       }
       this.requireStarted(image);
-      const folder = await this.fetch(app, build, work.secrets);
-      const version = await this.find(folder, build, tag);
-      await this.makeWithLog(app, build, version, work);
+      await this.makeNeeded(app, build, work, async (signal) => {
+        const folder = await this.fetch(app, build, work.secrets, signal);
+        return await this.find(folder, build, tag);
+      });
     }
   }
 
   /**
    * For images from folders that aren't here: they can't be made again as they were, so a new one takes the
-   * place of each. When there is a newer one already, that is it.
+   * place of each. One that is here already does, when it was made from the same and the app hasn't failed
+   * with it.
    */
   async renew(
     app: string,
@@ -233,19 +250,25 @@ export class Builds {
       const own = missing.filter((one) => one.image === image);
       if (own.length === 0) continue;
       const tags = own.map(({ from }) => from);
-      let to = await recipes.highest(image);
-      const isLater = to && tags.every((from) => isHigherTag(to!, from));
+      const isLater = (tag: string) =>
+        tags.every((from) => isHigherTag(tag, from));
+      const good = await recipes.good(app, image);
       const [old] = tags.filter((from) => from !== unbuiltTag);
-      if (isLater && isExact && old) {
+      if (isExact && old && good[0] && isLater(good[0])) {
         throw new AppProblem(
-          `The image ${image}:${old} isn't on this machine anymore, and can't be made exactly the same again. Write ${image}:${to} into compose.yaml.`,
+          `The image ${image}:${old} isn't on this machine anymore, and can't be made exactly the same again. Write ${image}:${good[0]} into compose.yaml.`,
         );
       }
-      if (!isLater) {
+      const known = [...tags, ...knownTags(app, image)];
+      const version = await recipes.inVersion(app, folder, build, known);
+      let to: string | undefined;
+      for (const tag of good.filter(isLater)) {
+        const from = await recipes.madeFrom(`${image}:${tag}`);
+        if (from === version.commit) to ??= tag;
+      }
+      if (!to) {
         this.requireStarted(`${image}:${tags[0]}`);
-        const known = [...tags, ...knownTags(app, image)];
-        const version = await recipes.inVersion(app, folder, build, known);
-        await this.makeWithLog(app, build, version, work);
+        await this.makeNeeded(app, build, work, async () => version);
         renewed(app, image, version);
         to = version.tag;
       }
@@ -261,33 +284,43 @@ export class Builds {
     );
   }
 
-  private async makeWithLog(
+  /** For whoever can't go on without the image. */
+  private async makeNeeded(
     app: string,
     build: Build,
-    version: SourceVersion,
     work: Work,
+    findVersion: (signal: AbortSignal) => Promise<SourceVersion>,
   ): Promise<void> {
+    const { begins, ends, ended, saveLog } = this.options;
     const id = buildIdOf(build.image);
     const lines = new LastLines(id);
+    const signal = begins(app, build, lines);
+    let version: SourceVersion | undefined;
     try {
-      await this.make(app, build, version, { ...work, onLine: lines.add });
+      version = await findVersion(signal);
+      const onLine = lines.add;
+      await this.make(app, build, version, { ...work, onLine, signal });
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      const text = "Somebody stopped the build.";
+      // Otherwise it would begin again a few minutes later, for an app that has to start.
+      if (version) ended(app, build.image, version.commit, text);
+      throw new StoppedBuild(text);
     } finally {
-      this.options.saveLog(app, id, lines, work.secrets);
+      ends(app);
+      saveLog(app, id, lines, work.secrets);
     }
   }
 
   /** What is new in an image, in lines for its log. Undefined when nobody can tell. */
-  async news(
-    { image }: Build,
+  private async compare(
+    image: string,
     before: string,
     after: string,
     signal: AbortSignal,
   ): Promise<string[] | undefined> {
-    const { recipes } = this.options;
     try {
-      return await this.queue.run(() =>
-        recipes.news(image, before, after, signal),
-      );
+      return await this.options.recipes.news(image, before, after, signal);
     } catch (error) {
       if (signal.aborted) throw error;
       console.error(`Couldn't compare ${image}:${after}:`, error);
@@ -295,93 +328,147 @@ export class Builds {
     }
   }
 
-  /** Builds one version, after `newest` or `fetch` has got its code. */
+  /**
+   * Builds one version, after `newest` or `fetch` has got its code. With `before`, the answer says what is
+   * new in it, unless nobody can tell.
+   */
   async make(
     app: string,
     build: Build,
-    { tag, commit }: SourceVersion,
-    { secrets, step, onLine = () => {}, signal, byItself }: Work,
-  ): Promise<void> {
-    const { layout, docker, leastFreeBytes, ended, signIns } = this.options;
+    version: SourceVersion,
+    work: Work,
+  ): Promise<string[] | undefined> {
+    const { image } = build;
+    const { step, before, byItself } = work;
+    const signal = work.signal ?? new AbortController().signal;
     const known = byItself
-      ? this.options.problemOf(app, build.image, commit)
+      ? this.options.problemOf(app, image, version.commit)
       : undefined;
     // In the same words as the first time.
     if (known) {
-      throw new (known.startsWith("The build ") ? AppProblem : DockerError)(
-        known,
-      );
+      throw new (
+        /^(The build|Somebody) /.test(known) ? AppProblem : DockerError
+      )(known);
     }
     if (this.isBuilding) step("Waiting until another build is done");
     const { promise: stopped, reject } = Promise.withResolvers<never>();
     const stop = () => reject(new Error("Somebody has stopped the build."));
-    signal?.addEventListener("abort", stop, { once: true });
+    signal.addEventListener("abort", stop, { once: true });
     const turn = this.queue.run(async () => {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       // From now on, it ends by itself and tidies up.
-      signal?.removeEventListener("abort", stop);
+      signal.removeEventListener("abort", stop);
       this.isBuilding = true;
-      const { image } = build;
-      const place = join(layout.builds, `${app}.${buildIdOf(image)}.tmp`);
       try {
-        step(`Building ${tag}`);
-        requireSpace(
-          layout.root,
-          leastFreeBytes && leastFreeBytes + buildBytes,
-        );
-        await rm(place, { recursive: true, force: true });
-        await mkdir(place, { recursive: true, mode: 0o700 });
-        const code = join(place, "code");
-        if (isOfFolder(build)) {
-          await this.options.recipes.export(build, commit, code);
-        } else {
-          await this.export(this.folderOf(app, build), commit, code);
-        }
-        const what = isOfFolder(build)
-          ? `The folder ${build.source.folder}`
-          : "The project";
-        const options = {
-          image: `${image}:${tag}`,
-          context: await inside(code, build.context, what),
-          dockerfile: await inside(code, dockerfileIn(code, build), what),
-          labels: {
-            "org.opencontainers.image.version": tag,
-            ...(isOfCode(build) && {
-              "org.opencontainers.image.revision": commit,
-              "org.opencontainers.image.source": build.source.repo,
-            }),
-          },
-          // The cache would bring back the packages of last week.
-          isFresh: isOfFolder(build),
-          memory: build.memory,
-          secrets: this.writeSecrets(build, secrets, place),
-          auths: await signIns(build.registries),
-          ...{ onLine, timeoutMs: limitMs },
-          signal: signal ?? new AbortController().signal,
-        };
-        try {
-          await docker.build(options);
-        } catch (error) {
-          if (signal?.aborted) throw error;
-          const problem =
-            error instanceof OutOfMemory
-              ? new AppProblem(error.message)
-              : error instanceof DockerError
-                ? error
-                : new AppProblem(
-                    `The build has no result. It may have taken longer than ${limitMs / minute} minutes.`,
-                  );
-          if (problem !== error) console.error(`${app}:`, error);
-          ended(app, image, commit, problem.message);
-          throw problem;
-        }
-        ended(app, image, commit);
+        step(`Building ${version.tag}`);
+        await this.makeNow(app, build, version, { ...work, signal });
+        if (!before) return undefined;
+        step(`Comparing it with ${before}`);
+        return await this.compare(image, before, version.tag, signal);
       } finally {
         this.isBuilding = false;
-        await rm(place, { recursive: true, force: true });
       }
     });
-    await Promise.race([turn, stopped]);
+    return await Promise.race([turn, stopped]);
+  }
+
+  private async makeNow(
+    app: string,
+    build: Build,
+    { tag, commit, folder = "" }: SourceVersion,
+    { secrets, onLine = () => {}, signal }: Work & { signal: AbortSignal },
+  ): Promise<void> {
+    const { layout, docker, ended, signIns, recipes } = this.options;
+    const { image } = build;
+    const place = join(layout.builds, `${app}.${buildIdOf(image)}.tmp`);
+    await this.requireRoom(image);
+    const full = new AbortController();
+    const watch = this.watchDisk(full);
+    let hasBegun = false;
+    try {
+      await rm(place, { recursive: true, force: true });
+      await mkdir(place, { recursive: true, mode: 0o700 });
+      const code = join(place, "code");
+      if (isOfFolder(build)) await recipes.export(build, folder, code);
+      else await this.export(this.folderOf(app, build), commit, code);
+      const what = isOfFolder(build)
+        ? `The folder ${build.source.folder}`
+        : "The project";
+      const dockerfile = await inside(code, dockerfileIn(code, build), what);
+      const local = localImagesIn(readFileSync(dockerfile, "utf8"));
+      if (local.length > 0) throw new AppProblem(whyNotLocal(local));
+      const auths = await signIns(build.registries);
+      const files = this.writeSecrets(build, secrets, place);
+      hasBegun = true;
+      await docker.build({
+        image: `${image}:${tag}`,
+        context: await inside(code, build.context, what),
+        dockerfile,
+        labels: {
+          "org.opencontainers.image.version": tag,
+          ...(isOfCode(build)
+            ? {
+                "org.opencontainers.image.revision": commit,
+                "org.opencontainers.image.source": build.source.repo,
+              }
+            : { [madeFromLabel]: commit }),
+        },
+        // The cache would bring back the packages of last week.
+        isFresh: isOfFolder(build),
+        memory: build.memory,
+        ...{ secrets: files, auths, onLine, timeoutMs: limitMs },
+        signal: AbortSignal.any([signal, full.signal]),
+      });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      const isFull =
+        full.signal.aborted || /no space left on device/i.test(`${error}`);
+      // What is wrong before that is quickly found again.
+      if (!isFull && !hasBegun) throw error;
+      if (isFull) await this.makeRoom();
+      const problem = isFull
+        ? new AppProblem(
+            "The build ended, because the disk got full. Free some space, and try again.",
+          )
+        : problemOf(error);
+      if (problem !== error) console.error(`${app}:`, error);
+      ended(app, image, commit, problem.message);
+      throw problem;
+    } finally {
+      clearInterval(watch);
+      await rm(place, { recursive: true, force: true });
+    }
+    ended(app, image, commit);
+  }
+
+  /** While it's built, an image can need its size twice: in the builder, and in Docker. */
+  private async requireRoom(image: string): Promise<void> {
+    const { layout, leastFreeBytes, docker } = this.options;
+    if (leastFreeBytes === 0) return;
+    const sizes = await docker.sizesOf(image);
+    requireSpace(
+      layout.root,
+      Math.max(leastFreeBytes + buildBytes, 2 * (sizes[0] ?? 0)),
+      this.options.freeBytes,
+    );
+  }
+
+  /** Nobody can write anything on a full disk, so a build ends before that. */
+  private watchDisk(full: AbortController): Timer {
+    const { leastFreeBytes, freeBytes } = this.options;
+    const look = () => {
+      if (freeBytes() < leastFreeBytes / 2) full.abort();
+    };
+    return setInterval(leastFreeBytes > 0 ? look : () => {}, 1000);
+  }
+
+  /** What the builder has kept is the most that can go. */
+  private async makeRoom(): Promise<void> {
+    try {
+      await this.options.docker.tidyBuilder(false);
+    } catch (error) {
+      console.error("Couldn't make room after a build:", error);
+    }
   }
 
   /** Ends or removes the builder, as soon as no build runs. */
@@ -648,6 +735,15 @@ function valueOf(values: Record<string, string>, name: string): string {
   const value = values[name];
   if (value) return value;
   throw new AppProblem(`secrets.env has no ${name}, and the build needs it.`);
+}
+
+/** In words for people, where Docker has none. */
+function problemOf(error: unknown): Error {
+  if (error instanceof OutOfMemory) return new AppProblem(error.message);
+  if (error instanceof DockerError || error instanceof AppProblem) return error;
+  return new AppProblem(
+    `The build has no result. It may have taken longer than ${limitMs / minute} minutes.`,
+  );
 }
 
 const dockerfileIn = (code: string, { dockerfile }: Build): string =>

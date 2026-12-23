@@ -151,6 +151,10 @@ const parseChange = object({
   keepsFiles: optional(flag),
   /** Where the data goes that is there. Without it, the data is deleted. */
   keepDataIn: optional(path),
+  /** Images that take the place of those in the files, because those are gone. See `StandIns`. */
+  renewed: optional(list(object({ image: word, from: word, to: word }))),
+  /** Git's name for the files as somebody has asked for them, where `renewed` has changed them. */
+  asked: optional(word),
   /** Why it is being taken back. */
   why: optional(sentences),
   /** Why it could be neither finished nor taken back. It's tried again later. */
@@ -216,6 +220,8 @@ const parseState = object({
   ),
   /** Images from folders that take the place of those that Git names. See `StandIns`. */
   standIns: optional(list(object({ image: word, to: word }))),
+  /** Images from folders that the app didn't work with, newest first. Only a new build can follow one. */
+  badImages: optional(list(word)),
   /** Code that no image could be made from, newest first. Not built again by itself for a day. */
   failedBuilds: optional(
     list(object({ image: word, commit: word, at: word, message: sentences })),

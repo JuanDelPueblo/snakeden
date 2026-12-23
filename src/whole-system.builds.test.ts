@@ -325,7 +325,7 @@ for (const isReal of [false, true]) {
         [`${appId}/image/Containerfile`]: `FROM scratch
 COPY . /
 ENV PATH=/bin
-RUN ["/bin/busybox", "sh", "-c", "echo building ${version}; busybox mkdir -p /var/log; busybox date > /var/log/time"]
+RUN ["/bin/busybox", "sh", "-c", "echo building ${version}; busybox mkdir -p /var/log; busybox date > /var/log/dpkg.log"]
 USER 1000
 ENTRYPOINT ["/bin/busybox", "sh", "/parts/program"]
 `,
@@ -484,6 +484,85 @@ memory = "512MiB"
           const image = system.app(id)(state)?.services[0]?.image;
           return image !== `local/${id}:${before}`;
         }, "the version that comes by itself");
+        await written();
+      }, 240_000);
+
+      test("somebody can stop the build that a deploy needs, and a repaired folder makes another image", async () => {
+        const plain = "busybox:1.37.0-musl";
+        const push = async (files: Record<string, string>) => {
+          const commit = await system.github.push("main", files);
+          await system.post("/api/config/check", { id: `agent:${machineId}` });
+          await system.until(
+            ({ configSources: [one] }) => one?.commit?.id === commit,
+            "the commit",
+          );
+        };
+        const apply = async (files: Record<string, string>) => {
+          await push(files);
+          return await system.change(
+            "/api/config/apply",
+            await system.applyAll(),
+          );
+        };
+        /** The pretended Docker looks for these files. */
+        const drop = (name: string) =>
+          rmSync(join(system.repoFolder(), appId, "image", name), {
+            force: true,
+          });
+        const old = `services:
+  web:
+    image: ${plain}
+    restart: unless-stopped
+    command: [sleep, "600"]
+`;
+        const imageNow = async () =>
+          system.app(id)(await system.read())!.services[0]!.image;
+        await apply({
+          [`${appId}/compose.yaml`]: old,
+          [`${appId}/app.toml`]: "",
+        });
+        expect(await imageNow()).toBe(plain);
+
+        const containerfile = `${appId}/image/Containerfile`;
+        const own = {
+          [`${appId}/compose.yaml`]: compose("0"),
+          [`${appId}/app.toml`]: settings("ask"),
+        };
+        const { [containerfile]: good } = recipe("four");
+        const slow = good!.replace(
+          "USER 1000",
+          'RUN ["/bin/busybox", "sleep", "600"]\nUSER 1000',
+        );
+        await push({
+          ...{ ...own, ...recipe("four"), [containerfile]: slow },
+          ...(!isReal && { [`${appId}/image/endless`]: "" }),
+        });
+        const request = await system.applyAll();
+        const changing = await system.begin("/api/config/apply", request);
+        await system.until(
+          ({ automations }) =>
+            automations.some(({ id, running }) => id === jobId && running),
+          "the build that the deploy needs",
+        );
+        const at = performance.now();
+        await system.post("/api/automations/stop", { id: jobId });
+        const ended = await system.endOf(changing);
+        expect(ended.problem).toContain("Somebody stopped the build.");
+        expect(performance.now() - at).toBeLessThan(12_000);
+        expect(await imageNow()).toBe(plain);
+
+        // Its image is built, and the app doesn't run with it.
+        const broken = good!.replace("/parts/program", "/parts/nothing");
+        drop("endless");
+        const failed = await apply({
+          ...{ [containerfile]: broken },
+          ...(!isReal && { [`${appId}/image/crashes`]: "" }),
+        });
+        expect(failed.status).not.toBe("succeeded");
+        expect(await imageNow()).toBe(plain);
+        drop("crashes");
+        await apply({ [containerfile]: good! });
+        expect(await imageNow()).toStartWith(`local/${id}:`);
         await written();
       }, 240_000);
 

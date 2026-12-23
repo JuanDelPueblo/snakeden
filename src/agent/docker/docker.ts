@@ -228,6 +228,15 @@ class RealDocker implements Docker {
       .map((tag) => tag.slice(image.length + 1));
   }
 
+  async sizesOf(image: string): Promise<number[]> {
+    const filters = JSON.stringify({ reference: [`${image}:*`] });
+    const found = (await this.api.get("/images/json", { filters })) as {
+      Created: number;
+      Size: number;
+    }[];
+    return found.sort((a, b) => b.Created - a.Created).map(({ Size }) => Size);
+  }
+
   async removeImage(reference: string): Promise<void> {
     try {
       await this.api.change("DELETE", `/images/${reference}`);

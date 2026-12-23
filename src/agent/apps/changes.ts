@@ -4,16 +4,17 @@ import { join } from "node:path";
 import { composeFile, settingsFile } from "../../config/app.ts";
 import { readImage } from "../../config/image.ts";
 import { watchedBy } from "../../config/plan.ts";
-import { isBuildId, isLocalImage } from "../../config/source.ts";
+import { isBuildId, isLocalImage, isRecipe } from "../../config/source.ts";
 import type { Docker } from "../docker/types.ts";
 import type { Step } from "../system.ts";
-import type { Builds } from "./builds.ts";
+import type { Builds, Renewed } from "./builds.ts";
 import type { ConfigRepo } from "./config-repo.ts";
 import { isRunning, isStoppedByHand } from "./health.ts";
 import type { Layout } from "./layout.ts";
 import type { KeptLogs } from "./logs.ts";
 import type { Runner } from "./runner.ts";
 import type { Snapshots } from "./snapshots.ts";
+import type { StandIns } from "./stand-ins.ts";
 import type { AppState, AppStates, Change, Version } from "./state.ts";
 import type { Volumes } from "./volumes.ts";
 
@@ -39,6 +40,7 @@ export type ChangesOptions = {
   snapshots: Snapshots;
   runner: Runner;
   builds: Builds;
+  standIns: StandIns;
   keptLogs: KeptLogs;
   keep: { count: number; days: number };
   /** Called between the parts of a change. */
@@ -120,7 +122,11 @@ export class Changes {
    * leaves files that say more than the state, or less. That does no harm, because only the state says what
    * may run, and the next try writes them again.
    */
-  async takeOver(app: string, version: Version): Promise<Outcome> {
+  async takeOver(
+    app: string,
+    version: Version,
+    renewed: Renewed[],
+  ): Promise<Outcome> {
     const { layout, states, volumes, atPoint } = this.options;
     const { folder, nextFolder } = layout.app(app);
     const { failed, images, deployed } = states.read(app);
@@ -139,6 +145,7 @@ export class Changes {
         deployed: { ...version, at: new Date().toISOString() },
         failed: failed.filter((one) => one.folder !== version.folder),
         ...this.takeOverJobs(app, deployed, version),
+        ...(await this.standInFor(app, renewed)),
       },
     };
   }
@@ -151,9 +158,23 @@ export class Changes {
     app: string,
     before: Version | undefined,
     after: Version,
-  ): Pick<AppState, "seen" | "jobsSince"> {
+  ): Pick<AppState, "seen" | "jobsSince" | "failedBuilds"> {
     const { states, keptLogs } = this.options;
-    const { history, seen = [], jobsSince = [] } = states.read(app);
+    const {
+      history,
+      seen = [],
+      jobsSince = [],
+      failedBuilds = [],
+    } = states.read(app);
+    /** A build with other settings, such as more memory, gets another chance at once. */
+    const isSameBuild = (image: string | undefined) => {
+      const [was, is] = [before, after].map((version) => {
+        const { name, schedule, isByHand, isOff, ...rest } =
+          version?.builds?.find((one) => one.image === image) ?? {};
+        return rest;
+      });
+      return Bun.deepEquals(was, is);
+    };
     const old = before?.about.jobs ?? [];
     const now = after.about.jobs;
     const renamed = renamedIn(old, now);
@@ -180,16 +201,50 @@ export class Changes {
         const since = jobsSince.find((one) => nameOf(one.job) === job);
         return since ? [{ ...since, job }] : [];
       }),
+      failedBuilds: failedBuilds.filter(({ image }) => isSameBuild(image)),
       seen: seen.flatMap((one) => {
         const job = nameOf(one.job);
+        const next = now.find(({ service }) => service === job);
         const [was, is] = [
           old.find(({ service }) => service === one.job),
-          now.find(({ service }) => service === job),
+          next,
         ].map((job) => job && watchedBy(job));
         // What it has seen of another repo says nothing about the one that it looks at now.
-        return is && Bun.deepEquals(was, is) ? [{ ...one, job }] : [];
+        const isSame =
+          is &&
+          Bun.deepEquals(was, is) &&
+          (!next?.builds || isSameBuild(next.builds.image));
+        return isSame ? [{ ...one, job }] : [];
       }),
     };
+  }
+
+  private async standInFor(
+    app: string,
+    renewed: Renewed[],
+  ): Promise<Pick<AppState, "standIns">> {
+    if (renewed.length === 0) return {};
+    return { standIns: await this.options.standIns.after(app, renewed) };
+  }
+
+  /** Images from folders that an app has had a problem with, and not before. */
+  private badImagesOf(
+    app: string,
+    { builds = [], services }: Version,
+  ): Pick<AppState, "badImages"> {
+    const { badImages = [], deployed } = this.options.states.read(app);
+    const own = services
+      .map(({ image }) => image)
+      .filter(
+        (image) =>
+          !deployed?.services.some((one) => one.image === image) &&
+          builds.some(
+            (one) =>
+              one.image === readImage(image).name && isRecipe(one.source),
+          ),
+      );
+    if (own.length === 0) return {};
+    return { badImages: [...new Set([...own, ...badImages])].slice(0, 20) };
   }
 
   /** Takes an app away. Its state already says so. */
@@ -223,7 +278,7 @@ export class Changes {
         ...{ change: undefined, deployed: undefined, stopped: undefined },
         ...{ down: undefined, data: undefined },
         ...{ built: undefined, seen: undefined, failedBuilds: undefined },
-        standIns: undefined,
+        ...{ standIns: undefined, badImages: undefined },
       },
       ...(keepDataIn && { message: `Its data is in ${keepDataIn} now.` }),
     };
@@ -304,7 +359,8 @@ export class Changes {
     if (snapshot && !deployed) await snapshots.remove(app, snapshot);
     await this.tidy(app, version);
     await atPoint("tidy");
-    const others = failed.filter(({ folder }) => folder !== version!.folder);
+    const folders = [version!.folder, change!.asked];
+    const others = failed.filter(({ folder }) => !folders.includes(folder));
     const left =
       action === "undo" && deployed
         ? [
@@ -320,6 +376,7 @@ export class Changes {
         deployed: { ...version!, at: new Date().toISOString() },
         failed: [...left, ...others],
         ...this.takeOverJobs(app, deployed, version!),
+        ...(await this.standInFor(app, change!.renewed ?? [])),
       },
       ...(snapshot && deployed && { snapshot }),
       ...(keepDataIn && {
@@ -349,7 +406,11 @@ export class Changes {
         change: { ...change!, phase: "untouched", why },
         // Other data says nothing about the version.
         ...(action !== "restore" && {
-          failed: [failureOf(version!, why), ...failed],
+          failed: [
+            failureOf({ folder: change!.asked ?? version!.folder }, why),
+            ...failed,
+          ],
+          ...this.badImagesOf(app, version!),
         }),
       });
       await atPoint("back: written down");
@@ -526,7 +587,7 @@ function renamedIn(
 const imagesOf = (version: Version | undefined): string[] =>
   version?.services.map(({ image }) => image) ?? [];
 
-const failureOf = ({ folder }: Version, message: string) => ({
+const failureOf = ({ folder }: Pick<Version, "folder">, message: string) => ({
   folder,
   at: new Date().toISOString(),
   message,

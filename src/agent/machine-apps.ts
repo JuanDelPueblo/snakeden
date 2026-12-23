@@ -94,7 +94,14 @@ export class MachineApps {
   constructor(options: MachineAppsOptions) {
     this.options = options;
     this.timing = { ...defaultTiming, ...options.timing };
-    this.schedules = new Schedules(options.runByItself, options.now);
+    this.schedules = new Schedules(
+      async (app, job) =>
+        // Two apps often have the same time. The second one can be used as usual until its turn.
+        this.engine?.mustWait(job)
+          ? "later"
+          : await options.runByItself(app, job),
+      options.now,
+    );
   }
 
   /** Ends what an earlier process has left unfinished. Has to be over before anything else happens. */
@@ -324,6 +331,8 @@ export class MachineApps {
         return await this.options.restoreApp(request, step);
     }
   }
+
+  isWaiting = (app: string): boolean => this.engine?.isWaiting(app) ?? false;
 
   async stopJob(app: string, job: string): Promise<void> {
     await this.requireEngine().stopJob(app, job);

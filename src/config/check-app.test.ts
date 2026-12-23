@@ -701,6 +701,13 @@ test("a build can use a folder of the app in place of a repo", () => {
   );
 });
 
+test("a build can't begin with an image of the machine", () => {
+  const files = { "image/Containerfile": "FROM local/base:20261224.1\n" };
+  expect(problemsOf(recipe("", "0", files))).toEqual([
+    "app.toml image/Containerfile: The Dockerfile uses local/base:20261224.1, but a build can't use images that the machine has built. Copy the steps of that image into this Dockerfile.",
+  ]);
+});
+
 test("the folder of a build is one inside of the app, and not the one with its secrets", () => {
   for (const folder of [
     ...[".", "../other", "/etc", "a/../b"],

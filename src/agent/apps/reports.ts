@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import { YAML } from "bun";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Container } from "../docker/types.ts";
@@ -39,6 +40,8 @@ export type ReportsOptions = PrepareOptions & {
   snapshots: Snapshots;
   busy: ReadonlyMap<string, NonNullable<AppReport["busy"]>>;
   isMounted: (path: string) => boolean;
+  /** The build that a change of an app waits for. */
+  building: (app: string) => AppReport["building"];
   jobProblems: (app: string) => NonNullable<AppReport["jobProblems"]>;
   newerImages: Pick<NewerImages, "ofApp" | "problemOf">;
 };
@@ -213,6 +216,7 @@ export class Reports {
     const failed = state.failed.find((one) => one.folder === folder);
     const services = deployed ? servicesOf(deployed, containers ?? []) : [];
     const busy = this.options.busy.get(app);
+    const building = this.options.building(app);
     const problem = this.problemOf(state, containers);
     return {
       id: app,
@@ -227,6 +231,7 @@ export class Reports {
       }),
       ...(stopped && deployed && { stopped: true }),
       ...(busy && { busy: { ...busy } }),
+      ...(building && { building }),
       ...(problem && !busy && { problem }),
       ...(compared && {
         changes: {
@@ -239,7 +244,7 @@ export class Reports {
       }),
       ...(git && deployed && !folder && { goneFromGit: true }),
       files: await this.filesOf(folder ?? deployed!.folder),
-      snapshots: this.snapshotsOf(app, change?.snapshot),
+      snapshots: await this.snapshotsOf(app, change?.snapshot, containers),
       ...(data?.bytes !== undefined && {
         data: { bytes: data.bytes, measuredAt: data.measuredAt },
       }),
@@ -328,22 +333,38 @@ export class Reports {
     return files;
   }
 
-  private snapshotsOf(app: string, unfinished: string | undefined) {
-    return this.options.snapshots
-      .list(app)
-      .flatMap(({ id, at, before, version }) =>
-        version && id !== unfinished
-          ? [
-              {
-                ...{ id, at, before, commit: version.commit },
-                images: version.services.map(({ name, image }) => ({
-                  service: name,
-                  image,
-                })),
-              },
-            ]
-          : [],
-      );
+  /** Without those whose images are gone and can't be made again, because nobody can go back to them. */
+  private async snapshotsOf(
+    app: string,
+    unfinished: string | undefined,
+    containers: Container[] | undefined,
+  ) {
+    const { snapshots, docker } = this.options;
+    const all = snapshots.list(app);
+    const isGone = new Map<string, boolean>();
+    const own = all.flatMap(({ version }) =>
+      version ? imagesFromFolders(version) : [],
+    );
+    for (const image of new Set(own)) {
+      // Without an answer, nobody knows.
+      const isThere = !containers || (await docker.image(image)) !== undefined;
+      isGone.set(image, !isThere);
+    }
+    return all.flatMap(({ id, at, before, version }) =>
+      version &&
+      id !== unfinished &&
+      !imagesFromFolders(version).some((image) => isGone.get(image))
+        ? [
+            {
+              ...{ id, at, before, commit: version.commit },
+              images: version.services.map(({ name, image }) => ({
+                service: name,
+                image,
+              })),
+            },
+          ]
+        : [],
+    );
   }
 
   private async compare(
@@ -417,14 +438,47 @@ function isOnlyForBuild(
   deployed: Version | undefined,
   compose = "",
 ): boolean {
-  return (deployed?.builds ?? []).some(
-    ({ source }) =>
-      isRecipe(source) &&
-      path.startsWith(`${source.folder}/`) &&
-      // The app can also mount a file from there.
-      !compose.includes(`./${source.folder}`),
+  const isInFolder = (deployed?.builds ?? []).some(
+    ({ source }) => isRecipe(source) && path.startsWith(`${source.folder}/`),
   );
+  // The app can also mount a file from there, or read its settings in one.
+  return isInFolder && !pathsIn(compose).some((one) => isWithin(path, one));
 }
+
+const isWithin = (path: string, folder: string) =>
+  folder === "." || path === folder || path.startsWith(`${folder}/`);
+
+/** Each text in a Compose file that could be a path in the folder of the app, without the way to it. */
+function pathsIn(compose: string): string[] {
+  const found: string[] = [];
+  const look = (value: unknown): void => {
+    if (typeof value === "string") {
+      // In front of the colon of a mount.
+      const [path] = value.split(":");
+      if (!path) return;
+      found.push(posix.join(".", path).replace(/(?<=.)\/$/, ""));
+    } else if (typeof value === "object" && value !== null) {
+      Object.values(value).forEach(look);
+    }
+  };
+  try {
+    look(YAML.parse(compose));
+  } catch {
+    // The checks say what is wrong with it. Until then, any file could count.
+    return ["."];
+  }
+  return found;
+}
+
+/** Those that nobody can make again. */
+const imagesFromFolders = ({ builds = [], services }: Version): string[] =>
+  services
+    .map(({ image }) => image)
+    .filter((image) =>
+      builds.some(
+        (one) => isRecipe(one.source) && one.image === readImage(image).name,
+      ),
+    );
 
 const isNothing = ({ files, images, problems }: Comparison) =>
   files.length + images.length + problems.length === 0;

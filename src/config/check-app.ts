@@ -23,6 +23,7 @@ import {
   sharedNetwork,
 } from "./compose.ts";
 import type { Build } from "./app-settings.ts";
+import { localImagesIn, whyNotLocal } from "./dockerfile.ts";
 import { type Files, filesIn, has, isName, nameRule } from "./files.ts";
 import { isImageOf, readImage, whyNotExact } from "./image.ts";
 import { isOnlyForMachine, isOpen } from "./openings.ts";
@@ -727,10 +728,14 @@ function checkRecipe(
     return;
   }
   const wanted = dockerfile ? [dockerfile] : recipeFiles;
-  if (!wanted.some((one) => inside.includes(one))) {
+  const own = wanted.find((one) => inside.includes(one));
+  const images = localImagesIn(files.get(`${folder}/${own}`) ?? "");
+  if (!own) {
     report(
       `The folder ${folder} of the build "${name}" has no ${wanted.join(" and no ")}.`,
     );
+  } else if (images.length > 0) {
+    report(`${folder}/${own}: ${whyNotLocal(images)}`);
   }
   const secret = inside.find((path) => path.split("/").at(-1) === secretsFile);
   if (secret) {

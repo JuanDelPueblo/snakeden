@@ -22,7 +22,11 @@ export class Schedules {
   private isBusy = false;
 
   constructor(
-    private readonly start: (app: string, job: string) => Promise<boolean>,
+    /** Whether it has begun. "later" when it has to wait for its turn, however long that takes. */
+    private readonly start: (
+      app: string,
+      job: string,
+    ) => Promise<boolean | "later">,
     private readonly now: () => number = Date.now,
   ) {
     this.lookedAt = now();
@@ -64,7 +68,9 @@ export class Schedules {
       }
       for (const [key, { app, job, since }] of this.due) {
         const isOver = !known.has(key) || now - since > longestWaitMs;
-        if (isOver || (await this.start(app, job))) this.due.delete(key);
+        const answer = isOver || (await this.start(app, job));
+        if (answer === "later") this.due.set(key, { app, job, since: now });
+        else if (answer) this.due.delete(key);
       }
     } finally {
       this.isBusy = false;
