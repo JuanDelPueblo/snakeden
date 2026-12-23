@@ -206,7 +206,20 @@ async function startEverything() {
       .cwd(root)
       .quiet();
   }
-  const pebble = "ghcr.io/letsencrypt/pebble:2.10.3";
+  const pebble =
+    "ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef";
+  // The registry refuses some downloads for no reason, and gives them a moment later.
+  await waitFor(
+    "the image of Pebble",
+    async () => {
+      const { exitCode } = await $`docker pull --quiet ${pebble}`
+        .quiet()
+        .nothrow();
+      if (exitCode !== 0) await Bun.sleep(3000);
+      return exitCode === 0;
+    },
+    5,
+  );
   const id = (await $`docker create ${pebble}`.text()).trim();
   await $`docker cp ${id}:/app ${place("pebble")}`.quiet();
   await $`docker rm ${id}`.quiet();
