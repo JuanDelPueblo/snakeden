@@ -18,6 +18,9 @@ RestartPreventExitStatus=78
 RuntimeDirectory=snakeden
 RuntimeDirectoryMode=0700
 UMask=0077
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

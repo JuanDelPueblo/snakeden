@@ -46,7 +46,7 @@ say "A disk that existed before: a zvol with Debian on it"
 on 'zfs create -s -V 12G tank/devbox && udevadm settle && cat > /var/tmp/debian.qcow2' < "$WORK/debian.qcow2"
 on 'cat > /var/lib/snakeden/seed.img' < "$WORK/seed.img"
 on 'qemu-img convert -n -O raw /var/tmp/debian.qcow2 /dev/zvol/tank/devbox && rm /var/tmp/debian.qcow2 && sync && zpool sync tank
-  sha256sum /dev/zvol/tank/devbox > /run/disk-before; zfs snapshot tank/devbox@try && zfs create tank/vms && zfs clone tank/devbox@try tank/vms/devbox && udevadm settle; zfs list -t all'
+  sha256sum /dev/zvol/tank/devbox > /var/tmp/disk-before; zfs snapshot tank/devbox@try && zfs create tank/vms && zfs clone tank/devbox@try tank/vms/devbox && udevadm settle; zfs list -t all'
 
 say "Start a virtual machine from the clone"
 start=$SECONDS
@@ -107,8 +107,9 @@ healthy 2
 [ "$(on getenforce)" = Enforcing ] || fail "SELinux is not on"
 
 say "The old disk"
-on 'zfs get -Hp -o value written@try tank/devbox; sha256sum --check /run/disk-before 2>/dev/null; sha256sum /dev/zvol/tank/devbox' > "$answers/vms-old-disk.txt"
+on 'zfs get -Hp -o value written@try tank/devbox; sha256sum --check /var/tmp/disk-before' > "$answers/vms-old-disk.txt"
 [ "$(head -1 "$answers/vms-old-disk.txt")" = 0 ] || fail "The old disk was written to"
+grep -q "OK$" "$answers/vms-old-disk.txt" || fail "The old disk has changed"
 result "The disk that the clone was made from is untouched" yes
 
 say "Without the virtual machine's Incus"

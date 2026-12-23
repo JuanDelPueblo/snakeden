@@ -1,6 +1,6 @@
 # Answers of bootc
 
-These are real answers of bootc 1.17.1 from the machine in `image/test/`, for tests of the helper. The JSON files come from `bootc status --json`. Only their formatting was changed. The registry `10.0.2.2:5000` belongs to the test.
+These are real answers of bootc 1.17.1 from the machine in `image/test/`, for tests of the agent. The JSON files come from `bootc status --json`. Only their formatting was changed. The registry `10.0.2.2:5000` belongs to the test.
 
 | File                          | When                                                                                                |
 | ----------------------------- | --------------------------------------------------------------------------------------------------- |
