@@ -33,9 +33,11 @@ guest_answers() {
 
 say "Put the network card behind a bridge"
 on 'ip -br address; nmcli connection show; ls -l /dev/kvm' | tee "$answers/vms-before-bridge.txt"
-on systemd-run --quiet --collect --unit make-bridge /usr/libexec/snakeden/make-bridge
+on 'cat > /var/tmp/make-bridge && chmod 755 /var/tmp/make-bridge' < ./make-bridge
+on systemd-run --quiet --collect --unit make-bridge /bin/bash /var/tmp/make-bridge
 sleep 5; vm_wait 90
 for _ in $(seq 60); do on systemctl is-active --quiet make-bridge || break; sleep 1; done
+on /usr/libexec/snakeden/let-bridge-through
 on 'journalctl -b -u make-bridge --no-pager; ip -br address; bridge link; nmcli connection show' | tee "$answers/vms-bridge.txt"
 on 'ip -4 -br address show br0' | grep -q "$VM_HOST" || fail "The machine has not kept its address on the bridge"
 result "The machine keeps its address behind the bridge br0" yes

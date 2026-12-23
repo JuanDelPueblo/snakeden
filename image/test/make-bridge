@@ -1,4 +1,5 @@
 #!/bin/bash
+# What the agent does for a machine with a bridge, without the agent.
 # make-bridge [CARD]: puts the network card behind a bridge named br0, so that
 # virtual machines can be next to this machine in the network. The bridge takes
 # over the hardware address and the settings of the card, and so the address in
