@@ -393,22 +393,22 @@ The released source of Incus contains the code of everything it needs, so one ch
 
 Measured in virtual machines with four processors and 6 GB of memory on GitHub's computers. The registry was on the same computer, so the time for a download says little about a real one.
 
-| What                                                      | Result                                                                 |
-| --------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Build of the image                                        | @BUILD@                                                                |
-| Size of the image, compressed                             | @SIZE@                                                                 |
-| Used on the system disk with one version                  | 2.9 GB                                                                 |
-| Download for an update after a week, with another kernel  | 439 MB, and 928 MB before the image was packed anew                    |
-| Restart until SSH answers                                 | 15 to 16 seconds                                                       |
-| Restart into an update until SSH answers                  | 21 to 22 seconds                                                       |
-| Installation on an empty disk                             | 89 to 96 seconds                                                       |
-| System installed again, data kept                         | 92 to 113 seconds                                                      |
-| Back from an update without ZFS or without SSH, by itself | 60 to 64 seconds                                                       |
-| Back from an update that can't start, by itself           | 126 seconds                                                            |
-| Back from an update that hangs, by itself                 | Three times the wait of 20 minutes, 395 seconds with a wait of two     |
-| ISO                                                       | 1.8 GB, built in 6 to 7 minutes, asks its first question in 37 seconds |
-| Running Debian replaced                                   | @REPLACE@                                                              |
-| Restart with a virtual machine until SSH answers          | 25 to 26 seconds                                                       |
+| What                                                      | Result                                                                                       |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Build of the image                                        | About 12 minutes, with packing it anew                                                       |
+| Size of the image, compressed                             | 1.4 GB, of which the base is 0.9 GB                                                          |
+| Used on the system disk with one version                  | 3.0 GB                                                                                       |
+| Download for an update after a week, with another kernel  | 439 MB, and 928 MB before the image was packed anew                                          |
+| Restart until SSH answers                                 | 14 to 16 seconds                                                                             |
+| Restart into an update until SSH answers                  | 16 to 23 seconds                                                                             |
+| Installation on an empty disk                             | 82 to 96 seconds                                                                             |
+| System installed again, data kept                         | 92 to 113 seconds                                                                            |
+| Back from an update without ZFS or without SSH, by itself | 60 to 84 seconds                                                                             |
+| Back from an update that can't start, by itself           | 126 to 132 seconds                                                                           |
+| Back from an update that hangs, by itself                 | Three times the wait of 20 minutes. With a wait of 2 minutes in the test, 395 to 401 seconds |
+| ISO                                                       | 1.9 GB, built in 5 to 7 minutes, asks its first question after about 30 seconds              |
+| Running Debian replaced                                   | 3 to 5 minutes, download and restart included                                                |
+| Restart with a virtual machine until SSH answers          | 25 to 26 seconds                                                                             |
 
 ## What was tested, and what wasn't
 

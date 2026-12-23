@@ -187,6 +187,15 @@ app_is_back 3
 result "Proof 6, the pool and the app are back on a new system disk" "yes, $((SECONDS - start)) seconds after the start"
 vm_reboot; healthy 3
 
+say "Start without the data of the apps"
+on 'sed -i "s|subvol=snakeden,|subvol=gone,|" /etc/fstab'
+vm_reboot
+on 'systemctl is-active docker; findmnt /var/lib/snakeden' | tee "$answers/without-data.txt" || true
+grep -qx active "$answers/without-data.txt" && fail "Docker runs without the data of the apps"
+on 'sed -i "s|subvol=gone,|subvol=snakeden,|" /etc/fstab'
+vm_reboot; healthy 3
+result "Without the data of the apps, the machine answers and Docker waits" yes
+
 say "Start without the disks of the pool"
 vm_stop
 # shellcheck disable=SC2086
