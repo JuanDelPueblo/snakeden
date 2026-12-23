@@ -1,5 +1,6 @@
 import type { SharedKey } from "../../core/keys.ts";
 import type { LoginSecret } from "../../core/login-secret.ts";
+import type { SharedPasskey } from "../../core/passkeys.ts";
 import type { TrustedMachine } from "../../core/machine-care.ts";
 import type { SharedPush } from "../notifications/notifications.ts";
 
@@ -12,6 +13,8 @@ export type SharedWithHome = {
   push: SharedPush;
   /** For the command line. */
   keys: SharedKey[];
+  /** Missing from a main den before it had them. */
+  passkeys?: SharedPasskey[];
   /** Those that the home den can use. */
   machines: TrustedMachine[];
   /** The config repo, as "owner/name". */

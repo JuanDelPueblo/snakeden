@@ -68,6 +68,7 @@ The main den sends these to the home den at each change:
 
 - What it takes to check a login. The password itself isn't in it.
 - The keys for the command line, as hashes.
+- The names and public keys of the [passkeys](architecture.md#passkeys). You add, rename and remove them in the main den.
 - The keys and the list of devices for notifications.
 - The names and public keys of the machines, your name, and the name of the config repo.
 

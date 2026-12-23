@@ -35,7 +35,12 @@ import {
 } from "./protocol.ts";
 import { readMain } from "./read-main.ts";
 import type { createReporter } from "./report.ts";
-import { type JobRunner, type Machine, Requests } from "./requests.ts";
+import {
+  isHandled,
+  type JobRunner,
+  type Machine,
+  Requests,
+} from "./requests.ts";
 import type { Run } from "./run.ts";
 import type { JobStore, Store } from "./store.ts";
 import {
@@ -44,6 +49,7 @@ import {
   type SystemCareOptions,
 } from "./system-care.ts";
 import { AgentProblem } from "./system.ts";
+import { VmConsoles } from "./vm-console.ts";
 
 /** The service: keeps the line to the den, looks after the apps, and answers the command line. */
 export async function runAgent(
@@ -111,7 +117,7 @@ export async function runAgent(
       },
       report: () => void reportSoon(),
       receive(id, request, arrival) {
-        if (request.kind !== "follow-logs") {
+        if (isHandled(request)) {
           askers.set(id, line);
           void requests
             .receive(id, request, { ...arrival, den })
@@ -121,9 +127,16 @@ export async function runAgent(
             });
           return;
         }
+        const isConsole = request.kind === "open-console";
         if (!arrival.fresh) {
           const problem = "This request took too long to arrive. Try again.";
-          return connection.send({ type: "log-end", id, problem });
+          const type = isConsole ? "console-end" : "log-end";
+          return connection.send({ type, id, problem });
+        }
+        if (isConsole) {
+          const { vm, columns, rows } = request;
+          void consoles.start(id, vm, { columns, rows });
+          return;
         }
         logs.start(id, async (feed, signal) =>
           followApp(apps.requireEngine(), request, feed, signal),
@@ -131,6 +144,13 @@ export async function runAgent(
       },
       hear(message) {
         if (message.type === "stop-logs") return logs.stop(message.id);
+        if (message.type === "close-console") return consoles.stop(message.id);
+        if (message.type === "console-input") {
+          return consoles.input(message.id, message.data);
+        }
+        if (message.type === "console-size") {
+          return consoles.resize(message.id, message);
+        }
         // The den at home can use this machine, but not decide whom it trusts or where its config is.
         if (den === "home") return;
         if (message.type === "home-den") return trustHome(message.den);
@@ -150,7 +170,10 @@ export async function runAgent(
         ]);
       },
       changed(address) {
-        if (address === undefined) logs.stopAll();
+        if (address === undefined) {
+          logs.stopAll();
+          consoles.stopAll();
+        }
         if (den === "main") mainLine.changed(address !== undefined);
         if (den === "main") options.changed?.(address);
         else options.homeChanged?.(address);
@@ -162,7 +185,20 @@ export async function runAgent(
       messageBytes: 200 * 1024,
       everyMs: 200,
     });
-    const line: Line = { connection, logs };
+    // A VM has only one, so somebody in one den can end that of somebody in the other.
+    const consoles = new VmConsoles({
+      socket: options.incusSocket,
+      open: (vm, size) => own.openConsole(vm, size),
+      send: (message) => connection.send(message),
+      waitingBytes: () => connection.waitingBytes(),
+    });
+    const line: Line = {
+      connection,
+      stopAll() {
+        logs.stopAll();
+        consoles.stopAll();
+      },
+    };
     return line;
   }
   const mainLine = new MainLine();
@@ -178,7 +214,7 @@ export async function runAgent(
     const line = (home = newLine("home"));
     endHome = () => {
       ending.abort();
-      line.logs.stopAll();
+      line.stopAll();
     };
     line.connection
       .keep(AbortSignal.any([signal, ending.signal]))
@@ -307,7 +343,8 @@ export async function runAgent(
       showFile: (file) => changedFiles.show(file),
       tellFileChange: (id, diff) =>
         answer(id, { type: "file-change", id, diff }),
-      tellSealed: (id, text) => answer(id, { type: "sealed", id, text }),
+      tellPlaces: (id, places) => answer(id, { type: "places", id, places }),
+      tellSealed: (id, sealed) => answer(id, { type: "sealed", id, ...sealed }),
       tellJobLog: (id, lines) => answer(id, { type: "job-log", id, lines }),
       tellListed: (id, listed) =>
         answer(id, { type: "listed-backups", id, listed }),
@@ -323,7 +360,7 @@ export async function runAgent(
         void homeDns.look().catch(report("look after the names at home"));
         return await apps.tellNow().catch(report("tell about the apps"));
       }
-      if (job.kind === "control-vm") return await tellMachine();
+      if (/-vm(-state)?$/.test(job.kind)) return await tellMachine();
       if (job.kind === "apply-machine") await tellMachine();
       // Pools and disks can be others by now.
       await sendReport(false).catch(report("report"));
@@ -403,7 +440,7 @@ export async function runAgent(
     clearInterval(reports);
     clearInterval(space);
     endHome();
-    main.logs.stopAll();
+    main.stopAll();
     // Programs that still copy something would go on without anybody.
     const held = isSettled ? backups.hold().catch(() => {}) : undefined;
     await Promise.race([held, sleep(options.timing?.holdMs ?? 20_000)]);
@@ -412,7 +449,11 @@ export async function runAgent(
 }
 
 /** A line to one den. */
-type Line = { connection: Connection; logs: LogStreams };
+type Line = {
+  connection: Connection;
+  /** Ends what somebody follows on it. */
+  stopAll(): void;
+};
 
 /** The same keys, with the den at home in the place of the main one. */
 const homeStore = (store: Store): ConnectionOptions["store"] => ({
@@ -440,8 +481,8 @@ export type AgentOptions = {
     Machine,
     | ("report" | "testDisk" | "apps" | "own" | "backups" | "dns")
     | ("downloads" | "showFile" | "tellFileChange")
-    | ("tellSealed" | "tellListed" | "tellEntries" | "tellSealedBackup")
-    | "tellJobLog"
+    | ("tellPlaces" | "tellSealed" | "tellListed" | "tellEntries")
+    | ("tellSealedBackup" | "tellJobLog")
   >;
   /** To find Pi-hole among the containers. */
   docker: HomeDnsOptions["docker"];
@@ -464,6 +505,8 @@ export type AgentOptions = {
     reachDen: () => Promise<boolean>,
   ) => MachineSettings;
   run: Run;
+  /** Where Incus answers. */
+  incusSocket: string;
   /** Where everything is kept. */
   folder: string;
   /** For what is gone after a restart of the machine. */

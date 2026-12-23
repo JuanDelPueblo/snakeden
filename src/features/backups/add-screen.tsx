@@ -1,23 +1,11 @@
-import { cn } from "cn";
-import {
-  CloudIcon,
-  CopyIcon,
-  HardDriveIcon,
-  type LucideIcon,
-  UsbIcon,
-} from "lucide-react";
-import {
-  type ReactNode,
-  type SubmitEvent,
-  useEffect,
-  useId,
-  useState,
-} from "react";
+import { CloudIcon, CopyIcon, HardDriveIcon, UsbIcon } from "lucide-react";
+import { type SubmitEvent, useEffect, useState } from "react";
 import { useSearchParams } from "wouter";
 import { Problem } from "@/core/drivers.ts";
 import type { MachineBackups, Operation } from "@/core/types.ts";
 import { send } from "@/web/api.ts";
 import { confirm } from "@/web/components/confirm.tsx";
+import { Field, OptionCard, Select } from "@/web/components/form.tsx";
 import { ProblemNote } from "@/web/components/notes.tsx";
 import { OperationProgress } from "@/web/components/operation-progress.tsx";
 import { PageHeader } from "@/web/components/page-header.tsx";
@@ -172,14 +160,16 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
           aria-label="Where should copies go?"
           className="grid gap-2 @lg:grid-cols-3"
         >
-          <KindOption
-            {...{ icon: CloudIcon, title: "Google Drive", kind: "cloud" }}
+          <OptionCard
+            group="kind"
+            {...{ icon: CloudIcon, title: "Google Drive", value: "cloud" }}
             detail="Or another online storage"
             chosen={kind}
             onChoose={choose}
           />
-          <KindOption
-            {...{ icon: HardDriveIcon, title: "Another pool", kind: "folder" }}
+          <OptionCard
+            group="kind"
+            {...{ icon: HardDriveIcon, title: "Another pool", value: "folder" }}
             detail={
               pools.length > 0 ? "In this machine" : "This machine has none"
             }
@@ -187,8 +177,9 @@ function SetUp({ own, machine }: { own: MachineBackups; machine: string }) {
             chosen={kind}
             onChoose={choose}
           />
-          <KindOption
-            {...{ icon: UsbIcon, title: "USB disk", kind: "disk" }}
+          <OptionCard
+            group="kind"
+            {...{ icon: UsbIcon, title: "USB disk", value: "disk" }}
             detail="You plug it in from time to time"
             chosen={kind}
             onChoose={choose}
@@ -465,114 +456,6 @@ function Keep({
         </Field>
       </div>
     </SectionCard>
-  );
-}
-
-function KindOption({
-  kind,
-  chosen,
-  title,
-  detail,
-  icon: Icon,
-  disabled = false,
-  onChoose,
-}: {
-  kind: string;
-  chosen: Kind | undefined;
-  title: string;
-  detail: string;
-  icon: LucideIcon;
-  disabled?: boolean;
-  onChoose: (kind: Kind) => void;
-}) {
-  return (
-    <label
-      className={cn(
-        "flex min-h-14 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition-colors has-checked:border-primary has-checked:bg-primary/8 has-focus-visible:ring-3 has-focus-visible:ring-ring/50 @lg:flex-col @lg:items-start @lg:gap-2",
-        disabled ? "cursor-default opacity-60" : "hover:bg-muted/60",
-        "forced-colors:has-checked:outline-2",
-      )}
-    >
-      <input
-        type="radio"
-        name="kind"
-        className="sr-only"
-        checked={chosen === kind}
-        disabled={disabled}
-        onChange={() => onChoose(kind as Kind)}
-      />
-      <Icon aria-hidden className="size-5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0">
-        <span className="block font-medium">{title}</span>
-        <span className="block text-muted-foreground">{detail}</span>
-      </span>
-    </label>
-  );
-}
-
-function Field({
-  label,
-  hint,
-  problem,
-  children,
-}: {
-  label: string;
-  hint?: ReactNode;
-  problem?: string;
-  children: (props: {
-    id: string;
-    "aria-describedby"?: string;
-    "aria-invalid"?: true;
-  }) => ReactNode;
-}) {
-  const id = useId();
-  const about = `${id}-about`;
-  return (
-    <div>
-      <label htmlFor={id} className="mb-1.5 block font-medium">
-        {label}
-      </label>
-      {children({
-        id,
-        ...((hint || problem) && { "aria-describedby": about }),
-        ...(problem && { "aria-invalid": true }),
-      })}
-      {(problem || hint) && (
-        <p
-          id={about}
-          role={problem ? "alert" : undefined}
-          className={cn(
-            "mt-1.5",
-            problem ? "text-destructive" : "text-muted-foreground",
-          )}
-        >
-          {problem ?? hint}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function Select({
-  value,
-  onChange,
-  children,
-  ...props
-}: {
-  id: string;
-  value: string;
-  onChange: (value: string) => void;
-  children: ReactNode;
-}) {
-  return (
-    <select
-      {...props}
-      value={value}
-      onChange={({ target }) => onChange(target.value)}
-      className="h-8 w-full rounded-lg border border-input bg-card px-2 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm pointer-coarse:h-11"
-    >
-      {children}
-    </select>
   );
 }
 

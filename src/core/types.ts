@@ -14,6 +14,8 @@ export type Machine = {
   /** Null until the first answer arrives. */
   online: boolean | null;
   capabilities: Capability[];
+  /** SnakeDen can add VMs and shares to it, and change them. */
+  canChange?: true;
   // What follows stays as it was when a machine goes offline.
   /** From 0 to 1. */
   cpuUse?: number;
@@ -342,9 +344,22 @@ export type Vm = {
   cpus: number;
   memoryBytes: number;
   startsWithMachine: boolean;
+  /** Where it can be reached, as far as its machine has heard from it. */
+  address?: string;
+  /** The earlier states of its disk, newest first. Undefined when it can't have any. */
+  states?: VmSavedState[];
+  /** The path of a file, or the name of a volume such as "tank/vms/dev". */
+  disk?: string;
   actions: VmAction[];
   /** Why it doesn't run or can't be changed, where the machine knows. */
   problem?: string;
+};
+export type VmSavedState = {
+  id: string;
+  /** ISO date */
+  at: string;
+  /** Saved by itself, before the VM went back to an older one. */
+  isBeforeUndo?: true;
 };
 export type VmAction = "start" | "stop" | "restart";
 

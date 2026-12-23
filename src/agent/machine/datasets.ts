@@ -56,6 +56,9 @@ export async function readDatasets(run: Run): Promise<Dataset[]> {
   });
 }
 
+export const missingFolder = (path: string) =>
+  `The folder ${path} doesn't exist.`;
+
 /**
  * The names above a dataset that aren't there yet, the outermost first. ZFS could make them with "-p", but
  * mounts them then: a new dataset "tank/vms" would lie on the folder /mnt/tank/vms, and hide its files.
@@ -126,11 +129,28 @@ async function lookInside(
   if (real === undefined) {
     return error.includes("Not a directory")
       ? `${path} isn't a folder.`
-      : `The folder ${path} doesn't exist.`;
+      : (await isBehindLink(path, base ?? mnt, run, mnt))
+        ? `The folder ${path} would be behind a link to another one. Name the real one.`
+        : missingFolder(path);
   }
   return real === `${base}${path.slice("/mnt".length)}`
     ? undefined
     : `The folder ${path} is a link to another one. Name the real one.`;
+}
+
+/** Whether a folder that isn't there yet would land somewhere else than its path says. */
+async function isBehindLink(
+  path: string,
+  base: string,
+  run: Run,
+  mnt: string,
+): Promise<boolean> {
+  const rest = path.slice("/mnt".length);
+  const command = ["realpath", "--canonicalize-missing", "--", mnt + rest];
+  const { code, out } = await run(command, { timeoutMs: 20_000 }).catch(() => ({
+    ...{ code: 1, out: "" },
+  }));
+  return code !== 0 || out.trim() !== base + rest;
 }
 
 /** The dataset that a folder belongs to. */

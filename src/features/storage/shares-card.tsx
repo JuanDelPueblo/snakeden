@@ -1,32 +1,71 @@
-import { CircleCheckIcon, FolderIcon } from "lucide-react";
-import type { Share } from "@/core/types.ts";
+import { CircleCheckIcon, FolderIcon, PlusIcon } from "lucide-react";
+import { Link } from "wouter";
+import type { Machine, Share } from "@/core/types.ts";
 import { List, ListRow } from "@/web/components/list.tsx";
-import { LevelIcon } from "@/web/components/notes.tsx";
+import { EmptyState, LevelIcon } from "@/web/components/notes.tsx";
 import { SectionCard } from "@/web/components/section-card.tsx";
 import { ShowMore } from "@/web/components/show-more.tsx";
+import { buttonVariants } from "@/web/components/ui/button.tsx";
+import { addSharePath, changeSharePath } from "@/web/paths.ts";
+import { useOutdated } from "@/web/problems.ts";
 import { shareName, whoCanOpen } from "./words.ts";
 
 /** The folders that a machine shares with others, and whether they can be used now. */
 export function SharesCard({
   shares,
-  machine,
+  machine: { id, canChange },
+  machineName,
 }: {
   shares: Share[];
+  machine: Machine;
   /** Its name, when there are several. */
-  machine?: string;
+  machineName?: string;
 }) {
+  // What it said last may be old, and it wouldn't hear about a change.
+  const isOpen = useOutdated(id) === undefined && canChange;
   // The ones that need a hand must not hide behind "Show all".
   const sorted = shares.toSorted(
     (a, b) => Number(!a.problem) - Number(!b.problem),
   );
   return (
-    <SectionCard title="Shares" description={machine} padded={false}>
+    <SectionCard
+      title="Shares"
+      description={machineName}
+      padded={false}
+      action={
+        isOpen &&
+        shares.length > 0 && (
+          <Link
+            href={addSharePath(id)}
+            className={buttonVariants({ size: "sm", variant: "outline" })}
+          >
+            <PlusIcon />
+            Share a folder
+          </Link>
+        )
+      }
+    >
+      {shares.length === 0 && (
+        <EmptyState
+          icon={<FolderIcon />}
+          title="No shares"
+          action={
+            isOpen && (
+              <Link href={addSharePath(id)} className={buttonVariants()}>
+                <PlusIcon />
+                Share a folder
+              </Link>
+            )
+          }
+        />
+      )}
       <ShowMore items={sorted} limit={8} what="shares">
         {(shown) => (
           <List>
             {shown.map((share) => (
               <ListRow
                 key={share.id}
+                href={isOpen ? changeSharePath(share.id) : undefined}
                 icon={
                   <FolderIcon
                     aria-hidden

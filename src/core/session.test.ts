@@ -130,6 +130,64 @@ test("with a home den, one cookie is good for both and goes with one logout", ()
   expect(sessions.clear()[1]).toStartWith(gone);
 });
 
+test("a session of a passkey ends with it, and those of the password stay", () => {
+  const passkeys = new Set(["phone", "laptop"]);
+  const make = (url = settings.url) =>
+    new Sessions(
+      ...([url, () => loginSecret(settings), () => "den.example.com"] as const),
+      (id) => passkeys.has(id),
+    );
+  const [main, home] = [make(), make(new URL("https://home.den.example.com"))];
+  const start = Date.now();
+  const byPasskey = withCookie(tokenOf(main.create(start, "phone")));
+  const others = [
+    withCookie(tokenOf(main.create(start, "laptop"))),
+    withCookie(tokenOf(main.create(start))),
+  ];
+  expect(main.read(byPasskey)).toMatchObject({ passkey: "phone" });
+  expect(main.read(others[1]!)?.passkey).toBeUndefined();
+  // A renewed one still belongs to it.
+  const later = start + 2 * day;
+  const { renewal } = main.read(byPasskey, later)!;
+  const renewed = withCookie(tokenOf(renewal!));
+  expect(main.read(renewed, later)).toMatchObject({ passkey: "phone" });
+
+  const ends = [byPasskey, ...others].map((one) => main.endOf(main.read(one)!));
+  passkeys.delete("phone");
+  main.endPasskey("phone");
+  expect(ends.map(({ aborted }) => aborted)).toEqual([true, false, false]);
+  for (const den of [main, home]) {
+    expect(den.read(byPasskey)).toBeUndefined();
+    expect(den.read(renewed, later)).toBeUndefined();
+    for (const one of others) expect(den.read(one)).toBeDefined();
+  }
+  // Next to a session that still counts, it changes nothing.
+  const cookie = [others[1]!, renewed]
+    .map((one) => one.headers.get("cookie"))
+    .join("; ");
+  expect(main.read(withCookie(cookie), later)).toBeDefined();
+  main.endAll();
+  expect(ends.every(({ aborted }) => aborted)).toBeTrue();
+});
+
+test("nobody can turn the session of a passkey into one of the password", () => {
+  const dens = new Sessions(
+    ...([settings.url, () => loginSecret(settings), () => undefined] as const),
+    (id) => id === "laptop",
+  );
+  const token = tokenOf(dens.create(Date.now(), "phone"));
+  const [expiresAt, loggedInAt, , signature] = token.split(".");
+  for (const forged of [
+    `${expiresAt}.${loggedInAt}.${signature}`,
+    `${expiresAt}.${loggedInAt}..${signature}`,
+    `${expiresAt}.${loggedInAt}.laptop.${signature}`,
+    `${expiresAt}.${loggedInAt}.phone.laptop.${signature}`,
+    token,
+  ]) {
+    expect(dens.read(withCookie(forged))).toBeUndefined();
+  }
+});
+
 test("the cookie goes back to the den's own host and to no other", () => {
   const attributes = ([setCookie = ""]: string[]) =>
     setCookie.toLowerCase().split("; ").slice(1);

@@ -244,6 +244,12 @@ await runAgent(
     makeSettings: (readConfig) => {
       const settings = home.settings({
         ...{ readConfig, roundMs: 200, now: () => new Date() },
+        // The real one is a whole system from the internet.
+        async getImage({ name }, _, step) {
+          step(`Downloading ${name}`);
+          writeFileSync(inFolder("image.qcow2"), name);
+          return inFolder("image.qcow2");
+        },
       });
       const held = async () => {
         while (existsSync(inFolder("machine-waits"))) await Bun.sleep(10);
@@ -261,6 +267,7 @@ await runAgent(
       };
     },
     ...{ run, folder, runtimeFolder: inFolder("run") },
+    incusSocket: home.paths.incus,
     changed: (address) =>
       writeFileSync(inFolder("connected"), address === undefined ? "" : "yes"),
     timing: {

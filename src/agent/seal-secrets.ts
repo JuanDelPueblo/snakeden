@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { secretsFile } from "../config/app.ts";
+import { contentId } from "../core/content-id.ts";
 import { readSopsRules, recipientsFor } from "../config/sops.ts";
 import { ConfigRepo } from "./apps/config-repo.ts";
 import { layoutOf } from "./apps/layout.ts";
@@ -9,9 +10,9 @@ import { AppProblem } from "./apps/types.ts";
 import type { Run } from "./run.ts";
 
 /**
- * Puts secrets into the file with the secrets of an app, as it is in Git at a commit, and answers with
- * the encrypted text. Git may not have the app yet. Nothing on this machine or in Git changes. The values
- * are in no command, because everybody on the machine can read those.
+ * Puts secrets into the file with the secrets of an app or of the machine itself, as it is in Git at a
+ * commit, and answers with the encrypted text. Git may not have the app yet. Nothing on this machine or in
+ * Git changes. The values are in no command, because everybody on the machine can read those.
  */
 export async function sealSecrets(
   { run, root, machine, keyFile, publicKey, temporary }: SealOptions,
@@ -20,15 +21,16 @@ export async function sealSecrets(
     commit,
     values,
   }: {
-    app: string;
+    app?: string;
     commit: string;
     values: { name: string; value: string }[];
   },
-): Promise<string> {
+): Promise<{ text: string; seen?: string }> {
   if (values.length === 0) throw new AppProblem("There is nothing to encrypt.");
   const repo = new ConfigRepo({ run, folder: layoutOf(root).repo, url: "" });
   await repo.requireOnMain(commit);
-  const path = `${machine}/${app}/${secretsFile}`;
+  const place = app ? `${machine}/${app}` : machine;
+  const path = `${place}/${secretsFile}`;
   const before = await repo.text(commit, path);
 
   await mkdir(temporary, { recursive: true, mode: 0o700 });
@@ -57,7 +59,8 @@ export async function sealSecrets(
       const index = `[${JSON.stringify(name)}]`;
       await sops(["set", "--value-file", file, index, valueFile]);
     }
-    return await readFile(file, "utf8");
+    const text = await readFile(file, "utf8");
+    return { text, ...(before !== undefined && { seen: contentId(before) }) };
   } finally {
     if (existsSync(folder)) await rm(folder, { recursive: true, force: true });
   }
