@@ -8,7 +8,8 @@ RUN bun run build
 # The program for the machines. Bun on Alpine can only build it for Alpine, and the machines have another C library.
 FROM oven/bun:1.5.0-debian@sha256:5093ee12bc622d7a9bff71ead39a6f248e68d4161646ed6a208daa9464464709 AS agent
 WORKDIR /app
-COPY package.json tsconfig.json ./
+COPY package.json bun.lock tsconfig.json ./
+RUN bun install --frozen-lockfile --production --ignore-scripts
 COPY scripts ./scripts
 COPY src ./src
 # The version of this image, such as 0.1.123, and the commit. `snakeden setup` installs a den from them.

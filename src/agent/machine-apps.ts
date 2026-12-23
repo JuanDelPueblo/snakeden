@@ -1,5 +1,6 @@
 import type { Access, RepoAccess } from "./access.ts";
 import { fitApps } from "./app-reports.ts";
+import { Queue } from "./apps/queue.ts";
 import {
   type AppAction,
   type AppEngine,
@@ -61,6 +62,9 @@ export class MachineApps {
   private main: Main | undefined;
   private checkedAt: string | undefined;
   private isStarting = false;
+  private readonly refreshing = new Queue();
+  /** A look at the apps waits for its turn. */
+  private isRefreshDue = false;
   /** Why Git can't be read. */
   private gitProblem: string | undefined;
   private isOtherRepo = false;
@@ -121,8 +125,8 @@ export class MachineApps {
   async check(): Promise<void> {
     const engine = this.requireEngine();
     try {
-      this.apps = await engine.check();
-      this.main = await this.options.readMain();
+      await engine.check();
+      await this.refresh();
       this.checkedAt = new Date().toISOString();
       this.gitProblem = undefined;
     } catch (error) {
@@ -190,9 +194,7 @@ export class MachineApps {
   /** Tells how the apps are now, so that whoever hears of the end of a change also sees its effect. */
   async tellNow(): Promise<void> {
     if (!this.isStarted) return;
-    this.apps = await this.list();
-    // A new version may have come from a newer one.
-    this.main = await this.options.readMain();
+    await this.refresh();
     this.tell();
   }
 
@@ -304,15 +306,28 @@ export class MachineApps {
     this.engine = engine;
     this.stopWatching = new AbortController();
     const ending = AbortSignal.any([this.signal!, this.stopWatching.signal]);
-    this.apps = await engine.list();
-    this.main = await this.options.readMain();
+    await this.refresh();
     this.tellSoon();
     void engine
-      .watch((apps) => {
-        this.apps = apps;
-        this.tellSoon();
+      .watch(() => {
+        // One that waits already sees this too.
+        if (this.isRefreshDue) return;
+        this.isRefreshDue = true;
+        this.refresh()
+          .then(() => this.tellSoon())
+          .catch((error) => console.error("Couldn't list the apps:", error));
       }, ending)
       .catch((error) => console.error("Couldn't watch the apps:", error));
+  }
+
+  /** One after the other, so that the apps and the commit that they are compared with fit together. */
+  private refresh(): Promise<void> {
+    return this.refreshing.run(async () => {
+      this.isRefreshDue = false;
+      const apps = await this.list();
+      this.main = await this.options.readMain();
+      this.apps = apps;
+    });
   }
 
   /** A look at Git that nobody waits for. */

@@ -177,14 +177,24 @@ test.each([
     goOn();
     await system.startDen();
     expect((await system.endOf(id)).status).toBe(status as "failed");
-    expect(versionOf(await now("den"))).toBe(
-      status === "failed" ? "1.0.0" : version,
+    const left = status === "failed" ? "1.0.0" : version;
+    await system.until(
+      (state) => versionOf(system.app("den")(state)) === left,
+      `version ${left}`,
     );
 
     // The same with a version that Renovate has proposed.
     const next = version.replace("2.", "3.");
     await system.github.push("main", app("den", "snakeden:1.0.0"));
     if (status === "succeeded") await installAll();
+    else {
+      // The den refuses whoever agrees to a page from before this.
+      await system.post("/api/config/check", { id: `agent:${machineId}` });
+      await system.until(
+        ({ configSources: [one] }) => one!.changes.length === 0,
+        "the look at Git",
+      );
+    }
     await system.github.propose(1, { files: app("den", `snakeden:${next}`) });
     const request = await system.update("den", next);
     const hold = system.holdDocker();
@@ -338,6 +348,12 @@ test("Git goes back to the version that ran, not to one that never did", async (
     "failed",
   );
   system.startAgent();
+  // Back, and it has compared itself with Git.
+  await system.until(
+    ({ machines, configSources: [one] }) =>
+      machines[0]!.online && one!.changes.length > 0,
+    "the machine",
+  );
   await system.github.propose(2, { files: app("wiki", "wiki:3.0.0-crashes") });
   const second = await system.update("wiki", "3.0.0-crashes");
   const failed = await system.change("/api/apps/action", second);

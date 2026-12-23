@@ -258,8 +258,8 @@ function checkNested({ services }: Compose, report: Report) {
     );
     if (!outer) continue;
     report(
-      `${inner} is inside of ${outer.source}, which the app can write to. Whoever breaks into the app could put a link in its place, and see other folders of the machine after a restart. Mount two folders next to each other instead.`,
-      { line, level: "warning" },
+      `${inner} is inside of ${outer.source}, which the app can write to. Whoever breaks into the app could put a link in its place, and reach other folders of the machine after a restart. Mount two folders next to each other instead.`,
+      { line },
     );
   }
 }
