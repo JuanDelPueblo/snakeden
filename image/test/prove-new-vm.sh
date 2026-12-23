@@ -114,8 +114,8 @@ within "What top says about it" "$(on cat /run/top | awk '{ print $9 / 100 }')" 
 shown="$(awk '/^Pss_/ { sum += $2 * 1024 } END { printf "%d", sum }' "$answers/system-busy.txt")"
 within "The memory of the virtual machine" "$(number busy '.vms[0].memoryBytes')" "$((shown - 50000000))" "$((shown + 50000000))"
 within "The memory of the virtual machine" "$shown" 500000000 2300000000
-# vmstat: 13 user, 14 system, 15 idle, 16 waiting, 17 taken by others.
-within "What the machine keeps busy" "$(number busy .machine.cores)" $(on cat /run/vmstat | awk -v t="$(number busy .machine.threads)" '{ busy = t * ($13 + $14) / 100; print busy - 0.3, busy + 0.3 }')
+# vmstat: 15 idle, 16 waiting, 17 taken by others. The rest is work, also what it names on its own for virtual machines.
+within "What the machine keeps busy" "$(number busy .machine.cores)" $(on cat /run/vmstat | awk -v t="$(number busy .machine.threads)" '{ busy = t * (100 - $15 - $16 - $17) / 100; print busy - 0.3, busy + 0.3 }')
 [ "$(number busy .machine.threads)" = "$(on nproc)" ] || fail "The machine has another number of threads"
 result "One full thread in a container and in a virtual machine" "$(jq .cores <<< "$app") and $(number busy '.vms[0].cores') of the $(number busy .machine.cores) that are busy"
 result "300 MB in a container, and a virtual machine of 2 GiB" "$(jq .memoryBytes <<< "$app") and $(number busy '.vms[0].memoryBytes') bytes"
