@@ -1,0 +1,18 @@
+[Unit]
+Description=Install SnakeDen
+After=NetworkManager.service systemd-user-sessions.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=idle
+ExecStart=/usr/libexec/snakeden/ask
+Restart=always
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+
+[Install]
+WantedBy=multi-user.target

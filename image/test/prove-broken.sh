@@ -47,5 +47,6 @@ broken() {
 broken broken-zfs 2
 broken broken-ssh 3
 broken broken-start 4
+broken broken-hang 5
 vm_stop
 

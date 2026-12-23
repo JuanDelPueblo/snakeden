@@ -3,7 +3,7 @@
 # which has to be the same afterwards, bit for bit.
 cd "$(dirname "$0")"; . ./lib.sh
 answers="$WORK/answers"; mkdir -p "$answers"
-sudo apt-get install -q -y --no-install-recommends mtools dosfstools zfsutils-linux
+sudo apt-get install -q -y --no-install-recommends mtools dosfstools zfsutils-linux socat netpbm tesseract-ocr
 
 # The ISO is a USB stick here, as on a real machine. It comes first in the order of
 # starting, as a person would choose in the menu of the machine.
@@ -11,11 +11,32 @@ stick="-device qemu-xhci -drive if=none,id=iso,format=raw,readonly=on,file=$WORK
 system="$(disk "$WORK/system.raw" system)"
 data="$(disk "$WORK/data.raw" data)"
 sums() { sudo sha256sum "$WORK/system.raw" "$WORK/data.raw"; }
-monitor() { echo "$1" | sudo socat - "unix-connect:$WORK/monitor" > /dev/null; sleep 2; }
+monitor() { echo "$1" | sudo socat - "unix-connect:$WORK/monitor" > /dev/null; sleep "${2:-0.3}"; }
 # screen NAME: keeps a picture of what a person would see.
 screen() {
-  monitor "screendump $WORK/$1.ppm"
+  monitor "screendump $WORK/$1.ppm" 2
   sudo cat "$WORK/$1.ppm" | pnmtopng > "$answers/$1.png"
+}
+# read_screen NAME TEXT SECONDS: waits until the screen shows this text.
+read_screen() {
+  local limit=$((SECONDS + $3))
+  until screen "$1"; sudo cat "$WORK/$1.ppm" | pnmscale 2 2> /dev/null | pnmtopng 2> /dev/null | tesseract - - --psm 6 2> /dev/null | tee "$answers/$1.txt" | grep -qi "$2"; do
+    [ "$SECONDS" -lt "$limit" ] || { cat "$answers/$1.txt"; fail "The screen does not show: $2"; }
+    sleep 3
+  done
+}
+# type_in TEXT: what a person types, and Enter.
+type_in() {
+  local i key
+  for ((i = 0; i < ${#1}; i++)); do
+    key="${1:$i:1}"
+    case "$key" in
+      [A-Z]) key="shift-${key,}" ;;
+      -) key=minus ;; .) key=dot ;; /) key=slash ;; :) key=shift-semicolon ;;
+    esac
+    monitor "sendkey $key"
+  done
+  monitor 'sendkey ret' 1
 }
 # off SECONDS: waits until the machine has switched itself off.
 off() {
@@ -25,17 +46,10 @@ off() {
     sleep 2
   done
 }
-# look_inside: the labels and the journal on the disk of a machine that does not answer.
-look_inside() {
-  local loop; loop="$(sudo losetup --find --show --partscan --read-only "$WORK/system.raw")"; sleep 2
-  sudo mkdir -p /mnt/system; sudo mount -o ro,norecovery "${loop}p3" /mnt/system || sudo mount -o ro,norecovery "${loop}p4" /mnt/system
-  sudo sh -c 'cd /mnt/system/ostree/deploy/default; getfattr -n security.selinux var var/roothome var/roothome/.ssh var/roothome/.ssh/* deploy/*.0/etc deploy/*.0/etc/passwd deploy/*.0/etc/shadow
-    journalctl --directory var/log/journal --no-pager | grep -i -E "avc|denied|fail|sshd" | head -80'
-}
 pull_the_plug() { sudo kill "$(sudo cat "$WORK/pid")"; sleep 3; }
 
 say "Build the ISO"
-sudo apt-get install -q -y --no-install-recommends attr socat netpbm tesseract-ocr
+mkdir -p "$WORK/web"; cp "$WORK/key.pub" "$WORK/web/"
 mkdir -p "$WORK/iso"
 sudo podman pull --quiet --tls-verify=false "$REGISTRY/$NAME:first"
 start=$SECONDS
@@ -45,7 +59,7 @@ result "ISO built" "$((SECONDS - start)) seconds, $(($(stat -c %s "$WORK/iso/sna
 df -h /
 
 say "Make an empty disk and a disk with a pool"
-truncate -s 20G "$WORK/system.raw"; truncate -s 2G "$WORK/data.raw"
+truncate -s 24G "$WORK/system.raw"; truncate -s 2G "$WORK/data.raw"
 sudo modprobe zfs
 loop="$(sudo losetup --find --show "$WORK/data.raw")"
 sudo zpool create -m none -o compatibility=openzfs-2.1-linux tank "$loop"
@@ -53,63 +67,76 @@ sudo zfs create -o mountpoint="$WORK/tank" tank/photos
 echo 'do not lose me' | sudo tee "$WORK/tank/photo" > /dev/null
 sudo zpool export tank; sudo losetup --detach "$loop"
 before="$(sums)"
+data_before="$(sudo sha256sum "$WORK/data.raw")"
 
 say "Start the ISO without answers: it has to wait for a person"
 start=$SECONDS
 vm_start waiting $system $data $stick
-until screen welcome; tesseract "$answers/welcome.png" - 2>/dev/null | grep -i 'language'; do
-  [ $((SECONDS - start)) -lt 300 ] || fail "The installer shows no window"
-  sleep 5
-done
-result "Installer shows its window after" "$((SECONDS - start)) seconds"
-monitor 'sendkey alt-c'; sleep 40; screen overview
-tesseract "$answers/overview.png" - 2>/dev/null | grep -v '^ *$' | tee "$answers/overview.txt"
-pull_the_plug
+read_screen question 'Number of the disk' 300
+cat "$answers/question.txt"
+result "The installer asks after" "$((SECONDS - start)) seconds"
+grep -qi 'pool.*tank' "$answers/question.txt" || result "The list of disks does not name the pool" "$(grep -i '^ *[12] ' "$answers/question.txt" | xargs)"
+sleep 20
 [ "$(sums)" = "$before" ] || fail "The installer changed a disk without being asked"
 result "ISO without answers, two disks" "waits for a person and has changed neither"
-
-# answers_for DISK: a second stick with the file of answers for this machine.
-answers_for() {
-  sed -e "s/DISK\$/$1/" -e "s|SSH_KEY|$(cat "$WORK/key.pub")|" -e 's/HOSTNAME/den/' ../install/ks.cfg > "$WORK/ks.cfg"
-  rm -f "$WORK/answers.img"; truncate -s 8M "$WORK/answers.img"; mkfs.vfat -n OEMDRV "$WORK/answers.img"
-  mcopy -i "$WORK/answers.img" "$WORK/ks.cfg" ::ks.cfg
-}
-second_stick="-drive if=none,id=ks,format=raw,file=$WORK/answers.img -device usb-storage,drive=ks"
-
-say "Start it with answers that name a disk that is not there"
-answers_for virtio-other
-vm_start wrong $system $data $stick $second_stick
-sleep 90; screen wrong-disk
+# The empty disk is the first one in this machine.
+type_in 1; read_screen name 'Name of this machine' 20
+type_in den; read_screen github 'Your name on GitHub' 20
+(cd "$WORK" && python3 -m http.server --directory "$WORK/web" 8000 > /dev/null 2>&1 &)
+type_in http://10.0.2.2:8000/key.pub; sleep 20; screen installing
+read_screen installed 'Take the stick out' 400
 pull_the_plug
+vm_start by-hand $system $data
+vm_wait 150
+[ "$(on hostname)" = den ] || fail "The machine has another name"
+vm_stop
+[ "$(sudo sha256sum "$WORK/data.raw")" = "$data_before" ] || fail "The other disk has changed"
+result "Installed by answering the questions on the screen" yes
+
+# answers_for DISK DATA: a second stick with the file of answers for this machine.
+answers_for() {
+  sed -e "s/DISK\$/$1/" -e "s/^data=.*/data=$2/" -e "s|SSH_KEY|$(cat "$WORK/key.pub")|" -e 's/HOSTNAME/den/' ../install/answers.txt > "$WORK/answers.txt"
+  echo 'kernel=console=tty0 console=ttyS0,115200n8' >> "$WORK/answers.txt"
+  rm -f "$WORK/answers.img"; truncate -s 8M "$WORK/answers.img"; mkfs.vfat -n ANSWERS "$WORK/answers.img"
+  mcopy -i "$WORK/answers.img" "$WORK/answers.txt" ::answers.txt
+}
+second_stick="-drive if=none,id=answers,format=raw,file=$WORK/answers.img -device usb-storage,drive=answers"
+
+say "Start it with answers that don't fit"
+before="$(sums)"
+answers_for virtio-other erase
+vm_start wrong $system $data $stick $second_stick
+read_screen wrong-disk 'Correct the file' 300; pull_the_plug
+answers_for virtio-system ''
+vm_start not-empty $system $data $stick $second_stick
+read_screen not-empty 'Correct the file' 300; pull_the_plug
 [ "$(sums)" = "$before" ] || fail "The installer took another disk"
-result "Answers with a wrong name of the disk" "nothing is installed and no disk has changed"
+result "Answers with a wrong name of the disk, or for a disk that is not empty" "nothing is installed and no disk has changed"
 
 for firmware in uefi bios; do
   export FIRMWARE="$firmware"
   say "Install with the right answers ($firmware)"
   tag first
-  rm "$WORK/system.raw"; truncate -s 20G "$WORK/system.raw"
-  answers_for virtio-system; cp "$WORK/ks.cfg" "$answers/"
-  data_before="$(sudo sha256sum "$WORK/data.raw")"
+  answers_for virtio-system erase
   start=$SECONDS
   vm_start "install-$firmware" $system $data $stick $second_stick
-  sleep 75; screen "installing-$firmware"
-  off 400
+  off 500
   result "Installed from the ISO without a hand ($firmware)" "$((SECONDS - start)) seconds"
   [ "$(sudo sha256sum "$WORK/data.raw")" = "$data_before" ] || fail "The other disk has changed"
   result "Disk with the pool after the installation ($firmware)" "the same, bit for bit"
 
   say "Start the installed machine ($firmware)"
   vm_start "installed-$firmware" $system $data
-  (vm_wait 150) || { screen silent; pull_the_plug; look_inside; fail "The installed machine does not answer"; }
-  on 'uname -r; getenforce; lsblk -f; findmnt /sysroot; systemctl --failed; journalctl -b --no-pager -p err; journalctl -b --no-pager -u bootloader-update -u zfs-zed
+  vm_wait 150
+  on 'uname -r; getenforce; hostname; lsblk -f; findmnt /sysroot; systemctl --failed; journalctl -b --no-pager -p err; journalctl -b --no-pager -u bootloader-update -u zfs-zed
     ls -laZ /root/ /root/.ssh; cat /proc/cmdline; bootc status' | tee "$answers/iso-machine-$firmware.txt" || true
   on bootc status --json > "$answers/status-iso-$firmware.json"
   source="$(jq -r .status.booted.image.image.image "$answers/status-iso-$firmware.json")"
   [ "$source" = "10.0.2.2:5000/$NAME:stable" ] || fail "Updates would come from $source"
   result "Updates after the installation come from ($firmware)" "$source"
   [ "$(on getenforce)" = Enforcing ] || fail "SELinux is not on"
-  [ "$(on 'zpool import -f -R /mnt tank && zfs set mountpoint=/tank tank/photos; cat /mnt/tank/photo')" = 'do not lose me' ] ||
+  # Nothing is imported for good, so that the disk stays the same.
+  [ "$(on 'zpool import -N -o readonly=on -o cachefile=none -f tank && mkdir -p /run/photos && mount -t zfs -o zfsutil,ro tank/photos /run/photos; cat /run/photos/photo; umount /run/photos; zpool export tank')" = 'do not lose me' ] ||
     fail "The pool cannot be opened"
   result "The pool opens in the installed machine ($firmware)" yes
 
@@ -121,5 +148,19 @@ for firmware in uefi bios; do
   vm_reboot; vm_settled
   [ "$(on uname -r)" != "$old" ] || fail "The update did not start"
   result "Updated and started ($firmware)" "$old, then $(on uname -r)"
+  on 'echo "of an app" > /var/lib/snakeden/data-of-an-app; cat /etc/ssh/ssh_host_ed25519_key.pub' > "$WORK/host-key"
+  vm_stop
+
+  say "Install again from the ISO and keep the data ($firmware)"
+  answers_for virtio-system keep
+  vm_start "again-$firmware" $system $data $stick $second_stick
+  off 500
+  vm_start "kept-$firmware" $system $data
+  vm_wait 150
+  [ "$(on cat /var/lib/snakeden/data-of-an-app)" = "of an app" ] || fail "The data of the apps is gone"
+  [ "$(on cat /etc/ssh/ssh_host_ed25519_key.pub)" = "$(cat "$WORK/host-key")" ] || fail "The machine has new keys"
+  [ "$(on uname -r)" = "$old" ] || fail "The system is still the old one"
+  [ "$(sudo sha256sum "$WORK/data.raw")" = "$data_before" ] || fail "The other disk has changed"
+  result "Installed again from the ISO, with the data of the apps kept ($firmware)" yes
   vm_stop
 done
