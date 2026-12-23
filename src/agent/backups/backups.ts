@@ -124,6 +124,7 @@ class Service implements Backups {
     this.disks = new Disks({
       run,
       places: options.disks ?? "/run/snakeden/disk",
+      notes: this.layout.disks,
       ...(options.diskLinks && { links: options.diskLinks }),
     });
     this.freezer = new Freezer({
@@ -462,7 +463,7 @@ class Service implements Backups {
         slot: slugOf(name),
         open: async (signal) =>
           await this.repositories.open(target, await this.secrets(), {
-            ...{ mayCreate: true, signal, onWait: waiting(step) },
+            ...{ mayCreate: true, signal, ...telling(step) },
           }),
         freezer: this.freezer,
         state: this.state,
@@ -585,7 +586,7 @@ class Service implements Backups {
         target,
         await this.secrets(),
         {
-          ...{ signal, onWait: waiting(step) },
+          ...{ signal, ...telling(step) },
         },
       );
       try {
@@ -609,7 +610,7 @@ class Service implements Backups {
     const go = async () => {
       const secrets = await this.secrets();
       const opened = await this.repositories.open(target, secrets, {
-        ...{ signal, isUrgent: true, onWait: waiting(step) },
+        ...{ signal, onlyReads: true, ...telling(step) },
       });
       try {
         return await work(opened);
@@ -731,8 +732,10 @@ class Service implements Backups {
   }
 }
 
-const waiting = (step: Step) => () =>
-  step("Waiting until something else is done there");
+const telling = (step: Step) => ({
+  onWait: () => step("Waiting until something else is done there"),
+  onCheck: () => step("Checking the disk"),
+});
 
 function requireSuccess(result: BackupResult): BackupResult {
   if (result.succeeded) return result;

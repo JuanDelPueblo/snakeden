@@ -8,7 +8,6 @@ import {
   readdirSync,
   readlinkSync,
   readSync,
-  writeSync,
 } from "node:fs";
 import { join } from "node:path";
 import { sh } from "./agent/backups/test-lab.ts";
@@ -136,55 +135,6 @@ export function everythingIn(top: string): Record<string, string> {
   };
   walk(Buffer.alloc(0));
   return Object.fromEntries(Object.entries(all).toSorted());
-}
-
-/** Whether exFAT has a note on the disk that nobody has closed it. */
-export function isLeftOpen(device: string): boolean {
-  const start = Buffer.alloc(512);
-  const file = openSync(device, "r");
-  readSync(file, start, 0, 512, 0);
-  closeSync(file);
-  return (start.readUInt16LE(106) & 2) !== 0;
-}
-
-/**
- * Breaks the entry of a file in its folder, as when only a part of a change has reached the disk. The
- * answer undoes it. The name has to be the only one of its kind, and nothing may use the disk.
- */
-export function breakEntry(device: string, name: string): () => void {
-  // Longer names are in several places.
-  const wanted = Buffer.from(name.slice(0, 15), "utf16le");
-  const file = openSync(device, "r+");
-  const step = 4 * 1024 * 1024;
-  const part = Buffer.alloc(step + 512);
-  let at = -1;
-  for (let start = 0, size; at < 0; start += step) {
-    size = readSync(file, part, 0, part.length, start);
-    if (size <= 0) break;
-    const found = part.subarray(0, size).indexOf(wanted);
-    if (found >= 0) at = start + found;
-  }
-  closeSync(file);
-  if (at < 0) throw new Error(`${name} isn't on ${device}.`);
-  const put = (text: string) => {
-    const file = openSync(device, "r+");
-    writeSync(file, Buffer.from(text, "utf16le"), 0, 2, at);
-    closeSync(file);
-    sh(["blockdev", "--flushbufs", device]);
-  };
-  put("X");
-  return () => put(name[0]!);
-}
-
-/** Says on an exFAT that nobody has closed it. */
-export function leaveOpen(device: string): void {
-  const file = openSync(device, "r+");
-  const start = Buffer.alloc(512);
-  readSync(file, start, 0, 512, 0);
-  start.writeUInt16LE(start.readUInt16LE(106) | 2, 106);
-  writeSync(file, start, 0, 512, 0);
-  closeSync(file);
-  sh(["blockdev", "--flushbufs", device]);
 }
 
 export const linkOf = (uuid: string) => join("/dev/disk/by-uuid", uuid);

@@ -1,72 +1,53 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import type { Run } from "../run.ts";
-import { TargetProblem } from "./restic.ts";
 
-/** The program that checks and repairs it, for its errors in files. */
-const errorIn = /^ERROR: (\/.*?): /;
 /** Large disks with many files take a while. */
 const longestMs = 6 * 3_600_000;
 
 /**
- * exFAT has no journal. When a disk was pulled out, it can take space for free that has files in it, and
- * the next one to write there destroys them. It keeps a note about that itself, so only then this looks
- * for errors. In the folders of backups, they are from the backup that was interrupted, and nobody
- * needs those files. Everything else on the disk belongs to somebody, who has to decide.
+ * Looks for errors in an exFAT, and changes nothing. A repair can empty or delete files of somebody else,
+ * so only a person decides about one.
+ *
+ * The check stops at the first error of each file, and then doesn't see whether its other parts are shared
+ * with another file. So any error at all counts for the whole disk. Without one, every part of every file
+ * was compared, and nothing new can land on what is there.
  */
-export async function tidyExfat(
+export async function findErrors(
   device: string,
-  options: { run: Run; name: string; /** On the disk. */ ownFolder: string },
-): Promise<void> {
-  if (!(await isLeftOpen(device))) return;
-  const { run, name, ownFolder } = options;
-  const check = async (way: "-n" | "-p") => {
-    const { code, out, error } = await run(["fsck.exfat", way, device], {
+  { run, signal }: { run: Run; signal?: AbortSignal },
+): Promise<"none" | "errors" | "unknown"> {
+  let answer;
+  try {
+    answer = await run(["fsck.exfat", "-n", device], {
       timeoutMs: longestMs,
-      // Without it, the program can't write names with other than English letters.
-      environment: { LC_ALL: "C.UTF-8" },
-    }).catch((problem: NodeJS.ErrnoException) => {
-      if (problem.code !== "ENOENT") throw problem;
-      return { code: 127, out: "", error: "" };
+      ...(signal && { signal }),
     });
-    const lines = `${out}\n${error}`.split("\n").map((line) => line.trim());
-    return { code, errors: lines.filter((line) => /^ERROR|failed/.test(line)) };
-  };
-  const { code, errors } = await check("-n");
-  // Not every machine has the program. Linux itself uses the disk as it is.
-  if (code === 127) return;
-  const isOwn = (line: string) => {
-    const [, path = ""] = errorIn.exec(line) ?? [];
-    // Other machines can have theirs next to it.
-    return ["snakeden", ownFolder].some((one) =>
-      `${path}/`.startsWith(`/${one}/`),
-    );
-  };
-  const foreign = errors.find((line) => !isOwn(line));
-  if (foreign !== undefined) {
-    const [, path] = errorIn.exec(foreign) ?? [];
-    throw new TargetProblem(
-      "other",
-      `The disk "${name}" was unplugged too early, and has errors outside of the backups${path ? `, for example in ${path.slice(1)}` : ""}. Repair it on a computer with Windows or macOS, then plug it in here again.`,
-    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "unknown";
+    throw error;
   }
-  if (code === 0 || (code === 4 && errors.length > 0)) {
-    // This also counts the free space anew, and takes the note away.
-    const repaired = await check("-p");
-    if (repaired.code === 0 || repaired.code === 1) return;
-    errors.push(...repaired.errors);
-  }
-  throw new TargetProblem(
-    "other",
-    `The disk "${name}" was unplugged too early, and can't be repaired here. Check it on a computer with Windows or macOS.${errors[0] ? ` The check says: ${errors.at(-1)}` : ""}`,
-  );
+  const { code, out, error } = answer;
+  const errors = `${out}\n${error}`
+    .split("\n")
+    .filter((line) => /^\s*ERROR|failed/i.test(line));
+  if (code === 0 && errors.length === 0) return "none";
+  const shown = errors.slice(0, 5).join("\n");
+  console.error(`fsck.exfat found errors on ${device} (${code}):\n${shown}`);
+  return "errors";
 }
 
-/** Whether it's exFAT that nobody has closed. */
-async function isLeftOpen(device: string): Promise<boolean> {
+/**
+ * Whether it's exFAT, and whether that has a note that nobody has closed it. exFAT has no journal. When a
+ * disk was pulled out, it can take space for free that has files in it, and whoever writes there destroys
+ * them. Undefined for other file systems, and for one that is mounted elsewhere, which Linux knows better.
+ */
+export async function readExfat(
+  device: string,
+): Promise<{ isLeftOpen: boolean } | undefined> {
   const start = Buffer.alloc(512);
   try {
-    // Fails while it's mounted. It has the note then too, and nobody may repair it.
+    // The second one fails while it's mounted.
     const file = await open(device, constants.O_RDONLY | constants.O_EXCL);
     try {
       await file.read(start, 0, start.length, 0);
@@ -75,8 +56,8 @@ async function isLeftOpen(device: string): Promise<boolean> {
     }
   } catch {
     // When there is something wrong, to mount it fails as well, and says why.
-    return false;
+    return undefined;
   }
-  const isExfat = start.toString("latin1", 3, 11) === "EXFAT   ";
-  return isExfat && (start.readUInt16LE(106) & 2) !== 0;
+  if (start.toString("latin1", 3, 11) !== "EXFAT   ") return undefined;
+  return { isLeftOpen: (start.readUInt16LE(106) & 2) !== 0 };
 }

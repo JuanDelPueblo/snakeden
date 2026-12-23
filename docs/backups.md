@@ -139,13 +139,27 @@ A disk with exFAT, ext4 or XFS works as it is. Most disks for USB are sold with 
 
 Plug the disk in. The machine mounts it, backs up, and unmounts it. Take it away when SnakeDen says so. If you take it away too early, plug it in again, and the backup starts again.
 
-An exFAT disk that was taken away too early has a note about that on it. The machine then checks the file system before it uses the disk. It only repairs errors in the folders with backups, where a file can be half written. If other files on the disk have errors, it changes nothing and asks you to repair the disk. On Windows, open the properties of the disk, and choose "Check" under Tools. On a Mac, use "First Aid" in Disk Utility.
+An exFAT disk that was taken away too early has a note about that on it. The machine then checks the file system before it writes to the disk, which can take minutes on a large one. If the check finds errors, SnakeDen writes nothing to the disk, and asks you to [repair it](#repairing-a-disk). It never repairs a disk itself, because a repair can shorten or delete files. Until then you can still look into the backups and restore from them.
 
 Another format, such as NTFS, needs a change first. There are three ways:
 
 - Use another disk.
 - Keep the files on the disk, and add a partition with exFAT next to them. On Windows, open Disk Management, choose "Shrink Volume" for the partition that is there, and then "New Simple Volume" with exFAT in the space that this frees.
 - Copy the files to another place, format the disk with exFAT, and copy them back. This deletes everything that is still on the disk.
+
+### Repairing a disk
+
+A disk with exFAT can have errors after it was taken away too early.
+
+1. Copy the files that matter to you from the disk to another place. A repair can shorten or delete files that are damaged.
+2. Let another computer repair it:
+   - On Windows, right-click the disk in File Explorer, choose "Properties", then "Tools" and "Check". Or run `chkdsk X: /f`, with the letter of the disk for `X`.
+   - On a Mac, open Disk Utility, choose the disk, and then "First Aid".
+   - On Linux, run `lsblk --fs` to find the disk, and then `sudo fsck.exfat -p /dev/sdX1` with its name.
+3. Plug the disk into the machine again. The backup starts by itself.
+4. If SnakeDen then says that some backups are damaged, choose "Repair backups" there. This only concerns the backups, and brings back what is still on the machine.
+
+On Windows, this also gives back space that an interrupted backup has left taken without a file.
 
 ### Disks of VMs
 

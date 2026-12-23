@@ -19,8 +19,8 @@ type Entry = {
 
 /** Those that Linux can write to and that are worth having backups on. */
 const usable = ["ext2", "ext3", "ext4", "xfs", "btrfs", "exfat", "vfat"];
-/** Macs make a small partition of this kind on every disk, for starting from it. */
-const forStarting = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
+/** Computers start from partitions of this kind. Macs make a small one on every disk. */
+const forStarting = ["c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0xef"];
 const command = [
   ...["lsblk", "--json", "--bytes", "--output"],
   "NAME,UUID,FSTYPE,LABEL,MODEL,SIZE,HOTPLUG,RM,TRAN,PARTTYPE,MOUNTPOINTS",
@@ -47,7 +47,7 @@ function freeIn(entry: Entry, disk: Entry): FreeDisk[] {
   const isFree =
     uuid &&
     usable.includes(fstype ?? "") &&
-    parttype !== forStarting &&
+    !forStarting.includes(parttype ?? "") &&
     (isPluggedIn(entry) || isPluggedIn(disk)) &&
     mountpoints.every((place) => !place);
   if (!isFree) return below;

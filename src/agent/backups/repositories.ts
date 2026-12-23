@@ -3,7 +3,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import type { BackupTarget } from "../../config/backup.ts";
 import type { Run } from "../run.ts";
-import { openWay, type Way } from "./access.ts";
+import { openWay, type Purpose, type Way } from "./access.ts";
 import type { Disks } from "./disks.ts";
 import { type BackupLayout, shortHash } from "./layout.ts";
 import { Restic, TargetProblem } from "./restic.ts";
@@ -33,18 +33,17 @@ export class Repositories {
   async open(
     target: BackupTarget,
     secrets: BackupSecrets,
-    options: {
-      mayCreate?: boolean;
-      signal?: AbortSignal;
-      onWait?: () => void;
-      /** Somebody waits for the answer. */
-      isUrgent?: boolean;
-    } = {},
+    options: Purpose & { mayCreate?: boolean; onWait?: () => void } = {},
   ): Promise<OpenRepository> {
     const { run, machine } = this.options;
-    const { mayCreate = false, signal, onWait, isUrgent = false } = options;
+    const { mayCreate = false, signal, onWait, onCheck } = options;
+    const { onlyReads = false } = options;
     this.forgetOtherPlace(target);
-    const way = await openWay(target, secrets, this.options);
+    const way = await openWay(target, secrets, {
+      ...{ ...this.options, onlyReads },
+      ...(signal && { signal }),
+      ...(onCheck && { onCheck }),
+    });
     const { access, folder, close } = way;
     try {
       const restic = new Restic({
@@ -52,7 +51,7 @@ export class Repositories {
         ...(signal && { signal }),
         ...(onWait && { onWait }),
       });
-      await this.identify(target, restic, mayCreate, isUrgent);
+      await this.identify(target, restic, mayCreate, onlyReads);
       return { restic, close, ...(folder && { folder }) };
     } catch (error) {
       await close();

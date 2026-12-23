@@ -67,13 +67,10 @@ export function resticOf(repository: string): number {
 
 type FileSystem = "btrfs" | "ext4" | "exfat";
 
-/** Not every Linux can use exFAT. */
-export const hasExfat = () =>
-  Bun.which("mkfs.exfat") !== null &&
-  Bun.which("fsck.exfat") !== null &&
-  (/\texfat$/m.test(readFileSync("/proc/filesystems", "utf8")) ||
-    (Bun.which("modprobe") !== null &&
-      Bun.spawnSync(["modprobe", "exfat"]).exitCode === 0));
+/** Not every Linux can use exFAT. With EXFAT_TEST=1, the tests with it fail then. */
+export const hasExfat =
+  process.env.EXFAT_TEST === "1" ||
+  /\texfat$/m.test(readFileSync("/proc/filesystems", "utf8"));
 
 /** A disk in a file, for tests as root. */
 export class TestDisk {
@@ -182,6 +179,8 @@ export class Lab {
 
   pullOut(disk: TestDisk): void {
     rmSync(join(this.links, disk.uuid));
+    // Nobody plugs one in so soon that Linux can't tell the times apart.
+    Bun.sleepSync(20);
   }
 
   startEngine(): AppEngine {

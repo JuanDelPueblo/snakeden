@@ -43,6 +43,7 @@ test("a disk on USB is offered whatever the computer says about its port", async
           ...{ uuid: "67E3-17ED", fstype: "vfat", label: "EFI" },
           ...{ parttype: "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" },
         }),
+        part({ uuid: "5678-0123", fstype: "vfat", parttype: "0xef" }),
         part({
           ...{ uuid: "1234-ABCD", fstype: "exfat", label: "My Films" },
           ...{ hotplug: false, rm: false, tran: null },

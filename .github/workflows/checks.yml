@@ -208,7 +208,7 @@ jobs:
           ONLY: ${{ matrix.only || '.' }}
         run: >
           cd src/agent/backups &&
-          sudo env "PATH=$PATH" BACKUP_TEST=1 BACKUP_DOCKER_SOCKET=/var/run/docker.sock
+          sudo env "PATH=$PATH" BACKUP_TEST=1 EXFAT_TEST=1 BACKUP_DOCKER_SOCKET=/var/run/docker.sock
           bun test $TESTS --test-name-pattern "$ONLY"
 
   private:

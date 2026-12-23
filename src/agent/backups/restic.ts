@@ -15,6 +15,8 @@ export type Access = {
   environment: Record<string, string>;
   /** Over a network, so asking is slow and files should be large. */
   isRemote: boolean;
+  /** Not even a lock can be written there. */
+  isReadOnly?: boolean;
   /** In KiB per second. */
   uploadLimit?: number;
   /** Takes out of a text what nobody may see. */
@@ -42,6 +44,9 @@ export class TargetProblem extends BackupProblem {
     this.kind = kind;
   }
 }
+
+export const stoppedProblem = () =>
+  new TargetProblem("stopped", "It was stopped before it was done.");
 
 type Progress = (part: number) => void;
 type Message = Record<string, unknown> & { message_type?: string };
@@ -331,6 +336,7 @@ export class Restic {
         ...["restore", `${requireId(backup)}:${top}`, "--target", to],
         // Files with holes, such as databases, don't grow to their full size.
         ...["--verify", "--sparse", ...included(paths)],
+        ...(this.access.isReadOnly ? ["--no-lock"] : []),
       ],
       { patienceMs: 3 * hours, ...(onProgress && { onProgress }) },
     );
@@ -411,8 +417,7 @@ export class Restic {
     }
   }
 
-  private stopped = () =>
-    new TargetProblem("stopped", "It was stopped before it was done.");
+  private stopped = stoppedProblem;
 
   private judge(answer: Answer, { allowed = [0] }: CallOptions): Answer {
     const { code, messages, error } = answer;

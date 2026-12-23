@@ -20,6 +20,15 @@ export type Way = {
   close: () => Promise<void>;
 };
 
+/** What somebody wants there. */
+export type Purpose = {
+  /** Then a disk with errors is good enough. */
+  onlyReads?: boolean;
+  signal?: AbortSignal;
+  /** Called when a disk has to be checked first. */
+  onCheck?: () => void;
+};
+
 /** Google allows about this many requests per second before it slows a program down. */
 const requestsPerSecond = "10";
 
@@ -32,7 +41,7 @@ export async function openWay(
     machine: string;
     disks: Disks;
     isMounted: (path: string) => boolean;
-  },
+  } & Purpose,
 ): Promise<Way> {
   const { layout, machine, disks, isMounted } = options;
   mkdirSync(layout.temporary, { recursive: true, mode: 0o700 });
@@ -72,12 +81,17 @@ export async function openWay(
   }
 
   if (target.kind === "disk") {
+    const { onlyReads = false, signal, onCheck } = options;
+    const disk = await disks.open(target.uuid, {
+      ...{ name, mayWrite: !onlyReads },
+      ...(signal && { signal }),
+      ...(onCheck && { onCheck }),
+    });
     // Another machine can use the same disk.
-    const { path = `snakeden/${machine}` } = target;
-    const disk = await disks.open(target.uuid, name, path);
-    const folder = join(disk.folder, path);
+    const folder = join(disk.folder, target.path ?? `snakeden/${machine}`);
+    const { isReadOnly } = disk;
     try {
-      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      if (!isReadOnly) mkdirSync(folder, { recursive: true, mode: 0o700 });
     } catch (error) {
       await disk.close();
       const { code, message } = error as NodeJS.ErrnoException;
@@ -89,7 +103,8 @@ export async function openWay(
           );
     }
     const { close } = disk;
-    return { access: { ...access, repository: folder }, folder, close };
+    const own = { ...access, repository: folder, isReadOnly };
+    return { access: own, folder, close };
   }
 
   if (target.kind === "rest") {

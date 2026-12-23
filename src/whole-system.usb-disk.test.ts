@@ -8,6 +8,7 @@ import {
   linkSync,
   mkdirSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statfsSync,
   symlinkSync,
@@ -15,14 +16,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { Exfat, hashOf } from "./agent/backups/test-exfat.ts";
 import { password, sh } from "./agent/backups/test-lab.ts";
 import type { Backup, BackupTarget, DenState } from "./core/types.ts";
 import {
-  breakEntry,
   everythingIn,
-  isLeftOpen,
   isLinked,
-  leaveOpen,
   linkOf,
   lookInto,
   partition,
@@ -80,6 +79,10 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
   }, 10 * minutes);
   afterAll(async () => {
     console.log(system?.agentLog());
+    // Nobody can delete the states before a restore, as long as they can't be changed.
+    const snapshots = join(system.agentFolder, "snapshots");
+    const change = ["btrfs", "property", "set", "-f", "{}", "ro", "false", ";"];
+    sh(["find", snapshots, "-inum", "256", "-exec", ...change]);
     await system?.stop();
   });
 
@@ -236,14 +239,14 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
         const since = new Date().toISOString();
         const part = `${await usb.plugIn()}1`;
         // It goes on by itself, and may have begun already.
-        console.log(`Round ${round}: left open ${isLeftOpen(part)}`);
+        const exfat = new Exfat(part);
+        console.log(`Round ${round}: left open ${exfat.isLeftOpen}`);
         const { problems } = await settled(
           "the next backup",
           ({ goodAt = "", disk }) => goodAt > since && disk?.mayBeRemoved,
         );
         expect(problems).toEqual([]);
-        expect(isLeftOpen(part)).toBe(false);
-        const run = { id: target, action: "check" };
+        const run = { id: target, action: "check-backups" };
         expect(await system.change("/api/backups/run", run)).toMatchObject({
           status: "succeeded",
         });
@@ -253,51 +256,41 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
     );
   }
 
-  test(
-    "an error in a file of the backups is repaired",
-    async () => {
-      const [name = ""] = await lookInto(linkOf(uuid), (folder) =>
-        readdirSync(join(folder, "snakeden", machineId, "keys")),
-      );
-      const extra = "left-by-a-crash";
-      await lookInto(
-        linkOf(uuid),
-        (folder) =>
-          writeFileSync(
-            join(folder, "snakeden", machineId, "index", extra),
-            "half",
-          ),
-        "rw",
-      );
-      expect(name).toHaveLength(64);
-      breakEntry(linkOf(uuid), extra);
-      leaveOpen(linkOf(uuid));
-      expect(await backUp()).toMatchObject({ status: "succeeded" });
-      expect(isLeftOpen(linkOf(uuid))).toBe(false);
-      await expectForeign();
-    },
-    5 * minutes,
-  );
-
-  test(
-    "an error in another file is left to a person",
-    async () => {
-      const undo = breakEntry(linkOf(uuid), "Notes.txt");
-      leaveOpen(linkOf(uuid));
-      const hash = () => sh(["sha256sum", linkOf(uuid)]);
-      const before = hash();
-      const answer = await backUp();
-      expect(answer.status).toBe("failed");
-      expect(answer.problem).toStartWith(
-        'The disk "Films" was unplugged too early, and has errors outside of the backups',
-      );
-      expect(hash()).toBe(before);
-      undo();
-      expect(await backUp()).toMatchObject({ status: "succeeded" });
-      await expectForeign();
-    },
-    10 * minutes,
-  );
+  for (const damaged of ["Notes.txt", `snakeden/${machineId}/snapshots`]) {
+    test(
+      `with an error in ${damaged} is left to a person, and can still be read`,
+      async () => {
+        const backups = await listed("app:wiki");
+        // Its link would be gone for a moment after every change.
+        const part = realpathSync(linkOf(uuid));
+        const exfat = new Exfat(part);
+        exfat.breakRecord(damaged);
+        exfat.leaveOpen();
+        const before = hashOf(part);
+        expect(await backUp()).toMatchObject({
+          status: "failed",
+          problem:
+            'The disk "Films" has errors. Repair it on a Windows PC or Mac, then start the backup again.',
+        });
+        if (damaged === "Notes.txt") {
+          const app = everythingIn(data());
+          rmSync(data("strange"), { recursive: true });
+          const restored = await system.change("/api/backups/restore-app", {
+            ...{ item: "app:wiki", target, backup: backups[0]!.id },
+            version: "now",
+          });
+          expect(restored).toMatchObject({ status: "succeeded" });
+          expect(everythingIn(data())).toEqual(app);
+        }
+        expect(hashOf(part)).toBe(before);
+        // Somebody repairs it.
+        exfat.breakRecord(damaged);
+        expect(await backUp()).toMatchObject({ status: "succeeded" });
+        await expectForeign();
+      },
+      10 * minutes,
+    );
+  }
 
   test(
     "that is full of other files says so, and nothing breaks",
@@ -321,7 +314,8 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
           '"Films" is full. Free some space there, or keep fewer backups.',
       });
       expect(readdirSync(place)).toEqual([]);
-      expect((await listed("app:wiki")).length).toBeGreaterThan(5);
+      // Old ones may go to make space, but never all of them.
+      expect(await listed("app:wiki")).not.toEqual([]);
       await lookInto(
         linkOf(uuid),
         (folder) => rmSync(join(folder, large)),
@@ -333,7 +327,7 @@ describe.skipIf(!monitor)("a disk with exFAT", () => {
         (folder) => everythingIn(folder)["Filme 2019"]!,
       );
       expect(await backUp()).toMatchObject({ status: "succeeded" });
-      const run = { id: target, action: "check" };
+      const run = { id: target, action: "check-backups" };
       expect(await system.change("/api/backups/run", run)).toMatchObject({
         status: "succeeded",
       });
