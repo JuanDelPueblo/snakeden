@@ -3,6 +3,7 @@ import {
   type App,
   composeFile,
   isFreeName,
+  readApp,
   secretsExample,
   secretsFile,
   settingsFile,
@@ -24,6 +25,7 @@ import {
 } from "../../../config/data.ts";
 import { type Files, isName } from "../../../config/files.ts";
 import { readImage } from "../../../config/image.ts";
+import { identify } from "../../../config/identity.ts";
 import { portText } from "../../../config/ports.ts";
 import { readSopsRules, recipientsFor } from "../../../config/sops.ts";
 import { exposeOwn } from "./expose.ts";
@@ -218,9 +220,7 @@ export function planInstall(
   const updatesItself = request.updatesItself;
   const settings = [
     `updates = "${updatesItself ? "auto" : "ask"}"`,
-    ...(!isOwn && name !== template.name
-      ? [`name = ${JSON.stringify(name)}`]
-      : []),
+    ...(nameIn(compose, id) === name ? [] : [`name = ${JSON.stringify(name)}`]),
     ...(needs.length > 0 ? [`needs = ${listText(needs)}`] : []),
     ...(inSettings.length > 0 ? [`ports = ${listText(inSettings)}`] : []),
   ];
@@ -295,6 +295,10 @@ export function planInstall(
     ...{ files, secrets },
   };
 }
+
+/** What the labels in the file call the app. */
+const nameIn = (compose: string, id: string) =>
+  identify(readApp(`any/${id}`, new Map([[composeFile, compose]])).app).name;
 
 const listText = (all: string[]) =>
   `[${all.map((one) => JSON.stringify(one)).join(", ")}]`;

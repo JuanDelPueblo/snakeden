@@ -24,7 +24,12 @@ import { Switch } from "@/web/components/ui/switch.tsx";
 import { useDen } from "@/web/live.ts";
 import { useLeaveQuestion } from "@/web/navigation.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
-import { addMachinePath, appPath, installPath } from "@/web/paths.ts";
+import {
+  addMachinePath,
+  appPath,
+  installPath,
+  machinePath,
+} from "@/web/paths.ts";
 import { QuestionField, SelectField, TextField } from "./fields.tsx";
 import { FirstStepNote } from "./first-step.tsx";
 import {
@@ -367,8 +372,24 @@ function InstallPage({
               {(problem || others.length > 0) && (
                 <div role="alert" className="flex flex-col gap-2">
                   {problem && <ProblemNote>{problem}</ProblemNote>}
-                  {others.map(({ text }) => (
-                    <ProblemNote key={text}>{text}</ProblemNote>
+                  {others.map(({ field, text }) => (
+                    <ProblemNote
+                      key={text}
+                      action={
+                        field === "machine" && (
+                          <Link
+                            href={machinePath(machineId)}
+                            className={buttonVariants({
+                              ...{ size: "sm", variant: "outline" },
+                            })}
+                          >
+                            Show machine
+                          </Link>
+                        )
+                      }
+                    >
+                      {text}
+                    </ProblemNote>
                   ))}
                 </div>
               )}

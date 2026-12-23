@@ -259,6 +259,19 @@ test("ports that stay open are in app.toml, by the port in the container", async
   expect(planned.plan.ports).toEqual(["5353/udp"]);
 });
 
+test("the name that somebody gives counts more than a label", async () => {
+  const planned = await planOwn(
+    `services:
+  bot:
+    image: own:1.0.0
+    labels: { homepage.name: Another }
+`,
+    { name: "My bot", address: undefined },
+  );
+  if ("mistakes" in planned) throw new Error(JSON.stringify(planned));
+  expect(planned.files.get("app.toml")).toContain('name = "My bot"');
+});
+
 test("without anything to open there is no address", async () => {
   const planned = await planOwn("services:\n  bot:\n    image: own:1.0.0\n", {
     address: undefined,

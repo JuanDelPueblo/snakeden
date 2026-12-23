@@ -717,7 +717,7 @@ class Reading {
     this.folders.set(path, `./files/${name}`);
     this.ask({
       ...{ id, kind: "file", label: `What is in ${posix.basename(path)}` },
-      hint: "The app reads this file, and it isn't in the Compose file.",
+      hint: "The app reads this file. It goes into Git as it is, so leave out passwords.",
     });
     this.change(
       `The file ${posix.basename(path)} is in Git next to the Compose file.`,
