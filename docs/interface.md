@@ -99,7 +99,7 @@ When the reply is an operation, a toast tells how it ended, whatever screen the 
 - Colour never carries a meaning alone. An icon or a word says the same.
 - Screens work from 320 px wide. The sidebar gives way to the bottom bar below 768 px. Check long names and 200% zoom.
 - Lay out a row by the width of its card with container queries such as `@3xl:`, not by the width of the window. With the sidebar open, a tablet has less room for a row than its window suggests.
-- Nothing depends on hovering. A tooltip may only repeat or refine what is already there. A control that waits for a mouse, such as the way to the details on a tile of Home, also appears with the focus of the keyboard, moves nothing, and takes no taps while it's invisible. Another way leads to the same place.
+- Nothing depends on hovering. A tooltip may only repeat or refine what is already there. A control that waits for a mouse, such as the menu on a tile of Home, also appears with the focus of the keyboard, moves nothing, and takes no taps while it's invisible. Another way leads to the same place.
 - Nothing depends on a long press either, because nobody sees that it exists. It opens the same as other pages do.
 - A contrast theme of the device removes shadows and replaces the colours of backgrounds. The rules at the end of `styles.css` draw a line around what is chosen and what has the focus. Anything else that only a background shows needs a class for `forced-colors`.
 - Everything that can be tapped answers on at least 44 by 44 pixels on a touch screen. The components in `ui` do this by themselves, some of them with an invisible edge.
@@ -113,14 +113,16 @@ A panel that stays open next to the page, like the logs of an app, sets the CSS 
 
 All groups share one grid. A group takes whole columns, and neither its edge nor its padding takes room from them: the space is inside the tiles. So the tiles stand below each other across all groups, at every width. Each picture has a plate of the same size, whatever its own shape is.
 
-A tap opens the app. The page of the app is one step further:
+A tap or a click opens the app. `TileMenu` has everything else: the state of the app, the way to its page, and its actions.
 
-- With a mouse or the keyboard, a button for the details appears on the tile.
-- A long press with a finger or a pen opens a menu with the state of the app, its details and its actions. `useLongPress` decides by the pointer and not by the device, so a laptop with a touch screen has both. The browser's own menu for links stays away for the finger, and stays as it is for the mouse.
-- A tile of an app that is stopped or offline leads to the page of the app.
-- The list "Apps", the search, and the page of the machine lead there too.
+- With a mouse or the keyboard, a button with three dots appears on the tile and opens it as a menu.
+- With a finger or a pen, a long press opens it as a sheet at the bottom.
 
-Bookmarks have no page here, so a long press on one opens the menu of the browser.
+Both show the same list. `useLongPress` decides by the pointer and not by the device, so a laptop with a touch screen has both. For the finger, the browser's own menu for links stays away. For the mouse, it stays as it is.
+
+Nobody has to know about the menu to get to the page of an app. The list "Apps", the search and the page of the machine lead there, and so does a tap on the tile of an app that is stopped or offline.
+
+Bookmarks have neither a page nor actions here, so they have no button, and a long press on one opens the menu of the browser.
 
 ## Pictures
 

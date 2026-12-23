@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import type {
+  Alert,
   App,
   Connection,
   DenState,
@@ -44,7 +45,7 @@ test("a machine joins, gets its updates, restarts and leaves again", async ({
 
   const updates = card(page, "System updates");
   await expect(updates).toContainText(/New version of \w+ \d+, 20\d\d/);
-  await expect(updates).toContainText("It downloads by itself at night.");
+  await expect(updates).toContainText("Downloads by itself at night");
   await updates.getByRole("button", { name: "Download update" }).click();
   await expect(updates).toContainText("Downloading the new version");
   await expect(
@@ -474,13 +475,12 @@ test("a disk that is too hot is marked, and comes before healthy ones", async ({
   });
   const disks = [disk("cool"), disk("hot")];
   const alert = {
-    id: "hot",
+    id: "agent:shed/hot/hot",
     machineId: "shed",
     diskId: "hot",
     source: "agent:shed",
     level: "warning" as const,
     title: "Disk disk-hot in Shed is too hot",
-    text: "Make sure that the fans run.",
     since: ago(1),
   };
   const machine = { ...shed, system: { ...system, disks } };
@@ -681,4 +681,70 @@ test("a machine whose key Git doesn't know offers to save it there", async ({
   await expect(
     page.getByRole("button", { name: "Save key in Git" }),
   ).toBeHidden();
+});
+
+test("a problem leads to its place on the page of the machine", async ({
+  page,
+}) => {
+  await logIn(page, "/activity");
+  const failing = page.getByRole("link", {
+    name: "Disk sda in Garage server is failing",
+  });
+  await failing.click();
+  await expect(title(page, "Garage server")).toBeVisible();
+  // The list says only what is wrong, and the disk has the rest and is open already.
+  const problems = page.getByRole("region", {
+    name: "3 problems need attention",
+  });
+  await expect(problems).not.toContainText("sectors");
+  const disk = page.getByRole("button", { name: /^sda/ });
+  await expect(disk).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByText("12 damaged sectors.")).toBeInViewport();
+
+  // From here, it's no step to go back from, however often somebody follows one.
+  await disk.click();
+  await expect(disk).toHaveAttribute("aria-expanded", "false");
+  await problems.getByRole("link", { name: /^Disk sda/ }).click();
+  await expect(disk).toHaveAttribute("aria-expanded", "true");
+  await problems.getByRole("link", { name: /almost full$/ }).click();
+  const inUse = page.getByRole("region", { name: "In use" });
+  await expect(inUse).toBeFocused();
+  await expect(inUse).toBeInViewport();
+  await page.goBack();
+  await expect(title(page, "Activity")).toBeVisible();
+});
+
+test("more about a problem is on the page that it leads to", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/machines/garage-server");
+  const alert = (id: string, more: Partial<Alert>): Alert => ({
+    ...{ id, source: "github", level: "warning", title: id },
+    ...{ since: new Date().toISOString(), text: `More about ${id}`, ...more },
+  });
+  const alerts = [
+    alert("the memory", { machineId: "garage-server" }),
+    alert("a test", { machineId: "garage-server", diskId: "garage-3" }),
+    alert("the app", {
+      ...{ machineId: "home-server", appId: "home-server/grafana" },
+    }),
+  ];
+  await say("/api/events", "state", { alerts });
+  const system = page.getByRole("region", { name: "System", exact: true });
+  await expect(system).toContainText("More about the memory");
+  await expect(system).not.toContainText("a test");
+  await page
+    .getByRole("region", { name: "2 problems need attention" })
+    .getByRole("link", { name: "a test" })
+    .click();
+  await expect(page.getByText("More about a test")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^sdc/ })).toContainText(
+    "Needs attention",
+  );
+
+  await page.goto("/apps/home-server/grafana");
+  await expect(title(page, "Grafana")).toBeVisible();
+  await say("/api/events", "state", { alerts });
+  await expect(page.getByText("More about the app")).toBeVisible();
 });

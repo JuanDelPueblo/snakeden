@@ -1,5 +1,4 @@
 import { cn } from "cn";
-import { InfoIcon } from "lucide-react";
 import {
   type CSSProperties,
   type ReactNode,
@@ -50,25 +49,8 @@ export function TileGroups({
   hidden: App[];
 }) {
   const machines = useDen("machines");
-  const pressed = useRef<HTMLElement>(null);
-  const [menu, setMenu] = useState({ key: "", open: false });
-  // By its key, because the app can change while the menu is open.
-  const chosen = groups
-    .flatMap(({ tiles }) => tiles)
-    .find(({ key }) => key === menu.key);
   return (
     <div className="flex flex-col gap-2 @2xl:gap-3">
-      {chosen?.app && (
-        <TileMenu
-          key={chosen.key}
-          tile={chosen}
-          app={chosen.app}
-          isOffline={isOffline(machines, chosen.app)}
-          open={menu.open}
-          onClose={() => setMenu((now) => ({ ...now, open: false }))}
-          focusAfter={() => pressed.current?.querySelector("a")}
-        />
-      )}
       <div className={gridLook}>
         {groups.map(({ name, tiles }) => (
           <Group
@@ -82,10 +64,6 @@ export function TileGroups({
                   key={tile.key}
                   tile={tile}
                   isOffline={isOffline(machines, tile.app)}
-                  onLongPress={(element) => {
-                    pressed.current = element;
-                    setMenu({ key: tile.key, open: true });
-                  }}
                 />
               ))}
             </ul>
@@ -158,26 +136,21 @@ function GroupName({ id, children }: { id: string; children: ReactNode }) {
   );
 }
 
-function TileItem({
-  tile,
-  isOffline,
-  onLongPress,
-}: {
-  tile: Tile;
-  isOffline: boolean;
-  onLongPress: (element: HTMLElement) => void;
-}) {
+function TileItem({ tile, isOffline }: { tile: Tile; isOffline: boolean }) {
   const { name, url, description, icon, app, state } = tile;
   const isOld = useAreAppsOutdated();
   /** Most tiles have nothing to say, because their app simply runs. */
   const isShown = state && (isOffline || state !== "running");
   const isDead = isOff(state, isOffline);
+  const [isPressed, setPressed] = useState(false);
+  const item = useRef<HTMLLIElement>(null);
   // A bookmark has nothing but its address, so the browser's own menu says more.
-  const longPress = useLongPress(app && onLongPress);
+  const longPress = useLongPress(app && (() => setPressed(true)));
   const linkLook =
     "line-clamp-2 text-xs leading-tight font-medium [overflow-wrap:anywhere] outline-none after:absolute after:inset-x-1 after:inset-y-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring @2xl:line-clamp-1 @2xl:text-sm @2xl:leading-5";
   return (
     <li
+      ref={item}
       {...longPress}
       className={cn(
         "group/tile relative isolate flex min-w-0 flex-col gap-2 px-2.5 py-2 @2xl:min-h-16 @2xl:flex-row @2xl:items-center @2xl:gap-3 @2xl:px-3.5",
@@ -238,16 +211,17 @@ function TileItem({
           )
         )}
       </div>
-      {app && !isDead && (
-        // It waits for a mouse or the keyboard. A finger opens the menu instead, and must never hit
-        // something that it can't see.
-        <Link
-          href={appPath(app.id)}
-          aria-label={`Details of ${name}`}
-          className="pointer-events-none absolute top-0 right-1 z-10 grid size-11 place-items-center rounded-xl text-muted-foreground opacity-0 transition-[opacity,color] outline-none hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring @2xl:top-1/2 @2xl:-translate-y-1/2 [@media(any-hover:hover)]:group-[&:hover]/tile:pointer-events-auto [@media(any-hover:hover)]:group-[&:hover]/tile:opacity-100"
-        >
-          <InfoIcon aria-hidden className="size-4" />
-        </Link>
+      {app && (
+        // The button waits for a mouse or the keyboard. A finger must never hit something that it can't see.
+        <TileMenu
+          tile={tile}
+          app={app}
+          isOffline={isOffline}
+          isPressed={isPressed}
+          onClose={() => setPressed(false)}
+          focusAfter={() => item.current?.querySelector("a")}
+          className="pointer-events-none absolute top-0 right-1 z-10 opacity-0 transition-[opacity,color] focus-visible:pointer-events-auto focus-visible:opacity-100 data-popup-open:pointer-events-auto data-popup-open:opacity-100 @2xl:top-1/2 @2xl:-translate-y-1/2 [@media(any-hover:hover)]:group-[&:hover]/tile:pointer-events-auto [@media(any-hover:hover)]:group-[&:hover]/tile:opacity-100"
+        />
       )}
     </li>
   );

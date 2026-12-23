@@ -248,24 +248,24 @@ function aboutApps(
       const [, path] = /^Nothing is mounted at (\S+),/.exec(problem) ?? [];
       const title = path
         ? `${name} can't start, because ${path} isn't there`
-        : state === "stopped"
-          ? `${name} is down`
-          : `${name} has a problem`;
+        : // One that runs only has a problem when a change could be neither finished nor taken back.
+          (troubles[state]?.(name) ??
+          `The last change of ${name} didn't finish`);
       return { ...shared, title, text: problem };
     }
-    if (stopped) return [];
-    switch (state) {
-      case "stopped":
-        return { ...shared, title: `${name} is down` };
-      case "partial":
-        return { ...shared, title: `${name} is only partly running` };
-      case "unhealthy":
-        return { ...shared, title: `${name} isn't healthy` };
-      default:
-        return [];
-    }
+    const title = stopped ? undefined : troubles[state]?.(name);
+    return title && state !== "unknown" ? { ...shared, title } : [];
   });
 }
+
+const troubles: Partial<
+  Record<ReportedApp["state"], (name: string) => string>
+> = {
+  stopped: (name) => `${name} is down`,
+  partial: (name) => `${name} is only partly running`,
+  unhealthy: (name) => `${name} isn't healthy`,
+  unknown: (name) => `The state of ${name} is unknown`,
+};
 
 /** The level of the alert about each file system, so that its bar has the same colour. */
 export function withLevels(

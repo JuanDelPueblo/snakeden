@@ -119,7 +119,10 @@ test("alerts name what is wrong, and leave out what somebody wanted", () => {
     "Wiki is down",
   ]);
   expect(find(reportOf(), [], false, [app({ problem: why })])).toMatchObject([
-    { title: "Wiki has a problem", text: why, appId: "home/wiki" },
+    {
+      ...{ title: "The last change of Wiki didn't finish", text: why },
+      appId: "home/wiki",
+    },
   ]);
   const docker = "Docker doesn't answer on this machine.";
   const silent = app({ state: "unknown", problem: docker });

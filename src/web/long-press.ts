@@ -26,9 +26,7 @@ type Press = {
  * the finger nor its own menu for it. A mouse keeps everything as it is, also on a device that has both.
  * Give the handlers to the element, and leave `open` out where there is nothing to open.
  */
-export function useLongPress<T extends Element>(
-  open: ((element: T) => void) | undefined,
-) {
+export function useLongPress(open: (() => void) | undefined) {
   const press = useRef<Press>(undefined);
   const latest = useRef(open);
   latest.current = open;
@@ -40,7 +38,7 @@ export function useLongPress<T extends Element>(
     press.current.isOver = true;
   }
 
-  function fire(element: T) {
+  function fire() {
     const { current } = press;
     if (!current || current.isOver || current.hasOpened) return;
     clearTimeout(current.timer);
@@ -48,23 +46,28 @@ export function useLongPress<T extends Element>(
     ignoreClick();
     // Some browsers only allow this after the first tap on a page, and Safari doesn't have it.
     navigator.vibrate?.(10);
-    latest.current?.(element);
+    latest.current?.();
   }
 
+  /** React also tells about what happens in a menu that the element has opened, wherever that is. */
+  const isInside = ({ currentTarget, target }: MouseEvent) =>
+    currentTarget.contains(target as Node);
+
   return {
-    onPointerDown(event: PointerEvent<T>) {
+    onPointerDown(event: PointerEvent) {
+      if (!isInside(event)) return;
       // A second finger means a gesture, such as zooming.
       if (!event.isPrimary) return giveUp();
       clearTimeout(press.current?.timer);
       press.current = undefined;
       if (!latest.current || event.pointerType === "mouse") return;
-      const { currentTarget, clientX: x, clientY: y } = event;
+      const { clientX: x, clientY: y } = event;
       press.current = {
         ...{ x, y, isDown: true, isOver: false, hasOpened: false },
-        timer: setTimeout(() => fire(currentTarget), holdMs),
+        timer: setTimeout(fire, holdMs),
       };
     },
-    onPointerMove({ clientX, clientY }: PointerEvent<T>) {
+    onPointerMove({ clientX, clientY }: PointerEvent) {
       if (!press.current?.isDown) return;
       const { x, y } = press.current;
       if (Math.hypot(clientX - x, clientY - y) > mostPixels) giveUp();
@@ -78,18 +81,18 @@ export function useLongPress<T extends Element>(
       giveUp();
       if (press.current) press.current.isDown = false;
     },
-    onContextMenu(event: MouseEvent<T>) {
+    onContextMenu(event: MouseEvent) {
       const { pointerType } = event.nativeEvent as globalThis.PointerEvent;
       const isTouch = pointerType
         ? pointerType !== "mouse"
         : press.current?.isDown;
-      if (!isTouch || !latest.current) return;
+      if (!isTouch || !latest.current || !isInside(event)) return;
       event.preventDefault();
       // Whoever has set a shorter time on the device gets it.
-      fire(event.currentTarget);
+      fire();
     },
     /** Otherwise, the link comes along with the finger. */
-    onDragStart(event: DragEvent<T>) {
+    onDragStart(event: DragEvent) {
       if (press.current?.isDown) event.preventDefault();
     },
   };
