@@ -104,13 +104,13 @@ test("before the first look and for an unknown connection, nothing is claimed", 
 
 test("old rows go, and what still holds stays", () => {
   const { database, history } = begin();
-  history.look(good, start - 30 * day);
-  history.happened("ntfy", [{ text: "Old" }], start - 30 * day);
-  // Nothing changes for a month.
-  for (let at = start - 30 * day; at <= start; at += 10 * minute) {
+  history.look(good, start - 10 * day);
+  history.happened("ntfy", [{ text: "Old" }], start - 10 * day);
+  // Nothing changes for a long time.
+  for (let at = start - 10 * day; at <= start; at += 2 * minute) {
     history.look(good, at);
   }
-  expect(history.since("ntfy")).toBe(start - 30 * day);
+  expect(history.since("ntfy")).toBe(start - 10 * day);
   expect(history.day("ntfy", start).hours).not.toContain("unknown");
   expect(
     database.query("SELECT count(*) AS n FROM connection_events").get(),
@@ -128,13 +128,12 @@ test("old rows go, and what still holds stays", () => {
 
 test("a number that goes up in the words doesn't make another outage", () => {
   const { database, history } = begin();
-  for (let days = 1; days < 6; days++) {
-    const at = start - (6 - days) * day;
-    history.look(bad(`Last here ${days} days ago.`), at);
+  for (let ago = 1; ago < 6; ago++) {
+    history.look(bad(`Last here ${ago} days ago.`), start + ago * minute);
   }
   const rows = database.query("SELECT * FROM connection_states").all();
   expect(rows).toHaveLength(1);
-  expect(history.events("ntfy", start)).toHaveLength(1);
+  expect(history.events("ntfy", start + hour)).toHaveLength(1);
 });
 
 test("a refusal counts until something was saved", () => {
@@ -167,4 +166,23 @@ test("a clock that was set back starts anew, and nothing breaks", () => {
   expect(hours).toHaveLength(24);
   expect(hours.at(-1)).toBe("failed");
   expect(history.since("ntfy")).toBe(start + hour);
+});
+
+test("a computer that slept, or whose clock was wrong, leaves a gap", () => {
+  const { history, pass } = begin();
+  // The clock of a computer without a battery begins in 1970.
+  history.look(good, 5 * minute);
+  expect(history.since("ntfy")).toBeUndefined();
+  pass(good, start - 20 * hour, start - 12 * hour);
+  // The same den goes on.
+  pass(good, start - 2 * hour, start);
+  expect(history.day("ntfy", start).unknownMs).toBe(14 * hour);
+  expect(history.since("ntfy")).toBe(start - 20 * hour);
+  expect(history.events("ntfy", start)).toMatchObject([
+    { text: "SnakeDen was off", lastedMs: 10 * hour },
+  ]);
+  // A look that comes late, because the computer is busy, isn't one.
+  history.look(good, start + 2 * minute);
+  expect(history.day("ntfy", start + 2 * minute).unknownMs) //
+    .toBe(14 * hour - 2 * minute);
 });

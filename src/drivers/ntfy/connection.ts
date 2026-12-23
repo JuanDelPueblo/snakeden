@@ -3,6 +3,7 @@ import {
   type ConnectionFact,
   Problem,
 } from "../../core/drivers.ts";
+import { within } from "../../core/within.ts";
 import { certificateProblem } from "../certificates.ts";
 
 export const purpose = "Messages from your apps";
@@ -14,7 +15,9 @@ export const topicSettings = {
 };
 
 const patienceMs = 15_000;
-const rememberMs = 5 * 60_000;
+const rememberMs = 60_000;
+/** A page doesn't wait longer for what is only nice to know. */
+const soonMs = 1000;
 
 type Account = { username?: string; endsAt?: string };
 
@@ -39,6 +42,7 @@ export function ntfyDetails({
 }): ConnectionDetails {
   const address = url.replace(/\/+$/, "");
   let known: { at: number; account: Account } | undefined;
+  let asking: Promise<Account> | undefined;
 
   async function ask(path: string, token: string): Promise<Response> {
     try {
@@ -53,8 +57,21 @@ export function ntfyDetails({
     }
   }
 
+  /** What is known soon. The next one to ask gets the rest. */
   async function readAccount(): Promise<Account> {
     if (known && Date.now() - known.at < rememberMs) return known.account;
+    asking ??= askAccount()
+      .catch((): Account => known?.account ?? {})
+      .then((account) => {
+        known = { at: Date.now(), account };
+        asking = undefined;
+        onTokenEnd(account.endsAt);
+        return account;
+      });
+    return (await within(soonMs, asking)) ?? known?.account ?? {};
+  }
+
+  async function askAccount(): Promise<Account> {
     const response = await ask("v1/account", token);
     const answer = response.ok
       ? ((await response.json().catch(() => ({}))) as {
@@ -66,15 +83,12 @@ export function ntfyDetails({
       ? answer.tokens.find((one) => one?.token === token)
       : undefined;
     const end = Number(own?.expires ?? 0);
-    const account: Account = {
+    return {
       ...(typeof answer.username === "string" &&
         answer.username !== "*" && { username: answer.username }),
       // ntfy says 0 for one that doesn't end.
       ...(end > 0 && { endsAt: new Date(end * 1000).toISOString() }),
     };
-    known = { at: Date.now(), account };
-    onTokenEnd(account.endsAt);
-    return account;
   }
 
   /** Throws a `Problem` when this token can't read every topic. */
@@ -113,9 +127,7 @@ export function ntfyDetails({
     settings: topicSettings,
 
     async read() {
-      const { username, endsAt } = await readAccount().catch(
-        (): Account => known?.account ?? {},
-      );
+      const { username, endsAt } = await readAccount();
       const names = topics();
       const facts: ConnectionFact[] = [
         { name: "Address", value: address.replace(/^https?:\/\//, "") },
@@ -138,14 +150,18 @@ export function ntfyDetails({
 
     test: () => check(token, false),
 
-    async tryToken(name, value) {
-      if (name !== "NTFY_TOKEN") {
-        throw new Problem(`SnakeDen doesn't use ${name}.`, 404);
+    async tryTokens(tokens) {
+      for (const { name, value } of tokens) {
+        if (name !== "NTFY_TOKEN") {
+          throw new Problem(`SnakeDen doesn't use ${name}.`, 404);
+        }
+        if (value === token) {
+          throw new Problem("SnakeDen uses this token already.", 409);
+        }
+        await check(value, true);
       }
-      if (value === token) {
-        throw new Problem("SnakeDen uses this token already.", 409);
-      }
-      await check(value, true);
+      // Saving doesn't need ntfy, so the old one stays until the restart.
+      return { toSave: tokens, saved() {} };
     },
   };
 }

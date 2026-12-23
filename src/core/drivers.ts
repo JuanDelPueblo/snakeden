@@ -154,7 +154,12 @@ export type ConnectionToken = {
   endsAt?: string;
   /** Where to make a new one. */
   newAt?: Link;
+  /** The service doesn't accept it anymore. */
+  isRefused?: boolean;
+  /** The den uses it already, but a restart would bring back the one before. */
+  isUnsaved?: boolean;
 };
+export type NewToken = { name: string; value: string };
 
 /** Something that has happened on a connection. Nothing in it may ever hold a secret. */
 export type ConnectionEvent = {
@@ -176,11 +181,14 @@ export type ConnectionDetails = {
   /** Asks the service at the address from the settings. Throws a `Problem` when it doesn't work. */
   test?(): Promise<void>;
   /**
-   * Tries a new token without keeping it, and throws a `Problem` when it can't take the place of the one
-   * before. When the service doesn't accept that one anymore, the driver uses the new one from here on,
-   * because nothing could be saved otherwise.
+   * Tries new tokens, all of them before any is used, and throws a `Problem` when one can't take the place
+   * of the one before. Where the old one is of no use anymore, the driver uses the new one from here on,
+   * because nothing could be saved otherwise. The answer has everything that has to be saved then: also
+   * what was in use since an earlier try whose saving didn't work. Without any, it's only about those.
    */
-  tryToken?(name: string, value: string): Promise<void>;
+  tryTokens?(
+    tokens: NewToken[],
+  ): Promise<{ toSave: NewToken[]; saved: () => void }>;
 };
 
 export interface Driver {

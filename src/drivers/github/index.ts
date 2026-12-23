@@ -25,10 +25,10 @@ import {
   silence,
 } from "./api.ts";
 import { findObjection } from "./checks.ts";
-import { githubDetails, purpose } from "./connection.ts";
+import { githubDetails, machinesTokenProblem, purpose } from "./connection.ts";
 import { configFolders } from "./folders.ts";
 import { releaseNotes } from "./notes.ts";
-import { settingsFiles } from "./settings.ts";
+import { isByRule, settingsFiles } from "./settings.ts";
 import {
   type ImageChange,
   imageChanges,
@@ -140,14 +140,40 @@ export function githubDriver(
     // A copy of the repository belongs to someone else. Its own name can be newer than `repo`.
     head.repo?.full_name === base.repo.full_name;
 
-  /** Twice a day is enough, because nothing else is asked with it here. */
-  async function lookAtMachinesToken() {
-    if (!forMachines || performance.now() - askedAt < tokenInterval) return;
+  /** What is wrong with the token of the machines, and since when. */
+  let machinesTrouble: { problem: string; since: string } | undefined;
+  /** Twice a day is enough while it works, because nothing else is asked with it here. */
+  async function lookAtMachinesToken(isDue = false) {
+    const isFresh = performance.now() - askedAt < tokenInterval;
+    if (!forMachines || (isFresh && !machinesTrouble && !isDue)) return;
     askedAt = performance.now();
-    await forMachines.get("").catch((error: unknown) => {
+    let problem: string | undefined;
+    try {
+      await forMachines.get("");
+    } catch (error) {
       if (!(error instanceof RequestError)) throw error;
-      if (error.isLost) askedAt = -Infinity;
-    });
+      // It says nothing about the token.
+      if (error.isLost || error.isRateLimit) {
+        askedAt = -Infinity;
+        return;
+      }
+      problem = machinesTokenProblem(error.status, repo);
+    }
+    const { since = new Date().toISOString() } = machinesTrouble ?? {};
+    machinesTrouble = problem ? { problem, since } : undefined;
+  }
+  /** New tokens that a restart would lose. */
+  const unsaved = new Map<string, string>();
+  /** Only when the den itself gets through. Otherwise that says more. */
+  function connected() {
+    const names = [...unsaved.keys()].join(" and ");
+    const problem =
+      machinesTrouble?.problem ??
+      (names && `${names} ${unsaved.size > 1 ? "aren't" : "isn't"} saved yet.`);
+    return {
+      ...{ state: "connected" as const, ...tokens() },
+      ...(problem && { problem }),
+    };
   }
 
   function tokenEnds() {
@@ -163,11 +189,22 @@ export function githubDriver(
   };
   /** In the time before a token ends, somebody has to make a new one. */
   function tokenAlerts(): Alert[] {
-    return tokenEnds().flatMap((one) => {
+    const trouble: Alert[] = machinesTrouble
+      ? [
+          {
+            ...{ id: "github/machines", source: "github", level: "warning" },
+            title: "The machines can't read GitHub",
+            text: machinesTrouble.problem,
+            since: machinesTrouble.since,
+          },
+        ]
+      : [];
+    const ends = tokenEnds().flatMap((one) => {
       const found = aboutTokenEnd(one, newTokenTodo, new Date());
       if (!found) return [];
       return { ...found, id: `github/token/${one.name}`, source: "github" };
     });
+    return [...trouble, ...ends];
   }
 
   async function read() {
@@ -565,7 +602,9 @@ export function githubDriver(
       const isForbidden =
         cause instanceof RequestError &&
         [403, 404].includes(cause.status ?? 0) &&
-        !cause.isRateLimit;
+        !cause.isRateLimit &&
+        // A rule of the repository has refused it, whatever the token may do.
+        !isByRule(cause);
       if (isForbidden) {
         const text = "Couldn't save, because the token isn't allowed to";
         report({ events: [{ kind: "refused", text }] });
@@ -579,9 +618,13 @@ export function githubDriver(
     name: "GitHub",
     purpose,
     details: githubDetails({
-      ...{ repo, client, forMachines, readSoon },
+      ...{ repo, client, forMachines, unsaved, readSoon },
       hosts: { api, git: options.git ?? githubHosts.git },
       onNewMachinesToken: options.onNewMachinesToken,
+      async lookAtMachinesToken() {
+        await lookAtMachinesToken(true);
+        return machinesTrouble?.problem;
+      },
     }),
 
     async run(send, signal) {
@@ -597,7 +640,7 @@ export function githubDriver(
           await lookAtMachinesToken();
           if (signal.aborted) return;
           report({
-            connection: { state: "connected", ...tokens() },
+            connection: connected(),
             alerts: tokenAlerts(),
           });
           reportUpdates();
@@ -606,6 +649,8 @@ export function githubDriver(
             next = Math.min(next, waitingInterval);
           }
         } catch (error) {
+          // Both often end on the same day. Whoever replaces one has to know about the other.
+          await lookAtMachinesToken(client.isRefused()).catch(() => {});
           if (signal.aborted) return;
           report({
             connection: {

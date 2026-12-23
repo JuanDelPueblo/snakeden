@@ -4,6 +4,7 @@ import {
   findWriteFault,
   githubHosts,
   type Hosts,
+  isUseless,
   readTokenPage,
   type TokenFault,
   Unreachable,
@@ -12,13 +13,22 @@ import {
 import {
   type ConnectionDetails,
   type ConnectionFact,
+  type NewToken,
   Problem,
 } from "../../core/drivers.ts";
+import { within } from "../../core/within.ts";
 import { type Client, requestProblem, silence } from "./api.ts";
 
 export const purpose = "New versions, and the settings of your apps";
 
 const silent = `${silence.problem} ${silence.advice}`;
+/** A page doesn't wait longer for what is only nice to know. */
+const patienceMs = 1000;
+const askAgainMs = 60_000;
+
+/** The names of the variables, which are also those of the secrets. */
+const writer = "GITHUB_TOKEN";
+const reader = "GITHUB_MACHINES_TOKEN";
 
 /** The page of the connection to GitHub. */
 export function githubDetails({
@@ -26,7 +36,9 @@ export function githubDetails({
   client,
   forMachines,
   hosts = githubHosts,
+  unsaved,
   onNewMachinesToken,
+  lookAtMachinesToken,
   readSoon,
 }: {
   repo: string;
@@ -34,36 +46,105 @@ export function githubDetails({
   forMachines?: Client;
   /** Only tests change them. */
   hosts?: Hosts;
+  /** What is in use here by name, while Git still has a token that is worth nothing. */
+  unsaved: Map<string, string>;
   /** Gives the machines another token right now. */
   onNewMachinesToken?: (token: string) => void;
+  /** Asks GitHub about the token of the machines. Resolves to what is wrong with it. */
+  lookAtMachinesToken: () => Promise<string | undefined>;
   /** Looks at GitHub again, so that a connection that works again is seen at once. */
   readSoon: () => void;
 }): ConnectionDetails {
-  let account: string | undefined;
-  /** Those that were good, by name. Until the den restarts with them, only Git has them. */
-  const accepted = new Map<string, string>();
-  async function readAccount(): Promise<string | undefined> {
-    const token = client.token();
-    account ??= await askGithub({ token, hosts }, "/user").then(
-      ({ status, body }) =>
+  let account: { login?: string; at: number } | undefined;
+  let asking: Promise<string | undefined> | undefined;
+  /** The name of the account, if GitHub says it soon. Otherwise the next one to ask gets it. */
+  async function readLogin(): Promise<string | undefined> {
+    const isKnown =
+      account?.login || (account && Date.now() - account.at < askAgainMs);
+    if (isKnown) return account?.login;
+    asking ??= askGithub({ token: client.token(), hosts }, "/user")
+      .then(({ status, body }) =>
         status === 200 && typeof body.login === "string"
           ? body.login
           : undefined,
-      () => undefined,
-    );
-    return account;
+      )
+      .catch(() => undefined)
+      .then((login) => {
+        account = { at: Date.now(), ...(login && { login }) };
+        asking = undefined;
+        return login;
+      });
+    return await within(patienceMs, asking);
   }
-  const endOf = (one: Client | undefined) => {
-    const endsAt = one?.tokenEnd();
-    return endsAt ? { endsAt } : {};
+
+  const own = new Map<string, Client>([
+    [writer, client],
+    ...(forMachines ? [[reader, forMachines] as const] : []),
+  ]);
+  /** What Git has, by name. A den that starts now would use these. */
+  const saved = new Map([...own].map(([name, one]) => [name, one.token()]));
+  /** Those that were of no use at the last try. */
+  let useless = new Set<string>();
+
+  const findFault = (name: string, token: string) =>
+    (name === reader ? findReadFault : findWriteFault)({
+      ...{ name: repo, token, hosts },
+    });
+  const aboutToken = (name: string) => {
+    const endsAt = own.get(name)?.tokenEnd();
+    return {
+      ...{ name, ...(endsAt && { endsAt }) },
+      ...((own.get(name)?.isRefused() || useless.has(name)) && {
+        isRefused: true,
+      }),
+      ...(unsaved.has(name) && { isUnsaved: true }),
+    };
   };
+
+  /** All of it is tested before anything changes. */
+  async function check(given: Map<string, string>) {
+    for (const [name, value] of given) {
+      if (!own.has(name)) {
+        throw new Problem(`SnakeDen doesn't use ${name}.`, 404);
+      }
+      if (value === own.get(name)!.token() && value === saved.get(name)) {
+        throw new Problem(`SnakeDen uses this ${name} already.`, 409);
+      }
+    }
+    // The den wouldn't start with the same one twice.
+    const next = (name: string) =>
+      given.get(name) ?? unsaved.get(name) ?? saved.get(name);
+    if (next(writer) === next(reader)) {
+      throw new Problem(
+        `${writer} and ${reader} can't be the same token. Create another one.`,
+        409,
+      );
+    }
+    for (const [name, value] of given) {
+      const fault = await findFault(name, value);
+      if (fault) throw new Problem(wordsFor(fault, repo, name), 422);
+    }
+    const found = new Set<string>();
+    for (const [name, one] of own) {
+      if (isUseless(await findFault(name, one.token()))) found.add(name);
+    }
+    useless = found;
+    // The den saves with the one, and the machine reads Git with the other to encrypt and to restart.
+    const missing = [...found].find((name) => !given.has(name));
+    if (missing) {
+      throw new Problem(
+        `${missing} doesn't work anymore. Enter a new one for it as well.`,
+        409,
+      );
+    }
+  }
 
   return {
     without: "No new versions, and no changes to apps or machines from here.",
     link: { label: "Open GitHub", url: `${hosts.git}/${repo}` },
 
     async read() {
-      const login = await readAccount();
+      const login = await readLogin();
       const left = client.requestsLeft();
       const facts: ConnectionFact[] = [
         { name: "Repository", value: repo },
@@ -81,14 +162,14 @@ export function githubDetails({
         facts,
         tokens: [
           {
-            ...{ name: "GITHUB_TOKEN", ...endOf(client) },
+            ...aboutToken(writer),
             about: "Reads and changes the repository",
             newAt: { label: "Create token", url: writeTokenPage(repo) },
           },
           ...(forMachines
             ? [
                 {
-                  ...{ name: "GITHUB_MACHINES_TOKEN", ...endOf(forMachines) },
+                  ...aboutToken(reader),
                   about: "Lets your machines read the repository",
                   newAt: { label: "Create token", url: readTokenPage(repo) },
                 },
@@ -101,85 +182,79 @@ export function githubDetails({
     async test() {
       try {
         await client.get("");
-        if (forMachines) {
-          await forMachines.get("").catch((error: unknown) => {
-            throw forMachinesProblem(error, repo);
-          });
-        }
+        readSoon();
       } catch (error) {
         throw requestProblem(error, repo);
       }
-      readSoon();
+      const problem = await lookAtMachinesToken();
+      if (problem) throw new Problem(problem);
     },
 
-    async tryToken(name, value) {
-      const isForMachines = name === "GITHUB_MACHINES_TOKEN";
-      const own = isForMachines ? forMachines : client;
-      const other = isForMachines ? client : forMachines;
-      if (!own || (!isForMachines && name !== "GITHUB_TOKEN")) {
-        throw new Problem(`SnakeDen doesn't use ${name}.`, 404);
+    async tryTokens(tokens) {
+      const given = new Map(tokens.map(({ name, value }) => [name, value]));
+      if (given.size === 0 && unsaved.size === 0) {
+        throw new Problem("Every token is saved already.", 409);
       }
-      if (value === own.token()) {
-        throw new Problem(`SnakeDen uses this token already.`, 409);
-      }
-      // The den wouldn't start with the same one twice.
-      const otherName = isForMachines
-        ? "GITHUB_TOKEN"
-        : "GITHUB_MACHINES_TOKEN";
-      if ([other?.token(), accepted.get(otherName)].includes(value)) {
-        throw new Problem(
-          `${otherName} is the same token. Create another one.`,
-          409,
-        );
-      }
-      const findFault = (token: string) =>
-        (isForMachines ? findReadFault : findWriteFault)({
-          ...{ name: repo, token, hosts },
-        });
-      let before: TokenFault | undefined;
       try {
-        const fault = await findFault(value);
-        if (fault) throw new Problem(wordsFor(fault, repo), 422);
-        before = await findFault(own.token());
+        await check(given);
       } catch (error) {
         if (error instanceof Unreachable) throw new Problem(silent, 502);
         throw error;
       }
-      accepted.set(name, value);
-      // The old one saves the new one as long as it can.
-      if (!before || !["refused", "unseen", "lacks"].includes(before.kind)) {
-        return;
+      for (const [name, value] of given) {
+        // One that still works goes on until the restart, and saves the new one.
+        if (!useless.has(name) && !unsaved.has(name)) continue;
+        own.get(name)!.useToken(value);
+        unsaved.set(name, value);
+        if (name === reader) onNewMachinesToken?.(value);
+        else account = undefined;
+        readSoon();
       }
-      own.useToken(value);
-      if (isForMachines) onNewMachinesToken?.(value);
-      account = undefined;
-      readSoon();
+      useless = new Set();
+      const toSave: NewToken[] = [...new Map([...unsaved, ...given])].map(
+        ([name, value]) => ({ name, value }),
+      );
+      return {
+        toSave,
+        saved() {
+          for (const { name, value } of toSave) {
+            saved.set(name, value);
+            if (unsaved.get(name) === value) unsaved.delete(name);
+          }
+          readSoon();
+        },
+      };
     },
   };
 }
 
-function forMachinesProblem(error: unknown, repo: string): unknown {
-  const { status } = error as { status?: number };
-  if (status !== 401 && status !== 404) return error;
-  return new Problem(
-    status === 401
-      ? "GitHub refuses GITHUB_MACHINES_TOKEN. Replace it."
-      : `GITHUB_MACHINES_TOKEN can't see ${repo}. Replace it.`,
-  );
+/** What is wrong with the token that the machines have. Undefined when that isn't the reason. */
+export function machinesTokenProblem(
+  status: number | undefined,
+  repo: string,
+): string | undefined {
+  if (status === 401 || status === 403) {
+    return `GitHub refuses ${reader}, so machines get nothing new. Replace it.`;
+  }
+  return status === 404
+    ? `${reader} can't see ${repo}, so machines get nothing new. Replace it.`
+    : undefined;
 }
 
-function wordsFor(fault: TokenFault, repo: string): string {
+function wordsFor(fault: TokenFault, repo: string, name: string): string {
   switch (fault.kind) {
     case "refused":
-      return "GitHub doesn't accept this token. Copy it again, or create a new one.";
+      return `GitHub doesn't accept this ${name}. Copy it again, or create a new one.`;
+    case "forbidden":
+      return `GitHub doesn't let this ${name} in. Look at the account and its organisation there.`;
     case "unseen":
-      return `This token doesn't see ${repo}. Choose the repository for the token on GitHub, and try again.`;
+      return `This ${name} doesn't see ${repo}. Choose the repository for the token on GitHub, and try again.`;
     case "archived":
       return `${repo} is archived, so nothing can be saved there. Unarchive it on GitHub.`;
     case "lacks":
-      return `This token lacks a permission for ${repo}: ${fault.rights.join(", ")}. Add it on GitHub, and try again.`;
+      return `This ${name} lacks a permission for ${repo}: ${fault.rights.join(", ")}. Add it on GitHub, and try again.`;
     case "can-write":
-      return `This token can also change ${repo}. Every machine gets it, so give it only the permission Contents (read).`;
+      return `This ${name} can also change ${repo}. Every machine gets it, so give it only the permission Contents (read).`;
     case "status":
       return fault.status === 0
         ? silent

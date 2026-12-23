@@ -72,6 +72,8 @@ export class MachineApps {
   private main: Main | undefined;
   private checkedAt: string | undefined;
   private isStarting = false;
+  /** Ends when the newest access has been taken over. */
+  private taking: Promise<unknown> | undefined;
   private isLooking = false;
   private readonly refreshing = new Queue();
   /** A look at the apps waits for its turn. */
@@ -129,18 +131,36 @@ export class MachineApps {
     if (access) void this.look();
   }
 
-  /** Takes over how to reach Git and the registry. */
-  async setAccess(message: ConfigAccess): Promise<void> {
-    const { access } = this.options;
-    const result = access.update(message);
-    this.isOtherRepo = result === "other repo";
-    if (result === "changed") await this.use(access.repo()!);
+  /**
+   * Takes over how to reach Git and the registry, once `ready` is over. Whoever asks for a look at Git
+   * from here on gets it with the new access.
+   */
+  async setAccess(
+    message: ConfigAccess,
+    ready: Promise<unknown> = Promise.resolve(),
+  ): Promise<void> {
+    const taking = this.takeOver(message, Promise.all([ready, this.taking]));
+    this.taking = taking.catch(() => {});
+    await taking;
     // The token may be the one that was missing.
     if (!this.isOtherRepo && this.engine) await this.look();
     this.tellSoon();
   }
 
+  private async takeOver(
+    message: ConfigAccess,
+    before: Promise<unknown>,
+  ): Promise<void> {
+    await before;
+    const { access } = this.options;
+    const result = access.update(message);
+    this.isOtherRepo = result === "other repo";
+    if (result === "changed") await this.use(access.repo()!);
+  }
+
   async check(): Promise<void> {
+    // The engine before may have a token that is worth nothing anymore.
+    await this.taking;
     const engine = this.requireEngine();
     try {
       await engine.check();

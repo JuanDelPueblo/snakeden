@@ -81,6 +81,7 @@ function wordsFor(
 ): string {
   switch (fault.kind) {
     case "refused":
+    case "forbidden":
       return notAccepted;
     case "archived":
       return `${name} is archived. Unarchive it in its settings on GitHub, or use another repository.`;

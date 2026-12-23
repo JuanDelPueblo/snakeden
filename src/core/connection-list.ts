@@ -11,7 +11,7 @@ export type ListedConnection = {
   /** What the den has it for. */
   purpose: string;
   state: Connection["state"];
-  /** Set when the state is "failed". */
+  /** Always set when the state is "failed". Next to "connected", something else needs a hand. */
   problem?: string;
   advice?: string;
   /** When it last answered, as an ISO date. */

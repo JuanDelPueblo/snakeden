@@ -1,6 +1,10 @@
 import type { Database } from "bun:sqlite";
 import { readTokenPage, writeTokenPage } from "../../config/github-token.ts";
-import { type ConnectionDetails, Problem } from "../../core/drivers.ts";
+import {
+  type ConnectionDetails,
+  type NewToken,
+  Problem,
+} from "../../core/drivers.ts";
 import { topicSettings } from "../ntfy/connection.ts";
 import type { SampleKind } from "../../core/settings.ts";
 import type { Wait } from "./index.ts";
@@ -19,6 +23,16 @@ export const sampleTokens = () =>
   ["GITHUB_TOKEN", "GITHUB_MACHINES_TOKEN"].map((name) => ({
     ...{ name, endsAt: inDays(200) },
   }));
+
+async function tryTokens(wait: Wait, service: string, tokens: NewToken[]) {
+  await wait(900);
+  const wrong = tokens.find(({ value }) => isWrong(value));
+  if (!wrong) return { toSave: tokens, saved() {} };
+  throw new Problem(
+    `${service} doesn't accept this ${wrong.name}. Copy it again, or create a new one.`,
+    422,
+  );
+}
 
 export const githubSample = (wait: Wait): ConnectionDetails => ({
   without: "No new versions, and no changes to apps or machines from here.",
@@ -43,14 +57,7 @@ export const githubSample = (wait: Wait): ConnectionDetails => ({
     ],
   }),
   test: () => wait(400),
-  async tryToken(_, value) {
-    await wait(900);
-    if (!isWrong(value)) return;
-    throw new Problem(
-      "GitHub doesn't accept this token. Copy it again, or create a new one.",
-      422,
-    );
-  },
+  tryTokens: (tokens) => tryTokens(wait, "GitHub", tokens),
 });
 
 export const ntfySample = (
@@ -77,14 +84,7 @@ export const ntfySample = (
     ],
   }),
   test: () => wait(300),
-  async tryToken(_, value) {
-    await wait(900);
-    if (!isWrong(value)) return;
-    throw new Problem(
-      "ntfy doesn't accept this token. Copy it again, or create a new one.",
-      422,
-    );
-  },
+  tryTokens: (tokens) => tryTokens(wait, "ntfy", tokens),
 });
 
 export const machineSample = (

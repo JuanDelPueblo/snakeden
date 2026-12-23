@@ -6,6 +6,7 @@ import type { Den } from "../../core/den.ts";
 import {
   type ConnectionDetails,
   type ConnectionToken,
+  type NewToken,
   Problem,
 } from "../../core/drivers.ts";
 import { type Api, readBody, textField } from "../../core/http.ts";
@@ -23,7 +24,13 @@ type Options = {
     secretNames(appId: string): Promise<string[]>;
     save(
       appId: string,
-      wanted: { files: []; secrets: { name: string; value: string }[] },
+      wanted: {
+        files: [];
+        secrets: NewToken[];
+        otherChanges: unknown;
+        onSaved: () => void;
+        maySame: true;
+      },
     ): Promise<Operation>;
   };
 };
@@ -121,7 +128,7 @@ export const connectionsApi =
           ...token,
           about: "In the secrets of the machine",
         }));
-      const app = details.tryToken && findOwnApp();
+      const app = details.tryTokens && findOwnApp();
       const since = history.since(one.id);
       const refusedAt = history.lastRefusal(one.id);
       return {
@@ -132,7 +139,7 @@ export const connectionsApi =
         ...(!details.test && { isUntestable: true }),
         tokens: [...tokens, ...others],
         ...(app && { tokenApp: app.id }),
-        ...(details.tryToken && !app && { tokenNote: notAnApp }),
+        ...(details.tryTokens && !app && { tokenNote: notAnApp }),
         ...(refusedAt !== undefined && {
           refusedAt: new Date(refusedAt).toISOString(),
         }),
@@ -165,20 +172,23 @@ export const connectionsApi =
       "/api/connections/replace-token": {
         async POST(request) {
           const body = await readBody(request);
-          const value = typeof body.value === "string" ? body.value.trim() : "";
-          // Before anything can go wrong with it.
-          if (tokenShape.test(value)) hideInLog([value]);
+          const tokens = readTokens(body.tokens);
           const one = find(textField(body, "id"));
-          const name = textField(body, "name");
-          if (!tokenShape.test(value)) {
-            throw new Problem("This isn't a whole token. Copy it again.", 422);
-          }
-          const { tryToken } = detailsOf(one);
-          if (!tryToken) {
+          const { tryTokens } = detailsOf(one);
+          if (!tryTokens) {
             throw new Problem(`SnakeDen has no token for ${one.name}.`, 409);
           }
           const app = findOwnApp();
           if (!app) throw new Problem(notAnApp, 409);
+          // The machine installs all that Git has at once, so somebody has to look at the rest. Asked
+          // first, so that no token is in use here whose saving is refused right after.
+          const { otherChanges } = app.settingsInGit ?? {};
+          if (otherChanges && otherChanges.id !== body.otherChanges) {
+            throw new Problem(
+              `Git has other changes for ${app.name}. Look at them here, and try again.`,
+              409,
+            );
+          }
           if (isReplacing) {
             throw new Problem(
               "Another token is being replaced. Wait for it.",
@@ -187,16 +197,19 @@ export const connectionsApi =
           }
           isReplacing = true;
           try {
-            await tryToken(name, value);
+            const { toSave, saved } = await tryTokens(tokens);
             // Only now, because nothing can be read from Git after the old token has ended.
-            if (!(await secrets.secretNames(app.id)).includes(name)) {
+            const known = await secrets.secretNames(app.id);
+            const unknown = toSave.find(({ name }) => !known.includes(name));
+            if (unknown) {
               throw new Problem(
-                `The secrets of ${app.name} don't have ${name}, so it comes from somewhere else. Change it there.`,
+                `The secrets of ${app.name} don't have ${unknown.name}, so it comes from somewhere else. Change it there.`,
                 409,
               );
             }
             const operation = await secrets.save(app.id, {
-              ...{ files: [], secrets: [{ name, value }] },
+              ...{ files: [], secrets: toSave, onSaved: saved },
+              ...{ otherChanges: body.otherChanges, maySame: true },
             });
             return Response.json(operation);
           } finally {
@@ -206,3 +219,26 @@ export const connectionsApi =
       },
     };
   };
+
+/** None is right too: it's for those that are in use and not saved. */
+function readTokens(value: unknown): NewToken[] {
+  const all = Array.isArray(value) ? value.slice(0, 10) : [undefined];
+  const tokens = all.map((one) => {
+    const { name, value } = Object(one) as Record<string, unknown>;
+    if (typeof name !== "string" || typeof value !== "string") {
+      throw new Problem("The request isn't valid. Reload the page.", 400);
+    }
+    return { name, value: value.trim() };
+  });
+  // Before anything can go wrong with them.
+  hideInLog(
+    tokens.map(({ value }) => value).filter((value) => tokenShape.test(value)),
+  );
+  if (new Set(tokens.map(({ name }) => name)).size < tokens.length) {
+    throw new Problem("The request isn't valid. Reload the page.", 400);
+  }
+  if (!tokens.every(({ value }) => tokenShape.test(value))) {
+    throw new Problem("This isn't a whole token. Copy it again.", 422);
+  }
+  return tokens;
+}

@@ -103,7 +103,8 @@ test("a test says how long it took, or why it didn't work", async () => {
 test("a new token is in nothing but the file of secrets, and there encrypted", async () => {
   const log = spyOn(console, "error").mockImplementation(() => {});
   const value = "ghp_a_new_one_that_nobody_sees";
-  const wanted = { id: "github", name: "GITHUB_TOKEN", value };
+  const tokens = [{ name: "GITHUB_TOKEN", value }];
+  const wanted = { id: "github", tokens };
   const started = (await ask<Operation>("replace-token", wanted)) as Operation;
   expect(started.target.id).toBe("cloud-server/snakeden");
   const find = () =>
@@ -122,15 +123,21 @@ test("a new token is in nothing but the file of secrets, and there encrypted", a
 });
 
 test("nothing is saved with a token that doesn't work, or without a place for it", async () => {
-  const name = "GITHUB_TOKEN";
-  const attempt = (value: string, more = {}) =>
-    ask("replace-token", { id: "github", name, value, ...more });
+  const attempt = (
+    value: string,
+    { id = "github", name = "GITHUB_TOKEN" } = {},
+  ) => ask("replace-token", { id, tokens: [{ name, value }] });
   expect(await attempt("wrong_token_for_github")).toContain("doesn't accept");
   expect(await attempt("two words and a few more")).toContain("whole token");
   expect(await attempt("ghp_good_enough_for_it", { id: "machine/home-server" })) //
     .toContain("no token");
   expect(await attempt("ghp_good_enough_for_it", { name: "UNKNOWN" })) //
     .toContain("comes from somewhere else");
+  const twice = { name: "GITHUB_TOKEN", value: "ghp_good_enough_for_it" };
+  for (const tokens of [undefined, "text", [null], [{}], [twice, twice]]) {
+    expect(await ask("replace-token", { id: "github", tokens })) //
+      .toContain("request isn't valid");
+  }
   hasOwnApp = false;
   expect(await attempt("ghp_good_enough_for_it")).toContain("isn't an app");
   expect((await pageOf("github")).tokenNote).toContain("where it runs");

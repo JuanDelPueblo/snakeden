@@ -69,10 +69,10 @@ test("a new token has to read every topic", async () => {
     tk_that_reads_only_one: ["alerts"],
     tk_that_reads_everything: ["alerts", "backups"],
   });
-  const { test, tryToken } = detailsFor(url);
+  const { test, tryTokens } = detailsFor(url);
   await test!();
   const attempt = (value: string, name = "NTFY_TOKEN") =>
-    problemOf(tryToken!(name, value));
+    problemOf(tryTokens!([{ name, value }]));
   expect(await attempt("tk_that_nobody_knows")).toContain("doesn't accept");
   expect(await attempt("tk_that_reads_only_one")).toContain(
     "can't read backups",
@@ -96,11 +96,10 @@ test("a token never follows ntfy to another address", async () => {
   });
   const target = other.url.href;
   server = Bun.serve({ port: 0, fetch: () => Response.redirect(target) });
-  const { test, tryToken } = detailsFor(server.url.origin);
+  const { test, tryTokens } = detailsFor(server.url.origin);
   expect(await problemOf(test!())).toBe("Error 302");
-  expect(await problemOf(tryToken!("NTFY_TOKEN", "tk_a_new_one_here"))).toBe(
-    "Error 302",
-  );
+  const tokens = [{ name: "NTFY_TOKEN", value: "tk_a_new_one_here" }];
+  expect(await problemOf(tryTokens!(tokens))).toBe("Error 302");
   expect(elsewhere).toEqual([]);
 });
 
@@ -108,4 +107,16 @@ test("without an answer, the page still has what the settings say", async () => 
   const { facts, tokens } = await detailsFor("http://127.0.0.1:1").read();
   expect(facts.map(({ name }) => name)).toEqual(["Address", "Topics"]);
   expect(tokens).toHaveLength(1);
+});
+
+test("a page doesn't wait for a silent ntfy, and has the account later", async () => {
+  const wait = Promise.withResolvers<Response>();
+  server = Bun.serve({ port: 0, fetch: () => wait.promise });
+  const { read } = detailsFor(server.url.origin);
+  const startedAt = performance.now();
+  expect((await read()).tokens).toHaveLength(1);
+  expect(performance.now() - startedAt).toBeLessThan(3000);
+  wait.resolve(Response.json({ username: "den", tokens: [] }));
+  await Bun.sleep(20);
+  expect((await read()).facts).toContainEqual({ name: "User", value: "den" });
 });

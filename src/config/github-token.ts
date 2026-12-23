@@ -85,6 +85,8 @@ export async function gitStatus(
 export type TokenFault =
   /** GitHub doesn't accept it at all. */
   | { kind: "refused" }
+  /** The same, but because of the account or a rule of an organisation. */
+  | { kind: "forbidden" }
   /** It works, but not for this repository. */
   | { kind: "unseen" }
   | { kind: "archived" }
@@ -121,6 +123,25 @@ const writeRights: Right[] = [
 /** In words, for whoever has to add them. */
 export const writeRightsText = writeRights.map(({ name }) => name).join(", ");
 
+/** GitHub also answers 403 to whoever asks too often, which says nothing about the token. */
+export const isRateLimit = (
+  status: number,
+  headers: Headers,
+  message = "",
+): boolean =>
+  status === 429 ||
+  (status === 403 &&
+    (headers.has("retry-after") ||
+      headers.get("x-ratelimit-remaining") === "0" ||
+      // The second limit may have only this text.
+      /rate limit/i.test(message)));
+
+/** Whether nothing can be read with this token anymore, or nothing saved with the one of the den. */
+export const isUseless = (fault: TokenFault | undefined): boolean =>
+  fault !== undefined &&
+  (["refused", "forbidden", "unseen"].includes(fault.kind) ||
+    (fault.kind === "lacks" && fault.rights.includes(writeRights[0]!.name)));
+
 /** Whether GitHub refuses a token that it once accepted. Without an answer, nobody knows. */
 export async function hasEnded(
   repo: Pick<TokenOfRepo, "token" | "hosts">,
@@ -136,18 +157,28 @@ export async function findWriteFault(
   repo: TokenOfRepo,
 ): Promise<TokenFault | undefined> {
   const { name } = repo;
-  const { status, body } = await askGithub(repo, `/repos/${name}`);
+  const { status, body, headers } = await askGithub(repo, `/repos/${name}`);
   if (status === 401) return { kind: "refused" };
+  if (status === 403 && !isRateLimit(status, headers, String(body.message))) {
+    return { kind: "forbidden" };
+  }
   if (status === 404) return { kind: "unseen" };
   if (status !== 200) return { kind: "status", status };
   if (body.archived === true) return { kind: "archived" };
   const lacking: string[] = [];
   for (const right of writeRights) {
     const path = right.path?.(String(body.default_branch));
-    const has = path
-      ? (await askGithub(repo, `/repos/${name}${path}`)).status !== 403
-      : (await gitStatus(repo, "receive-pack")) === 200;
-    if (!has) lacking.push(right.name);
+    if (path) {
+      const answer = await askGithub(repo, `/repos/${name}${path}`);
+      if (answer.status === 403) lacking.push(right.name);
+      continue;
+    }
+    const pushing = await gitStatus(repo, "receive-pack");
+    // Without an answer, nobody knows what the token may do.
+    if (pushing === 0 || pushing >= 500) {
+      return { kind: "status", status: pushing };
+    }
+    if (pushing !== 200) lacking.push(right.name);
   }
   return lacking.length > 0 ? { kind: "lacks", rights: lacking } : undefined;
 }
@@ -161,8 +192,14 @@ export async function findReadFault(
     return { kind: "status", status: reading };
   }
   if (reading !== 200) {
-    const { status } = await askGithub(repo, "/user");
-    return { kind: status === 401 ? "refused" : "unseen" };
+    const { status, body, headers } = await askGithub(repo, "/user");
+    if (isRateLimit(status, headers, String(body.message))) {
+      return { kind: "status", status };
+    }
+    return {
+      kind:
+        status === 401 ? "refused" : status === 403 ? "forbidden" : "unseen",
+    };
   }
   return (await gitStatus(repo, "receive-pack")) === 200
     ? { kind: "can-write" }

@@ -64,6 +64,10 @@ type Wanted = {
   secrets: { name: string; value: string }[];
   /** The id of the other changes that the person has seen. */
   otherChanges?: unknown;
+  /** Called when Git has them, whatever becomes of the app then. */
+  onSaved?: () => void;
+  /** What Git has already is right too, and the app starts with it. Otherwise that's a mistake. */
+  maySame?: true;
 };
 
 /** Reads and changes the files in Git that an app is made from. */
@@ -212,11 +216,24 @@ export function appSettings({ state, operations }: Den) {
       const files = changes.filter(
         ({ text, seen }) => contentId(text) !== seen,
       );
+      const words = settingsWords(app.name);
+      const about = {
+        ...words,
+        target: { kind: "app" as const, id: app.id, name: app.name },
+        timeoutMs,
+      };
       if (files.length === 0) {
-        throw new Problem("Git has exactly these settings already.", 409);
+        if (!wanted.maySame) {
+          throw new Problem("Git has exactly these settings already.", 409);
+        }
+        wanted.onSaved?.();
+        // They were saved, and the app didn't get to start with them. The machine has just looked at Git.
+        const waits = state.findFiles(app)?.undeployed !== undefined;
+        return operations.start(about, (progress) =>
+          driver.changeApp(app.id, waits ? "update" : "restart", progress),
+        );
       }
 
-      const words = settingsWords(app.name);
       const images = changedImages(
         after.filter(isCompose),
         before.filter(isCompose),
@@ -245,17 +262,12 @@ export function appSettings({ state, operations }: Den) {
             },
             progress,
           );
+          wanted.onSaved?.();
         },
         arrived: () => git.driver.updateArrived(saved),
       });
-      return operations.start(
-        {
-          ...words,
-          target: { kind: "app", id: app.id, name: app.name },
-          timeoutMs,
-        },
-        (progress) =>
-          driver.changeApp(app.id, "update", progress, install(progress)),
+      return operations.start(about, (progress) =>
+        driver.changeApp(app.id, "update", progress, install(progress)),
       );
     },
   };

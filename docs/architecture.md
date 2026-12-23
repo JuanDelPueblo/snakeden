@@ -123,7 +123,7 @@ Every path except the login and the app shell needs a session, and a few also ta
 | `POST /api/machines/expel`                         | `{ id }`, removes a machine that can't be trusted anymore, whatever runs there. Answers 204.                                                                                                                                                                                                                                 |
 | `GET /api/connections/one?id=`                     | A `ConnectionPage`: facts, tokens without their values, the last 24 hours and the latest events. `id` is that of a `ListedConnection`.                                                                                                                                                                                       |
 | `POST /api/connections/test`                       | `{ id }`, asks the service at the address from the settings, and answers with `{ tookMs }`                                                                                                                                                                                                                                   |
-| `POST /api/connections/replace-token`              | `{ id, name, value }`, tests the new token, saves it encrypted and answers with the `Operation`. See [Connections](#connections).                                                                                                                                                                                            |
+| `POST /api/connections/replace-token`              | `{ id, tokens: [{ name, value }], otherChanges }`, tests the new tokens, saves them encrypted and answers with the `Operation`. Without tokens, it saves those that are in use and not saved. See [Connections](#connections).                                                                                               |
 | `POST /api/profile`                                | `{ name }`, saves the name that Home greets for every device. An empty one removes it                                                                                                                                                                                                                                        |
 | `GET /api/operations?before=&target=&kind=&failed` | Older operations, newest first, as `{ operations, more }`. `before` is the id of the last one you have.                                                                                                                                                                                                                      |
 | `GET /api/passkeys`                                | `{ passkeys }`, each with its name, when it was added and when it was last used. `isOwn` marks the one that has opened this session, and `otherHost` one of an earlier `DEN_URL`.                                                                                                                                            |
@@ -400,7 +400,7 @@ Saved settings aren't ["other changes"](#other-changes-in-git). The den recognis
 
 ### The last 24 hours
 
-The live state only knows the present, so `ConnectionHistory` looks at the list every five seconds and writes a row into the database when a connection starts or stops to work, or fails for another reason. A quiet week is one row for each connection and each start of the den. `den_runs` says when a den ran. In the time between, nobody knows anything, and the page shows a gap in place of a guess. Everything goes after seven days, except the newest row.
+The live state only knows the present, so `ConnectionHistory` looks at the list every five seconds and writes a row into the database when a connection starts or stops to work, or fails for another reason. A quiet week is one row for each connection and each start of the den. `den_runs` says when a den ran. In the time between, nobody knows anything, and the page shows a gap in place of a guess. The same goes for a computer that slept for more than three minutes, and for one whose clock was wrong until now. Everything goes after seven days, except the newest row.
 
 The events below it are the outages from the same rows, the times without the den, and what a driver has told with `events`, such as a commit or a new version. The last 50 of each connection stay.
 
@@ -410,15 +410,20 @@ The browser sends the id of a connection and nothing else. The den asks the addr
 
 ### Replacing a token
 
-The tokens of the den are in the secrets of its own app, encrypted for its machine. The den replaces one in this order, so that it can always save again:
+The tokens of the den are in the secrets of its own app, encrypted for its machine. The main case is that one has ended, or both of GitHub's, because setup makes them on the same day. One request can carry both. The den goes in this order, so that it can always save again:
 
-1. It tests the new token without keeping it. `GITHUB_TOKEN` must be able to do everything that the den does, also to push, which Git tells without pushing. `GITHUB_MACHINES_TOKEN` may only read, and the two can't be the same, because the den wouldn't start then. `NTFY_TOKEN` must be able to read every topic.
-2. It asks whether the old token can still save. If so, the change goes through the old one. If it has ended or lost its rights, the den uses the new one from here on, because it couldn't save anything otherwise. The machines get theirs at once too.
-3. The machine encrypts the token, Git gets it as every change of settings, and the machine restarts the den with it.
+1. It asks whether Git has other changes for its own app. The machine installs all that Git has at once, so somebody has to see them first. The dialog shows them, and the request names the ones that it has shown.
+2. It tests the new token without keeping it. `GITHUB_TOKEN` must be able to do everything that the den does, also to push, which Git tells without pushing. `GITHUB_MACHINES_TOKEN` may only read, and the two can't be the same, because the den wouldn't start then. `NTFY_TOKEN` must be able to read every topic.
+3. It asks whether the old tokens still work. As long as they do, the change goes through them. One that has ended, lost its rights or belongs to an account that GitHub shuts out is of no use, so the den uses the new one from here on, and the machines get theirs at once. When the other token is of no use either, the request has to have a new one for it as well, and nothing changes until then.
+4. The machine encrypts the tokens, Git gets them in one commit as every change of settings, and the machine restarts the den with them. The machine needs its new token for this step, because it reads the newest file of secrets from Git, and the new settings after that.
+
+"In use" and "saved" are two things. When step 4 fails, for example because the machine is off, the den goes on with the new tokens, but a restart would bring the old ones back. The page and the list say "Not saved yet", and "Try again" does step 4 again. To enter the same tokens again works too, also after a restart in the middle, and when Git has them but the app never got to start with them.
 
 The value is in no operation, event, log or notification. `hideInLog` knows it before the test begins, in case that a service repeats it in an error.
 
-The den shows only what it knows. GitHub doesn't list what a fine-grained token may do, so the page has no such list. It names the last time that GitHub refused to save something, until saving works again.
+`GITHUB_MACHINES_TOKEN` can end while the den itself still gets through. The connection works then, but it has a `problem`, which the list shows, and there is an alert. The den asks for it twice a day, each time that somebody tests the connection, and as soon as GitHub refuses `GITHUB_TOKEN`.
+
+The den shows only what it knows. GitHub doesn't list what a fine-grained token may do, so the page has no such list. It names the last time that GitHub refused to save something, until saving works again. A rule of the repository that refuses a push says nothing about the token, so it doesn't count.
 
 ### Limits
 
@@ -429,6 +434,8 @@ The den shows only what it knows. GitHub doesn't list what a fine-grained token 
 ### Rejected alternatives
 
 - **Asking every connection once a minute for the history.** The drivers know already whether they have an answer.
+- **Encrypting without a look at Git.** The machine knows its own key, so it could do that with a token that has ended. But it would build on an old file of secrets, and it couldn't install the new one afterwards.
+- **Going past other changes in Git.** The new token is only in `secrets.env`, but the machine installs a commit and not a file.
 - **Trying what a token may do by writing something.** Every test would leave a trace in the repository.
 
 ## Notifications

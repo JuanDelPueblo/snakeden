@@ -46,9 +46,11 @@ export function ConnectionIcon({
   );
 }
 
-/** Whether it needs a hand: it doesn't work, or a token of it ends soon. */
+/** Whether it needs a hand: something about it doesn't work, or a token of it ends soon. */
 export const needsAttention = (one: ListedConnection, now: number) =>
-  one.state === "failed" || endingToken(one, now) !== undefined;
+  one.state === "failed" ||
+  one.problem !== undefined ||
+  endingToken(one, now) !== undefined;
 
 /** The state in two or three words, the same in the list and on the page. */
 export function ConnectionState({
@@ -57,7 +59,7 @@ export function ConnectionState({
   connection: ListedConnection;
 }) {
   const now = useNow();
-  const { state, kind } = connection;
+  const { state, kind, problem } = connection;
   const token = endingToken(connection, now);
   const look = "inline-flex shrink-0 items-center gap-1.5";
   if (state === "connecting") {
@@ -67,11 +69,12 @@ export function ConnectionState({
       </span>
     );
   }
-  if (state === "failed") {
+  if (state === "failed" || problem) {
+    const isLost = state === "failed" && kind !== "backups";
     return (
       <span className={cn(look, "font-medium text-warning")}>
         <LevelIcon level="warning" />
-        {kind === "backups" ? "Needs attention" : "Not connected"}
+        {isLost ? "Not connected" : "Needs attention"}
       </span>
     );
   }

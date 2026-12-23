@@ -21,6 +21,8 @@ const shownEvents = 12;
 /** A restart of the den after an update takes less than this, and isn't worth a line. */
 const shortMs = 2 * minute;
 const longestText = 300;
+/** A computer without a battery for its clock begins in 1970, until it has asked somebody. */
+const firstDay = Date.parse("2026-01-01");
 
 type StateRow = {
   at: number;
@@ -63,8 +65,14 @@ export class ConnectionHistory {
   }
 
   look(state: Readonly<DenState>, now: number): void {
-    // The first look, or somebody has set the clock back.
-    if (this.startedAt === 0 || now < this.aliveAt) {
+    if (now < firstDay) return;
+    // The first look, or somebody has set the clock back. After a long sleep of the computer, or with a
+    // clock that was wrong until now, nobody knows what was in between.
+    const isNewRun =
+      this.startedAt === 0 ||
+      now < this.aliveAt ||
+      now - this.aliveAt > aliveMs + shortMs;
+    if (isNewRun) {
       this.now.clear();
       this.forgetFuture(now);
       this.startedAt = now;
@@ -83,7 +91,8 @@ export class ConnectionHistory {
     const listed = listConnections(state);
     for (const { id, state, problem } of listed) {
       if (state === "connecting") continue;
-      this.note(id, state === "connected", problem, now);
+      const works = state === "connected";
+      this.note(id, works, works ? undefined : problem, now);
     }
     const ids = new Set(listed.map(({ id }) => id));
     for (const id of this.now.keys()) if (!ids.has(id)) this.now.delete(id);

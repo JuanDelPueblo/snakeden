@@ -1,4 +1,4 @@
-import { writeRightsText } from "../../config/github-token.ts";
+import { isRateLimit, writeRightsText } from "../../config/github-token.ts";
 import { readTokenEnd } from "../../config/token-end.ts";
 import { Problem } from "../../core/drivers.ts";
 import { certificateProblem } from "../certificates.ts";
@@ -73,6 +73,7 @@ const whole = <T>(reading: Promise<T>): Promise<T> =>
 export function connect(api: string, repo: string, token: string) {
   let endsAt: string | undefined;
   let left: { left: number; most: number } | undefined;
+  let isRefused = false;
   async function request(
     path: string,
     { accept = "application/vnd.github+json", ...options }: Options = {},
@@ -97,6 +98,7 @@ export function connect(api: string, repo: string, token: string) {
       endsAt = readTokenEnd(response.headers);
       left = readRequestsLeft(response.headers);
     }
+    isRefused = response.status === 401;
     if (response.ok) return response;
     // Something between the den and GitHub may answer without any JSON.
     const reply = (await response.json().catch(() => undefined)) as
@@ -105,12 +107,7 @@ export function connect(api: string, repo: string, token: string) {
     throw new RequestError(
       reply?.message ?? "",
       status,
-      status === 429 ||
-        (status === 403 &&
-          (headers.has("retry-after") ||
-            headers.get("x-ratelimit-remaining") === "0" ||
-            // The second limit may have only this text.
-            /rate limit/i.test(reply?.message ?? ""))),
+      isRateLimit(status, headers, reply?.message),
     );
   }
   type Options = { accept?: string; method?: string; body?: string };
@@ -129,10 +126,13 @@ export function connect(api: string, repo: string, token: string) {
     /** How many requests GitHub still allows in this hour. Known after the first answer. */
     requestsLeft: () => left,
     token: () => token,
+    /** Whether GitHub didn't accept it the last time. */
+    isRefused: () => isRefused,
     /** Everything from here on goes with this one. */
     useToken(next: string) {
       token = next;
       endsAt = undefined;
+      isRefused = false;
     },
     get: async <T>(path: string) =>
       (await whole((await request(path)).json())) as T,

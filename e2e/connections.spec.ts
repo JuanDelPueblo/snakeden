@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { Connection } from "../src/core/types.ts";
+import type { ConnectionPage } from "../src/features/connections/shared.ts";
 import { expect, logIn, speakForDen, test, title } from "./app.ts";
 
 const card = (page: Page, name: string) =>
@@ -114,6 +115,80 @@ test("a page says since when nothing answers, and what to do after a while", asy
   await state.getByRole("button", { name: "Replace token" }).click();
   await expect(
     page.getByRole("dialog", { name: "Replace GITHUB_TOKEN" }),
+  ).toBeVisible();
+});
+
+test("both tokens are replaced together when both have ended", async ({
+  page,
+}) => {
+  const sent: unknown[] = [];
+  let mark: object = { isRefused: true };
+  await page.route("**/api/connections/one?*", async (route) => {
+    const answer = await route.fetch();
+    const body = (await answer.json()) as ConnectionPage;
+    const tokens = body.tokens.map((token) => ({ ...token, ...mark }));
+    await route.fulfill({ response: answer, json: { ...body, tokens } });
+  });
+  await page.route("**/api/connections/replace-token", (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({
+      ...{ status: 502, json: { problem: "Workshop server doesn't answer." } },
+    });
+  });
+  await logIn(page, "/settings/connections/github");
+  const tokens = card(page, "Tokens");
+  await expect(tokens.getByText("Doesn't work anymore")).toHaveCount(2);
+  await button(page, "Replace token GITHUB_TOKEN").click();
+  const dialog = page.getByRole("dialog", { name: "Replace both tokens" });
+  await dialog.getByLabel("New GITHUB_TOKEN").fill("ghp_the_first_new_one");
+  await dialog
+    .getByLabel("New GITHUB_MACHINES_TOKEN")
+    .fill("ghp_the_second_new_one");
+  mark = { isUnsaved: true };
+  await dialog.getByRole("button", { name: "Replace tokens" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("doesn't answer");
+  expect(sent).toEqual([
+    {
+      id: "github",
+      tokens: [
+        { name: "GITHUB_TOKEN", value: "ghp_the_first_new_one" },
+        { name: "GITHUB_MACHINES_TOKEN", value: "ghp_the_second_new_one" },
+      ],
+    },
+  ]);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(tokens).toContainText("Not saved yet");
+  await tokens.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    page.getByText("Workshop server doesn't answer.").first(),
+  ).toBeVisible();
+  expect(sent.at(-1)).toEqual({ id: "github", tokens: [] });
+});
+
+test("something wrong with a connection that works is in the list too", async ({
+  page,
+}) => {
+  const say = await speakForDen(page);
+  await logIn(page, "/settings");
+  await say("/api/events", "state", {
+    connections: [
+      {
+        ...{ id: "github", name: "GitHub", purpose: "New versions" },
+        ...{ state: "connected" },
+        problem: "GitHub refuses GITHUB_MACHINES_TOKEN. Replace it.",
+      },
+    ],
+  });
+  const row = card(page, "Connections").getByRole("link", { name: "GitHub" });
+  await expect(card(page, "Connections")).toContainText("Needs attention");
+  await row.click();
+  await expect(card(page, "State")).toContainText("Needs attention");
+  await card(page, "State")
+    .getByRole("button", { name: "Replace token" })
+    .click();
+  await expect(
+    page.getByRole("dialog", { name: "Replace GITHUB_MACHINES_TOKEN" }),
   ).toBeVisible();
 });
 

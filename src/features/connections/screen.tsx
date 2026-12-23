@@ -18,7 +18,7 @@ import { Button, buttonVariants } from "@/web/components/ui/button.tsx";
 import { toast } from "@/web/components/ui/toast.tsx";
 import { TextLink } from "@/web/components/text-link.tsx";
 import { formatDate, formatDuration } from "@/web/format.ts";
-import { useLive, useRunningOperation } from "@/web/live.ts";
+import { useDen, useLive, useRunningOperation } from "@/web/live.ts";
 import { NotFoundScreen } from "@/web/not-found.tsx";
 import { backupTargetPath, machinePath } from "@/web/paths.ts";
 import { useLoaded } from "@/web/use-loaded.ts";
@@ -26,7 +26,7 @@ import { DayStrip } from "./day-strip.tsx";
 import { useConnections } from "./list-card.tsx";
 import { ConnectionIcon, ConnectionState } from "./parts.tsx";
 import type { ConnectionPage, PastEvent } from "./shared.ts";
-import { ReplaceDialog, TokenCard } from "./token-card.tsx";
+import { ReplaceDialog, type Replacing, TokenCard } from "./token-card.tsx";
 
 const settings = { href: "/settings", label: "Settings" };
 
@@ -67,11 +67,20 @@ function Page({ connection }: { connection: ListedConnection }) {
   } = useLoaded<ConnectionPage>(
     `/api/connections/one?${new URLSearchParams({ id, seen })}`,
   );
-  const [replacing, setReplacing] = useState<ConnectionToken>();
+  const [replacing, setReplacing] = useState<Replacing>();
+  const app = useDen("apps")?.find((one) => one.id === page?.tokenApp);
+  const saveAgain = useAction("/api/connections/replace-token");
   if (page && (page.tokenApp ?? "") !== tokenApp) {
     setTokenApp(page.tokenApp ?? "");
   }
   const test = useAction<{ tookMs: number }>("/api/connections/test");
+
+  async function save() {
+    // Whoever saves installs these too, so they have to be seen first.
+    if (app?.settingsInGit?.otherChanges) return setReplacing({});
+    await saveAgain.run({ id, tokens: [] });
+    setTests((count) => count + 1);
+  }
 
   async function runTest() {
     const answer = await test.run({ id });
@@ -129,6 +138,7 @@ function Page({ connection }: { connection: ListedConnection }) {
             <div className="flex flex-col gap-4">
               <Trouble
                 connection={connection}
+                page={page}
                 action={
                   <ReplaceButton
                     page={page}
@@ -164,7 +174,8 @@ function Page({ connection }: { connection: ListedConnection }) {
             <TokenCard
               page={page}
               onReplace={setReplacing}
-              isBusy={saving !== undefined}
+              onSave={save}
+              isBusy={saving !== undefined || saveAgain.pending}
             />
           )}
         </div>
@@ -181,7 +192,10 @@ function Page({ connection }: { connection: ListedConnection }) {
       </div>
       <ReplaceDialog
         connection={id}
-        token={replacing}
+        tokens={page?.tokens ?? []}
+        app={app}
+        replacing={replacing}
+        onFailed={() => setTests((count) => count + 1)}
         onClose={() => setReplacing(undefined)}
       />
     </>
@@ -193,13 +207,20 @@ const patienceMs = 10 * 60_000;
 
 function Trouble({
   connection: { state, problem, advice, answeredAt },
+  page,
   action,
 }: {
   connection: ListedConnection;
+  page: ConnectionPage | undefined;
   action: ReactNode;
 }) {
   const now = useNow();
-  if (state !== "failed" || !problem) return null;
+  if (!problem) return null;
+  // The card of the tokens says more about these.
+  const isUnsaved = page?.tokens.some(
+    ({ name, isUnsaved }) => isUnsaved && problem.includes(name),
+  );
+  if (state !== "failed" && isUnsaved) return null;
   if (!advice) return <ProblemNote action={action}>{problem}</ProblemNote>;
   const ms = answeredAt ? now - Date.parse(answeredAt) : Infinity;
   return (

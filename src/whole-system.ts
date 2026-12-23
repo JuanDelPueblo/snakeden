@@ -34,13 +34,17 @@ export async function wholeSystem(
     patienceMs = 15_000,
     isPushService,
     machinesToken,
+    graceMs,
   }: {
     environment?: Record<string, string>;
     describeImage?: DescribeImage;
     /** How long to wait for anything. Shorter than the limit of a test, so that it can say what is missing. */
     patienceMs?: number;
     isPushService?: (endpoint: string) => boolean;
+    /** With one, the machine reads Git over HTTP and has to sign in with it. */
     machinesToken?: string;
+    /** How long the machine may be away until the den gives up on it. */
+    graceMs?: number;
   } = {},
 ) {
   const folder = mkdtempSync(join(tmpdir(), "whole-"));
@@ -74,13 +78,19 @@ export async function wholeSystem(
           ...{ database, dataFolder: join(folder, "den") },
           ...{ url: settings.url, machines, repo },
           agentFolder: join(folder, "programs"),
-          access: { repo: { url: `https://github.com/${repo}.git` } },
+          access: {
+            repo: {
+              url: `https://github.com/${repo}.git`,
+              ...(machinesToken && { token: machinesToken }),
+            },
+          },
         },
         {
           pace: {
             ...{ lookMs: 20, askMs: 300, reportEveryMs: 1, staleMs: 300 },
             // Everything here happens much more often.
             mostMessages: 2000,
+            ...(graceMs !== undefined && { graceMs }),
           },
         },
       );
@@ -202,7 +212,11 @@ export async function wholeSystem(
       {
         stdout: "pipe",
         stderr: "pipe",
-        env: { ...process.env, ...environment },
+        env: {
+          ...process.env,
+          ...(machinesToken && { GIT_AT: github.git }),
+          ...environment,
+        },
       },
     );
     for (const stream of [child.stdout, child.stderr]) {
