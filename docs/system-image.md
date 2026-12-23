@@ -102,11 +102,14 @@ What belongs to one machine arrives with the installation: who may log in, the n
 
 There is no password. You log in as `root` with an SSH key.
 
+These commands need a published image. There is none yet, see [Keys](#keys). To try the system before that, [build it](#how-it-is-built) and use the name of your own image.
+
 ### From a USB stick
 
 Build the ISO as root on a computer with podman. It holds the whole system, so the installation needs the network only to fetch your public keys.
 
 ```bash
+sudo podman pull ghcr.io/juandelpueblo/snakeden-os:stable
 sudo image/install/build-iso.sh ghcr.io/juandelpueblo/snakeden-os:stable ghcr.io/juandelpueblo/snakeden-os:stable .
 ```
 
@@ -129,7 +132,7 @@ It refuses a disk that isn't empty. Add `--erase` to lose what is on it.
 
 ### In place of a running Linux
 
-This is for a rented machine without a screen or a stick. It replaces the system that runs, and everything on its disk is lost. It needs systemd 254 or newer (Debian 13, Ubuntu 24.04), 1.4 GB of free memory, and a key that may log in as `root`.
+This is for a rented machine without a screen or a stick. It replaces the system that runs, and everything on its disk is lost. It was tested on Debian 13 only. It needs systemd 254 or newer, 1.4 GB of free memory, and a key that may log in as `root`.
 
 ```bash
 apt install podman
